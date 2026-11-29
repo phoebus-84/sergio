@@ -22,7 +22,7 @@ const RENTED = {
         provider: "runpod", gpuTypes: ["NVIDIA RTX PRO 4000 Blackwell", "NVIDIA RTX A6000"], minVcpu: 12, image: "runpod/pytorch:1.0.2",
         diskGb: 40, env: { HF_HUB_ENABLE_HF_TRANSFER: "1" }, maxPerHour: 1.2, excludeRegions: ["XX-1"], graphics: true,
       },
-      roles: { comfyui: { port: 8188 }, "heavy-gpu": {} },
+      roles: { comfyui: { port: 8188, comfyRef: "v0.3.75", launchArgs: "--fast --reserve-vram 1" }, "heavy-gpu": {} },
     },
   },
   prefer: { remotion: ["workstation", "local"] },
@@ -48,6 +48,8 @@ test("a rented machine is read with its provision block and no address", () => {
   assert.equal(isRented(findMachine(machines, "workstation")!), false);
   assert.deepEqual(rentedWith(machines).map((m) => m.name), ["cloud-cpu", "cloud-gpu"]);
   assert.deepEqual(rentedWith(machines, "comfyui").map((m) => m.name), ["cloud-gpu"]);
+  // What a rented ComfyUI installs and starts with is the role's data.
+  assert.deepEqual(gpu.roles.comfyui, { port: 8188, comfyRef: "v0.3.75", launchArgs: "--fast --reserve-vram 1" });
 });
 
 test("a provision block is checked against its provider's fields; secrets and unknown fields are refused", () => {
