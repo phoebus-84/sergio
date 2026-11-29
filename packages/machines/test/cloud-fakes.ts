@@ -73,6 +73,14 @@ export interface FakeAws {
   instances: Map<string, { state: string; zone: string; type: string; machine: string }>;
   /** Fail every call as the CLI does without credentials. */
   noCredentials: boolean;
+  /** Images (AMIs) the account owns, with their snapshots and tags. */
+  images: Map<string, { state: string; region: string; name: string; snapshots: string[]; sizeGb: number; tags: Record<string, string> }>;
+  /** Snapshots that exist. */
+  snapshots: Set<string>;
+  /** Images made from now on end in this state after their waiter ("failed": AWS could not make it). */
+  imageEnds: "available" | "failed";
+  /** The account sts names. */
+  account: string;
 }
 
 export function fakeAws(): FakeAws {
@@ -83,6 +91,10 @@ export function fakeAws(): FakeAws {
     full: new Set(),
     instances: new Map(),
     noCredentials: false,
+    images: new Map(),
+    snapshots: new Set(),
+    imageEnds: "available",
+    account: "111122223333",
     run: async (program, args) => {
       fake.calls.push([program, ...args]);
       const ok = (json: unknown) => ({ code: 0, stdout: `${JSON.stringify(json)}\r\n`, stderr: "" });
@@ -99,7 +111,36 @@ export function fakeAws(): FakeAws {
         const arch = /noble-24\.04-(\w+)-server/.exec(arg("--filters")!)?.[1];
         return ok({ Images: [{ ImageId: `ami-0${arch}old000000`, CreationDate: "2026-01-01T00:00:00Z" }, { ImageId: `ami-0${arch}new000000`, CreationDate: "2026-11-01T00:00:00Z" }] });
       }
-      if (verb === "describe-images") return ok({ Images: [{ RootDeviceName: "/dev/sda1" }] });
+      if (args[0] === "sts" && verb === "get-caller-identity") return ok({ Account: fake.account });
+      if (verb === "describe-images") {
+        const id = arg("--image-ids")!;
+        const image = fake.images.get(id);
+        if (image) {
+          return ok({ Images: [{ ImageId: id, State: image.state, RootDeviceName: "/dev/sda1", BlockDeviceMappings: image.snapshots.map((SnapshotId) => ({ DeviceName: "/dev/sda1", Ebs: { SnapshotId, VolumeSize: image.sizeGb } })) }] });
+        }
+        if (/^ami-0(img|gone)/.test(id)) return fail(`An error occurred (InvalidAMIID.NotFound) when calling the DescribeImages operation: The image id '[${id}]' does not exist`);
+        return ok({ Images: [{ RootDeviceName: "/dev/sda1" }] });
+      }
+      if (verb === "create-image") {
+        if (!fake.instances.has(arg("--instance-id")!)) return fail("An error occurred (InvalidInstanceID.NotFound) when calling the CreateImage operation");
+        const id = `ami-0img${String(next++).padStart(6, "0")}`;
+        const snapshot = `snap-0${id.slice(4)}`;
+        const specs = JSON.parse(arg("--tag-specifications")!) as { ResourceType: string; Tags: { Key: string; Value: string }[] }[];
+        const tags = Object.fromEntries((specs.find((t) => t.ResourceType === "image")?.Tags ?? []).map((t) => [t.Key, t.Value]));
+        fake.images.set(id, { state: "pending", region, name: arg("--name")!, snapshots: [snapshot], sizeGb: 30, tags });
+        fake.snapshots.add(snapshot);
+        return ok({ ImageId: id });
+      }
+      if (verb === "deregister-image") {
+        const id = arg("--image-id")!;
+        if (!fake.images.delete(id)) return fail(`An error occurred (InvalidAMIID.NotFound) when calling the DeregisterImage operation: ${id}`);
+        return ok({ Return: true });
+      }
+      if (verb === "delete-snapshot") {
+        const id = arg("--snapshot-id")!;
+        if (!fake.snapshots.delete(id)) return fail(`An error occurred (InvalidSnapshot.NotFound) when calling the DeleteSnapshot operation: ${id}`);
+        return { code: 0, stdout: "", stderr: "" };
+      }
       if (verb === "run-instances") {
         const type = arg("--instance-type")!;
         const zone = args.includes("--placement") ? arg("--placement")!.split("=")[1]! : `${region}a`;
@@ -111,6 +152,11 @@ export function fakeAws(): FakeAws {
       }
       if (verb === "wait") {
         const i = fake.instances.get(arg("--instance-ids")!);
+        if (waiter === "image-available") {
+          const image = fake.images.get(arg("--image-ids")!);
+          if (image && image.state === "pending") image.state = fake.imageEnds;
+          return image?.state === "available" ? { code: 0, stdout: "", stderr: "" } : { code: 255, stdout: "", stderr: "Waiter ImageAvailable failed: Waiter encountered a terminal failure state" };
+        }
         if (i && waiter === "instance-running") i.state = "running";
         return { code: 0, stdout: "", stderr: "" };
       }

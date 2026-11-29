@@ -1,0 +1,445 @@
+// Building this installation's prepared image (ADR-0057, "Prepared images
+// belong to the installation"): a clean machine from the provider's base
+// image, the role's install recipe run on it and verified, then the
+// provider's own image step, the image recorded with the fingerprint of what
+// it installed, and the builder always deleted.
+//
+// AWS: `create-image` WITH reboot (an image taken from a running disk had
+// half-written files in our test), wait until available, tagged with the
+// recipe, its fingerprint and the commit. RunPod starts from public Docker
+// images: building one is not supported yet (a registry image is a later
+// option), and the result says so before anything is started.
+//
+// Nothing here builds on its own: `ensureImage` only says whether the record
+// still matches and, when not, what building would take and cost, so the tool
+// asks the operator first.
+//
+// Recipes are generic: this package knows no engine. The Remotion engine's
+// recipe belongs to @av/render-worker (which depends on this package, never
+// the other way round): fingerprint = its setup.sh and engine.env.
+
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { MachineError } from "./errors.js";
+import type { Machines } from "./file.js";
+import { asksForRecordedImage, findImage, fingerprint, readImages, recordImage, type ImageRecord } from "./images.js";
+import { rentedMachine, withRentedMachine, type Lease, type RentedSession, type WithRentedOptions } from "./lease.js";
+import type { AwsProvision } from "./providers/aws.js";
+import { RUNPOD_IMAGE_PLACE } from "./providers/runpod.js";
+import { realSleep, runCommand, said, type CommandRunner, type Provision, type ProvisionerDeps } from "./provision.js";
+import { shellPath, type ExecInput, type ExecResult } from "./ssh.js";
+
+/** What a recipe's steps get: the builder (or a machine just booted from the image), reached over SSH. */
+export interface RecipeContext {
+  /** Runs a shell command line on the machine. */
+  exec: (command: string, input?: ExecInput) => Promise<ExecResult>;
+  /** Runs it and returns stdout; a non-zero exit throws with its last stderr line. */
+  run: (command: string, input?: ExecInput) => Promise<string>;
+  destination: string;
+  signal: AbortSignal;
+  log: (line: string) => void;
+}
+
+/** Files whose contents (in order) and words that make a recipe's fingerprint; or a string, hashed as it is. */
+export type FingerprintInputs = string | { files: string[]; text?: string };
+
+export interface ImageRecipe {
+  /** The recipe recorded with the image: a role ("remotion") or a name of its own. */
+  name: string;
+  /** What the image installs: a changed input makes the recorded image stale. */
+  fingerprint: FingerprintInputs;
+  /** Installs the role on a clean machine. Throws when it fails. */
+  install(context: RecipeContext): Promise<void>;
+  /** Checks what was installed answers (an engine's version, a tool's --help). Throws when it does not. */
+  verify(context: RecipeContext): Promise<void>;
+  /**
+   * Directories to read once, in parallel, right after a machine boots from
+   * the image: a disk born from a snapshot fetches each block on first read,
+   * so the first job is slow unless these are read before it (node_modules,
+   * the engine's binaries, a browser).
+   */
+  warmUp?: string[];
+  /** What a build takes, measured: seconds of builder time, and the image's size. */
+  estimate?: { buildSeconds?: number; installSeconds?: number; imageGb?: number };
+}
+
+/** The provider's image step. One per provider; AWS is built in. */
+export interface ImageMaker {
+  /** The place an image of this builder is recorded for (an AWS region). */
+  place(spec: Provision, lease: Lease): string;
+  /** The account it will belong to, when the provider can say. */
+  account?(spec: Provision, place: string): Promise<string | undefined>;
+  /** Takes the image of the builder, consistently (AWS: with a reboot). */
+  create(spec: Provision, request: { instance: string; place: string; name: string; description: string; tags: Record<string, string>; signal?: AbortSignal }): Promise<string>;
+  /** Resolves once the image can be started from; throws when it failed. */
+  waitAvailable(spec: Provision, image: { id: string; place: string }, signal?: AbortSignal): Promise<{ sizeGb?: number }>;
+  /** Deletes the image and its own snapshots; returns the snapshots deleted. Resolves when it is already gone. */
+  remove(spec: Provision, image: { id: string; place: string }): Promise<{ snapshots: string[] }>;
+}
+
+export type ImageMakers = Readonly<Record<string, (deps: ProvisionerDeps) => ImageMaker>>;
+
+/** The tags an image this package built carries. */
+export const IMAGE_TAGS = { recipe: "av-recipe", fingerprint: "av-fingerprint", commit: "av-commit", machine: "av-built-on" } as const;
+
+/** The recipe's fingerprint: its files' contents (relative to `root`) and its words. */
+export function recipeFingerprint(recipe: Pick<ImageRecipe, "fingerprint">, root = process.cwd()): string {
+  const inputs = recipe.fingerprint;
+  if (typeof inputs === "string") return fingerprint([inputs]);
+  if (inputs.files.length === 0 && inputs.text === undefined) throw new MachineError("bad-recipe", "a recipe's fingerprint needs files or text");
+  return fingerprint([
+    ...inputs.files.map((f) => {
+      try {
+        return readFileSync(path.resolve(root, f));
+      } catch (e) {
+        throw new MachineError("bad-recipe", `the recipe's fingerprint file ${f} cannot be read: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }),
+    ...(inputs.text !== undefined ? [inputs.text] : []),
+  ]);
+}
+
+/** A shell command that reads every file under the directories once, many at a time; a missing directory is skipped. */
+export function warmUpCommand(directories: string[], parallel = 16): string {
+  const each = directories.map((d) => `( [ -d ${shellPath(d)} ] && find ${shellPath(d)} -type f -print0 | xargs -0 -r -P ${parallel} -n 64 cat > /dev/null 2>&1 ) &`);
+  return `${each.join(" ")} wait; true`;
+}
+
+/**
+ * Reads the recipe's warm-up directories on a machine just booted from its
+ * image. Never fatal: a warm-up that fails only leaves the first job slower.
+ * Start it without awaiting to overlap it with sending the batch's files.
+ */
+export async function warmUp(
+  session: Pick<RentedSession, "exec" | "destination"> & { signal?: AbortSignal },
+  recipe: Pick<ImageRecipe, "warmUp">,
+  options: { parallel?: number; now?: () => number } = {},
+): Promise<{ ok: boolean; seconds: number; skipped?: true }> {
+  const now = options.now ?? Date.now;
+  if (!recipe.warmUp || recipe.warmUp.length === 0) return { ok: true, seconds: 0, skipped: true };
+  const t0 = now();
+  const answer = await session.exec(session.destination, warmUpCommand(recipe.warmUp, options.parallel), session.signal ? { signal: session.signal } : {}).catch(() => ({ code: 1 }));
+  return { ok: answer.code === 0, seconds: (now() - t0) / 1000 };
+}
+
+/** The places a block's machine can start in, in the order a start tries them. */
+export function imagePlaces(spec: Provision): string[] {
+  if (spec.provider === "runpod") return [RUNPOD_IMAGE_PLACE];
+  const s = spec as Partial<AwsProvision>;
+  return s.regions ?? (s.region ? [s.region] : []);
+}
+
+// ---------------------------------------------------------------- AWS
+
+const AWS_IMAGE_NAME_BAD = /[^A-Za-z0-9()[\] ./'@_-]/g;
+
+export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
+  const run: CommandRunner = deps.run ?? runCommand;
+  const sleep = deps.sleep ?? realSleep;
+  const call = async (spec: Provision, region: string, args: string[], signal?: AbortSignal) => {
+    const profile = (spec as AwsProvision).profile;
+    return run("aws", [...args, "--region", region, "--output", "json", ...(profile ? ["--profile", profile] : [])], signal ? { signal } : {});
+  };
+  const must = async <T>(spec: Provision, region: string, args: string[], signal?: AbortSignal): Promise<T> => {
+    const r = await call(spec, region, args, signal);
+    if (r.code !== 0) throw new MachineError("provider-failed", `aws ${args.slice(0, 2).join(" ")} failed in ${region}: ${said(r.stderr)}`);
+    const clean = r.stdout.replace(/\r/g, "").trim();
+    return (clean ? JSON.parse(clean) : {}) as T;
+  };
+  type Described = { Images?: { State?: string; StateReason?: { Message?: string }; BlockDeviceMappings?: { Ebs?: { SnapshotId?: string; VolumeSize?: number } }[] }[] };
+  const describe = async (spec: Provision, region: string, id: string) => {
+    const r = await call(spec, region, ["ec2", "describe-images", "--image-ids", id]);
+    if (r.code !== 0) {
+      if (/InvalidAMIID\.(NotFound|Unavailable)/.test(r.stderr)) return undefined;
+      throw new MachineError("provider-failed", `aws ec2 describe-images failed in ${region}: ${said(r.stderr)}`);
+    }
+    return (JSON.parse(r.stdout.replace(/\r/g, "").trim() || "{}") as Described).Images?.[0];
+  };
+  return {
+    place: (_spec, lease) => lease.region!,
+    async account(spec, region) {
+      const r = await call(spec, region, ["sts", "get-caller-identity"]).catch(() => null);
+      if (!r || r.code !== 0) return undefined;
+      try {
+        return (JSON.parse(r.stdout.replace(/\r/g, "").trim()) as { Account?: string }).Account;
+      } catch {
+        return undefined;
+      }
+    },
+    async create(spec, request) {
+      const tags = Object.entries({ Name: request.name, ...request.tags }).map(([Key, Value]) => ({ Key, Value }));
+      const made = await must<{ ImageId?: string }>(spec, request.place, [
+        "ec2", "create-image", "--instance-id", request.instance,
+        "--name", request.name.replace(AWS_IMAGE_NAME_BAD, "-").slice(0, 128),
+        "--description", request.description.slice(0, 255),
+        // a consistent disk: AWS stops the system cleanly before the snapshot (an image of a running disk was corrupt)
+        "--reboot",
+        "--tag-specifications", JSON.stringify(["image", "snapshot"].map((ResourceType) => ({ ResourceType, Tags: tags }))),
+      ], request.signal);
+      if (!made.ImageId) throw new MachineError("provider-failed", `aws ec2 create-image did not say the image it made of ${request.instance}`);
+      return made.ImageId;
+    },
+    async waitAvailable(spec, image, signal) {
+      // the CLI's waiter gives up after 10 minutes; a large disk takes longer, so wait in rounds (an hour at most)
+      for (let round = 0; round < 6; round++) {
+        signal?.throwIfAborted();
+        await call(spec, image.place, ["ec2", "wait", "image-available", "--image-ids", image.id], signal);
+        const found = await describe(spec, image.place, image.id);
+        const state = found?.State ?? "missing";
+        if (state === "available") {
+          const sizes = (found!.BlockDeviceMappings ?? []).map((m) => m.Ebs?.VolumeSize ?? 0);
+          const sizeGb = sizes.reduce((a, b) => a + b, 0);
+          return sizeGb > 0 ? { sizeGb } : {};
+        }
+        if (state !== "pending") throw new MachineError("image-failed", `AWS image ${image.id} in ${image.place} is ${state}${found?.StateReason?.Message ? `: ${found.StateReason.Message}` : ""}`);
+        await sleep(15_000);
+      }
+      throw new MachineError("image-failed", `AWS image ${image.id} in ${image.place} was still pending after an hour`);
+    },
+    async remove(spec, image) {
+      const found = await describe(spec, image.place, image.id);
+      if (!found) return { snapshots: [] };
+      const snapshots = (found.BlockDeviceMappings ?? []).map((m) => m.Ebs?.SnapshotId).filter((s): s is string => Boolean(s));
+      await must(spec, image.place, ["ec2", "deregister-image", "--image-id", image.id]);
+      for (const s of snapshots) await must(spec, image.place, ["ec2", "delete-snapshot", "--snapshot-id", s]);
+      return { snapshots };
+    },
+  };
+}
+
+/** The providers whose images this package can build. RunPod is not one yet. */
+export const BUILT_IN_IMAGE_MAKERS: ImageMakers = Object.freeze({ aws: awsImageMaker });
+
+// ---------------------------------------------------------------- build
+
+export interface BuildImageOptions extends Omit<WithRentedOptions, "images"> {
+  machines: Machines;
+  /** The rented machine of the file to build on: its block says the provider, the types and the place. */
+  machine: string;
+  recipe: ImageRecipe;
+  /** The installation's images record (the library's .render/images.json). */
+  record: string;
+  /** Where the recipe's fingerprint files are read from; default the current directory. */
+  root?: string;
+  /** The commit of the code installed: tagged and recorded. */
+  commit?: string;
+  /** Delete the image this one replaces (and its snapshots) once the new one is available. Default true. */
+  deleteReplaced?: boolean;
+  imageMakers?: ImageMakers;
+}
+
+export type BuildResult =
+  | {
+    status: "built";
+    record: ImageRecord;
+    /** The builder: how long it lived and what it cost. */
+    seconds: number;
+    cost: number;
+    lease: Lease;
+    verified: true;
+    /** The image this one replaced, and whether it is gone. */
+    replaced?: { image: string; deleted: boolean; snapshots: string[]; problem?: string };
+  }
+  | { status: "unsupported"; provider: string; reason: string };
+
+const UNSUPPORTED: Record<string, string> = {
+  runpod: "RunPod starts from public Docker images; building one in a registry is a later option. The role installs at start.",
+};
+
+function recipeContext(session: RentedSession, log: (line: string) => void): RecipeContext {
+  const exec = (command: string, input: ExecInput = {}) => session.exec(session.destination, command, { signal: session.signal, ...input });
+  return {
+    exec,
+    async run(command, input) {
+      const r = await exec(command, input);
+      if (r.code !== 0) throw new MachineError("recipe-failed", `${command.slice(0, 80)} exited ${r.code}: ${said(r.stderr.split(/\r?\n/).filter(Boolean).pop() ?? "")}`);
+      return r.stdout;
+    },
+    destination: session.destination,
+    signal: session.signal,
+    log,
+  };
+}
+
+const stamp = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
+
+/**
+ * Builds the recipe's image on a clean machine started from the base image,
+ * records it, and always deletes the builder (also on a failure or Ctrl-C).
+ * An image that never became available is deleted before the error is thrown.
+ * Only a call to this builds: `ensureImage` never does.
+ */
+export async function buildImage(options: BuildImageOptions): Promise<BuildResult> {
+  const { machines, recipe } = options;
+  const machine = rentedMachine(machines, options.machine);
+  const spec = machine.provision!;
+  const makers = options.imageMakers ?? BUILT_IN_IMAGE_MAKERS;
+  const makerOf = makers[spec.provider];
+  if (!makerOf) {
+    return { status: "unsupported", provider: spec.provider, reason: UNSUPPORTED[spec.provider] ?? `building an image on ${spec.provider} is not supported` };
+  }
+  if (!asksForRecordedImage(spec.image)) {
+    throw new MachineError("image-declared", `${machine.name} names its image in the machines file; set "image": "auto" to start from images this installation builds`);
+  }
+  const fp = recipeFingerprint(recipe, options.root);
+  const maker = makerOf(options.deps ?? {});
+  const log = options.deps?.log ?? (() => undefined);
+  const now = options.now ?? Date.now;
+  let recorded: ImageRecord | undefined;
+  let replaced: ImageRecord | undefined;
+
+  // no `images`: the builder starts from the base image, never from the image it replaces
+  const done = await withRentedMachine(machines, machine.name, async (session) => {
+    const context = recipeContext(session, log);
+    log(`image: installing ${recipe.name} on ${machine.name} (${session.lease.id})`);
+    await recipe.install(context);
+    log(`image: verifying ${recipe.name}`);
+    await recipe.verify(context);
+    const place = maker.place(spec, session.lease);
+    const account = await maker.account?.(spec, place);
+    const built = now();
+    const name = `av-${recipe.name}-${options.commit ? `${options.commit}-` : ""}${stamp(built)}`;
+    log(`image: taking ${name} of ${session.lease.id} (with a reboot)`);
+    const id = await maker.create(spec, {
+      instance: session.lease.id,
+      place,
+      name,
+      description: `${recipe.name} installed by @av/machines${options.commit ? ` at commit ${options.commit}` : ""}`,
+      tags: {
+        [IMAGE_TAGS.recipe]: recipe.name,
+        [IMAGE_TAGS.fingerprint]: fp,
+        ...(options.commit ? { [IMAGE_TAGS.commit]: options.commit } : {}),
+        [IMAGE_TAGS.machine]: machine.name,
+      },
+      signal: session.signal,
+    });
+    let size: { sizeGb?: number };
+    try {
+      size = await maker.waitAvailable(spec, { id, place }, session.signal);
+    } catch (e) {
+      // never leave a half-made image billing its snapshots
+      await maker.remove(spec, { id, place }).catch((removeError: unknown) => {
+        throw new MachineError("image-left", `${message(e)}; and image ${id} in ${place} could not be deleted: ${message(removeError)}`);
+      });
+      throw e;
+    }
+    log(`image: ${id} available in ${place}`);
+    recorded = {
+      provider: spec.provider,
+      place,
+      recipe: recipe.name,
+      image: id,
+      fingerprint: fp,
+      built: new Date(built).toISOString(),
+      ...(account ? { account } : {}),
+      ...(options.commit ? { commit: options.commit } : {}),
+      ...(size.sizeGb ? { sizeGb: size.sizeGb } : {}),
+    };
+    // recorded at once: should deleting the builder fail, the image is still known
+    replaced = recordImage(options.record, recorded);
+    return id;
+  }, { ...options, owner: options.owner ?? `image:${recipe.name}` });
+
+  const record: ImageRecord = { ...recorded!, cost: round(done.cost) };
+  recordImage(options.record, record);
+  const result: Extract<BuildResult, { status: "built" }> = { status: "built", record, seconds: done.seconds, cost: done.cost, lease: done.lease, verified: true };
+
+  const old = replaced as ImageRecord | undefined;
+  if (old && old.image !== record.image) {
+    const sameAccount = !old.account || !record.account || old.account === record.account;
+    if (options.deleteReplaced === false) result.replaced = { image: old.image, deleted: false, snapshots: [] };
+    else if (!sameAccount) result.replaced = { image: old.image, deleted: false, snapshots: [], problem: `it belongs to account ${old.account}, not ${record.account}` };
+    else {
+      try {
+        const removed = await maker.remove(spec, { id: old.image, place: old.place });
+        result.replaced = { image: old.image, deleted: true, snapshots: removed.snapshots };
+        log(`image: deleted the replaced ${old.image}${removed.snapshots.length ? ` and ${removed.snapshots.join(", ")}` : ""}`);
+      } catch (e) {
+        result.replaced = { image: old.image, deleted: false, snapshots: [], problem: message(e) };
+      }
+    }
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------- ensure
+
+export interface EnsureImageOptions {
+  machines: Machines;
+  machine: string;
+  recipe: ImageRecipe;
+  record: string;
+  root?: string;
+  /**
+   * What the estimate is made from. Dollars per GB-month of a snapshot (the
+   * caller reads the provider's price); builder $/h, default the block's
+   * maxPerHour (the most it may cost). Seconds and size default to the
+   * recipe's estimate, else 900 s and 30 GB.
+   */
+  estimate: { pricePerGbMonth: number; pricePerHour?: number; buildSeconds?: number; installSeconds?: number; imageGb?: number };
+  imageMakers?: ImageMakers;
+}
+
+export type EnsureResult =
+  | { action: "use"; source: "recorded"; record: ImageRecord; fingerprint: string; place: string }
+  | { action: "use"; source: "declared"; image: string | Record<string, string> }
+  | {
+    action: "build" | "install-at-start";
+    /** missing: no record for the place; stale: the record's fingerprint is not this recipe's. */
+    reason: "missing" | "stale";
+    fingerprint: string;
+    place: string;
+    /** The stale record, which a build replaces. */
+    current?: ImageRecord;
+    /**
+     * build: the builder's time and cost, and what the image costs each month.
+     * install-at-start: the minutes each start loses, nothing to pay.
+     */
+    estimate: { seconds: number; cost: { build: number; monthly: number } };
+    /** The other way, with its estimate. */
+    alternative?: { action: "install-at-start"; seconds: number };
+    /** Why it cannot be built, when it cannot. */
+    unsupported?: string;
+  };
+
+/**
+ * Whether the installation's image for the machine and recipe still matches
+ * (its first place, the one a start tries first). It builds nothing: a
+ * missing or stale image comes back as what to do and what it would cost, for
+ * the tool to ask the operator, and then call `buildImage`.
+ */
+export function ensureImage(options: EnsureImageOptions): EnsureResult {
+  const machine = rentedMachine(options.machines, options.machine);
+  const spec = machine.provision!;
+  if (!asksForRecordedImage(spec.image)) return { action: "use", source: "declared", image: spec.image as string | Record<string, string> };
+  const fp = recipeFingerprint(options.recipe, options.root);
+  const place = imagePlaces(spec)[0];
+  if (!place) throw new MachineError("bad-machines-file", `${machine.name} names no place to start in`);
+  const current = findImage(readImages(options.record), { provider: spec.provider, place, recipe: options.recipe.name });
+  if (current && current.fingerprint === fp) return { action: "use", source: "recorded", record: current, fingerprint: fp, place };
+  const e = options.estimate;
+  const reason = current ? "stale" as const : "missing" as const;
+  const installSeconds = e.installSeconds ?? options.recipe.estimate?.installSeconds ?? 240;
+  const buildable = Boolean((options.imageMakers ?? BUILT_IN_IMAGE_MAKERS)[spec.provider]);
+  if (!buildable) {
+    return {
+      action: "install-at-start", reason, fingerprint: fp, place, ...(current ? { current } : {}),
+      estimate: { seconds: installSeconds, cost: { build: 0, monthly: 0 } },
+      unsupported: UNSUPPORTED[spec.provider] ?? `building an image on ${spec.provider} is not supported`,
+    };
+  }
+  const seconds = e.buildSeconds ?? options.recipe.estimate?.buildSeconds ?? 900;
+  const gb = e.imageGb ?? options.recipe.estimate?.imageGb ?? current?.sizeGb ?? 30;
+  const perHour = e.pricePerHour ?? spec.maxPerHour;
+  return {
+    action: "build", reason, fingerprint: fp, place, ...(current ? { current } : {}),
+    estimate: { seconds, cost: { build: round((seconds * perHour) / 3600), monthly: round(gb * e.pricePerGbMonth) } },
+    alternative: { action: "install-at-start", seconds: installSeconds },
+  };
+}
+
+const round = (dollars: number) => Math.round(dollars * 10000) / 10000;
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
