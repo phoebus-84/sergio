@@ -123,6 +123,44 @@ test("aws: zones in the declared order; every zone full is no-capacity; the CLI 
   await assert.rejects(awsProvisioner({ run: ec2.run }).start(spec, { machine: "c" }), code("no-credentials"));
 });
 
+test("aws: an image \"auto\" or absent is this installation's for the region, else baseImage, else the latest Ubuntu for the type's architecture", async () => {
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  ec2.spot.set("c7g.16xlarge", { "eu-north-1a": 0.5 });
+  const base: AwsProvision = { ...CPU, image: "auto" };
+  const amiOf = () => {
+    const c = ec2.calls.filter((x) => x[2] === "run-instances").pop()!;
+    return c[c.indexOf("--image-id") + 1];
+  };
+  const p = awsProvisioner({ run: ec2.run });
+  const recorded = await p.start(base, { machine: "c", imageFor: (place) => (place === "eu-north-1" ? { id: "ami-0prepared00", fingerprint: "sha256:x" } : undefined) });
+  assert.deepEqual(recorded.image, { id: "ami-0prepared00", source: "recorded", fingerprint: "sha256:x" });
+  assert.equal(amiOf(), "ami-0prepared00");
+  const declaredBase = await p.start({ ...base, baseImage: "ami-0base000000" }, { machine: "c", imageFor: () => undefined });
+  assert.deepEqual(declaredBase.image, { id: "ami-0base000000", source: "base" });
+  const { image: _image, ...noImage } = base;
+  const ubuntu = await p.start(noImage as AwsProvision, { machine: "c" });
+  assert.deepEqual(ubuntu.image, { id: "ami-0amd64new000000", source: "base" });
+  const graviton = await p.start({ ...(noImage as AwsProvision), types: ["c7g.16xlarge"] }, { machine: "c" });
+  assert.equal(graviton.image.id, "ami-0arm64new000000");
+  const declared = await p.start(CPU, { machine: "c", imageFor: () => ({ id: "ami-0ignored000" }) });
+  assert.deepEqual(declared.image, { id: "ami-0123456789abcdef0", source: "declared" });
+});
+
+test("runpod: an image \"auto\" or absent is this installation's, else baseImage", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  const { image: _image, ...noImage } = GPU;
+  const spec = { ...noImage, baseImage: "runpod/pytorch:base" } as RunPodProvision;
+  const mine = await p.start({ ...spec, image: "auto" }, { machine: "g", publicKey: "k", imageFor: (place) => (place === "runpod" ? { id: "registry.example/studio-gpu:3" } : undefined) });
+  assert.deepEqual(mine.image, { id: "registry.example/studio-gpu:3", source: "recorded" });
+  const base = await p.start(spec, { machine: "g", publicKey: "k" });
+  assert.deepEqual(base.image, { id: "runpod/pytorch:base", source: "base" });
+  const images = rp.requests.filter((r) => r.method === "POST").map((r) => (r.body as { image: string }).image);
+  assert.deepEqual(images, ["registry.example/studio-gpu:3", "runpod/pytorch:base"]);
+});
+
 test("aws: on-demand uses the declared price and lets AWS pick the zone; stop terminates and waits; list finds ours", async () => {
   const ec2 = fakeAws();
   const spec: AwsProvision = { provider: "aws", type: "g6.xlarge", market: "on-demand", pricePerHour: 0.8, image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", maxPerHour: 1, profile: "studio" };

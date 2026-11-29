@@ -4,13 +4,16 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { leftovers, parseMachines, readLeases, startRented, stopRented, withRentedMachine, type Exec, type SignalSource } from "../src/index.js";
+import {
+  fingerprint, leftovers, parseMachines, readImages, readLeases, recordImage, startRented, stopRented, withRentedMachine, type Exec, type SignalSource,
+} from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "./cloud-fakes.js";
 
 const MACHINES = parseMachines({
   machines: {
     "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 20, maxPerHour: 1 }, roles: { comfyui: {} } },
     "cloud-cpu": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", maxPerHour: 1 }, roles: { "heavy-cpu": {} } },
+    "cloud-engine": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", image: "auto", region: "eu-north-1", user: "ubuntu", maxPerHour: 1 }, roles: { remotion: {} } },
     "home-box": { ssh: "home-box", roles: { comfyui: {} } },
   },
 });
@@ -134,6 +137,30 @@ test("a start that fails after the machine exists deletes it and leaves no lease
   await assert.rejects(startRented(MACHINES, "cloud-gpu", t.options), /no direct SSH address/);
   assert.deepEqual(leaseFiles(t.stateDir), []);
   assert.ok([...t.rp.pods.values()].every((p) => p.deleted));
+});
+
+test("images are the installation's: recorded per provider, place and recipe, with the fingerprint of what they installed", async () => {
+  const t = setup();
+  const file = path.join(path.dirname(t.stateDir), "images.json");
+  const recipe = fingerprint(["#!/bin/sh\ninstall the engine\n", "ENGINE=1\n"]);
+  assert.equal(recipe, fingerprint(["#!/bin/sh\ninstall the engine\n", "ENGINE=1\n"]));
+  assert.notEqual(recipe, fingerprint(["#!/bin/sh\ninstall the engine\nENGINE=1\n"]));
+  const record = { provider: "aws", place: "eu-north-1", recipe: "remotion", image: "ami-0prepared01", fingerprint: recipe, built: "2026-11-29T09:00:00Z" };
+  assert.equal(recordImage(file, record), undefined);
+  // a rebuild replaces the record and hands back the old one, to delete
+  assert.equal(recordImage(file, { ...record, image: "ami-0prepared02" })?.image, "ami-0prepared01");
+  assert.deepEqual(readImages(file).map((r) => r.image), ["ami-0prepared02"]);
+
+  const fresh = await startRented(MACHINES, "cloud-engine", { ...t.options, images: { file, recipe: "remotion", fingerprint: recipe } });
+  assert.deepEqual(fresh.lease.image, { id: "ami-0prepared02", source: "recorded", fingerprint: recipe });
+  const old = await startRented(MACHINES, "cloud-engine", { ...t.options, images: { file, recipe: "remotion", fingerprint: fingerprint(["changed"]) } });
+  assert.equal(old.lease.image!.stale, true);
+  // no record for this recipe: the base image, and the role installs at start
+  const none = await startRented(MACHINES, "cloud-engine", { ...t.options, images: { file, recipe: "blender" } });
+  assert.equal(none.lease.image!.source, "base");
+  for (const r of [fresh, old, none]) await stopRented(MACHINES, r.lease, t.options);
+  writeFileSync(file, JSON.stringify({ images: [{ provider: "aws" }] }));
+  assert.throws(() => readImages(file), /images\[0\].place: required/);
 });
 
 test("leftovers lists the leases and the providers' instances tagged as ours, saying which have no lease", async () => {

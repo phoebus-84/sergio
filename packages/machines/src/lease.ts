@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { MachineError } from "./errors.js";
 import { findMachine, type Machine, type Machines } from "./file.js";
+import { findImage, readImages, type ChosenImage } from "./images.js";
 import { realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started } from "./provision.js";
 import { provisionerFor } from "./providers.js";
 import { sshExec, type Exec } from "./ssh.js";
@@ -30,6 +31,8 @@ export interface Lease {
   owner?: string;
   /** Set once the provider gave it. */
   address?: RentedAddress;
+  /** The image it started from; `stale` when a recorded image's fingerprint is not the one asked for. */
+  image?: ChosenImage & { stale?: boolean };
   /** The lease file. */
   file: string;
 }
@@ -47,6 +50,14 @@ export interface RentOptions extends LeaseOptions {
   /** The SSH public key the machine lets in; default ~/.ssh/id_ed25519.pub, else id_rsa.pub. */
   publicKey?: string;
   signal?: AbortSignal;
+  /**
+   * This installation's prepared images (the library's .render/images.json),
+   * used when the block's image is "auto" or absent: the record for the
+   * provider, the place and `recipe` (default the machine's name). With
+   * `fingerprint`, a recorded image built from something else is reported
+   * stale (it is still used: rebuilding or updating it is the caller's call).
+   */
+  images?: { file: string; recipe?: string; fingerprint?: string };
 }
 
 export interface Rented {
@@ -118,6 +129,12 @@ export async function startRented(machines: Machines, name: string, options: Ren
   const provisioner = provisionerFor(spec, options.deps, options.providers);
   const now = options.now ?? Date.now;
   const publicKey = options.publicKey ?? defaultPublicKey();
+  const records = options.images ? readImages(options.images.file) : [];
+  const recipe = options.images?.recipe ?? machine.name;
+  const imageFor = (place: string) => {
+    const found = findImage(records, { provider: spec.provider, place, recipe });
+    return found ? { id: found.image, fingerprint: found.fingerprint } : undefined;
+  };
   let lease: Lease | null = null;
   const record = (created: Created) => {
     lease = writeLease(options.stateDir, {
@@ -138,6 +155,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
       ...(publicKey ? { publicKey } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
       onCreated: record,
+      imageFor,
     });
   } catch (e) {
     const left = lease as Lease | null;
@@ -153,7 +171,13 @@ export async function startRented(machines: Machines, name: string, options: Ren
   }
   if (!lease) record(started);
   const { file: _file, ...body } = lease as unknown as Lease;
-  const full = writeLease(options.stateDir, { ...body, pricePerHour: started.pricePerHour, address: started.address });
+  const stale = started.image.source === "recorded" && options.images?.fingerprint !== undefined && started.image.fingerprint !== options.images.fingerprint;
+  const full = writeLease(options.stateDir, {
+    ...body,
+    pricePerHour: started.pricePerHour,
+    address: started.address,
+    image: { ...started.image, ...(stale ? { stale } : {}) },
+  });
   return { machine, lease: full, address: started.address, started };
 }
 

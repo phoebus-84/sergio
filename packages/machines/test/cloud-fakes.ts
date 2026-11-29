@@ -95,6 +95,10 @@ export function fakeAws(): FakeAws {
         const prices = fake.spot.get(arg("--instance-types")!) ?? {};
         return ok({ SpotPriceHistory: Object.entries(prices).map(([AvailabilityZone, p]) => ({ AvailabilityZone, SpotPrice: String(p), Timestamp: "2026-11-29T10:00:00Z" })) });
       }
+      if (verb === "describe-images" && args.includes("--owners")) {
+        const arch = /noble-24\.04-(\w+)-server/.exec(arg("--filters")!)?.[1];
+        return ok({ Images: [{ ImageId: `ami-0${arch}old000000`, CreationDate: "2026-01-01T00:00:00Z" }, { ImageId: `ami-0${arch}new000000`, CreationDate: "2026-11-01T00:00:00Z" }] });
+      }
       if (verb === "describe-images") return ok({ Images: [{ RootDeviceName: "/dev/sda1" }] });
       if (verb === "run-instances") {
         const type = arg("--instance-type")!;

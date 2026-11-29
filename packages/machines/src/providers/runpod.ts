@@ -8,6 +8,7 @@
 
 import { MachineError } from "../errors.js";
 import { environment, flag, matching, oneOf, positiveInteger, text, texts, url } from "../fields.js";
+import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
   instanceName, NAME_PREFIX, realSleep, said,
   type Created, type HttpClient, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started,
@@ -26,7 +27,10 @@ export interface RunPodProvision extends Provision {
   gpuCount?: number;
   /** Fewest vCPUs per GPU. */
   minVcpu?: number;
-  image: string;
+  /** A public image, or "auto"/absent: this installation's prepared image, else `baseImage`. */
+  image?: string;
+  /** The public image to start from when none is prepared (the role installs at start). */
+  baseImage?: string;
   /** The container disk, deleted with the pod. */
   diskGb: number;
   /** Variables for the pod; no secrets. */
@@ -92,10 +96,13 @@ function client(deps: ProvisionerDeps) {
 
 const priceOf = (pod: Pod) => Number(pod.cost ?? pod.costPerHr);
 
-function podRequest(spec: RunPodProvision, type: string, machine: string, publicKey: string) {
+/** The place a RunPod image is recorded for: images are pulled from a registry, the same in every data centre. */
+export const RUNPOD_IMAGE_PLACE = "runpod";
+
+function podRequest(spec: RunPodProvision, image: string, type: string, machine: string, publicKey: string) {
   return {
     name: instanceName(machine),
-    image: spec.image,
+    image,
     cloud: spec.cloud ?? "SECURE",
     disk: spec.diskGb,
     ports: ["22/tcp"],
@@ -138,11 +145,17 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     async start(block, options): Promise<Started> {
       const spec = block as RunPodProvision;
       if (!options.publicKey) throw new MachineError("provider-failed", "a RunPod pod needs the SSH public key to let in (none was given)");
+      const recorded = asksForRecordedImage(spec.image) ? options.imageFor?.(RUNPOD_IMAGE_PLACE) : undefined;
+      const image: ChosenImage = !asksForRecordedImage(spec.image)
+        ? { id: spec.image!, source: "declared" }
+        : recorded
+          ? { id: recorded.id, source: "recorded", ...(recorded.fingerprint ? { fingerprint: recorded.fingerprint } : {}) }
+          : { id: spec.baseImage!, source: "base" };
       const skipped: Started["skipped"] = [];
       let priceOnly = true;
       for (const type of spec.gpuTypes) {
         options.signal?.throwIfAborted();
-        const made = await api(spec, "POST", "/pods", podRequest(spec, type, options.machine, options.publicKey), options.signal);
+        const made = await api(spec, "POST", "/pods", podRequest(spec, image.id, type, options.machine, options.publicKey), options.signal);
         if (made.status !== 200 && made.status !== 201) {
           priceOnly = false;
           skipped.push({ what: type, reason: `no stock (${made.status}${made.detail ? `: ${made.detail}` : ""})` });
@@ -174,7 +187,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             const now = await api(spec, "GET", `/pods/${encodeURIComponent(pod.id)}`, undefined, options.signal);
             const direct = (now.json as Pod | null)?.ssh?.direct;
             if (direct?.host && direct.port) {
-              return { ...created, address: { host: direct.host, port: Number(direct.port), user: spec.user ?? "root" }, skipped };
+              return { ...created, address: { host: direct.host, port: Number(direct.port), user: spec.user ?? "root" }, image, skipped };
             }
             await sleep(POLL_MS);
           }
@@ -216,6 +229,7 @@ export const runpod: ProviderDefinition = {
     gpuCount: positiveInteger,
     minVcpu: positiveInteger,
     image: text,
+    baseImage: text,
     diskGb: positiveInteger,
     env: environment,
     regions: texts,
@@ -226,10 +240,15 @@ export const runpod: ProviderDefinition = {
     user: text,
     api: url,
   },
-  required: ["gpuTypes", "image", "diskGb"],
+  required: ["gpuTypes", "diskGb"],
   check(block) {
+    const problems: string[] = [];
     const both = ((block.regions as string[] | undefined) ?? []).filter((r) => ((block.excludeRegions as string[] | undefined) ?? []).includes(r));
-    return both.length > 0 ? [`${both.join(", ")} both allowed and excluded`] : [];
+    if (both.length > 0) problems.push(`${both.join(", ")} both allowed and excluded`);
+    if (asksForRecordedImage(block.image) && block.baseImage === undefined) {
+      problems.push(".baseImage: required when image is \"auto\" or absent (the public image to start from when none is prepared)");
+    }
+    return problems;
   },
   create: runpodProvisioner,
 };

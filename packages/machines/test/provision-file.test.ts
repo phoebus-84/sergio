@@ -83,6 +83,15 @@ test("a provision block is checked against its provider's fields; secrets and un
   assert.match(problems({ machines: { x: { provision: { provider: "runpod", gpuTypes: ["X"], image: "x", maxPerHour: 1 } } } }), /machines.x.provision.diskGb: required/);
 });
 
+test("an image may be absent or \"auto\": this installation's prepared image (RunPod then needs a baseImage)", () => {
+  const aws = { provider: "aws", type: "c8a.24xlarge", market: "spot", region: "eu-north-1", user: "ubuntu", maxPerHour: 1 };
+  assert.equal(problems({ machines: { a: { provision: aws }, b: { provision: { ...aws, image: "auto", baseImage: "ami-0123456789abcdef0" } } } }), "");
+  assert.match(problems({ machines: { a: { provision: { ...aws, baseImage: "auto" } } } }), /a.provision.baseImage: is not an AMI id/);
+  const gpu = { provider: "runpod", gpuTypes: ["X"], diskGb: 20, maxPerHour: 1 };
+  assert.equal(problems({ machines: { g: { provision: { ...gpu, image: "auto", baseImage: "runpod/pytorch:1.0.2" } } } }), "");
+  assert.match(problems({ machines: { g: { provision: gpu } } }), /g.provision.baseImage: required when image is "auto" or absent/);
+});
+
 test("routing never picks a rented machine: not by prefer, not by a service search, not by auto", async () => {
   const machines = parseMachines(RENTED, "machines.json");
   // a service role is looked for on its machines: the home one only

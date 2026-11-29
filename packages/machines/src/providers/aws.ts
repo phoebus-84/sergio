@@ -7,9 +7,10 @@
 
 import { MachineError } from "../errors.js";
 import { either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
+import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
   instanceName, MACHINE_TAG, runCommand, said,
-  type CommandRunner, type Created, type PriceQuote, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started,
+  type CommandRunner, type Created, type PriceQuote, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StartOptions,
 } from "../provision.js";
 
 export interface AwsProvision extends Provision {
@@ -21,8 +22,13 @@ export interface AwsProvision extends Provision {
   market?: "spot" | "on-demand";
   /** "auto": every zone of the region, cheapest spot price first; or zones in order. Absent: AWS picks. */
   zones?: "auto" | string[];
-  /** The machine image: an AMI id, or one per region. */
-  image: string | Record<string, string>;
+  /**
+   * The machine image: an AMI id, or one per region; or "auto"/absent: this
+   * installation's prepared image for the region, else `baseImage`.
+   */
+  image?: string | Record<string, string>;
+  /** The image to start from when none is prepared (the role installs at start). Default: the latest Ubuntu 24.04 LTS for the type's architecture. */
+  baseImage?: string | Record<string, string>;
   /** The root disk, deleted with the instance. Absent: the image's own size. */
   diskGb?: number;
   /** One region, or `regions` in order. */
@@ -51,7 +57,12 @@ const NO_CREDENTIALS = /UnauthorizedOperation|AuthFailure|Unable to locate crede
 
 const typesOf = (s: AwsProvision) => s.types ?? (s.type ? [s.type] : []);
 const regionsOf = (s: AwsProvision) => s.regions ?? (s.region ? [s.region] : []);
-const imageIn = (s: AwsProvision, region: string) => (typeof s.image === "string" ? s.image : s.image[region]);
+const inRegion = (image: string | Record<string, string> | undefined, region: string) => (typeof image === "string" ? image : image?.[region]);
+
+/** The base image when the block names none: Canonical's latest Ubuntu 24.04 LTS server, by architecture. */
+export const AWS_BASE_IMAGE = { owner: "099720109477", name: (arch: "amd64" | "arm64") => `ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-${arch}-server-*` };
+/** Graviton types (c7g, m8g, t4g, c7gn…) are arm64; the others x86_64. */
+const archOf = (type: string): "amd64" | "arm64" => (/^[a-z]+\d+g[a-z]*\./.test(type) ? "arm64" : "amd64");
 
 function parse<T>(stdout: string): T {
   const clean = stdout.replace(/\r/g, "").trim();
@@ -88,6 +99,26 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       if (!seen || (h.Timestamp ?? "") > seen.at) latest.set(h.AvailabilityZone, { price: Number(h.SpotPrice), at: h.Timestamp ?? "" });
     }
     return new Map([...latest].map(([z, v]) => [z, v.price]));
+  };
+
+  const ubuntu = new Map<string, string>();
+  const imageFor = async (spec: AwsProvision, region: string, type: string, recorded: StartOptions["imageFor"]): Promise<ChosenImage> => {
+    if (!asksForRecordedImage(spec.image)) return { id: inRegion(spec.image, region)!, source: "declared" };
+    const mine = recorded?.(region);
+    if (mine) return { id: mine.id, source: "recorded", ...(mine.fingerprint ? { fingerprint: mine.fingerprint } : {}) };
+    const base = inRegion(spec.baseImage, region);
+    if (base) return { id: base, source: "base" };
+    const key = `${region}/${archOf(type)}`;
+    if (!ubuntu.has(key)) {
+      const found = await must<{ Images?: { ImageId?: string; CreationDate?: string }[] }>(spec, region, [
+        "ec2", "describe-images", "--owners", AWS_BASE_IMAGE.owner,
+        "--filters", `Name=name,Values=${AWS_BASE_IMAGE.name(archOf(type))}`, "Name=state,Values=available",
+      ]);
+      const latest = (found.Images ?? []).filter((i) => i.ImageId).sort((a, b) => (a.CreationDate ?? "").localeCompare(b.CreationDate ?? "")).pop();
+      if (!latest) throw new MachineError("provider-failed", `no Ubuntu 24.04 image for ${archOf(type)} in ${region}: name baseImage`);
+      ubuntu.set(key, latest.ImageId!);
+    }
+    return { id: ubuntu.get(key)!, source: "base" };
   };
 
   const rootDevice = new Map<string, string>();
@@ -137,9 +168,10 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
         Tags: [{ Key: "Name", Value: instanceName(options.machine) }, { Key: MACHINE_TAG, Value: options.machine }],
       })));
       for (const region of regionsOf(spec)) {
-        const ami = imageIn(spec, region)!;
         for (const type of typesOf(spec)) {
           options.signal?.throwIfAborted();
+          const image = await imageFor(spec, region, type, options.imageFor);
+          const ami = image.id;
           // the zones to try, each with the price it would cost there (undefined: AWS picks, or not known yet)
           let zones: { zone: string | null; price: number | undefined }[];
           const listed = Array.isArray(spec.zones) ? spec.zones.filter((z) => z.startsWith(region)) : null;
@@ -201,7 +233,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               const host = described.Reservations?.[0]?.Instances?.[0]?.PublicIpAddress;
               if (!host) throw new MachineError("provider-failed", `AWS instance ${id} has no public address (the subnet gives none?); it was terminated`);
               log(`aws: ${id} up in ${landed ?? region} at ${created.pricePerHour} $/h`);
-              return { ...created, address: { host, port: 22, user: spec.user }, skipped };
+              return { ...created, address: { host, port: 22, user: spec.user }, image, skipped };
             } catch (e) {
               await stop(created, spec);
               throw e;
@@ -246,6 +278,10 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
 }
 
 const image: Check = (v) => {
+  if (v === "auto") return null;
+  return amis(v);
+};
+const amis: Check = (v) => {
   if (typeof v === "string") return AMI.test(v) ? null : "is not an AMI id (ami-…)";
   if (!isObject(v) || Object.keys(v).length === 0) return "is not an AMI id, or an object of one AMI id per region";
   for (const [region, ami] of Object.entries(v)) {
@@ -265,6 +301,7 @@ export const aws: ProviderDefinition = {
     market: oneOf("spot", "on-demand"),
     zones: either(oneOf("auto"), zoneList, `"auto" or a list of zones`),
     image,
+    baseImage: amis,
     diskGb: positiveInteger,
     region: matching(REGION, "a region (eu-north-1)"),
     regions: regionList,
@@ -274,13 +311,15 @@ export const aws: ProviderDefinition = {
     pricePerHour: positive,
     profile: text,
   },
-  required: ["image", "user"],
+  required: ["user"],
   check(block) {
     const problems: string[] = [];
     if ((block.type === undefined) === (block.types === undefined)) problems.push("type, or types, one of them");
     if ((block.region === undefined) === (block.regions === undefined)) problems.push("region, or regions, one of them");
     const regions = (block.regions as string[] | undefined) ?? (block.region ? [block.region as string] : []);
-    if (isObject(block.image)) for (const r of regions) if (!(block.image as Record<string, string>)[r]) problems.push(`.image: no image for ${r}`);
+    for (const k of ["image", "baseImage"]) {
+      if (isObject(block[k])) for (const r of regions) if (!(block[k] as Record<string, string>)[r]) problems.push(`.${k}: no image for ${r}`);
+    }
     if (Array.isArray(block.zones)) for (const z of block.zones as string[]) if (!regions.some((r) => z.startsWith(r))) problems.push(`.zones: ${z} is in none of the regions`);
     if ((block.market ?? "on-demand") === "on-demand") {
       if (block.pricePerHour === undefined) problems.push(".pricePerHour: required on-demand (it is not looked up)");

@@ -10,6 +10,7 @@
 import { spawn } from "node:child_process";
 import { MachineError } from "./errors.js";
 import { isObject, keys, positive, type Check } from "./fields.js";
+import type { ChosenImage } from "./images.js";
 
 /** A machine's provision block: the provider's name and its data. */
 export interface Provision {
@@ -40,6 +41,8 @@ export interface Created {
 
 export interface Started extends Created {
   address: RentedAddress;
+  /** The image it started from, and whether it was declared, this installation's, or the provider's base (then the role installs at start). */
+  image: ChosenImage;
   /** What was tried before it, and why each was passed over. */
   skipped: { what: string; reason: string }[];
 }
@@ -70,6 +73,12 @@ export interface StartOptions {
   signal?: AbortSignal;
   /** Called the moment the instance exists, before waiting for its address: write the lease here. */
   onCreated?: (created: Created) => void | Promise<void>;
+  /**
+   * This installation's prepared image for a place (an AWS region; "runpod"),
+   * asked when the block's `image` is absent or "auto". Undefined: start from
+   * the base image.
+   */
+  imageFor?: (place: string) => { id: string; fingerprint?: string } | undefined;
 }
 
 export interface Provisioner {
