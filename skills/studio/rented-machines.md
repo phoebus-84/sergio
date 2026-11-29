@@ -1,6 +1,6 @@
 ---
 name: rented-machines
-version: "0.1.0"
+version: "0.2.0"
 description: Run heavy work on rented, disposable machines (RunPod GPU pods, AWS spot CPU instances) when the operator asks — which machine for which job with measured times and prices, sending whole batches to one machine, several runs at once on different machines, the budget, and always deleting the machine afterwards
 inputs:
   - name: need
@@ -67,17 +67,50 @@ on with other work, collect results as they come.
 
 ## How, today
 
-Until the tools gain the batch form of ADR-0057, the studio's commands for rented
-machines are the scripts in `library/.cloud/` (one per job type, all built on
-`cloud_gpu.sh`). They start a **new** machine, send the inputs, run the batch, bring back
-only the results without overwriting, and **delete the machine and its disk**, also on
-errors or interruption. Run them in the background; follow their progress; never leave a
-machine running. Remotion on AWS uses the studio's own engine through
-`pva_compose_video` with `hosts`/`assembleOn` naming the started machine.
+### Blender: through the tools
+
+The Blender tools (`pva_blender_render`, `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet`)
+run on a rented machine of `library/.render/machines.json` (one with a `provision` block
+and the `blender` role) when you pass its name as `machine`:
+
+- `pva_blender_render` with `batch: [{ sceneId, blendPath, mode?, settings? }, …]` renders
+  every scene of the episode on **one** machine: gather them first.
+- The tool says the estimate first (start + frames, from this library's measured runs,
+  else a slow first guess) at the machine's `maxPerHour`, reserves it in the unit's budget
+  and refuses when it does not fit. Then it starts the machine, installs the engine and
+  the pinned Blender (sha256 checked), renders the Eevee scenes side by side (3 per GPU
+  unless the machine's `eeveeProcesses` says otherwise; Cycles one at a time), brings each
+  result back checked, and **deletes the machine**, also on an error or Ctrl-C.
+- Its answer has `rented`: machine, type, region, seconds, price per hour, cost, and the
+  ledger it was recorded in. Every rented run is in `pva_budget_status` under
+  `rentedMachines`; a run tied to no unit is in the library's ledger (`pva_budget_status`
+  without channel, series and episode).
+- `pva_capability_status` lists rented machines as "started on request" and any
+  leftovers (leases, instances the providers list as ours) with age and cost so far;
+  `pva_rented_machines` lists them and stops a lease the studio started.
+
+### Default executors
+
+Where a job runs when the call does not say comes from settings, never from code:
+`executors:` in the series' `settings.yaml` (a film's scene), then the channel's, then
+`library/.render/executors.json` (`{ "executors": { "blender": "cloud-gpu" } }`). The
+call's `machine` wins. A default that names a rented machine starts it on every such call:
+it is a standing rule the operator set, so follow it, and still say the estimate.
+
+### Other jobs: the scripts
+
+Speech, ComfyUI workflows, Wan/Animate, LivePortrait, ACE and Remotion on a rented
+machine do not go through the tools yet: use the scripts in `library/.cloud/` (one per
+job type, all built on `cloud_gpu.sh`). They start a **new** machine, send the inputs, run
+the batch, bring back only the results without overwriting, and **delete the machine and
+its disk**, also on errors or interruption. Run them in the background; follow their
+progress; never leave a machine running. Remotion on AWS uses the studio's own engine
+through `pva_compose_video` with `hosts`/`assembleOn` naming the started machine. Their
+cost is not in the budget by itself: say it, and add it when the operator asks.
 
 - Keys stay in the environment (`Runpod_Api_Key`, the AWS profile); never print them.
-- Each run uses its own state folder (`CLOUD_GPU_STATE`), so parallel runs do not touch
-  each other.
+- Each script run uses its own state folder (`CLOUD_GPU_STATE`), so parallel runs do not
+  touch each other.
 - At the end, check nothing of yours is left running and say what it cost.
 
 ## Looking for better machines

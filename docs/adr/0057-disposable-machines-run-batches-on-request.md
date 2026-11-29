@@ -18,8 +18,26 @@ Phase 1 implemented, in `@av/machines` only (no tool uses it yet):
   image, fingerprint), else the provider's base image; a recorded image whose fingerprint differs is reported
   stale. Building an image is phase 2.
 
-Phase 2 is the tools: the executor parameter, the batch forms, jobs on a rented machine, the planner, the
-budget record, building images, and the leftovers in `pva_capability_status`.
+Phase 2a implemented, in the tools:
+- every run on a rented machine goes through one door (`runRented`, studio/agent/src/rented.ts): the estimate
+  (start + units, from the installation's measured runs in `.render/rented-speeds.json`, else the tool's first
+  guess) at the machine's cap is reserved in the unit's spend ledger and refused when it does not fit; the run's
+  real cost (seconds × the provider's price) is settled with its detail (capability `machine.rent`: provider,
+  machine, type, region, seconds, price per hour, job, units), listed by `pva_budget_status` as
+  `rentedMachines`; a run tied to no unit goes to the library's ledger (`.render/spend`);
+- default executors per job type: `executors:` in the series' or channel's `settings.yaml`, then the library's
+  `.render/executors.json`; the call's own parameter wins; nothing in code;
+- Blender on a rented machine: the Blender tools' `machine` (or the default) may name one; one machine per call,
+  `pva_blender_render`'s `batch` for several scenes, the engine bootstrapped from nothing (`bootstrapEngine`,
+  `SETUP_ROLE=blender`: Blender pinned with its sha256, NVIDIA's shader cache sized for Eevee), Eevee jobs side by
+  side (the role's `eeveeProcesses`, default 3; Cycles 1), always deleted;
+- rented machines reported as started on request, leftovers (leases, tagged instances, age, cost so far) in
+  `pva_capability_status`, and `pva_rented_machines` (list, stop a lease the studio started).
+
+Phase 2b is the rest of the tools: the other jobs on a rented machine through the same door (speech and ComfyUI
+workflows on a rented GPU with the models their workflows declare in `requires.models`, Remotion batches on AWS
+from a prepared image, LivePortrait and ACE as job types), building images, runs in the background with a job id,
+and the planner.
 
 ## Context
 
