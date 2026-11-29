@@ -1,0 +1,155 @@
+// A batch of a declared job, run for real through a local POSIX shell that
+// stands in for ssh (the scripts, tar, the lanes and the pull are the ones a
+// machine runs; HOME is a temporary folder, so ~/.sergio-jobs is too).
+// Skipped where no bash with GNU tar is found.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { defaultJobShell, localShellExec, parseJob, prepareBatch, runJobOn, type Exec, type JobTarget } from "../src/index.js";
+
+const shell = defaultJobShell();
+const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && stat -c %s /dev/null"], { encoding: "utf-8" }).status === 0;
+const skip = usable ? false : `no bash with GNU tar (${shell})`;
+
+const tmp = () => mkdtempSync(path.join(tmpdir(), "machines-jobrun-"));
+
+function machine(): { home: string; exec: Exec; calls: string[] } {
+  const home = tmp();
+  const inner = localShellExec(shell, { ...process.env, HOME: home });
+  const calls: string[] = [];
+  const exec: Exec = (destination, command, input) => {
+    calls.push(command);
+    return inner(destination, command, input);
+  };
+  return { home, exec, calls };
+}
+
+function unitDir(files: Record<string, string>): string {
+  const dir = tmp();
+  for (const [f, body] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+    writeFileSync(path.join(dir, f), body);
+  }
+  return dir;
+}
+
+const runsLeft = (home: string) => {
+  const dir = path.join(home, ".sergio-jobs", "runs");
+  return existsSync(dir) ? readdirSync(dir) : [];
+};
+
+test("a batch on one machine: units side by side, results back as each unit ends, nothing overwritten, the run's folder removed", { skip }, async () => {
+  const kit = unitDir({ "tools/shout.sh": "tr a-z A-Z < \"$1\"\n" });
+  const job = parseJob({
+    name: "shout", role: "heavy-cpu",
+    params: { text: { required: true } },
+    install: { kit: ["tools/*.sh"], run: ["echo made > made.txt"], check: "test -f {{env}}/made.txt", env: { GREETING: "hi {{id}}" } },
+    inputs: ["{{text}}", "extra/**"],
+    command: "sleep 1\nbash {{kit}}/tools/shout.sh {{text}} > {{out}}/{{id}}.txt\necho \"$SJ_LANE $OMP_NUM_THREADS $GREETING\" > {{out}}/lane.txt",
+    outputs: ["*.txt"],
+    parallelism: { processes: 2 },
+  });
+  const outputDir = tmp();
+  writeFileSync(path.join(outputDir, "u1.txt"), "already here");
+  const dirs = ["one", "two", "three", "four"].map((t) => unitDir({ "in.txt": t, "extra/x.bin": "x" }));
+  const batch = prepareBatch(job, kit, dirs.map((dir, i) => ({ id: `u${i + 1}`, dir, outputDir, params: { text: "in.txt" } })));
+  assert.equal(batch.kit.length, 1);
+  assert.deepEqual(batch.units[0]!.files.map((f) => f.rel), ["extra/x.bin", "in.txt"]);
+  const m = machine();
+  const target: JobTarget = { name: "box", kind: "fixed", exec: m.exec, destination: "box", system: false };
+  const order: string[] = [];
+  let ready = false;
+  const result = await runJobOn(target, batch, {
+    runId: "r1", staging: tmp(), pollSeconds: 0.2, onReady: () => (ready = true), onUnit: (u) => order.push(u.id),
+  });
+  assert.ok(ready);
+  assert.equal(result.lanes.processes, 2);
+  assert.deepEqual(result.units.map((u) => [u.id, u.ok, u.code]), [["u1", true, 0], ["u2", true, 0], ["u3", true, 0], ["u4", true, 0]]);
+  assert.equal(order.length, 4);
+  // the file that was there stays; the result comes in next to it
+  assert.equal(readFileSync(path.join(outputDir, "u1.txt"), "utf-8"), "already here");
+  assert.equal(readFileSync(path.join(outputDir, "u1-2.txt"), "utf-8").trim(), "ONE");
+  assert.equal(readFileSync(path.join(outputDir, "u4.txt"), "utf-8").trim(), "FOUR");
+  // two lanes really ran, each with its share of the cores and the job's own variables
+  const lanes = result.units.map((u) => readFileSync(u.outputs.find((o) => /lane/.test(o))!, "utf-8").trim().split(" "));
+  assert.deepEqual(new Set(lanes.map((l) => l[0])), new Set(["0", "1"]));
+  assert.ok(lanes.every((l) => l[1] === String(result.lanes.threads)));
+  assert.deepEqual(lanes.map((l) => l.slice(2).join(" ")).sort(), ["hi u1", "hi u2", "hi u3", "hi u4"]);
+  // the environment stays for the next run; the run's folder does not
+  assert.deepEqual(runsLeft(m.home), []);
+  assert.equal(readdirSync(path.join(m.home, ".sergio-jobs", "env")).length, 1);
+  // a second run reuses the environment
+  const again = await runJobOn(target, prepareBatch(job, kit, [{ id: "u5", dir: dirs[0]!, outputDir, params: { text: "in.txt" } }]), { runId: "r2", staging: tmp(), pollSeconds: 0.2 });
+  assert.equal(again.units[0]!.ok, true);
+});
+
+test("results stream back while a unit still runs (a list the tool keeps), intermediates staged for the final step", { skip }, async () => {
+  const job = parseJob({
+    name: "parts", role: "heavy-cpu", install: {}, inputs: [],
+    command: [
+      "mkdir -p {{out}}/parts",
+      "echo a > {{out}}/parts/p1.bin; echo p1.bin >> {{out}}/parts/done.txt",
+      "while [ ! -e {{run}}/go ]; do sleep 0.1; done",
+      "echo b > {{out}}/parts/p2.bin; echo p2.bin >> {{out}}/parts/done.txt",
+      "echo mix > {{out}}/mix.m4a",
+    ].join("\n"),
+    outputs: [{ glob: "parts/*.bin", keep: false, stream: "listed", list: "parts/done.txt", remove: true }, { glob: "mix.m4a", keep: false }],
+  });
+  const m = machine();
+  const staging = tmp();
+  const lines: string[] = [];
+  const batch = prepareBatch(job, tmp(), [{ id: "ep", dir: tmp(), outputDir: tmp() }]);
+  const result = await runJobOn({ name: "box", kind: "here", exec: m.exec, destination: "local", system: false }, batch, {
+    runId: "r1", staging, pollSeconds: 0.1,
+    onLog: (l) => {
+      lines.push(l);
+      // the first part is here before the unit may go on: then let it finish
+      if (l.includes("ep started") || l.includes("start ep")) {
+        const wait = setInterval(() => {
+          if (existsSync(path.join(staging, "ep", "parts", "p1.bin"))) {
+            clearInterval(wait);
+            void m.exec("local", `touch "$HOME"/.sergio-jobs/runs/r1/go`);
+          }
+        }, 50);
+      }
+    },
+  });
+  assert.equal(result.units[0]!.ok, true, result.units[0]!.log);
+  assert.deepEqual(result.units[0]!.staged.map((s) => path.relative(staging, s).split(path.sep).join("/")).sort(), ["ep/mix.m4a", "ep/parts/p1.bin", "ep/parts/p2.bin"]);
+  assert.deepEqual(result.units[0]!.outputs, []);
+});
+
+test("a unit that fails is a result; a failed install is an error, and the run's folder goes either way", { skip }, async () => {
+  const m = machine();
+  const target: JobTarget = { name: "box", kind: "fixed", exec: m.exec, destination: "box", system: false };
+  const job = parseJob({ name: "mixed", role: "heavy-cpu", params: { fail: { default: "no" } }, install: {}, inputs: [], command: "[ {{fail}} = no ] || { echo broken >&2; exit 3; }\necho ok > {{out}}/ok.txt", outputs: ["ok.txt"], parallelism: { processes: 2 } });
+  const result = await runJobOn(target, prepareBatch(job, tmp(), [
+    { id: "good", dir: tmp(), outputDir: tmp() }, { id: "bad", dir: tmp(), outputDir: tmp(), params: { fail: "yes" } },
+  ]), { runId: "r1", staging: tmp(), pollSeconds: 0.2 });
+  assert.deepEqual(result.units.map((u) => [u.id, u.ok, u.code]), [["good", true, 0], ["bad", false, 3]]);
+  assert.match(result.units[1]!.log, /broken/);
+  assert.deepEqual(runsLeft(m.home), []);
+
+  const broken = parseJob({ name: "broken", role: "heavy-cpu", install: { check: "false" }, inputs: [], command: "true", outputs: ["*"] });
+  await assert.rejects(runJobOn(target, prepareBatch(broken, tmp(), [{ id: "u", dir: tmp(), outputDir: tmp() }]), { runId: "r2", staging: tmp(), pollSeconds: 0.2 }), /the install failed.*check failed/s);
+  assert.deepEqual(runsLeft(m.home), []);
+  // a system package missing on a fixed workstation is said, never installed
+  const apt = parseJob({ name: "apt", role: "heavy-cpu", install: { apt: ["surely-not-a-package-sergio"] }, inputs: [], command: "true", outputs: ["*"] });
+  const hasDpkg = spawnSync(shell, ["-c", "command -v dpkg"]).status === 0;
+  if (hasDpkg) await assert.rejects(runJobOn(target, prepareBatch(apt, tmp(), [{ id: "u", dir: tmp(), outputDir: tmp() }]), { runId: "r3", staging: tmp() }), /system packages missing here: surely-not-a-package-sergio/);
+  assert.ok(!m.calls.some((c) => c.includes("apt-get")));
+});
+
+test("a kit file or a unit's input that is not there stops the batch before any machine is touched", () => {
+  const job = parseJob({ name: "k", role: "heavy-cpu", params: { f: { required: true } }, install: { kit: ["tools/gen.py"] }, inputs: ["{{f}}"], command: "true", outputs: ["*"] });
+  assert.throws(() => prepareBatch(job, tmp(), [{ id: "u", dir: tmp(), outputDir: tmp(), params: { f: "a.json" } }]), /kit file\(s\) tools\/gen.py are not in/);
+  const kit = unitDir({ "tools/gen.py": "" });
+  assert.throws(() => prepareBatch(job, kit, [{ id: "u", dir: tmp(), outputDir: tmp(), params: { f: "a.json" } }]), /unit u: a.json is not in/);
+  assert.throws(() => prepareBatch(job, kit, []), /at least one unit/);
+  const dir = unitDir({ "a.json": "{}" });
+  assert.throws(() => prepareBatch(job, kit, [{ id: "u", dir, outputDir: tmp(), params: { f: "a.json" } }, { id: "u", dir, outputDir: tmp(), params: { f: "a.json" } }]), /two units of the batch are called u/);
+});

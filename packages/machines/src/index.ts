@@ -38,3 +38,15 @@ export {
   type BuildImageOptions, type BuildResult, type EnsureImageOptions, type EnsureResult, type FingerprintInputs, type ImageMaker, type ImageMakers,
   type ImageRecipe, type RecipeContext,
 } from "./image-builder.js";
+export {
+  COMMAND_PLACEHOLDERS, doubleQuoted, envName, FINAL_PLACEHOLDERS, fill, globBase, globToRegExp, INSTALL_PLACEHOLDERS, installFingerprint, installScript, JOB_ROLES,
+  lanesFor, parseFacts, parseJob, placeholdersIn, PROBE_COMMAND, pullScript, realCores, remotePath, runScript, safeGlob, selectedBy, STREAM_MODES, unitAmount,
+  unitCommand, unitInputs, unitParams,
+  type JobDeclaration, type JobDownload, type JobInstall, type JobOutput, type JobParallelism, type JobParam, type JobRole, type JobService, type Lanes,
+  type MachineFacts, type RunPaths, type StreamMode, type UnitRequest,
+} from "./jobs.js";
+export {
+  defaultJobShell, localShellExec, prepareBatch, runJobOn, selectFiles, splitStreams, uniquePath,
+  type BatchUnit, type JobRunResult, type JobTarget, type LocalFile, type PreparedBatch, type PreparedUnit, type RunJobOptions, type UnitResult,
+} from "./job-run.js";
+export { fileSink, memorySink, safeEntryName, tarStream, TarReader, type TarEntry, type TarSink, type TarSource } from "./tar.js";
