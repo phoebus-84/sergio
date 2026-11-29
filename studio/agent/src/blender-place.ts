@@ -45,12 +45,14 @@ export const DEFAULT_CYCLES_PROCESSES = 1;
 /**
  * A rented machine's first estimate, before this installation has measured
  * one: the start with no prepared image (apt, Node, Bun, dependencies, Blender
- * downloaded and checked) and a frame at 1080p, kept on the slow side of what
- * library/production-tests/lab/blender-cloud-01 measured.
+ * downloaded and checked) and a frame at 1080p, a little on the slow side of
+ * what library/production-tests/lab/blender-cloud-01 measured through these
+ * tools (RunPod RTX PRO 4000: ready after 98 s, 48 Eevee frames in 73 s with
+ * the first frame's shaders; the pod's image pull alone once took 255 s).
  */
 export const ASSUMED_RENTED_BLENDER = {
-  startSeconds: 360,
-  secondsPerFrame: { eevee: 1, cycles: 8 } as Record<BlenderEngine, number>,
+  startSeconds: 180,
+  secondsPerFrame: { eevee: 1.5, cycles: 8 } as Record<BlenderEngine, number>,
 };
 
 export type BlenderEngine = "eevee" | "cycles";
