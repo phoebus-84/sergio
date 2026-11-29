@@ -11,7 +11,7 @@ import type { RenderResult, RenderTimelineOptions } from "@av/remotion-composer"
 import { localGit, renderCommit, syncCode, type Git } from "./code-sync.js";
 import { sha256File, prepareJob, type JobFile } from "./files.js";
 import { readMachines, type Machines } from "@av/machines";
-import { engineCommand, findEngine, readHostsConfig, withMachines, type EngineTarget, type HostsConfig, type TailscalePeer } from "./hosts.js";
+import { engineCommand, findEngine, probeEngine, readHostsConfig, withMachines, type EngineTarget, type FoundEngine, type HostsConfig, type TailscalePeer } from "./hosts.js";
 import { checkKey, encodeBundle, lastJsonLine, RenderWorkerError, type DrawAnswer, type EngineVersion, type RenderJob } from "./protocol.js";
 import { sshExec, type Exec, type ExecResult } from "./ssh.js";
 
@@ -29,6 +29,13 @@ export interface RemoteRendererOptions {
   /** The clone whose HEAD the engine renders with: the repository this package is in, by default. */
   repoRoot?: string;
   exec?: Exec;
+  /**
+   * Engines reached their own way, by host name: a rented machine, which has
+   * its own address, port and known-hosts file for as long as it lives
+   * (ADR-0057). Such a host is not looked up: its target and Exec are used
+   * as they are, and it must answer as an engine.
+   */
+  engines?: Readonly<Record<string, { target: EngineTarget; exec: Exec }>>;
   git?: Git;
   peers?: readonly TailscalePeer[];
   env?: Record<string, string | undefined>;
@@ -81,14 +88,22 @@ export interface EngineSession {
   signal?: AbortSignal;
 }
 
+/** An engine of `engines`: used as it is, never looked up; SSH must reach it. */
+async function ownEngine(host: string, own: { target: EngineTarget; exec: Exec }): Promise<FoundEngine> {
+  const probe = await probeEngine(own.exec, own.target);
+  if (probe.ok) return { target: own.target, version: probe.version };
+  if (probe.reachable) return { target: own.target, version: null };
+  throw new RenderWorkerError("no-engine", `${host} (${own.target.destination}) did not answer over SSH: ${probe.reason}`);
+}
+
 export async function openEngine(options: Omit<RemoteRendererOptions, "key"> & { key: string }): Promise<EngineSession> {
-  const exec = options.exec ?? sshExec();
+  const own = options.engines?.[options.host];
+  const exec = own?.exec ?? options.exec ?? sshExec();
   const log = options.onLog ?? (() => undefined);
   const withSignal = options.signal ? { signal: options.signal } : {};
-  const config = hostsConfigOf(options);
-  const found = await findEngine(options.host, {
+  const found = own ? await ownEngine(options.host, own) : await findEngine(options.host, {
     exec,
-    config,
+    config: hostsConfigOf(options),
     ...(options.peers ? { peers: options.peers } : {}),
     ...(options.env ? { env: options.env } : {}),
   });

@@ -36,6 +36,10 @@ export interface RecipeContext {
   /** Runs it and returns stdout; a non-zero exit throws with its last stderr line. */
   run: (command: string, input?: ExecInput) => Promise<string>;
   destination: string;
+  /** The machine's SSH port, for programs that connect on their own (git's push). */
+  port?: number;
+  /** The builder's lease: its known-hosts file (`knownHostsFile(lease)`), type and place. */
+  lease?: Lease;
   signal: AbortSignal;
   log: (line: string) => void;
 }
@@ -256,6 +260,8 @@ function recipeContext(session: RentedSession, log: (line: string) => void): Rec
       return r.stdout;
     },
     destination: session.destination,
+    port: session.address.port,
+    lease: session.lease,
     signal: session.signal,
     log,
   };
