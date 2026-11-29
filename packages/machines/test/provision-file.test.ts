@@ -94,7 +94,7 @@ test("an image may be absent or \"auto\": this installation's prepared image (Ru
 
 test("routing never picks a rented machine: not by prefer, not by a service search, not by auto", async () => {
   const machines = parseMachines(RENTED, "machines.json");
-  // a service role is looked for on its machines: the home one only
+  // a service role is looked for on its machines: the fixed workstation only
   assert.deepEqual(candidates(machines, "comfyui").map(placeName), ["home-box"]);
   assert.deepEqual(machinesWith(machines, "remotion").map((m) => m.name), ["home-box"]);
   assert.deepEqual(machinesWith(machines, "heavy-gpu").map((m) => m.name), ["home-box"]);
@@ -108,7 +108,7 @@ test("routing never picks a rented machine: not by prefer, not by a service sear
   assert.throws(() => candidates(forced, "remotion"), /cloud-cpu, which is rented/);
 });
 
-test("a rented machine serves any role a tool names it for, as a home machine does", () => {
+test("a rented machine serves any role a tool names it for, as a fixed workstation does", () => {
   // e.g. speech on Qwen3-TTS through ComfyUI: the tool names "cloud-gpu" as its executor
   const machines = parseMachines(RENTED);
   const named = findMachine(machines, "cloud-gpu")!;
