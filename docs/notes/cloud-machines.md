@@ -17,11 +17,11 @@ there in Italian, same table); the full reports are in `library/production-tests
 | RunPod A40 | NVIDIA A40 48 GB, 9 vCPU | 0,59 $/h |
 | AWS g6.xlarge | NVIDIA L4 24 GB, 4 vCPU, on-demand | 0,80 $/h |
 | AWS c8a.24xlarge | AMD EPYC Turin, 96 cores, 192 GB, spot | ~0,77 $/h |
-| Home render machine | AMD Ryzen 9 9950X3D (16 cores / 32 threads), 251 GB, AMD Radeon RX 7900 XTX 24 GB, Ubuntu | electricity only |
+| fixed render workstation | AMD Ryzen 9 9950X3D (16 cores / 32 threads), 251 GB, AMD Radeon RX 7900 XTX 24 GB, Ubuntu | electricity only |
 
 ## The table
 
-| Job | Script (`library/.cloud/` unless said) | Cloud machine | Cloud: time (machine up) | Cloud: cost | Home render machine: time | fal: price | fal: time |
+| Job | Script (`library/.cloud/` unless said) | Cloud machine | Cloud: time (machine up) | Cloud: cost | fixed render workstation: time | fal: price | fal: time |
 |---|---|---|---|---|---|---|---|
 | ACE-Step 1.5 music, 4 tracks of 2–3 min | `cloud_ace.sh OUT cfg.json...` | RunPod PRO 4000 | 3,5 min (15 s a track, with composer 27 s) | 0,034 $ | 34 s a track, composer ~5 min | ~0,22 $ | — |
 | ACE, album of 13 tracks (estimate) | `cloud_ace.sh` | RunPod PRO 4000 | ~8 min | ~0,06 $ | ~1 h with the composer | ~2,1 $ | — |
@@ -45,14 +45,14 @@ there in Italian, same table); the full reports are in `library/production-tests
 | MiniMax H3 / H3 turbo | `pva_generate_minimax_h3_video` | **fal only** (licence, see below) | — | — | — | ~0,48 $ a clip | ~5 min |
 | Remotion, short of 1121 frames (drawing) | the studio's engine, `hosts:["<aws engine>"]` | **AWS c8a.24xlarge spot** (96 vCPU Turin 4.5 GHz) | 29 s drawing (+3–4 min start and install) | ~0,13 $ a run | 14 s | none | — |
 | Remotion, same | same | AWS m8azn.12xlarge spot (48 vCPU Turin 5.0 GHz) | 38 s drawing | ~0,15 $ a run | 14 s | none | — |
-| Remotion (studio renders) | the studio's render engine | **at home**; online the best is c8a.24xlarge spot | — | — | short 31 s | none | — |
+| Remotion (studio renders) | the studio's render engine | **on a fixed workstation**; online the best is c8a.24xlarge spot | — | — | short 31 s | none | — |
 
 ## Who does what
 
 - **RunPod**: the GPU models (ACE, LivePortrait, Wan, Animate, Qwen3-TTS), the Ultima corsa episodes and Blender
-  (RTX 4090; Eevee stays at home first, it is free).
+  (RTX 4090; Eevee stays on a fixed workstation first, it is free).
 - **AWS c8a spot**: long Python renders that use only the CPU (vapor-skeleton).
-- **Home render machine and the other home PCs**: Remotion; everything else for free when it is reachable.
+- **fixed render workstation and the other fixed workstations**: Remotion; everything else for free when it is reachable.
 - **fal**: only MiniMax H3.
 
 ## Learned the hard way
@@ -64,9 +64,9 @@ there in Italian, same table); the full reports are in `library/production-tests
 - **Remotion on RunPod with the GPU** (2026-11-29): the pod must be created with `NVIDIA_DRIVER_CAPABILITIES=all`, and
   Chrome must be `AVG_CHROME_MODE=chrome-for-testing` + `AVG_CHROMIUM_GL=angle-egl` (headless-shell cannot start the
   NVIDIA GPU: Vulkan wants VK_EXT_headless_surface, EGL finds no display; Vulkan in chrome-for-testing hangs). Even
-  then the drawing takes 132 s against 14 s at home: the bottleneck is CPU speed per core, not the GPU. Rejected.
+  then the drawing takes 132 s against 14 s on a fixed workstation: the bottleneck is CPU speed per core, not the GPU. Rejected.
   The FFmpeg pinned in `packages/render-worker/engine.env` (n9.0.2) no longer exists upstream: the pin needs a bump.
-- **Remotion in the cloud was rejected** (2026-11-27/28): AWS CPU-only is 2× slower than the home machine; on RunPod
+- **Remotion in the cloud was rejected** (2026-11-27/28): AWS CPU-only is 2× slower than the fixed workstation; on RunPod
   Chrome does not see the GPU inside the container (177 s); AWS Lambda timed out (0,75 $ for no video). Untested
   candidate: AWS g6e.16xlarge spot (L40S + 64 vCPU, ~2 $/h), the GPU quota is missing.
 - **Wan Animate**: DWPose must use the torchscript detector (`yolox_l.torchscript.pt`). The onnx one falls back to the
