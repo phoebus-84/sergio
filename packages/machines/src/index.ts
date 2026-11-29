@@ -20,3 +20,7 @@ export {
 export { BUILT_IN_PROVIDERS, provisionerFor, registeredProviders, registerProvider } from "./providers.js";
 export { RUNPOD_API, runpod, runpodProvisioner, type RunPodProvision } from "./providers/runpod.js";
 export { aws, awsProvisioner, type AwsProvision } from "./providers/aws.js";
+export {
+  defaultPublicKey, knownHostsFile, leftovers, readLeases, rentedMachine, startRented, stopRented, withRentedMachine,
+  type Lease, type LeaseOptions, type Leftovers, type Rented, type RentedSession, type RentOptions, type SignalSource, type StopReport, type WithRentedOptions,
+} from "./lease.js";

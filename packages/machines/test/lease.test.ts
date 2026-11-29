@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { leftovers, parseMachines, readLeases, startRented, stopRented, withRentedMachine, type Exec, type SignalSource } from "../src/index.js";
+import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "./cloud-fakes.js";
+
+const MACHINES = parseMachines({
+  machines: {
+    "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 20, maxPerHour: 1 }, roles: { comfyui: {} } },
+    "cloud-cpu": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", maxPerHour: 1 }, roles: { "heavy-cpu": {} } },
+    "home-box": { ssh: "home-box", roles: { comfyui: {} } },
+  },
+});
+
+function setup() {
+  const stateDir = path.join(mkdtempSync(path.join(tmpdir(), "leases-")), "leases");
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.72, dc: "EU-RO-1" });
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.77 });
+  let clock = Date.parse("2026-11-29T10:00:00Z");
+  const sshCalls: string[] = [];
+  const exec: Exec = async (destination, command) => {
+    sshCalls.push(`${destination} ${command}`);
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  return {
+    stateDir, rp, ec2, sshCalls,
+    tick: (seconds: number) => (clock += seconds * 1000),
+    options: {
+      stateDir,
+      publicKey: "ssh-ed25519 AAAA test",
+      deps: { fetch: rp.fetch, run: ec2.run, env: { Runpod_Api_Key: RUNPOD_KEY }, sleep: noSleep },
+      now: () => clock,
+      ssh: () => exec,
+    },
+  };
+}
+
+const leaseFiles = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : []);
+
+test("a start writes the lease (provider, id, price, owner, address); a stop removes it once gone and says the cost", async () => {
+  const t = setup();
+  const rented = await startRented(MACHINES, "cloud-gpu", { ...t.options, owner: "run-42" });
+  assert.deepEqual(leaseFiles(t.stateDir), [`cloud-gpu-${rented.lease.id}.json`]);
+  const body = JSON.parse(readFileSync(rented.lease.file, "utf-8"));
+  assert.deepEqual(
+    [body.machine, body.provider, body.id, body.type, body.region, body.pricePerHour, body.owner, body.started],
+    ["cloud-gpu", "runpod", rented.lease.id, "GPU-A", "EU-RO-1", 0.72, "run-42", "2026-11-29T10:00:00.000Z"],
+  );
+  assert.deepEqual(body.address, { host: "203.0.113.9", port: 40022, user: "root" });
+  assert.ok(!readFileSync(rented.lease.file, "utf-8").includes(RUNPOD_KEY));
+  t.tick(600);
+  const report = await stopRented(MACHINES, rented.lease, t.options);
+  assert.deepEqual(leaseFiles(t.stateDir), []);
+  assert.equal(report.seconds, 600);
+  assert.ok(Math.abs(report.cost - 0.12) < 1e-9);
+});
+
+test("a stop that cannot be verified keeps the lease", async () => {
+  const t = setup();
+  const rented = await startRented(MACHINES, "cloud-gpu", t.options);
+  t.rp.undying.add(rented.lease.id);
+  await assert.rejects(stopRented(MACHINES, rented.lease, t.options), { code: "stop-unverified" });
+  assert.equal(leaseFiles(t.stateDir).length, 1);
+});
+
+test("only a rented machine can be started", async () => {
+  const t = setup();
+  await assert.rejects(startRented(MACHINES, "home-box", t.options), { code: "not-rented" });
+  await assert.rejects(startRented(MACHINES, "nobody", t.options), { code: "no-machine" });
+});
+
+test("withRentedMachine runs the work on the machine and deletes it after; the cost is seconds × price", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  const result = await withRentedMachine(MACHINES, "cloud-cpu", async (s) => {
+    assert.equal(s.destination, "ubuntu@198.51.100.7");
+    assert.equal(leaseFiles(t.stateDir).length, 1);
+    t.tick(1800);
+    return (await s.exec(s.destination, "nproc")).code;
+  }, { ...t.options, signals });
+  assert.equal(result.result, 0);
+  assert.equal(result.seconds, 1800);
+  assert.ok(Math.abs(result.cost - 0.385) < 1e-9);
+  assert.deepEqual(t.sshCalls, ["ubuntu@198.51.100.7 true", "ubuntu@198.51.100.7 nproc"]);
+  assert.deepEqual(leaseFiles(t.stateDir), []);
+  assert.equal([...t.ec2.instances.values()][0]!.state, "terminated");
+  assert.equal(signals.listenerCount("SIGINT"), 0, "its signal handlers are removed");
+});
+
+test("withRentedMachine deletes the machine when the work throws, and rethrows", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  let stopped = 0;
+  await assert.rejects(
+    withRentedMachine(MACHINES, "cloud-gpu", async () => {
+      throw new Error("the batch failed");
+    }, { ...t.options, signals, onStopped: () => void stopped++ }),
+    /the batch failed/,
+  );
+  assert.equal(stopped, 1);
+  assert.deepEqual(leaseFiles(t.stateDir), []);
+  assert.ok([...t.rp.pods.values()].every((p) => p.deleted));
+});
+
+test("withRentedMachine on Ctrl-C aborts the work, deletes the machine at once, then exits as the process would", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  const exits: number[] = [];
+  let release: () => void = () => undefined;
+  const run = withRentedMachine(MACHINES, "cloud-gpu", async (s) => {
+    // work that ignores its signal for a while
+    signals.emit("SIGINT", "SIGINT");
+    await new Promise<void>((r) => (release = r));
+    assert.equal(s.signal.aborted, true);
+    return "late";
+  }, { ...t.options, signals, exit: (c) => void exits.push(c) });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok([...t.rp.pods.values()].every((p) => p.deleted), "deleted before the work returned");
+  assert.deepEqual(exits, [130]);
+  release();
+  await run;
+  assert.deepEqual(exits, [130]);
+  assert.deepEqual(leaseFiles(t.stateDir), []);
+});
+
+test("a start that fails after the machine exists deletes it and leaves no lease", async () => {
+  const t = setup();
+  t.rp.addressAfter = Infinity;
+  await assert.rejects(startRented(MACHINES, "cloud-gpu", t.options), /no direct SSH address/);
+  assert.deepEqual(leaseFiles(t.stateDir), []);
+  assert.ok([...t.rp.pods.values()].every((p) => p.deleted));
+});
+
+test("leftovers lists the leases and the providers' instances tagged as ours, saying which have no lease", async () => {
+  const t = setup();
+  const kept = await startRented(MACHINES, "cloud-cpu", t.options);
+  // a machine whose lease was lost (a crash before it was written, a deleted folder)
+  await startRented(MACHINES, "cloud-gpu", t.options);
+  for (const f of leaseFiles(t.stateDir).filter((f) => f.startsWith("cloud-gpu"))) writeFileSync(path.join(t.stateDir, f), "{ broken");
+  const found = await leftovers(MACHINES, t.options);
+  assert.deepEqual(found.problems, []);
+  assert.deepEqual(found.leases.map((l) => [l.machine, l.provider]).sort(), [["cloud-cpu", "aws"], ["cloud-gpu", "unknown"]]);
+  assert.deepEqual(found.instances.map((i) => [i.provider, i.machine, i.leased]).sort(), [["aws", "cloud-cpu", true], ["runpod", "cloud-gpu", false]]);
+  await stopRented(MACHINES, kept.lease, t.options);
+  assert.equal(readLeases(t.stateDir).length, 1);
+  // a provider that cannot be asked is a problem in the report, not an exception
+  t.ec2.noCredentials = true;
+  assert.match((await leftovers(MACHINES, t.options)).problems.join(), /cloud-cpu \(aws\): the aws CLI has no usable credentials/);
+});
