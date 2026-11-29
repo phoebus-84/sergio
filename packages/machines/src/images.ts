@@ -31,6 +31,10 @@ export interface ImageRecord {
   account?: string;
   /** What building it cost, in dollars. */
   cost?: number;
+  /** The commit of the code it installed, when the builder was told. */
+  commit?: string;
+  /** Its disk in GB, as the provider reports it: the most its snapshot bills each month. */
+  sizeGb?: number;
   note?: string;
 }
 

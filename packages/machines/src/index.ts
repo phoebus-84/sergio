@@ -28,3 +28,8 @@ export {
   asksForRecordedImage, findImage, fingerprint, readImages, recordImage,
   type ChosenImage, type ImageRecord, type ImagesFile, type ImageSource,
 } from "./images.js";
+export {
+  awsImageMaker, buildImage, BUILT_IN_IMAGE_MAKERS, ensureImage, IMAGE_TAGS, imagePlaces, recipeFingerprint, warmUp, warmUpCommand,
+  type BuildImageOptions, type BuildResult, type EnsureImageOptions, type EnsureResult, type FingerprintInputs, type ImageMaker, type ImageMakers,
+  type ImageRecipe, type RecipeContext,
+} from "./image-builder.js";

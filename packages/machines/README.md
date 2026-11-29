@@ -178,7 +178,61 @@ caller's call), else the base image (`source: "base"`: the role installs at
 start, a few minutes slower, never blocked). `fingerprint(parts)` hashes an
 install recipe's files; `recordImage(file, record)` replaces the record of the
 same provider, place and recipe and hands back the old one, to delete.
-Building an image is not here yet.
+
+### Building an image
+
+A recipe says what a role installs, how to check it, and what its image reads
+first after a boot. This package knows no engine: the role's package supplies
+its recipe (the Remotion engine's is @av/render-worker's, which depends on
+this package, never the other way round).
+
+```ts
+const remotion: ImageRecipe = {
+  name: "remotion",
+  // a changed setup.sh or engine.env makes the recorded image stale
+  fingerprint: { files: ["packages/render-worker/setup.sh", "packages/render-worker/engine.env"] },
+  install: async ({ run }) => { await run("git clone … ~/sergio && bash ~/sergio/packages/render-worker/setup.sh"); },
+  verify: async ({ run }) => { await run("bash ~/sergio/packages/render-worker/engine.sh version"); },
+  warmUp: ["~/sergio/node_modules", "~/sergio/.engine"],
+  estimate: { buildSeconds: 900, installSeconds: 240, imageGb: 30 },
+};
+```
+
+`ensureImage({ machines, machine, recipe, record, estimate })` builds nothing.
+It answers `use` (the record of the machine's first place matches the
+recipe's fingerprint, or the block declares its image), or `build` /
+`install-at-start` with `reason` (`missing`, `stale`) and an estimate the tool
+shows the operator before asking: `seconds`, and `cost.build` (seconds × the
+builder's $/h, default `maxPerHour`) plus `cost.monthly` (size × the
+GB-month price the caller passes: a snapshot bills every month it exists).
+A provider that cannot build (RunPod today) is `install-at-start`, with
+`unsupported` saying why.
+
+`buildImage({ machines, machine, recipe, record, stateDir, commit })`, only on
+an explicit call:
+
+1. starts a clean builder with `withRentedMachine` from the **base** image
+   (never the image it replaces), so it is always deleted, also on a failure
+   or Ctrl-C;
+2. runs the recipe's `install`, then `verify`;
+3. takes the image: on AWS `create-image --reboot` (an image of a running disk
+   had half-written files in our test), tagged `av-recipe`, `av-fingerprint`,
+   `av-commit`, `av-built-on` (image and snapshot), then waits until it is
+   `available`; an image that fails is deleted with its snapshots;
+4. records it (provider, region, account, recipe, fingerprint, commit, size,
+   built, and the builder's cost) before deleting the builder;
+5. deletes the image it replaced, and that image's snapshots only, once the
+   new one is available (`deleteReplaced: false` keeps it). Only an image of
+   the record is ever deleted, and never one of another account.
+
+On RunPod it returns `{ status: "unsupported" }` and starts nothing: pods
+start from public Docker images; an own registry image is a later option.
+Another provider adds an `ImageMaker` (create, wait, remove) in `imageMakers`.
+
+After a boot from the image, `warmUp(session, recipe)` reads the recipe's
+directories once, in parallel (a disk born from a snapshot fetches each block
+on its first read, so the first job is slower without it). It is never fatal;
+start it without awaiting to overlap it with sending the batch's files.
 
 ### Adding a provider
 
