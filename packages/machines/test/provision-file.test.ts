@@ -94,7 +94,7 @@ test("an image may be absent or \"auto\": this installation's prepared image (Ru
 
 test("routing never picks a rented machine: not by prefer, not by a service search, not by auto", async () => {
   const machines = parseMachines(RENTED, "machines.json");
-  // a service role is looked for on its machines: the home one only
+  // a service role is looked for on its machines: the fixed workstation only
   assert.deepEqual(candidates(machines, "comfyui").map(placeName), ["workstation"]);
   assert.deepEqual(machinesWith(machines, "remotion").map((m) => m.name), ["workstation"]);
   assert.deepEqual(machinesWith(machines, "heavy-gpu").map((m) => m.name), ["workstation"]);

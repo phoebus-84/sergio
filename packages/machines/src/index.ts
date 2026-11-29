@@ -25,6 +25,11 @@ export {
   type Lease, type LeaseOptions, type Leftovers, type Rented, type RentedSession, type RentOptions, type SignalSource, type StopReport, type WithRentedOptions,
 } from "./lease.js";
 export {
+  ESTIMATES_FILE, EXECUTOR_KINDS, KEPT_RUNS, median, parseEstimates, planBatch, profileProblems, profilesFor, readEstimates, readMeasurements, recordMeasurement, shareUnits,
+  type BatchPlan, type Estimates, type ExecutorKind, type ExecutorProfile, type JobType, type Measurement, type MeasurementsFile, type PlanOption,
+  type ProfileOverrides, type ProfilePatch,
+} from "./plan.js";
+export {
   asksForRecordedImage, findImage, fingerprint, readImages, recordImage,
   type ChosenImage, type ImageRecord, type ImagesFile, type ImageSource,
 } from "./images.js";
