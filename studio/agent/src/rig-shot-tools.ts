@@ -96,14 +96,14 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       // Refused here, before Blender is started and a work folder made.
       const settings = shotSettings({ ...request, outputDir: "" });
 
-      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal);
+      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal, { channel: params.channel, series: params.series });
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { shotId: params.shotId } });
-      say(`Filming ${filmedShown} in Blender${where.kind === "machine" ? ` on ${where.machine.name}` : ""}…`);
+      say(`Filming ${filmedShown} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
       const work = mkdtempSync(join(tmpdir(), "rig-shot-"));
       try {
         const shot = { ...request, outputDir: join(work, "shot") };
         const { report, mediaPath, machine } = await runBlenderAt(where, "rig-shot", shot, () => rigShot(shot, signal ? { signal } : {}), {
-          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], ...(signal ? { signal } : {}), onLog: say,
+          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
         });
         mkdirSync(videoDir, { recursive: true });
         copyFileSync(mediaPath, videoFull);
