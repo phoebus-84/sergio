@@ -6,6 +6,21 @@ Proposed (2026-11-29). Builds on [ADR-0056](./0056-machines-are-declared-once.md
 tools route by them) and [ADR-0055](./0055-comfyui-is-a-generic-local-generation-backend.md) (ComfyUI as a
 generic generation backend). Measurements behind it: [docs/notes/cloud-machines.md](../notes/cloud-machines.md).
 
+Phase 1 implemented, in `@av/machines` only (no tool uses it yet):
+- the `provision` block of `machines.json`, checked against the fields its provider declares; a rented machine
+  has no `ssh` and is never picked by `prefer`, a service search or `auto`;
+- the `Provisioner` interface and an open table of providers (`registerProvider`), with `runpod` and `aws`
+  ported from the prototype in `library/.cloud/` (types, zones and regions in order or cheapest first, within
+  `maxPerHour`, tagged, deleted and checked gone);
+- leases under the library's `.render/leases`, `leftovers()`, and `withRentedMachine()`, which always deletes
+  the machine (also on an error or a signal) and reports its cost;
+- `image` absent or `"auto"`: the installation's image record (`.render/images.json`: provider, place, recipe,
+  image, fingerprint), else the provider's base image; a recorded image whose fingerprint differs is reported
+  stale. Building an image is phase 2.
+
+Phase 2 is the tools: the executor parameter, the batch forms, jobs on a rented machine, the planner, the
+budget record, building images, and the leftovers in `pva_capability_status`.
+
 ## Context
 
 The operator's home machines (ADR-0056) are always there. Rented machines are not: a RunPod GPU pod or an AWS
@@ -37,7 +52,7 @@ providers, types, images or prices is written in code.**
   "machines": {
     "aws-render": {
       "provision": { "provider": "aws", "type": "c8a.24xlarge", "market": "spot", "zones": "auto",
-                     "image": "<the engine image id>", "maxPerHour": 2 },
+                     "image": "auto", "maxPerHour": 2 },
       "roles": { "remotion": { "repo": "~/sergio" }, "heavy-cpu": {} }
     },
     "runpod-gpu": {
@@ -63,6 +78,25 @@ on error or interruption → check it is gone. The SSH transport, tunnels and GP
 own. A machine left running is a bug: a start writes a lease file, and `pva_capability_status` lists and can
 delete leftovers.
 
+### Prepared images belong to the installation
+
+A prepared machine image is the installation's, not the repository's, a channel's or a series': an AWS AMI
+exists in one account and one region only, so another person running the studio cannot use ours.
+
+1. The image a rented machine starts from is recorded per installation: `provision.image` in `machines.json`,
+   or, with `image` absent or `"auto"`, a record in the library's dot folder (`.render/images.json`) keyed by
+   provider, place (account/region) and recipe (the role).
+2. The studio can build it itself, on a command or on first use after asking: start a clean machine, install
+   the role's engine (render-worker's `setup.sh`), take a consistent snapshot (AWS `create-image` **with**
+   reboot: a no-reboot image was corrupt in our test), delete the builder. It states the cost first (about
+   0,3–0,5 $ once, plus 0,3–0,5 $ a month for the snapshot).
+3. The image carries the fingerprint of what it installed (a hash of `setup.sh` and `engine.env`, or the role's
+   install recipe). When it no longer matches, the studio rebuilds it, or updates in place at start.
+4. With no image the machine installs at start (3–4 minutes more), so nobody is blocked.
+5. Channels and series pick only which executor is the default, never the image.
+6. RunPod starts from public Docker images today; an own image in a registry is an optional speed-up, under
+   the same per-installation rule.
+
 ### Batches, and the machine kept full
 
 - Every tool that can run on a rented machine takes **a list of jobs** (episodes to render, close-ups to
@@ -86,6 +120,26 @@ until it is retired). A job (a model run, a render) names where it goes, or a li
 as `pva_compose_video`'s `hosts` already does for Remotion: the batch's units are queued and each executor
 takes them at its measured speed. So one batch can render on a home machine and a rented one together, a
 model can run on the home GPU while another runs on a rented one, and the operator picks per job.
+
+#### Where a job runs is chosen per call
+
+Every tool that can run in more than one place takes **one executor parameter**, the same under Claude Code
+and under Pi: a machine of `machines.json` (home or rented), `"local"`, or a service's name. Speech can go to
+ElevenLabs, to Qwen3-TTS here, to Qwen3-TTS on a home machine's ComfyUI or on a rented pod; a render here, on a
+home machine or on AWS; a video model to fal or to RunPod. A rented machine serves whatever roles its entry
+declares (a `comfyui` on a rented GPU is reached as one at home), so the parameter needs nothing new in the
+file. Its default comes from the series' or the library's settings, never from code; when the call gives none
+and no setting does, the agent shows the executors that can run the job, with estimated time and cost, and
+recommends one.
+
+The studio runs on several PCs (a laptop, a desktop, a home server), each with its own hardware, machines
+file and keys. Nothing about "this PC" is assumed in code: `local` is whatever machine the studio runs on,
+probed at run time (cores, GPU, what is installed). `machines.json`, provider credentials, default executors
+and measurements belong to the installation (the library's dot folder, the environment) and are never
+committed, so the same commit works on every PC. Adding a provider, a model or a service never touches the
+tools: a provisioner or service module registered by name, plus data (`machines.json` entries, workflow and
+job-type declarations). The file's `provider` is checked against the registered provisioners, not a fixed
+list.
 
 ### Several batches at the same time
 

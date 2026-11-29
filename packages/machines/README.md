@@ -1,8 +1,8 @@
 # machines
 
-The operator's machines, declared once (ADR-0056). The package says which
-machines exist, how SSH reaches each, what each is for, and in which order to
-use them. It answers two questions:
+The operator's machines, declared once (ADR-0056), rented ones included
+(ADR-0057). The package says which machines exist, how SSH reaches each, what
+each is for, and in which order to use them. It answers two questions:
 
 - **Where do I run role X?** `place(machines, role, probe)` gives the first
   place in the preference order that answers, `"local"` included, and the
@@ -11,7 +11,8 @@ use them. It answers two questions:
   gives a base URL. That is the role's `url`, or a tunnel to a server that
   listens only on the machine's loopback.
 
-It knows nothing about episodes, pipelines or the studio. The caller names the
+It also starts and deletes rented machines, with a lease for each while it
+lives. It knows nothing about episodes, pipelines or the studio. The caller names the
 file and reads no environment for it.
 
 ## The file
@@ -43,7 +44,8 @@ file and reads no environment for it.
 | `roles.blender` | `bin` (required), `repo`, `cache`, `gpuLock`. |
 | `roles.comfyui` | `port` (default 8188) and `host` (default `127.0.0.1`) on the machine, reached by a tunnel. Or `url`, reached directly. Also `gpuLock`. |
 | `roles.heavy-cpu`, `roles.heavy-gpu` | Declared for reports; `gpuLock` on `heavy-gpu`. |
-| `prefer.<role>` | Machine names and `"local"`, tried in order. Without it, a process role (`remotion`, `blender`, `heavy-*`) runs here. A service role (`comfyui`) is looked for on its machines, in the file's order. |
+| `provision` | The machine is rented: see [Rented machines](#rented-machines). It then has no `ssh`. |
+| `prefer.<role>` | Machine names and `"local"`, tried in order; never a rented machine. Without it, a process role (`remotion`, `blender`, `heavy-*`) runs here. A service role (`comfyui`) is looked for on its machines, in the file's order. |
 
 `readMachines(file)` returns no machines when the file is missing. With
 `{ required: true }`, for a file the operator named explicitly, a missing file
@@ -51,6 +53,155 @@ is an error. `parseMachines` reports every problem at once, each with its path
 (`machines.gpu-box.roles.blender.bin: required`). It refuses any field it does
 not know, so a secret pasted in by mistake is not kept. Keys starting with `$`
 are comments.
+
+## Rented machines
+
+A machine with a `provision` block is rented (ADR-0057): a RunPod pod or an
+AWS instance that exists only while a tool that names it runs, and costs money
+every second it lives. It has no `ssh`: its provider gives an address when it
+starts. **Routing never picks it**: a `prefer` list that names it is refused,
+`machinesWith`, `candidates` and `place` skip it, and the probe reports it
+without connecting. Only a tool call that names it starts it, for any role it
+declares (a `comfyui` on a rented GPU serves speech or images exactly as one on
+a home machine).
+
+```json
+{
+  "machines": {
+    "cloud-gpu": {
+      "note": "a GPU by the hour",
+      "provision": {
+        "provider": "runpod",
+        "gpuTypes": ["<catalog id, first choice>", "<second choice>"],
+        "minVcpu": 12,
+        "image": "runpod/pytorch:<tag>",
+        "diskGb": 40,
+        "env": { "HF_HUB_ENABLE_HF_TRANSFER": "1" },
+        "excludeRegions": ["<data centre>"],
+        "maxPerHour": 1.2
+      },
+      "roles": { "comfyui": { "port": 8188 }, "heavy-gpu": {} }
+    },
+    "cloud-cpu": {
+      "provision": {
+        "provider": "aws",
+        "types": ["c8a.24xlarge", "c7a.24xlarge"],
+        "market": "spot",
+        "zones": "auto",
+        "image": "auto",
+        "diskGb": 40,
+        "region": "<region>",
+        "user": "ubuntu",
+        "keyName": "<EC2 key pair>",
+        "securityGroups": ["sg-<id>"],
+        "maxPerHour": 2
+      },
+      "roles": { "remotion": { "repo": "~/sergio" }, "heavy-cpu": {} }
+    }
+  }
+}
+```
+
+Every provider takes `maxPerHour` (required): a machine that would cost more is
+never kept.
+
+| Provider | Field | Meaning |
+|---|---|---|
+| `runpod` | `gpuTypes` | Catalog ids, tried in order until one has stock (required). |
+| | `gpuCount`, `minVcpu` | GPUs per pod (default 1); fewest vCPUs per GPU. |
+| | `image`, `baseImage` | A public container image; or `"auto"`/absent: this installation's prepared image (see [Images](#images)), else `baseImage` (then required). |
+| | `diskGb` | The container disk, deleted with the pod (required). |
+| | `env` | Variables for the pod. A name that looks like a secret (`*KEY*`, `*TOKEN*`, …) is refused. |
+| | `regions`, `excludeRegions` | Data centres it may land in, and never in. A pod that lands outside is deleted at once. |
+| | `cloud`, `minCudaVersion`, `graphics`, `user`, `api` | `SECURE` (default) or `COMMUNITY`; a CUDA floor; OpenGL/EGL in the container; the SSH user (`root`); the API's base URL. |
+| `aws` | `type` or `types` | Instance types, in order. |
+| | `market` | `spot` or `on-demand` (default). On-demand needs `pricePerHour`, the price as the operator read it; a spot price is read from AWS. |
+| | `zones` | `"auto"`: every zone of the region, cheapest spot price first; or zones in order; absent: AWS picks. A zone over `maxPerHour` is not tried; one without capacity passes to the next. A spot request carries `maxPerHour` as its `MaxPrice`. |
+| | `image`, `baseImage` | An AMI id, or one per region; or `"auto"`/absent: this installation's prepared image for the region, else `baseImage`, else the latest Ubuntu 24.04 LTS for the type's architecture (`AWS_BASE_IMAGE`). |
+| | `diskGb` | The root disk, deleted with the instance; absent: the image's size. |
+| | `region` or `regions` | Tried in order. |
+| | `user`, `keyName`, `securityGroups`, `profile` | The SSH user the image lets in; the EC2 key pair; security groups; the aws CLI profile. |
+
+Credentials never go in the file. RunPod's key is read from `Runpod_Api_Key`,
+else `RUNPOD_API_KEY`, and sent only in the `Authorization` header. AWS uses the
+aws CLI and whatever credentials it finds (its profile, its environment).
+Neither is written to a log, a lease or an error.
+
+### Starting, stopping, leases
+
+```ts
+const machines = readMachines(file);
+const done = await withRentedMachine(machines, "cloud-gpu", async ({ exec, destination, signal }) => {
+  // the batch, over exec(destination, command)
+}, { stateDir: "<library>/.render/leases", owner: "<run id>" });
+// done.result, done.seconds, done.cost
+```
+
+- `startRented` asks the provider, writes the lease
+  (`<stateDir>/<machine>-<id>.json`: provider, id, type, region, price,
+  started, owner, then the address) the moment the machine exists, and
+  deletes the machine if it never becomes reachable.
+- `stopRented` deletes it, waits until the provider says it is gone
+  (`stop-unverified` otherwise, and the lease stays), removes the lease and
+  returns `{ seconds, cost }`, cost = seconds × price.
+- `withRentedMachine` starts, waits for SSH (`true`, over an `Exec` with the
+  machine's port and a known-hosts file of its own), runs the work, and
+  always deletes: on success, on a throw, on SIGINT/SIGTERM/SIGHUP. On a
+  signal the work's `signal` is aborted and the machine deleted at once; then,
+  if nothing else listens to that signal, the process exits as it would have.
+- `leftovers(machines, { stateDir })` lists the leases still on disk and every
+  instance a provider lists as ours (named `av-<machine>`, tagged
+  `av-machine=<machine>` on AWS), each marked `leased` or not. A provider that
+  cannot be asked is a line in `problems`, not an exception.
+
+### Images
+
+A prepared image (the role's engine already installed) belongs to the
+installation, never to the repository, a channel or a series: an AMI exists in
+one AWS account and one region, a registry image in one account. With `image`
+absent or `"auto"`, a start looks in the installation's record (the caller
+names the file, e.g. `<library>/.render/images.json`) for the provider, the
+place (an AWS region; `runpod` for a registry image) and the recipe (a role,
+default the machine's name):
+
+```json
+{ "version": 1, "images": [
+  { "provider": "aws", "place": "<region>", "recipe": "remotion", "image": "ami-<id>",
+    "fingerprint": "sha256:<of what it installed>", "built": "<ISO time>", "cost": 0.4 }
+] }
+```
+
+`startRented(..., { images: { file, recipe, fingerprint } })` uses the record
+when there is one (the lease says `source: "recorded"`, and `stale: true` when
+its fingerprint is not the one asked for: rebuilding or updating it is the
+caller's call), else the base image (`source: "base"`: the role installs at
+start, a few minutes slower, never blocked). `fingerprint(parts)` hashes an
+install recipe's files; `recordImage(file, record)` replaces the record of the
+same provider, place and recipe and hands back the old one, to delete.
+Building an image is not here yet.
+
+### Adding a provider
+
+A provider is one module that exports a `ProviderDefinition`:
+
+```ts
+export const other: ProviderDefinition = {
+  name: "other-cloud",
+  fields: { flavour: fields.text, regions: fields.texts },  // besides provider and maxPerHour
+  required: ["flavour"],
+  check: (block) => [],                                      // rules across fields
+  create: (deps) => ({ provider: "other-cloud", start, stop, list }),
+};
+```
+
+`start` tries what the block lists in order within `maxPerHour`, calls
+`onCreated` as soon as the instance exists, resolves with the SSH address, and
+deletes what it created before throwing. `stop` resolves only once the
+instance is gone. `list` returns the instances it named or tagged as ours.
+Take the HTTP client or command runner from `deps`, so tests run a fake. Add it
+to `BUILT_IN_PROVIDERS` in `src/providers.ts`, or call `registerProvider(other)`
+before the machines file is read: the file is checked against whatever is
+registered, and no tool changes.
 
 ## Tunnels
 
@@ -104,3 +255,12 @@ run the other machine in-process (`test/helpers.ts` runs it in a local `sh`, so
 | `no-machine` | No place for the role answered. |
 | `tunnel-failed` | The tunnel could not be opened, or the service did not answer through it. |
 | `lock-failed` | The GPU lock could not be taken. |
+| `not-rented` | The machine named has no `provision` block. |
+| `unknown-provider` | No provider is registered by that name. |
+| `no-credentials` | The provider's key is missing or refused (RunPod), or the aws CLI has none. |
+| `no-capacity` | No type, zone or region of the block had room now. |
+| `over-price` | Everything that had room costs more than `maxPerHour`. |
+| `provider-failed` | The provider refused or failed otherwise; the reason is in the message. |
+| `stop-unverified` | The machine was deleted but the provider still lists it; its lease stays. |
+| `lease-left` | A start or a run failed and the machine could not be shown deleted; the message names its lease. |
+| `interrupted` | A signal stopped the run (the work's abort reason). |
