@@ -152,3 +152,12 @@ test("a rented machine's ssh takes its port and a known-hosts file of its own", 
   assert.deepEqual(args.slice(6, 14), ["-p", "40022", "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/state/x.known_hosts", "--", "root@203.0.113.9"]);
   assert.ok(!sshArgs("gpu-box", "true").includes("-p"));
 });
+
+test("a rented machine's blender role needs no bin (its engine installs Blender when it starts); a home machine's does", () => {
+  const gpu = { provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1 };
+  const machines = parseMachines({ machines: { g: { provision: gpu, roles: { blender: { eeveeProcesses: 3, cyclesProcesses: 1 } } } } });
+  assert.deepEqual(findMachine(machines, "g")!.roles.blender, { eeveeProcesses: 3, cyclesProcesses: 1 });
+  assert.match(problems({ machines: { h: { ssh: "h", roles: { blender: {} } } } }), /machines.h.roles.blender.bin: required/);
+  assert.match(problems({ machines: { g: { provision: gpu, roles: { blender: { eeveeProcesses: 0, cyclesProcesses: 1.5 } } } } }),
+    /g.roles.blender.eeveeProcesses: is not a whole number from 1 to 64[\s\S]*g.roles.blender.cyclesProcesses: is not a whole number/);
+});

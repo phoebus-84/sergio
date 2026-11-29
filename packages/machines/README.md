@@ -41,7 +41,7 @@ file and reads no environment for it.
 | `ssh` | What `ssh` connects to: an alias of `~/.ssh/config`, or `[user@]host`. No options: they go in the SSH config. |
 | `note` | Free text, shown in reports. |
 | `roles.remotion` | `repo`, `cache`, `speed`: render-worker's settings for this engine. |
-| `roles.blender` | `bin` (required), `repo`, `cache`, `gpuLock`. |
+| `roles.blender` | `bin` (required on a home machine; on a rented one, absent means the Blender its engine installs at start), `repo`, `cache`, `gpuLock`, and `eeveeProcesses`/`cyclesProcesses`: Blender processes at once on its GPU for a batch's Eevee or Cycles jobs (the tool's default when absent). |
 | `roles.comfyui` | `port` (default 8188) and `host` (default `127.0.0.1`) on the machine, reached by a tunnel. Or `url`, reached directly. Also `gpuLock`. |
 | `roles.heavy-cpu`, `roles.heavy-gpu` | Declared for reports; `gpuLock` on `heavy-gpu`. |
 | `provision` | The machine is rented: see [Rented machines](#rented-machines). It then has no `ssh`. |
