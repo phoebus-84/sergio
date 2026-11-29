@@ -20,7 +20,7 @@ import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
 import { machinesCapabilities, machinesReport, setMachineDeps } from "../src/machines.js";
 import { chooseExecutor, executorDefault } from "../src/executors.js";
-import { estimateRented, runRented } from "../src/rented.js";
+import { estimateRented, recordSpeed, runRented } from "../src/rented.js";
 import { placeBlender, runBlenderBatch, type BlenderJobSpec } from "../src/blender-place.js";
 
 let root: string;
@@ -142,6 +142,16 @@ describe("every rented run goes through one door: budget before, real cost after
     expect(library.spentMicros).toBe(20_000);
   });
 
+  it("estimates from this machine's runs, else from another entry's runs of a type it may get, else the first guess", () => {
+    const assumed = { startSeconds: 180, secondsPerUnit: 1.5 };
+    expect(estimateRented(root, machine(), "blender-eevee", 48, assumed)).toMatchObject({ basis: "assumed", startSeconds: 180 });
+    recordSpeed(root, "old-entry", "blender-eevee", { startSeconds: 100, secondsPerUnit: 1.5 }, { provider: "runpod", type: "GPU-A" });
+    recordSpeed(root, "other", "blender-eevee", { startSeconds: 50, secondsPerUnit: 1 }, { provider: "runpod", type: "GPU-B" });
+    expect(estimateRented(root, machine(), "blender-eevee", 48, assumed)).toMatchObject({ basis: "measured", startSeconds: 100, workSeconds: 72 });
+    recordSpeed(root, "cloud-gpu", "blender-eevee", { startSeconds: 90, secondsPerUnit: 1.2 });
+    expect(estimateRented(root, machine(), "blender-eevee", 48, assumed)).toMatchObject({ basis: "measured", startSeconds: 90 });
+  });
+
   it("refuses before anything starts when the estimate does not fit the budget", async () => {
     mkdirSync(seriesPath(root, "chan", "ser"), { recursive: true });
     writeFileSync(join(seriesPath(root, "chan", "ser"), "settings.yaml"), "budget:\n  currency: USD\n  limitMicros: 10000\n");
@@ -225,7 +235,7 @@ describe("Blender on a rented machine", () => {
     expect(remoteCalls.at(-1)!.kind).toBe("render");
     expect(batch.results.map((r) => r.ok)).toEqual([true, true, true, false, true]);
     expect(batch.rented).toMatchObject({ machine: "cloud-gpu", type: "GPU-A", startSeconds: 120, ledger: "chan/ser/ep1" });
-    expect(lines[0]).toMatch(/^Blender on the rented cloud-gpu: about 936 s \(start 360 s \+ 240 frames 576 s, assumed\), at most \$0\.260/);
+    expect(lines[0]).toMatch(/^Blender on the rented cloud-gpu: about 852 s \(start 180 s \+ 240 frames 672 s, assumed\), at most \$0\.237/);
     const budget = await ledger();
     expect(budget.rentedMachines).toHaveLength(1);
     expect(budget.rentedMachines[0]!.detail).toMatchObject({ job: "blender-mixed", units: 240, unitName: "frames" });

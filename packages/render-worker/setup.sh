@@ -33,6 +33,9 @@ cd "$ROOT"
 mkdir -p "$ENGINE/dl"
 
 step() { printf '==> %s\n' "$*"; }
+# The dependencies just installed are this commit's: `engine.sh sync` of the same commit then installs nothing again
+# (it reads .engine/synced; the root's postinstall has built dist/ already).
+mark_synced() { git rev-parse HEAD > "$ENGINE/synced" 2>/dev/null || true; }
 
 SUDO_PASS=
 if [ "${SETUP_SUDO_STDIN:-}" = 1 ]; then IFS= read -r SUDO_PASS || true; fi
@@ -169,11 +172,13 @@ if [ "$ROLE" = blender ]; then
   # engine.sh runs through tsx, so the dependencies must be there before the first `engine.sh sync`.
   step "bun install (node $(node -v))"
   bun install --frozen-lockfile
+  mark_synced
   exit 0
 fi
 
 step "bun install (node $(node -v))"
 bun install --frozen-lockfile
+mark_synced
 
 step "remotion browser"
 (cd packages/remotion-composer && node -e "
