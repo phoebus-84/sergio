@@ -8,7 +8,7 @@ generic generation backend). Measurements behind it: [docs/notes/cloud-machines.
 
 ## Context
 
-The operator's home machines (ADR-0056) are always there. Rented machines are not: a RunPod GPU pod or an AWS
+The operator's fixed workstations (ADR-0056) are always there. Rented machines are not: a RunPod GPU pod or an AWS
 spot instance exists only while it works and costs money every second it lives. Measured on 2026-11-29:
 
 - GPU models (ACE-Step music, LivePortrait, Wan 2.2 and Animate, Qwen3-TTS) run well on a RunPod pod of
@@ -80,17 +80,17 @@ delete leftovers.
 
 ### Any job on any executor, or several at once
 
-The same routing covers every place a job can run: this machine (`local`), the operator's home machines
+The same routing covers every place a job can run: this machine (`local`), the operator's fixed workstations
 (ADR-0056), rented machines (this ADR) and paid services that are not machines (fal for MiniMax H3, Wan turbo
 until it is retired). A job (a model run, a render) names where it goes, or a list of places to share it among,
 as `pva_compose_video`'s `hosts` already does for Remotion: the batch's units are queued and each executor
-takes them at its measured speed. So one batch can render on a home machine and a rented one together, a
-model can run on the home GPU while another runs on a rented one, and the operator picks per job.
+takes them at its measured speed. So one batch can render on a fixed workstation and a rented one together, a
+model can run on a fixed workstation's GPU while another runs on a rented one, and the operator picks per job.
 
 ### Several batches at the same time
 
 The agent can have many runs going at once, on different executors: a Blender scene on one rented GPU, Wan
-clips on another, a Remotion render on the home machine, songs on a third. So:
+clips on another, a Remotion render on the fixed workstation, songs on a third. So:
 
 - A run on a rented machine is a **background job**: the tool starts it, returns a job id at once, and reports
   progress and the result when it finishes (the way long renders already report). The agent does other work
@@ -112,7 +112,7 @@ clips on another, a Remotion render on the home machine, songs on a third. So:
 The operator will add machines, models and services all the time; none of them may need a code change in the
 tools that use them:
 
-- **A new machine** (home or rented, another type, another zone) is an entry in `machines.json`.
+- **A new machine** (a fixed workstation or a rented one, another type, another zone) is an entry in `machines.json`.
 - **A new provider** (another cloud, another GPU marketplace) is one provisioner module in `@av/machines`
   behind one small interface (start, address, price, stop, list leftovers), registered by name; tools see only
   the interface.
@@ -148,8 +148,8 @@ free (catalog reads).
 
 ### Money
 
-For any job the agent can say, at that moment, which executor is cheapest and which is fastest: free home
-machines that answer, rented machines at today's price and stock, paid services, each with its estimated time
+For any job the agent can say, at that moment, which executor is cheapest and which is fastest: free fixed workstations
+that answer, rented machines at today's price and stock, paid services, each with its estimated time
 and cost from the measurements. The planner exposes that comparison; the agent shows it before spending.
 
 Before starting, the tool states the estimate (start + work, from measured speeds) and the cap; the run's real
