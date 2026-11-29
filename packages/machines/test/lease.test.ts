@@ -14,7 +14,7 @@ const MACHINES = parseMachines({
     "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 20, maxPerHour: 1 }, roles: { comfyui: {} } },
     "cloud-cpu": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", maxPerHour: 1 }, roles: { "heavy-cpu": {} } },
     "cloud-engine": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", image: "auto", region: "eu-north-1", user: "ubuntu", maxPerHour: 1 }, roles: { remotion: {} } },
-    "home-box": { ssh: "home-box", roles: { comfyui: {} } },
+    "workstation": { ssh: "workstation", roles: { comfyui: {} } },
   },
 });
 
@@ -73,7 +73,7 @@ test("a stop that cannot be verified keeps the lease", async () => {
 
 test("only a rented machine can be started", async () => {
   const t = setup();
-  await assert.rejects(startRented(MACHINES, "home-box", t.options), { code: "not-rented" });
+  await assert.rejects(startRented(MACHINES, "workstation", t.options), { code: "not-rented" });
   await assert.rejects(startRented(MACHINES, "nobody", t.options), { code: "no-machine" });
 });
 

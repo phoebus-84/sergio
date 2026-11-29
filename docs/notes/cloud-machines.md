@@ -66,7 +66,7 @@ there in Italian, same table); the full reports are in `library/production-tests
   NVIDIA GPU: Vulkan wants VK_EXT_headless_surface, EGL finds no display; Vulkan in chrome-for-testing hangs). Even
   then the drawing takes 132 s against 14 s at home: the bottleneck is CPU speed per core, not the GPU. Rejected.
   The FFmpeg pinned in `packages/render-worker/engine.env` (n9.0.2) no longer exists upstream: the pin needs a bump.
-- **Remotion in the cloud was rejected** (2026-11-27/28): AWS CPU-only is 2× slower than the home machine; on RunPod
+- **Remotion in the cloud was rejected** (2026-11-27/28): AWS CPU-only is 2× slower than the fixed workstation; on RunPod
   Chrome does not see the GPU inside the container (177 s); AWS Lambda timed out (0,75 $ for no video). Untested
   candidate: AWS g6e.16xlarge spot (L40S + 64 vCPU, ~2 $/h), the GPU quota is missing.
 - **Wan Animate**: DWPose must use the torchscript detector (`yolox_l.torchscript.pt`). The onnx one falls back to the

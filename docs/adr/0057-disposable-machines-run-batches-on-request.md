@@ -23,7 +23,7 @@ budget record, building images, and the leftovers in `pva_capability_status`.
 
 ## Context
 
-The operator's home machines (ADR-0056) are always there. Rented machines are not: a RunPod GPU pod or an AWS
+The operator's fixed workstations (ADR-0056) are always there. Rented machines are not: a RunPod GPU pod or an AWS
 spot instance exists only while it works and costs money every second it lives. Measured on 2026-11-29:
 
 - GPU models (ACE-Step music, LivePortrait, Wan 2.2 and Animate, Qwen3-TTS) run well on a RunPod pod of
@@ -114,19 +114,19 @@ exists in one account and one region only, so another person running the studio 
 
 ### Any job on any executor, or several at once
 
-The same routing covers every place a job can run: this machine (`local`), the operator's home machines
+The same routing covers every place a job can run: this machine (`local`), the operator's fixed workstations
 (ADR-0056), rented machines (this ADR) and paid services that are not machines (fal for MiniMax H3, Wan turbo
 until it is retired). A job (a model run, a render) names where it goes, or a list of places to share it among,
 as `pva_compose_video`'s `hosts` already does for Remotion: the batch's units are queued and each executor
-takes them at its measured speed. So one batch can render on a home machine and a rented one together, a
+takes them at its measured speed. So one batch can render on a fixed workstation and a rented one together, a
 model can run on the home GPU while another runs on a rented one, and the operator picks per job.
 
 #### Where a job runs is chosen per call
 
 Every tool that can run in more than one place takes **one executor parameter**, the same under Claude Code
 and under Pi: a machine of `machines.json` (home or rented), `"local"`, or a service's name. Speech can go to
-ElevenLabs, to Qwen3-TTS here, to Qwen3-TTS on a home machine's ComfyUI or on a rented pod; a render here, on a
-home machine or on AWS; a video model to fal or to RunPod. A rented machine serves whatever roles its entry
+ElevenLabs, to Qwen3-TTS here, to Qwen3-TTS on a fixed workstation's ComfyUI or on a rented pod; a render here, on a
+fixed workstation or on AWS; a video model to fal or to RunPod. A rented machine serves whatever roles its entry
 declares (a `comfyui` on a rented GPU is reached as one at home), so the parameter needs nothing new in the
 file. Its default comes from the series' or the library's settings, never from code; when the call gives none
 and no setting does, the agent shows the executors that can run the job, with estimated time and cost, and
@@ -144,7 +144,7 @@ list.
 ### Several batches at the same time
 
 The agent can have many runs going at once, on different executors: a Blender scene on one rented GPU, Wan
-clips on another, a Remotion render on the home machine, songs on a third. So:
+clips on another, a Remotion render on the fixed workstation, songs on a third. So:
 
 - A run on a rented machine is a **background job**: the tool starts it, returns a job id at once, and reports
   progress and the result when it finishes (the way long renders already report). The agent does other work
