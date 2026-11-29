@@ -1,5 +1,7 @@
 // How fast each machine draws, so a shared render gives the faster ones more
-// seconds. A speed is segments drawn per second of drawing; every shared
+// seconds. A speed is seconds of video drawn per second of drawing (one-second
+// segments a second, as it was named: `segmentsPerSecond`), whatever length the
+// render's segments had, so speeds measured with different lengths compare; every shared
 // render measures its shares and folds them into a small JSON file the
 // caller names, and the next split follows it. A render-hosts.json `speed`
 // (same unit) fixes a machine's speed instead. Speeds differ from episode to
@@ -30,12 +32,12 @@ export function readSpeeds(file?: string): Speeds {
 }
 
 /**
- * Fewer segments than this measure the browser's start more than the drawing
+ * Fewer seconds of video than this measure the browser's start more than the drawing
  * (one fresh segment on a mostly cached share read 0.12 instead of 0.18).
  */
 export const MIN_MEASURED_SEGMENTS = 3;
 
-/** Folds measured shares into the file: the new measure weighs as much as everything before it. */
+/** Folds measured shares into the file (`segments` in seconds of video): the new measure weighs as much as everything before it. */
 export function recordSpeeds(file: string, measured: readonly { key: string; segments: number; seconds: number }[], now = new Date()): Speeds {
   const speeds = readSpeeds(file);
   for (const m of measured) {
