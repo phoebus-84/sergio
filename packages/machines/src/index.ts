@@ -1,6 +1,6 @@
 export { MachineError } from "./errors.js";
 export {
-  DEFAULT_COMFYUI_HOST, DEFAULT_COMFYUI_PORT, findMachine, gpuLockOf, LOCAL, machinesWith, NO_MACHINES, parseMachines, readMachines, ROLES, SERVICE_ROLES,
+  DEFAULT_COMFYUI_HOST, DEFAULT_COMFYUI_PORT, findMachine, gpuLockOf, isRented, LOCAL, machinesWith, NO_MACHINES, parseMachines, readMachines, rentedWith, ROLES, SERVICE_ROLES,
   type BlenderRole, type ComfyUiRole, type HeavyRole, type Machine, type Machines, type RemotionRole, type Role, type RoleSettings,
 } from "./file.js";
 export { candidates, HERE, place, placeName, type Answer, type Place, type Placement } from "./place.js";
@@ -11,3 +11,12 @@ export {
 } from "./tunnel.js";
 export { DEFAULT_LOCK_WAIT_SECONDS, holdLock, lockCommand, withLock, type HeldLock } from "./lock.js";
 export { shellPath, shellQuote, SSH_FAILED, sshArgs, sshExec, type Exec, type ExecInput, type ExecResult, type SshOptions } from "./ssh.js";
+export * as fields from "./fields.js";
+export {
+  checkProvision, instanceName, MACHINE_TAG, NAME_PREFIX, runCommand,
+  type CommandResult, type CommandRunner, type Created, type HttpClient, type PriceQuote, type ProviderDefinition, type Providers, type Provision,
+  type Provisioner, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StartOptions,
+} from "./provision.js";
+export { BUILT_IN_PROVIDERS, provisionerFor, registeredProviders, registerProvider } from "./providers.js";
+export { RUNPOD_API, runpod, runpodProvisioner, type RunPodProvision } from "./providers/runpod.js";
+export { aws, awsProvisioner, type AwsProvision } from "./providers/aws.js";

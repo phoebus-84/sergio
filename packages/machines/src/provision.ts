@@ -1,0 +1,176 @@
+// Rented machines (ADR-0057): a machine of the file with a `provision` block
+// has no address until a provider starts it, costs money every second it
+// lives, and is deleted when its work is done. A provider is one module behind
+// the `Provisioner` interface, registered by name in providers.ts; the file's
+// `provider` names it and the rest of the block is that provider's data.
+//
+// Credentials come from the environment (or, for AWS, the CLI's own profile),
+// never from the file, and are never written to a log or an error.
+
+import { spawn } from "node:child_process";
+import { MachineError } from "./errors.js";
+import { isObject, keys, positive, type Check } from "./fields.js";
+
+/** A machine's provision block: the provider's name and its data. */
+export interface Provision {
+  provider: string;
+  /** The most it may cost, in dollars per hour. Required: a start above it is refused. */
+  maxPerHour: number;
+  [field: string]: unknown;
+}
+
+/** How SSH reaches a started machine. */
+export interface RentedAddress {
+  host: string;
+  port: number;
+  user: string;
+}
+
+/** What a provider created, as soon as it exists (before it answers). */
+export interface Created {
+  /** The provider's id for it. */
+  id: string;
+  /** The type it is (a GPU type, an instance type). */
+  type: string;
+  /** Dollars per hour, as the provider charges it. */
+  pricePerHour: number;
+  /** Where it runs: a data centre, or region/zone. Needed again to stop it. */
+  region?: string;
+}
+
+export interface Started extends Created {
+  address: RentedAddress;
+  /** What was tried before it, and why each was passed over. */
+  skipped: { what: string; reason: string }[];
+}
+
+/** An instance a provider lists as ours (tagged or named by us), not yet gone. */
+export interface RentedInstance {
+  id: string;
+  /** The machine of the file it was started for, when the provider recorded it. */
+  machine?: string;
+  type?: string;
+  region?: string;
+  state: string;
+  pricePerHour?: number;
+}
+
+/** A price the provider quotes now, for a type in a place. */
+export interface PriceQuote {
+  type: string;
+  region: string;
+  pricePerHour: number;
+}
+
+export interface StartOptions {
+  /** The machine of the file: names and tags the instance, so leftovers can be found. */
+  machine: string;
+  /** The SSH public key the machine lets in (RunPod passes it as PUBLIC_KEY). */
+  publicKey?: string;
+  signal?: AbortSignal;
+  /** Called the moment the instance exists, before waiting for its address: write the lease here. */
+  onCreated?: (created: Created) => void | Promise<void>;
+}
+
+export interface Provisioner {
+  readonly provider: string;
+  /**
+   * Starts one machine: the types (and zones) in the block's order, within
+   * `maxPerHour`. Resolves once it has an SSH address; an instance created
+   * but never reachable is deleted before the error is thrown.
+   */
+  start(spec: Provision, options: StartOptions): Promise<Started>;
+  /** Deletes it, disk included, and resolves only once the provider says it is gone. */
+  stop(instance: { id: string; region?: string }, spec: Provision): Promise<void>;
+  /** The instances this package started (by tag or name) that still exist. */
+  list(spec: Provision): Promise<RentedInstance[]>;
+  /** Today's prices for the block's types, where the provider can say without starting anything. */
+  prices?(spec: Provision): Promise<PriceQuote[]>;
+}
+
+/** A subset of fetch: what the providers call. */
+export type HttpClient = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
+
+export interface CommandResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Runs a program with arguments (no shell). */
+export type CommandRunner = (program: string, args: string[], options?: { signal?: AbortSignal }) => Promise<CommandResult>;
+
+export interface ProvisionerDeps {
+  fetch?: HttpClient;
+  run?: CommandRunner;
+  /** Where credentials are read; default process.env. */
+  env?: Record<string, string | undefined>;
+  sleep?: (ms: number) => Promise<void>;
+  /** Progress lines. Never given a credential. */
+  log?: (line: string) => void;
+}
+
+export interface ProviderDefinition {
+  name: string;
+  /** Every field the block may have besides `provider`, with its check. */
+  fields: Record<string, Check>;
+  required: string[];
+  /** Rules across fields; each problem relative to the block. */
+  check?: (block: Record<string, unknown>) => string[];
+  create(deps: ProvisionerDeps): Provisioner;
+}
+
+export type Providers = Readonly<Record<string, ProviderDefinition>>;
+
+/** The prefix of every instance name this package gives, so a provider's list can tell ours apart. */
+export const NAME_PREFIX = "av-";
+/** The AWS tag (and RunPod name) that records the machine an instance was started for. */
+export const MACHINE_TAG = "av-machine";
+
+export function instanceName(machine: string): string {
+  return `${NAME_PREFIX}${machine}`;
+}
+
+/** The problems of a machine's provision block, each with its path. */
+export function checkProvision(raw: unknown, at: string, providers: Providers): string[] {
+  if (!isObject(raw)) return [`${at}: not an object`];
+  const name = raw.provider;
+  if (typeof name !== "string" || !providers[name]) {
+    return [`${at}.provider: ${typeof name === "string" ? `${name} is not a provider` : "required"} (${Object.keys(providers).join(", ")})`];
+  }
+  const definition = providers[name]!;
+  const fields: Record<string, Check> = { maxPerHour: positive, ...definition.fields };
+  const problems: string[] = [];
+  for (const k of keys(raw)) {
+    if (k === "provider") continue;
+    const check = fields[k];
+    if (!check) {
+      problems.push(`${at}.${k}: unknown field for ${name} (${Object.keys(fields).join(", ")})`);
+      continue;
+    }
+    const wrong = check(raw[k]);
+    if (wrong) problems.push(`${at}.${k}: ${wrong}`);
+  }
+  for (const k of new Set(["maxPerHour", ...definition.required])) if (raw[k] === undefined) problems.push(`${at}.${k}: required`);
+  if (problems.length === 0 && definition.check) problems.push(...definition.check(raw).map((p) => `${at}${p.startsWith(".") ? "" : ": "}${p}`));
+  return problems;
+}
+
+/** A CommandRunner that spawns the program, without a shell. */
+export const runCommand: CommandRunner = (program, args, options = {}) => new Promise((resolve, reject) => {
+  const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...(options.signal ? { signal: options.signal } : {}) });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf-8").on("data", (s: string) => (stdout += s));
+  child.stderr.setEncoding("utf-8").on("data", (s: string) => (stderr += s));
+  child.on("error", (e) => reject(new MachineError("provider-failed", `${program} could not run: ${e.message}`)));
+  child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+});
+
+export const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/** The first line of a provider's error that says something, never a credential (we never put one in a command). */
+export function said(text: string, max = 300): string {
+  const line = text.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? "";
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+}

@@ -2,6 +2,8 @@
 // that answers. "local" is this machine and always answers. Without a
 // preference, a role run as a process stays here (declaring a machine never
 // moves work by itself); a service is looked for on the machines that offer it.
+// A rented machine (ADR-0057) is never a candidate: it costs money from the
+// moment it starts, so only a tool call that names it starts it.
 
 import { MachineError } from "./errors.js";
 import { findMachine, LOCAL, machinesWith, SERVICE_ROLES, type Machine, type Machines, type Role } from "./file.js";
@@ -23,6 +25,7 @@ export function candidates(machines: Machines, role: Role): Place[] {
       const machine = findMachine(machines, name);
       // parseMachines refuses a name it does not know; a hand-built Machines may not
       if (!machine) throw new MachineError("bad-machines-file", `prefer.${role} names ${name}, which is not declared`);
+      if (machine.provision) throw new MachineError("bad-machines-file", `prefer.${role} names ${name}, which is rented: a rented machine is used only when a tool names it`);
       return { kind: "machine", machine } as Place;
     });
   }
