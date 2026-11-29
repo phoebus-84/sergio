@@ -8,7 +8,7 @@
 // blender role whose Blender is one the tools take, or "local"); and without
 // prefer.blender, here.
 //
-// On a home machine, the job goes through @av/render-worker: the code by git
+// On a fixed workstation, the job goes through @av/render-worker: the code by git
 // push to its engine clone, the files by content, the machine's own Blender
 // and GPU lock, the output brought back whole and checked.
 //
@@ -219,8 +219,8 @@ export function rentedBlenderEstimate(libraryRoot: string, machine: Machine, job
 }
 
 /**
- * Runs a batch of Blender jobs where `where` says. Here and on a home
- * machine, one after the other. On a rented machine, one machine for the whole
+ * Runs a batch of Blender jobs where `where` says. Here and on a fixed
+ * workstation, one after the other. On a rented machine, one machine for the whole
  * batch: started, made an engine, the jobs side by side (Eevee processes per
  * GPU, then Cycles), deleted, its cost in the unit's budget (or the library's).
  */

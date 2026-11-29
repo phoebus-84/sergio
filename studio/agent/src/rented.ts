@@ -208,6 +208,8 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
     try {
       const done = await withRentedMachine(machines, run.machine, (session) => run.work({ ...session, ready: () => void (readyAt ??= clock()) }), {
         ...options,
+        // The provider's own progress (types tried, the pod waiting for its address) goes to the tool's log.
+        ...(run.onLog ? { deps: { ...(options.deps ?? {}), log: options.deps?.log ?? run.onLog } } : {}),
         ...(run.owner ? { owner: run.owner } : {}),
         ...(run.signal ? { signal: run.signal } : {}),
         images: { file: join(run.libraryRoot, IMAGES_RELATIVE), recipe: run.recipe ?? run.job, ...(run.fingerprint ? { fingerprint: run.fingerprint } : {}) },

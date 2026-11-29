@@ -122,7 +122,7 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
     name: "pva_blender_render", label: "Render Blender scene",
     description: "Render a saved .blend to one PNG preview or PNG sequence + silent H.264 MP4 using Eevee or Cycles. Accepts artist-edited scenes. New attempt, cancellable, no automatic promotion. Composite audio/captions with video composer. Defaults are cheap preview settings; final settings must be explicit. " +
       "Runs where `machine` says, else the series', channel's or library's executors.blender, else the machines file's prefer.blender, else here; the files the .blend names travel with it when they are in the channel or film, named relative to the .blend. " +
-      "`batch` renders several scenes of the episode in one call: on a rented machine one machine serves them all (started, its estimate reserved in the budget first, Eevee scenes side by side on its GPU, deleted after, its cost recorded); here or on a home machine one after the other.",
+      "`batch` renders several scenes of the episode in one call: on a rented machine one machine serves them all (started, its estimate reserved in the budget first, Eevee scenes side by side on its GPU, deleted after, its cost recorded); here or on a fixed workstation one after the other.",
     parameters: Type.Object({ ...identity,
       sceneId: Type.Optional(Type.String({ description: "The scene to render (one); or give batch" })),
       blendPath: Type.Optional(Type.String({ description: "Saved .blend path relative to episode (one); or give batch" })),

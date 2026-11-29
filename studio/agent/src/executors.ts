@@ -2,7 +2,7 @@
 // Where a job runs by default (ADR-0057)
 // ---------------------------------------------------------------------------
 // A tool that can run in more than one place takes one executor parameter: a
-// machine of the machines file (home or rented), "local", or a service. When a
+// machine of the machines file (a fixed workstation or a rented machine), "local", or a service. When a
 // call gives none, the default comes from settings, never from code:
 //
 //   1. the series' settings.yaml (a film's scene),   executors: { blender: cloud-gpu }
