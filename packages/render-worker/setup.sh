@@ -108,7 +108,7 @@ elif [ ! -x "$NODE_BIN/node" ]; then
   tar -xJf "$ENGINE/dl/node.tar.xz" -C "$ENGINE"
 fi
 
-FFMPEG_RELEASES=https://github.com/BtbN/FFmpeg-Builds/releases/download/$FFMPEG_TAG
+FFMPEG_RELEASES=https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$FFMPEG_TAG
 if [ -n "$WINDOWS" ]; then
   step "ffmpeg $FFMPEG_WIN_FILE"
   if [ ! -f "$FFMPEG_DIR/bin/ffmpeg.exe" ]; then
