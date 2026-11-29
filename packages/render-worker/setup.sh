@@ -58,7 +58,7 @@ pick() { # first of the candidates apt knows (Ubuntu 24.04 renamed some to *t64)
 }
 if [ "$ROLE" = blender ]; then
 # What the official Linux Blender loads headless (EGL for Eevee, Vulkan, X11/Wayland stubs), as measured on RunPod.
-PKGS=(ca-certificates curl xz-utils unzip git libx11-6 libxext6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0
+PKGS=(ca-certificates curl xz-utils unzip git ffmpeg libx11-6 libxext6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0
   libsm6 libice6 libgl1 libegl1 libvulkan1 libwayland-client0 libwayland-cursor0 libwayland-egl1)
 else
 PKGS=(libnss3 libnspr4 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1
@@ -115,6 +115,11 @@ if [ -n "$WINDOWS" ]; then
     fetch "$FFMPEG_RELEASES/$FFMPEG_WIN_FILE.zip" "$ENGINE/dl/ffmpeg.zip" "$FFMPEG_WIN_SHA256"
     unpack_zip "$ENGINE/dl/ffmpeg.zip" "$FFMPEG_WIN_FILE" "$FFMPEG_DIR"
   fi
+elif [ "$ROLE" = blender ]; then
+  # A Blender engine only encodes its own frames into an mp4: the distribution's FFmpeg (apt, above) does,
+  # and no render cache is shared with other engines, so the pinned build is not needed.
+  step "ffmpeg from the system: $(ffmpeg -version | head -n 1)"
+  FFMPEG_DIR=/usr
 else
   step "ffmpeg $FFMPEG_FILE"
   if [ ! -x "$FFMPEG_DIR/bin/ffmpeg" ]; then

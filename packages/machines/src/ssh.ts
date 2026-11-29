@@ -47,7 +47,9 @@ export function sshArgs(destination: string, command: string, options: SshOption
     "-o", `ConnectTimeout=${options.connectTimeoutSeconds ?? 10}`,
     "-o", "ServerAliveInterval=30",
     ...(options.port ? ["-p", String(options.port)] : []),
-    ...(options.knownHostsFile ? ["-o", "StrictHostKeyChecking=accept-new", "-o", `UserKnownHostsFile=${options.knownHostsFile}`] : []),
+    // Forward slashes: ssh reads a backslash in an -o value as an escape (on Windows a lease file
+    // named "rp-..." became a carriage return and the rest a host name).
+    ...(options.knownHostsFile ? ["-o", "StrictHostKeyChecking=accept-new", "-o", `UserKnownHostsFile=${options.knownHostsFile.replace(/\\/g, "/")}`] : []),
     "--", destination, command,
   ];
 }

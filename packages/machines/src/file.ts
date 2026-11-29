@@ -53,7 +53,7 @@ export interface RemotionRole {
 
 export interface BlenderRole {
   /**
-   * The Blender to run there. Required on a home machine; on a rented one it
+   * The Blender to run there. Required on a fixed workstation; on a rented machine it
    * defaults to the Blender its engine installs when it starts.
    */
   bin?: string;
@@ -119,7 +119,7 @@ const ROLE_FIELDS: { [R in Role]: Record<string, Field> } = {
   "heavy-cpu": {},
   "heavy-gpu": { gpuLock: "path" },
 };
-/** Required on a home machine; a rented machine's engine installs what it lacks when it starts. */
+/** Required on a fixed workstation; a rented machine's engine installs what it lacks when it starts. */
 const REQUIRED: { [R in Role]?: string[] } = { blender: ["bin"] };
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

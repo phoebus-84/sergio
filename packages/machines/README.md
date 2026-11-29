@@ -41,7 +41,7 @@ file and reads no environment for it.
 | `ssh` | What `ssh` connects to: an alias of `~/.ssh/config`, or `[user@]host`. No options: they go in the SSH config. |
 | `note` | Free text, shown in reports. |
 | `roles.remotion` | `repo`, `cache`, `speed`: render-worker's settings for this engine. |
-| `roles.blender` | `bin` (required on a home machine; on a rented one, absent means the Blender its engine installs at start), `repo`, `cache`, `gpuLock`, and `eeveeProcesses`/`cyclesProcesses`: Blender processes at once on its GPU for a batch's Eevee or Cycles jobs (the tool's default when absent). |
+| `roles.blender` | `bin` (required on a fixed workstation; on a rented machine, absent means the Blender its engine installs at start), `repo`, `cache`, `gpuLock`, and `eeveeProcesses`/`cyclesProcesses`: Blender processes at once on its GPU for a batch's Eevee or Cycles jobs (the tool's default when absent). |
 | `roles.comfyui` | `port` (default 8188) and `host` (default `127.0.0.1`) on the machine, reached by a tunnel. Or `url`, reached directly. Also `gpuLock`. |
 | `roles.heavy-cpu`, `roles.heavy-gpu` | Declared for reports; `gpuLock` on `heavy-gpu`. |
 | `provision` | The machine is rented: see [Rented machines](#rented-machines). It then has no `ssh`. |
@@ -63,7 +63,7 @@ starts. **Routing never picks it**: a `prefer` list that names it is refused,
 `machinesWith`, `candidates` and `place` skip it, and the probe reports it
 without connecting. Only a tool call that names it starts it, for any role it
 declares (a `comfyui` on a rented GPU serves speech or images exactly as one on
-a home machine).
+a fixed workstation).
 
 ```json
 {
