@@ -44,6 +44,8 @@ export interface BudgetReport {
   exhausted: boolean;
   /** The open reservations, so an operator can check and release them. */
   open: LedgerReport["open"];
+  /** Every rented machine's run (ADR-0057): machine, type, region, seconds, price per hour, job, units, cost. */
+  rentedMachines: LedgerReport["rentedMachines"];
   /** Where each figure came from, so the numbers can be audited. */
   sources: {
     /** Settings level the limit was read from, or null when none sets one. */
@@ -76,6 +78,7 @@ function toReport(ledger: LedgerReport): BudgetReport {
     warn: ledger.warn,
     exhausted: ledger.exhausted,
     open: ledger.open,
+    rentedMachines: ledger.rentedMachines ?? [],
     sources: {
       limitFrom: ledger.limitFrom,
       settledCalls: ledger.counts.settled,

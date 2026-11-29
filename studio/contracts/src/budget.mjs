@@ -33,6 +33,38 @@ import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layou
 /** Capabilities that cost money when a stage performs them. */
 export const PAID_CAPABILITIES = Object.freeze(["image.generate", "image.edit", "video.generate"]);
 
+/**
+ * The capability a rented machine's run is recorded under (ADR-0057), whatever
+ * the job: a Blender batch, speech, a render, a workflow on a rented GPU. Its
+ * reservation and settlement carry a `detail` (provider, machine, type,
+ * region, seconds, price per hour, job, units), and `deriveBudget` lists them.
+ */
+export const RENTED_MACHINE_CAPABILITY = "machine.rent";
+
+/**
+ * A run that belongs to no unit (a library-level batch) is recorded in the
+ * library's own ledger: the journal of `<library>/.render/spend`, with the
+ * budget, if any, of `<library>/.render/settings.yaml`. Its events name this
+ * ref, which is no channel's.
+ */
+export const LIBRARY_LEDGER_REF = Object.freeze({ channel: ".render", series: "spend", episode: "library" });
+
+export function libraryLedgerDir(root) {
+  return path.join(root, ".render", "spend");
+}
+
+/** The library ledger's budget: `budget:` in `<library>/.render/settings.yaml`, or none. */
+export async function resolveLibraryBudget(root, parse) {
+  const file = path.join(root, ".render", "settings.yaml");
+  let envelope = null;
+  try {
+    envelope = envelopeFromSettings(parse(await readFile(file, "utf-8")));
+  } catch {
+    envelope = null;
+  }
+  return { envelope, from: envelope ? "library" : null, ledgerDir: libraryLedgerDir(root) };
+}
+
 /** The lock resource every ledger write takes. */
 export const BUDGET_LOCK_RESOURCE = "budget";
 
@@ -202,6 +234,10 @@ export async function readLegacySpend(episodeDir) {
  * Amounts in a currency other than the budget's are not summed into it —
  * a dollar total with euros in it means nothing — and are reported apart.
  */
+function isDetail(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
 export function deriveBudget(events, { envelope = null, legacy = null } = {}) {
   const reservations = new Map();
   const order = [];
@@ -218,6 +254,7 @@ export function deriveBudget(events, { envelope = null, legacy = null } = {}) {
         ...(data.purpose ? { purpose: data.purpose } : {}),
         estimate: data.estimate,
         priced: data.priced !== false,
+        ...(isDetail(data.detail) ? { detail: data.detail } : {}),
         at: event.at,
         closed: null,
       });
@@ -227,7 +264,7 @@ export function deriveBudget(events, { envelope = null, legacy = null } = {}) {
       if (!r || r.closed) continue;
       if (event.type === "spend-settled") {
         if (!isMoney(data.cost)) continue;
-        r.closed = { kind: "settled", cost: data.cost, basis: data.basis === "provider" ? "provider" : "estimate", at: event.at };
+        r.closed = { kind: "settled", cost: data.cost, basis: data.basis === "provider" ? "provider" : "estimate", at: event.at, ...(isDetail(data.detail) ? { detail: data.detail } : {}) };
       } else {
         r.closed = { kind: "released", reason: String(data.reason ?? ""), at: event.at };
       }
@@ -280,6 +317,18 @@ export function deriveBudget(events, { envelope = null, legacy = null } = {}) {
     legacyView = { micros, costed: legacy.costed, uncosted: legacy.uncosted };
   }
 
+  // Every rented machine's run, open or closed, with what it was and what it cost.
+  const rentedMachines = order.map((id) => reservations.get(id)).filter((r) => r.capability === RENTED_MACHINE_CAPABILITY).map((r) => ({
+    reserveId: r.reserveId,
+    provider: r.provider,
+    ...(r.purpose ? { purpose: r.purpose } : {}),
+    status: r.closed ? r.closed.kind : "open",
+    estimate: r.estimate,
+    ...(r.closed?.kind === "settled" ? { cost: r.closed.cost, basis: r.closed.basis } : {}),
+    at: r.at,
+    detail: { ...(r.detail ?? {}), ...(r.closed?.detail ?? {}) },
+  }));
+
   const committed = spent + reserved;
   const limit = envelope?.limitMicros ?? null;
   return {
@@ -295,6 +344,7 @@ export function deriveBudget(events, { envelope = null, legacy = null } = {}) {
     counts: { settled, estimated, released, open: open.length, unpriced },
     open,
     legacy: legacyView,
+    rentedMachines,
     ...(Object.keys(other).length > 0 ? { otherCurrencies: other } : {}),
   };
 }
@@ -404,7 +454,7 @@ const refuse = (code, reason) => ({ ok: false, code, reason });
 export async function reserveSpend(episodeDir, input) {
   const {
     episode, actor = "pi", capability, provider, profile, purpose,
-    estimate, priced = true, envelope = null, now = () => Date.now(),
+    estimate, priced = true, envelope = null, now = () => Date.now(), detail,
   } = input;
   if (!isMoney(estimate)) {
     return refuse("BUDGET_INVALID", `An estimate must be integer micros with an ISO currency, not ${JSON.stringify(estimate)}`);
@@ -445,6 +495,7 @@ export async function reserveSpend(episodeDir, input) {
           ...(purpose ? { purpose } : {}),
           estimate,
           ...(priced ? {} : { priced: false }),
+          ...(isDetail(detail) ? { detail } : {}),
         },
       });
       if (!written) return refuse("BUDGET_UNRECORDED", "The reservation could not be written to the journal, so the call was not made");
@@ -480,10 +531,10 @@ async function close(episodeDir, type, input, data) {
 
 /** Record what an open reservation actually cost. */
 export async function settleSpend(episodeDir, input) {
-  const { cost, basis, providerRequestId } = input;
+  const { cost, basis, providerRequestId, detail } = input;
   if (!isMoney(cost)) return refuse("BUDGET_INVALID", `A cost must be integer micros with an ISO currency, not ${JSON.stringify(cost)}`);
   if (basis !== "provider" && basis !== "estimate") return refuse("BUDGET_INVALID", `basis must be "provider" or "estimate", not "${basis}"`);
-  return close(episodeDir, "spend-settled", input, { cost, basis, ...(providerRequestId ? { providerRequestId } : {}) });
+  return close(episodeDir, "spend-settled", input, { cost, basis, ...(providerRequestId ? { providerRequestId } : {}), ...(isDetail(detail) ? { detail } : {}) });
 }
 
 /** Record that an open reservation spent nothing. */
@@ -561,6 +612,7 @@ export async function withSpend(episodeDir, reservation, perform, { onLedgerErro
     cost: cost ?? reservation.estimate,
     basis: cost ? "provider" : "estimate",
     ...(out?.providerRequestId ? { providerRequestId: out.providerRequestId } : {}),
+    ...(isDetail(out?.detail) ? { detail: out.detail } : {}),
   }));
   return out?.value;
 }
