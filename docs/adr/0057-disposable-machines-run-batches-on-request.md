@@ -1,0 +1,166 @@
+# ADR-0057: Rented machines are declared like the others, started only on request, and fed whole batches
+
+## Status
+
+Proposed (2026-11-29). Builds on [ADR-0056](./0056-machines-are-declared-once.md) (machines declared once,
+tools route by them) and [ADR-0055](./0055-comfyui-is-a-generic-local-generation-backend.md) (ComfyUI as a
+generic generation backend). Measurements behind it: [docs/notes/cloud-machines.md](../notes/cloud-machines.md).
+
+## Context
+
+The operator's home machines (ADR-0056) are always there. Rented machines are not: a RunPod GPU pod or an AWS
+spot instance exists only while it works and costs money every second it lives. Measured on 2026-11-29:
+
+- GPU models (ACE-Step music, LivePortrait, Wan 2.2 and Animate, Qwen3-TTS) run well on a RunPod pod of
+  0,57–1,09 $/h; each run pays a fixed start (pod, install, model download: 1–5 min) and then little per item
+  (ACE: 15 s per 3-minute track; LivePortrait: 20–30 s per close-up).
+- Remotion renders want fast CPU cores, not a GPU: an AWS c8a.24xlarge spot (96 cores) draws a 38-second
+  short in 24 s; started from a prepared machine image it is ready in ~50–80 s.
+- Long CPU renders (vapor-skeleton) go to the same AWS family.
+
+Until now this lived in prototype scripts under `library/.cloud/`, outside the tools: machine types, images,
+GPU lists and prices written into shell scripts, one script per job, one job per machine, no budget, no
+provenance. The operator also needs to send **many jobs at once**: all the episodes of a series to render,
+dozens of close-ups for LivePortrait, 80–100 songs for ACE. One machine per job would pay the fixed start
+every time and leave most of the machine idle.
+
+## Decision
+
+**A rented machine is a machine of `machines.json` with a `provision` block. The tools start it only when the
+operator names it, give it a whole batch, keep it full, and delete it when the batch is done. Nothing about
+providers, types, images or prices is written in code.**
+
+### Declared, not coded
+
+```json
+{
+  "machines": {
+    "aws-render": {
+      "provision": { "provider": "aws", "type": "c8a.24xlarge", "market": "spot", "zones": "auto",
+                     "image": "<the engine image id>", "maxPerHour": 2 },
+      "roles": { "remotion": { "repo": "~/sergio" }, "heavy-cpu": {} }
+    },
+    "runpod-gpu": {
+      "provision": { "provider": "runpod", "gpuTypes": ["…", "…"], "minVcpu": 12, "maxPerHour": 1.2,
+                     "image": "runpod/pytorch:…", "graphics": true },
+      "roles": { "comfyui": { "port": 8188 }, "heavy-gpu": {} }
+    }
+  }
+}
+```
+
+- `provider` names a provisioner in `@av/machines` (`aws`, `runpod`; others can be added). Everything else
+  is data: types or GPU lists in order of preference, image, zones, price cap. Credentials stay in the
+  environment (`Runpod_Api_Key`, the AWS profile); the loader refuses fields it does not know, as today.
+- A machine with `provision` is **never** picked by `auto` or by `prefer`. It is used only when a tool call
+  names it (`host`, `machine`).
+
+### One lifecycle, owned by the code
+
+start (try the types/zones in order, within `maxPerHour`) → wait for SSH → prepare the role (an image that has
+it, or the role's install) → **run the batch** → bring back the results (never overwriting) → **delete**, also
+on error or interruption → check it is gone. The SSH transport, tunnels and GPU locks are `@av/machines`'s
+own. A machine left running is a bug: a start writes a lease file, and `pva_capability_status` lists and can
+delete leftovers.
+
+### Batches, and the machine kept full
+
+- Every tool that can run on a rented machine takes **a list of jobs** (episodes to render, close-ups to
+  animate, songs to make, clips to generate), not one.
+- The batch is planned before anything starts: work units, the machine's capacity (cores, GPU memory, tabs,
+  models that fit together), and how many machines to use. One machine pays the start once for the whole
+  batch; a batch too big for one machine in the asked time is split over several, started in parallel.
+- Inputs travel once, in one stream, while the machine installs; models are downloaded once per machine;
+  results come back as they finish, not at the end.
+- Inside the machine the work runs in parallel up to what it can hold: Remotion lanes sized on real cores (the
+  container's `nproc` may lie), several ComfyUI prompts or GPU processes when memory allows, CPU work beside
+  GPU work. The scheduler is the render-worker queue already used for shared renders, generalised to jobs.
+- Models are not hard-coded either: a ComfyUI workflow already declares the models it needs
+  (`requires.models`); the machine downloads those of the workflows in the batch.
+
+### Any job on any executor, or several at once
+
+The same routing covers every place a job can run: this machine (`local`), the operator's home machines
+(ADR-0056), rented machines (this ADR) and paid services that are not machines (fal for MiniMax H3, Wan turbo
+until it is retired). A job (a model run, a render) names where it goes, or a list of places to share it among,
+as `pva_compose_video`'s `hosts` already does for Remotion: the batch's units are queued and each executor
+takes them at its measured speed. So one batch can render on a home machine and a rented one together, a
+model can run on the home GPU while another runs on a rented one, and the operator picks per job.
+
+### Several batches at the same time
+
+The agent can have many runs going at once, on different executors: a Blender scene on one rented GPU, Wan
+clips on another, a Remotion render on the home machine, songs on a third. So:
+
+- A run on a rented machine is a **background job**: the tool starts it, returns a job id at once, and reports
+  progress and the result when it finishes (the way long renders already report). The agent does other work
+  meanwhile and never waits in the foreground.
+- Runs are independent: each has its own machine, lease, inputs and results; one failing or being stopped does
+  not touch the others. Two runs never share a machine unless the batch planner put them there on purpose
+  (same role, room left).
+- **When the agent may do it:** it starts parallel runs on its own when the jobs do not depend on each other
+  and the operator has allowed rented machines for this work (by naming them, or by a standing rule in the
+  series or the library), within the budget left. **When it must:** if jobs are independent and waiting would
+  only cost time, it does not serialise them. **When it must not:** a job that needs another's output (a render
+  that uses a Wan clip) waits for it; and the sum of the running estimates must fit the budget before a new run
+  starts.
+- `pva_capability_status` (or a dedicated status tool) lists every run in flight: executor, job, progress,
+  time and cost so far.
+
+### Open to new machines, models and providers
+
+The operator will add machines, models and services all the time; none of them may need a code change in the
+tools that use them:
+
+- **A new machine** (home or rented, another type, another zone) is an entry in `machines.json`.
+- **A new provider** (another cloud, another GPU marketplace) is one provisioner module in `@av/machines`
+  behind one small interface (start, address, price, stop, list leftovers), registered by name; tools see only
+  the interface.
+- **A new region or country** is data too: each provider entry lists the regions/zones it may use, in order,
+  with optional exclusions (licences that exclude a country, data that must stay in the EU, latency to the
+  operator); the scan reads prices and stock in every allowed region, and a run never lands outside them.
+- **A new model** is a workflow or a job type that declares what it needs (GPU memory, models to download,
+  role) and how it is measured; the planner then finds the executors that can run it.
+- **Speeds and prices are measured, not guessed**: every run records time per unit, start-up time and cost per
+  executor and job type (as `speeds.json` already does for Remotion); the planner chooses and splits from those
+  records, and a new machine or model starts from a conservative estimate until its first runs.
+- **Optimisations are settings or plug-ins, not forks**: lanes per machine, batch size, image to start from,
+  parallel processes per GPU live in the machine's or the job type's entry, so a better setting found in a test
+  becomes the default by editing data, and is kept in the measurements table
+  ([docs/notes/cloud-machines.md](../notes/cloud-machines.md)).
+
+### Scanning for better machines, on request
+
+Prices, stock and machine types change every week. On the operator's request the studio can:
+
+1. **Scan**: read each provider's catalog (RunPod GPU types with price and stock, AWS spot prices per type
+   and zone, other providers as they are added) and compare it with the machines in use, ranking candidates
+   by measured or estimated cost per unit of work (a song, a second of video, a frame), not by price per hour.
+2. **Test**: run each job type's **reference benchmark** (a fixed small input per job type, kept in the
+   repository's production tests: the short for Remotion, one song for ACE, one close-up for LivePortrait, one
+   clip for Wan, one scene for Blender, a few sentences for TTS) on the candidates, within a cap the operator
+   approves.
+3. **Adopt**: when a candidate wins, propose the change to the machine's entry in `machines.json` and add the
+   row to the measurements table; from then on that job type goes there.
+
+Nothing is switched without the test, and nothing is tested without the operator's go. The scan itself is
+free (catalog reads).
+
+### Money
+
+For any job the agent can say, at that moment, which executor is cheapest and which is fastest: free home
+machines that answer, rented machines at today's price and stock, paid services, each with its estimated time
+and cost from the measurements. The planner exposes that comparison; the agent shows it before spending.
+
+Before starting, the tool states the estimate (start + work, from measured speeds) and the cap; the run's real
+cost (time × the price the provider charged) goes to the episode's budget record, as a paid generation does.
+
+## Consequences
+
+- The scripts in `library/.cloud/` stay as measurements and prototypes; their logic moves into `@av/machines`
+  (provisioners), render-worker (Remotion batches), `@av/comfyui` (workflows on a rented GPU) and the tools.
+- A tool gains a batch form before it gains a rented machine: rendering a series' episodes, animating a list of
+  close-ups, generating a list of songs.
+- Remotion on a rented machine needs a prepared image (the engine installed); building it is a documented
+  command, and the image id is data in `machines.json`.
+- Nothing changes for an operator who declares no rented machine.

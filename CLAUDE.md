@@ -23,6 +23,8 @@ commands are its prompts (`/mcp__pva__video`, `/mcp__pva__render`, …).
 - A person may ask for a ready-made style ("in the risograph style", "using
   'Tide riso'"): load `style-templates`. A style is never required.
 - Paid generation is budgeted per episode: `pva_budget_status` before spending.
+- Rented machines (RunPod, AWS) and fal: which one for which job, with times and
+  prices, in [docs/notes/cloud-machines.md](docs/notes/cloud-machines.md); the scripts are in `library/.cloud/`.
 - Only the operator approves a stage. Ask with `pva_request_approval`; never
   approve on their behalf.
 - Generated media stays in the library, never in git (ADR-0021).
