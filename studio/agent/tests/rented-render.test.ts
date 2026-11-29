@@ -1,0 +1,380 @@
+// ---------------------------------------------------------------------------
+// Remotion renders on a rented machine, in batches (ADR-0057, phase 2b)
+// ---------------------------------------------------------------------------
+// Against @av/machines' fake AWS CLI (no real cloud), a fake engine
+// preparation and a fake shared renderer that writes the video; the episodes
+// are real ones on disk and go through renderEpisode as here (timeline,
+// output/, report, current.json), its audit faked as compose-video.test.ts
+// does. Pinned: one machine start for a batch, several started together when
+// the planner says so within the cap, sequential or overlapped, every episode
+// its own budget share, the machine always deleted (also on a failure), the
+// executor default, the estimate first, and the prepared image built only on
+// the operator's word (with a reboot). Machine names are made up.
+// ---------------------------------------------------------------------------
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { TunnelPool, type Exec, type SignalSource } from "@av/machines";
+import { fakeAws, noSleep } from "@av/machines/testing/cloud-fakes";
+import { remotionRecipe } from "@av/render-worker";
+import { readBudget } from "@studio/contracts/src/budget.mjs";
+import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { setMachineDeps } from "../src/machines.js";
+import { planRentedRender, rentedInCall, setRentedRenderDeps, shareEpisodes, type RentedRenderDeps } from "../src/rented-render.js";
+
+vi.mock("@av/remotion-composer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@av/remotion-composer")>();
+  return { ...actual, auditRender: async () => ({ passed: true, checks: ["decode"], findings: [] }) };
+});
+
+const CH = "chan";
+const SER = "ser";
+const MACHINES = {
+  machines: {
+    "cloud-render": {
+      note: "96 fast cores by the second",
+      provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "auto", region: "us-east-1", user: "ubuntu", maxPerHour: 2 },
+      roles: { remotion: {} },
+    },
+    "cloud-other": {
+      provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", region: "us-east-1", user: "ubuntu", maxPerHour: 2 },
+      roles: { remotion: {} },
+    },
+    "gpu-box": { ssh: "gpu-box", roles: { remotion: { repo: "~/sergio" } } },
+  },
+};
+
+let root: string;
+let clock: number;
+let aws: ReturnType<typeof fakeAws>;
+let shell: string[];
+let prepared: { image?: { source: string; stale?: boolean }; port?: number; knownHostsFile?: string }[];
+let rendered: { key: string; hosts: string[]; assembleOn?: string; engines: string[]; port?: number }[];
+let running: number;
+let most: number;
+let failEpisode: string | null;
+let failPrepare: boolean;
+const saved: Record<string, string | undefined> = {};
+
+const runs = () => aws.calls.filter((c) => c[2] === "run-instances");
+const allGone = () => [...aws.instances.values()].every((i) => i.state === "terminated");
+const leases = () => {
+  const dir = join(root, ".render", "leases");
+  return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : [];
+};
+const ledger = (episode: string) => readBudget(episodePath(root, CH, SER, episode));
+const current = (episode: string) => {
+  const file = join(episodePath(root, CH, SER, episode), "output", "current.json");
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) as { renderId: string; path: string } : null;
+};
+
+/** A plain episode: its scenes' images and timing, `seconds` long. */
+function episode(name: string, seconds: number[] = [2, 3]): void {
+  const dir = episodePath(root, CH, SER, name);
+  const write = (relative: string, content: string) => {
+    mkdirSync(dirname(join(dir, relative)), { recursive: true });
+    writeFileSync(join(dir, relative), content);
+  };
+  seconds.forEach((_, i) => write(`assets/images/s${i + 1}.png`, `picture ${i}`));
+  write("artifacts/timing.json", JSON.stringify({ scenes: seconds.map((durationSeconds, i) => ({ sceneId: `s${i + 1}`, durationSeconds })) }));
+}
+
+const fakeRenderer: RentedRenderDeps["renderer"] = ((options: Parameters<RentedRenderDeps["renderer"]>[0]) => async (render: { outputPath: string; timeline: { profile: { id: string }; durationInFrames: number; fps: number } }) => {
+  running++;
+  most = Math.max(most, running);
+  const own = options.engines?.["cloud-render"] ?? Object.values(options.engines ?? {})[0];
+  rendered.push({ key: options.key, hosts: options.hosts, ...(options.assembleOn ? { assembleOn: options.assembleOn } : {}), engines: Object.keys(options.engines ?? {}), ...(own?.target.port ? { port: own.target.port } : {}) });
+  await new Promise((r) => setTimeout(r, 15));
+  clock += 60_000;
+  running--;
+  if (failEpisode && options.key.endsWith(`/${failEpisode}`)) throw Object.assign(new Error("the browser crashed"), { code: "engine-failed" });
+  mkdirSync(dirname(render.outputPath), { recursive: true });
+  writeFileSync(render.outputPath, "fake mp4");
+  return {
+    path: render.outputPath, durationSeconds: render.timeline.durationInFrames / render.timeline.fps, sizeBytes: 8, hash: `sha256:${"0".repeat(64)}`, kits: [],
+    profile: render.timeline.profile.id, loudness: null,
+    engine: { host: options.assembleOn ?? "local", commit: null, sentFiles: 2, sentBytes: 10, assembler: options.assembleOn ?? "local", shares: [], warnings: [] },
+  };
+}) as never;
+
+const fakePrepare: RentedRenderDeps["prepare"] = async (o) => {
+  prepared.push({ ...(o.image ? { image: o.image } : {}), ...(o.target.port ? { port: o.target.port } : {}), ...(o.target.knownHostsFile ? { knownHostsFile: o.target.knownHostsFile } : {}) });
+  clock += 30_000;
+  if (failPrepare) throw new Error("setup.sh failed: no network");
+  return {
+    target: o.target, cpus: 96, tuning: { concurrency: 48, browsers: 48, tmpdir: "/dev/shm/sergio-tmp" }, seconds: 30,
+    ...(o.image?.source === "recorded" && !o.image.stale ? {} : { installed: "no prepared image: the engine installs at start" }),
+    warm: Promise.resolve({ ok: true, seconds: 5 }),
+  };
+};
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "pva-rented-render-"));
+  for (const name of ["AVG_MACHINES", "AVG_LIBRARY_ROOT", "AVG_RENDER_SPEEDS", "AVG_RENDER_HOSTS"]) saved[name] = process.env[name];
+  delete process.env.AVG_MACHINES;
+  delete process.env.AVG_RENDER_SPEEDS;
+  delete process.env.AVG_RENDER_HOSTS;
+  process.env.AVG_LIBRARY_ROOT = root;
+  mkdirSync(join(root, ".render"), { recursive: true });
+  writeFileSync(join(root, ".render", "machines.json"), JSON.stringify(MACHINES));
+  clock = Date.parse("2026-11-29T10:00:00Z");
+  aws = fakeAws();
+  aws.spot.set("c8a.24xlarge", { "us-east-1a": 1.22, "us-east-1b": 1.53 });
+  shell = [];
+  prepared = [];
+  rendered = [];
+  running = 0;
+  most = 0;
+  failEpisode = null;
+  failPrepare = false;
+  const exec: Exec = async (_destination, command) => {
+    shell.push(command);
+    if (command.includes("nproc")) return { code: 0, stdout: "96\n", stderr: "" };
+    if (/engine\.sh version$/.test(command)) {
+      return { code: 0, stdout: `${JSON.stringify({ commit: null, synced: null, node: "v24.20.0", ffmpeg: null, bun: "1.2.0", remotion: null, browser: true, mismatches: [] })}\n`, stderr: "" };
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  setMachineDeps({
+    exec, pool: new TunnelPool(),
+    rent: {
+      deps: { run: aws.run, sleep: noSleep }, publicKey: "ssh-ed25519 AAAA test", ssh: () => exec, sshIntervalMs: 0, now: () => clock,
+      signals: new EventEmitter() as EventEmitter & SignalSource,
+    },
+  });
+  setRentedRenderDeps({ prepare: fakePrepare, renderer: fakeRenderer });
+});
+
+afterEach(() => {
+  setMachineDeps();
+  setRentedRenderDeps();
+  for (const [name, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  rmSync(root, { recursive: true, force: true });
+});
+
+type ToolResult = { isError?: boolean; content: { text: string }[]; details: Record<string, unknown> };
+
+async function batchTool(params: Record<string, unknown>): Promise<ToolResult> {
+  const { registerRentedRenderTools } = await import("../src/rented-render-tools.js");
+  const tools = new Map<string, { execute: (...a: unknown[]) => Promise<ToolResult> }>();
+  registerRentedRenderTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
+  return tools.get("pva_compose_videos")!.execute("call-1", params, undefined, undefined, undefined);
+}
+
+async function composeTool(params: Record<string, unknown>): Promise<ToolResult> {
+  const { registerCapabilityTools } = await import("../src/capability-tools.js");
+  const tools = new Map<string, { execute: (...a: unknown[]) => Promise<ToolResult> }>();
+  registerCapabilityTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
+  return tools.get("pva_compose_video")!.execute("call-1", { channel: CH, series: SER, ...params }, undefined, undefined, undefined);
+}
+
+async function machinesTool(params: Record<string, unknown>): Promise<ToolResult> {
+  const { registerRentedMachineTools } = await import("../src/rented-tools.js");
+  const tools = new Map<string, { execute: (...a: unknown[]) => Promise<ToolResult> }>();
+  registerRentedMachineTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
+  return tools.get("pva_rented_machines")!.execute("call-1", params, undefined, undefined, undefined);
+}
+
+describe("a batch of episodes on one rented machine start", () => {
+  it("renders a series' episodes on ONE machine, each to its own output with its own share of the real cost, and deletes it", async () => {
+    episode("ep-a");
+    episode("ep-b");
+    episode("ep-c", [10, 10]);
+    const result = await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0]!.text).toMatch(/3 of 3 episode\(s\) rendered on the rented cloud-render/);
+    expect(runs()).toHaveLength(1);
+    expect(allGone()).toBe(true);
+    expect(leases()).toEqual([]);
+    // the engine readied once, from the base image (nothing prepared yet), on the machine's own port and known-hosts file
+    expect(prepared).toHaveLength(1);
+    expect(prepared[0]).toMatchObject({ image: { source: "base" }, port: 22 });
+    expect(prepared[0]!.knownHostsFile).toMatch(/\.render[\\/]leases[\\/].*known_hosts$/);
+    // each episode rendered as here, one after the other, drawn and assembled on the rented engine
+    expect(rendered.map((r) => r.key).sort()).toEqual(["chan/ser/ep-a", "chan/ser/ep-b", "chan/ser/ep-c"]);
+    expect(rendered.every((r) => r.hosts.join() === "cloud-render" && r.assembleOn === "cloud-render" && r.engines.join() === "cloud-render" && r.port === 22)).toBe(true);
+    expect(most).toBe(1);
+    for (const ep of ["ep-a", "ep-b", "ep-c"]) expect(existsSync(join(episodePath(root, CH, SER, ep), "output", current(ep)!.path))).toBe(true);
+    // every episode its own budget entry: its share of the one machine by its seconds of video (5, 5, 20 of 30)
+    const entries = await Promise.all(["ep-a", "ep-b", "ep-c"].map(async (ep) => (await ledger(ep)).rentedMachines));
+    for (const e of entries) expect(e).toHaveLength(1);
+    const shares = entries.map((e) => e[0]!.detail as { share: number; batchCost: number; batch: string[]; ok: boolean; job: string });
+    expect(shares.map((s) => s.share)).toEqual([1 / 6, 1 / 6, 2 / 3].map((v) => Math.round(v * 1e6) / 1e6));
+    expect(shares.every((s) => s.ok && s.batch.length === 3 && s.job === "render-install")).toBe(true);
+    const total = shares[0]!.batchCost;
+    const spent = (await Promise.all(["ep-a", "ep-b", "ep-c"].map(async (ep) => (await ledger(ep)).spentMicros))).reduce((a, b) => a + b, 0);
+    expect(Math.abs(spent - total * 1e6)).toBeLessThanOrEqual(3);
+    // 30 s ready + 3 × 60 s of rendering, at the zone's 1.22 $/h
+    expect(total).toBeCloseTo((210 * 1.22) / 3600, 6);
+  });
+
+  it("renders episodes side by side on the machine when asked (episodesAtOnce), still one start", async () => {
+    for (const ep of ["ep-a", "ep-b", "ep-c", "ep-d"]) episode(ep);
+    const result = await batchTool({ channel: CH, series: SER, episodes: ["ep-a", "ep-b", "ep-c", "ep-d"], machine: "cloud-render", episodesAtOnce: 2 });
+    expect(result.isError).toBeUndefined();
+    expect(runs()).toHaveLength(1);
+    expect(most).toBe(2);
+    expect(allGone()).toBe(true);
+  });
+
+  it("splits a long batch over machines started together when the planner says so, within the operator's cap", async () => {
+    episode("ep-a", [60, 60]);
+    episode("ep-b", [60, 60]);
+    episode("ep-c", [5]);
+    const result = await batchTool({ channel: CH, series: SER, machine: "cloud-render", maxMachines: 2 });
+    expect(result.isError).toBeUndefined();
+    expect(runs()).toHaveLength(2);
+    expect(allGone()).toBe(true);
+    expect(leases()).toEqual([]);
+    const machines = (result.details as { machines: { episodes: string[] }[] }).machines;
+    expect(machines.map((m) => m.episodes.length).sort()).toEqual([1, 2]);
+    // each episode's ledger names only its own machine's batch
+    const a = (await ledger("ep-a")).rentedMachines[0]!.detail as { batch?: string[]; share?: number };
+    expect(a.batch ?? []).not.toContain("chan/ser/ep-b");
+  });
+
+  it("never starts a second machine that would barely help, nor more than the cap", () => {
+    const ready = (seconds: number[]) => seconds.map((s, i) => ({ ref: { channel: CH, series: SER, episode: `e${i}` }, dir: "", seconds: s }));
+    const machines = { file: null, machines: [{ name: "cloud-render", provision: MACHINES.machines["cloud-render"].provision, roles: { remotion: {} } }], prefer: {} } as never;
+    expect(planRentedRender(root, machines, "cloud-render", ready([5, 5, 5]), { maxMachines: 4 }).groups).toHaveLength(1);
+    expect(planRentedRender(root, machines, "cloud-render", ready([300, 300, 300, 300]), { maxMachines: 2 }).groups).toHaveLength(2);
+    expect(planRentedRender(root, machines, "cloud-render", ready([300, 300, 300, 300])).groups).toHaveLength(1);
+    expect(shareEpisodes(ready([50, 10, 40, 10]), 2).map((g) => g.reduce((n, e) => n + e.seconds, 0)).sort()).toEqual([50, 60]);
+  });
+
+  it("an episode that fails leaves the others rendered; the machine is deleted and everyone pays their share", async () => {
+    episode("ep-a");
+    episode("ep-b");
+    failEpisode = "ep-b";
+    const result = await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0]!.text).toMatch(/1 of 2 episode\(s\) rendered/);
+    expect(result.content[0]!.text).toMatch(/ep-b: ❌ engine-failed: the browser crashed/);
+    expect(current("ep-a")).not.toBeNull();
+    expect(current("ep-b")).toBeNull();
+    expect(allGone()).toBe(true);
+    expect((await ledger("ep-b")).rentedMachines).toHaveLength(1);
+  });
+
+  it("a machine whose engine cannot be readied is deleted; its real cost is settled per episode and the error says so", async () => {
+    episode("ep-a");
+    episode("ep-b");
+    failPrepare = true;
+    const result = await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/setup\.sh failed: no network \(cloud-render was deleted after 30 s/);
+    expect(allGone()).toBe(true);
+    expect(leases()).toEqual([]);
+    expect(rendered).toEqual([]);
+    for (const ep of ["ep-a", "ep-b"]) {
+      const b = await ledger(ep);
+      expect(b.rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { ok: false, share: 0.5 } });
+      expect(b.spentMicros).toBe(Math.round(((30 * 1.22) / 3600 / 2) * 1e6));
+    }
+  });
+
+  it("an episode the checks refuse never pays for a machine; when none is left, nothing starts", async () => {
+    mkdirSync(join(episodePath(root, CH, SER, "ep-empty"), "assets"), { recursive: true });
+    const result = await batchTool({ channel: CH, series: SER, episodes: ["ep-empty"], machine: "cloud-render" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toMatch(/ep-empty: ❌ not rendered \(nothing started for it\)/);
+    expect(runs()).toHaveLength(0);
+    expect((await ledger("ep-empty")).rentedMachines).toHaveLength(0);
+  });
+
+  it("states the estimate first and starts nothing (estimateOnly)", async () => {
+    episode("ep-a");
+    const result = await batchTool({ channel: CH, series: SER, machine: "cloud-render", estimateOnly: true });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0]!.text).toMatch(/estimate only, nothing started/);
+    expect(result.content[0]!.text).toMatch(/this installation has no Remotion image for it yet: the engine installs at start/);
+    expect(result.content[0]!.text).toMatch(/\$0\.50 once, plus \$0\.40 a month/);
+    expect(result.content[0]!.text).toMatch(/at most \$/);
+    expect(runs()).toHaveLength(0);
+    expect(current("ep-a")).toBeNull();
+  });
+});
+
+describe("pva_compose_video with a rented machine", () => {
+  it("the series' executors.render naming a rented machine sends the render there, drawn and assembled on it, its cost in the episode's budget", async () => {
+    episode("ep-a");
+    writeFileSync(join(seriesPath(root, CH, SER), "settings.yaml"), "executors:\n  render: cloud-render\n");
+    const result = await composeTool({ episode: "ep-a" });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0]!.text).toMatch(/✅ output\/render-\d+-[a-f0-9]{8}\.mp4/);
+    expect(result.content[0]!.text).toMatch(/cloud-render chosen by the series's executors\.render/);
+    expect(result.content[0]!.text).toMatch(/rented cloud-render \(aws c8a\.24xlarge, us-east-1, \$1\.22\/h\).*deleted/);
+    expect(rendered).toEqual([expect.objectContaining({ key: "chan/ser/ep-a", hosts: ["cloud-render"], assembleOn: "cloud-render" })]);
+    expect(runs()).toHaveLength(1);
+    expect(allGone()).toBe(true);
+    const entry = (await ledger("ep-a")).rentedMachines[0]!;
+    expect(entry.detail).toMatchObject({ unit: "chan/ser/ep-a", job: "render-install", units: 5, ok: true });
+    expect(entry.detail).not.toHaveProperty("share");
+  });
+
+  it("hosts mixing a fixed workstation and the rented machine: both draw, assembled here unless assembleOn says", async () => {
+    episode("ep-a");
+    const result = await composeTool({ episode: "ep-a", hosts: ["gpu-box", "cloud-render"] });
+    expect(result.isError).toBeUndefined();
+    expect(rendered[0]).toMatchObject({ hosts: ["gpu-box", "cloud-render"], assembleOn: "local", engines: ["cloud-render"] });
+    expect(allGone()).toBe(true);
+  });
+
+  it("refuses two rented machines in one render, and a rented assembler that does not draw", () => {
+    const machines = { file: null, machines: Object.entries(MACHINES.machines).map(([name, m]) => ({ name, ssh: (m as { ssh?: string }).ssh ?? "", ...m })), prefer: {} } as never;
+    expect(() => rentedInCall(machines, { hosts: ["cloud-render", "cloud-other"] })).toThrow(/one rented machine per render/);
+    expect(() => rentedInCall(machines, { hosts: ["gpu-box"], assembleOn: "cloud-render" })).toThrow(/assembles only a render it also draws/);
+    expect(rentedInCall(machines, { host: "gpu-box" })).toBeNull();
+    expect(rentedInCall(machines, { host: "cloud-render" })).toBe("cloud-render");
+  });
+
+  it("estimateOnly with a rented host says the cost and starts nothing", async () => {
+    episode("ep-a");
+    const result = await composeTool({ episode: "ep-a", host: "cloud-render", estimateOnly: true });
+    expect(result.isError).toBeUndefined();
+    expect(result.content[0]!.text).toMatch(/estimate only, nothing started/);
+    expect(runs()).toHaveLength(0);
+  });
+});
+
+describe("the installation's Remotion image: asked first, built only on the operator's word", () => {
+  it("image says what building takes and costs and starts nothing; build-image refuses without confirm; with it, a clean machine, imaged WITH reboot, recorded, deleted, paid by the library", async () => {
+    setRentedRenderDeps({
+      prepare: fakePrepare, renderer: fakeRenderer,
+      imageRecipe: (o) => remotionRecipe({ ...o, bootstrap: async () => ({ sha: "e".repeat(40), seconds: 1 }) }),
+    });
+    const asked = await machinesTool({ action: "image", machine: "cloud-render" });
+    expect(asked.details).toMatchObject({ machine: "cloud-render", action: "build", reason: "missing", place: "us-east-1", build: { minutes: 15, cost: 0.5, monthly: 0.4 } });
+    expect(runs()).toHaveLength(0);
+    await expect(machinesTool({ action: "build-image", machine: "cloud-render" })).rejects.toThrow(/ask the operator, then call again with confirm: true/);
+    expect(runs()).toHaveLength(0);
+
+    const built = await machinesTool({ action: "build-image", machine: "cloud-render", confirm: true });
+    expect(built.details).toMatchObject({ machine: "cloud-render", place: "us-east-1", ledger: "library" });
+    const create = aws.calls.find((c) => c[2] === "create-image")!;
+    expect(create).toContain("--reboot");
+    expect(create).not.toContain("--no-reboot");
+    expect(shell.some((c) => c.includes("export AVG_RENDER_CONCURRENCY=48") && c.includes("export AVG_RENDER_BROWSERS=48"))).toBe(true);
+    expect(allGone()).toBe(true);
+    expect(leases()).toEqual([]);
+    const images = JSON.parse(readFileSync(join(root, ".render", "images.json"), "utf-8")) as { images: { recipe: string; image: string }[] };
+    expect(images.images).toEqual([expect.objectContaining({ recipe: "remotion", image: (built.details as { image: string }).image })]);
+    const library = await readBudget(join(root, ".render", "spend"));
+    expect(library.rentedMachines[0]).toMatchObject({ status: "settled", detail: { job: "image:remotion", unit: "library" } });
+
+    // now the image matches: asked again, it is used; a batch starts from it and says so
+    expect((await machinesTool({ action: "image", machine: "cloud-render" })).details).toMatchObject({ action: "use" });
+    episode("ep-a");
+    await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
+    expect(prepared.at(-1)).toMatchObject({ image: { source: "recorded" } });
+    const start = runs().at(-1)!;
+    expect(start[start.indexOf("--image-id") + 1]).toBe((built.details as { image: string }).image);
+    expect((await ledger("ep-a")).rentedMachines[0]!.detail).toMatchObject({ job: "render" });
+  });
+});

@@ -129,7 +129,7 @@ describe("extensions/index.ts — tool registration", () => {
   });
 
   it("registers the expected suite of production tools", () => {
-    expect(mockPi.tools.length).toBe(110);
+    expect(mockPi.tools.length).toBe(111);
     const names = mockPi.tools.map((t) => t.name).sort();
     expect(names).toEqual([
       "pva_align_take",
@@ -157,6 +157,7 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_complete_stage",
       "pva_compose_multitrack_video",
       "pva_compose_video",
+      "pva_compose_videos",
       "pva_config",
       "pva_create_channel",
       "pva_create_character",
