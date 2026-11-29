@@ -5,9 +5,16 @@
 # On Windows it runs under Git Bash (the engine's SSH shell) and installs no
 # system packages: Chrome brings its libraries and Windows its fonts.
 #
-# sudo is needed only for apt. With passwordless sudo nothing else is required;
+# sudo is needed only for apt (not as root). With passwordless sudo nothing else is required;
 # otherwise start with SETUP_SUDO_STDIN=1 and give the password on stdin's first line.
+#
+# SETUP_ROLE=blender sets up an engine for Blender jobs only (a rented GPU, ADR-0057): the libraries
+# Blender needs instead of Chrome's, the official Blender pinned in engine.env (sha256 checked) under
+# .engine/blender, NVIDIA's shader cache sized for Eevee, and no browser; `engine.sh sync <sha>`
+# installs the dependencies afterwards.
 set -euo pipefail
+ROLE=${SETUP_ROLE:-remotion}
+case "$ROLE" in remotion|blender) ;; *) echo "SETUP_ROLE is remotion (default) or blender, not $ROLE" >&2; exit 2 ;; esac
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck source=engine.env
@@ -31,6 +38,7 @@ step() { printf '==> %s\n' "$*"; }
 SUDO_PASS=
 if [ "${SETUP_SUDO_STDIN:-}" = 1 ]; then IFS= read -r SUDO_PASS || true; fi
 run_sudo() {
+  if [ "$(id -u)" = 0 ]; then "$@"; return; fi
   if [ -n "$SUDO_PASS" ]; then printf '%s\n' "$SUDO_PASS" | sudo -S -p '' "$@"; else sudo -n "$@"; fi
 }
 
@@ -48,11 +56,17 @@ pick() { # first of the candidates apt knows (Ubuntu 24.04 renamed some to *t64)
   done
   echo "none of: $*" >&2; exit 1
 }
+if [ "$ROLE" = blender ]; then
+# What the official Linux Blender loads headless (EGL for Eevee, Vulkan, X11/Wayland stubs), as measured on RunPod.
+PKGS=(ca-certificates curl xz-utils unzip git libx11-6 libxext6 libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0
+  libsm6 libice6 libgl1 libegl1 libvulkan1 libwayland-client0 libwayland-cursor0 libwayland-egl1)
+else
 PKGS=(libnss3 libnspr4 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1
   libpango-1.0-0 libcairo2 libxshmfence1 libx11-6 libxcb1 libxext6 libdbus-1-3 ca-certificates curl xz-utils unzip
   fonts-noto-core fonts-noto-color-emoji fonts-dejavu fontconfig)
 PKGS+=("$(pick libatk1.0-0t64 libatk1.0-0)" "$(pick libatk-bridge2.0-0t64 libatk-bridge2.0-0)"
   "$(pick libcups2t64 libcups2)" "$(pick libasound2t64 libasound2)")
+fi
 MISSING=()
 for p in "${PKGS[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || MISSING+=("$p"); done
 if [ ${#MISSING[@]} -gt 0 ]; then
@@ -70,6 +84,18 @@ unpack_zip() { # zip dir-inside-it target
   unzip -q "$1" -d "$ENGINE/extract"
   rm -rf "$3" && mv "$ENGINE/extract/$2" "$3" && rm -rf "$ENGINE/extract"
 }
+
+BLENDER_PID=
+if [ "$ROLE" = blender ]; then
+  [ -z "$WINDOWS" ] || { echo "SETUP_ROLE=blender installs the Linux Blender only" >&2; exit 2; }
+  BLENDER_NAME=blender-$BLENDER_VERSION-linux-x64
+  step "blender $BLENDER_VERSION (in the background)"
+  if [ ! -x "$ENGINE/$BLENDER_NAME/blender" ]; then
+    ( fetch "https://download.blender.org/release/Blender${BLENDER_VERSION%.*}/$BLENDER_NAME.tar.xz" "$ENGINE/dl/blender.tar.xz" "$BLENDER_SHA256" \
+      && tar -xJf "$ENGINE/dl/blender.tar.xz" -C "$ENGINE" && rm -f "$ENGINE/dl/blender.tar.xz" ) > "$ENGINE/blender-install.log" 2>&1 &
+    BLENDER_PID=$!
+  fi
+fi
 
 step "node $NODE_VERSION"
 if [ -n "$WINDOWS" ]; then
@@ -123,8 +149,21 @@ export FFMPEG_PATH="$(native "$FFMPEG_DIR/bin/ffmpeg")"
 export FFPROBE_PATH="$(native "$FFMPEG_DIR/bin/ffprobe")"
 ENVEOF
 [ -z "$tuning" ] || printf '%s\n' "$tuning" >> "$ENGINE/env.sh"
+if [ "$ROLE" = blender ]; then
+  # NVIDIA's shader cache is 128 MB by default; one Eevee scene fills most of it and parallel processes recompile.
+  printf '%s\n' "export __GL_SHADER_DISK_CACHE_SIZE=4000000000" "export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1" >> "$ENGINE/env.sh"
+fi
 # shellcheck disable=SC1091
 source "$ENGINE/env.sh"
+
+if [ "$ROLE" = blender ]; then
+  if [ -n "$BLENDER_PID" ]; then
+    wait "$BLENDER_PID" || { cat "$ENGINE/blender-install.log" >&2; echo "Blender $BLENDER_VERSION did not install" >&2; exit 1; }
+  fi
+  ln -sfn "$BLENDER_NAME" "$ENGINE/blender"
+  step "$("$ENGINE/blender/blender" --version | head -n 1) at .engine/blender/blender; dependencies: engine.sh sync <sha>"
+  exit 0
+fi
 
 step "bun install (node $(node -v))"
 bun install --frozen-lockfile
