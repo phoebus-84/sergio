@@ -147,11 +147,16 @@ from the set*.
 - **Staged in the place.** `pva_stage_shot { locationSet: { location, set
   }, setScale, players: [...] }` puts the cast's rigs in the set's mesh
   (`pva_location_mesh` makes it). A set has no marks: places are "x, y" in
-  metres, and the tool's answer says the box the set fills on the stage, to
-  choose them in. Its units are the reconstruction's: about metres, by
-  estimate. Check them against something in the set whose size you know —
-  a door, a table — and give `setScale` when they are off. The stage lights
-  it: match the bible's light in the cut, or build the light in a `.blend`.
+  metres. `pva_location_mesh` and `pva_location_sets` say where its floor
+  is and the floor its pictures were taken from, on the stage: that floor is
+  open, so choose places there (0, 0 is its middle, often a table). The box
+  the set fills also holds stray pieces where no camera looked closely,
+  through doors and windows: it is not the room, and not a reason to scale.
+  Its units are the reconstruction's: about metres, by estimate. Check them
+  in a first shot against something whose size you know — a door is about
+  2 m high, a table about 75 cm — and give `setScale` only when they are
+  off. The stage lights it: match the bible's light in the cut, or build the
+  light in a `.blend`.
 
 **720p is the ceiling of everything a set gives.** A view is a reference;
 a plate is a background to build on or a previs. Neither is the take of a

@@ -60,6 +60,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { SELF, channelPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { ATLAS_ENV_KEYS, readEnv } from "./config.js";
+import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
 import { guardPath } from "./trust-guards.js";
@@ -190,7 +191,7 @@ export interface LocationSetRecord {
   posed?: StepRecord & { frames: number; kept: string[]; poseRefinementAccepted?: boolean | null };
   views: Record<string, StepRecord & { dir: string; frames: number; width: number; height: number; path: string; depth: boolean; plate?: string }>;
   splats: Partial<Record<SplatQuality, StepRecord & FileRecord & { assetId: string | null; frames: number; splats: number | null; withViews: string[]; approvedBy?: string }>>;
-  meshes: Record<string, StepRecord & FileRecord & { from: SplatQuality; assetId: string | null; holds: ModelSummary; texture?: string; targetFaces?: number }>;
+  meshes: Record<string, StepRecord & FileRecord & { from: SplatQuality; assetId: string | null; holds: ModelSummary; place?: PlaceMeasure | null; texture?: string; targetFaces?: number }>;
 }
 
 interface PendingJob {
@@ -469,6 +470,55 @@ function framesFor(frames: readonly (PosedResult | GeneratedFrame)[], what: stri
 export async function atlasEnv(): Promise<NodeJS.ProcessEnv> {
   const env = await readEnv();
   return Object.fromEntries(ATLAS_ENV_KEYS.flatMap((key) => (env[key] ? [[key, env[key]]] : [])));
+}
+
+/**
+ * What a place's mesh says of the place, that its whole box does not. A mesh
+ * made from a splat also holds stray pieces where no camera looked closely
+ * (through a door, a window): its box can be twice the room. Its points are
+ * mostly floor, walls and ceiling, so the height a share of them lies between
+ * holds; across, the floor the cameras stood on is what is known to be open.
+ */
+export interface PlaceMeasure {
+  /** The floor's height, and the height most of the place stays under (1st and 99th percentiles of its points), in the file's units, y up. */
+  floor: number;
+  top: number;
+  /** Where the cameras stood, on the stage (x, and y = -z of the file), before any setScale, setTurn or setMove: open floor. */
+  stood: { x: [number, number]; y: [number, number] } | null;
+}
+
+/** A place's floor, height and open floor, from its mesh and the cameras its pictures were taken from; null when the file holds no points. */
+export function measurePlace(bytes: Uint8Array, cameras: readonly (readonly number[])[]): PlaceMeasure | null {
+  const glb = readGlb(bytes);
+  if (!glb) return null;
+  const { world } = worldMatrices(glb.json);
+  const heights: number[] = [];
+  (glb.json.nodes ?? []).forEach((node, index) => {
+    for (const primitive of glb.json.meshes?.[node.mesh ?? -1]?.primitives ?? []) {
+      const points = accessorReader(glb, primitive.attributes?.POSITION);
+      if (!points || points.size !== 3) continue;
+      for (let i = 0; i < points.count; i++) heights.push(transformPoint(world[index]!, points.get(i))[1]);
+    }
+  });
+  if (heights.length === 0) return null;
+  const sorted = Float64Array.from(heights).sort();
+  const at = (share: number) => sorted[Math.min(sorted.length - 1, Math.floor(share * sorted.length))]!;
+  const round = (value: number) => Math.round(value * 100) / 100;
+  const span = (values: number[]): [number, number] => [round(Math.min(...values)), round(Math.max(...values))];
+  const stood = cameras.filter((c) => c.length === 3 && c.every(Number.isFinite));
+  return {
+    floor: round(at(0.01)), top: round(at(0.99)),
+    stood: stood.length ? { x: span(stood.map((c) => c[0]!)), y: span(stood.map((c) => -c[2]! || 0)) } : null,
+  };
+}
+
+/** The lines a place's measure is said in. */
+export function describePlace(place: PlaceMeasure): string[] {
+  const height = Number((place.top - place.floor).toFixed(2));
+  return [
+    `a place: its floor is at y ${place.floor} and most of it stays under y ${place.top} (${height} m). The box above also holds stray pieces where no camera looked closely (through doors and windows): it is not the room's size, and not a reason to scale`,
+    ...(place.stood ? [`its pictures were taken from x ${place.stood.x[0]} to ${place.stood.x[1]}, y ${place.stood.y[0]} to ${place.stood.y[1]} on the stage: open floor, round the middle of the place (0, 0 is often a table). Put players there`] : []),
+  ];
 }
 
 // ── Tools ───────────────────────────────────────────────────────────────────
@@ -916,10 +966,14 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const holds = summarizeModel(bytes);
       if (holds.format !== "glb") throw new Error(`what Atlas returned for ${done.run.operation.id} is not a binary glTF: it was paid for and is not kept as a set's mesh; read ${ctx.place.shown}/provenance/`);
       writeFileSync(join(ctx.place.dir, `${meshId}.glb`), bytes);
+      const posedAt = existsSync(join(ctx.place.dir, "posed.json"))
+        ? readFrames<PosedResult>(ctx.place, "posed.json").map((frame) => frame.camera?.extrinsics?.position ?? [])
+        : [];
+      const place = measurePlace(bytes, posedAt);
       const kept = keepProvenance(ctx, step, done, LOCATION_MESH_TOOL);
       updateRecord(ctx.place, record, (now) => {
         now.meshes[meshId] = {
-          ...kept, file: `${meshId}.glb`, sha256: sha256(bytes), bytes: bytes.byteLength, from, assetId: mesh.assetId ?? null, holds,
+          ...kept, file: `${meshId}.glb`, sha256: sha256(bytes), bytes: bytes.byteLength, from, assetId: mesh.assetId ?? null, holds, place,
           ...(params.texture ? { texture: params.texture } : {}), ...(params.targetFaces !== undefined ? { targetFaces: params.targetFaces } : {}),
         };
       });
@@ -931,12 +985,13 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
           text: tail(ctx,
             `✅ ${ctx.place.shown}/${meshId}.glb — ${megabytes(bytes.byteLength)}, from the ${from} splat, ${costText(kept)}, ${seconds(done.run)}s${done.resumed ? " (a job taken up again)" : ""}`,
             `   ${describeModel(holds)}`,
-            "   its size is Atlas's estimate of metres: compare it with something in it whose size you know (a door is about 2 m), and give the ratio as setScale if it is off",
+            ...(place ? describePlace(place).map((line) => `   ${line}`) : []),
+            "   its size is Atlas's estimate of metres: check it in a first shot against something whose size you know (a door is about 2 m high, a table about 75 cm), and give setScale only if that is off",
             `   to stage in it: pva_stage_shot { channel: "${params.film}", series: <scene>, episode: <shot>, locationSet: { location: "${params.location}", set: "${params.set}", mesh: "${meshId}" }, players: [{ …, at: "x, y" }] }`,
             "   it has no marks and no light of its own: places are given in metres, and the stage lights it. Geometry no camera saw is not in it. Look at the first shot before staging more",
           ).join("\n"),
         }],
-        details: { meshPath: join(ctx.place.dir, `${meshId}.glb`), from, holds, operationId: done.run.operation.id, estimate: step.price },
+        details: { meshPath: join(ctx.place.dir, `${meshId}.glb`), from, holds, place, operationId: done.run.operation.id, estimate: step.price },
       };
     },
   });
@@ -1001,7 +1056,10 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
             const splat = record.splats[quality];
             if (splat) lines.push(`   ${splat.file}: ${quality} splat from ${splat.frames} frames, ${megabytes(splat.bytes)}${splat.approvedBy ? `, approved by ${splat.approvedBy}` : ""}`);
           }
-          for (const [id, mesh] of Object.entries(record.meshes)) lines.push(`   ${mesh.file}: mesh ${id} from the ${mesh.from} splat, ${describeModel(mesh.holds)}`);
+          for (const [id, mesh] of Object.entries(record.meshes)) {
+            lines.push(`   ${mesh.file}: mesh ${id} from the ${mesh.from} splat, ${describeModel(mesh.holds)}`);
+            if (mesh.place) lines.push(...describePlace(mesh.place).map((line) => `     ${line}`));
+          }
           const jobs = pendingJobs(place);
           for (const job of jobs) {
             let state = keyed ? "" : ` (${API_KEY_ENV} is not set: its state cannot be asked)`;
