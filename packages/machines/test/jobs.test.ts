@@ -127,6 +127,10 @@ test("lanes from the machine's real cores (a container's quota wins over nproc) 
   // threadsPerProcess as a number is the job's cap
   assert.equal(lanesFor(parseJob(BASE), { cores: 16, gpuMemoryGb: [24] }, 10).threads, 2);
   assert.deepEqual(parseFacts("cores=128\nquota=32\ngpu=24564\ngpu=49140\n"), { cores: 128, cpuQuota: 32, gpuMemoryGb: [24, 48] });
+  // a container: nproc says the host's cores; its share is the smaller of its quota and its cpuset
+  assert.deepEqual(parseFacts("cores=48\ncpuset=0-5\n"), { cores: 48, cpuQuota: 6, gpuMemoryGb: [] });
+  assert.deepEqual(parseFacts("cores=48\nquota=8\ncpuset=0,2,4-7\n"), { cores: 48, cpuQuota: 6, gpuMemoryGb: [] });
+  assert.equal(realCores(parseFacts("cores=48\ncpuset=0-47\nquota=6\n")), 6);
 });
 
 test("the scripts: a heavy-gpu lane gets its own GPU; system packages only installed on a rented machine", () => {

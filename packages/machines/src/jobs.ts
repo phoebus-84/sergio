@@ -749,7 +749,10 @@ export function installScript(job: JobDeclaration, paths: RunPaths, options: { s
 /** The probe a run starts with: cores, the container's CPU quota, GPUs and their memory. */
 export const PROBE_COMMAND = [
   `printf 'cores=%s\\n' "$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"`,
+  // a container sees the host's cores in nproc: its share is the cgroup quota (v2 or v1) or its cpuset
   `if [ -r /sys/fs/cgroup/cpu.max ]; then read q p < /sys/fs/cgroup/cpu.max; [ "$q" = max ] || printf 'quota=%s\\n' "$(( q / p ))"; fi`,
+  `if [ -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us ]; then q=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us); p=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null || echo 100000); [ "$q" -gt 0 ] 2>/dev/null && printf 'quota=%s\\n' "$(( q / p ))"; fi`,
+  `for f in /sys/fs/cgroup/cpuset.cpus.effective /sys/fs/cgroup/cpuset/cpuset.effective_cpus /sys/fs/cgroup/cpuset/cpuset.cpus; do if [ -r "$f" ]; then printf 'cpuset=%s\\n' "$(cat "$f")"; break; fi; done`,
   `if command -v nvidia-smi >/dev/null 2>&1; then nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | sed 's/^/gpu=/'; fi`,
 ].join("; ");
 
@@ -757,14 +760,32 @@ export const PROBE_COMMAND = [
 export function parseFacts(stdout: string): MachineFacts {
   const facts: MachineFacts = { cores: 1, gpuMemoryGb: [] };
   for (const line of stdout.split(/\r?\n/)) {
+    const set = /^cpuset=\s*([0-9,\- ]+)$/.exec(line.trim());
+    if (set) {
+      const count = cpusetSize(set[1]!);
+      if (count > 0) facts.cpuQuota = Math.min(facts.cpuQuota ?? Infinity, count);
+      continue;
+    }
     const [, key, value] = /^(cores|quota|gpu)=\s*([0-9.]+)/.exec(line.trim()) ?? [];
     if (!key) continue;
     const n = Number(value);
     if (key === "cores" && n > 0) facts.cores = n;
-    if (key === "quota" && n > 0) facts.cpuQuota = n;
+    if (key === "quota" && n > 0) facts.cpuQuota = Math.min(facts.cpuQuota ?? Infinity, n);
     if (key === "gpu" && n > 0) facts.gpuMemoryGb.push(Math.round((n / 1024) * 10) / 10);
   }
   return facts;
+}
+
+/** How many CPUs a cpuset list names ("0-5", "0,2,4-7"). */
+function cpusetSize(list: string): number {
+  let count = 0;
+  for (const part of list.replace(/\s+/g, "").split(",")) {
+    if (!part) continue;
+    const [a, b] = part.split("-").map(Number);
+    if (!Number.isInteger(a)) return 0;
+    count += b === undefined ? 1 : Number.isInteger(b) && b >= a! ? b - a! + 1 : 0;
+  }
+  return count;
 }
 
 const THREAD_VARIABLES = ["OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS", "OPENCV_FOR_THREADS_NUM", "VECLIB_MAXIMUM_THREADS"];

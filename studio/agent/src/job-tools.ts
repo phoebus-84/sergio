@@ -556,7 +556,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         if (record.log.length > 60) record.log.shift();
         onUpdate?.({ content: text({ status: "running", runId, log: line }), details: {} });
       };
-      if (estimate) say(`estimate: ${record.estimate}`);
+      // runRented says the estimate itself; the record keeps it
       save(libraryRoot, record);
       const background = params.wait !== true && executor.kind === "rented";
       // a background run is not stopped by the call that started it ending; only a foreground one listens to the call's signal
