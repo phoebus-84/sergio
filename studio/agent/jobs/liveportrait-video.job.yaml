@@ -9,7 +9,7 @@
 #              params: { source: "images/nina.png", driving: "guides/d6.mp4", seconds: 12 } }, …]
 #
 # The driving video: a face in close-up, already framed; for a small face in a wide shot pass
-# crop: "--flag-crop-driving-video". Its fps and sound are kept.
+# crop: yes. Its fps and sound are kept.
 name: liveportrait-video
 description: LivePortrait close-ups driven by a video, a batch per GPU machine
 role: heavy-gpu
@@ -18,7 +18,7 @@ params:
   source: { required: true, description: "The portrait (PNG or JPEG), relative to the unit's folder" }
   driving: { required: true, description: "The driving video (a face in close-up), relative to the unit's folder" }
   seconds: { default: 30, description: "The driving video's length in seconds: what the estimate counts" }
-  crop: { default: "--no-flag-crop-driving-video", description: "--flag-crop-driving-video when the face in the driving video is small" }
+  crop: { default: "no", description: "yes when the face in the driving video is small (LivePortrait crops it first)" }
 install:
   apt: [ffmpeg, git]
   git:
@@ -34,7 +34,8 @@ inputs: ["{{source}}", "{{driving}}"]
 command: |
   mkdir -p {{out}}/lp
   cd {{env}}/LivePortrait
-  {{python}} inference.py -s {{in}}/{{source}} -d {{in}}/{{driving}} -o {{out}}/lp {{crop}}
+  if [ {{crop}} = yes ]; then set -- --flag-crop-driving-video; else set --; fi
+  {{python}} inference.py -s {{in}}/{{source}} -d {{in}}/{{driving}} -o {{out}}/lp "$@"
   made=$(ls {{out}}/lp/*.mp4 | grep -v _concat | head -1)
   test -n "$made"
   mv "$made" {{out}}/{{id}}.mp4
