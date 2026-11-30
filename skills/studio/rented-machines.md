@@ -1,6 +1,6 @@
 ---
 name: rented-machines
-version: "0.2.0"
+version: "0.3.0"
 description: Run heavy work on rented, disposable machines (RunPod GPU pods, AWS spot CPU instances) when the operator asks — which machine for which job with measured times and prices, sending whole batches to one machine, several runs at once on different machines, the budget, and always deleting the machine afterwards
 inputs:
   - name: need
@@ -97,11 +97,42 @@ Where a job runs when the call does not say comes from settings, never from code
 call's `machine` wins. A default that names a rented machine starts it on every such call:
 it is a standing rule the operator set, so follow it, and still say the estimate.
 
+### Declared jobs: `pva_run_job`
+
+A job a channel kit (or the studio) declares in a `<name>.job.yaml` runs anywhere with
+`pva_run_job`: a kit's `jobs/` folder next to its tools (`<channel>/kits/<kit>/jobs/`),
+a channel's `jobs/`, or the studio's (`liveportrait-video`). The declaration says what
+to install, which files of a unit to send, the command per unit, the results to bring
+back (and when: at the unit's end, once settled, or as the tool lists them done), how many
+processes a machine holds (from its real cores and GPU memory) and an optional last step
+here (a join). References: `studio/agent/jobs/examples/` (the vapor-skeleton long, ACE
+songs).
+
+- **Gather the batch**: `units: [{ id, dir?, outputDir?, params }]`, all of them in one
+  call (80–100 songs, every close-up, every long to draw). `dir` defaults to the episode's
+  folder; results land in `outputDir` (default `<dir>/output`), never overwriting.
+- **Where**: `executor` = `"local"`, a fixed workstation (ssh; its `heavy-gpu` GPU lock is
+  held for a GPU job; system packages are only checked there, never installed), or a
+  rented machine with the job's role (`heavy-cpu`/`heavy-gpu`). Without it, the series',
+  channel's or library's `executors` setting for the job's name, then its role.
+- **No executor and no setting**: nothing runs; the answer is `plan` — every executor with
+  time and cost (this installation's measured runs, else the shipped estimates, a rented
+  machine at its cap), cheapest and fastest, plus fixed workstations not measured yet.
+  Say it to the operator as the short table, recommend one, call again with `executor`.
+  `action: "plan"` asks for it on purpose.
+- **Rented**: the estimate is checked against the budget first (refused, nothing started),
+  then the same door as Blender (`runRented`): reserved, started, installed while the
+  inputs stream, units side by side, results streamed back, always deleted, real cost
+  settled. It runs **in the background**: the call returns a `runId`; ask
+  `action: "status"` with it. `wait: true` holds the call until it is done.
+- Every run is measured (`.render/executor-measurements.json`), so the next plan is from
+  this installation's numbers.
+
 ### Other jobs: the scripts
 
-Speech, ComfyUI workflows, Wan/Animate, LivePortrait, ACE and Remotion on a rented
-machine do not go through the tools yet: use the scripts in `library/.cloud/` (one per
-job type, all built on `cloud_gpu.sh`). They start a **new** machine, send the inputs, run
+Speech, ComfyUI workflows, Wan/Animate and Remotion on a rented machine do not go through
+`pva_run_job`; neither does a job nobody has declared yet: use the scripts in
+`library/.cloud/` (one per job type, all built on `cloud_gpu.sh`), or declare the job. They start a **new** machine, send the inputs, run
 the batch, bring back only the results without overwriting, and **delete the machine and
 its disk**, also on errors or interruption. Run them in the background; follow their
 progress; never leave a machine running. Remotion on AWS uses the studio's own engine

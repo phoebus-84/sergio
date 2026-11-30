@@ -34,6 +34,19 @@ Phase 2a implemented, in the tools:
 - rented machines reported as started on request, leftovers (leases, tagged instances, age, cost so far) in
   `pva_capability_status`, and `pva_rented_machines` (list, stop a lease the studio started).
 
+Phase 2b-3 implemented, declared jobs on any executor:
+- a job is declared once by a channel kit or the studio (`<name>.job.yaml`, checked by `parseJob` in
+  `@av/machines`): role, install recipe (system packages only on a rented machine, venv, downloads, clones,
+  kit files, env, threads per process, services), inputs, command per unit, outputs (streamed back at the
+  unit's end, once settled, or as the tool lists them done), lanes from real cores and GPU memory, planner
+  unit, final step here; nothing machine-specific in it;
+- `runJobOn` runs a batch through any `Exec`: probe, install beside the input tar streams, units in
+  parallel lanes, results pulled back as they are ready without overwriting, the run's folder removed;
+- `pva_run_job`: a job and a batch of units on `local`, a fixed workstation (its GPU lock held) or a rented
+  machine (through `runRented`, in the background with a run id); with no executor and no setting it shows
+  the planner's options; every run is measured for the next plan. References: LivePortrait driven by a
+  video (studio), ACE songs and the vapor-skeleton long (kit files; copies in `studio/agent/jobs/examples`).
+
 Phase 2b is the rest of the tools: the other jobs on a rented machine through the same door (speech and ComfyUI
 workflows on a rented GPU with the models their workflows declare in `requires.models`, Remotion batches on AWS
 from a prepared image, LivePortrait and ACE as job types), building images, runs in the background with a job id,

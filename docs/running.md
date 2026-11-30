@@ -274,6 +274,52 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   setting that names a rented machine starts it on every such call, so set one
   only when the operator wants that work rented.
 
+### Declared jobs on any executor
+
+A job a channel kit or the studio declares once in a `<name>.job.yaml` runs a
+batch of units here, on a fixed workstation or on a rented machine with
+`pva_run_job` ([ADR-0057](adr/0057-disposable-machines-run-batches-on-request.md),
+phase 2b-3; the format is `parseJob` in `packages/machines/src/jobs.ts`).
+
+```yaml
+name: ace-songs
+role: heavy-gpu                       # the machine needs this role
+planner: { unit: ace-song }           # the job type of the planner's estimates
+params: { config: { required: true } }
+kitRoot: ".."                         # the kit, from this file's folder
+install:                              # nothing about a machine in it
+  apt: [ffmpeg]                       # installed only on a rented machine; checked elsewhere
+  git: [{ repo: "https://github.com/comfyanonymous/ComfyUI.git", ref: master, dir: ComfyUI }]
+  kit: [tools/ace_gen.py]
+  services: [{ name: comfyui, command: "…", ready: "curl -sf …/system_stats" }]
+inputs: ["{{config}}"]                # globs in the unit's folder; "!glob" excludes
+command: "{{python}} {{kit}}/tools/ace_gen.py {{config}} && …"
+outputs: ["**/*.flac"]                # or { glob, keep, stream: end|stable|listed, list, remove }
+parallelism: { processes: 2 }         # or auto from cpusPerProcess / gpuMemoryGbPerProcess
+final: { command: "…{{final}}", output: "{{id}}.mp4" }   # here, after the unit
+```
+
+- **Where they are found.** By name: `<channel>/jobs/`, `<channel>/kits/<kit>/jobs/`,
+  then `studio/agent/jobs/` (`liveportrait-video`); or by path in the library.
+  References for a CPU long render and an ACE batch: `studio/agent/jobs/examples/`.
+- **The run.** The machine is probed (cores, a container's CPU quota, GPU memory)
+  for its lanes and threads per process (OMP/BLAS/OpenCV capped, so processes do
+  not fight); the install runs while the inputs go in up to four tar streams;
+  the units run side by side; each result comes back as soon as it is ready and
+  never overwrites a file; the final step runs here. On a fixed workstation the
+  job's environment (`~/.sergio-jobs/env/<job>-<hash>`) stays for the next run
+  and the run's folder is removed; on a rented machine `runRented` deletes it.
+  Commands are POSIX shell: `local` needs bash (Git's on Windows, or
+  `AVG_JOB_SHELL`).
+- **The choice.** `executor`, else `executors.<job name>`, then
+  `executors.<role>` in the settings. With none the tool runs nothing and
+  returns the plan: time and cost per executor from
+  `.render/executor-measurements.json` (written by every run), the shipped
+  estimates and the job's own `estimate`.
+- **Money.** A rented run is checked against the budget before it starts, goes
+  through the same reservation and settlement as the Blender tools, and runs in
+  the background (`action: "status"` with its `runId`).
+
 ### Render memory
 
 A render opens one Chrome tab per worker, each holding the frame's pictures
