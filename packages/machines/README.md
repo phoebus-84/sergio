@@ -45,7 +45,7 @@ file and reads no environment for it.
 | `note` | Free text, shown in reports. |
 | `roles.remotion` | `repo`, `cache`, `speed`: render-worker's settings for this engine. |
 | `roles.blender` | `bin` (required on a fixed workstation; on a rented machine, absent means the Blender its engine installs at start), `repo`, `cache`, `gpuLock`, and `eeveeProcesses`/`cyclesProcesses`: Blender processes at once on its GPU for a batch's Eevee or Cycles jobs (the tool's default when absent). |
-| `roles.comfyui` | `port` (default 8188) and `host` (default `127.0.0.1`) on the machine, reached by a tunnel. Or `url`, reached directly. Also `gpuLock`. |
+| `roles.comfyui` | `port` (default 8188) and `host` (default `127.0.0.1`) on the machine, reached by a tunnel. Or `url`, reached directly. Also `gpuLock`. A rented machine (no `url`) may give `comfyRef` (the ComfyUI tag or commit it installs, default `master`) and `launchArgs` (the server's start arguments, default `--fast`). |
 | `roles.heavy-cpu`, `roles.heavy-gpu` | Declared for reports; `gpuLock` on `heavy-gpu`. |
 | `provision` | The machine is rented: see [Rented machines](#rented-machines). It then has no `ssh`. |
 | `prefer.<role>` | Machine names and `"local"`, tried in order; never a rented machine. Without it, a process role (`remotion`, `blender`, `heavy-*`) runs here. A service role (`comfyui`) is looked for on its machines, in the file's order. |
@@ -342,7 +342,9 @@ ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:<port>:<host>:<
 
 It then calls `healthy(baseUrl)` until the service answers, for 20 s by
 default. If ssh exits first, it fails with `tunnel-failed` and the reason ssh
-gave. A `TunnelPool` keeps one tunnel per service, reuses it while its ssh
+gave. For a rented machine the spec also takes the lease's ssh `port` (`-p`)
+and its `knownHostsFile` (`StrictHostKeyChecking=accept-new` into the lease's
+own file, never the user's). A `TunnelPool` keeps one tunnel per service, reuses it while its ssh
 lives and the service answers, and reopens it otherwise. A tunnel is killed
 when the process exits. `tunnels` is the pool a process shares.
 
