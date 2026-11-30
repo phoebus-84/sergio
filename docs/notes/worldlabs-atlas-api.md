@@ -11,10 +11,11 @@ generated from the same Atlas schemas as the service".
 ## How far this goes
 
 - **Read in the documentation**: everything below, unless marked otherwise.
-- **Not run against the live API**: anything. No key existed and no call was
-  made, paid or free. A documented shape is a strong claim, not a tested one;
-  [what a first real run has to settle](#what-a-first-real-run-has-to-settle)
-  is at the end.
+- **Run against the live API once**, on 2026-11-29: posing, a draft splat
+  and a mesh of one kitchen, on a free-plan account. What it showed is in
+  [the first live run](#the-first-live-run-2026-11-29); views, a refined
+  splat, `:wait` and `:cancel` have still not run, so `WIRE.verifiedLive`
+  stays null. The rest of these notes is the documentation's word.
 - **An earlier version of these notes** was written without the
   documentation, from search summaries and third parties. Most request and
   response shapes guessed then were wrong; the client, its fake and the tools
@@ -409,31 +410,68 @@ is not something the API says about a key: the operator states the plan.
   5.2.x, so a set reaches it as a GLB.
 - World Labs' parent company is AMD (Privacy Policy).
 
-## What a first real run has to settle
+## The first live run (2026-11-29)
 
-In the order a smoke test meets it.
+One kitchen, photographed in a slow turn round its table: 13 pictures,
+4080×3072 from a phone, cropped to 16:9 at 1280×720 before they went up (the
+centre crop also drops the date the phone printed along the bottom). The
+tools ran through the studio's MCP server, as the agent calls them. The
+account is on the free plan: Developer API tasks run on it.
 
-1. `GET /health` on the default root.
-2. That a key with the four scopes is enough.
-3. The four upload requests, with a real PNG and a real upload URL's headers.
-4. `images2PosedRGBD` with `targetResolution`: the frames' shape, and that
-   `centroidWorld` is there (the orbit uses it; without it the tool says it
-   is guessing).
-5. That the reduced frames (`imageAsset`, `camera`, `depth`, by `assetId`)
-   are accepted by `atlasGenerate` and `posedImages2Splats`.
-6. **`refine: false`** and `draftSplat`: the guide and the reference
-   disagree.
-7. `atlasGenerate` with the package's cameras: that an orbit made here
-   looks at what it is meant to (the quaternion convention is tested against
-   the documentation's example, not against a render).
-8. `splats2Mesh`: the GLB's size, and whether it wants a `setScale`.
-9. The idempotent replay: the same key and body returning the same operation.
-10. What the rate card says of posing, views and a mesh; whether a render
-    is metered per view, as `atlasGenerate.perView` assumes.
-11. `:trace`, `:wait`, `:cancel` as documented.
+- **`GET /health`** answers 200 without a key
+  (`{"status":"ok","service":"marble-api-server",…}`).
+- **The four scopes** are enough for everything that ran: uploads, posing,
+  the splat, the mesh, reading and listing operations, downloading outputs.
+- **The four upload requests** went through for 13 JPEGs.
+- **`images2PosedRGBD`**: one picture by URL (the quickstart's) in 9 s;
+  13 uploaded pictures with `targetResolution: [1280, 720]` and
+  `refinePoses: true` in 30 s, `poseRefinementAccepted: true`. Each frame is
+  as documented: `camera.extrinsics` (`coordinateSystem: "rub"`, `position`,
+  `quaternion` as x, y, z, w), `camera.intrinsics` (`fx`, `fy`, `cx`, `cy`,
+  `width`, `height`), `centroidWorld`, `depth.depthAsset` (EXR) and
+  `depth.confidenceAsset` (PNG), `imageAsset`, `maskAsset: null`. The trace
+  shows what the service fills in: `canonicalizeToFirstFrame: false`,
+  `base64Outputs: false`, `webhookUrl` and
+  `purgeContentOnOperationCompletion` null.
+- **`centroidWorld` is not on the floor.** Its y is 0 for every frame, and
+  so, within a few centimetres, is every camera's: y 0 is the height the
+  pictures were taken from. The kitchen's floor came out at y −1.6.
+- **The world** is y up and in believable metres: a room of about 4 × 2.9 m,
+  a table 0.81 m high, about 3.2 m from floor to ceiling. The cameras' ring
+  is its middle; posed in a turn round a table, 0, 0 is the table.
+- **`posedImages2Splats`** takes the reduced frames, and takes
+  **`refine: false`**, which its trace echoes beside `prompt: null`,
+  `enhancePrompt: true`, `targetSplatCounts`, `regionOfInterest` and
+  `debug: false`. The guide was right and the reference's schema is behind.
+  13 frames → a 7.8 MB `draft.spz` in 48 s.
+- **`splats2Mesh`**, with the defaults: a 17.8 MB GLB, 555,024 triangles,
+  one mesh under a node `world`, one material, two textures, in 70 s. It is
+  in the posed cameras' frame: rendered in Blender from those cameras (glTF
+  to Blender axes), it lines up with the photographs. Its box, 10.59 × 4.21 ×
+  5.57, is not the room: stray pieces where no camera looked closely,
+  through two doors, more than double its width. The tools now say the
+  floor, the height and the open floor instead.
+- **The idempotent replay**: the same `Idempotency-Key` and body gave back
+  the same finished operation, and the project held one.
+- **An operation** read with `GET` carries `metadata` with `state` and
+  `status` (`"SUCCEEDED"`), `surface: "DEVELOPER_API"`, `task` and
+  `taskVersion: "v1"`; the client reads its state, task and phase from it.
+  No progress appeared on jobs this short.
+- **`:trace`** returns the request as the service understood it and the
+  response, as documented.
+
+Still to run, in the order a next test meets them:
+
+1. `atlasGenerate` with the package's cameras: that an orbit made here
+   looks at what it is meant to, and that views with depth join a splat
+   (`withViews`). Whether a render is metered per view.
+2. What posing, views and a mesh cost: the account's Usage page has the
+   first run's posing and mesh, the rate card the rest.
+3. `:wait` and `:cancel`, and a refined splat ($5, 15–30 minutes).
+4. The error bodies of 402 and 429, and `Retry-After`.
 
 When one disagrees with what is here: correct `packages/worldlabs-atlas/src/wire.ts`
-and its test, and this file. When they all agree: set `WIRE.verifiedLive`.
+and its test, and this file. When they have all run: set `WIRE.verifiedLive`.
 
 ## What the first reading had wrong
 

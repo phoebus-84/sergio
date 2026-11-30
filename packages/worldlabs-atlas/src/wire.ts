@@ -4,9 +4,10 @@
 // Written from the Atlas Developer API documentation as it stood on
 // 2026-11-25 (docs.atlas.worldlabs.ai: the task guides and the API
 // reference, which the provider says is generated from the service's own
-// schemas). NOT YET RUN AGAINST THE LIVE API: no call has been made. So the
-// shapes here are the documented ones, and `verifiedLive` stays null until a
-// real run has confirmed them.
+// schemas). Run against the live API once, on 2026-11-29: posing, a draft
+// splat and a mesh held to these shapes (docs/notes/worldlabs-atlas-api.md).
+// atlasGenerate, :wait and :cancel have not run, so `verifiedLive` stays
+// null until they have.
 //
 // Two things the documentation is strict about shape this file:
 //
@@ -20,8 +21,8 @@
 //
 // One thing it is not consistent about: the task guide documents `refine`
 // and `draftSplat` for posedImages2Splats, and the reference's schema lists
-// neither. The guide is followed. If a draft is refused with a 422, that is
-// where to look.
+// neither. The guide is followed, and the service agrees: it took
+// `refine: false` on the first live run.
 // ---------------------------------------------------------------------------
 
 import { flipYZ, matrixOf, quaternionOf, type AtlasCamera, type Vec3 } from "./cameras.js";
@@ -94,7 +95,7 @@ export interface PosedFrame {
 
 /** A frame as posing returns it: a posed frame, and where its scene sits on the ground. */
 export interface PosedResult extends PosedFrame {
-  /** The middle of what the frame sees, in the world, dropped onto the ground (y 0). */
+  /** The middle of what the frame sees, in the world, at y 0: the height the pictures were taken from, not the floor (live, 2026-11-29). */
   centroidWorld?: [number, number, number];
 }
 
