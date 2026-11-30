@@ -9,7 +9,7 @@
 // Skipped where no bash with GNU tar is found.
 // ---------------------------------------------------------------------------
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -27,6 +27,8 @@ import { findJob, jobPlan, registerJobTools, resolveJobExecutor, setJobDeps, wai
 const shell = defaultJobShell();
 const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && stat -c %s /dev/null"], { encoding: "utf-8" }).status === 0;
 const UNIT = { channel: "chan", series: "ser", episode: "ep1" };
+// Real shells and tar streams: a few seconds each here, more when the whole suite runs at once.
+vi.setConfig({ testTimeout: 60_000 });
 
 let root: string;
 let clock: number;
