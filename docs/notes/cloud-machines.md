@@ -10,6 +10,9 @@ there in Italian, same table); the full reports are in `library/production-tests
 
 | Name in the table | Model | Price |
 |---|---|---|
+| RunPod RTX 2000 Ada | NVIDIA RTX 2000 Ada 16 GB, 6 vCPU | 0,24 $/h |
+| RunPod A4000 | NVIDIA RTX A4000 16 GB, 25 vCPU | 0,25 $/h |
+| RunPod RTX 4000 Ada | NVIDIA RTX 4000 Ada 20 GB, 16 vCPU | 0,28 $/h |
 | RunPod PRO 4000 | NVIDIA RTX PRO 4000 Blackwell 24 GB, 9–32 vCPU | 0,57 $/h |
 | RunPod RTX 4090 | NVIDIA GeForce RTX 4090 24 GB, 16–36 vCPU (Secure Cloud) | 0,89 $/h |
 | RunPod RTX 5090 | NVIDIA GeForce RTX 5090 32 GB, 15 vCPU | 1,39 $/h |
@@ -46,6 +49,10 @@ there in Italian, same table); the full reports are in `library/production-tests
 | Remotion, short of 1121 frames (drawing) | the studio's engine, `hosts:["<aws engine>"]` | **AWS c8a.24xlarge spot** (96 vCPU Turin 4.5 GHz) | 29 s drawing (+3–4 min start and install) | ~0,13 $ a run | 14 s | none | — |
 | Remotion, same | same | AWS m8azn.12xlarge spot (48 vCPU Turin 5.0 GHz) | 38 s drawing | ~0,15 $ a run | 14 s | none | — |
 | Remotion (studio renders) | the studio's render engine | **on a fixed workstation**; online the best is c8a.24xlarge spot | — | — | short 31 s | none | — |
+| **Through the tools** (2026-11-30): Qwen3-TTS 0.6B preset voice, 3 Italian lines, 10 s of audio | `pva_synthesize_speech` provider `qwen` + rented `machine` | RunPod RTX 2000 Ada | 114 s (up 19 s, install + weights 70 s, speech 8 s, RTF 0,79) | 0,0076 $ | — | ElevenLabs | — |
+| **Through the tools**: ComfyUI z-image-turbo, 2 images 768² (20 GB of models from zero) | `pva_comfyui_run` with `batch` + rented `machine` | RunPod RTX 4000 Ada | 277 s (up 33 s, models 165 s, ComfyUI ready +240 s, images 28 s + 7 s) | 0,022 $ | — | — | — |
+| **Through the tools**: LivePortrait driven by a video, 1 close-up of 4 s | `pva_run_job job=liveportrait-video` | **RunPod RTX 2000 Ada** or A4000 | 85–95 s (up 10–14 s, install 38–48 s, LivePortrait 29–31 s) | 0,006–0,007 $ | — | — | — |
+| same, on the PRO 4000 (only when the cheap cards are out of stock) | same | RunPod PRO 4000 | 175 s (LivePortrait **91 s**: ~75 s before the first frame, animation 6 s) | 0,028 $ | — | — | — |
 
 ## Who does what
 
@@ -56,6 +63,12 @@ there in Italian, same table); the full reports are in `library/production-tests
 - **fal**: only MiniMax H3.
 
 ## Learned the hard way
+
+- **LivePortrait is 3× slower on the RTX PRO 4000 (Blackwell) than on an RTX 2000 Ada or A4000** (2026-11-30, same 4 s
+  close-up: 91 s against 29–31 s, animation itself 6 s on both): put the cheap 16 GB cards first in the machine's
+  `gpuTypes` and keep the PRO 4000 as the last fallback. Cause not verified (probably first-run kernel compilation).
+- **Inside a RunPod container `nproc` is the host's cores** (48–128): `pva_run_job` reads the cgroup quota/cpuset
+  instead, so a 6 vCPU pod gets 5–6 threads, not 48.
 
 - **RunPod pods with 48+ vCPU are slower, not faster**: inside the container torch/OpenCV size their thread pools on
   the whole host (load 115 on 48 vCPU; 0,98 $ lost). `render.py` now caps threads per process
