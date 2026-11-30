@@ -753,8 +753,9 @@ Everything lands in `library/<film>/locations/<name>/sets/<set>/`, with a
 provenance record per operation and `licence.json`. Nothing there is
 committed to this repository.
 
-- **The key** is `WLT_API_KEY`, in the environment only: the name Atlas's
-  own CLI and client read. Make it in the Atlas platform, for one project,
+- **The key** is `WLT_API_KEY`, in the environment or the untracked `.env`
+  at the repository root, like the other providers' keys (the environment
+  wins): the name Atlas's own CLI and client read. Make it in the Atlas platform, for one project,
   with the scopes `tasks.create`, `operations.read`, `assets.create` and
   `assets.read`, and `operations.cancel` if `cancel` is to work.
 - **Your account**, as far as it is not a secret, is

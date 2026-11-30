@@ -59,6 +59,7 @@ import {
 } from "@av/worldlabs-atlas";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { SELF, channelPath, projectKind } from "@studio/contracts/src/layout.mjs";
+import { ATLAS_ENV_KEYS, readEnv } from "./config.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
 import { guardPath } from "./trust-guards.js";
@@ -464,6 +465,12 @@ function framesFor(frames: readonly (PosedResult | GeneratedFrame)[], what: stri
   });
 }
 
+/** The Atlas key and API root: the environment first, then the project's untracked .env, as for the other providers. */
+export async function atlasEnv(): Promise<NodeJS.ProcessEnv> {
+  const env = await readEnv();
+  return Object.fromEntries(ATLAS_ENV_KEYS.flatMap((key) => (env[key] ? [[key, env[key]]] : [])));
+}
+
 // ── Tools ───────────────────────────────────────────────────────────────────
 
 export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps = {}): void {
@@ -477,7 +484,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
   type Update = ((update: { content: { type: "text"; text: string }[]; details: Record<string, unknown> }) => void) | undefined;
 
-  function context(params: { film: string; location: string; set: string }, signal: AbortSignal | undefined, onUpdate: Update): StepContext {
+  async function context(params: { film: string; location: string; set: string }, signal: AbortSignal | undefined, onUpdate: Update): Promise<StepContext> {
     const place = setPlace(LIBRARY_ROOT, params.film, params.location, params.set);
     const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { set: place.shown } });
     let lastBeat = 0;
@@ -488,9 +495,10 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       say(`Atlas operation ${event.operationId}: ${event.state}${event.progress !== null && event.progress !== undefined ? ` ${Math.round(event.progress * 100)}%` : ""}, ${Math.round((event.waitedMs ?? 0) / 1000)}s`);
     };
     let client: AtlasClient | undefined;
+    const env = deps.client ? {} : await atlasEnv();
     return {
       libraryRoot: LIBRARY_ROOT, film: params.film, place, settings: readAtlasSettings(LIBRARY_ROOT), signal, say,
-      client: () => (client ??= deps.client ? deps.client({ onEvent }) : createAtlasClient({ onEvent })),
+      client: () => (client ??= deps.client ? deps.client({ onEvent }) : createAtlasClient({ onEvent, env })),
     };
   }
 
@@ -530,7 +538,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       refinePoses: Type.Optional(Type.Boolean({ default: false, description: "Bundle-adjust the estimated cameras (two or more pictures). A refinement that does not hold is discarded, never an error" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      const ctx = context(params, signal, onUpdate);
+      const ctx = await context(params, signal, onUpdate);
       const existing = readRecord(ctx.place);
       if (existing?.posed) throw new Error(`${ctx.place.shown} already has its posed frames: go on with ${LOCATION_VIEWS_TOOL} or ${LOCATION_SPLAT_TOOL}. Other pictures are another set`);
       if (new Set(params.pictures).size !== params.pictures.length) throw new Error("a picture is named twice");
@@ -653,7 +661,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       fps: Type.Optional(Type.Integer({ minimum: 1, maximum: 60, description: "For a plate. Default 24: use the film's" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      const ctx = context(params, signal, onUpdate);
+      const ctx = await context(params, signal, onUpdate);
       if (!NAME.test(params.viewsId)) throw new Error("viewsId is lower-case letters, digits, underscores and hyphens (max 64)");
       const record = requireRecord(ctx.place);
       if (record.views[params.viewsId]) throw new Error(`${ctx.place.shown}/views/${params.viewsId} already exists: views are made once, pick another viewsId`);
@@ -799,7 +807,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       withViews: Type.Optional(Type.Array(Type.String(), { description: "viewsIds whose frames join the posed ones: views made with depth, at the set's size, that agree with each other" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      const ctx = context(params, signal, onUpdate);
+      const ctx = await context(params, signal, onUpdate);
       const quality = (params.quality ?? "draft") as SplatQuality;
       if (!SPLAT_QUALITIES.includes(quality)) throw new Error(`quality is one of ${SPLAT_QUALITIES.join(", ")}`);
       const record = requireRecord(ctx.place);
@@ -880,7 +888,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       cameras: Type.Optional(StringEnum(MESH_CAMERAS as unknown as [string, ...string[]], { description: "auto_anchors (a place, from inside) or exterior_sphere (an object, from outside). Omitted: auto_anchors" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      const ctx = context(params, signal, onUpdate);
+      const ctx = await context(params, signal, onUpdate);
       const record = requireRecord(ctx.place);
       const from = (params.from ?? (record.splats.refined ? "refined" : "draft")) as SplatQuality;
       const splat = record.splats[from];
@@ -952,9 +960,10 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
     async execute(_toolCallId, params, signal) {
       if (!NAME.test(params.film) || projectKind(LIBRARY_ROOT, params.film) !== "film") throw new Error(`${params.film} is not a film`);
       const settings = readAtlasSettings(LIBRARY_ROOT);
-      const keyed = Boolean(process.env[API_KEY_ENV]) || Boolean(deps.client);
+      const env = deps.client ? {} : await atlasEnv();
+      const keyed = Boolean(env[API_KEY_ENV]) || Boolean(deps.client);
       let client: AtlasClient | undefined;
-      const atlas = () => (client ??= deps.client ? deps.client({}) : createAtlasClient());
+      const atlas = () => (client ??= deps.client ? deps.client({}) : createAtlasClient({ env }));
       const lines: string[] = [];
 
       if (params.cancel) {
