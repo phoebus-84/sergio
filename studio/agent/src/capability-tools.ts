@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
-import { LOCAL as LOCAL_MACHINE, place, type Machines } from "@av/machines";
+import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machines } from "@av/machines";
 import { extname, join } from "node:path";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath } from "./trust-guards.js";
@@ -42,6 +42,9 @@ import {
 import { paidCall, providerCost, type SpendCall } from "./spend.js";
 import { COMFYUI_PROVIDER, comfyUiSpeechStatus, comfyUiSpeechTerms, comfyUiVoices, synthesizeWithComfyUi } from "./comfyui-speech.js";
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechTerms, synthesizeWithElevenLabs } from "./elevenlabs-speech.js";
+import { QWEN_RENTED_PROVIDER, QWEN_SIZES, runQwenBatchRented, type QwenLine } from "./qwen-rented.js";
+import { chooseExecutor } from "./executors.js";
+import { estimateLine } from "./rented.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
 import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import {
@@ -226,7 +229,7 @@ async function generateImage(
 // ── TTS synthesis ──────────────────────────────────────────────────────────
 
 /** Who can speak for pva_synthesize_speech; the first is the default, and never replaced silently. */
-export const SPEECH_PROVIDERS = ["qwen-local", COMFYUI_PROVIDER, ELEVENLABS_PROVIDER] as const;
+export const SPEECH_PROVIDERS = ["qwen-local", COMFYUI_PROVIDER, ELEVENLABS_PROVIDER, QWEN_RENTED_PROVIDER] as const;
 /** The Qwen3-TTS CustomVoice speakers the worker's model knows, and its aliases (avg-vzb). */
 export const QWEN_SPEAKERS = ["aiden", "dylan", "eric", "ono_anna", "ryan", "serena", "sohee", "uncle_fu", "vivian"] as const;
 export const QWEN_SPEAKER_ALIASES = ["default", "narrator", "girl", "grandmother", "wolf", "woodcutter"] as const;
@@ -1030,12 +1033,29 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       `Only with provider "${ELEVENLABS_PROVIDER}" and a voiceId, ElevenLabs (paid, through the episode's spend ledger: ${elevenLabsSpeechTerms()}). ` +
       "The provider is never switched automatically. Saves artifacts/narration/<sceneId>.wav and <sceneId>.synthesis.json. " +
       "Register the WAV with pva_register_take, then pva_align_take: with an aligner for either Qwen provider, which return no word timings; " +
-      "with provider \"synthesis\" for ElevenLabs, whose record keeps each word's timing, with no second paid call.",
+      "with provider \"synthesis\" for ElevenLabs, whose record keeps each word's timing, with no second paid call. " +
+      `Provider "${QWEN_RENTED_PROVIDER}" with a rented machine (machine, or the unit's executors.speech; only when the operator asks) speaks many lines on ONE machine: ` +
+      "lines [{ sceneId, text, voice | referenceAudioPath + referenceText + voiceConsentPath, language?, instruct?, seed? }], every line checked first, the estimate " +
+      "reserved in the unit's budget, Qwen3-TTS batched on the GPU, each take written as artifacts/narration/<sceneId>.wav + .synthesis.json, the machine deleted after. " +
+      `Without a rented machine, "${QWEN_RENTED_PROVIDER}" is the local worker. "${COMFYUI_PROVIDER}" with machine speaks on that fixed workstation's ComfyUI.`,
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
-      sceneId: Type.String({ description: "Scene ID (e.g. n1, n2)" }),
-      text: Type.String({ description: "Text to synthesize as speech" }),
-      provider: Type.Optional(StringEnum(SPEECH_PROVIDERS, { default: SPEECH_PROVIDERS[0], description: "qwen-local: the worker (default). comfyui-qwen: the operator's ComfyUI server, needs voice or referenceAudioPath. elevenlabs: paid, needs voiceId and ELEVENLABS_API_KEY" })),
+      sceneId: Type.Optional(Type.String({ description: "Scene ID (e.g. n1, n2); not with lines" })),
+      text: Type.Optional(Type.String({ description: "Text to synthesize as speech; not with lines" })),
+      provider: Type.Optional(StringEnum(SPEECH_PROVIDERS, { default: SPEECH_PROVIDERS[0], description: "qwen-local: the worker (default). comfyui-qwen: the operator's ComfyUI server (or machine's), needs voice or referenceAudioPath. elevenlabs: paid, needs voiceId and ELEVENLABS_API_KEY. qwen: Qwen3-TTS batched on a rented GPU (machine or executors.speech), else the local worker" })),
+      machine: Type.Optional(Type.String({ description: "qwen: a rented machine of the machines file (heavy-gpu or comfyui role), started for this batch and deleted after, only when the operator asks. comfyui-qwen: a fixed workstation with the comfyui role" })),
+      lines: Type.Optional(Type.Array(Type.Object({
+        sceneId: Type.String(),
+        text: Type.String(),
+        voice: Type.Optional(Type.String({ description: `A Qwen speaker: ${QWEN_SPEAKERS.join(", ")}` })),
+        referenceAudioPath: Type.Optional(Type.String({ description: "Workspace-relative recording to clone, instead of voice" })),
+        referenceText: Type.Optional(Type.String({ description: "Exactly what the reference says" })),
+        voiceConsentPath: Type.Optional(Type.String({ description: "The operator's consent record bound to the reference's sha256; never created on their behalf" })),
+        language: Type.Optional(StringEnum([...QWEN_LANGUAGES])),
+        instruct: Type.Optional(Type.String()),
+        seed: Type.Optional(Type.Integer({ minimum: 0 })),
+      }), { minItems: 1, description: "qwen on a rented machine: many lines in one machine run (lines of a mode and seed are spoken in one batched call)" })),
+      modelSize: Type.Optional(StringEnum([...QWEN_SIZES], { description: "qwen on a rented machine: the checkpoint size (default 1.7B)" })),
       voiceId: Type.Optional(Type.String({ description: "elevenlabs only: the ElevenLabs voice id that speaks" })),
       model: Type.Optional(Type.String({ description: "elevenlabs only: the model id, when not the default" })),
       languageCode: Type.Optional(Type.String({ description: "elevenlabs only: ISO 639-1 language of the text, e.g. it, en" })),
@@ -1063,15 +1083,81 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       speed: Type.Optional(Type.Number({ default: 1.0, description: "Must be 1.0: Qwen does not change speed" })),
       instruct: Type.Optional(Type.String({ description: "Emotion/character instruction. Use for multi-character scenes: 'Speak with a sly, cunning voice like a wolf', 'Speak warmly like a grandmother', 'Speak with a young innocent girl voice'" })),
     }),
-    async execute(_toolCallId, params, signal, _onUpdate, _ctx) {
+    async execute(_toolCallId, params, signal, onUpdate, _ctx) {
       try {
+        let provider = params.provider ?? SPEECH_PROVIDERS[0];
+        if (!SPEECH_PROVIDERS.includes(provider)) throw new Error(`unsupported speech provider: ${provider}`);
+        if (params.lines !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`lines is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
+        if (params.modelSize !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`modelSize is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
+        if (params.machine !== undefined && provider !== QWEN_RENTED_PROVIDER && provider !== COMFYUI_PROVIDER) {
+          throw new Error(`machine is for provider "${QWEN_RENTED_PROVIDER}" (a rented machine) or "${COMFYUI_PROVIDER}" (a fixed workstation's ComfyUI); this call speaks with ${provider}`);
+        }
+        if (provider === QWEN_RENTED_PROVIDER || (provider === COMFYUI_PROVIDER && params.machine !== undefined)) {
+          const ws = where(params);
+          const choice = provider === QWEN_RENTED_PROVIDER
+            ? chooseExecutor(LIBRARY_ROOT, "speech", params.machine, ws.kind === "episode" ? { channel: ws.channel, series: ws.series } : { channel: ws.channel })
+            : { executor: params.machine, from: "call" as const };
+          const { studioMachines } = await import("./machines.js");
+          const named = choice.executor && choice.executor !== LOCAL_MACHINE ? findMachine(studioMachines(LIBRARY_ROOT), choice.executor) : undefined;
+          if (choice.executor && choice.executor !== LOCAL_MACHINE && !named) {
+            throw new Error(`there is no machine "${choice.executor}"${choice.from === "call" ? "" : ` (the ${choice.from}'s executors.speech)`} in the library's machines file`);
+          }
+          if (provider === COMFYUI_PROVIDER && named?.provision) {
+            throw new Error(`${named.name} is rented: speak on it with provider "${QWEN_RENTED_PROVIDER}" (every line in one batched machine run)`);
+          }
+          if (provider === QWEN_RENTED_PROVIDER && named?.provision) {
+            const notHere = (["voiceId", "model", "languageCode", "voiceSettings", "cleanReference", "referenceStart", "referenceDuration", "voiceDesign", "saveVoiceAs", "temperature", "repetitionPenalty"] as const).filter((k) => params[k] !== undefined);
+            if (notHere.length > 0) throw new Error(`${notHere.join(", ")} ${notHere.length > 1 ? "are" : "is"} not taken by Qwen on a rented machine (voice or a reference, language, instruct and seed are)`);
+            if (params.speed !== undefined && params.speed !== 1) throw new Error("speed must be 1.0: Qwen does not change speed");
+            if (params.lines && (params.sceneId !== undefined || params.text !== undefined || params.voice !== undefined || params.referenceAudioPath !== undefined)) {
+              throw new Error("with lines, each line carries its own sceneId, text and voice: drop the top-level ones");
+            }
+            if (!params.lines && (params.sceneId === undefined || params.text === undefined)) throw new Error("sceneId and text (or lines, for many)");
+            const lines: QwenLine[] = (params.lines ?? [{
+              sceneId: params.sceneId!, text: params.text!,
+              ...(params.voice !== undefined ? { voice: params.voice } : {}),
+              ...(params.referenceAudioPath !== undefined ? { referenceAudioPath: params.referenceAudioPath } : {}),
+              ...(params.referenceText !== undefined ? { referenceText: params.referenceText } : {}),
+              ...(params.voiceConsentPath !== undefined ? { voiceConsentPath: params.voiceConsentPath } : {}),
+              ...(params.language !== undefined ? { language: params.language } : {}),
+              ...(params.instruct !== undefined ? { instruct: params.instruct } : {}),
+              ...(params.seed !== undefined ? { seed: params.seed } : {}),
+            }]) as QwenLine[];
+            for (const l of lines) {
+              for (const path of [l.referenceAudioPath, l.voiceConsentPath]) {
+                if (path === undefined) continue;
+                const guard = await guardWorkspacePath(LIBRARY_ROOT, ws, path);
+                if (!guard.allowed) throw new Error(`${l.sceneId}: ${guard.reason ?? `${path} rejected`}`);
+              }
+            }
+            const made = await runQwenBatchRented({
+              libraryRoot: LIBRARY_ROOT, dir: ws.dir, machine: named, lines, speakers: QWEN_SPEAKERS, languages: QWEN_LANGUAGES,
+              ...(params.modelSize ? { size: params.modelSize } : {}),
+              ...(ws.kind === "episode" ? { unit: { channel: ws.channel, series: ws.series, episode: ws.episode } } : {}),
+              ...(signal ? { signal } : {}),
+              onLog: (line) => onUpdate?.({ content: [{ type: "text" as const, text: line }], details: {} }),
+            });
+            const r = made.rented;
+            const text = [
+              `✅ ${made.takes.length} take(s), ${made.takes.reduce((n, t) => n + t.durationSeconds, 0).toFixed(1)} s of speech, Qwen3-TTS on the rented ${r.machine} (${r.provider} ${r.type}${made.gpu ? `, ${made.gpu}` : ""}, $${r.pricePerHour}/h): ` +
+                `up ${Math.round(r.seconds)} s, cost $${r.cost.toFixed(4)} in the ${r.ledger} ledger; deleted. Estimate was ${estimateLine(made.estimate, "s of speech")}`,
+              ...made.takes.map((t) => `  - ${t.sceneId}: ${t.durationSeconds.toFixed(1)} s → artifacts/narration/${t.sceneId}.wav + .synthesis.json`),
+              "no word timings: pva_register_take each, then pva_align_take with an aligner",
+            ].join("\n");
+            return { content: [{ type: "text" as const, text }], details: { takes: made.takes, rented: made.rented, estimate: made.estimate } };
+          }
+          if (provider === QWEN_RENTED_PROVIDER) {
+            if (named) throw new Error(`${named.name} is a fixed workstation: provider "${QWEN_RENTED_PROVIDER}" speaks on a rented machine; for its ComfyUI use provider "${COMFYUI_PROVIDER}" with machine "${named.name}"`);
+            if (params.lines) throw new Error("lines needs a rented machine (machine, or the unit's executors.speech); on this machine speak one line per call");
+            provider = "qwen-local";
+          }
+        }
+        if (params.sceneId === undefined || params.text === undefined) throw new Error("sceneId and text are required");
         if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(params.sceneId)) {
           throw new Error("sceneId must contain only letters, numbers, underscores, and hyphens");
         }
         // Where it goes first: a wrong episode or source fails before the synthesis, not after.
         const dir = where(params).dir;
-        const provider = params.provider ?? SPEECH_PROVIDERS[0];
-        if (!SPEECH_PROVIDERS.includes(provider)) throw new Error(`unsupported speech provider: ${provider}`);
         const comfyUiOnly = (["referenceAudioPath", "voiceConsentPath", "referenceText", "cleanReference", "referenceStart", "referenceDuration", "saveVoiceAs", "voiceDesign"] as const).filter((k) => params[k] !== undefined);
         if (provider !== COMFYUI_PROVIDER && comfyUiOnly.length > 0) {
           throw new Error(`${comfyUiOnly.join(", ")} ${comfyUiOnly.length > 1 ? "are" : "is"} for provider "${COMFYUI_PROVIDER}", and this call speaks with ${provider}: add provider: "${COMFYUI_PROVIDER}" to use the ComfyUI server, or drop ${comfyUiOnly.length > 1 ? "them" : "it"}`);
@@ -1102,6 +1188,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             libraryRoot: LIBRARY_ROOT,
             sceneId: params.sceneId,
             text: params.text,
+            ...(params.machine !== undefined ? { machine: params.machine } : {}),
             ...(params.voice !== undefined ? { voice: params.voice } : {}),
             ...(params.voiceDesign !== undefined ? { voiceDesign: params.voiceDesign } : {}),
             ...(reference ? { reference } : {}),
