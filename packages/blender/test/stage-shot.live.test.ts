@@ -9,6 +9,7 @@ import { runBlender } from "../src/index.js";
 import { stageShot } from "../src/stage-shot.js";
 import { stickFigure } from "./fixtures/stick-figure.js";
 import { floorGlb } from "./fixtures/floor.js";
+import { roomGlb } from "./fixtures/room.js";
 
 const live = { skip: process.env.BLENDER_LIVE !== "1", timeout: 600_000 };
 const small = { width: 128, height: 72, fps: 12, samples: 1 };
@@ -180,4 +181,26 @@ test("LIVE: a .glb of a place is a set: players stand on its floor where it was 
     stageShot({ outputDir: join(root, "cam"), set, camera: "set", ...small, players: [{ name: "on", path }] }),
     /^Error: the set has no camera of its own: ask for one in words \(view, framing\)$/,
   );
+});
+
+test("LIVE: in a room, the camera stays inside its walls, and a player put on its table is told so", live, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "stage-room-live-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "figure.glb");
+  await writeFile(path, stickFigure());
+  // Four metres by three, with a table in the middle: a full three-quarter shot stands its camera four metres off.
+  const set = join(root, "kitchen.glb");
+  await writeFile(set, roomGlb());
+
+  const open = await stageShot({ outputDir: join(root, "open"), set, ...small, seconds: 0.5, players: [{ name: "cook", path, at: [-1.3, 1] }] });
+  const [cook] = open.report.players;
+  assert.deepEqual(cook!.at, [-1.3, 1, 0]);
+  assert.equal(cook!.inFrame, 1);
+  assert.equal(cook!.hidden, 0);
+  assert.match(open.report.notes.join(" "), /the camera was brought in front of the set's wall, from 4\.\d+ m to \d\.\d+ m of what it films, its lens widened from 50 to \d+ mm/);
+  assert.doesNotMatch(open.report.notes.join(" "), /stands on something/);
+
+  const table = await stageShot({ outputDir: join(root, "table"), set, ...small, seconds: 0.5, players: [{ name: "cook", path, at: [0, 0] }] });
+  near(table.report.players[0]!.at[2]!, 0.75, 0.01, "on the table");
+  assert.match(table.report.notes.join(" "), /cook \(at\) stands on something 0\.75 m above the floor under it, a table or a bed/);
 });

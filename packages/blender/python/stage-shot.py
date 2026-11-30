@@ -45,6 +45,10 @@ VIEWS = {"front": FRONT, "three-quarter": FRONT + SIDE * 0.75, "side": SIDE, "ba
 # As rig-shot.py: the share of the tallest player's height a frame holds, the height it is aimed at,
 # and the share of the players' width it must hold whatever its shape. wide leaves air around them.
 FRAMINGS = {"wide": (1.9, 0.5, 1.6), "full": (1.3, 0.5, 1.25), "medium": (0.62, 0.72, 1.1), "close": (0.36, 0.86, 1.0)}
+# A camera in a model of a place stays this far in front of the first wall between it and what it films,
+# and its lens widens down to this to keep the framing asked for.
+WALL_MARGIN = 0.15
+WIDEST_LENS = 14.0
 # Degrees about the vertical that bring a body facing that way in its file to face the audience.
 FACES = {"+z": 0, "-z": 180, "+x": -90, "-x": 90}
 MARK = "mark."
@@ -172,7 +176,14 @@ def main():
             ahead = mark.matrix_world.to_3x3() @ mathutils.Vector((0, -1, 0))
             return mark.matrix_world.translation.copy(), heading(ahead)
         x, y = where
-        return mathutils.Vector((x, y, floor_at(x, y))), None
+        z = floor_at(x, y)
+        if model_set:
+            # A model of a place has its furniture in it: the lowest surface with room above it may be a table.
+            under = min(surfaces(x, y), default=z)
+            if z - under > 0.3:
+                notes.append(f"{player} ({what}) stands on something {z - under:.2f} m above the floor under it, a table or a bed: "
+                             "there is not room enough to stand on the floor there. Choose open floor if that was not meant")
+        return mathutils.Vector((x, y, z)), None
 
     def path(start, end):
         """The floor between two places, as heights along the way: a step up onto a pavement is taken where it is."""
@@ -528,6 +539,9 @@ def main():
         tall = max(plan["tall"] for plan in watched)
         data = bpy.data.cameras.new("stage-camera")
         data.lens = 85 if asked["framing"] == "close" else 50
+        lens = data.lens
+        # How far a camera in a model of a place was brought in, at most, and how wide its lens went.
+        pulled = {"from": None, "to": None, "lens": lens}
         data.sensor_fit = "VERTICAL"
         data.sensor_height = 24
         data.clip_start, data.clip_end = 0.05, 2000
@@ -544,10 +558,40 @@ def main():
             distance = (held / 2) / math.tan(math.atan(12 / data.lens)) + (max(depth) - min(depth)) / 2
             return mathutils.Vector((centre.x, centre.y, min(spot.z for _plan, spot in stood) + tall * aim)), distance
 
+        def wall(target, way):
+            """How far from what it films a camera can stand along way before something of the set is in between."""
+            graph = bpy.context.evaluated_depsgraph_get()
+            start, left = target.copy(), way.length
+            for _ in range(32):
+                hit, location, _normal, _face, obj, _matrix = scene.ray_cast(graph, start, way.normalized(), distance=left)
+                if not hit:
+                    return None
+                if obj is not None and obj.original in set_meshes:
+                    return (location - target).length
+                # A player's own body is passed through: only the set's walls keep a camera out.
+                step = (location - start).length + 1e-3
+                start, left = start + way.normalized() * step, left - step
+                if left <= 0:
+                    return None
+            return None
+
         def place(stood):
+            data.lens = lens
             target, distance = framed(stood)
             # A little above what it looks at, so the ground is seen and a face is not looked up at.
-            camera.location = target + view * distance + UP * distance * 0.12
+            way = view * distance + UP * distance * 0.12
+            if model_set:
+                # A model of a place is a room as often as not: a camera behind its wall films the wall.
+                # It is brought in front of it, and its lens widened to hold what it was asked to.
+                free = wall(target, way)
+                if free is not None and free - WALL_MARGIN < way.length:
+                    share = max(free - WALL_MARGIN, 0.05) / way.length
+                    data.lens = max(lens * share, WIDEST_LENS)
+                    if pulled["to"] is None or way.length * (1 - share) > pulled["from"] - pulled["to"]:
+                        pulled.update({"from": way.length, "to": way.length * share})
+                    pulled["lens"] = min(pulled["lens"], data.lens)
+                    way = way * share
+            camera.location = target + way
             camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
             return target
 
@@ -642,6 +686,14 @@ def main():
                     close.setdefault((a["player"]["name"], b["player"]["name"]), round(moment, 2))
         scene.render.filepath = str(OUT / "frames" / f"{index + 1:06d}.png")
         bpy.ops.render.render(write_still=True)
+
+    if place is not None and pulled["to"] is not None:
+        said = f"the camera was brought in front of the set's wall, from {pulled['from']:.2f} m to {pulled['to']:.2f} m of what it films"
+        if pulled["lens"] <= WIDEST_LENS + 0.01:
+            said += f", at its widest lens ({WIDEST_LENS:.0f} mm): the framing is closer than asked. Stand the players where there is more room in front of them"
+        else:
+            said += f", its lens widened from {lens:.0f} to {pulled['lens']:.0f} mm to hold the framing asked for: a wide lens bends what is near the edges"
+        notes.append(said)
 
     def told(plan):
         out = []

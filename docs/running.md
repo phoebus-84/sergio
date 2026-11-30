@@ -725,7 +725,9 @@ goes at the pace read from its clip, and the tool says who was out of the
 picture, hidden by the set, in another's place, or sliding. The set may
 also be a `.glb` of a place, which the stage lights and `setScale`,
 `setTurn` and `setMove` put right; in a film, `locationSet` names a
-location's 3D set.
+location's 3D set. In a place the camera stays inside its walls (brought in
+front of the first one, its lens widened to keep the framing), and a player
+put where there is no room to stand on the floor, on a table, is told so.
 Motion from a video, a face, and contact between a character and anything
 else are not built. The browser studio has no view of a cast.
 
