@@ -119,14 +119,14 @@ The same routing covers every place a job can run: this machine (`local`), the o
 until it is retired). A job (a model run, a render) names where it goes, or a list of places to share it among,
 as `pva_compose_video`'s `hosts` already does for Remotion: the batch's units are queued and each executor
 takes them at its measured speed. So one batch can render on a fixed workstation and a rented one together, a
-model can run on the home GPU while another runs on a rented one, and the operator picks per job.
+model can run on a fixed workstation's GPU while another runs on a rented one, and the operator picks per job.
 
 #### Where a job runs is chosen per call
 
 Every tool that can run in more than one place takes **one executor parameter**, the same under Claude Code
 and under Pi: a machine of `machines.json` (home or rented), `"local"`, or a service's name. Speech can go to
-ElevenLabs, to Qwen3-TTS here, to Qwen3-TTS on a fixed workstation's ComfyUI or on a rented pod; a render here, on a
-fixed workstation or on AWS; a video model to fal or to RunPod. A rented machine serves whatever roles its entry
+ElevenLabs, to Qwen3-TTS here, to Qwen3-TTS on a home machine's ComfyUI or on a rented pod; a render here, on a
+home machine or on AWS; a video model to fal or to RunPod. A rented machine serves whatever roles its entry
 declares (a `comfyui` on a rented GPU is reached as one at home), so the parameter needs nothing new in the
 file. Its default comes from the series' or the library's settings, never from code; when the call gives none
 and no setting does, the agent shows the executors that can run the job, with estimated time and cost, and
@@ -166,7 +166,7 @@ clips on another, a Remotion render on the fixed workstation, songs on a third. 
 The operator will add machines, models and services all the time; none of them may need a code change in the
 tools that use them:
 
-- **A new machine** (home or rented, another type, another zone) is an entry in `machines.json`.
+- **A new machine** (a fixed workstation or a rented one, another type, another zone) is an entry in `machines.json`.
 - **A new provider** (another cloud, another GPU marketplace) is one provisioner module in `@av/machines`
   behind one small interface (start, address, price, stop, list leftovers), registered by name; tools see only
   the interface.
@@ -202,8 +202,8 @@ free (catalog reads).
 
 ### Money
 
-For any job the agent can say, at that moment, which executor is cheapest and which is fastest: free home
-machines that answer, rented machines at today's price and stock, paid services, each with its estimated time
+For any job the agent can say, at that moment, which executor is cheapest and which is fastest: free fixed workstations
+that answer, rented machines at today's price and stock, paid services, each with its estimated time
 and cost from the measurements. The planner exposes that comparison; the agent shows it before spending.
 
 Before starting, the tool states the estimate (start + work, from measured speeds) and the cap; the run's real

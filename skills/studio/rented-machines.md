@@ -59,7 +59,7 @@ Every start pays 1–5 minutes before any work. So:
 ## Several runs at once
 
 Independent jobs on different machines run **at the same time**: a Blender scene on one
-GPU, Wan clips on another, a Remotion render at home. Start each in the background, carry
+GPU, Wan clips on another, a Remotion render on a fixed workstation. Start each in the background, carry
 on with other work, collect results as they come.
 
 - Wait only when a job needs another's output (a render that uses a Wan clip).
