@@ -314,6 +314,13 @@ export async function init(args, out = process.stdout) {
   }
 
   const lines = [`Studio: ${studio}`, `  ${libraryNote}`];
+  if (inside(realpathOr(library), root)) {
+    lines.push(
+      "  Note: this library lives inside Sergio's code. An agent started there (the gateway starts",
+      "  Pi in an episode's folder) reads the developer's AGENTS.md and the repository's settings.",
+      "  It works, but the library is meant to live outside the checkout: move it when you can.",
+    );
+  }
   const started = [];
   for (const harness of HARNESSES) {
     if (options.only && !options.only.includes(harness.name)) continue;

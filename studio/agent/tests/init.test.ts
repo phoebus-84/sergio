@@ -97,7 +97,9 @@ describe("sergio init", () => {
     mkdirSync(library, { recursive: true });
     try {
       const studio = join(dir, "studio");
-      expect(init([studio, `--library=${library}`]).status).toBe(0);
+      const out = init([studio, `--library=${library}`]);
+      expect(out.status).toBe(0);
+      expect(out.stdout).toContain("this library lives inside Sergio's code");
       const deny: string[] = JSON.parse(readFileSync(join(studio, ".claude", "settings.json"), "utf-8")).permissions.deny;
       expect(deny).not.toContain(`Edit(/${ROOT}/**)`);
       expect(deny).toContain(`Edit(/${ROOT}/studio/**)`);
