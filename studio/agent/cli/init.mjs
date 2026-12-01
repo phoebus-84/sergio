@@ -8,7 +8,7 @@
 // folder only, so a session anywhere else (this repository above all) never
 // gets the producer's tools.
 //
-//   sergio init [folder] [--library=<path>] [--only=claude-code,pi]
+//   sergio init [folder] [--library=<path>] [--only=claude-code,pi,codex]
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
@@ -188,8 +188,84 @@ const pi = {
   },
 };
 
+/** Codex's home: $CODEX_HOME, else ~/.codex. */
+function codexHome(env = process.env) {
+  return env.CODEX_HOME ? resolve(env.CODEX_HOME) : join(env.HOME ?? "", ".codex");
+}
+
+const BEGIN = "# sergio init: begin (rewritten by `sergio init`; edit outside these lines)";
+const END = "# sergio init: end";
+
+function tomlString(text) {
+  return JSON.stringify(text);
+}
+
+/** A TOML file with the block `sergio init` owns replaced, or appended when it is not there. */
+export function withBlock(text, block) {
+  const managed = `${BEGIN}\n${block.trim()}\n${END}\n`;
+  const start = text.indexOf(BEGIN);
+  const end = text.indexOf(END);
+  if (start !== -1 && end > start) return text.slice(0, start) + managed + text.slice(end + END.length).replace(/^\n/, "");
+  return `${text}${text && !text.endsWith("\n") ? "\n" : ""}${text ? "\n" : ""}${managed}`;
+}
+
+/** The user's config with Sergio's plugin turned off, so only a studio folder turns it on. */
+export function pluginOffEverywhere(text) {
+  const header = '[plugins."sergio@sergio"]';
+  const at = text.indexOf(header);
+  if (at === -1) return `${text}${text && !text.endsWith("\n") ? "\n" : ""}\n${header}\nenabled = false\n`;
+  const next = text.indexOf("\n[", at + header.length);
+  const table = text.slice(at, next === -1 ? undefined : next);
+  const off = /^enabled\s*=.*$/m.test(table) ? table.replace(/^enabled\s*=.*$/m, "enabled = false") : `${table.trimEnd()}\nenabled = false\n`;
+  return text.slice(0, at) + off + (next === -1 ? "" : text.slice(next));
+}
+
+const codex = {
+  name: "codex",
+  label: "Codex",
+  start: "codex",
+  enable(studio, root) {
+    const listed = run("codex", ["plugin", "marketplace", "list"], studio);
+    if (listed.missing) return { skipped: "codex was not found on PATH" };
+    const other = listed.out
+      .split("\n")
+      .map((line) => /^sergio\s+(\S.*)$/.exec(line.trim()))
+      .find(Boolean);
+    if (other && realpathOr(other[1].trim()) !== root) {
+      return {
+        skipped:
+          `the marketplace "sergio" is already another checkout (${other[1].trim()}). ` +
+          "To use this one: codex plugin marketplace remove sergio, then run init again.",
+      };
+    }
+    const added = run("codex", ["plugin", "marketplace", "add", root], studio);
+    if (!added.ok) return { failed: `codex plugin marketplace add: ${added.out}` };
+    // Codex copies the plugin (its skills) into its cache: run init again after updating.
+    const installed = run("codex", ["plugin", "add", "sergio@sergio"], studio);
+    if (!installed.ok) return { failed: `codex plugin add: ${installed.out}` };
+
+    // `plugin add` turns it on for every folder; off there, on here.
+    const userConfig = join(codexHome(), "config.toml");
+    writeFileSync(userConfig, pluginOffEverywhere(existsSync(userConfig) ? readFileSync(userConfig, "utf-8") : ""));
+    const projectConfig = join(studio, ".codex", "config.toml");
+    mkdirSync(dirname(projectConfig), { recursive: true });
+    const block = [
+      '[plugins."sergio@sergio"]',
+      "enabled = true",
+      "",
+      // Declared here rather than in the plugin: Codex names no project folder to a plugin's server.
+      "[mcp_servers.pva]",
+      `command = ${tomlString(process.execPath)}`,
+      `args = [${tomlString(join(root, "bin", "sergio"))}, "mcp"]`,
+      `cwd = ${tomlString(realpathOr(studio))}`,
+    ].join("\n");
+    writeFileSync(projectConfig, withBlock(existsSync(projectConfig) ? readFileSync(projectConfig, "utf-8") : "", block));
+    return { done: "plugin sergio@sergio and the pva server on in this folder (Codex asks once to trust it)" };
+  },
+};
+
 /** The harnesses init knows, in the order it turns them on. */
-export const HARNESSES = [claudeCode, pi];
+export const HARNESSES = [claudeCode, pi, codex];
 
 function realpathOr(path) {
   try {
@@ -256,7 +332,7 @@ export async function init(args, out = process.stdout) {
   if (started.length > 0) {
     lines.push(`Start Sergio there:  cd ${quote(studio)} && ${started.join("   (or)  ")}`);
   } else {
-    lines.push("No harness was turned on: install Claude Code or Pi, then run sergio init again.");
+    lines.push("No harness was turned on: install Claude Code, Pi or Codex, then run sergio init again.");
   }
   out.write(lines.join("\n") + "\n");
 }

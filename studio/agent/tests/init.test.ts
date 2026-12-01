@@ -139,6 +139,46 @@ describe("sergio init", () => {
     expect(out.stdout).toMatch(/&& claude\s+\(or\)\s+pi/);
   });
 
+  it("turns Codex's plugin and the pva server on in the folder, and the plugin off everywhere else", () => {
+    const codexHome = join(dir, "codex-home");
+    mkdirSync(codexHome);
+    writeFileSync(join(codexHome, "config.toml"), 'model = "gpt"\n');
+    // Like the real one, `plugin add` turns the plugin on for every folder.
+    writeFileSync(
+      join(fakeBin, "codex"),
+      `#!/bin/sh
+echo "$(pwd) $*" >> "${log}"
+if [ "$1 $2" = "plugin add" ] && ! grep -q 'sergio@sergio' "$CODEX_HOME/config.toml"; then
+  printf '\\n[plugins."sergio@sergio"]\\nenabled = true\\n' >> "$CODEX_HOME/config.toml"
+fi
+exit 0
+`,
+    );
+    chmodSync(join(fakeBin, "codex"), 0o755);
+    const studio = join(dir, "studio");
+    mkdirSync(join(studio, ".codex"), { recursive: true });
+    writeFileSync(join(studio, ".codex", "config.toml"), 'approval_policy = "on-request"\n');
+
+    for (let run = 0; run < 2; run++) {
+      const out = init([studio, "--only=codex"], { CODEX_HOME: codexHome });
+      expect(out.status).toBe(0);
+      expect(out.stdout).toContain("Codex: plugin sergio@sergio and the pva server on");
+    }
+    expect(calls()).toContain(`${studio} plugin marketplace add ${ROOT}`);
+    expect(calls()).toContain(`${studio} plugin add sergio@sergio`);
+
+    const user = readFileSync(join(codexHome, "config.toml"), "utf-8");
+    expect(user).toContain('model = "gpt"');
+    expect(user).toMatch(/\[plugins\."sergio@sergio"\]\nenabled = false/);
+
+    const project = readFileSync(join(studio, ".codex", "config.toml"), "utf-8");
+    expect(project.startsWith('approval_policy = "on-request"')).toBe(true);
+    expect(project.match(/sergio init: begin/g)).toHaveLength(1);
+    expect(project).toMatch(/\[plugins\."sergio@sergio"\]\nenabled = true/);
+    expect(project).toContain(`args = [${JSON.stringify(join(ROOT, "bin", "sergio"))}, "mcp"]`);
+    expect(project).toContain(`cwd = ${JSON.stringify(studio)}`);
+  });
+
   it("says so when Claude Code is not installed, and still makes the studio", () => {
     const out = init([join(dir, "studio")], {}, "/usr/bin:/bin");
     expect(out.status).toBe(0);
