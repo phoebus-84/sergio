@@ -25,6 +25,9 @@ turns on in a studio folder: its MCP server serves the tools as
 `mcp__plugin_sergio_pva__pva_*`, its skills are `sergio:<name>`, and the slash commands
 are the server's prompts (`video`, `render`, …).
 
+Under Codex, the same plugin gives the skills as `sergio:<name>`, and the studio folder's
+`.codex/config.toml` declares the `pva` server.
+
 ## Where heavy work runs
 
 The operator's other machines — a GPU box, a render engine, a ComfyUI server — are

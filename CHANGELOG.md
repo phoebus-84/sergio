@@ -28,7 +28,9 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
   in that folder only: for Claude Code, the plugin `sergio@sergio` served from
   your checkout (the producer's skills, the `pva` server and its hooks); for
   Pi, the checkout's package `studio/agent`, which now carries the same skills
-  and the producer's brief, and blocks Pi's edits to the checkout. A
+  and the producer's brief, and blocks Pi's edits to the checkout; for Codex,
+  the same plugin through a portable manifest, on in that folder and off in
+  your user configuration, with the `pva` server declared in the folder. A
   session in the checkout is no longer the producer's, and the producer is
   denied edits to the checkout. `bin/sergio` is the command a harness starts
   (`sergio mcp`, `sergio hook …`, `sergio statusline`, `sergio version`), so

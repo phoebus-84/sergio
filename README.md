@@ -88,6 +88,7 @@ Then make a studio folder, somewhere outside this checkout, and
 bin/sergio init ~/sergio-studio          # a library, and Sergio turned on there
 cd ~/sergio-studio && claude             # Claude Code, with Sergio's plugin
 cd ~/sergio-studio && pi                 # or Pi, with Sergio's package
+cd ~/sergio-studio && codex              # or Codex, with the same plugin
 ```
 
 This checkout is where Sergio is developed; the studio folder is where it

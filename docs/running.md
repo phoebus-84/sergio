@@ -840,6 +840,30 @@ client asks for progress, the server reports it every minute, so a render is
 not taken for an idle call (Claude Code gives a silent stdio call 30 minutes;
 `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` changes that).
 
+## 1c. The same agent in Codex
+
+`sergio init` also turns Sergio on for Codex when `codex` is on your PATH:
+
+```bash
+bin/sergio init ~/sergio-studio
+cd ~/sergio-studio && codex          # Codex asks once to trust the folder
+```
+
+It adds the checkout as the marketplace `sergio`, installs the plugin
+`sergio@sergio` (the same `plugin/`, read through its portable manifest
+`plugin/plugin.json`: the producer's skills, as `sergio:<name>`), turns it off
+in your `~/.codex/config.toml` and on in the folder's `.codex/config.toml`, and
+declares the `pva` server there with the folder as its working directory:
+Codex names no project folder to a plugin's own server, so the server is the
+project's. The lines `sergio init` owns sit between `# sergio init: begin` and
+`# sergio init: end`; edit outside them.
+
+Codex keeps a copy of the plugin, unlike Claude Code and Pi, so after
+`git pull && bun install` run `sergio init` on the folder again. Codex reads
+project configuration only in a folder you trust, so until you do, the folder
+has neither the plugin nor the server. The plugin's hooks are Claude Code's;
+Codex asks before running them.
+
 ## 2. Agent plus gateway plus web studio
 
 The gateway manages browser-facing agent sessions and streams events. It also

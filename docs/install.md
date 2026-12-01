@@ -72,7 +72,7 @@ git clone https://github.com/phoebus-84/sergio ~/sergio
 cd ~/sergio
 mise install && bun install && npm run doctor
 bin/sergio init ~/sergio-studio          # a library, and Sergio turned on there
-cd ~/sergio-studio && claude            # or: pi
+cd ~/sergio-studio && claude            # or: pi, or codex
 ```
 
 `sergio init <folder>`:
@@ -87,6 +87,10 @@ cd ~/sergio-studio && claude            # or: pi
   `<folder>/.pi/settings.json`: Pi asks once to trust the folder, then loads it
   in place. Pi has no permission prompts, so the package itself keeps Pi's
   edit and write tools off the checkout.
+- when Codex is installed, installs the same plugin for Codex, turns it off in
+  `~/.codex/config.toml` and on in `<folder>/.codex/config.toml`, with the `pva`
+  server declared there ([running guide](running.md#_1c-the-same-agent-in-codex)).
+  Codex keeps a copy: run `sergio init` again after updating.
 
 It refuses a folder inside the checkout, keeps whatever the folder's
 `.claude/settings.json` already says, and can be run again. Put `bin/` on your
