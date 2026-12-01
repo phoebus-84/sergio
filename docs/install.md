@@ -72,7 +72,7 @@ git clone https://github.com/phoebus-84/sergio ~/sergio
 cd ~/sergio
 mise install && bun install && npm run doctor
 bin/sergio init ~/sergio-studio          # a library, and Sergio turned on there
-cd ~/sergio-studio && claude
+cd ~/sergio-studio && claude            # or: pi
 ```
 
 `sergio init <folder>`:
@@ -82,14 +82,18 @@ cd ~/sergio-studio && claude
   plugin `sergio@sergio` at project scope: on in that folder, off everywhere
   else (see [plugin/](https://github.com/phoebus-84/sergio/tree/main/plugin));
 - allows the tools that only read, and denies edits to the checkout: Sergio
-  reports a defect, it does not patch its own code.
+  reports a defect, it does not patch its own code;
+- when Pi is installed, names the checkout's Pi package (`studio/agent`) in
+  `<folder>/.pi/settings.json`: Pi asks once to trust the folder, then loads it
+  in place. Pi has no permission prompts, so the package itself keeps Pi's
+  edit and write tools off the checkout.
 
 It refuses a folder inside the checkout, keeps whatever the folder's
 `.claude/settings.json` already says, and can be run again. Put `bin/` on your
 `PATH` (or link `bin/sergio` into `~/.local/bin`) to type `sergio` alone.
 
-**Keeping up:** `git pull && bun install` in the checkout. Claude Code loads the
-plugin in place, so the next session runs the new code.
+**Keeping up:** `git pull && bun install` in the checkout. Claude Code and Pi
+load Sergio in place, so the next session runs the new code.
 
 **When something fails,** Sergio drafts a GitHub issue (`pva_report_issue`):
 paths and keys removed, saved in `library/.reports/`, posted only with your yes.

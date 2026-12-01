@@ -25,8 +25,10 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 
 - **Sergio installs into a studio folder of yours.** `bin/sergio init <folder>`
   makes a library there (or links yours with `--library`) and turns Sergio on
-  in that folder only, as the Claude Code plugin `sergio@sergio` served from
-  your checkout: the producer's skills, the `pva` server and its hooks. A
+  in that folder only: for Claude Code, the plugin `sergio@sergio` served from
+  your checkout (the producer's skills, the `pva` server and its hooks); for
+  Pi, the checkout's package `studio/agent`, which now carries the same skills
+  and the producer's brief, and blocks Pi's edits to the checkout. A
   session in the checkout is no longer the producer's, and the producer is
   denied edits to the checkout. `bin/sergio` is the command a harness starts
   (`sergio mcp`, `sergio hook …`, `sergio statusline`, `sergio version`), so
