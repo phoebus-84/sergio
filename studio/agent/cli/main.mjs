@@ -25,7 +25,7 @@ import { init } from "./init.mjs";
 const USAGE = `Usage:
   sergio init [folder]   make folder a studio and turn Sergio on there only
                          (--library=<path> links an existing library;
-                          --only=claude-code turns on just that harness)
+                          --only=claude-code,pi turns on just those)
   sergio mcp             serve the studio's tools over MCP on stdio
   sergio hook <name>     run a Claude Code hook (session-start, inbox)
   sergio statusline      print Claude Code's status line for this studio

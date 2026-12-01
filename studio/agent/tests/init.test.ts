@@ -124,6 +124,21 @@ describe("sergio init", () => {
     expect(calls().some((c) => c.includes("plugin install"))).toBe(false);
   });
 
+  it("turns the Pi package on in the folder when Pi is installed, keeping its other packages", () => {
+    writeFileSync(join(fakeBin, "pi"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(fakeBin, "pi"), 0o755);
+    const studio = join(dir, "studio");
+    mkdirSync(join(studio, ".pi"), { recursive: true });
+    writeFileSync(join(studio, ".pi", "settings.json"), JSON.stringify({ packages: ["npm:pi-mcp-adapter"] }));
+    const out = init([studio]);
+    expect(out.status).toBe(0);
+    const settings = JSON.parse(readFileSync(join(studio, ".pi", "settings.json"), "utf-8"));
+    expect(settings.packages).toEqual(["npm:pi-mcp-adapter", join(ROOT, "studio", "agent")]);
+    expect(init([studio]).status).toBe(0);
+    expect(JSON.parse(readFileSync(join(studio, ".pi", "settings.json"), "utf-8")).packages).toHaveLength(2);
+    expect(out.stdout).toMatch(/&& claude\s+\(or\)\s+pi/);
+  });
+
   it("says so when Claude Code is not installed, and still makes the studio", () => {
     const out = init([join(dir, "studio")], {}, "/usr/bin:/bin");
     expect(out.status).toBe(0);
