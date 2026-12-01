@@ -7,6 +7,12 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 
 ### Needs action
 
+- **Sergio no longer works from the repository root.** The root has no
+  `.mcp.json`, no production skills and no production hooks: a session there
+  is the developer's. Make a studio folder with `bin/sergio init <folder>`
+  (`--library=<path>` to keep your library) and start Claude Code, Pi or Codex
+  there. The browser studio's agent sessions follow on their own. A library
+  kept inside the checkout still works, but is meant to move out (ADR-0058).
 - **The product is called Sergio.** The name it had is gone from the code,
   the documentation and what the tools say. Nothing a library keeps is
   renamed: the tools are still `pva_*`, the variables `AVG_*`, the packages
@@ -41,6 +47,11 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
   was doing, the error, the engine — with paths and keys removed, saves it in
   `library/.reports/` and returns a link that opens it filled in. It never
   posts: the operator reads it and says yes.
+- **A home for whoever develops Sergio.** The repository's instructions are
+  now the developer's alone: a short `AGENTS.md` (which `CLAUDE.md` imports),
+  a code map generated from the manifest (`docs/map.md`), rules that load with
+  the files they govern (`.claude/rules`), a read-only `explorer` agent, and
+  language servers for TypeScript and Python (`mise install`).
 - **Your other machines, declared once.** `library/.render/machines.json`
   (`AVG_MACHINES` names another file) says which machines you have, how SSH
   reaches each (an alias of your SSH config), what each is for (`remotion`,

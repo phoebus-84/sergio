@@ -803,7 +803,7 @@ the result to stdout.
 |---|---|
 | tools `pva_*` | `mcp__plugin_sergio_pva__pva_*` (same names, descriptions, schemas) |
 | `/video`, `/render`, … | the server's prompts: type `/` and look for `video`, `render`, … |
-| skills from `.pi/skills/` | the plugin's, `sergio:<name>`: `plugin/skills/`, written by `npm run compose` from the same sets (never `skills/development`), plus `pva-executive-producer` |
+| the package's skills (`plugin/skills/`) | the plugin's, `sergio:<name>`: `plugin/skills/`, written by `npm run compose` from the same sets (never `skills/development`), plus `pva-executive-producer` |
 | the library-visibility warning at session start | the plugin's `SessionStart` hook (`bin/sergio hook session-start`) |
 | review activity starts a turn | live with `npm run studio:claude` (see below); otherwise it waits for your next prompt (a `UserPromptSubmit` hook) |
 | stage updates in the conversation | the same hook, on the next prompt |
