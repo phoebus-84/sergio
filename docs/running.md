@@ -132,6 +132,9 @@ authority on its parameters.
   [Characters and casts](#characters-and-casts).
 - **Styles:** `pva_styles`, `pva_apply_style`, `pva_style`, `pva_set_style`,
   `pva_save_style`. See [Style templates](#style-templates).
+- **When Sergio fails:** `pva_report_issue` drafts a GitHub issue — redacted,
+  saved in `<library>/.reports/` — for the operator to read and post; it never
+  posts on its own.
 
 `pva_synthesize_sound` makes a series' sounds at $0, locally: wind, sea, rain,
 fire, steam, birds, thunder, applause, a whoosh, a shimmer, and a music bed (a
