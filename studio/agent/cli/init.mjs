@@ -85,12 +85,13 @@ function union(have, add) {
   return [...list, ...add.filter((item) => !list.includes(item))];
 }
 
-/** Add rules to a Claude Code settings file's permissions. */
-export function mergePermissions(path, { allow = [], deny = [] }) {
+/** Add rules and directories to a Claude Code settings file's permissions. */
+export function mergePermissions(path, { allow = [], deny = [], directories = [] }) {
   return editSettings(path, (settings) => {
     const permissions = (settings.permissions ??= {});
     permissions.allow = union(permissions.allow, allow);
     permissions.deny = union(permissions.deny, deny);
+    if (directories.length) permissions.additionalDirectories = union(permissions.additionalDirectories, directories);
   });
 }
 
@@ -144,11 +145,15 @@ const claudeCode = {
     const merged = mergePermissions(settings, {
       allow: READ_ONLY_TOOLS.map((tool) => `mcp__plugin_sergio_pva__${tool}`),
       deny: codeDenials(root, realpathOr(join(studio, "library"))),
+      // Skills read the checkout and run some commands there; its files stay denied to edits.
+      directories: [root],
     });
     return {
       done:
         "plugin sergio@sergio on in this folder" +
-        (merged ? "; read-only tools allowed, edits to Sergio's code denied" : `; ${settings} is not JSON, left as it is`),
+        (merged
+          ? "; read-only tools allowed, Sergio's code readable and its edits denied"
+          : `; ${settings} is not JSON, left as it is`),
     };
   },
 };

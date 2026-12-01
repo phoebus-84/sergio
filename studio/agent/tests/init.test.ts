@@ -64,6 +64,7 @@ describe("sergio init", () => {
     expect(settings.permissions.allow).toContain("mcp__plugin_sergio_pva__pva_budget_status");
     expect(settings.permissions.allow).toContain("mcp__plugin_sergio_pva__pva_report_issue");
     expect(settings.permissions.deny).toContain(`Edit(/${ROOT}/**)`);
+    expect(settings.permissions.additionalDirectories).toEqual([ROOT]);
     expect(settings.permissions.deny.some((rule: string) => rule.startsWith("Write("))).toBe(false);
     expect(out.stdout).toContain(`cd '${studio}'`);
   });
