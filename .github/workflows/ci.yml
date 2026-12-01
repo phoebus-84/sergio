@@ -102,20 +102,20 @@ jobs:
           node-version: "22"
 
       # FFmpeg 7 or later (ADR-0047: `-/filter_complex` reads a graph from a
-      # file). Ubuntu's package is 6.1, so take a static 9.0 build, the branch
-      # the operator's machine runs, checked against the release's checksums.
+      # file). Ubuntu's package is 6.1, so take the static build the render
+      # engines pin (packages/render-worker/engine.env), checked against its
+      # pinned SHA-256. Not a "latest" build: those drop a branch once a newer
+      # one ships, which broke CI when 9.1 replaced 9.0.
       - name: Install media tooling
-        env:
-          FFMPEG_BUILD: ffmpeg-n9.0-latest-linux64-gpl-9.0
         run: |
           sudo apt-get update && sudo apt-get install -y imagemagick
-          base=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest
+          . packages/render-worker/engine.env
           cd "$RUNNER_TEMP"
-          curl -fsSLO "$base/$FFMPEG_BUILD.tar.xz"
-          curl -fsSL "$base/checksums.sha256" | grep " $FFMPEG_BUILD.tar.xz\$" | sha256sum -c -
-          tar -xf "$FFMPEG_BUILD.tar.xz"
-          echo "$RUNNER_TEMP/$FFMPEG_BUILD/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/$FFMPEG_BUILD/bin/ffmpeg" -hide_banner -version | head -1
+          curl -fsSLO "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$FFMPEG_TAG/$FFMPEG_FILE.tar.xz"
+          echo "$FFMPEG_SHA256  $FFMPEG_FILE.tar.xz" | sha256sum -c -
+          tar -xf "$FFMPEG_FILE.tar.xz"
+          echo "$RUNNER_TEMP/$FFMPEG_FILE/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/$FFMPEG_FILE/bin/ffmpeg" -hide_banner -version | head -1
 
       - run: bun install --frozen-lockfile
 
