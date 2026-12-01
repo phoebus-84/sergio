@@ -800,8 +800,8 @@ committed to this repository.
 - **720p.** Views and plates are references and backgrounds, not a film's
   final picture.
 - **By hand**: `npm run cli --workspace @av/worldlabs-atlas -- health`
-  (no key, no charge), `prices`, `operations`, `operation <id>`, `wait
-  <id>`, `cancel <id>`, `trace <id>`.
+  (no key, no charge), `prices`, `operations`, `operation <id>`,
+  `wait <id>`, `cancel <id>`, `trace <id>`.
 
 ### Style templates
 
