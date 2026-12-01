@@ -23,6 +23,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, cpSync, rea
 import { join, resolve, relative } from "node:path";
 import { checkRequirements } from "./requirements.mjs";
 import { syncClaudeSkills } from "./claude-skills.mjs";
+import { buildPlugin, producerSkillSources } from "./plugin.mjs";
 import { isCapability, CAPABILITIES } from "@studio/contracts/src/vocabulary.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -210,6 +211,10 @@ syncClaudeSkills(
   CLAUDE_SKILLS,
 );
 
+// Sergio as a plugin: the producer's skills, and a server and hooks that run
+// this checkout from whatever studio folder the plugin is installed in.
+const plugin = buildPlugin({ root: ROOT, skillSources: producerSkillSources(ROOT, CONFIG, profile.skills) });
+
 // ── Write composed.json ─────────────────────────────────────────────────────
 
 const composed = {
@@ -245,6 +250,7 @@ for (const [cap, info] of Object.entries(capabilities)) {
   log(`  ${info.ready ? "✓" : "!"} ${cap.padEnd(20)} <- ${info.provider}`);
 }
 log(`\nSkills: ${syncedSkills.length} synced into .pi/skills/ and .claude/skills/`);
+log(`Plugin: ${plugin.skills.length} skills, server and hooks in plugin/ (run here: ${ROOT})`);
 
 if (problems.length) {
   console.error(`\n✗ ${problems.length} composition problem(s):`);
