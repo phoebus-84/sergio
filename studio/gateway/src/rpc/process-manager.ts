@@ -82,11 +82,14 @@ function resolvePiCommand(): string {
   return "pi";
 }
 
-/** The studio extension Pi must load to have any production tools at all. */
+/**
+ * The studio's Pi package, which Pi must load to have any production tools
+ * at all: as a package directory, so its skills come with its extension.
+ */
 function resolveAgentExtension(): string {
   try {
     const manifest = createRequire(import.meta.url).resolve("@studio/agent/package.json");
-    return manifest.replace(/package\.json$/, "extensions/index.ts");
+    return manifest.replace(/[\\/]package\.json$/, "");
   } catch {
     return "";
   }
