@@ -180,20 +180,22 @@ describe("what the agent runs with", () => {
       CLAUDE_CODE_SESSION_ID: "parent-session",
     });
     const options = manager.sdkOptions(SLUG, "/tmp/state");
-    expect(options.cwd).toBe("/repo");
-    expect(options.settingSources).toEqual(["project"]);
+    expect(options.cwd).toBe("/lib");
+    expect(options.settingSources).toEqual([]);
+    expect(options.plugins).toEqual([{ type: "local", path: "/repo/plugin" }]);
     expect(options.strictMcpConfig).toBe(true);
     expect(options.permissionMode).toBe("dontAsk");
     expect(options.allowedTools).toEqual(DEFAULT_ALLOWED_TOOLS);
     expect(options.model).toBe("claude-opus-5-5");
     const pva = options.mcpServers!.pva as { command: string; args: string[]; env: Record<string, string> };
-    expect(pva.args).toEqual(["--import", "tsx", "/repo/studio/agent/mcp/server.ts"]);
+    expect(pva.args).toEqual(["/repo/bin/sergio", "mcp"]);
     for (const env of [options.env as Record<string, string>, pva.env]) {
       expect(env.AVG_LIBRARY_ROOT).toBe("/lib");
       expect(env.AVG_CLAUDE_STATE_DIR).toBe("/tmp/state");
       expect(env.AVG_HEADLESS).toBe("1");
       expect(env.AVG_OPERATOR_KEY_FILE).toBeUndefined();
       expect(env.CLAUDE_CODE_SESSION_ID).toBeUndefined();
+      expect(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
     }
   });
 

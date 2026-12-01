@@ -451,19 +451,27 @@ export class ClaudeSessionManager implements AgentSessionManager {
     for (const key of INHERITED_SESSION_ENV) delete agentEnv[key];
     agentEnv.AVG_LIBRARY_ROOT = this.options.libraryRoot;
     agentEnv.AVG_CLAUDE_STATE_DIR = stateDir;
+    // The producer keeps no memory of its own; the journal is its record. Without
+    // this, a library inside the checkout would hand it the developer's memory.
+    agentEnv.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
     const resume = this.resumable.get(episodeSlug);
     const model = this.options.model ?? env.AVG_CLAUDE_MODEL;
 
     return {
-      cwd: repoRoot,
+      // The producer works in the library, never in Sergio's code: the
+      // repository's settings, CLAUDE.md and hooks are its developer's.
+      cwd: this.options.libraryRoot,
       env: agentEnv,
-      // Project settings: CLAUDE.md, the generated skills and the hooks.
-      settingSources: ["project"],
+      settingSources: [],
+      // Sergio as a plugin: the producer's skills and hooks.
+      plugins: [{ type: "local", path: join(repoRoot, "plugin") }],
+      // The server is given here, with this gateway's library; strict leaves
+      // out the plugin's own declaration of it.
       mcpServers: {
         pva: {
           type: "stdio",
           command: process.execPath,
-          args: ["--import", "tsx", join(repoRoot, "studio", "agent", "mcp", "server.ts")],
+          args: [join(repoRoot, "bin", "sergio"), "mcp"],
           env: agentEnv,
         },
       },
