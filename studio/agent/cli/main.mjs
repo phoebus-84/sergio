@@ -1,0 +1,107 @@
+// ---------------------------------------------------------------------------
+// sergio — the command a harness starts
+// ---------------------------------------------------------------------------
+// Claude Code, Codex and Pi start Sergio in a person's studio folder, not in
+// this repository. This command runs the studio from that folder: the library
+// is <studio>/library unless AVG_LIBRARY_ROOT says otherwise, and the
+// checkout it runs from is only where the code is.
+//
+//   sergio mcp             the studio's tools over MCP on stdio
+//   sergio hook <name>     a Claude Code hook: session-start, inbox
+//   sergio version         this engine's version, commit and path
+//
+// The studio folder is $SERGIO_STUDIO_DIR, else $CLAUDE_PROJECT_DIR, else the
+// directory the command was started in.
+// ---------------------------------------------------------------------------
+
+import { existsSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { engineRoot, engineVersion } from "./engine.mjs";
+
+const USAGE = `Usage:
+  sergio mcp             serve the studio's tools over MCP on stdio
+  sergio hook <name>     run a Claude Code hook (session-start, inbox)
+  sergio version         say which engine this is
+`;
+
+const AGENT = join(engineRoot(), "studio", "agent");
+
+/** Move into the studio folder the harness named, when it named one that exists. */
+function enterStudio(env = process.env) {
+  for (const candidate of [env.SERGIO_STUDIO_DIR, env.CLAUDE_PROJECT_DIR]) {
+    // A harness that does not expand ${…} passes the placeholder itself.
+    if (!candidate || candidate.includes("${")) continue;
+    if (existsSync(candidate) && statSync(candidate).isDirectory()) {
+      process.chdir(candidate);
+      return;
+    }
+    process.stderr.write(`sergio: studio folder ${candidate} does not exist; staying in ${process.cwd()}\n`);
+    return;
+  }
+}
+
+/** Load TypeScript the way the repository's own scripts do. */
+async function typescript() {
+  const { register } = await import("tsx/esm/api");
+  register();
+}
+
+async function mcp() {
+  enterStudio();
+  await typescript();
+  const server = await import(pathToFileURL(join(AGENT, "mcp", "server.ts")).href);
+  await server.main();
+}
+
+async function hook(name) {
+  enterStudio();
+  try {
+    if (name === "inbox") {
+      const inbox = await import(pathToFileURL(join(AGENT, "claude", "inbox-hook.mjs")).href);
+      inbox.main();
+    } else if (name === "session-start") {
+      await typescript();
+      const start = await import(pathToFileURL(join(AGENT, "claude", "session-start.ts")).href);
+      await start.main();
+    } else {
+      process.stderr.write(`sergio: no hook named ${name ?? "(none)"}\n\n${USAGE}`);
+      process.exitCode = 2;
+      return;
+    }
+  } catch {
+    // A hook is advisory: never block a session or a prompt over it.
+  }
+  // A probe left open (a slow gateway) must not keep the harness waiting.
+  process.exit(process.exitCode ?? 0);
+}
+
+function version() {
+  const root = engineRoot();
+  const { version: v, commit } = engineVersion(root);
+  process.stdout.write(`sergio ${v}${commit ? ` (${commit})` : ""}\n${root}\n`);
+}
+
+const [command, ...rest] = process.argv.slice(2);
+
+switch (command) {
+  case "mcp":
+    await mcp();
+    break;
+  case "hook":
+    await hook(rest[0]);
+    break;
+  case "version":
+  case "--version":
+  case "-v":
+    version();
+    break;
+  case "help":
+  case "--help":
+  case "-h":
+    process.stdout.write(USAGE);
+    break;
+  default:
+    process.stderr.write(`${command ? `sergio: unknown command ${command}\n\n` : ""}${USAGE}`);
+    process.exitCode = 2;
+}

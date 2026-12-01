@@ -253,7 +253,8 @@ function toMcpContent(content: Array<{ type: string; [key: string]: unknown }> |
   });
 }
 
-async function main(): Promise<void> {
+/** Serve the studio over stdio until the client goes away (`sergio mcp`, or this file run directly). */
+export async function main(): Promise<void> {
   // stdout carries MCP frames; anything the extension logs goes to stderr.
   for (const method of ["log", "info", "debug"] as const) {
     console[method] = (...args: unknown[]) => console.error(...args);
