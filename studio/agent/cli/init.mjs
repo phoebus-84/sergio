@@ -1,0 +1,225 @@
+// ---------------------------------------------------------------------------
+// sergio init — a studio folder, with Sergio turned on there and nowhere else
+// ---------------------------------------------------------------------------
+// The studio folder is where a person works with Sergio: its library, and
+// the harness configuration that makes the agent there the producer. It is
+// never inside this checkout, which is where Sergio is developed. Each
+// harness found on the machine is turned on at project scope, in that
+// folder only, so a session anywhere else (this repository above all) never
+// gets the producer's tools.
+//
+//   sergio init [folder] [--library=<path>] [--only=claude-code]
+// ---------------------------------------------------------------------------
+
+import { spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { engineRoot } from "./engine.mjs";
+
+/** Tools that only read: allowed without asking in a studio folder. */
+export const READ_ONLY_TOOLS = [
+  "pva_version",
+  "pva_diagnostics",
+  "pva_config",
+  "pva_health",
+  "pva_rpc_health",
+  "pva_capability_status",
+  "pva_channels",
+  "pva_series",
+  "pva_episodes",
+  "pva_episode_detail",
+  "pva_journal",
+  "pva_snapshot",
+  "pva_budget_status",
+  "pva_check_staleness",
+  "pva_list_skills",
+  "pva_load_skill",
+  "pva_gather_context",
+  "pva_sources",
+  "pva_check_provenance",
+  "pva_probe_media",
+  "pva_voices",
+  "pva_comfyui_workflows",
+  // Writes a draft in <library>/.reports and posts nothing.
+  "pva_report_issue",
+];
+
+function inside(child, parent) {
+  const rel = relative(parent, child);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function quote(text) {
+  return `'${text.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Run a harness's CLI; `missing` when it is not installed. */
+function run(command, args, cwd) {
+  const result = spawnSync(command, args, { cwd, encoding: "utf-8", env: process.env });
+  if (result.error && result.error.code === "ENOENT") return { missing: true, ok: false, out: "" };
+  return { missing: false, ok: result.status === 0, out: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() };
+}
+
+/**
+ * Add rules to a settings file's permissions, keeping everything it says.
+ * Returns false when the file is there but is not JSON this can safely edit.
+ */
+export function mergePermissions(path, { allow = [], deny = [] }) {
+  let settings = {};
+  if (existsSync(path)) {
+    try {
+      settings = JSON.parse(readFileSync(path, "utf-8"));
+    } catch {
+      return false;
+    }
+    if (!settings || typeof settings !== "object" || Array.isArray(settings)) return false;
+  }
+  const permissions = (settings.permissions ??= {});
+  for (const [key, rules] of [["allow", allow], ["deny", deny]]) {
+    const have = Array.isArray(permissions[key]) ? permissions[key] : [];
+    permissions[key] = [...have, ...rules.filter((rule) => !have.includes(rule))];
+  }
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(settings, null, 2) + "\n");
+  return true;
+}
+
+const claudeCode = {
+  name: "claude-code",
+  label: "Claude Code",
+  start: "claude",
+  enable(studio, root) {
+    const listed = run("claude", ["plugin", "marketplace", "list", "--json"], studio);
+    if (listed.missing) return { skipped: "claude was not found on PATH" };
+
+    let marketplaces = [];
+    try {
+      marketplaces = JSON.parse(listed.out.split("\n").filter((line) => line.trim().startsWith("[")).pop() ?? "[]");
+    } catch {
+      // An older claude without --json: add, and let it say if it already knows one.
+    }
+    const known = marketplaces.find((m) => m.name === "sergio");
+    if (known?.path && realpathOr(known.path) !== root) {
+      return {
+        skipped:
+          `the marketplace "sergio" is already another checkout (${known.path}). ` +
+          `To use this one: claude plugin marketplace remove sergio, then run init again.`,
+      };
+    }
+
+    const added = run("claude", ["plugin", "marketplace", "add", root], studio);
+    if (!added.ok) return { failed: `claude plugin marketplace add: ${added.out}` };
+    const installed = run("claude", ["plugin", "install", "sergio@sergio", "--scope", "project"], studio);
+    if (!installed.ok) return { failed: `claude plugin install: ${installed.out}` };
+
+    const settings = join(studio, ".claude", "settings.json");
+    const merged = mergePermissions(settings, {
+      allow: READ_ONLY_TOOLS.map((tool) => `mcp__plugin_sergio_pva__${tool}`),
+      deny: codeDenials(root, realpathOr(join(studio, "library"))),
+    });
+    return {
+      done:
+        "plugin sergio@sergio on in this folder" +
+        (merged ? "; read-only tools allowed, edits to Sergio's code denied" : `; ${settings} is not JSON, left as it is`),
+    };
+  },
+};
+
+/**
+ * Permission rules that keep the producer from editing Sergio: the whole
+ * checkout, or, when the studio's library lives inside it, every entry git
+ * tracks at its top (the library is untracked, so it stays writable).
+ * `//` makes a rule's path absolute.
+ */
+export function codeDenials(root, library) {
+  const rules = (path) => [`Edit(/${path})`, `Write(/${path})`];
+  if (!inside(library, root)) return rules(`${root}/**`);
+  const listed = spawnSync("git", ["-C", root, "ls-tree", "HEAD"], { encoding: "utf-8" });
+  if (listed.status !== 0) return rules(`${root}/**`);
+  return listed.stdout
+    .split("\n")
+    .map((line) => /^\d+ (tree|blob|commit) [0-9a-f]+\t(.+)$/.exec(line))
+    .filter(Boolean)
+    .flatMap(([, type, name]) => rules(type === "blob" ? `${root}/${name}` : `${root}/${name}/**`));
+}
+
+/** The harnesses init knows, in the order it turns them on. */
+export const HARNESSES = [claudeCode];
+
+function realpathOr(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function parse(args) {
+  const options = { folder: undefined, library: undefined, only: undefined };
+  for (const arg of args) {
+    if (arg.startsWith("--library=")) options.library = arg.slice("--library=".length);
+    else if (arg.startsWith("--only=")) options.only = arg.slice("--only=".length).split(",").filter(Boolean);
+    else if (!arg.startsWith("--") && options.folder === undefined) options.folder = arg;
+    else throw new Error(`unexpected argument ${arg}`);
+  }
+  return options;
+}
+
+export async function init(args, out = process.stdout) {
+  const options = parse(args);
+  const root = engineRoot();
+  const studio = resolve(options.folder ?? process.cwd());
+
+  if (inside(realpathOr(studio), root)) {
+    throw new Error(
+      `${studio} is inside Sergio's code (${root}). That is where Sergio is developed; ` +
+        `a studio folder goes anywhere else, e.g. sergio init ~/sergio-studio`,
+    );
+  }
+
+  mkdirSync(studio, { recursive: true });
+  const library = join(studio, "library");
+  let libraryNote;
+  if (existsSync(library) || isLink(library)) {
+    libraryNote = `library: ${library} (already there)`;
+  } else if (options.library) {
+    const target = resolve(options.library);
+    if (!existsSync(target)) throw new Error(`--library: ${target} does not exist`);
+    symlinkSync(target, library);
+    libraryNote = `library: ${library} → ${target}`;
+  } else {
+    mkdirSync(library);
+    libraryNote = `library: ${library} (new, empty)`;
+  }
+
+  const lines = [`Studio: ${studio}`, `  ${libraryNote}`];
+  const started = [];
+  for (const harness of HARNESSES) {
+    if (options.only && !options.only.includes(harness.name)) continue;
+    const result = harness.enable(studio, root);
+    if (result.done) {
+      lines.push(`  ${harness.label}: ${result.done}`);
+      started.push(harness.start);
+    } else if (result.skipped) {
+      lines.push(`  ${harness.label}: skipped, ${result.skipped}`);
+    } else {
+      lines.push(`  ${harness.label}: failed, ${result.failed}`);
+    }
+  }
+
+  lines.push("");
+  if (started.length > 0) {
+    lines.push(`Start Sergio there:  cd ${quote(studio)} && ${started.join("   (or)  ")}`);
+  } else {
+    lines.push("No harness was turned on: install Claude Code, then run sergio init again.");
+  }
+  out.write(lines.join("\n") + "\n");
+}
+
+function isLink(path) {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}

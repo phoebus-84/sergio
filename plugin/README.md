@@ -23,5 +23,5 @@ checkout as a marketplace and turns the plugin on in that folder only. A
 session in this repository never has it; this repository is where Sergio is
 developed, not where it works.
 
-After `git pull` and `bun install`, run `claude plugin update sergio@sergio`
-so the copy Claude Code keeps catches up.
+Claude Code loads a plugin from a local marketplace in place, so after
+`git pull` and `bun install` the next session already runs the new code.

@@ -6,6 +6,7 @@
 // is <studio>/library unless AVG_LIBRARY_ROOT says otherwise, and the
 // checkout it runs from is only where the code is.
 //
+//   sergio init [folder]   make a studio folder and turn Sergio on there
 //   sergio mcp             the studio's tools over MCP on stdio
 //   sergio hook <name>     a Claude Code hook: session-start, inbox
 //   sergio version         this engine's version, commit and path
@@ -18,8 +19,12 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { engineRoot, engineVersion } from "./engine.mjs";
+import { init } from "./init.mjs";
 
 const USAGE = `Usage:
+  sergio init [folder]   make folder a studio and turn Sergio on there only
+                         (--library=<path> links an existing library;
+                          --only=claude-code turns on just that harness)
   sergio mcp             serve the studio's tools over MCP on stdio
   sergio hook <name>     run a Claude Code hook (session-start, inbox)
   sergio version         say which engine this is
@@ -85,6 +90,14 @@ function version() {
 const [command, ...rest] = process.argv.slice(2);
 
 switch (command) {
+  case "init":
+    try {
+      await init(rest);
+    } catch (error) {
+      process.stderr.write(`sergio init: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 1;
+    }
+    break;
   case "mcp":
     await mcp();
     break;
