@@ -190,14 +190,21 @@ function syncSkills(sets) {
   return synced;
 }
 
-const syncedSkills = syncSkills(profile.skills);
+// The developer's skill sets are for whoever works on the code in this
+// repository, whatever the profile; they are never part of Sergio.
+const developerSets = Object.entries(CONFIG.skillSets)
+  .filter(([, set]) => set.audience === "developer")
+  .map(([name]) => name);
+const repositorySets = [...new Set([...profile.skills, ...developerSets])];
+
+const syncedSkills = syncSkills(repositorySets);
 
 // The same skills for Claude Code, plus the agent's own (Pi gets those from
 // the agent package's manifest).
 const CLAUDE_SKILLS = join(ROOT, ".claude", "skills");
 syncClaudeSkills(
   [
-    ...profile.skills.map((setName) => CONFIG.skillSets[setName]?.path).filter(Boolean).map((p) => join(ROOT, p)),
+    ...repositorySets.map((setName) => CONFIG.skillSets[setName]?.path).filter(Boolean).map((p) => join(ROOT, p)),
     join(ROOT, "studio", "agent", "skills"),
   ],
   CLAUDE_SKILLS,
