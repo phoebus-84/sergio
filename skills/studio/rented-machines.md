@@ -25,11 +25,11 @@ They cost money every second they live.
 
 - **Only when the operator asks** (names a rented machine or the cloud for this work), or
   when a standing rule of the series or library allows it. Never on your own initiative:
-  the default is this machine and the operator's home machines.
+  the default is this machine and the operator's fixed workstations.
 - Say the estimate before starting: start-up + work, from the table below, and the
   machine's price per hour. Check `pva_budget_status` first.
 - **Always say what is cheapest for this job right now**, and how long each option takes:
-  this machine and the home machines (free when they answer, see `pva_capability_status`),
+  this machine and the fixed workstations (free when they answer, see `pva_capability_status`),
   the rented machine the table gives (with today's price and stock from the scan below
   when the operator wants it current), and fal or another paid service. One short table:
   option, time, cost. Then recommend one, and let the operator choose if cheapest and
@@ -37,7 +37,7 @@ They cost money every second they live.
 
 ## Which machine for which job
 
-The measured table — job, machine, time with the machine up, cost, the home machine's
+The measured table — job, machine, time with the machine up, cost, the fixed workstation's
 time, fal's price — is [docs/notes/cloud-machines.md](../../docs/notes/cloud-machines.md)
 (Italian copy with the commands: `library/.cloud/README.md`). Read it before choosing. In
 short: GPU models (ACE music, LivePortrait, Wan, Animate, Qwen3-TTS, Blender Cycles) go to
@@ -59,7 +59,7 @@ Every start pays 1–5 minutes before any work. So:
 ## Several runs at once
 
 Independent jobs on different machines run **at the same time**: a Blender scene on one
-GPU, Wan clips on another, a Remotion render at home. Start each in the background, carry
+GPU, Wan clips on another, a Remotion render on a fixed workstation. Start each in the background, carry
 on with other work, collect results as they come.
 
 - Wait only when a job needs another's output (a render that uses a Wan clip).
