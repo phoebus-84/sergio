@@ -160,7 +160,8 @@ const claudeCode = {
  * `//` makes a rule's path absolute.
  */
 export function codeDenials(root, library) {
-  const rules = (path) => [`Edit(/${path})`, `Write(/${path})`];
+  // An Edit rule covers every tool that writes a file; a path-scoped Write rule matches nothing.
+  const rules = (path) => [`Edit(/${path})`];
   if (!inside(library, root)) return rules(`${root}/**`);
   const listed = spawnSync("git", ["-C", root, "ls-tree", "HEAD"], { encoding: "utf-8" });
   if (listed.status !== 0) return rules(`${root}/**`);
