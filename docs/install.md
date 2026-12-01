@@ -60,6 +60,42 @@ midway through the voice install with what looks like a broken dependency.
 `bun install` leaves you with a working default composition. Running `compose`
 by hand is how you change profile.
 
+## Alpha: install Sergio
+
+Sergio is in alpha. It runs from a checkout of this repository, and works in
+a **studio folder** of yours somewhere else: the checkout is where Sergio is
+developed, the studio folder is where it makes films. The agent in the studio
+folder is Sergio, with its tools and skills; a session in the checkout is not.
+
+```bash
+git clone https://github.com/phoebus-84/sergio ~/sergio
+cd ~/sergio
+mise install && bun install && npm run doctor
+bin/sergio init ~/sergio-studio          # a library, and Sergio turned on there
+cd ~/sergio-studio && claude
+```
+
+`sergio init <folder>`:
+
+- makes `<folder>/library`, or links an existing one with `--library=<path>`;
+- adds the checkout to Claude Code as the marketplace `sergio` and installs the
+  plugin `sergio@sergio` at project scope: on in that folder, off everywhere
+  else (see [plugin/](https://github.com/phoebus-84/sergio/tree/main/plugin));
+- allows the tools that only read, and denies edits to the checkout: Sergio
+  reports a defect, it does not patch its own code.
+
+It refuses a folder inside the checkout, keeps whatever the folder's
+`.claude/settings.json` already says, and can be run again. Put `bin/` on your
+`PATH` (or link `bin/sergio` into `~/.local/bin`) to type `sergio` alone.
+
+**Keeping up:** `git pull && bun install` in the checkout. Claude Code loads the
+plugin in place, so the next session runs the new code.
+
+**When something fails,** Sergio drafts a GitHub issue (`pva_report_issue`):
+paths and keys removed, saved in `library/.reports/`, posted only with your yes.
+You can also open one yourself at
+[github.com/phoebus-84/sergio/issues](https://github.com/phoebus-84/sergio/issues).
+
 ## Composition
 
 This repository is not one program. It is a set of pieces, some useful on

@@ -23,6 +23,20 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 
 ### Added
 
+- **Sergio installs into a studio folder of yours.** `bin/sergio init <folder>`
+  makes a library there (or links yours with `--library`) and turns Sergio on
+  in that folder only, as the Claude Code plugin `sergio@sergio` served from
+  your checkout: the producer's skills, the `pva` server and its hooks. A
+  session in the checkout is no longer the producer's, and the producer is
+  denied edits to the checkout. `bin/sergio` is the command a harness starts
+  (`sergio mcp`, `sergio hook …`, `sergio statusline`, `sergio version`), so
+  nothing needs the repository root as its working directory. See
+  [Install → Alpha](docs/install.md#alpha-install-sergio).
+- **Sergio reports its own failures.** When a tool errors or does the wrong
+  thing, `pva_report_issue` drafts a GitHub issue — what happened, what Sergio
+  was doing, the error, the engine — with paths and keys removed, saves it in
+  `library/.reports/` and returns a link that opens it filled in. It never
+  posts: the operator reads it and says yes.
 - **Your other machines, declared once.** `library/.render/machines.json`
   (`AVG_MACHINES` names another file) says which machines you have, how SSH
   reaches each (an alias of your SSH config), what each is for (`remotion`,

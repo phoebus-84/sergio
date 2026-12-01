@@ -769,18 +769,24 @@ change will make stale.
 
 The tools above are written once, against Pi's extension API, in
 `studio/agent/`. Claude Code gets the same ones from an MCP server that hosts
-that extension unchanged (`studio/agent/mcp/server.ts`, ADR-0048). From the
-repository root:
+that extension unchanged (`studio/agent/mcp/server.ts`, ADR-0048), and the
+skills and hooks come with them in a plugin (`plugin/`). Make a studio folder
+once, then start Claude Code there:
 
 ```bash
-claude
+bin/sergio init ~/sergio-studio
+cd ~/sergio-studio && claude
 ```
 
-That is all: `.mcp.json` starts the `pva` server (Claude Code asks once to
-trust it), and `.claude/settings.json` adds the hooks below. Start it from the
-repository root, as with Pi: the server resolves `tsx` and the library from the
-directory it starts in. `npm run studio:mcp` runs the server alone, for any
-other MCP client.
+The plugin is on in that folder only ([Install → Alpha](install.md#alpha-install-sergio)).
+Its server is `bin/sergio mcp`, run in the folder Claude Code opened: the
+library is that folder's `library/` unless `AVG_LIBRARY_ROOT` says otherwise,
+and `.env` and `.gateway-token` are read there too. `bin/sergio mcp` (or
+`npm run studio:mcp`) runs the server alone, for any other MCP client.
+
+The repository root still has a `.mcp.json` and hooks that start the same
+server for a session there; they are for development and go when the
+repository becomes the developer's alone.
 
 `npm run studio:tool -- <pva_tool> '<json>'` (or `@params.json`) runs one tool
 from the shell, the same registration, and exits: for jobs longer than an MCP
@@ -790,17 +796,18 @@ the result to stdout.
 
 | Under Pi | Under Claude Code |
 |---|---|
-| tools `pva_*` | `mcp__pva__pva_*` (same names, descriptions, schemas) |
-| `/video`, `/render`, … | the server's prompts: `/mcp__pva__video create <c>/<s>/<e>`, `/mcp__pva__render …` |
-| skills from `.pi/skills/` | `.claude/skills/<name>/SKILL.md`, written by `npm run compose` from the same sets, plus `pva-executive-producer` |
-| the library-visibility warning at session start | a `SessionStart` hook (`studio/agent/claude/session-start.ts`) |
+| tools `pva_*` | `mcp__plugin_sergio_pva__pva_*` (same names, descriptions, schemas) |
+| `/video`, `/render`, … | the server's prompts: type `/` and look for `video`, `render`, … |
+| skills from `.pi/skills/` | the plugin's, `sergio:<name>`: `plugin/skills/`, written by `npm run compose` from the same sets (never `skills/development`), plus `pva-executive-producer` |
+| the library-visibility warning at session start | the plugin's `SessionStart` hook (`bin/sergio hook session-start`) |
 | review activity starts a turn | live with `npm run studio:claude` (see below); otherwise it waits for your next prompt (a `UserPromptSubmit` hook) |
 | stage updates in the conversation | the same hook, on the next prompt |
 | the status bar | `studio/agent/claude/statusline.mjs` (opt in, below) |
 | `/login` for the Codex image route | Pi's login still works when Pi is installed; or `codex login`; or `AVG_CODEX_TOKEN` |
 
 Read-only tools (`pva_channels`, `pva_journal`, `pva_budget_status`, …) are
-allowed in `.claude/settings.json`; anything that writes or spends asks first,
+allowed in the studio folder's `.claude/settings.json`, which `sergio init`
+writes; anything that writes or spends asks first,
 as Claude Code does. Under Pi nothing asks.
 
 **Live review activity.** Under Pi, an operator's review comment starts a turn
@@ -814,12 +821,12 @@ npm run studio:claude        # claude --dangerously-load-development-channels se
 Claude Code shows a confirmation at start. Without it the activity is not lost:
 it reaches the agent with your next prompt.
 
-**Status line.** It is a personal choice, so the repository does not set it.
-In `.claude/settings.local.json`:
+**Status line.** It is a personal choice, so `sergio init` does not set it.
+In the studio folder's `.claude/settings.local.json`, with your checkout's path:
 
 ```json
 { "statusLine": { "type": "command",
-    "command": "node \"$CLAUDE_PROJECT_DIR\"/studio/agent/claude/statusline.mjs" } }
+    "command": "/path/to/sergio/bin/sergio statusline" } }
 ```
 
 **Long renders.** A tool call that runs past two minutes moves to the

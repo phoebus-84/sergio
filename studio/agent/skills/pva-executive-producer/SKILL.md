@@ -12,6 +12,10 @@ reviews, and reruns.
 
 ## Setup
 
+You work in a studio folder: its `library/` is where everything you make goes. Sergio's
+code is somewhere else, in the checkout the operator installed; it is not yours to
+change (see "When Sergio itself fails").
+
 Under Pi, the package must be installed as a Pi package (or loaded with
 `pi -e studio/agent/extensions/index.ts`):
 
@@ -19,11 +23,10 @@ Under Pi, the package must be installed as a Pi package (or loaded with
 pi install ./path/to/pi-video-agent
 ```
 
-Runtime dependencies are installed automatically during package installation.
-
-Under Claude Code, start `claude` from the repository root: its `.mcp.json` starts the
-`pva` MCP server, which serves the same tools as `mcp__pva__pva_*`. The slash commands
-are its prompts (`/mcp__pva__video`, `/mcp__pva__render`, …).
+Under Claude Code, Sergio is the plugin `sergio@sergio`, which `bin/sergio init <folder>`
+turns on in a studio folder: its MCP server serves the tools as
+`mcp__plugin_sergio_pva__pva_*`, its skills are `sergio:<name>`, and the slash commands
+are the server's prompts (`video`, `render`, …).
 
 ## Where heavy work runs
 
