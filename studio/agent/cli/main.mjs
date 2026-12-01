@@ -9,6 +9,7 @@
 //   sergio init [folder]   make a studio folder and turn Sergio on there
 //   sergio mcp             the studio's tools over MCP on stdio
 //   sergio hook <name>     a Claude Code hook: session-start, inbox
+//   sergio statusline      Claude Code's status line, from the server's status
 //   sergio version         this engine's version, commit and path
 //
 // The studio folder is $SERGIO_STUDIO_DIR, else $CLAUDE_PROJECT_DIR, else the
@@ -27,6 +28,7 @@ const USAGE = `Usage:
                           --only=claude-code turns on just that harness)
   sergio mcp             serve the studio's tools over MCP on stdio
   sergio hook <name>     run a Claude Code hook (session-start, inbox)
+  sergio statusline      print Claude Code's status line for this studio
   sergio version         say which engine this is
 `;
 
@@ -81,6 +83,11 @@ async function hook(name) {
   process.exit(process.exitCode ?? 0);
 }
 
+async function statusline() {
+  const line = await import(pathToFileURL(join(AGENT, "claude", "statusline.mjs")).href);
+  line.main();
+}
+
 function version() {
   const root = engineRoot();
   const { version: v, commit } = engineVersion(root);
@@ -103,6 +110,9 @@ switch (command) {
     break;
   case "hook":
     await hook(rest[0]);
+    break;
+  case "statusline":
+    await statusline();
     break;
   case "version":
   case "--version":

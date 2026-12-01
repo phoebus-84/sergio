@@ -57,6 +57,13 @@ describe("sergio", () => {
     expect(JSON.parse(out.stdout).hookSpecificOutput.additionalContext).toContain("scene-2");
   });
 
+  it("prints the status line from the studio folder's server status", () => {
+    new SessionState(join(dir, ".claude", "pva")).setStatus("pva", "pva 0.2.0 (ready)");
+    const out = sergio(["statusline"], { CLAUDE_PROJECT_DIR: dir });
+    expect(out.status).toBe(0);
+    expect(out.stdout).toContain("pva 0.2.0 (ready)");
+  });
+
   it("stays quiet at session start when no gateway is running", () => {
     const out = sergio(["hook", "session-start"], { CLAUDE_PROJECT_DIR: dir, AVG_GATEWAY_URL: "http://127.0.0.1:9" });
     expect(out.status).toBe(0);
