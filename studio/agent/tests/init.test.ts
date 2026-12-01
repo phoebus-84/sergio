@@ -64,7 +64,7 @@ describe("sergio init", () => {
     expect(settings.permissions.allow).toContain("mcp__plugin_sergio_pva__pva_budget_status");
     expect(settings.permissions.allow).toContain("mcp__plugin_sergio_pva__pva_report_issue");
     expect(settings.permissions.deny).toContain(`Edit(/${ROOT}/**)`);
-    expect(settings.permissions.deny).toContain(`Write(/${ROOT}/**)`);
+    expect(settings.permissions.deny.some((rule: string) => rule.startsWith("Write("))).toBe(false);
     expect(out.stdout).toContain(`cd '${studio}'`);
   });
 
@@ -101,7 +101,7 @@ describe("sergio init", () => {
       const deny: string[] = JSON.parse(readFileSync(join(studio, ".claude", "settings.json"), "utf-8")).permissions.deny;
       expect(deny).not.toContain(`Edit(/${ROOT}/**)`);
       expect(deny).toContain(`Edit(/${ROOT}/studio/**)`);
-      expect(deny).toContain(`Write(/${ROOT}/package.json)`);
+      expect(deny).toContain(`Edit(/${ROOT}/package.json)`);
       expect(deny.some((rule) => rule.includes(".test-tmp"))).toBe(false);
     } finally {
       rmSync(library, { recursive: true, force: true });
