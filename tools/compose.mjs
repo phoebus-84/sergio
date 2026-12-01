@@ -19,7 +19,7 @@
 // capability for another: a missing requirement is reported, not worked around.
 // ---------------------------------------------------------------------------
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, cpSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join, resolve, relative } from "node:path";
 import { checkRequirements } from "./requirements.mjs";
 import { syncClaudeSkills } from "./claude-skills.mjs";
@@ -164,52 +164,29 @@ for (const [capability, entry] of Object.entries(capabilities)) {
 }
 
 // ── Skill composition ───────────────────────────────────────────────────────
+//
+// Sergio's skills (every set the profile names but the developer's, and the
+// agent's own) go into the plugin, below: plugin/skills is what Claude Code,
+// Codex, Pi and pva_list_skills read. This repository is where Sergio is
+// developed, so its own skill folders get the developer's sets only:
+// .claude/skills for Claude Code, .agents/skills for Pi and Codex.
 
-const PI_SKILLS = join(ROOT, ".pi", "skills");
-
-function syncSkills(sets) {
-  rmSync(PI_SKILLS, { recursive: true, force: true });
-  mkdirSync(PI_SKILLS, { recursive: true });
-
-  const synced = [];
-  for (const setName of sets) {
-    const set = CONFIG.skillSets[setName];
-    if (!set) {
-      problems.push(`profile "${profileName}" names unknown skill set "${setName}"`);
-      continue;
-    }
-    const from = join(ROOT, set.path);
-    if (!existsSync(from)) {
-      problems.push(`skill set "${setName}" is missing from disk at ${set.path}`);
-      continue;
-    }
-    for (const entry of readdirSync(from, { withFileTypes: true })) {
-      cpSync(join(from, entry.name), join(PI_SKILLS, entry.name), { recursive: true });
-      synced.push(`${setName}/${entry.name}`);
-    }
-  }
-  return synced;
-}
-
-// The developer's skill sets are for whoever works on the code in this
-// repository, whatever the profile; they are never part of Sergio.
 const developerSets = Object.entries(CONFIG.skillSets)
   .filter(([, set]) => set.audience === "developer")
   .map(([name]) => name);
-const repositorySets = [...new Set([...profile.skills, ...developerSets])];
 
-const syncedSkills = syncSkills(repositorySets);
+for (const setName of [...profile.skills, ...developerSets]) {
+  const set = CONFIG.skillSets[setName];
+  if (!set) problems.push(`profile "${profileName}" names unknown skill set "${setName}"`);
+  else if (!existsSync(join(ROOT, set.path))) problems.push(`skill set "${setName}" is missing from disk at ${set.path}`);
+}
 
-// The same skills for Claude Code, plus the agent's own (Pi gets those from
-// the agent package's manifest).
-const CLAUDE_SKILLS = join(ROOT, ".claude", "skills");
-syncClaudeSkills(
-  [
-    ...repositorySets.map((setName) => CONFIG.skillSets[setName]?.path).filter(Boolean).map((p) => join(ROOT, p)),
-    join(ROOT, "studio", "agent", "skills"),
-  ],
-  CLAUDE_SKILLS,
-);
+const developerSources = developerSets.map((name) => join(ROOT, CONFIG.skillSets[name].path));
+const developerSkills = syncClaudeSkills(developerSources, join(ROOT, ".claude", "skills"));
+syncClaudeSkills(developerSources, join(ROOT, ".agents", "skills"));
+
+// Production skills used to be copied into .pi/skills here; nothing reads them now.
+rmSync(join(ROOT, ".pi", "skills"), { recursive: true, force: true });
 
 // Sergio as a plugin: the producer's skills, and a server and hooks that run
 // this checkout from whatever studio folder the plugin is installed in.
@@ -224,7 +201,8 @@ const composed = {
   composedAt: new Date().toISOString(),
   components: resolved,
   capabilities,
-  skills: syncedSkills,
+  skills: plugin.skills,
+  developerSkills,
   problems,
 };
 
@@ -249,7 +227,7 @@ log(`\nCapabilities:`);
 for (const [cap, info] of Object.entries(capabilities)) {
   log(`  ${info.ready ? "✓" : "!"} ${cap.padEnd(20)} <- ${info.provider}`);
 }
-log(`\nSkills: ${syncedSkills.length} synced into .pi/skills/ and .claude/skills/`);
+log(`\nSkills: ${developerSkills.length} for the developer in .claude/skills/ and .agents/skills/`);
 log(`Plugin: ${plugin.skills.length} skills, server and hooks in plugin/ (run here: ${ROOT})`);
 
 if (problems.length) {

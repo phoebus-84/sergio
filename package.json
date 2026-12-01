@@ -62,7 +62,7 @@
     "doctor": "node tools/doctor.mjs",
     "smoke:blender": "node --import tsx tools/smoke-blender-harness.mjs",
     "resolve:plan": "node studio/agent/src/resolve-handoff.mjs",
-    "studio:mcp": "node --import tsx studio/agent/mcp/server.ts",
+    "studio:mcp": "node bin/sergio mcp",
     "studio:tool": "node --import tsx studio/agent/mcp/run.ts",
     "studio:claude": "node tools/claude-studio.mjs",
     "docs:generate": "node tools/gen-docs.mjs && npm run docs:sync",

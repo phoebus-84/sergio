@@ -7,6 +7,7 @@ dist/
 composed.json
 .pi/skills/
 .claude/skills/
+.agents/skills/
 # What the studio's MCP server leaves for Claude Code's hooks and status line.
 .claude/pva/
 

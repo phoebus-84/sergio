@@ -1,26 +1,53 @@
 #!/usr/bin/env node
 // ---------------------------------------------------------------------------
-// Start Claude Code as the studio's executive producer, with live events.
+// Start Claude Code as Sergio in a studio folder, with live events.
 // ---------------------------------------------------------------------------
-// A plain `claude` from the repository root already has the studio's tools
-// (.mcp.json) and sees review activity on its next prompt (the inbox hook).
-// This starts it with the pva server loaded as a development channel instead,
-// so operator review activity starts a turn as it arrives — what Pi does with
-// sendUserMessage. Channels are a Claude Code research preview: interactive
-// sessions only, and a confirmation prompt at start.
+// A plain `claude` in a studio folder (`bin/sergio init`) already is Sergio:
+// the plugin brings the tools, the skills and the hook that hands review
+// activity to the next prompt. This starts it with the pva server loaded as a
+// development channel instead, so operator review activity starts a turn as
+// it arrives — what Pi does with sendUserMessage. The server is declared on
+// the command line (strict, so the plugin's own declaration of it stays out);
+// the plugin's skills and hooks still load. Channels are a Claude Code
+// research preview: interactive sessions only, and a confirmation at start.
 //
-//   npm run studio:claude [-- <more claude args>]
+//   npm run studio:claude -- <studio folder> [<more claude args>]
 // ---------------------------------------------------------------------------
 
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
+const [folder, ...rest] = process.argv.slice(2);
+if (!folder || !existsSync(folder)) {
+  console.error("Usage: npm run studio:claude -- <studio folder> [<claude args>]   (make one with bin/sergio init)");
+  process.exit(2);
+}
+const studio = resolve(folder);
+
+const mcpConfig = {
+  mcpServers: {
+    pva: {
+      command: process.execPath,
+      args: [join(root, "bin", "sergio"), "mcp"],
+      env: { SERGIO_STUDIO_DIR: studio, AVG_CLAUDE_CHANNEL: "1" },
+    },
+  },
+};
+
 const child = spawn(
   process.env.CLAUDE_BIN ?? "claude",
-  ["--dangerously-load-development-channels", "server:pva", ...process.argv.slice(2)],
+  [
+    "--strict-mcp-config",
+    "--mcp-config",
+    JSON.stringify(mcpConfig),
+    "--dangerously-load-development-channels",
+    "server:pva",
+    ...rest,
+  ],
   {
-    cwd: root,
+    cwd: studio,
     stdio: "inherit",
     env: { ...process.env, AVG_CLAUDE_CHANNEL: "1" },
     shell: process.platform === "win32",

@@ -789,9 +789,9 @@ library is that folder's `library/` unless `AVG_LIBRARY_ROOT` says otherwise,
 and `.env` and `.gateway-token` are read there too. `bin/sergio mcp` (or
 `npm run studio:mcp`) runs the server alone, for any other MCP client.
 
-The repository root still has a `.mcp.json` and hooks that start the same
-server for a session there; they are for development and go when the
-repository becomes the developer's alone.
+A session in the repository is not Sergio: the repository is where Sergio is
+developed, and it has no `.mcp.json`, no production skills and no production
+hooks ([ADR-0058](adr/0058-sergio-works-in-a-studio-folder.md)).
 
 `npm run studio:tool -- <pva_tool> '<json>'` (or `@params.json`) runs one tool
 from the shell, the same registration, and exits: for jobs longer than an MCP
@@ -820,7 +820,7 @@ as it arrives. Claude Code takes such a push only from a *channel*, a research
 preview that works in interactive sessions:
 
 ```bash
-npm run studio:claude        # claude --dangerously-load-development-channels server:pva
+npm run studio:claude -- ~/sergio-studio   # claude in that folder, the pva server as a channel
 ```
 
 Claude Code shows a confirmation at start. Without it the activity is not lost:
