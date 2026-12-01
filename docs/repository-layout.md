@@ -23,6 +23,8 @@ So the rule is one-directional:
 dependency, a `@studio/*` import, or any workspace reaching into another by
 relative path. See [ADR-0032](adr/0032-single-repository-with-reusable-packages.md).
 
+Every workspace, one line each, with the entry points: the [code map](map.md).
+
 ## Where does my code go?
 
 | If it… | It goes in |
