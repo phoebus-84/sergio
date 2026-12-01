@@ -82,7 +82,12 @@ function readSpeeds(file: string): Speeds {
 /** What a run of `units` of `job` on `machine` should take and cost, at its cap. */
 export function estimateRented(libraryRoot: string, machine: Machine, job: string, units: number, assumed: { startSeconds: number; secondsPerUnit: number }): RentedEstimate {
   if (!machine.provision) throw new MachineError("not-rented", `${machine.name} is not rented`);
-  const measured = readSpeeds(join(libraryRoot, RENTED_SPEEDS_RELATIVE))[machine.name]?.[job];
+  const speeds = readSpeeds(join(libraryRoot, RENTED_SPEEDS_RELATIVE));
+  // This machine's own runs first; else the slowest measured run of a type it may get (another
+  // machine entry, same provider and type: a renamed or new entry starts from what was measured).
+  const byType = candidateTypes(machine).map((t) => speeds[typeKey(machine.provision!.provider, t)]?.[job]).filter((x): x is Speed => !!x);
+  const measured = speeds[machine.name]?.[job]
+    ?? (byType.length ? byType.reduce((a, b) => (a.startSeconds + a.secondsPerUnit * units >= b.startSeconds + b.secondsPerUnit * units ? a : b)) : undefined);
   const speed = measured ?? { ...assumed, runs: 0 };
   const workSeconds = units * speed.secondsPerUnit;
   const seconds = speed.startSeconds + workSeconds;
@@ -99,15 +104,36 @@ export function estimateLine(e: RentedEstimate, unitName = "units"): string {
     `at most $${e.usd.toFixed(3)} at its cap of $${e.pricePerHour}/h; the machine is deleted when the batch is done`;
 }
 
-/** Folds a run's measured times into the installation's record, half old, half new. */
-export function recordSpeed(libraryRoot: string, machine: string, job: string, measured: { startSeconds: number; secondsPerUnit: number }): void {
+/** The record's key for a provider's machine type (a GPU type, an instance type). */
+export function typeKey(provider: string, type: string): string {
+  return `${provider}:${type}`;
+}
+
+/** The types a rented machine's provision lets the provider start, as the providers name them. */
+function candidateTypes(machine: Machine): string[] {
+  const p = machine.provision as Record<string, unknown> | undefined;
+  const list = [p?.gpuTypes, p?.types].flat().filter((t): t is string => typeof t === "string");
+  return [...new Set(list)];
+}
+
+/**
+ * Folds a run's measured times into the installation's record, half old, half
+ * new: under the machine's name and, when `type` is given (provider and the
+ * type it got), under that type too, so another entry of the same type starts
+ * from it.
+ */
+export function recordSpeed(libraryRoot: string, machine: string, job: string, measured: { startSeconds: number; secondsPerUnit: number }, type?: { provider: string; type: string }): void {
   const file = join(libraryRoot, RENTED_SPEEDS_RELATIVE);
   const speeds = readSpeeds(file);
-  const old = speeds[machine]?.[job];
-  const next: Speed = old
-    ? { startSeconds: (old.startSeconds + measured.startSeconds) / 2, secondsPerUnit: (old.secondsPerUnit + measured.secondsPerUnit) / 2, runs: old.runs + 1 }
-    : { ...measured, runs: 1 };
-  speeds[machine] = { ...(speeds[machine] ?? {}), [job]: next };
+  const fold = (key: string) => {
+    const old = speeds[key]?.[job];
+    const next: Speed = old
+      ? { startSeconds: (old.startSeconds + measured.startSeconds) / 2, secondsPerUnit: (old.secondsPerUnit + measured.secondsPerUnit) / 2, runs: old.runs + 1 }
+      : { ...measured, runs: 1 };
+    speeds[key] = { ...(speeds[key] ?? {}), [job]: next };
+  };
+  fold(machine);
+  if (type) fold(typeKey(type.provider, type.type));
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(`${file}.tmp`, `${JSON.stringify({ version: 1, machines: speeds }, null, 2)}\n`);
   renameSync(`${file}.tmp`, file);
@@ -249,7 +275,7 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
     const startSeconds = (ready - Date.parse(done.lease.started)) / 1000;
     const workSeconds = Math.max(0, done.seconds - startSeconds);
     try {
-      recordSpeed(run.libraryRoot, run.machine, run.job, { startSeconds, secondsPerUnit: workSeconds / run.units });
+      recordSpeed(run.libraryRoot, run.machine, run.job, { startSeconds, secondsPerUnit: workSeconds / run.units }, { provider, type: done.lease.type });
     } catch (e) {
       console.warn(`rented speeds: ${e instanceof Error ? e.message : String(e)}`);
     }
