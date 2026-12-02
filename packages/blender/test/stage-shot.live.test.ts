@@ -8,6 +8,8 @@ import { spawnSync } from "node:child_process";
 import { runBlender } from "../src/index.js";
 import { stageShot } from "../src/stage-shot.js";
 import { stickFigure } from "./fixtures/stick-figure.js";
+import { floorGlb } from "./fixtures/floor.js";
+import { roomGlb } from "./fixtures/room.js";
 
 const live = { skip: process.env.BLENDER_LIVE !== "1", timeout: 600_000 };
 const small = { width: 128, height: 72, fps: 12, samples: 1 };
@@ -278,4 +280,65 @@ test("LIVE: a hand is brought to a mark and stays as short of one out of reach a
   await assert.rejects(one([{ take: { object: "lamp", with: "right hand" } }]), /^Error: the set has no thing named lamp for porter \(act 1, take\): its things are floor, lantern, pavement, post, table, wall$/);
   await assert.rejects(one([{ put: { object: "lantern", at: "ledge" } }]), /^Error: porter, act 1: it puts lantern down and does not have it then: it takes it first \(`take`\)$/);
   await assert.rejects(one([{ reach: { with: "right hand", mark: "handle", seconds: 2 } }, { reach: { with: "right hand", mark: "far", after: 0 }, seconds: 1 }].slice(0, 1).concat([{ take: { object: "lantern", with: "right hand" }, seconds: 0.1 } as never, { reach: { with: "right hand", mark: "far" }, seconds: 1 } as never])), /^Error: porter's right hand is asked for two things at once: lantern until .*s and far from .*s\. Give the second `after`, or the other hand$/);
+});
+
+test("LIVE: a .glb of a place is a set: players stand on its floor where it was put, it is lit by the stage, and its box is reported", live, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "stage-glb-live-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "figure.glb");
+  await writeFile(path, stickFigure());
+  // A floor six across, half a unit above its origin; one unit of it is two metres, and it is lifted a metre.
+  const set = join(root, "yard.glb");
+  await writeFile(set, floorGlb(6, 0.5));
+
+  const { report } = await stageShot({
+    outputDir: join(root, "shot"), set, setPlacement: { scale: 2, move: [0, 0, 1] }, ...small, seconds: 0.5,
+    players: [{ name: "on", path, at: [2, -1] }, { name: "off", path, at: [20, 0] }],
+  });
+  assert.deepEqual({ set: report.set, setFormat: report.setFormat, marks: report.marks, fps: report.fps, frames: report.frames }, { set: true, setFormat: "glb", marks: [], fps: 12, frames: 6 });
+  assert.deepEqual(report.setBounds, { min: [-6, -6, 2], max: [6, 6, 2] });
+  const [on, off] = report.players as [typeof report.players[0], typeof report.players[0]];
+  // On the floor where the floor is; beyond its edge there is nothing under a player, and it stands at 0.
+  assert.deepEqual([on.at, off.at], [[2, -1, 2], [20, 0, 0]]);
+  assert.equal(on.inFrame, 1);
+  // A mesh brings no light: the stage's sun, and it says so.
+  assert.match(report.notes.join(" "), /the set has no light of its own: a sun was added from beside the camera/);
+
+  await assert.rejects(
+    stageShot({ outputDir: join(root, "cam"), set, camera: "set", ...small, players: [{ name: "on", path }] }),
+    /^Error: the set has no camera of its own: ask for one in words \(view, framing\)$/,
+  );
+});
+
+test("LIVE: in a room, the camera stays inside its walls, and a player put on its table is told so", live, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "stage-room-live-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "figure.glb");
+  await writeFile(path, stickFigure());
+  // Four metres by three, with a table in the middle: a full three-quarter shot stands its camera four metres off.
+  const set = join(root, "kitchen.glb");
+  await writeFile(set, roomGlb());
+
+  const open = await stageShot({ outputDir: join(root, "open"), set, ...small, seconds: 0.5, players: [{ name: "cook", path, at: [-1.3, 1] }] });
+  const [cook] = open.report.players;
+  assert.deepEqual(cook!.at, [-1.3, 1, 0]);
+  assert.equal(cook!.inFrame, 1);
+  assert.equal(cook!.hidden, 0);
+  assert.match(open.report.notes.join(" "), /the camera was brought in front of the set's wall, from 4\.\d+ m to \d\.\d+ m of what it films, its lens widened from 50 to \d+ mm/);
+  assert.doesNotMatch(open.report.notes.join(" "), /stands on something/);
+
+  const table = await stageShot({ outputDir: join(root, "table"), set, ...small, seconds: 0.5, players: [{ name: "cook", path, at: [0, 0] }] });
+  near(table.report.players[0]!.at[2]!, 0.75, 0.01, "on the table");
+  assert.match(table.report.notes.join(" "), /cook \(at\) stands on something 0\.75 m above the floor under it, a table or a bed/);
+
+  // A place is one mesh, walls, floor and table: a walk across the room goes round the table in it, on the floor,
+  // and one out through its wall has no way.
+  const across = await stageShot({ outputDir: join(root, "across"), set, ...small, players: [{ name: "cook", path, at: [-1.5, 0], does: [{ clip: path, to: [1.5, 0] }] }] });
+  const walk = across.report.players[0]!.does[0]!;
+  assert.deepEqual([walk.round, walk.to], [["room"], [1.5, 0, 0]]);
+  assert.ok(walk.metres! > 3.05 && walk.metres! < 3.8, `the way round: ${walk.metres}`);
+  await assert.rejects(
+    stageShot({ outputDir: join(root, "out"), set, ...small, players: [{ name: "cook", path, at: [1.5, 0], does: [{ clip: path, to: [3, 0] }] }] }),
+    /^Error: cook, act 1: there is no way to 3, 0 round room \(looked for within 4 m\)\./,
+  );
 });

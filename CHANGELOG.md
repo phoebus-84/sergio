@@ -23,6 +23,25 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 
 ### Added
 
+- **A film's location in three dimensions.** A place many shots return to
+  can be made once, from pictures of it, and every angle taken from it
+  (ADR-0057). `pva_location_set` poses the pictures, `pva_location_views`
+  renders the place from other sides (stills, and a plate), `pva_location_splat`
+  makes a Gaussian splat — a draft first, the refined one only on your word —
+  and `pva_location_mesh` a GLB. `pva_stage_shot` takes that GLB as its set
+  (`locationSet`, or any `.glb` of a place as `set`), with `setScale`,
+  `setTurn` and `setMove`. It is World Labs Atlas, paid, on the film's
+  budget: set `WLT_API_KEY` (the name Atlas's own tools read) in your
+  environment or the untracked `.env`, and say your plan and your rate
+  card's prices in `library/.render/worldlabs-atlas.json`. Views are 720p at
+  most: references and plates, not final picture. **It has run against the
+  real service once**, posing, a draft splat and a mesh of a kitchen; views,
+  a refined splat and cancelling have not, so make their first run small
+  ([running](docs/running.md#a-location-s-3d-set)). A set's mesh says where
+  its floor is and where the floor is open; on the stage, the camera stays
+  inside a place's walls.
+  `@av/worldlabs-atlas` is the reusable client; the capabilities are
+  `world.reconstruct`, `world.mesh` and `world.render`.
 - **Your other machines, declared once.** `library/.render/machines.json`
   (`AVG_MACHINES` names another file) says which machines you have, how SSH
   reaches each (an alias of your SSH config), what each is for (`remotion`,
