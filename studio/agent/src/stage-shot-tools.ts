@@ -269,7 +269,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       }), { minItems: 1, maxItems: STAGE_SHOT_LIMITS.players, description: "Who is in the picture" }),
       setCamera: Type.Optional(Type.Boolean({ default: false, description: "Film with the set's own camera, as the set moves it. Then view, framing, on and follow are not used" })),
       view: Type.Optional(StringEnum(SHOT_CAMERAS as unknown as [ShotCamera, ...ShotCamera[]], { default: RIG_SHOT_DEFAULTS.camera, description: "Where the camera stands, seen from the audience's side of the stage" })),
-      framing: Type.Optional(StringEnum(STAGE_FRAMINGS as unknown as [StageFraming, ...StageFraming[]], { description: "wide: everyone with air around them. full, medium (waist up), close (head and shoulders): of the tallest it is on. Default wide, or full for one player" })),
+      framing: Type.Optional(StringEnum(STAGE_FRAMINGS as unknown as [StageFraming, ...StageFraming[]], { description: "wide: everyone with air around them. full, medium (waist up), close (head and shoulders): of the tallest it is on, each head held whole. Default wide, or full for one player" })),
       on: Type.Optional(Type.Array(Type.String(), { description: "The players the camera is about, by name. Default: all of them" })),
       follow: Type.Optional(Type.Boolean({ default: true, description: "The camera goes with the players it is on. false: it stays, and holds everywhere they go" })),
       seconds: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: RIG_SHOT_LIMITS.seconds, description: "How long. Default: until the last player has done all it does" })),

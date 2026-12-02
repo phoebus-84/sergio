@@ -20,8 +20,10 @@ from pathlib import Path
 
 import bpy
 import mathutils
+from bpy_extras.object_utils import world_to_camera_view
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import body as anatomy  # noqa: E402
 
 cfg = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 OUT = Path(cfg["outputDir"])
@@ -34,6 +36,9 @@ VIEWS = {"front": FRONT, "three-quarter": FRONT + SIDE * 0.75, "side": SIDE, "ba
 # How much of the body's height a frame holds, the height it is aimed at (both in heights of the body),
 # and how much of the body's width it must hold whatever its shape: a tall frame is not let cut the shoulders.
 FRAMINGS = {"full": (1.3, 0.5, 1.25), "medium": (0.62, 0.72, 0.8), "close": (0.36, 0.86, 0.55)}
+# Whatever the framing, the whole head is held, from its bone's root to its top, with this share of its height
+# above and below it: a close-up made for a grown body, whose head is an eighth of it, cuts the chin of a toy's.
+HEAD_ROOM = 0.25
 
 
 def colour(text):
@@ -119,6 +124,9 @@ def main():
     tall = high.z - low.z
     wide = abs((high - low).dot(SIDE))
     centre = (low + high) / 2
+    # The head, from its bone's root up to the top of the body.
+    head = arm.pose.bones.get(face["head"]["bone"]) if cfg.get("face") else anatomy.find_head(arm, SIDE, low, high)
+    head_base = (arm.matrix_world @ head.head).z if head else None
 
     if action:
         arm.animation_data_create()
@@ -145,6 +153,11 @@ def main():
     width, height = cfg["width"], cfg["height"]
     share, aim, across = FRAMINGS[cfg["framing"]]
     held = max(tall * share, wide * across * height / width)
+    middle = low.z + tall * aim
+    if head:
+        room = (high.z - head_base) * HEAD_ROOM
+        bottom, top = min(middle - held / 2, head_base - room), max(middle + held / 2, high.z + room)
+        held, middle = top - bottom, (top + bottom) / 2
     data = bpy.data.cameras.new("camera")
     data.lens = 85 if cfg["framing"] == "close" else 50
     data.sensor_fit = "VERTICAL"
@@ -155,7 +168,7 @@ def main():
     scene.collection.objects.link(camera)
     scene.camera = camera
     view = mathutils.Vector(VIEWS[cfg["camera"]]).normalized()
-    target = mathutils.Vector((centre.x, centre.y, low.z + tall * aim))
+    target = mathutils.Vector((centre.x, centre.y, middle))
     # A little above what it looks at, so the ground is seen and the face is not looked up at.
     offset = view * distance + UP * distance * 0.12
     def place(at):
@@ -221,8 +234,14 @@ def main():
 
     (OUT / "frames").mkdir()
     travel = 0.0
+    framed = None
     for index in range(frames):
         travel = max(travel, pose(index))
+        if index == 0 and head:
+            # Where the head's root and its top are in the first frame, in shares of the picture's height from its bottom.
+            bpy.context.view_layer.update()
+            root = arm.matrix_world @ head.head
+            framed = {"base": round(world_to_camera_view(scene, camera, root).y, 3), "top": round(world_to_camera_view(scene, camera, root + UP * (high.z - head_base)).y, 3)}
         scene.render.filepath = str(OUT / "frames" / f"{index + 1:06d}.png")
         bpy.ops.render.render(write_still=True)
 
@@ -260,6 +279,7 @@ def main():
         # How far the body goes over the ground, in its own heights.
         "travel": round(travel / max(tall, 1e-9), 2),
         "body": {"tall": round(tall, 3), "wide": round(wide, 3)},
+        **({"head": framed} if framed else {}),
         "engine": scene.render.engine, "blender": bpy.app.version_string,
         **({"face": {"areas": areas, "turned": turned, "flattened": flattened, "notes": face_notes}} if applied else {}),
     }, indent=2) + "\n")

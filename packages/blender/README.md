@@ -136,7 +136,10 @@ const { mediaPath, report } = await rigShot({
 
 The camera, the light and the ground are made from the body's own size and
 the way it faces; the camera keeps the body in frame as it travels unless
-`follow` is false. Frames are rendered with Eevee and joined by FFmpeg into
+`follow` is false. Whatever the framing, the whole head is held, from its
+bone's root to its top with a quarter of its height around it, so a close
+shot of a big-headed toy does not cut its chin; the report's `head` says
+where it is in the first frame, in shares of the picture's height. Frames are rendered with Eevee and joined by FFmpeg into
 an H.264 file with no sound. No script comes with a request, so it asks for
 no `trustedInput`. One character on an empty stage.
 
@@ -194,6 +197,7 @@ const { mediaPath, report } = await stageShot({
 - **The camera** is the set's own, or made from the size of the players it
   is on and where they stand. It goes with them and keeps its framing,
   nearer as they come together; told to stay, it holds everywhere they go.
+  Each head it is on is held whole, as in `rigShot`.
 - **Between clips a body stands.** A two-legged body that plays nothing —
   before its first clip, between two, after its last — has its arms brought
   down from its rig's A- or T-pose to 75° below the horizontal, or less low

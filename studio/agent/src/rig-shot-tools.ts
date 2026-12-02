@@ -60,7 +60,7 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       role: Type.Optional(Type.String({ description: "A role of the series' cast (pva_cast), in place of rigPath: the released rig the role pins is filmed" })),
       clip: Type.Optional(Type.String({ description: "One of the rig's clips, by name: the <name> of <rig>.clip.<name>.glb, or one of the actions of the role's form. Without it the character stands at rest" })),
       camera: Type.Optional(StringEnum(SHOT_CAMERAS as unknown as [ShotCamera, ...ShotCamera[]], { default: RIG_SHOT_DEFAULTS.camera, description: "Where the camera stands, seen from the body" })),
-      framing: Type.Optional(StringEnum(SHOT_FRAMINGS as unknown as [ShotFraming, ...ShotFraming[]], { default: RIG_SHOT_DEFAULTS.framing, description: "full: the whole body. medium: from the waist up. close: head and shoulders" })),
+      framing: Type.Optional(StringEnum(SHOT_FRAMINGS as unknown as [ShotFraming, ...ShotFraming[]], { default: RIG_SHOT_DEFAULTS.framing, description: "full: the whole body. medium: from the waist up. close: head and shoulders. Each holds the whole head, however big" })),
       follow: Type.Optional(Type.Boolean({ default: true, description: "The camera keeps the body in frame as it travels. false: the camera stays and the body may walk out" })),
       seconds: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: RIG_SHOT_LIMITS.seconds, description: "How long. Default: the clip once, or two seconds for a body at rest" })),
       loops: Type.Optional(Type.Integer({ minimum: 1, maximum: RIG_SHOT_LIMITS.loops, description: "How many times the clip is played, when seconds is not given" })),

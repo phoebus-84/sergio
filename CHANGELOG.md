@@ -360,6 +360,13 @@ something. `0.1.0` was never tagged: it is whatever `main` was before this.
 
 ### Fixed
 
+- **A close shot no longer cuts the chin of a big-headed character.** In
+  `pva_rig_shot` and `pva_stage_shot` every framing holds the whole head,
+  from its bone's root to its top with a quarter of its height around it:
+  `close` was made for a grown body, whose head is an eighth of it, and put
+  the mouth of a figure whose head is a third on the edge of the picture. A
+  grown body's framing is unchanged. The report says where each head is in
+  the first frame (`head`).
 - **Two processes writing one cut.** The gateway and the agent could both read
   a revision, both pass the check and both write the next one; the second
   replaced the first unseen. The read, the check and the write are now held

@@ -20,9 +20,15 @@ import { checkShotFace, faceSeen, resolveShotFace, type ShotFace, type ShotFaceR
 
 export const SHOT_CAMERAS = ["front", "three-quarter", "side", "back"] as const;
 export type ShotCamera = (typeof SHOT_CAMERAS)[number];
-/** full: the whole body. medium: from the waist up. close: head and shoulders. */
+/** full: the whole body. medium: from the waist up. close: head and shoulders. Each holds the whole head, however big it is. */
 export const SHOT_FRAMINGS = ["full", "medium", "close"] as const;
 export type ShotFraming = (typeof SHOT_FRAMINGS)[number];
+
+/** Where a head is in a picture: its bone's root and its top, as shares of the picture's height from its bottom. */
+export interface FramedHead {
+  base: number;
+  top: number;
+}
 
 export interface RigShotRequest {
   /** A rigged binary glTF: the rig, to film it standing; or one of its clips, to film it moving. */
@@ -67,6 +73,8 @@ export interface RigShotReport {
   /** How far the body goes over the ground, in its own heights. */
   travel: number;
   body: { tall: number; wide: number };
+  /** Where the head's bone starts and the top of the head are in the first frame, as shares of the picture's height from its bottom. Absent when no head bone was found. */
+  head?: FramedHead;
   engine: string;
   blender: string;
   face?: ShotFaceReport;

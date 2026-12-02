@@ -139,10 +139,7 @@ def head_of(arm, skin):
     corners = [skin.matrix_world @ mathutils.Vector(c) for c in skin.bound_box]
     low = mathutils.Vector([min(c[i] for c in corners) for i in range(3)])
     high = mathutils.Vector([max(c[i] for c in corners) for i in range(3)])
-    roles = body.read_roles(arm, RIGHT, low, high)
-    bone = roles.get("head")
-    if bone is None:
-        bone = next((b for b in arm.pose.bones if b.name.lower() in ("head", "head_jnt", "mixamorig:head")), None)
+    bone = body.find_head(arm, RIGHT, low, high)
     if bone is None:
         raise RuntimeError("no head bone found in the rig: no head to draw a face on")
     names = [b.name for b in [bone.bone] + list(bone.bone.children_recursive)]

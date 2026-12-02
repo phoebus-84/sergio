@@ -41,7 +41,7 @@ import { joinFrames, nonempty } from "./frames.js";
 import { blenderExecutable, probe } from "./index.js";
 import { runProcess } from "./process.js";
 import { RIG_FACINGS, type RigClipThrough, type RigFacing } from "./rig-sheet.js";
-import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS, SHOT_CAMERAS, type ShotCamera } from "./rig-shot.js";
+import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS, SHOT_CAMERAS, type FramedHead, type ShotCamera } from "./rig-shot.js";
 import { DIRECTIONS, type FaceFrame } from "@av/face";
 import { checkShotFace, faceSeen, resolveShotFace, SHOT_FACE_LIMITS, type ShotFace } from "./face-make.js";
 
@@ -233,6 +233,8 @@ export interface StagePlayerReport {
   at: [number, number, number];
   turn: number;
   tall: number;
+  /** Where its head's bone starts and the top of it are in the first frame, as shares of the picture's height from its bottom. Absent when no head bone was found. */
+  head?: FramedHead;
   does: StageActReport[];
   /** When it has done all it does. */
   ends: number;

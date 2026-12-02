@@ -58,6 +58,8 @@ VIEWS = {"front": FRONT, "three-quarter": FRONT + SIDE * 0.75, "side": SIDE, "ba
 # As rig-shot.py: the share of the tallest player's height a frame holds, the height it is aimed at,
 # and the share of the players' width it must hold whatever its shape. wide leaves air around them.
 FRAMINGS = {"wide": (1.9, 0.5, 1.6), "full": (1.3, 0.5, 1.25), "medium": (0.62, 0.72, 1.1), "close": (0.36, 0.86, 1.0)}
+# As rig-shot.py: whatever the framing, each head it is on is held whole, with this share of its height above and below it.
+HEAD_ROOM = 0.25
 # A camera in a model of a place stays this far in front of the first wall between it and what it films,
 # and its lens widens down to this to keep the framing asked for.
 WALL_MARGIN = 0.15
@@ -458,6 +460,9 @@ def main():
             if head is None:
                 fail(f"{player['name']}'s face was made for a head bone '{record['head']['bone']}' its skeleton does not have")
             plan["face"] = {"record": record, "drawing": drawing, "skin": face_layer.skin_of(body, [], hide=False), "head": head, "notes": []}
+        # Its head, from its bone's root up to the top of the body, in heights above its feet.
+        bone = (plan["face"]["head"] if plan["face"] else anatomy.find_head(arm, SIDE, low, high)) if arm else None
+        plan["head"] = {"bone": bone.name, "base": (arm.matrix_world @ bone.head).z - low.z, "top": high.z - low.z} if bone else None
         if abs(low.z) > max(plan["tall"], 1e-6) * 0.05:
             notes.append(f"{player['name']} does not stand on the ground in its own file (its lowest point is at {low.z:.2f}): it was put on its mark by its lowest point")
 
@@ -1001,8 +1006,15 @@ def main():
             depth = [spot.dot(view) for _plan, spot in stood]
             centre = across_axis * ((max(reach) + min(reach)) / 2) + view * ((max(depth) + min(depth)) / 2)
             held = max(tall * share, (max(reach) - min(reach)) * across * height / width)
-            distance = (held / 2) / math.tan(math.atan(12 / data.lens)) + (max(depth) - min(depth)) / 2
-            return mathutils.Vector((centre.x, centre.y, min(spot.z for _plan, spot in stood) + tall * aim)), distance
+            middle = min(spot.z for _plan, spot in stood) + tall * aim
+            bottom, top = middle - held / 2, middle + held / 2
+            for plan, spot in stood:
+                if plan["head"]:
+                    base, crown = spot.z + plan["head"]["base"], spot.z + plan["head"]["top"]
+                    room = (crown - base) * HEAD_ROOM
+                    bottom, top = min(bottom, base - room), max(top, crown + room)
+            distance = ((top - bottom) / 2) / math.tan(math.atan(12 / data.lens)) + (max(depth) - min(depth)) / 2
+            return mathutils.Vector((centre.x, centre.y, (top + bottom) / 2)), distance
 
         def wall(target, way):
             """How far from what it films a camera can stand along way before something of the set is in between."""
@@ -1327,6 +1339,11 @@ def main():
             # Its chest: is it in the picture, and is anything of the set between it and the camera.
             chest = mathutils.Vector((spot.x, spot.y, plan["handle"].location.z + plan["feet"] + plan["tall"] * 0.7))
             u, v, ahead = world_to_camera_view(scene, camera, chest)
+            if index == 0 and plan["head"]:
+                # Where its head's root and its top are in the first frame, in shares of the picture's height from its bottom.
+                root = plan["arm"].matrix_world @ plan["arm"].pose.bones[plan["head"]["bone"]].head
+                top = root + UP * (plan["head"]["top"] - plan["head"]["base"])
+                plan["framed"] = {"base": round(world_to_camera_view(scene, camera, root).y, 3), "top": round(world_to_camera_view(scene, camera, top).y, 3)}
             if 0 <= u <= 1 and 0 <= v <= 1 and ahead > 0:
                 seen[name]["in"] += 1
                 way = chest - eye
@@ -1454,6 +1471,7 @@ def main():
             "at": [round(v, 3) for v in plan["start"]],
             "turn": round(first_turn(plan), 1),
             "tall": round(plan["tall"], 3),
+            **({"head": plan["framed"]} if plan.get("framed") else {}),
             "does": told(plan),
             "ends": round(plan["ends"], 3),
             # How far it goes over the ground, in metres.

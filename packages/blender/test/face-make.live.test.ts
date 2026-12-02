@@ -93,6 +93,20 @@ test("LIVE: in a shot, the face says what its frames say: the mouth opens where 
   assert.ok(Math.min(...side.report.face!.turned) >= 80, `side: ${side.report.face!.turned}`);
 });
 
+test("LIVE: a close shot holds the whole head of a figure whose head is a third of its height, alone and on a stage", live, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "face-close-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // The head is 0.5 m of the figure's 1.4, from its bone's root at the chin: a close-up made for a grown body cuts it under the mouth.
+  const path = faceHead(root, false);
+  const roomy = (head: { base: number; top: number } | undefined, what: string) =>
+    assert.ok(head && head.base >= 0.05 && head.top <= 0.95, `${what}: the head from ${head?.base} to ${head?.top} of the picture's height`);
+  const small = { width: 160, height: 90, fps: 12, samples: 1 };
+  const alone = await rigShot({ path, outputDir: join(root, "alone"), ...small, seconds: 0.25, camera: "front", framing: "close" });
+  roomy(alone.report.head, "alone");
+  const staged = await stageShot({ outputDir: join(root, "stage"), ...small, camera: { view: "front", framing: "close", follow: false }, players: [{ name: "a", path, does: [{ seconds: 0.25 }] }] });
+  roomy(staged.report.players[0]!.head, "on a stage");
+});
+
 test("LIVE: on a stage, two faces speak in turn, each mouth measured apart, and one looks at the other with its eyes and its head", live, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "face-stage-live-"));
   t.after(() => rm(root, { recursive: true, force: true }));

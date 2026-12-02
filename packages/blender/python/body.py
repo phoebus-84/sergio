@@ -92,6 +92,12 @@ def read_roles(arm, side, low, high):
     return roles
 
 
+def find_head(arm, side, low, high):
+    """A skeleton's head bone, by its name, or None."""
+    found = read_roles(arm, side, low, high).get("head")
+    return found or next((b for b in arm.pose.bones if b.name.lower() in ("head", "head_jnt", "mixamorig:head")), None)
+
+
 def is_biped(roles):
     return all(f"{role}.{side}" in roles for role in ("upperArm", "thigh") for side, _ in SIDES)
 
