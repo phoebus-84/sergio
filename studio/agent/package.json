@@ -59,6 +59,7 @@
   },
   "dependencies": {
     "@av/blender": "workspace:*",
+    "@av/face": "workspace:*",
     "@av/terminal-recorder": "workspace:*",
     "@av/archive-media": "workspace:*",
     "@av/audio-edit": "workspace:*",

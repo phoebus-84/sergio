@@ -39,6 +39,8 @@ import { CLIP_NAME, resolveRig } from "./rig-source.js";
 import { THROUGH_MARK, throughText } from "./rig-sheet-tools.js";
 import { guardEpisodePath, guardPath } from "./trust-guards.js";
 import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
+import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords, type Line } from "./face-shots.js";
+import { restFrame } from "@av/face";
 
 export const STAGE_SHOT_TOOL = "pva_stage_shot";
 
@@ -69,7 +71,7 @@ export interface StagedPlayer {
   name: string;
   /** How its place was asked for, at the start and in each act: a mark's name is said by name. */
   at?: string;
-  does: { clip?: string; to?: string; towards?: string; turn?: number }[];
+  does: { clip?: string; to?: string; towards?: string; turn?: number; says?: string }[];
   who: string;
 }
 
@@ -103,6 +105,7 @@ export function describeStageShot(report: StageShotReport, staged: readonly Stag
       }
       const turns = how.towards ? `turns to ${how.towards}` : how.turn !== undefined ? `turns to ${how.turn}°` : null;
       const touch = touchText(player.name, player.tall, act, warnings);
+      if (how.says) return `says "${how.says}" (${secs(act.seconds)})${turns ? `, ${turns.replace("turns", "turned")}` : ""}${touch}`;
       if (clip) return `${clip} for ${secs(act.seconds)}${turns ? `, ${turns.replace("turns", "turned")}` : ""}${touch}`;
       if (touch) return `${touch.slice(2)}${turns ? `, ${turns.replace("turns", "turned")}` : ""} (${secs(act.seconds)})`;
       return turns ? `${turns} (${secs(act.seconds)})` : `waits ${secs(act.seconds)}`;
@@ -233,6 +236,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
         faces: Type.Optional(StringEnum(RIG_FACINGS as unknown as [RigFacing, ...RigFacing[]], { description: "For a rigPath: which way the body faces in its file. Default +z. A released one faces +z" })),
         at: Type.Optional(Type.String({ description: "Where it starts: a mark's name, or \"x, y\" in metres. Default the middle of the stage" })),
         ...TURN,
+        face: Type.Optional(Type.String({ description: "For a rigPath: the face made on its rig with pva_make_face, artifacts/face/<name>. A role wears the face released with its rig" })),
         does: Type.Optional(Type.Array(Type.Object({
           clip: Type.Optional(Type.String({ description: "One of the player's clips, by name: an action of the role's form, or the <name> of <rig>.clip.<name>.glb" })),
           loops: Type.Optional(Type.Integer({ minimum: 0, maximum: RIG_SHOT_LIMITS.loops, description: "How many times the clip is played. Default 1. 0, on the last act only: for as long as the shot lasts" })),
@@ -258,11 +262,14 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
             at: Type.String({ description: "Where it is put, by its lowest point: a mark's name (at the mark's height: a table top), or \"x, y\" on the floor" }),
             after: Type.Optional(Type.Number({ minimum: 0, maximum: RIG_SHOT_LIMITS.seconds, description: "Seconds into the act at which the hand starts for the place. Default 0" })),
           }, { description: "Put down what it has in a hand: it stays where it is put" })),
+          says: Type.Optional(Type.String({ description: "A take it says in this act (its id in takes.json, aligned): its face moves with it and the act lasts as long. Needs a face" })),
+          feels: Type.Optional(Type.String({ description: "Its feeling from this act on: \"happy\" or \"happy:0.8\"; with `says`, over the line: \"happy@0,asking@1.6\". Needs a face" })),
+          looks: Type.Optional(Type.String({ description: "Where its eyes look from this act on: camera, a direction (left, up-left…), or another player by name — the head turns for what the eyes cannot reach. Needs a face" })),
         }), { maxItems: STAGE_SHOT_LIMITS.acts, description: "What it does, one thing after another. Without it, it stands" })),
       }), { minItems: 1, maxItems: STAGE_SHOT_LIMITS.players, description: "Who is in the picture" }),
       setCamera: Type.Optional(Type.Boolean({ default: false, description: "Film with the set's own camera, as the set moves it. Then view, framing, on and follow are not used" })),
       view: Type.Optional(StringEnum(SHOT_CAMERAS as unknown as [ShotCamera, ...ShotCamera[]], { default: RIG_SHOT_DEFAULTS.camera, description: "Where the camera stands, seen from the audience's side of the stage" })),
-      framing: Type.Optional(StringEnum(STAGE_FRAMINGS as unknown as [StageFraming, ...StageFraming[]], { description: "wide: everyone with air around them. full, medium (waist up), close (head and shoulders): of the tallest it is on. Default wide, or full for one player" })),
+      framing: Type.Optional(StringEnum(STAGE_FRAMINGS as unknown as [StageFraming, ...StageFraming[]], { description: "wide: everyone with air around them. full, medium (waist up), close (head and shoulders): of the tallest it is on, each head held whole. Default wide, or full for one player" })),
       on: Type.Optional(Type.Array(Type.String(), { description: "The players the camera is about, by name. Default: all of them" })),
       follow: Type.Optional(Type.Boolean({ default: true, description: "The camera goes with the players it is on. false: it stays, and holds everywhere they go" })),
       seconds: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: RIG_SHOT_LIMITS.seconds, description: "How long. Default: until the last player has done all it does" })),
@@ -319,6 +326,11 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
         throw new Error("the set's own camera is not asked for in words: leave view, framing, on and follow out, or setCamera");
       }
 
+      // A line is drawn at the shot's frame rate: a .blend set has its own, which only Blender reads.
+      const speaking = params.players.some((player) => (player.does ?? []).some((act) => act.says !== undefined));
+      if (speaking && params.fps === undefined && setFull !== undefined && /\.blend$/i.test(setFull)) throw new Error("a line on a set is drawn at the film's frame rate: give `fps`");
+      const fps = params.fps ?? 24;
+      const lines: { player: number; act: number; name: string; line: Line; holdsTo?: number }[] = [];
       // Who is in the picture: each player's body and the clips it is asked for.
       const players: StagePlayer[] = [];
       const staged: StagedPlayer[] = [];
@@ -328,7 +340,24 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
         const name = player.name ?? player.role ?? basename(player.rigPath!).replace(/\.glb$/i, "");
         if (!SAFE_NAME.test(name)) throw new Error(`player ${index + 1}: give it a name in letters, digits, underscores and hyphens (${name} is not one)`);
         if (rig.stood && player.faces !== undefined && player.faces !== "+z") throw new Error(`${name}: a released rig faces +z: leave \`faces\` out`);
+        const face = await faceOf(LIBRARY_ROOT, params, dir, rig, player.face);
+        if (!face && (player.does ?? []).some((act) => act.says !== undefined || act.feels !== undefined || act.looks !== undefined)) throw noFace(name);
         const clips: Record<string, { file: string; sha256: string }> = {};
+        // What the face does in an act: a line (where it looks is the act's, not the line's), a feeling, a look.
+        // A feeling holds from its act on: a line with none of its own is said in it, and a line's own last one stays after it.
+        let feeling: string | undefined;
+        const faceAct = (act: { says?: string; feels?: string; looks?: string }, number: number): Pick<StageAct, "says" | "feels" | "looks"> => {
+          if (!face) return {};
+          const feels = act.feels ?? (act.says !== undefined ? feeling : undefined);
+          const said = act.says !== undefined ? lineOf(dir, act.says, { role: rig.cast?.role ?? name, ...(feels ? { feels } : {}), fps, name: `${params.shotId}.${act.says}` }) : null;
+          if (said) lines.push({ player: index, act: number, name, line: said, ...(face.holdsTo !== undefined ? { holdsTo: face.holdsTo } : {}) });
+          if (act.feels !== undefined) feeling = said ? feelingAfter(act.feels, said.built.audioSeconds) : act.feels;
+          return {
+            ...(said ? { says: { frames: said.frames } } : {}),
+            ...(act.feels !== undefined ? { feels: restOf(feeling) } : {}),
+            ...(act.looks !== undefined ? { looks: act.looks } : {}),
+          };
+        };
         const does: StageAct[] = (player.does ?? []).map((act, number) => {
           if (act.clip !== undefined && !CLIP_NAME.test(act.clip)) throw new Error(`${name}, act ${number + 1}: clip is the name of one of its clips: letters, digits, dots, underscores and hyphens`);
           const clip = act.clip !== undefined ? rig.clip(act.clip) : null;
@@ -337,18 +366,21 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
             ...(clip ? { clip: clip.full } : {}), ...(act.loops !== undefined ? { loops: act.loops } : {}), ...(act.seconds !== undefined ? { seconds: act.seconds } : {}),
             ...(act.to !== undefined ? { to: placeOf(act.to) } : {}), ...(act.turn !== undefined ? { turn: act.turn } : {}), ...(act.towards !== undefined ? { towards: act.towards } : {}),
             ...(act.reach !== undefined ? { reach: act.reach } : {}), ...(act.take !== undefined ? { take: act.take } : {}), ...(act.put !== undefined ? { put: { ...act.put, at: placeOf(act.put.at) } } : {}),
+            ...faceAct(act, number),
           };
         });
         players.push({
           name, path: rig.rigFull, ...(player.faces ? { faces: player.faces } : {}), ...(player.at !== undefined ? { at: placeOf(player.at) } : {}),
+          // Each face blinks on its own.
+          ...(face ? { face: { files: face.files, rest: restFrame(), seed: 41 + index } } : {}),
           ...(player.turn !== undefined ? { turn: player.turn } : {}), ...(player.towards !== undefined ? { towards: player.towards } : {}), does,
         });
         staged.push({
           name, ...(player.at !== undefined ? { at: player.at } : {}),
-          does: (player.does ?? []).map((act) => ({ ...(act.clip ? { clip: act.clip } : {}), ...(act.to ? { to: act.to } : {}), ...(act.towards ? { towards: act.towards } : {}), ...(act.turn !== undefined ? { turn: act.turn } : {}) })),
+          does: (player.does ?? []).map((act) => ({ ...(act.clip ? { clip: act.clip } : {}), ...(act.to ? { to: act.to } : {}), ...(act.towards ? { towards: act.towards } : {}), ...(act.turn !== undefined ? { turn: act.turn } : {}), ...(act.says !== undefined ? { says: act.says } : {}) })),
           who: rig.cast ? `the role ${rig.cast.role}: ${rig.cast.character} as "${rig.cast.form}" ${rig.cast.release}` : rig.rigShown,
         });
-        kept.push({ name, ...(rig.cast ? { cast: rig.cast } : {}), rig: rig.rigShown, rigSha256: fileSha(rig.rigFull), ...(Object.keys(clips).length ? { clips } : {}), asked: player });
+        kept.push({ name, ...(rig.cast ? { cast: rig.cast } : {}), rig: rig.rigShown, rigSha256: fileSha(rig.rigFull), ...(Object.keys(clips).length ? { clips } : {}), ...(face ? { face: { dir: face.shown, says: [] as unknown[] } } : {}), asked: player });
       }
 
       const videoDir = join(dir, "assets", "video");
@@ -378,6 +410,24 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
         copyFileSync(mediaPath, videoFull);
         const bytes = readFileSync(videoFull);
         const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
+        // Every line on one track as long as the shot, at the moment its act began; each mouth measured against its voice.
+        const said = lines.map((entry) => {
+          const played = report.players.find((one) => one.name === entry.name)!;
+          const from = played.does[entry.act]!.from;
+          const sync = played.face ? syncOf(entry.line, played.face.areas, report.fps, from) : null;
+          (kept[entry.player]!.face as { says: unknown[] }).says.push({ take: entry.line.take, act: entry.act + 1, from, timeline: entry.line.timeline, timelineSha256: entry.line.timelineSha256, sync });
+          return { ...entry, from, sync };
+        });
+        const speech = said.length ? `${params.shotId}.speech.wav` : null;
+        if (speech) await speechTrack(said.map((entry) => ({ audio: entry.line.built.audio, at: entry.from })), report.seconds, join(videoDir, speech), signal);
+        const faceLines = [
+          ...(speech ? [`   its sound: assets/video/${speech} — ${said.map((entry) => `"${entry.line.take}" at ${entry.from} s`).join(", ")}; as long as the shot: lay it with the clip`] : []),
+          ...said.flatMap((entry) => [
+            entry.sync ? syncWords(entry.line.take, entry.sync).replace(`the line "${entry.line.take}"`, `the line "${entry.line.take}" (${entry.name}, from ${entry.from} s)`) : `   the line "${entry.line.take}" (${entry.name}): not measured`,
+            ...turnedWords(entry.name, entry.line.take, report.players.find((one) => one.name === entry.name)?.face?.turned, report.fps, entry.from, entry.line.built.audioSeconds, entry.holdsTo),
+          ]),
+          ...report.players.filter((one) => one.face && Math.abs(one.face.head.yaw) >= 5).map((one) => `   ${one.name} turned its head ${Math.round(Math.abs(one.face!.head.yaw))}° to look`),
+        ];
         writeFileSync(provenancePath, `${JSON.stringify({
           version: 1, tool: STAGE_SHOT_TOOL, file: `${params.shotId}.mp4`, sha256: sha256(bytes), bytes: bytes.length,
           // Who played and from which files, as they were asked for; the report below says what each did.
@@ -390,7 +440,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           madeAt: new Date().toISOString(),
         }, null, 2)}\n`);
         return {
-          content: [{ type: "text" as const, text: [...describeStageShot(report, staged, `assets/video/${params.shotId}.mp4`, bytes.length / 1024 / 1024, setShown ?? null), ...placeLines(where, machine)].join("\n") }],
+          content: [{ type: "text" as const, text: [...describeStageShot(report, staged, `assets/video/${params.shotId}.mp4`, bytes.length / 1024 / 1024, setShown ?? null), ...faceLines, ...placeLines(where, machine)].join("\n") }],
           details: { outputPath: videoFull, provenancePath, report } as unknown as Record<string, unknown>,
         };
       } finally {

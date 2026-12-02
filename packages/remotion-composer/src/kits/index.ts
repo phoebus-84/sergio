@@ -17,6 +17,7 @@ import {kit as warp100} from './warp/1.0.0.js';
 import {kit as room100} from './room/1.0.0.js';
 import {kit as panel100} from './panel/1.0.0.js';
 import {kit as interprete110} from './interprete/1.1.0.js';
+import {kit as interprete120} from './interprete/1.2.0.js';
 import {kit as panel110} from './panel/1.1.0.js';
 import {kit as textStack100} from './text-stack/1.0.0.js';
 import {kit as timeline100} from './timeline/1.0.0.js';
@@ -39,7 +40,7 @@ export type {KitContext, KitExample, KitProfile, KitSound, KitVersion} from './t
 /** Every released kit version. Adding a version: import it here, then `npm run kits:lock`. */
 export const KIT_VERSIONS: readonly KitVersion[] = Object.freeze([
   still100, clip100, captions100, captions110,
-  brandMark200, blockTitle100, figureTitle100, verseBar100, cover100, chapterOpener100, warp100, room100, panel100, interprete110,
+  brandMark200, blockTitle100, figureTitle100, verseBar100, cover100, chapterOpener100, warp100, room100, panel100, interprete110, interprete120,
   panel110, textStack100, timeline100, storyFx100, wordTracks100, interlinear100, monitorWall100, summary100, progress100,
   merge100, cards100, stack100, oxymoron100, simile100, syllables100, rhymes100,
 ]);

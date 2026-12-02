@@ -19,11 +19,11 @@ import { sha256FileCached } from "./files.js";
 import { mirrorPath, PROTOCOL_VERSION, RenderWorkerError, type ManifestEntry } from "./protocol.js";
 import type { JobFile } from "./files.js";
 
-export const BLENDER_KINDS = ["rig-shot", "rig-sheet", "stage-shot", "render"] as const;
+export const BLENDER_KINDS = ["rig-shot", "rig-sheet", "stage-shot", "face-make", "render"] as const;
 export type BlenderKind = (typeof BLENDER_KINDS)[number];
 
 /** What changes a Blender job's result or how the engine runs it: changes here must be committed first. */
-export const BLENDER_CODE = ["packages/blender", "packages/render-worker", "packages/machines", "package.json", "bun.lock"];
+export const BLENDER_CODE = ["packages/blender", "packages/face", "packages/render-worker", "packages/machines", "package.json", "bun.lock"];
 
 /** The token a result's paths in the engine's output directory are written with, in an answer. */
 export const OUT = "out";
@@ -61,9 +61,12 @@ type Slot = { get: () => unknown; set: (value: string) => void; what: string };
 export function fileSlots(kind: BlenderKind, request: Record<string, any>): Slot[] {
   const slot = (holder: Record<string, any>, key: string, what: string): Slot[] =>
     holder && holder[key] !== undefined ? [{ get: () => holder[key], set: (v) => { holder[key] = v; }, what }] : [];
+  // A face drawn on a head: its record and its two images, each named.
+  const face = (holder: Record<string, any>, who: string): Slot[] =>
+    ["face", "base", "masks"].flatMap((key) => slot(holder?.face?.files, key, `${who}'s face (${key})`));
   switch (kind) {
     case "rig-shot":
-      return slot(request, "path", "the body");
+      return [...slot(request, "path", "the body"), ...face(request, "the body")];
     case "rig-sheet":
       return [
         ...slot(request, "rigPath", "the rig"),
@@ -74,9 +77,12 @@ export function fileSlots(kind: BlenderKind, request: Record<string, any>): Slot
         ...slot(request, "set", "the set"),
         ...((request.players ?? []) as Record<string, any>[]).flatMap((player) => [
           ...slot(player, "path", `${player.name}'s body`),
+          ...face(player, player.name),
           ...((player.does ?? []) as Record<string, any>[]).flatMap((act, i) => slot(act, "clip", `${player.name}'s act ${i + 1}`)),
         ]),
       ];
+    case "face-make":
+      return slot(request, "path", "the rig");
     case "render":
       return slot(request, "blendPath", "the .blend");
   }

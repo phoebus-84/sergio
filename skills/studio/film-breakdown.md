@@ -231,7 +231,7 @@ the camera withholds.
 2. `020-close-mara` — close, eye-level, 4 s. She reads the clock. *generated*
 
 ## Sound
-- Dialogue: MARA "That can't be right." (under her breath)
+- Dialogue: MARA "That can't be right." (under her breath; asking → sad, looks at the clock)
 - Ambience: night air, distant traffic, a ventilation hum from the building.
 - Effects: car door, footsteps on wet tarmac.
 - Music: none until the cut to the ward.
@@ -241,4 +241,11 @@ In from black, 12 frames. Out on a hard cut on the door.
 ```
 
 The **Sound** section is the brief for the scene's sound stage, and the
-**Joins** section for its cut: write them to be acted on.
+**Joins** section for its cut: write them to be acted on. A line a character
+with a face says on screen gives its feeling and where it looks, as above:
+a shot that says the line takes them as `feels` (neutral, happy, sad, angry,
+surprised, asking) and `looks` (the camera, a direction, or whom it speaks to).
+A drawn face is read up to the angle its sheet says it holds to (about 50°):
+two characters side by side who look at each other cannot both face one
+camera that far. Stage the one who speaks further back, turned towards the
+camera as it looks at the other, or cover the exchange shot and reverse shot.

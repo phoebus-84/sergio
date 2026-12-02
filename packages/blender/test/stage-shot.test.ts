@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stageSettings, stageShot, type StageShotRequest } from "../src/stage-shot.js";
+import { stageSettings, stageShot, type StageAct, type StageShotRequest } from "../src/stage-shot.js";
 
 // A Blender that writes what stage-shot.py writes, and an FFmpeg that writes a file where it is told to.
 async function fixture(t: { after: (fn: () => Promise<void>) => void }) {
@@ -93,7 +93,7 @@ test("a request that cannot be staged is refused before Blender is started, and 
     [{ ...base, players: [{ ...guide, turn: 90, towards: "child" }, child] }, /guide: give turn or towards, not both/],
     [{ ...base, players: [{ ...guide, at: [1, 2, 3] as never }] }, /guide, at: a place is a mark's name or \[x, y\] in metres/],
     [{ ...base, players: [{ ...guide, at: "the door" }] }, /guide, at: a mark is named in letters/],
-    [one([{}]), /guide, act 1 does nothing: give it a clip, a place to go to, a turn, something to reach for, or seconds to wait/],
+    [one([{}]), /guide, act 1 does nothing: give it a clip, a place to go to, a turn, something to reach for, a line to say, or seconds to wait/],
     [one([{ seconds: 1 }, { clip: "walk.fbx" }]), /guide, act 2: a clip is a binary glTF/],
     [one([{ clip: "w.glb", to: [1, 1], towards: "child" }]), /guide, act 1: on the way to a place a player faces the way: turn in the next act/],
     [one([{ clip: "w.glb", loops: 0 }, { seconds: 1 }]), /guide, act 1: loops 0 goes on for as long as the shot lasts, so it is the last thing a player does/],
@@ -201,4 +201,23 @@ test("an attempt is never written over, a missing file is named, and what the sc
     stageShot({ outputDir: join(f.root, "d"), set: f.files["street.blend"], players: [{ ...players[0]!, does: [{ seconds: 1, to: "window" }] }] }, f.options),
     /^Error: the set has no mark named window for guide \(act 1, to\): its marks are door\. A mark is an object named mark\.<name>$/,
   );
+});
+
+test("a face says, feels and looks only on a player that has one, at someone there or in a direction", async () => {
+  const { restFrame } = await import("@av/face");
+  const face = { files: { face: "f.json", base: "b.png", masks: "m.png" }, rest: restFrame() };
+  const two = (does: StageAct[], withFace = true): StageShotRequest => ({
+    outputDir: "x", players: [{ name: "a", path: "a.glb", ...(withFace ? { face } : {}), does }, { name: "b", path: "b.glb" }],
+  });
+  const line = { frames: [restFrame(), restFrame()] };
+  assert.throws(() => stageSettings(two([{ says: line }], false)), /a, act 1: says, feels and looks are done by a face: give the player its face/);
+  assert.throws(() => stageSettings(two([{ says: { frames: [] } }])), /a line is one to 1800 frames of a face/);
+  assert.throws(() => stageSettings(two([{ seconds: 1, looks: "c" }])), /there is no player named c to look at/);
+  assert.throws(() => stageSettings(two([{ seconds: 1, looks: "a" }])), /a player does not look at itself/);
+  // A line is something to do; a look in a direction or at another is a look.
+  const settings = stageSettings(two([{ says: line, looks: "b" }, { seconds: 1, looks: "up-left", feels: restFrame({ name: "happy", intensity: 1 }) }]));
+  assert.equal(settings.players[0]!.face!.files.face, "f.json");
+  assert.equal(settings.players[0]!.does[0]!.says!.frames.length, 2);
+  const many = { outputDir: "x", players: Array.from({ length: 8 }, (_, i) => ({ name: `p${i}`, path: "p.glb", face })) };
+  assert.throws(() => stageSettings(many), /at most 7 players with a face in one shot/);
 });

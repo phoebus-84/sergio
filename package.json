@@ -17,6 +17,7 @@
     "packages/comfyui",
     "packages/comfyui-speech",
     "packages/elevenlabs",
+    "packages/face",
     "packages/fal-media",
     "packages/graphics",
     "packages/infographics",

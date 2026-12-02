@@ -129,7 +129,7 @@ describe("extensions/index.ts — tool registration", () => {
   });
 
   it("registers the expected suite of production tools", () => {
-    expect(mockPi.tools.length).toBe(114);
+    expect(mockPi.tools.length).toBe(116);
     const names = mockPi.tools.map((t) => t.name).sort();
     expect(names).toEqual([
       "pva_align_take",
@@ -175,6 +175,7 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_episode_detail",
       "pva_episodes",
       "pva_extend_episode",
+      "pva_face_timeline",
       "pva_fetch_media",
       "pva_film",
       "pva_footage",
@@ -200,6 +201,7 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_location_sets",
       "pva_location_splat",
       "pva_location_views",
+      "pva_make_face",
       "pva_mapillary",
       "pva_music",
       "pva_music_check",

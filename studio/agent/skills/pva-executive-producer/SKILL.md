@@ -43,7 +43,7 @@ ADR-0056): how SSH reaches each, what each is for, and in which order to use the
   - `pva_compose_video` renders where `prefer.remotion` says when you give no `host`;
   - `pva_synthesize_speech` / `pva_clean_voice` with provider `comfyui-qwen` reach the
     machine's ComfyUI themselves, through a tunnel they open, holding its GPU lock.
-  - `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet` and `pva_blender_render` run
+  - `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet`, `pva_make_face` and `pva_blender_render` run
     Blender where `prefer.blender` says: the first machine that answers with a supported
     Blender, its job sent with the code, the files and the GPU lock, the result brought
     back checked; else here. Their answer says where Blender ran and which machines were
@@ -180,15 +180,27 @@ channel, a series or a film, not to an episode, and is the same next week:
 - `pva_release_model` — a model or a rig of an episode released as a character's form in
   one step (local, free): stood facing +z with its feet on the ground at the height you
   give, copied with its clips, sheets and records, and put on the character's record.
+  With `face`, its face goes with it; with `face` and no `modelPath`, a released rig gets
+  its face in a new release.
 - `pva_rig_shot` — a rigged character filmed playing one of its clips (Blender and
   FFmpeg, local, free): a `role` of the cast or a rig of the episode, the camera and the
   framing asked for in words, a clip of video in `assets/video/`. One character on an
-  empty stage.
+  empty stage. With a face, it `says` an aligned take, `feels` and `looks`; the take comes
+  back beside the clip as `<shotId>.speech.wav`.
+- `pva_make_face` — a face for a rigged character (Blender, local, free): its painted
+  eyes, brows and mouth found (or placed by a toy's proportions, or by `landmarks`),
+  written as a layer its shots draw a speaking face on, with a sheet of every mouth,
+  feeling, look and view and the numbers to read on it. Release it with the rig:
+  `pva_release_model { …, face }`.
+- `pva_face_timeline` — how a face says an aligned take: its mouths, how open, its
+  feelings, its look, its blinks, in `artifacts/face/<take>.face.json` (local, free). The
+  shot tools make it themselves from `says`; make it alone for a vector puppet.
 - `pva_stage_shot` — several characters in one picture, on a set or an empty stage
   (Blender and FFmpeg, local, free): each a role or a rig, on a mark, doing one thing
   after another — a clip, a walk to another mark at its clip's pace and round what
   stands in its way, a turn, a wait, a hand brought to a mark, a thing or another player
-  (`reach`), a thing taken in a hand and put down (`take`, `put`). The set is a `.blend`
+  (`reach`), a thing taken in a hand and put down (`take`, `put`), a line said with its
+  face (`says`, `feels`, `looks` — at someone, the head turning). The set is a `.blend`
   with marks, or a `.glb` of a place — in a film, a location's 3D set (`locationSet`),
   scaled and turned as asked; the camera is the set's or asked for in words. It says who
   was out of the picture, hidden by the set, in another's place, sliding, through

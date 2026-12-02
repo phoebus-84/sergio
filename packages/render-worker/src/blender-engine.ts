@@ -39,6 +39,7 @@ const FUNCTIONS: Record<BlenderKind, [string, string]> = {
   "rig-shot": ["@av/blender/rig-shot", "rigShot"],
   "rig-sheet": ["@av/blender/rig-sheet", "rigSheet"],
   "stage-shot": ["@av/blender/stage-shot", "stageShot"],
+  "face-make": ["@av/blender/face-make", "makeFace"],
   render: ["@av/blender", "runBlender"],
 };
 

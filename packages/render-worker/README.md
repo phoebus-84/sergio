@@ -39,9 +39,9 @@ Errors keep their codes (`no-engine`, `dirty-code`, `code-sync-failed`, `engine-
 
 ## Blender jobs on an engine
 
-The same engine runs `@av/blender`'s functions with its machine's own Blender (ADR-0056): `rigShot`, `rigSheet`, `stageShot`, and `runBlender` for a preview or an animation of a saved `.blend` (a scene is created on the controlling machine). `runBlenderRemote(kind, request, { target, key, bin, gpuLock? })` returns what the function returns, with this machine's paths, plus `machine`.
+The same engine runs `@av/blender`'s functions with its machine's own Blender (ADR-0056): `rigShot`, `rigSheet`, `stageShot`, `makeFace`, and `runBlender` for a preview or an animation of a saved `.blend` (a scene is created on the controlling machine). `runBlenderRemote(kind, request, { target, key, bin, gpuLock? })` returns what the function returns, with this machine's paths, plus `machine`.
 
-1. **Code.** As for a render, but a job refuses uncommitted `packages/blender`, `packages/render-worker`, `packages/machines`, `package.json` or `bun.lock` (`BLENDER_CODE`), not the composer.
+1. **Code.** As for a render, but a job refuses uncommitted `packages/blender`, `packages/face`, `packages/render-worker`, `packages/machines`, `package.json` or `bun.lock` (`BLENDER_CODE`), not the composer.
 2. **Files.** The request's files are mirrored under `files/` and sent once by content (`diff`, `receive`).
 3. **Files a `.blend` names.** `blender-paths <key>` asks the engine's Blender (`bpy.utils.blend_paths`) which of them are missing. Those under the caller's allowed folders on this machine are sent, and the engine is asked again; any other fails as `missing-file`, with its path, before Blender runs.
 4. **Run.** `blender <key>` reads a job (`{ version, kind, request, bin, gpuLock?, lockWaitSeconds?, attempt }`). It holds `flock` on `gpuLock` while Blender runs, calls the function with `blenderPath: bin` into `blender/<attempt>/out/`, and answers with the result (paths under `out/`), every file written with its size and hash, the commit and the Blender version.

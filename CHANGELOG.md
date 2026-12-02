@@ -23,6 +23,26 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 
 ### Added
 
+- **Characters speak, with a face drawn on the head.** A rigged character
+  gets a face — eyes, brows and a mouth that makes the shape of each sound,
+  feelings, a look, blinks — drawn by code on its head, moved by one face
+  timeline made from an aligned take (ADR-0059). `pva_make_face` (Blender,
+  local, free) finds the features painted on the head, or places them, and
+  keeps the face with a sheet to read; `pva_release_model { …, face }`
+  releases it with the rig (a rig already released gets a new release with
+  its face). In `pva_rig_shot` and `pva_stage_shot` an act `says` a take,
+  `feels` and `looks` — at the camera, a direction or another player, the
+  head turning — and the tool says how the mouth followed each voice; the
+  takes come back laid on `<shot>.speech.wav`, as long as the shot, to lay
+  with the clip. `pva_face_timeline` makes the timeline alone, and the kit
+  `interprete@1.2.0` draws it on its SVG figure. Italian by rule, English
+  from CMUdict, other languages from the voice's loudness. `@av/face` is the
+  reusable package. **A face holds to about 50° from the camera** on a round
+  head (past it the mouth is seen at less than half its size), and a realistic close-up is not what it is for. On a `.blend` set,
+  give `fps` with a line. A new 3D character that will speak is best
+  generated from its picture with the face left off (the `character-forms`
+  skill says how). Released rigs are not changed: to give one a face, make
+  it and release again.
 - **A film's location in three dimensions.** A place many shots return to
   can be made once, from pictures of it, and every angle taken from it
   (ADR-0057). `pva_location_set` poses the pictures, `pva_location_views`
@@ -340,6 +360,13 @@ something. `0.1.0` was never tagged: it is whatever `main` was before this.
 
 ### Fixed
 
+- **A close shot no longer cuts the chin of a big-headed character.** In
+  `pva_rig_shot` and `pva_stage_shot` every framing holds the whole head,
+  from its bone's root to its top with a quarter of its height around it:
+  `close` was made for a grown body, whose head is an eighth of it, and put
+  the mouth of a figure whose head is a third on the edge of the picture. A
+  grown body's framing is unchanged. The report says where each head is in
+  the first frame (`head`).
 - **Two processes writing one cut.** The gateway and the agent could both read
   a revision, both pass the check and both write the next one; the second
   replaced the first unseen. The read, the check and the write are now held

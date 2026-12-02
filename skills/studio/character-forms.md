@@ -123,6 +123,17 @@ never saved over: an episode appends the rig and animates a copy.
      short jacket and an A-pose, three.
    - **Ask for a tall picture.** A standing figure on a square canvas loses
      its cap and its boots: `outputWidth: 1024, outputHeight: 1536`.
+   - **Draw it to have a face**, when it will speak. By default the picture
+     the model is made from is the approved one with its face left off —
+     skin where the eyes, brows and mouth go — and the face is drawn on the
+     head afterwards (`pva_make_face`), placed by `landmarks` read off the
+     approved picture. A model made from a painted face carries it sculpted
+     (bumps for eyes, a groove for a mouth) and painted into its normal map:
+     the drawn face covers it, but a groove shows in a close-up. The
+     operator may want the face painted on the model all the same: then
+     make it so. A character that is not a person — a lamp, a fish — says
+     in its `character.md` whether it speaks and with what ("it does not
+     speak", "it speaks without a mouth") and where its front is.
 2. **A model** from that picture: `pva_generate_model { channel, series,
    episode, modelId, imagePath, texture }`. It is paid per model and goes
    through the episode's budget, so approve the picture first. It answers
@@ -279,6 +290,32 @@ never saved over: an episode appends the rig and animates a copy.
 A form lists a clip as an action only when the clip has been played and
 looked at.
 
+**A face, for a character that speaks.** A face is drawn by code on the
+head, not sculpted: eyes as beads, brows, a mouth that makes the shape of
+each sound (the studio-9 mouths), feelings (neutral, happy, sad, angry,
+surprised, asking), a look, a blink — the same face for every form, moved by
+one face timeline (ADR-0059).
+- `pva_make_face { channel, series, episode, rigPath | role }`: local, free.
+  It finds the eyes, brows and mouth painted on the head (or places them by
+  a toy's proportions on a head with nothing painted, and says so), keeps
+  the face in `artifacts/face/<name>/` and renders its sheet: every mouth
+  from the front and three quarters, every feeling, nine looks, four views,
+  and the front picture with what was found marked.
+- **Read the sheet.** The numbers say where to look: whether the face was
+  found or placed, whether both brows were found, whether the skin's mask
+  spills onto hair or clothes, how far the head can turn from the camera
+  before its mouth is seen at less than half its size (`holdsTo`: keep a
+  speaking face within it — the shot tools warn of a line said past it; a set
+  of profile features is not made yet), how
+  far the painted eyes stand out
+  of the head. A face placed wrong is made again with `landmarks`: the eyes
+  (and the mouth) as `[x, y]` shares of the front picture from its top left.
+- **Release it with the rig.** `pva_release_model { …, modelPath, face }`
+  for a rig of the episode, or `pva_release_model { channel, series,
+  episode, character, face }` for a rig already released: a new release,
+  copied from the one the face was made on, with the face. The form then
+  lists its `mouths`, its feelings in `expressions`, and `gaze`.
+
 5. **A release, in one step.** `pva_release_model { channel, series,
    episode, modelPath, character, height }` takes the rig — or a model with
    no skeleton — from the episode that made it and makes it the
@@ -321,7 +358,11 @@ looked at.
    Then give it a role: `pva_cast { channel, series, role, character }`.
 
 6. **A shot.** `pva_rig_shot { channel, series, episode, shotId, role,
-   clip, camera, framing }` films the character playing one of its clips:
+   clip, camera, framing }` films the character playing one of its clips.
+   A character with a face wears it, at rest and blinking; `says: <take>`
+   makes it say an aligned take (the shot lasts as long, the take is kept
+   beside the clip as `<shotId>.speech.wav`, and the tool says how the mouth
+   followed the voice), `feels` and `looks` give it a feeling and a look. It is
    local, free, a couple of dozen seconds for a few seconds of film. It
    lands in `assets/video/<shotId>.mp4` with no sound, as generated clips
    do, and goes on a timeline or in a cut like any other. Like
@@ -357,6 +398,11 @@ looked at.
    - **Who.** Each player is a `role` of the cast, or a `rigPath` still in
      the episode. Release each at its own `height` first: a child of 0.95
      beside a man of 1.7 is in proportion only then.
+   - **What they say.** An act `says` an aligned take; `feels` and `looks`
+     (the camera, a direction, or another player by name: the eyes go 25°,
+     the head turns for the rest) hold from that act on. Each mouth is
+     measured apart; the takes are laid on one `<shotId>.speech.wav` at the
+     moments their acts begin. On a `.blend` set give `fps`.
    - **Where.** A stage is laid out as it is seen from the front: x to the
      right, y away from the audience, in metres. A place is a mark of the
      set by name, or `"x, y"`. `turn` is in degrees — 0 faces the audience,

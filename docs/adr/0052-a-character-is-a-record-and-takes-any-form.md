@@ -35,11 +35,15 @@ Proposed. Implemented with it:
 - a way found round what stands on the set, and contact: a hand or a foot
   brought to a mark, a thing of the set or a part of another player and
   kept there, and a thing taken in a hand, carried and put down — each
-  with how near the hand came said in the report.
+  with how near the hand came said in the report;
+- a face: drawn on a rig's head and moved by a face timeline made from an
+  aligned take, released with the rig, worn in `pva_rig_shot` and
+  `pva_stage_shot` (ADR-0059).
 
 Not implemented: the browser's view of a cast; motion from a generated
-video, for a body that is not a person's; a face; hands that close on what
-they hold, and a body that leans or steps to reach.
+video, for a body that is not a person's; hands that close on what they
+hold, and a body that leans or steps to reach; mouths and feelings for
+sprites and cut-out puppets.
 
 ## Context
 
