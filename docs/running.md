@@ -738,10 +738,11 @@ taken from it ([ADR-0057](adr/0057-atlas-builds-location-sets-behind-world-capab
 World Labs Atlas turns pictures of the place into estimated cameras and
 depth, a Gaussian splat, a GLB mesh, and views along a camera path.
 
-> **Written from Atlas's documentation, not yet run against the service.**
-> Every request follows the documentation as read on 2026-11-25; no call has
-> been made. Its first paid step on your account is its test: make it a
-> draft, and read [the notes](notes/worldlabs-atlas-api.md) first.
+> **Written from Atlas's documentation, run against the service once.**
+> Posing, a draft splat and a mesh ran on 2026-11-29; views, a refined splat
+> and cancelling a job have not, and a tool says so when it does one of
+> them. Start with a draft, and read [the notes](notes/worldlabs-atlas-api.md)
+> first.
 
 | | |
 |---|---|

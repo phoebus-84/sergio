@@ -57,8 +57,8 @@ Stages request provider-neutral capabilities (`studio/contracts/src/vocabulary.m
 - `world.reconstruct`, `world.mesh` and `world.render`: World Labs Atlas
   (`@av/worldlabs-atlas`) — a film location in three dimensions from pictures
   of it, a mesh of it, and views of it along a camera path at 720p. Written
-  from Atlas's documentation and not yet run against the real service
-  (ADR-0057).
+  from Atlas's documentation; posing, a draft splat and a mesh have run
+  against the real service, views and a refined splat not yet (ADR-0057).
 
 Archive and stock media (`@av/archive-media`) and audio edits (`@av/audio-edit`)
 are tools rather than stage capabilities.

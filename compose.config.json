@@ -49,7 +49,7 @@
       "path": "packages/worldlabs-atlas",
       "kind": "node",
       "standalone": true,
-      "summary": "A place in three dimensions from pictures of it, through World Labs Atlas: estimated cameras and depth, a Gaussian splat (draft or refined), a GLB mesh, and views along a camera path at 720p. Tracked operations that outlast a wait and are never paid twice, with provenance and a price in credits. Written from the documentation, not yet run against the real service (ADR-0057).",
+      "summary": "A place in three dimensions from pictures of it, through World Labs Atlas: estimated cameras and depth, a Gaussian splat (draft or refined), a GLB mesh, and views along a camera path at 720p. Tracked operations that outlast a wait and are never paid twice, with provenance and a price in credits. Written from the documentation; posing, a draft splat and a mesh have run against the real service, views and a refined splat not yet (ADR-0057).",
       "capabilities": [
         "world.reconstruct",
         "world.mesh",

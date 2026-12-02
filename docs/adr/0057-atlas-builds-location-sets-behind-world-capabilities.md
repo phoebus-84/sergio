@@ -2,9 +2,11 @@
 
 ## Status
 
-Proposed. Implemented in the same change, from Atlas's documentation as read
-on 2026-11-25, and **not yet run against the real service** (no key existed,
-and no call was made):
+Accepted. Implemented in the same change, from Atlas's documentation as read
+on 2026-11-25, and run against the real service once, on 2026-11-29:
+posing, a draft splat and a mesh held to the documented shapes; views, a
+refined splat, `:wait` and `:cancel` have not run (`WIRE.ranLive`). What was
+implemented:
 - the capabilities `world.reconstruct`, `world.mesh` and `world.render`;
 - `@av/worldlabs-atlas`: a client for Atlas's assets, operations and six
   tasks, with a fake provider, a price list and a small command line;
@@ -14,9 +16,9 @@ and no call was made):
   `pva_stage_shot`;
 - sets in the skills `film-breakdown` and `shot-production`.
 
-What the documentation says, what a first real run has still to settle, and
-what a first reading made without the documentation got wrong, are in
-[the notes](../notes/worldlabs-atlas-api.md).
+What the documentation says, what the first real run showed and what is
+still to run, and what a first reading made without the documentation got
+wrong, are in [the notes](../notes/worldlabs-atlas-api.md).
 
 ## Context
 
@@ -275,7 +277,8 @@ reconstruction's, not a designer's. `.blend` sets behave as before.
 - Three more capabilities, with one provider and no `defaultProviders`
   entry: a second provider will need one.
 - `pva_capability_status` reports the provider as *written from the
-  documentation, not yet run* until `verifiedLive` is set.
+  documentation*, with what has run against the service (`ranLive`), until
+  `verifiedLive` is set.
 
 ## Not here yet
 
