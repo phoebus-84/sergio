@@ -3,7 +3,13 @@
 What changed for someone who uses the studio, newest first. How a release is
 cut and what its number promises: [contributing](docs/contributing.md#releases).
 
-## Unreleased — to be 0.3.0
+## 0.3.0 — 2026-12-03
+
+The product is called Sergio. Characters walk round what is in their way,
+touch things and speak with a face drawn on the head; music is written as
+code or generated; your other machines are declared once and the tools go
+there themselves; a film's location can be made in three dimensions; and a
+channel, a series or a film can take a ready-made style.
 
 ### Needs action
 
@@ -307,9 +313,21 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
   from before: "picture: 1 of 3 windows rendered, 2 kept as they were", so a
   small change is seen to redo only the part of the picture it touched. The
   gateway's `render.completed` event carries the render's count (`work`).
+- **Shorter render segments, when you ask.** An episode's render is cached in
+  one-second segments, each drawn by one browser, so a short video keeps most
+  browsers of a many-core machine idle. `AVG_RENDER_SEGMENT_SECONDS` (say
+  `0.5`), or `AVG_RENDER_SEGMENT_FRAMES`, set on the machine that controls the
+  render, makes them shorter: more browsers draw at once, for a keyframe at
+  each segment and slightly bigger files. Every engine of a shared render cuts
+  alike. Unset, nothing changes; another length draws its segments once more.
+  How much faster it is on a big machine has not been measured yet.
 
 ### Fixed
 
+- **A new render engine installs again.** The FFmpeg build the engines pin
+  had been deleted upstream, so `setup.sh` failed on every new engine. The
+  pin is now a month-end build, which the FFmpeg builds project keeps, and
+  CI installs the same one.
 - **`vpr doctor` no longer calls a library restored from git broken.** It
   demanded every folder `init` makes in an episode (`prompts/`, `attempts/`,
   `assets/graphics/`, …) and a series' `episodes/` folder, but git keeps no
