@@ -94,7 +94,7 @@ describe("what is read before anything is asked", () => {
     expect(licenceOf({ ...base, plan: "free" }).inputs).toContain("no opt-out");
   });
 
-  it("is reported by the capability status: wired and unverified, with what has no price", () => {
+  it("is reported by the capability status: wired, what has run against the service and what has not, with what has no price", () => {
     expect(locationSetsStatus(false, readAtlasSettings(root))["location-sets"]).toEqual({ available: false, detail: "WLT_API_KEY not set" });
     const bare = locationSetsStatus(true, readAtlasSettings(root))["location-sets"];
     expect(bare.available).toBe(true);
@@ -102,7 +102,7 @@ describe("what is read before anything is asked", () => {
     expect(bare.detail).toContain("sets are marked for non-commercial use only");
     expect(bare.detail).toContain("720p at most");
     expect(bare.detail).toContain("the key needs tasks.create, operations.read, assets.create, assets.read");
-    expect(bare.detail).toContain(WIRE.verifiedLive ? "verified against the live API" : "written from the documentation, not yet run against the live API");
+    expect(bare.detail).toContain(WIRE.verifiedLive ? "verified against the live API" : "run against the service on 2026-11-29: images2PosedRGBD, posedImages2Splats (draft), splats2Mesh; not yet: atlasGenerate");
     settingsFile({ plan: "paid", credits: OWN_CREDITS });
     const priced = locationSetsStatus(true, readAtlasSettings(root))["location-sets"].detail;
     expect(priced).not.toContain("no price for");
@@ -266,7 +266,8 @@ describe("a location's set", () => {
     expect(text).toContain("✅ locations/yard/sets/a — 3 posed frames at 1280×720 from 3 pictures, ~$0.1 (estimate (operator))");
     expect(text).toContain("licence: paid access, as the operator states it");
     expect(text).toContain(`next: ${LOCATION_VIEWS_TOOL}`);
-    if (!WIRE.verifiedLive) expect(text).toContain("have not yet run against the service");
+    // Posing has run against the service: its result is not told it might be wrong.
+    expect(text).not.toContain("not yet run against the service");
     expect(existsSync(join(setDir, "jobs"))).toBe(false);
   });
 
@@ -312,6 +313,7 @@ describe("a location's set", () => {
       expect(settled().at(-1)).toMatchObject({ cost: { micros: toMicros(0.5) }, basis: "estimate" });
       expect(record().splats.draft).toMatchObject({ file: "draft.spz", frames: 3, splats: null, withViews: [], costUsd: 0.5, costBasis: "estimate (published)", assetId: expect.stringMatching(/^asset_/) });
       expect(said(draft)).toContain("✅ locations/yard/sets/a/draft.spz — a draft splat from 3 frames");
+      expect(said(draft)).not.toContain("not yet run against the service");
       expect(said(draft)).toContain("3 frames is few for a room");
       expect(said(draft)).toContain('ask the operator before pva_location_splat { quality: "refined", approvedBy } (~$5 (5000 credits, published), 15–21 minutes)');
 
@@ -327,6 +329,7 @@ describe("a location's set", () => {
       expect(record().splats.refined).toMatchObject({ file: "refined.spz", splats: 2_000_000, approvedBy: "the operator, in chat, after the draft's views", costUsd: 5 });
       expect(said(refined)).toContain("2,000,000 splats");
       expect(said(refined)).toContain("approved by: the operator, in chat, after the draft's views");
+      if (!WIRE.verifiedLive) expect(said(refined)).toContain("⚠️ posedImages2Splats (refined) follows Atlas's documentation and has not yet run against the service");
       // The draft is still there: nothing was written over.
       expect(readFileSync(join(setDir, "draft.spz"), "utf-8")).toBe("a draft splat");
     });
@@ -368,6 +371,7 @@ describe("a location's set", () => {
       expect(record().prompt).toBe("enhanced: a yard at night, sodium light");
       const text = said(result);
       expect(text).toContain("✅ locations/yard/sets/a/views/around/ — 7 stills at 1280×720, with depth");
+      if (!WIRE.verifiedLive) expect(text).toContain("⚠️ atlasGenerate follows Atlas's documentation and has not yet run against the service");
       expect(text).toContain("720p: a reference to hold a shot to");
       expect(text).toContain("Atlas invents what no picture showed");
       expect(text).toContain('pva_location_splat { withViews: ["around"] }');

@@ -6,8 +6,8 @@
 // reference, which the provider says is generated from the service's own
 // schemas). Run against the live API once, on 2026-11-29: posing, a draft
 // splat and a mesh held to these shapes (docs/notes/worldlabs-atlas-api.md).
-// atlasGenerate, :wait and :cancel have not run, so `verifiedLive` stays
-// null until they have.
+// What has run is `WIRE.ranLive`; atlasGenerate, a refined splat, :wait and
+// :cancel have not, so `verifiedLive` stays null until they have.
 //
 // Two things the documentation is strict about shape this file:
 //
@@ -34,8 +34,14 @@ export const WIRE = {
   api: "/api/v2",
   /** The documentation these shapes were written from. */
   documentation: "docs.atlas.worldlabs.ai, read 2026-11-25",
-  /** When and on what these shapes last ran against the real service: never, so far. */
+  /** When and on what these shapes last ran against the real service, all of them: not yet. */
   verifiedLive: null as string | null,
+  /** What has run against the real service so far, and what has not: a task not in `tasks` is still the documentation's reading. */
+  ranLive: {
+    on: "2026-11-29",
+    tasks: ["images2PosedRGBD", "posedImages2Splats (draft)", "splats2Mesh"],
+    notYet: ["atlasGenerate", "posedImages2Splats (refined)", ":wait", ":cancel"],
+  },
 } as const;
 
 export const AUTH_HEADER = "WLT-Api-Key";

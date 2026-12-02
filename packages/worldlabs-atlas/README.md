@@ -8,14 +8,15 @@ cameras it is given.
 It knows nothing of films or episodes. It is useful to anything that wants a
 3D place from photographs and has an Atlas key.
 
-> **Written from the documentation, not yet run against the service.** Every
+> **Written from the documentation, run against the service once.** Every
 > request and answer follows the Atlas documentation as read on 2026-11-25
 > (the task guides and the API reference, which is generated from the
-> service's schemas). No call has been made. `WIRE.verifiedLive` in
-> `src/wire.ts` is `null` until a real run has confirmed the shapes; what the
-> documentation says, and what a first run has to settle, is in
-> `docs/notes/worldlabs-atlas-api.md` in the repository. The first real call
-> should be a draft.
+> service's schemas). On 2026-11-29 posing, a draft splat and a mesh ran
+> against the real service and held to these shapes; `atlasGenerate`, a
+> refined splat, `:wait` and `:cancel` have not run. `WIRE.ranLive` in
+> `src/wire.ts` says which is which, and `WIRE.verifiedLive` stays `null`
+> until all of them have; what the documentation says, and what the run
+> showed, is in `docs/notes/worldlabs-atlas-api.md` in the repository.
 
 World Labs ships its own CLI (`@worldlabsai/cli`) and TypeScript client
 (`@worldlabsai/client`). This package exists beside them because it is built
@@ -153,7 +154,8 @@ client to the documentation. It cannot show that the service agrees.
 1. Read the operation's trace (`cli trace <id>`, or the provenance record):
    the request as it was sent, beside its result.
 2. Correct the one function in `src/wire.ts`, its test, and the fake.
-3. Set `WIRE.verifiedLive` to when and on what it ran.
+3. Move what ran from `WIRE.ranLive.notYet` to `WIRE.ranLive.tasks`; when
+   nothing is left, set `WIRE.verifiedLive` to when and on what it ran.
 
 Until then a caller can add a field without a release: every request builder
 takes `extra`, merged last.

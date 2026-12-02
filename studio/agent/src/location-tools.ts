@@ -38,9 +38,10 @@
 // - a set is never written over: a quality's splat is made once, a views id
 //   is used once, a retake is another set.
 //
-// Written from Atlas's documentation, and not yet run against the service:
-// what the tools say about that comes from the package's own mark
-// (`WIRE.verifiedLive`).
+// Written from Atlas's documentation, and run against the service once, on
+// 2026-11-29: posing, a draft splat and a mesh. What the tools say about
+// that comes from the package's own marks (`WIRE.ranLive`,
+// `WIRE.verifiedLive`): a step that has not run says so.
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -452,10 +453,16 @@ function keepProvenance(ctx: StepContext, step: Step, done: StepDone, tool: stri
 
 const costText = (record: StepRecord) => record.costUsd === null ? "cost not known: see the account's Usage page" : `~${usd(record.costUsd)} (${record.costBasis})`;
 
-/** Said once per result until a real run has confirmed this studio's reading of the API. */
-const unverifiedLine = () => WIRE.verifiedLive
+/** Whether a task has run against the real service (`WIRE.ranLive`), or every task has (`WIRE.verifiedLive`). */
+const ranLive = (task: string): boolean => Boolean(WIRE.verifiedLive) || (WIRE.ranLive.tasks as readonly string[]).includes(task);
+
+/** What has run against the service and what has not, in a few words. */
+const liveText = () => `run against the service on ${WIRE.ranLive.on}: ${WIRE.ranLive.tasks.join(", ")}; not yet: ${WIRE.ranLive.notYet.join(", ")}`;
+
+/** Said with a step's result while that step has not run against the service. */
+const unverifiedLine = (task: string) => ranLive(task)
   ? null
-  : "   ⚠️ these tools follow Atlas's documentation and have not yet run against the service: if what came back looks wrong, read provenance/<operation>.json before paying again";
+  : `   ⚠️ ${task} follows Atlas's documentation and has not yet run against the service (${liveText()}): if what came back looks wrong, read provenance/<operation>.json before paying again`;
 
 /** The frames a task takes, from frames a task returned: each must have its depth. */
 function framesFor(frames: readonly (PosedResult | GeneratedFrame)[], what: string): PosedFrame[] {
@@ -563,7 +570,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
   const readFrames = <T>(place: SetPlace, file: string): T[] => (JSON.parse(readFileSync(join(place.dir, file), "utf-8")) as { frames: T[] }).frames;
   const settingsLines = (settings: AtlasSettings) => settings.problems.map((problem) => `   ⚠️ ${ATLAS_SETTINGS_RELATIVE}: ${problem}`);
-  const tail = (ctx: StepContext, ...lines: (string | null)[]) => [...lines, `   ${licenceLine(ctx.settings)}`, unverifiedLine(), ...settingsLines(ctx.settings)].filter((line): line is string => line !== null);
+  const tail = (ctx: StepContext, task: string, ...lines: (string | null)[]) => [...lines, `   ${licenceLine(ctx.settings)}`, unverifiedLine(task), ...settingsLines(ctx.settings)].filter((line): line is string => line !== null);
   const seconds = (run: TaskRun) => Math.round((run.finishedAtMs - run.startedAtMs) / 1000);
 
   // --- pva_location_set: pictures → posed frames ----------------------------
@@ -660,7 +667,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       return {
         content: [{
           type: "text" as const,
-          text: tail(ctx,
+          text: tail(ctx, "images2PosedRGBD",
             `✅ ${ctx.place.shown} — ${frames.length} posed frame${frames.length === 1 ? "" : "s"} at ${width}×${height} from ${pictures.length} picture${pictures.length === 1 ? "" : "s"}, ${costText(posed)}, ${seconds(done.run)}s${done.resumed ? " (a job taken up again)" : ""}`,
             `   posed.json holds the frames as Atlas returned them; ${kept.length} depth and confidence map${kept.length === 1 ? "" : "s"} kept in posed/`,
             cropped.length ? `   ⚠️ not ${width}×${height} in shape, so cropped to it: ${cropped.join(", ")}. What was cut off is not in the set` : null,
@@ -821,7 +828,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       return {
         content: [{
           type: "text" as const,
-          text: tail(ctx,
+          text: tail(ctx, "atlasGenerate",
             `✅ ${ctx.place.shown}/views/${params.viewsId}/ — ${stills.length} still${stills.length === 1 ? "" : "s"} at ${width}×${height}${withDepth ? ", with depth" : ""} (${described}), ${costText(kept)}, ${seconds(done.run)}s${done.resumed ? " (a job taken up again)" : ""}`,
             plate ? `   plate: ${ctx.place.shown}/views/${params.viewsId}/plate.mp4, ${stills.length} frames at ${params.fps ?? 24} fps, no sound` : null,
             ...notes.map((note) => `   ⚠️ ${note}`),
@@ -901,7 +908,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       return {
         content: [{
           type: "text" as const,
-          text: tail(ctx,
+          text: tail(ctx, quality === "refined" ? "posedImages2Splats (refined)" : "posedImages2Splats (draft)",
             `✅ ${ctx.place.shown}/${file.file} — a ${quality} splat from ${frames.length} frames${splat.splats ? `, ${splat.splats.toLocaleString("en-US")} splats` : ""}, ${megabytes(file.bytes)}, ${costText(kept)}, ${took >= 120 ? `${Math.round(took / 60)} min` : `${took}s`}${done.resumed ? " (a job taken up again)" : ""}`,
             quality === "refined" ? `   approved by: ${params.approvedBy!.trim()}` : null,
             frames.length < 8 ? `   ${frames.length} frames is few for a room (8–16 is a good range): what none of them shows is blurred or invented` : null,
@@ -982,7 +989,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       return {
         content: [{
           type: "text" as const,
-          text: tail(ctx,
+          text: tail(ctx, "splats2Mesh",
             `✅ ${ctx.place.shown}/${meshId}.glb — ${megabytes(bytes.byteLength)}, from the ${from} splat, ${costText(kept)}, ${seconds(done.run)}s${done.resumed ? " (a job taken up again)" : ""}`,
             `   ${describeModel(holds)}`,
             ...(place ? describePlace(place).map((line) => `   ${line}`) : []),
@@ -1082,7 +1089,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       lines.push(
         "", "prices, in credits (1,000 to the dollar; the rate card at atlas.worldlabs.ai is what counts):", ...describePrices(settings.credits).map((line) => `   ${line}`),
         `   ${licenceLine(settings)}`, ...settingsLines(settings),
-        ...(WIRE.verifiedLive ? [] : ["   ⚠️ these tools follow Atlas's documentation and have not yet run against the service (ADR-0057): the first paid step is their test, make it a small one"]),
+        ...(WIRE.verifiedLive ? [] : [`   ⚠️ these tools follow Atlas's documentation (ADR-0057), ${liveText()}: the first paid step of those is its test, make it a small one`]),
       );
       return { content: [{ type: "text" as const, text: lines.join("\n") }], details: { sets: listed, settings } as unknown as Record<string, unknown> };
     },
@@ -1119,7 +1126,7 @@ export function locationSetsStatus(keySet: boolean, settings: AtlasSettings): { 
         `a draft splat ${usd(estimate("posedImages2Splats", { refine: false }, settings.credits).usd)}, refined ${usd(estimate("posedImages2Splats", { refine: true }, settings.credits).usd)}; 720p at most; the key needs ${KEY_SCOPES.join(", ")}); ` +
         `plan ${settings.plan ?? `not stated in ${ATLAS_SETTINGS_RELATIVE}: sets are marked for non-commercial use only`}; ` +
         (unpriced.length ? `no price for ${unpriced.join(", ")}: a film with a budget refuses those steps until ${ATLAS_SETTINGS_RELATIVE} gives them; ` : "") +
-        (WIRE.verifiedLive ? `verified against the live API ${WIRE.verifiedLive}` : "written from the documentation, not yet run against the live API (ADR-0057)"),
+        (WIRE.verifiedLive ? `verified against the live API ${WIRE.verifiedLive}` : `written from the documentation (ADR-0057), ${liveText()}`),
     },
   };
 }
