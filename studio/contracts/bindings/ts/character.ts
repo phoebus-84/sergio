@@ -46,6 +46,8 @@ export interface Can {
   mouths?: Name[];
   /** The sides it can be shown from. */
   views?: Name[];
+  /** Its eyes can look somewhere other than ahead: at the camera, someone, a direction. */
+  gaze?: boolean;
   note?: string;
 }
 

@@ -1,0 +1,28 @@
+{
+  "name": "@av/face",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "A face that speaks, as data: visemes from words aligned to a voice (Italian by rules, English by CMUdict, other languages from the voice's energy), how open the mouth is, expressions, gaze and blinks over time, and the same face sampled into one frame of drawing parameters per video frame for any form to draw. Measures how well a drawn mouth follows a voice. Knows nothing about Blender, episodes or the studio.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "data",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.0"
+  }
+}

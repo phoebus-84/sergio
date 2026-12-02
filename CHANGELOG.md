@@ -23,6 +23,45 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 
 ### Added
 
+- **Characters speak, with a face drawn on the head.** A rigged character
+  gets a face — eyes, brows and a mouth that makes the shape of each sound,
+  feelings, a look, blinks — drawn by code on its head, moved by one face
+  timeline made from an aligned take (ADR-0059). `pva_make_face` (Blender,
+  local, free) finds the features painted on the head, or places them, and
+  keeps the face with a sheet to read; `pva_release_model { …, face }`
+  releases it with the rig (a rig already released gets a new release with
+  its face). In `pva_rig_shot` and `pva_stage_shot` an act `says` a take,
+  `feels` and `looks` — at the camera, a direction or another player, the
+  head turning — and the tool says how the mouth followed each voice; the
+  takes come back laid on `<shot>.speech.wav`, as long as the shot, to lay
+  with the clip. `pva_face_timeline` makes the timeline alone, and the kit
+  `interprete@1.2.0` draws it on its SVG figure. Italian by rule, English
+  from CMUdict, other languages from the voice's loudness. `@av/face` is the
+  reusable package. **A face holds to about 50° from the camera** on a round
+  head (past it the mouth is seen at less than half its size), and a realistic close-up is not what it is for. On a `.blend` set,
+  give `fps` with a line. A new 3D character that will speak is best
+  generated from its picture with the face left off (the `character-forms`
+  skill says how). Released rigs are not changed: to give one a face, make
+  it and release again.
+- **A film's location in three dimensions.** A place many shots return to
+  can be made once, from pictures of it, and every angle taken from it
+  (ADR-0057). `pva_location_set` poses the pictures, `pva_location_views`
+  renders the place from other sides (stills, and a plate), `pva_location_splat`
+  makes a Gaussian splat — a draft first, the refined one only on your word —
+  and `pva_location_mesh` a GLB. `pva_stage_shot` takes that GLB as its set
+  (`locationSet`, or any `.glb` of a place as `set`), with `setScale`,
+  `setTurn` and `setMove`. It is World Labs Atlas, paid, on the film's
+  budget: set `WLT_API_KEY` (the name Atlas's own tools read) in your
+  environment or the untracked `.env`, and say your plan and your rate
+  card's prices in `library/.render/worldlabs-atlas.json`. Views are 720p at
+  most: references and plates, not final picture. **It has run against the
+  real service once**, posing, a draft splat and a mesh of a kitchen; views,
+  a refined splat and cancelling have not, so make their first run small
+  ([running](docs/running.md#a-location-s-3d-set)). A set's mesh says where
+  its floor is and where the floor is open; on the stage, the camera stays
+  inside a place's walls.
+  `@av/worldlabs-atlas` is the reusable client; the capabilities are
+  `world.reconstruct`, `world.mesh` and `world.render`.
 - **Your other machines, declared once.** `library/.render/machines.json`
   (`AVG_MACHINES` names another file) says which machines you have, how SSH
   reaches each (an alias of your SSH config), what each is for (`remotion`,
@@ -228,6 +267,20 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
   - **A walk goes at its clip's pace**, read from the foot that carries the
     body: the body is moved as far as its feet step. Given a time of its
     own, a way is taken in that time, and the tool says the feet slide.
+  - **A walk goes round what stands in its way**: a thing of the set, a
+    player who goes nowhere in the shot. It steps onto a kerb or a stair,
+    and keeps off the edge of one when there is room beside. With no way
+    round, or with someone standing where it is sent, the shot is refused
+    and what stands there is named, instead of the walk going through it.
+  - **Characters touch things.** `reach` in an act brings a hand or a foot
+    to a mark of the set, to a thing of the set or to a part of another
+    player — a hand, a shoulder, the head — and keeps it there over what
+    the clip does; two hands that reach for each other meet between the
+    two. `take` puts a thing of the set in a hand, where it stays through
+    a walk and whatever follows; `put` puts it down on a mark or on the
+    floor; one player takes it from another's hand. An arm is as long as
+    it is: the tool says how far the hand stayed from what it reached
+    for, and a hand that does not get to a thing does not take it.
   - **A set is a `.blend` of the episode**, in metres, with no character in
     it. An object named `mark.<name>` is a place by that name. The set
     brings its light and its world; its own camera films when asked, or a
@@ -238,10 +291,11 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
     or to standing, the short way round: a limb no longer spins on the way.
   - It reports what one frame does not show: the share of the shot each
     player was in the picture, the share the set hid it, pairs that came to
-    stand in one place, and a part of a body that went into another of it,
-    how many centimetres and when.
-  - Nobody touches anything: a hand on a door, an object carried and two
-    bodies in contact are still a scene built by hand.
+    stand in one place, a part of a body that went into another of it or
+    through a thing of the set, how many centimetres and when, and what
+    was carried and where it was left.
+  - Hands do not close on what they hold, and a body does not lean or step
+    to reach: those are still a scene built by hand.
   `@av/blender/stage-shot` is the reusable part.
 - **`pva_rig_shot` films a role of the cast.** `role` in place of `rigPath`
   films the release the role pins, after reading its files back against
@@ -306,6 +360,13 @@ something. `0.1.0` was never tagged: it is whatever `main` was before this.
 
 ### Fixed
 
+- **A close shot no longer cuts the chin of a big-headed character.** In
+  `pva_rig_shot` and `pva_stage_shot` every framing holds the whole head,
+  from its bone's root to its top with a quarter of its height around it:
+  `close` was made for a grown body, whose head is an eighth of it, and put
+  the mouth of a figure whose head is a third on the edge of the picture. A
+  grown body's framing is unchanged. The report says where each head is in
+  the first frame (`head`).
 - **Two processes writing one cut.** The gateway and the agent could both read
   a revision, both pass the check and both write the next one; the second
   replaced the first unseen. The read, the check and the write are now held
