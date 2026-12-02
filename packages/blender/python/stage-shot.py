@@ -19,7 +19,9 @@ before its first, between two, after its last. It is watched in every frame
 for a part passing into another it is not joined to: a hand into the head.
 
 No script comes with the request. The set is a .blend whose own Python is
-not run (--disable-autoexec).
+not run (--disable-autoexec), or a binary glTF of a place: a mesh with no
+light, world or frame rate of its own, which the stage then supplies as it
+does when there is no set, and which is scaled, turned and moved as asked.
 """
 import json
 import math
@@ -43,6 +45,10 @@ VIEWS = {"front": FRONT, "three-quarter": FRONT + SIDE * 0.75, "side": SIDE, "ba
 # As rig-shot.py: the share of the tallest player's height a frame holds, the height it is aimed at,
 # and the share of the players' width it must hold whatever its shape. wide leaves air around them.
 FRAMINGS = {"wide": (1.9, 0.5, 1.6), "full": (1.3, 0.5, 1.25), "medium": (0.62, 0.72, 1.1), "close": (0.36, 0.86, 1.0)}
+# A camera in a model of a place stays this far in front of the first wall between it and what it films,
+# and its lens widens down to this to keep the framing asked for.
+WALL_MARGIN = 0.15
+WIDEST_LENS = 14.0
 # Degrees about the vertical that bring a body facing that way in its file to face the audience.
 FACES = {"+z": 0, "-z": 180, "+x": -90, "-x": 90}
 MARK = "mark."
@@ -89,20 +95,49 @@ def shortest_of(quaternion):
 
 def main():
     notes = []
-    if cfg.get("set"):
+    # A set is a scene (.blend) or a model of a place (.glb). Only a scene has a rate, a world and a first frame of its own.
+    scene_set = bool(cfg.get("set")) and cfg["set"].lower().endswith(".blend")
+    model_set = bool(cfg.get("set")) and not scene_set
+    if scene_set:
         bpy.ops.wm.open_mainfile(filepath=cfg["set"], load_ui=False, use_scripts=False)
     else:
         bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     set_fps = scene.render.fps / scene.render.fps_base
-    fps = cfg.get("fps") or (round(set_fps) if cfg.get("set") else 24)
-    if cfg.get("set") and abs(set_fps - fps) > 0.01:
+    fps = cfg.get("fps") or (round(set_fps) if scene_set else 24)
+    if scene_set and abs(set_fps - fps) > 0.01:
         notes.append(f"the set was made at {set_fps:g} frames a second and is filmed at {fps}: what moves in it moves at another speed")
     # Before anything is brought in: a clip's seconds become frames at the scene's rate.
     scene.render.fps, scene.render.fps_base = fps, 1.0
+    set_bounds = None
+    if model_set:
+        # Brought in under one handle, so that a place whose size and origin are a reconstruction's can be put right in one go.
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=cfg["set"])
+        brought = [o for o in bpy.data.objects if o not in before]
+        if not any(o.type == "MESH" for o in brought):
+            fail("the set's file holds no mesh: there is no place to stand in")
+        placement = cfg.get("setPlacement") or {}
+        handle = bpy.data.objects.new("set", None)
+        scene.collection.objects.link(handle)
+        for o in brought:
+            if o.parent is None:
+                o.parent = handle
+        size = placement.get("scale", 1.0)
+        handle.scale = (size, size, size)
+        handle.rotation_euler = (0, 0, math.radians(placement.get("turn", 0.0)))
+        handle.location = placement.get("move", (0.0, 0.0, 0.0))
+        bpy.context.view_layer.update()
+        if scene.camera is None:
+            scene.camera = next((o for o in brought if o.type == "CAMERA"), None)
+        corners = [o.matrix_world @ mathutils.Vector(c) for o in brought if o.type == "MESH" for c in o.bound_box]
+        set_bounds = {
+            "min": [round(min(c[axis] for c in corners), 3) for axis in range(3)],
+            "max": [round(max(c[axis] for c in corners), 3) for axis in range(3)],
+        }
     set_objects = set(scene.objects)
     set_meshes = {o for o in set_objects if o.type == "MESH"}
-    first_frame = scene.frame_start if cfg.get("set") else 1
+    first_frame = scene.frame_start if scene_set else 1
     marks = {o.name[len(MARK):]: o for o in scene.objects if o.name.startswith(MARK)}
     depsgraph = bpy.context.evaluated_depsgraph_get()
 
@@ -141,7 +176,14 @@ def main():
             ahead = mark.matrix_world.to_3x3() @ mathutils.Vector((0, -1, 0))
             return mark.matrix_world.translation.copy(), heading(ahead)
         x, y = where
-        return mathutils.Vector((x, y, floor_at(x, y))), None
+        z = floor_at(x, y)
+        if model_set:
+            # A model of a place has its furniture in it: the lowest surface with room above it may be a table.
+            under = min(surfaces(x, y), default=z)
+            if z - under > 0.3:
+                notes.append(f"{player} ({what}) stands on something {z - under:.2f} m above the floor under it, a table or a bed: "
+                             "there is not room enough to stand on the floor there. Choose open floor if that was not meant")
+        return mathutils.Vector((x, y, z)), None
 
     def path(start, end):
         """The floor between two places, as heights along the way: a step up onto a pavement is taken where it is."""
@@ -497,6 +539,9 @@ def main():
         tall = max(plan["tall"] for plan in watched)
         data = bpy.data.cameras.new("stage-camera")
         data.lens = 85 if asked["framing"] == "close" else 50
+        lens = data.lens
+        # How far a camera in a model of a place was brought in, at most, and how wide its lens went.
+        pulled = {"from": None, "to": None, "lens": lens}
         data.sensor_fit = "VERTICAL"
         data.sensor_height = 24
         data.clip_start, data.clip_end = 0.05, 2000
@@ -513,10 +558,40 @@ def main():
             distance = (held / 2) / math.tan(math.atan(12 / data.lens)) + (max(depth) - min(depth)) / 2
             return mathutils.Vector((centre.x, centre.y, min(spot.z for _plan, spot in stood) + tall * aim)), distance
 
+        def wall(target, way):
+            """How far from what it films a camera can stand along way before something of the set is in between."""
+            graph = bpy.context.evaluated_depsgraph_get()
+            start, left = target.copy(), way.length
+            for _ in range(32):
+                hit, location, _normal, _face, obj, _matrix = scene.ray_cast(graph, start, way.normalized(), distance=left)
+                if not hit:
+                    return None
+                if obj is not None and obj.original in set_meshes:
+                    return (location - target).length
+                # A player's own body is passed through: only the set's walls keep a camera out.
+                step = (location - start).length + 1e-3
+                start, left = start + way.normalized() * step, left - step
+                if left <= 0:
+                    return None
+            return None
+
         def place(stood):
+            data.lens = lens
             target, distance = framed(stood)
             # A little above what it looks at, so the ground is seen and a face is not looked up at.
-            camera.location = target + view * distance + UP * distance * 0.12
+            way = view * distance + UP * distance * 0.12
+            if model_set:
+                # A model of a place is a room as often as not: a camera behind its wall films the wall.
+                # It is brought in front of it, and its lens widened to hold what it was asked to.
+                free = wall(target, way)
+                if free is not None and free - WALL_MARGIN < way.length:
+                    share = max(free - WALL_MARGIN, 0.05) / way.length
+                    data.lens = max(lens * share, WIDEST_LENS)
+                    if pulled["to"] is None or way.length * (1 - share) > pulled["from"] - pulled["to"]:
+                        pulled.update({"from": way.length, "to": way.length * share})
+                    pulled["lens"] = min(pulled["lens"], data.lens)
+                    way = way * share
+            camera.location = target + way
             camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
             return target
 
@@ -524,9 +599,10 @@ def main():
         everywhere = [(plan, spot) for plan in watched for spot in ([plan["start"]] + [entry["to"] for entry in plan["acts"] if entry["to"] is not None])]
         place(everywhere if not follows else [(plan, plan["start"]) for plan in watched])
 
-    # ── Light and ground. A set brings its own; an empty stage is lit as one character's is ──
+    # ── Light and ground. A scene brings its own; an empty stage is lit as one character's is, ──
+    # ── and a model of a place gets the stage's world and light, and is its own ground.       ──
     ground = None
-    if not cfg.get("set"):
+    if not scene_set:
         back = colour(cfg["background"])
         world = bpy.data.worlds.new("world")
         world.use_nodes = True
@@ -535,7 +611,7 @@ def main():
         shade.inputs[1].default_value = 1.0
         scene.world = world
         scene.view_settings.view_transform = "Standard"
-        if cfg["ground"]:
+        if cfg["ground"] and not model_set:
             tallest = max(plan["tall"] for plan in plans)
             bpy.ops.mesh.primitive_circle_add(vertices=96, radius=max(tallest * 8, 20), fill_type="NGON", location=(0, 0, 0))
             ground = bpy.context.active_object
@@ -611,6 +687,14 @@ def main():
         scene.render.filepath = str(OUT / "frames" / f"{index + 1:06d}.png")
         bpy.ops.render.render(write_still=True)
 
+    if place is not None and pulled["to"] is not None:
+        said = f"the camera was brought in front of the set's wall, from {pulled['from']:.2f} m to {pulled['to']:.2f} m of what it films"
+        if pulled["lens"] <= WIDEST_LENS + 0.01:
+            said += f", at its widest lens ({WIDEST_LENS:.0f} mm): the framing is closer than asked. Stand the players where there is more room in front of them"
+        else:
+            said += f", its lens widened from {lens:.0f} to {pulled['lens']:.0f} mm to hold the framing asked for: a wide lens bends what is near the edges"
+        notes.append(said)
+
     def told(plan):
         out = []
         for entry in plan["acts"]:
@@ -628,6 +712,8 @@ def main():
     (OUT / "shot.json").write_text(json.dumps({
         "frames": frames, "fps": fps, "seconds": round(frames / fps, 3), "width": width, "height": height,
         "set": bool(cfg.get("set")), "marks": sorted(marks),
+        # For a model of a place: the box it fills on the stage once placed, so that a place in metres can be chosen in it.
+        **({"setFormat": "glb", "setBounds": set_bounds} if model_set else {"setFormat": "blend"} if scene_set else {}),
         "camera": {**asked, "follow": follows} if asked["kind"] != "set" else asked,
         "players": [{
             "name": plan["player"]["name"],
