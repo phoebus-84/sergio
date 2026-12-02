@@ -186,11 +186,13 @@ channel, a series or a film, not to an episode, and is the same next week:
   empty stage.
 - `pva_stage_shot` — several characters in one picture, on a set or an empty stage
   (Blender and FFmpeg, local, free): each a role or a rig, on a mark, doing one thing
-  after another — a clip, a walk to another mark at its clip's pace, a turn, a wait. The
-  set is a `.blend` with marks, or a `.glb` of a place — in a film, a location's 3D
-  set (`locationSet`), scaled and turned as asked; the camera is the set's or asked
-  for in words. It says who was out of the picture, hidden by the set, in another's
-  place, or sliding.
+  after another — a clip, a walk to another mark at its clip's pace and round what
+  stands in its way, a turn, a wait, a hand brought to a mark, a thing or another player
+  (`reach`), a thing taken in a hand and put down (`take`, `put`). The set is a `.blend`
+  with marks, or a `.glb` of a place — in a film, a location's 3D set (`locationSet`),
+  scaled and turned as asked; the camera is the set's or asked for in words. It says who
+  was out of the picture, hidden by the set, in another's place, sliding, through
+  something, or short of what it reached for.
 - `pva_location_set`, `pva_location_views`, `pva_location_splat`, `pva_location_mesh` —
   a film location in three dimensions, made once from pictures of it (World Labs
   Atlas, paid, on the film's budget) and then every angle taken from it: posed frames,
