@@ -32,6 +32,7 @@ const CAN = Type.Object({
   expressions: NAMES("The expressions it has: neutral, puzzled, proud"),
   mouths: NAMES("The mouth shapes it has for speech"),
   views: NAMES("The sides it can be shown from: front, three-quarter, side"),
+  gaze: Type.Optional(Type.Boolean({ description: "Its eyes can look somewhere other than ahead: the camera, someone, a direction" })),
   note: Type.Optional(Type.String()),
 }, { description: "What this form can do. A script is checked against it" });
 
@@ -292,6 +293,7 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
       asks: Type.Optional(Type.Array(Type.Object({
         role: Type.String(), actions: NAMES("Actions the script asks of this role"), expressions: NAMES("Expressions it asks for"),
         mouths: NAMES("Mouth shapes it asks for"), views: NAMES("Views it asks for"),
+        gaze: Type.Optional(Type.Boolean({ description: "The script has this role look at someone, the camera or a direction" })),
       }), { description: "What a script asks of its roles, to check against what their forms can do" })),
       verify: Type.Optional(Type.Boolean({ description: "Read every pinned file again and compare it with its record. Default false" })),
     }),

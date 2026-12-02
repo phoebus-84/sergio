@@ -15,6 +15,7 @@ import { join } from "node:path";
 import type { StageShotReport } from "@av/blender/stage-shot";
 import { castRole, createCharacter, releaseForm, updateCharacter } from "@studio/cast";
 import { describeStageShot, placeOf, registerStageShotTools } from "../src/stage-shot-tools.js";
+import { writeFace, writeTake } from "./fixtures/face-episode.js";
 
 const REF = { channel: "sample-channel", series: "sample-series", episode: "ep" };
 
@@ -30,13 +31,14 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 if (process.argv.includes('--version')) { console.log('Blender 5.2.1 LTS'); process.exit(0); }
 const cfg = JSON.parse(readFileSync(process.argv.at(-1), 'utf8'));
+if (process.env.FAKE_BLENDER_ASKED) writeFileSync(process.env.FAKE_BLENDER_ASKED, JSON.stringify(cfg));
 const fps = cfg.fps ?? 24;
 let longest = 0;
 const players = cfg.players.map((player) => {
   if (readFileSync(player.path, 'utf8').includes('NO BODY')) { console.log('RuntimeError: ' + player.name + "'s file holds no body: there is nothing to film"); process.exit(1); }
   let from = 0;
   const does = player.does.map((act) => {
-    const seconds = act.seconds ?? (act.clip ? act.loops || 1 : act.reach ? 1.5 : act.take || act.put ? 0.8 : 0.4);
+    const seconds = act.seconds ?? (act.says ? act.says.frames.length / fps : act.clip ? act.loops || 1 : act.reach ? 1.5 : act.take || act.put ? 0.8 : 0.4);
     const told = { from, seconds, ...(act.clip ? { clip: basename(act.clip), action: readFileSync(act.clip, 'utf8'), clipSeconds: 1 } : {}),
       ...(act.to ? { to: typeof act.to === 'string' ? [3, 1, 0.15] : [...act.to, 0], metres: 2, speed: 2 / seconds, ...(act.clip ? { pace: 1 } : {}) } : {}),
       ...(act.reach ? { reach: { with: act.reach.with, for: act.reach.mark ?? act.reach.object ?? act.reach.player + "'s " + act.reach.part, from: from + 0.4, seconds: 1, gap: 0, far: 0.4, long: 0.6 } } : {}),
@@ -46,7 +48,13 @@ const players = cfg.players.map((player) => {
     return told;
   });
   longest = Math.max(longest, from);
-  return { name: player.name, skeleton: true, at: typeof player.at === 'string' ? [-4, 1, 0] : [...(player.at ?? [0, 0]), 0], turn: player.turn ?? 0, tall: 1.2, does, ends: from, travel: 0, inFrame: 1, hidden: 0 };
+  // A face's mouth is open in the measuring render wherever a line's frames open it.
+  const face = player.face ? { face: { areas: Array.from({ length: Math.round(Math.max(from, cfg.seconds ?? 0, 2) * fps) + 48 }, (_, i) => {
+    const act = player.does.find((a, k) => a.says && i >= Math.round(does[k].from * fps) && i < Math.round(does[k].from * fps) + a.says.frames.length);
+    return act && act.says.frames[i - Math.round(does[player.does.indexOf(act)].from * fps)].mouth.open > 0.1 ? 30 : 0;
+  }), says: [], head: { yaw: player.does.some((a) => a.looks && !['camera', 'left', 'right'].includes(a.looks)) ? -48 : 0, pitch: 0 },
+    turned: Array.from({ length: Math.round(Math.max(from, cfg.seconds ?? 0, 2) * fps) + 48 }, () => (player.does.some((a) => a.looks && !['camera', 'left', 'right'].includes(a.looks)) ? 70 : 10)), flattened: {}, notes: [] } } : {};
+  return { ...face, name: player.name, skeleton: true, at: typeof player.at === 'string' ? [-4, 1, 0] : [...(player.at ?? [0, 0]), 0], turn: player.turn ?? 0, tall: 1.2, does, ends: from, travel: 0, inFrame: 1, hidden: 0 };
 });
 const frames = Math.round((cfg.seconds ?? (longest || 2)) * fps);
 mkdirSync(join(cfg.outputDir, 'frames'));
@@ -281,6 +289,68 @@ describe("pva_stage_shot", () => {
       "   look at it before it is used (pva_inspect_media): what is measured is where each body's chest is, whether a part of a body passes into another of it or through the set, and how near the middle of a hand came to what it reached for. Fingers that do not close on what they hold, a hand in someone else's body, a look that misses the other's face, a light that flatters nobody are seen, not measured",
     ]);
   });
+  it("keeps a feeling through a line and after it, and gives each face its own blinks", async () => {
+    writeTake(dir, { id: "l1" });
+    writeTake(dir, { id: "l2" });
+    const face = writeFace(dir, "child", "the child, at rest");
+    const asked = join(root, "asked.json");
+    process.env.FAKE_BLENDER_ASKED = asked;
+    try {
+      await tool.execute("call", {
+        ...REF, shotId: "feel", fps: 24,
+        players: [
+          { name: "a", rigPath: "assets/models/child.glb", face, at: "-0.5, 0", does: [{ feels: "happy", seconds: 1 }, { says: "l1" }, { seconds: 1 }] },
+          { name: "b", rigPath: "assets/models/child.glb", face, at: "0.5, 0", does: [{ seconds: 1 }, { says: "l2", feels: "sad:0.5" }, { seconds: 1 }] },
+        ],
+      });
+    } finally {
+      delete process.env.FAKE_BLENDER_ASKED;
+    }
+    const cfg = JSON.parse(readFileSync(asked, "utf8"));
+    const [a, b] = cfg.players;
+    // a said its line happy, as it was before it, with no feeling given to the line.
+    expect(a.does[1].says.frames[12].corners).toBeCloseTo(a.does[0].feels.corners, 6);
+    // b's line ends sad, and b stays sad after it.
+    expect(b.does[1].feels.corners).toBeCloseTo(b.does[1].says.frames.at(-1).corners, 6);
+    expect(b.does[1].feels.corners).toBeLessThan(0);
+    expect(a.face.seed).not.toBe(b.face.seed);
+  });
+
+  it("films two faces speaking in turn: each line on one sound track at its act, each mouth measured, a look at the other said", async () => {
+    writeTake(dir, { id: "l1" });
+    writeTake(dir, { id: "l2" });
+    const face = writeFace(dir, "child", "the child, at rest");
+    const result = await tool.execute("call", {
+      ...REF, shotId: "talk", fps: 24,
+      players: [
+        { name: "a", rigPath: "assets/models/child.glb", face, at: "-0.5, 0", does: [{ says: "l1", feels: "happy@0" }, { seconds: 2 }] },
+        { name: "b", rigPath: "assets/models/child.glb", face, at: "0.5, 0", does: [{ seconds: 2 }, { says: "l2", looks: "a" }] },
+      ],
+    });
+    expect(readdirSync(join(dir, "assets", "video")).sort()).toEqual(["talk.mp4", "talk.provenance.json", "talk.speech.wav"]);
+    const text = result.content[0]!.text;
+    // An act that speaks says what it says, not that the player waits.
+    expect(text).toMatch(/\n   a \([^\n]*: says "l1" \([\d.]+s\); then waits 2s/);
+    expect(text).toMatch(/\n   b \([^\n]*: waits 2s; then says "l2" \([\d.]+s\)/);
+    expect(text).toMatch(/the line "l1" \(a, from 0 s\): the mouth followed the voice/);
+    expect(text).toMatch(/the line "l2" \(b, from 2 s\): the mouth followed the voice/);
+    expect(text).toMatch(/b turned its head 48° to look/);
+    // b said its line turned further from the camera than its face holds; a did not.
+    expect(text).toContain('⚠️ b said "l2" turned up to 70° from the camera: its face holds to 60°, past it the mouth is seen at less than half its size. Turn it towards the camera, or move the camera');
+    expect(text).not.toMatch(/a said "l1" turned/);
+    expect(text).toContain("assets/video/talk.speech.wav");
+    const kept = JSON.parse(readFileSync(join(dir, "assets", "video", "talk.provenance.json"), "utf8"));
+    expect(kept.staged[1].face).toMatchObject({ dir: face, says: [{ take: "l2", act: 2, from: 2 }] });
+  });
+
+  it("refuses a line on a set without the film's frame rate, and a line from a player with no face", async () => {
+    writeTake(dir);
+    const face = writeFace(dir, "child", "the child, at rest");
+    await expect(tool.execute("call", { ...REF, shotId: "x", set: "assets/blender/street/scene.blend", players: [{ rigPath: "assets/models/child.glb", face, does: [{ says: "line" }] }] }))
+      .rejects.toThrow(/a line on a set is drawn at the film's frame rate: give `fps`/);
+    await expect(tool.execute("call", { ...REF, shotId: "y", players: [{ rigPath: "assets/models/child.glb", does: [{ says: "line" }] }] }))
+      .rejects.toThrow(/child has no face to say it with/);
+  });
 });
 
 describe("pva_stage_shot on a .glb of a place", () => {
@@ -353,6 +423,7 @@ describe("pva_stage_shot on a .glb of a place", () => {
 
 function mkdirOf(...parts: string[]): string {
   const path = join(...parts);
-  mkdirSync(path, { recursive: true });
+  mkdirSync(path, { recursive: true 
+});
   return path;
 }
