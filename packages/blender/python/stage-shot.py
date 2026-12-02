@@ -45,6 +45,8 @@ from bpy_extras.object_utils import world_to_camera_view
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import body as anatomy  # noqa: E402
 import way as ways  # noqa: E402
+import face_layer  # noqa: E402
+import random  # noqa: E402
 
 cfg = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 OUT = Path(cfg["outputDir"])
@@ -63,6 +65,17 @@ WIDEST_LENS = 14.0
 # Degrees about the vertical that bring a body facing that way in its file to face the audience.
 FACES = {"+z": 0, "-z": 180, "+x": -90, "-x": 90}
 MARK = "mark."
+# A face's eyes turn this far from the head's front, across and up; beyond, the head turns, this far at most.
+EYES_REACH = (25.0, 15.0)
+HEAD_REACH = (50.0, 25.0)
+# The head comes round to what it looks at in about this long; a feeling eases in over this long.
+LOOK_SECONDS = 0.15
+FEEL_SECONDS = 0.25
+# Where the eyes look in a direction, from where the face is turned: degrees across and up (as @av/face has them).
+DIRECTIONS = {"camera": (0, 0), "left": (-25, 0), "right": (25, 0), "up": (0, 20), "down": (0, -20),
+              "up-left": (-20, 15), "up-right": (20, 15), "down-left": (-20, -15), "down-right": (20, -15)}
+# The colours a measuring render tells faces apart by.
+FACE_COLOURS = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (1, 0, 1), (0, 1, 1), (1, 1, 1)]
 # How long a body takes to turn, and one clip to give way to the next.
 TURN_SECONDS = 0.4
 BLEND_SECONDS = 0.25
@@ -122,6 +135,20 @@ def spin(degrees):
 
 def flat(vector):
     return mathutils.Vector((vector.x, vector.y, 0))
+
+
+def blink_at(t, blinks):
+    """How shut the lids are at t, from blinks at given times: 60 ms closing, 40 shut, 90 opening."""
+    shut = 0.0
+    for b in blinks:
+        d = t - b
+        if 0 <= d < 0.06:
+            shut = max(shut, d / 0.06)
+        elif 0.06 <= d < 0.10:
+            shut = 1.0
+        elif 0.10 <= d < 0.19:
+            shut = max(shut, 1 - (d - 0.10) / 0.09)
+    return shut
 
 
 def shortest_of(quaternion):
@@ -423,6 +450,14 @@ def main():
             "tall": high.z - low.z, "wide": max(high.x - low.x, high.y - low.y), "feet": low.z,
             "middle": mathutils.Vector(((low.x + high.x) / 2, (low.y + high.y) / 2, 0)),
         })
+        plan["face"] = None
+        if player.get("face"):
+            files = player["face"]["files"]
+            record, drawing = face_layer.load_files(files["face"], files["base"], files["masks"])
+            head = arm.pose.bones.get(record["head"]["bone"]) if arm else None
+            if head is None:
+                fail(f"{player['name']}'s face was made for a head bone '{record['head']['bone']}' its skeleton does not have")
+            plan["face"] = {"record": record, "drawing": drawing, "skin": face_layer.skin_of(body, [], hide=False), "head": head, "notes": []}
         if abs(low.z) > max(plan["tall"], 1e-6) * 0.05:
             notes.append(f"{player['name']} does not stand on the ground in its own file (its lowest point is at {low.z:.2f}): it was put on its mark by its lowest point")
 
@@ -638,8 +673,12 @@ def main():
                 seconds = (touch.get("after") or 0.0) + ((touch.get("seconds") or REACH_LASTS) if act.get("reach") else 2 * REACH_SECONDS)
             else:
                 seconds = TURN_SECONDS if (act.get("turn") is not None or act.get("towards") is not None) else 0.0
-            if not clip and not touch and entry["to"] is None and act.get("seconds") is None and act.get("turn") is None and act.get("towards") is None:
-                fail(f"{player['name']}, act {number} does nothing: give it a clip, a place to go `to`, a turn, something to reach for, or `seconds` to wait")
+            says = act.get("says")
+            if says and act.get("seconds") is None:
+                # A line lasts as long as it is said; a clip shorter than it is played again.
+                seconds = max(seconds, len(says["frames"]) / fps)
+            if not clip and not touch and not says and entry["to"] is None and act.get("seconds") is None and act.get("turn") is None and act.get("towards") is None:
+                fail(f"{player['name']}, act {number} does nothing: give it a clip, a place to go `to`, a turn, something to reach for, a line to say, or `seconds` to wait")
             entry.update({"clip": clip, "start": moment, "seconds": seconds, "distance": distance})
             moment += seconds
         plan["ends"] = moment
@@ -855,6 +894,79 @@ def main():
         if plan["arm"] and plan["lead"]:
             return plan["arm"].matrix_world @ plan["lead"].head
         return plan["handle"].matrix_world @ plan["middle"]
+
+    # ── Faces: what each says, feels and looks at, frame by frame, from where everyone will be ──
+    def head_at(plan, moment):
+        spot, _ = spot_of(plan, moment)
+        return mathutils.Vector((spot.x, spot.y, spot.z + plan["tall"] * 0.88))
+
+    def mixed(a, b, share):
+        """A face between two at rest: every number of it eased from one to the other."""
+        if share >= 1 or a is b:
+            return json.loads(json.dumps(b))
+        out = json.loads(json.dumps(b))
+        for key in ("mouth", "brows", "lids", "gaze"):
+            for k in out[key]:
+                out[key][k] = a[key][k] + (b[key][k] - a[key][k]) * share
+        out["corners"] = a["corners"] + (b["corners"] - a["corners"]) * share
+        return out
+
+    def face_frames(plan):
+        """Each frame's face, the eyes' turn to what they look at, and the head's: (frames, eyes, head)."""
+        player, face = plan["player"], plan["face"]
+        rnd = random.Random(player["face"].get("seed", 41))
+        blinks, t = [], 0.6 + rnd.random() * 1.2
+        while t < frames / fps:
+            blinks.append(t)
+            t += 2 + rnd.random() * 2.5
+        rests = [(0.0, player["face"]["rest"])] + [(entry["start"], entry["act"]["feels"]) for entry in plan["acts"] if entry["act"].get("feels")]
+        looks = [(0.0, "camera")] + [(entry["start"], entry["act"]["looks"]) for entry in plan["acts"] if entry["act"].get("looks")]
+        out, eyes, heads = [], [], []
+        head_now, eyes_now, nod_now = [0.0, 0.0], [0.0, 0.0], 0.0
+        follow = 1 - math.exp(-1 / (fps * LOOK_SECONDS))
+        for index in range(frames):
+            moment = index / fps
+            line = next((entry for entry in plan["acts"] if entry["act"].get("says") and entry["start"] <= moment < entry["start"] + len(entry["act"]["says"]["frames"]) / fps), None)
+            if line is not None:
+                frame = line["act"]["says"]["frames"][min(int(round((moment - line["start"]) * fps)), len(line["act"]["says"]["frames"]) - 1)]
+            else:
+                k = max(i for i, (start, _) in enumerate(rests) if start <= moment)
+                share = min((moment - rests[k][0]) / FEEL_SECONDS, 1.0) if k > 0 else 1.0
+                frame = mixed(rests[k - 1][1] if k > 0 else rests[k][1], rests[k][1], share)
+                frame["lids"]["upper"] = max(frame["lids"]["upper"], blink_at(moment, blinks))
+            # Where it looks: a direction from where its face is turned, or someone, whose head it finds.
+            target = [t for start, t in looks if start <= moment][-1]
+            across = up = 0.0
+            if target in DIRECTIONS:
+                across, up = DIRECTIONS[target]
+            elif target in by_name:
+                way = head_at(by_name[target], moment) - head_at(plan, moment)
+                level = flat(way)
+                if level.length > 1e-6:
+                    turn = turn_of(plan, moment)
+                    across = nearer(heading(level), turn) - turn
+                    up = math.degrees(math.atan2(way.z, level.length))
+            eye = (max(-EYES_REACH[0], min(EYES_REACH[0], across)), max(-EYES_REACH[1], min(EYES_REACH[1], up)))
+            head = (max(-HEAD_REACH[0], min(HEAD_REACH[0], across - eye[0])), max(-HEAD_REACH[1], min(HEAD_REACH[1], up - eye[1])))
+            head_now = [h + (g - h) * follow for h, g in zip(head_now, head)]
+            eyes_now = [e + (g - e) * min(1.0, follow * 2) for e, g in zip(eyes_now, eye)]
+            # A head that plays no clip dips a little on what is said loudly.
+            playing = next((entry for entry in plan["acts"] if entry["start"] <= moment < entry["start"] + entry["seconds"]), None)
+            nod = 2.0 * frame["mouth"]["open"] if line is not None and (playing is None or not playing["clip"]) else 0.0
+            nod_now += (nod - nod_now) * follow
+            out.append(frame)
+            eyes.append(tuple(eyes_now))
+            heads.append((head_now[0], head_now[1] - nod_now))
+        return out, eyes, heads
+
+    faced = [plan for plan in plans if plan["face"]]
+    for number, plan in enumerate(faced):
+        face = plan["face"]
+        drawn, eyes, heads = face_frames(plan)
+        where_to = OUT / "faces" / plan["player"]["name"]
+        face_layer.write_frames(face["drawing"], drawn, where_to / "layer", where_to / "hole", gaze=lambda i, eyes=eyes: eyes[i - 1])
+        face["applied"], face["flattened"] = face_layer.apply(face["record"], face["drawing"], face["skin"], where_to / "layer", where_to / "hole", frames, first_frame=first_frame, notes=face["notes"])
+        face.update({"heads": heads, "colour": FACE_COLOURS[number], "areas": [], "turned": (0.0, 0.0)})
 
     # ── Camera ──────────────────────────────────────────────────────────────
     width, height = cfg["width"], cfg["height"]
@@ -1179,6 +1291,14 @@ def main():
     watching = {plan["player"]["name"]: anatomy.Through(plan["parts"], plan["tall"], plan["before"]) for plan in plans if plan["parts"]}
     within = {plan["player"]["name"]: InSet(plan) for plan in plans} if solid else {}
     skins = Skins()
+    # The measuring render: every face's mouth alone shines in its colour; everything else is black.
+    darkened, backgrounds = [], []
+    if faced:
+        own = {slot.material for plan in faced for slot in plan["face"]["skin"].material_slots}
+        darkened = face_layer.blackout({slot.material for o in scene.objects if o.type in ("MESH", "CURVE", "FONT", "SURFACE", "META") for slot in o.material_slots} - own)
+        if scene.world and scene.world.use_nodes:
+            backgrounds = [n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND"]
+        (OUT / "faces" / "measure").mkdir(parents=True, exist_ok=True)
     for index in range(frames):
         moment = index / fps
         for plan in plans:
@@ -1221,8 +1341,51 @@ def main():
                 apart = flat(spots[a["player"]["name"]] - spots[b["player"]["name"]]).length
                 if apart < (a["girth"] + b["girth"]) * SAME:
                     close.setdefault((a["player"]["name"], b["player"]["name"]), round(moment, 2))
+        for plan in faced:
+            # The face's frame, and the head turned to what the eyes cannot reach; put back after the renders.
+            face = plan["face"]
+            face["applied"].show(index)
+            bone = face["head"]
+            face["base"] = bone.matrix_basis.copy()
+            yaw, pitch = face["heads"][index]
+            if abs(yaw) > 0.01 or abs(pitch) > 0.01:
+                turn = turn_of(plan, moment)
+                anatomy.turn(plan["arm"], bone, UP, yaw)
+                anatomy.turn(plan["arm"], bone, spin(turn) @ SIDE, -pitch)
+            face["turned"] = tuple(n if abs(n) > abs(o) else o for n, o in zip((yaw, pitch), face["turned"]))
         scene.render.filepath = str(OUT / "frames" / f"{index + 1:06d}.png")
         bpy.ops.render.render(write_still=True)
+        if faced:
+            bpy.context.view_layer.update()
+            for plan in faced:
+                face = plan["face"]
+                face.setdefault("yaws", []).append(round(face_layer.turned_from(scene.camera, plan["arm"], face["head"], face["skin"], face["record"]["projection"]["front"])))
+            render = scene.render
+            keep = (render.resolution_x, render.resolution_y, scene.eevee.taa_render_samples, scene.view_settings.view_transform, [n.inputs[1].default_value for n in backgrounds])
+            for plan in faced:
+                plan["face"]["applied"].measure(plan["face"]["colour"])
+            for switch in darkened:
+                switch.inputs[0].default_value = 1.0
+            for n in backgrounds:
+                n.inputs[1].default_value = 0.0
+            scale = min(1.0, 320 / max(width, height))
+            render.resolution_x, render.resolution_y = max(2, round(width * scale)), max(2, round(height * scale))
+            scene.eevee.taa_render_samples = 1
+            scene.view_settings.view_transform = "Standard"
+            render.filepath = str(OUT / "faces" / "measure" / f"{index + 1:06d}.png")
+            bpy.ops.render.render(write_still=True)
+            lit = face_layer.read_png(render.filepath)[..., :3] > 0.5
+            for plan in faced:
+                shines = np.array(plan["face"]["colour"], bool)
+                plan["face"]["areas"].append(int(np.all(lit == shines, axis=2).sum()))
+                plan["face"]["applied"].picture()
+            for switch in darkened:
+                switch.inputs[0].default_value = 0.0
+            for n, strength in zip(backgrounds, keep[4]):
+                n.inputs[1].default_value = strength
+            render.resolution_x, render.resolution_y, scene.eevee.taa_render_samples, scene.view_settings.view_transform = keep[:4]
+            for plan in faced:
+                plan["face"]["head"].matrix_basis = plan["face"]["base"]
 
     if place is not None and pulled["to"] is not None:
         moved = f"the camera was brought in front of the set's wall, from {pulled['from']:.2f} m to {pulled['to']:.2f} m of what it films"
@@ -1246,6 +1409,7 @@ def main():
                 # What stood in the straight way, which it went round.
                 **({"round": entry["round"]} if entry["round"] else {}),
                 **touched(plan, entry),
+                **({"says": {"seconds": round(len(entry["act"]["says"]["frames"]) / fps, 3)}} if entry["act"].get("says") else {}),
             })
         return out
 
@@ -1303,6 +1467,12 @@ def main():
             "through": watching[plan["player"]["name"]].told(1.0, 1 / fps) if plan["player"]["name"] in watching else [],
             # Its skin through a thing of the set, deepest first: how far beyond the surface (metres), from when, for how long.
             "inSet": within[plan["player"]["name"]].told(1 / fps) if plan["player"]["name"] in within else [],
+            # Its face: the inside of its mouth in each frame (pixels of the measuring render), the widest its head turned to look.
+            **({"face": {
+                "areas": plan["face"]["areas"], "turned": plan["face"].get("yaws", []), "says": [],
+                "head": {"yaw": round(plan["face"]["turned"][0], 1), "pitch": round(plan["face"]["turned"][1], 1)},
+                "flattened": plan["face"]["flattened"], "notes": plan["face"]["notes"],
+            }} if plan["face"] else {}),
         } for plan in plans],
         "tooClose": [{"players": list(pair), "from": moment} for pair, moment in close.items()],
         # Things of the set that were in a hand: whose, from when, until when (null: to the end), and where each was left.

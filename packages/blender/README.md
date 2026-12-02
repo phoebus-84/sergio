@@ -240,6 +240,44 @@ The set's own Python is not run, and no script comes with a request. Hands
 do not close on what they hold, a body does not lean or step to reach, and
 nothing of the set is pushed or opened by a player.
 
+## A face, drawn on a head
+
+A rigged character speaks with a face drawn on its head, not sculpted into
+it: `makeFace` finds the eyes, brows and mouth painted on the head's texture
+(or places them by a toy's proportions on a head with nothing painted, or
+where `landmarks` says), and writes the face — `face.json`, `base.png` (the
+skin with the painted features covered), `masks.png` — with a sheet to read:
+
+```ts
+import { makeFace } from "@av/blender/face-make";
+
+const { faceDir, sheetPath, report } = await makeFace({
+  path: "guide.glb",                 // a rigged figure; +z as a released form stands
+  outputDir: "/tmp/guide-face",
+  landmarks: { eyes: [[0.42, 0.31], [0.58, 0.31]] },  // only when what was found is wrong
+});
+```
+
+The face is a layer projected from the front of the head, mixed over its own
+colour: where it draws, the painted relief is faded out of the normal map,
+and the groove of a painted mouth is flattened. The sheet shows every mouth
+from the front and three quarters, every feeling, nine looks and four
+views; the report says what was found (`found`: `painted`, `proportions`,
+`given`), how much of the head the skin's mask covers and whether it
+spills, both brows or one mirrored, and `holdsTo`: how far the head can turn
+from the camera before its mouth is seen at less than half its size (or the
+layer stretches by half).
+
+`rigShot` and `stageShot` take a face for a body (`face`, or a player's
+`face`): its files, the face at rest (`rest`, a `FaceFrame` of `@av/face`,
+blinking by itself) and the frames it says from a moment (`frames`, `at`).
+Each frame is drawn twice: once for the picture, once flat, to measure how
+much of the inside of the mouth shows; the report gives those areas, and
+whether the mouth was seen opening. On a stage a body `looks` at the camera,
+a direction or another player: the eyes go up to 25°, the head turns for
+the rest. `@av/face`'s `measureSync` turns the areas and the voice into how
+well the mouth followed it.
+
 ## Standalone workflow
 
 Create `request.json` (paths relative to the process working directory):

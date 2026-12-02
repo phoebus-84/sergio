@@ -16,6 +16,7 @@ import { joinFrames, nonempty } from "./frames.js";
 import { blenderExecutable, probe } from "./index.js";
 import { runProcess } from "./process.js";
 import { RIG_FACINGS, type RigFacing } from "./rig-sheet.js";
+import { checkShotFace, faceSeen, resolveShotFace, type ShotFace, type ShotFaceReport } from "./face-make.js";
 
 export const SHOT_CAMERAS = ["front", "three-quarter", "side", "back"] as const;
 export type ShotCamera = (typeof SHOT_CAMERAS)[number];
@@ -47,6 +48,8 @@ export interface RigShotRequest {
   ground?: boolean;
   /** Render samples: more is smoother and slower. Default 16. */
   samples?: number;
+  /** A face drawn on the head (made by makeFace): at rest, and saying what its frames say. */
+  face?: ShotFace;
 }
 
 export interface RigShotReport {
@@ -66,6 +69,7 @@ export interface RigShotReport {
   body: { tall: number; wide: number };
   engine: string;
   blender: string;
+  face?: ShotFaceReport;
 }
 
 export interface RigShotResult {
@@ -86,7 +90,9 @@ export function shotSettings(request: RigShotRequest) {
     width: request.width ?? RIG_SHOT_DEFAULTS.width, height: request.height ?? RIG_SHOT_DEFAULTS.height, fps: request.fps ?? RIG_SHOT_DEFAULTS.fps,
     background: request.background ?? RIG_SHOT_DEFAULTS.background, ground: request.ground ?? true, samples: request.samples ?? RIG_SHOT_DEFAULTS.samples,
     ...(request.seconds !== undefined ? { seconds: request.seconds } : {}),
+    ...(request.face !== undefined ? { face: request.face } : {}),
   };
+  if (settings.face) checkShotFace(settings.face);
   if (!RIG_FACINGS.includes(settings.faces)) throw new Error(`faces is one of ${RIG_FACINGS.join(", ")}`);
   if (!SHOT_CAMERAS.includes(settings.camera)) throw new Error(`camera is one of ${SHOT_CAMERAS.join(", ")}`);
   if (!SHOT_FRAMINGS.includes(settings.framing)) throw new Error(`framing is one of ${SHOT_FRAMINGS.join(", ")}`);
@@ -120,8 +126,9 @@ export async function rigShot(
   const outputDir = resolve(request.outputDir);
   await mkdir(dirname(outputDir), { recursive: true });
   await mkdir(outputDir);
+  const face = settings.face ? await resolveShotFace(settings.face) : undefined;
   const configPath = join(outputDir, "request.json");
-  await writeFile(configPath, JSON.stringify({ path, outputDir, ...settings, maxFrames: RIG_SHOT_LIMITS.frames }, null, 2));
+  await writeFile(configPath, JSON.stringify({ path, outputDir, ...settings, ...(face ? { face } : {}), maxFrames: RIG_SHOT_LIMITS.frames }, null, 2));
   const worker = fileURLToPath(new URL("../python/rig-shot.py", import.meta.url));
   const logPath = join(outputDir, "blender.log");
   try {
@@ -135,6 +142,7 @@ export async function rigShot(
     throw error;
   }
   const report = JSON.parse(await readFile(join(outputDir, "shot.json"), "utf8")) as RigShotReport;
+  if (face && report.face) report.face.seen = faceSeen(face, report.face.areas, report.fps);
   const mediaPath = await joinFrames(outputDir, report, { ffmpegPath: options.ffmpegPath, timeoutMs, signal: options.signal });
   return { outputDir, mediaPath, report };
 }

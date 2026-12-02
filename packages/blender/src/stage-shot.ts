@@ -42,6 +42,8 @@ import { blenderExecutable, probe } from "./index.js";
 import { runProcess } from "./process.js";
 import { RIG_FACINGS, type RigClipThrough, type RigFacing } from "./rig-sheet.js";
 import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS, SHOT_CAMERAS, type ShotCamera } from "./rig-shot.js";
+import { DIRECTIONS, type FaceFrame } from "@av/face";
+import { checkShotFace, faceSeen, resolveShotFace, SHOT_FACE_LIMITS, type ShotFace } from "./face-make.js";
 
 /** wide: everyone with air around them. full, medium, close: as for one character, of the tallest it is on. */
 export const STAGE_FRAMINGS = ["wide", "full", "medium", "close"] as const;
@@ -109,6 +111,12 @@ export interface StageAct {
   reach?: StageReach;
   take?: StageTake;
   put?: StagePut;
+  /** A line it says in this act: one face (@av/face's frames) per video frame of the shot from the act's start. The act lasts at least as long. Needs the player's face. */
+  says?: { frames: FaceFrame[] };
+  /** Its face at rest in this act, showing a feeling: eased in over a quarter of a second. Needs the player's face. */
+  feels?: FaceFrame;
+  /** Where its eyes look from this act on: camera, a direction (left, up-left…), or another player by name. The head turns for what the eyes cannot reach. Needs the player's face. */
+  looks?: string;
 }
 
 export interface StagePlayer {
@@ -124,6 +132,8 @@ export interface StagePlayer {
   turn?: number;
   towards?: string;
   does?: StageAct[];
+  /** A face drawn on its head (made by makeFace): its files, its rest, the seed of its blinks. What it says is given act by act (`says`). */
+  face?: Omit<ShotFace, "frames" | "at">;
 }
 
 /** How a model of a place is put on the stage: scaled about its origin, then turned, then moved. */
@@ -190,6 +200,8 @@ export interface StageActReport {
   take?: StageTouch & { object: string; taken: boolean };
   /** `put` false: it did not have it. `gap`: how far from its place it was left, in metres. */
   put?: { object: string; with: StageLimb; at: number | null; put: boolean; gap: number; place: [number, number, number] };
+  /** The line it said: how long its frames run. */
+  says?: { seconds: number };
 }
 
 /** A hand on something: when, and how near. */
@@ -244,6 +256,16 @@ export interface StagePlayerReport {
   through: RigClipThrough[];
   /** Its skin through things of the set, deepest first. What it reaches for or carries is not counted. Empty on an empty stage. */
   inSet?: StageInSet[];
+  /** Its face: the inside of its mouth in each frame, from the measuring render; each line it said and whether its mouth was seen saying it; the widest its head turned to look. */
+  face?: {
+    areas: number[];
+    /** How far the face is turned from the camera in each frame, in degrees about the vertical. */
+    turned: number[];
+    says: { act: number; from: number; seen: boolean | null }[];
+    head: { yaw: number; pitch: number };
+    flattened: Record<string, unknown>;
+    notes: string[];
+  };
 }
 
 export interface StageShotReport {
@@ -343,6 +365,9 @@ function checkTurn(holder: { turn?: number; towards?: string }, names: ReadonlyS
   }
 }
 
+/** How many faces one shot measures: each by a colour of its own. */
+export const STAGE_FACES = 7;
+
 /** The request with its defaults, refused before Blender is started when it cannot be made. */
 export function stageSettings(request: StageShotRequest) {
   if (request.set !== undefined && !/\.(blend|glb)$/i.test(request.set)) throw new Error("a set is a .blend file, or a binary glTF (.glb) of a place");
@@ -358,6 +383,7 @@ export function stageSettings(request: StageShotRequest) {
   }
   if (!Array.isArray(request.players) || request.players.length === 0) throw new Error("a shot needs at least one player");
   if (request.players.length > STAGE_SHOT_LIMITS.players) throw new Error(`at most ${STAGE_SHOT_LIMITS.players} players in one shot`);
+  if (request.players.filter((player) => player.face).length > STAGE_FACES) throw new Error(`at most ${STAGE_FACES} players with a face in one shot: the measuring render tells them apart by colour`);
   const names = new Set<string>();
   for (const player of request.players) {
     if (!NAME.test(player.name ?? "")) throw new Error("a player's name is letters, digits, underscores and hyphens");
@@ -372,8 +398,17 @@ export function stageSettings(request: StageShotRequest) {
     checkTurn(player, names, who, who);
     const does = player.does ?? [];
     if (does.length > STAGE_SHOT_LIMITS.acts) throw new Error(`${who}: at most ${STAGE_SHOT_LIMITS.acts} acts`);
+    if (player.face !== undefined) checkShotFace(player.face);
     does.forEach((act, index) => {
       const where = `${who}, act ${index + 1}`;
+      if ((act.says || act.feels || act.looks !== undefined) && !player.face) throw new Error(`${where}: says, feels and looks are done by a face: give the player its face`);
+      if (act.says && (!Array.isArray(act.says.frames) || act.says.frames.length === 0 || act.says.frames.length > SHOT_FACE_LIMITS.frames)) {
+        throw new Error(`${where}: a line is one to ${SHOT_FACE_LIMITS.frames} frames of a face`);
+      }
+      if (act.looks !== undefined && !(act.looks in DIRECTIONS)) {
+        if (act.looks === who) throw new Error(`${where}: a player does not look at itself`);
+        if (!names.has(act.looks)) throw new Error(`${where}: there is no player named ${act.looks} to look at, and it is not camera or a direction (${Object.keys(DIRECTIONS).join(", ")})`);
+      }
       if (act.clip !== undefined && !/\.glb$/i.test(act.clip)) throw new Error(`${where}: a clip is a binary glTF (.glb)`);
       if (act.to !== undefined) checkPlace(act.to, `${where}, to`);
       checkTurn(act, names, who, where);
@@ -389,12 +424,13 @@ export function stageSettings(request: StageShotRequest) {
       if ((act.reach || act.take || act.put) && request.set === undefined && (act.take || act.put || act.reach?.player === undefined)) {
         throw new Error(`${where}: an empty stage has no marks and no things: only a part of another player is reached for there`);
       }
-      if (act.clip === undefined && act.to === undefined && act.seconds === undefined && act.turn === undefined && act.towards === undefined && !act.reach && !act.take && !act.put) {
-        throw new Error(`${where} does nothing: give it a clip, a place to go to, a turn, something to reach for, or seconds to wait`);
+      if (act.clip === undefined && act.to === undefined && act.seconds === undefined && act.turn === undefined && act.towards === undefined && !act.reach && !act.take && !act.put && !act.says) {
+        throw new Error(`${where} does nothing: give it a clip, a place to go to, a turn, something to reach for, a line to say, or seconds to wait`);
       }
     });
     return {
       name: who, path: resolve(player.path), faces: player.faces ?? "+z",
+      ...(player.face !== undefined ? { face: player.face } : {}),
       ...(player.at !== undefined ? { at: player.at } : {}), ...(player.turn !== undefined ? { turn: player.turn } : {}), ...(player.towards !== undefined ? { towards: player.towards } : {}),
       does: does.map((act) => ({ ...act, ...(act.clip !== undefined ? { clip: resolve(act.clip) } : {}) })),
     };
@@ -448,6 +484,7 @@ export async function stageShot(
   for (const player of settings.players) {
     await nonempty(player.path);
     for (const act of player.does) if (act.clip) await nonempty(act.clip);
+    if (player.face) player.face = await resolveShotFace(player.face);
   }
   const executable = options.blenderPath ?? blenderExecutable();
   const health = probe(executable);
@@ -472,6 +509,15 @@ export async function stageShot(
     throw error;
   }
   const report = JSON.parse(await readFile(join(outputDir, "shot.json"), "utf8")) as StageShotReport;
+  // Each line: was the mouth seen opening where its frames open it, from the act's start.
+  for (const played of report.players) {
+    const asked = settings.players.find((player) => player.name === played.name);
+    if (!played.face || !asked?.face) continue;
+    played.face.says = asked.does.flatMap((act, index) => act.says ? [{
+      act: index + 1, from: played.does[index]!.from,
+      seen: faceSeen({ files: asked.face!.files, rest: asked.face!.rest, frames: act.says.frames }, played.face!.areas, report.fps, played.does[index]!.from),
+    }] : []);
+  }
   const mediaPath = await joinFrames(outputDir, report, { ffmpegPath: options.ffmpegPath, timeoutMs, signal: options.signal });
   return { outputDir, mediaPath, report };
 }

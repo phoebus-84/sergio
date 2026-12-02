@@ -7,14 +7,21 @@ the file holds. Frames are written as PNGs; the caller joins them.
 
 No script comes with the request: the camera, the light and the ground are
 made here from the body's own size and the way it faces.
+
+With a face (made by face-make.py), the head wears it: at rest, blinking by
+itself, and saying what the face's frames say. A second pass renders the
+inside of the mouth alone, to measure it in every frame.
 """
 import json
 import math
+import random
 import sys
 from pathlib import Path
 
 import bpy
 import mathutils
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 cfg = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 OUT = Path(cfg["outputDir"])
@@ -42,6 +49,40 @@ def moving(actions):
     return [a for a in actions if a.frame_range[1] - a.frame_range[0] > 1.5]
 
 
+def blink_at(t, blinks):
+    """How shut the lids are at t from blinks at given times: 60 ms closing, 40 shut, 90 opening."""
+    shut = 0.0
+    for b in blinks:
+        d = t - b
+        if 0 <= d < 0.06:
+            shut = max(shut, d / 0.06)
+        elif 0.06 <= d < 0.10:
+            shut = 1.0
+        elif 0.10 <= d < 0.19:
+            shut = max(shut, 1 - (d - 0.10) / 0.09)
+    return shut
+
+
+def face_frames(face, count, fps):
+    """The face in every frame of the shot: what its frames say from `at`, else at rest, blinking every 2 to 4.5 s."""
+    rnd = random.Random(face.get("seed", 41))
+    blinks, t = [], 0.6 + rnd.random() * 1.2
+    while t < count / fps:
+        blinks.append(t)
+        t += 2 + rnd.random() * 2.5
+    said, start = face.get("frames") or [], round(face.get("at", 0) * fps)
+    out = []
+    for index in range(count):
+        k = index - start
+        if 0 <= k < len(said):
+            out.append(said[k])
+        else:
+            rest = json.loads(json.dumps(face["rest"]))
+            rest["lids"]["upper"] = max(rest["lids"]["upper"], blink_at(index / fps, blinks))
+            out.append(rest)
+    return out
+
+
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.gltf(filepath=cfg["path"])
@@ -56,6 +97,12 @@ def main():
     for o in scene.objects:
         if o.type == "MESH" and o not in body:
             o.hide_render = True  # the importer's bone shapes
+    face_notes = []
+    if cfg.get("face"):
+        import face_layer
+        files = cfg["face"]["files"]
+        face, drawing = face_layer.load_files(files["face"], files["base"], files["masks"])
+        skin = face_layer.skin_of(body, face_notes, hide=False)
 
     found = moving(bpy.data.actions)
     action = max(found, key=lambda a: a.frame_range[1] - a.frame_range[0]) if found else None
@@ -151,22 +198,60 @@ def main():
     scene.render.image_settings.color_mode = "RGB"
     scene.render.film_transparent = False
 
-    (OUT / "frames").mkdir()
-    travel = 0.0
-    for index in range(frames):
+    applied = flattened = None
+    if cfg.get("face"):
+        face_layer.write_frames(drawing, face_frames(cfg["face"], frames, fps), OUT / "face" / "layer", OUT / "face" / "hole")
+        applied, flattened = face_layer.apply(face, drawing, skin, OUT / "face" / "layer", OUT / "face" / "hole", frames, notes=face_notes)
+
+    def pose(index):
+        """The body, the camera and the ground at a frame of the shot; how far the body has gone."""
         if action:
             at = (index / fps) % clip_seconds if clip_seconds > 0 else 0
             source = first + at * imported_fps
             scene.frame_set(int(math.floor(source)), subframe=source - math.floor(source))
+        if applied:
+            applied.show(index)
         moved = where() - start
         moved.z = 0
-        travel = max(travel, moved.length)
         if cfg["follow"]:
             place(target + moved)
             if ground:
                 ground.location = (centre.x + moved.x, centre.y + moved.y, low.z)
+        return moved.length
+
+    (OUT / "frames").mkdir()
+    travel = 0.0
+    for index in range(frames):
+        travel = max(travel, pose(index))
         scene.render.filepath = str(OUT / "frames" / f"{index + 1:06d}.png")
         bpy.ops.render.render(write_still=True)
+
+    areas = None
+    if applied:
+        # The measuring pass: the inside of the mouth alone shines, on black; nothing else is lit or seen.
+        import numpy as np
+        if ground:
+            ground.hide_render = True
+        shade.inputs[1].default_value = 0.0
+        scene.eevee.taa_render_samples = 1
+        scale = min(1.0, 320 / max(width, height))
+        scene.render.resolution_x, scene.render.resolution_y = max(2, round(width * scale)), max(2, round(height * scale))
+        applied.measure((1.0, 0.0, 0.0))
+        others = {slot.material for o in scene.objects if o.type == "MESH" and o is not skin for slot in o.material_slots}
+        for switch in face_layer.blackout(others):
+            switch.inputs[0].default_value = 1.0
+        (OUT / "face" / "measure").mkdir(parents=True, exist_ok=True)
+        areas, turned = [], []
+        head = arm.pose.bones[face["head"]["bone"]]
+        for index in range(frames):
+            pose(index)
+            path = OUT / "face" / "measure" / f"{index + 1:06d}.png"
+            scene.render.filepath = str(path)
+            bpy.ops.render.render(write_still=True)
+            pic = face_layer.read_png(path)
+            areas.append(int((pic[..., 0] > 0.5).sum()))
+            bpy.context.view_layer.update()
+            turned.append(round(face_layer.turned_from(scene.camera, arm, head, skin, face["projection"]["front"])))
 
     (OUT / "shot.json").write_text(json.dumps({
         "frames": frames, "fps": fps, "seconds": round(frames / fps, 3), "width": width, "height": height,
@@ -176,6 +261,7 @@ def main():
         "travel": round(travel / max(tall, 1e-9), 2),
         "body": {"tall": round(tall, 3), "wide": round(wide, 3)},
         "engine": scene.render.engine, "blender": bpy.app.version_string,
+        **({"face": {"areas": areas, "turned": turned, "flattened": flattened, "notes": face_notes}} if applied else {}),
     }, indent=2) + "\n")
 
 
