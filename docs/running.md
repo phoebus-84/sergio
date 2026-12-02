@@ -128,7 +128,7 @@ authority on its parameters.
   `pva_cut_frame`, `pva_cut_effects`, `pva_render_cut`. See
   [Making a film](#making-a-film).
 - **Characters:** `pva_characters`, `pva_create_character`,
-  `pva_update_character`, `pva_cast`. See
+  `pva_update_character`, `pva_cast`, `pva_make_face`, `pva_face_timeline`. See
   [Characters and casts](#characters-and-casts).
 - **Styles:** `pva_styles`, `pva_apply_style`, `pva_style`, `pva_set_style`,
   `pva_save_style`. See [Style templates](#style-templates).
@@ -210,7 +210,7 @@ What uses it now:
 |---|---|
 | `remotion` | `pva_compose_video` without `host` renders where `prefer.remotion` says: the first machine whose engine answers (`engine.sh version`), so one with a broken or not-yet-set-up clone is passed over for the next. Name it with `host` to set its clone up. A `remotion` machine is a `host` by name and comes first for `auto`. Its role's settings go over `render-hosts.json`, which still works on its own. |
 | `comfyui` | Unless `AVG_COMFYUI_URL` is set, speech and voice cleaning reach the machine's server themselves: `ssh -N -L` on a free local port, checked with `/system_stats`, reused, closed when the studio exits. They hold its `gpuLock` around each call. The receipt names the machine. |
-| `blender` | `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet` and `pva_blender_render` run where `prefer.blender` says: the first machine that answers and whose Blender (`bin`) the tools take, else the next place (`"local"` is here). The code goes to the machine's engine clone (the role's `repo`, else its `remotion` role's) by git push, the files once by content, and the output comes back checked; the tool keeps it as a local result, with `machine` in its provenance. The role's `gpuLock` is held while Blender runs. A tool's `machine` (`"local"` or a name) picks the place. Files a `.blend` names go with it when they are in the channel or film and named relative to it (*File › External Data › Make Paths Relative*); otherwise the tool says which and runs nothing. Commit `packages/blender` first: an engine runs committed code only. |
+| `blender` | `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet`, `pva_make_face` and `pva_blender_render` run where `prefer.blender` says: the first machine that answers and whose Blender (`bin`) the tools take, else the next place (`"local"` is here). The code goes to the machine's engine clone (the role's `repo`, else its `remotion` role's) by git push, the files once by content, and the output comes back checked; the tool keeps it as a local result, with `machine` in its provenance. The role's `gpuLock` is held while Blender runs. A tool's `machine` (`"local"` or a name) picks the place. Files a `.blend` names go with it when they are in the channel or film and named relative to it (*File › External Data › Make Paths Relative*); otherwise the tool says which and runs nothing. Commit `packages/blender` first: an engine runs committed code only. |
 
 `pva_capability_status` and `pva_config` list every machine, whether it
 answers over SSH (with ssh's reason when it does not), its system, cores and
@@ -731,8 +731,23 @@ stage lights and `setScale`, `setTurn` and `setMove` put right; in a film,
 its walls (brought in front of the first one, its lens widened to keep the
 framing), and a player put where there is no room to stand on the floor, on
 a table, is told so.
-Motion from a video and a face are not built. The browser studio has no
-view of a cast.
+
+A character that speaks has a face drawn on its head ([ADR-0059](adr/0059-a-drawn-face-moved-by-one-face-timeline.md)).
+`pva_make_face` (Blender, local, free) finds the eyes, brows and mouth painted
+on a rig's head, or places them, and keeps the face with a sheet of every
+mouth, feeling, look and view in `artifacts/face/<name>/`;
+`pva_release_model { …, face }` releases it with the rig (for a rig already
+released, a new release with the face). In `pva_rig_shot` and
+`pva_stage_shot` a character with a face wears it, at rest and blinking; an
+act `says` an aligned take, `feels` a feeling (neutral, happy, sad, angry,
+surprised, asking) and `looks` at the camera, a direction or another player.
+The mouth takes the shape of each sound of the take (Italian by rule,
+English from CMUdict, other languages from the voice's loudness), the takes
+come back laid on `<shot>.speech.wav`, as long as the shot, and the tool says
+how the mouth followed each voice. `pva_face_timeline` makes the same face
+timeline alone, for a vector figure: the kit `interprete@1.2.0` draws it.
+Motion from a video is not built, nor mouths for sprites and cut-out
+puppets. The browser studio has no view of a cast.
 
 ### A location's 3D set
 

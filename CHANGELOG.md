@@ -23,6 +23,26 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 
 ### Added
 
+- **Characters speak, with a face drawn on the head.** A rigged character
+  gets a face — eyes, brows and a mouth that makes the shape of each sound,
+  feelings, a look, blinks — drawn by code on its head, moved by one face
+  timeline made from an aligned take (ADR-0059). `pva_make_face` (Blender,
+  local, free) finds the features painted on the head, or places them, and
+  keeps the face with a sheet to read; `pva_release_model { …, face }`
+  releases it with the rig (a rig already released gets a new release with
+  its face). In `pva_rig_shot` and `pva_stage_shot` an act `says` a take,
+  `feels` and `looks` — at the camera, a direction or another player, the
+  head turning — and the tool says how the mouth followed each voice; the
+  takes come back laid on `<shot>.speech.wav`, as long as the shot, to lay
+  with the clip. `pva_face_timeline` makes the timeline alone, and the kit
+  `interprete@1.2.0` draws it on its SVG figure. Italian by rule, English
+  from CMUdict, other languages from the voice's loudness. `@av/face` is the
+  reusable package. **A face holds to about 50° from the camera** on a round
+  head (past it the mouth is seen at less than half its size), and a realistic close-up is not what it is for. On a `.blend` set,
+  give `fps` with a line. A new 3D character that will speak is best
+  generated from its picture with the face left off (the `character-forms`
+  skill says how). Released rigs are not changed: to give one a face, make
+  it and release again.
 - **A film's location in three dimensions.** A place many shots return to
   can be made once, from pictures of it, and every angle taken from it
   (ADR-0057). `pva_location_set` poses the pictures, `pva_location_views`
