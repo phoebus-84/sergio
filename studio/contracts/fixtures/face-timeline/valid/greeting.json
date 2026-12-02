@@ -1,0 +1,179 @@
+{
+  "apiVersion": "studio.video/v1alpha1",
+  "kind": "FaceTimeline",
+  "role": "apprentice",
+  "duration": 2.4,
+  "sources": [
+    {
+      "take": "l01-apprentice",
+      "timing": "artifacts/timing/l01-apprentice.json",
+      "audioSha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "offset": 0.5
+    }
+  ],
+  "visemeSet": "studio-9",
+  "visemes": [
+    {
+      "t": 0,
+      "v": "X"
+    },
+    {
+      "t": 0.46,
+      "v": "A",
+      "phoneme": "b",
+      "word": "Buongiorno,"
+    },
+    {
+      "t": 0.544,
+      "v": "E",
+      "phoneme": "o",
+      "word": "Buongiorno,"
+    },
+    {
+      "t": 0.7,
+      "v": "B",
+      "phoneme": "n",
+      "word": "Buongiorno,"
+    },
+    {
+      "t": 0.83,
+      "v": "E",
+      "phoneme": "o",
+      "word": "Buongiorno,"
+    },
+    {
+      "t": 1.18,
+      "v": "X"
+    }
+  ],
+  "open": {
+    "rate": 30,
+    "values": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0.05,
+      0.15,
+      0.25,
+      0.35,
+      0.45,
+      0.55,
+      0.65,
+      0.75,
+      0.85,
+      0.95,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "expressions": [
+    {
+      "from": 0,
+      "to": 2.4,
+      "name": "happy",
+      "intensity": 0.8,
+      "ease": 0.25
+    }
+  ],
+  "gaze": [
+    {
+      "from": 0,
+      "to": 1.5,
+      "at": "camera"
+    },
+    {
+      "from": 1.5,
+      "to": 2.4,
+      "at": "up-left"
+    }
+  ],
+  "blinks": [
+    {
+      "t": 1.5,
+      "why": "gaze-shift"
+    }
+  ],
+  "saccades": {
+    "seed": 41,
+    "amplitudeDeg": 1.5,
+    "every": [
+      0.6,
+      2.0
+    ]
+  },
+  "made": {
+    "by": "pva_face_timeline",
+    "rules": "it-g2p@1",
+    "lead": 0.04,
+    "fps": 24
+  },
+  "checks": {
+    "bilabials": [
+      {
+        "t": 0.5,
+        "end": 0.561,
+        "phoneme": "b",
+        "word": "Buongiorno,"
+      }
+    ],
+    "notes": []
+  }
+}
