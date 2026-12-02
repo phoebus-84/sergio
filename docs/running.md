@@ -231,6 +231,16 @@ and kits: about 2 GB with large paintings.
   tabs: Chrome draws all of a browser's tabs in a single GPU process, which
   past a few tabs is what holds a render back. `AVG_RENDER_BROWSERS=<n>`
   forces their number (`1` is the old single browser).
+- **Segment length.** A cached render cuts the video into one-second segments,
+  each drawn by one browser lane: a 38 s short keeps at most 38 browsers busy,
+  and lasts at least as long as one segment takes to draw.
+  `AVG_RENDER_SEGMENT_SECONDS=0.5` (default `1`; rounded to whole frames) cuts
+  half-second segments, so twice as many browsers can share a short video, on
+  one machine or among a shared render's. It costs a keyframe every segment
+  (slightly bigger files), and the render cache keeps segments by their
+  length: the first render after a change draws everything again.
+  `AVG_RENDER_SEGMENT_FRAMES=<n>` sets the frames directly. Only the machine
+  that controls a render reads it: the engines get it in the job.
 - **GPU.** Left alone, Chrome picks its own graphics path, which on some
   machines is software. `AVG_CHROMIUM_GL=angle` asks for the GPU (other
   values: `egl`, `angle-egl`, `vulkan`, `swangle`, `swiftshader`); on the

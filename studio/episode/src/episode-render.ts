@@ -10,7 +10,7 @@
 // passed its audit (avg-3th.3).
 // ---------------------------------------------------------------------------
 
-import { defaultRenderConcurrency, renderBrowsers } from "./render-concurrency.js";
+import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from "./render-concurrency.js";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -396,10 +396,13 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   const reportPath = join(outputDir, `${renderId}.report.json`);
   const snapshot = `${renderId}.timeline.json`;
   // What the file must be, read before minutes of render: a timeline the audit cannot read is refused here.
-  const expectation = auditExpectation(EditTimelineSchema.parse(current.timeline));
+  const parsed = EditTimelineSchema.parse(current.timeline);
+  const expectation = auditExpectation(parsed);
 
   // As many Chrome tabs as this machine's memory and cores allow now: a starved render crashes its browser (avg-dcf.8).
   const concurrency = defaultRenderConcurrency();
+  // Shorter cached segments let more browsers draw at once (AVG_RENDER_SEGMENT_SECONDS).
+  const segmentFrames = renderSegmentFrames({ fps: parsed.fps, env: process.env });
   let result: RenderResult;
   try {
     result = await (options.render ?? renderTimeline)({
@@ -410,6 +413,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
       cacheDir: join(episodeDir, ".cache", "remotion"),
       concurrency,
       browsers: renderBrowsers({ concurrency, env: process.env }),
+      ...(segmentFrames !== undefined ? { segmentFrames } : {}),
       outputPath: partialPath,
       ...(options.onProgress ? { onProgress: options.onProgress } : {}),
     });
