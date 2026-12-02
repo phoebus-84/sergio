@@ -1,0 +1,11 @@
+{
+  "expect": "blink-outside",
+  "base": "greeting.json",
+  "patch": [
+    {
+      "op": "replace",
+      "path": "/blinks/0/t",
+      "value": 2.5
+    }
+  ]
+}
