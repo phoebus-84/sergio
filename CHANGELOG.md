@@ -2,6 +2,8 @@
 
 What changed for someone who uses the studio, newest first. How a release is
 cut and what its number promises: [contributing](docs/contributing.md#releases).
+From 0.3.1 on, each line is the title of the pull request that made the
+change, and a release is the merge of the release pull request.
 
 ## 0.3.0 — 2026-12-03
 
