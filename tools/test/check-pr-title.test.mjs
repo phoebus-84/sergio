@@ -28,6 +28,7 @@ test("rejects other titles", () => {
     "Feat: x",
     "feature: x",
     "feat(): x",
+    "feat(a(b): x",
     "",
     " feat: x",
     "WIP",
@@ -49,6 +50,16 @@ test("run as a script, it reads PR_TITLE and exits 1 on a wrong title", () => {
   const good = spawnSync(process.execPath, [script], { env: { ...process.env, PR_TITLE: "feat: characters speak" }, encoding: "utf8" });
   assert.equal(good.status, 0);
   assert.equal(good.stderr, "");
+});
+
+test("the workflow runs the base branch's script, never the pull request's", () => {
+  const workflow = readFileSync(`${root}.github/workflows/pr-title.yml`, "utf8");
+  // pull_request_target checks out the base: a pull request cannot rewrite the check it is held to.
+  assert.match(workflow, /^\s*pull_request_target:/m);
+  assert.doesNotMatch(workflow, /^\s*pull_request:/m);
+  assert.doesNotMatch(workflow, /github\.event\.pull_request\.head|github\.head_ref|refs\/pull\//);
+  assert.match(workflow, /persist-credentials: false/);
+  assert.match(workflow, /actions\/checkout@[0-9a-f]{40} # v/);
 });
 
 test("the workflow never puts the title in a script", () => {
