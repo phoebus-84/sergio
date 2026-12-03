@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const ROOT = realpathSync(resolve(__dirname, "..", "..", ".."));
 const BIN = join(ROOT, "bin", "sergio");
@@ -129,6 +129,31 @@ describe("sergio init", () => {
     } finally {
       rmSync(library, { recursive: true, force: true });
     }
+  });
+
+  it("refuses the home folder, and a folder that holds the checkout", () => {
+    // In the home folder, .claude/settings.json is the user's own: the plugin would be on everywhere.
+    const home = init([]);
+    expect(home.status).toBe(1);
+    expect(home.stderr).toContain("home folder");
+    expect(existsSync(join(dir, "library"))).toBe(false);
+    const above = init([dirname(ROOT)]);
+    expect(above.status).toBe(1);
+    expect(above.stderr).toContain("holds Sergio's code");
+    expect(calls()).toEqual([]);
+  });
+
+  it("refuses a --library other than the library the studio already has", () => {
+    const studio = join(dir, "studio");
+    expect(init([studio]).status).toBe(0);
+    const films = join(dir, "films");
+    mkdirSync(films);
+    const out = init([studio, `--library=${films}`]);
+    expect(out.status).toBe(1);
+    expect(out.stderr).toContain("already has a library");
+    const linked = join(dir, "linked");
+    expect(init([linked, `--library=${films}`]).status).toBe(0);
+    expect(init([linked, `--library=${films}`]).status).toBe(0);
   });
 
   it("refuses a studio inside Sergio's own code", () => {

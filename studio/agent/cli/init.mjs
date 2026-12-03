@@ -13,6 +13,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { engineRoot } from "./engine.mjs";
 
@@ -180,18 +181,33 @@ export async function init(args, out = process.stdout) {
   const options = parse(args);
   const root = engineRoot();
   const studio = resolve(options.folder ?? process.cwd());
+  const real = realpathOr(studio);
+  const home = realpathOr(homedir());
 
-  if (inside(realpathOr(studio), root)) {
+  if (inside(real, root)) {
     throw new Error(
       `${studio} is inside Sergio's code (${root}). That is where Sergio is developed; ` +
         `a studio folder goes anywhere else, e.g. sergio init ~/sergio-studio`,
     );
+  }
+  if (inside(root, real)) {
+    throw new Error(`${studio} holds Sergio's code (${root}): a studio folder goes beside it, e.g. sergio init ~/sergio-studio`);
+  }
+  // There, .claude/settings.json and .codex/config.toml are the user's own: the plugin would be on everywhere.
+  if (inside(home, real)) {
+    throw new Error(`${studio} is your home folder, or holds it: a studio folder is one of its own, e.g. sergio init ~/sergio-studio`);
   }
 
   mkdirSync(studio, { recursive: true });
   const library = join(studio, "library");
   let libraryNote;
   if (existsSync(library) || isLink(library)) {
+    if (options.library && realpathOr(library) !== realpathOr(resolve(options.library))) {
+      throw new Error(
+        `${studio} already has a library (${realpathOr(library)}), not ${resolve(options.library)}: ` +
+          `remove or rename ${library} to link another`,
+      );
+    }
     libraryNote = `library: ${library} (already there)`;
   } else if (options.library) {
     const target = resolve(options.library);
