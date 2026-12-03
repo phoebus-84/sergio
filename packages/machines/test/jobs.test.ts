@@ -10,7 +10,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { test } from "node:test";
 import {
-  doubleQuoted, fileSink, globBase, lanesFor, MachineError, memorySink, parseFacts, parseJob, pullScript, realCores, runScript, selectedBy, selectFiles, splitStreams,
+  checkRented, doubleQuoted, fileSink, globBase, placeholdersInQuotes, relativeFolder, rentedProblems, lanesFor, MachineError, memorySink, parseFacts, parseJob, pullScript, realCores, runScript, selectedBy, selectFiles, splitStreams,
   tarStream, TarReader, uniquePath, unitAmount, unitCommand, unitInputs, unitParams, installScript,
 } from "../src/index.js";
 
@@ -82,11 +82,57 @@ test("unit params: defaults, required, unknown, and a param that names an input 
   assert.equal(unitAmount(job, {}), 1);
 });
 
-test("a unit's command: paths are the machine's variables, params are quoted, it stops at the first failing line", () => {
+test("a unit's command: paths are the machine's variables, params their own variables assigned once, it stops at the first failing line", () => {
   const job = parseJob({ ...BASE, command: "echo {{config}} > {{out}}/x; awk '{print $1}' {{in}}/f" });
   const script = unitCommand(job, { config: "it's a.json", seconds: "180" });
-  assert.equal(script, `set -e\necho 'it'\\''s a.json' > "$SJ_OUT"/x; awk '{print $1}' "$SJ_IN"/f\n`);
+  assert.equal(script, `set -e\nSJ_P_config='it'\\''s a.json'\nSJ_P_seconds=180\necho "\${SJ_P_config}" > "$SJ_OUT"/x; awk '{print $1}' "$SJ_IN"/f\n`);
   assert.equal(doubleQuoted('--threads {{threads}} "$HOME"'), '"--threads ${SJ_THREADS} \\"\\$HOME\\""');
+});
+
+test("a placeholder inside quotes is refused: a value with $(…) is never run", () => {
+  const job = (command: string, final?: string) =>
+    parseJob({ ...BASE, params: { ...BASE.params, title: { default: "x" } }, command, ...(final ? { final: { command: final } } : {}) });
+  assert.throws(() => job('echo "{{title}}" > {{out}}/t.txt'), /command: \{\{title\}\} is inside double quotes/);
+  assert.throws(() => job("echo 'x {{title}}' > {{out}}/t.txt"), /\{\{title\}\} is inside single quotes/);
+  assert.throws(() => job("true", 'echo "{{title}}" > {{final}}'), /final\.command: \{\{title\}\} is inside double quotes/);
+  // inside $( ) a fresh command starts, even within double quotes; an escaped quote and a comment are not quotes
+  assert.doesNotThrow(() => job('d="$(dirname {{config}})"; echo \\"{{title}} > {{out}}/t.txt # "{{title}}"'));
+  assert.deepEqual(placeholdersInQuotes(`a "$(b "{{x}}") {{y}}" \`c {{z}}\` '{{w}}'`), [
+    { name: "x", quote: '"' }, { name: "y", quote: '"' }, { name: "w", quote: "'" },
+  ]);
+  // the value is assigned once, single-quoted, and only ever expanded: $( ) and quotes in it stay text
+  const title = `$(touch pwned) "q" 'x'`;
+  const script = unitCommand(job("echo {{title}} > {{out}}/t.txt"), { config: "a.json", seconds: "1", title });
+  const lines = script.split("\n");
+  assert.ok(lines.includes(`SJ_P_title='$(touch pwned) "q" '\\''x'\\'''`), script);
+  assert.ok(lines.includes('echo "${SJ_P_title}" > "$SJ_OUT"/t.txt'), script);
+  // two params that would be one shell variable
+  assert.throws(() => parseJob({ ...BASE, params: { ...BASE.params, "a-b": {}, a_b: {} } }), /are the same shell variable \(SJ_P_a_b\)/);
+});
+
+test("kitRoot is a relative folder; a rented machine needs a sha256 for each download and a commit for each clone", () => {
+  for (const ok of [".", "..", "../tools", "kit/sub"]) assert.ok(relativeFolder(ok), ok);
+  for (const bad of ["/home/me", "C:/Users/me", "C:\\Users", "\\\\host\\share", "~", "~/x", "a//b", "a b"]) assert.ok(!relativeFolder(bad), bad);
+  assert.throws(() => parseJob({ ...BASE, kitRoot: "/home/me" }), /kitRoot: a relative folder/);
+  assert.throws(() => parseJob({ ...BASE, kitRoot: "C:/Users/me" }), /kitRoot: a relative folder/);
+
+  const loose = parseJob({
+    ...BASE,
+    install: {
+      downloads: [{ url: "https://example.org/a.tar.xz", to: "a.tar.xz" }, { url: "https://example.org/b.bin", to: "b.bin", sha256: "a".repeat(64) }],
+      git: [
+        { repo: "https://example.org/r.git", ref: "main", dir: "r" }, { repo: "https://example.org/s.git", dir: "s" },
+        { repo: "https://example.org/t.git", ref: "b".repeat(40), dir: "t" },
+      ],
+    },
+  });
+  const problems = rentedProblems(loose);
+  assert.equal(problems.length, 3, problems.join("\n"));
+  assert.match(problems[0]!, /install\.downloads\[0\].*a sha256 is required/);
+  assert.match(problems[1]!, /install\.git\[0\].*a full commit.*not "main"/);
+  assert.match(problems[2]!, /install\.git\[1\].*not the default branch/);
+  assert.throws(() => checkRented(loose, "loose.job.yaml"), (e: unknown) => e instanceof MachineError && e.code === "bad-job" && /loose\.job\.yaml cannot run on a rented machine/.test(e.message));
+  assert.deepEqual(rentedProblems(parseJob(BASE)), []);
 });
 
 test("globs: ** across folders, * within one, {a,b}, and a later !glob excludes", () => {

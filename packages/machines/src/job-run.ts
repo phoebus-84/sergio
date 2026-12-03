@@ -15,12 +15,12 @@
 // Nothing here names a machine, a provider or a price.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { Readable, type Writable } from "node:stream";
 import { MachineError } from "./errors.js";
 import {
-  envName, globBase, globToRegExp, installScript, lanesFor, parseFacts, PROBE_COMMAND, pullScript, remotePath, runScript, selectedBy, unitAmount,
+  envName, globBase, globToRegExp, installScript, lanesFor, parseFacts, PROBE_COMMAND, pullScript, relativeFolder, remotePath, runScript, selectedBy, unitAmount,
   unitCommand, unitInputs, unitParams, placeholdersIn,
   type JobDeclaration, type JobOutput, type Lanes, type MachineFacts, type RunPaths,
 } from "./jobs.js";
@@ -45,6 +45,36 @@ export interface LocalFile {
   size: number;
 }
 
+/** Where a batch's files may come from: the kit's folder may not leave `kitBoundary`, a unit's folders not leave `unitsRoot`. */
+export interface BatchBounds {
+  /** The folder kitRoot must stay in. Default: the declaration's folder, or the kit or channel holding it when that folder is called "jobs". */
+  kitBoundary?: string;
+  /** The folder every unit's dir and outputDir (and the links among its inputs) must stay in. Default: each unit's own dir for its links, no limit on the folders. */
+  unitsRoot?: string;
+}
+
+/**
+ * Whether `target` is `root` or inside it: by path ("a/../.." resolved), or
+ * by both real paths when they exist (a root that is itself a link, as a
+ * library or a temporary folder may be, still holds what is really in it).
+ */
+export function insideFolder(root: string, target: string): boolean {
+  const r = path.resolve(root);
+  const t = path.resolve(target);
+  if (within(r, t)) return true;
+  try {
+    return within(realpathSync(r), realpathSync(t));
+  } catch {
+    return false;
+  }
+}
+
+/** The folder a declaration's kitRoot may reach: its own folder, or the kit or channel holding it when it is a jobs/ folder. */
+export function defaultKitBoundary(declarationDir: string): string {
+  const dir = path.resolve(declarationDir);
+  return path.basename(dir) === "jobs" ? path.dirname(dir) : dir;
+}
+
 export interface PreparedUnit {
   id: string;
   dir: string;
@@ -66,15 +96,36 @@ export interface PreparedBatch {
   bytes: number;
 }
 
-function walk(root: string, base: string, out: LocalFile[], seen: Set<string>): void {
+type Candidate = LocalFile & { outside?: string };
+
+const within = (root: string, target: string) => {
+  const rel = path.relative(root, target);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+
+/**
+ * Files under root/base. A link is followed only to a file, and linked
+ * folders inside are not walked; a file whose real path is outside `confine`
+ * (a link to it, or a linked folder on the way) is marked.
+ */
+function walk(root: string, base: string, out: Candidate[], seen: Set<string>, confine: string): void {
   const start = base ? path.join(root, ...base.split("/")) : root;
   if (!existsSync(start)) return;
+  const bounds = [path.resolve(confine)];
+  try {
+    bounds.push(realpathSync(confine));
+  } catch {
+    // a confine that does not exist holds nothing real: its path alone
+  }
+  const inBounds = (real: string) => bounds.some((b) => within(b, real));
   const stack = [start];
   while (stack.length > 0) {
     const dir = stack.pop()!;
     let entries;
+    let realDir: string;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
+      realDir = realpathSync(dir);
     } catch {
       continue;
     }
@@ -87,28 +138,49 @@ function walk(root: string, base: string, out: LocalFile[], seen: Set<string>): 
         const rel = path.relative(root, full).split(path.sep).join("/");
         if (seen.has(rel)) continue;
         let size: number;
+        let outside: string | undefined;
         try {
-          const s = statSync(full);
-          if (!s.isFile()) continue;
-          size = s.size;
+          const own = lstatSync(full);
+          let real: string;
+          if (own.isSymbolicLink()) {
+            const s = statSync(full);
+            if (!s.isFile()) continue;
+            real = realpathSync(full);
+            size = s.size;
+          } else {
+            if (!own.isFile()) continue;
+            real = path.join(realDir, e.name);
+            size = own.size;
+          }
+          if (!inBounds(real)) outside = real;
         } catch {
           continue;
         }
         seen.add(rel);
-        out.push({ rel, local: full, size });
+        out.push({ rel, local: full, size, ...(outside ? { outside } : {}) });
       }
     }
   }
 }
 
-/** The files under `root` that `globs` select (a later "!glob" excludes), walking only from the globs' fixed folders. */
-export function selectFiles(root: string, globs: readonly string[]): LocalFile[] {
-  const candidates: LocalFile[] = [];
+/**
+ * The files under `root` that `globs` select (a later "!glob" excludes),
+ * walking only from the globs' fixed folders. A selected file that is really
+ * outside `confine` (default `root`), through a link to it or a linked
+ * folder, is refused: it would send that file.
+ */
+export function selectFiles(root: string, globs: readonly string[], confine = root): LocalFile[] {
+  const candidates: Candidate[] = [];
   const seen = new Set<string>();
   const bases = [...new Set(globs.filter((g) => !g.startsWith("!")).map(globBase))];
   // A base inside another base is walked with it.
-  for (const base of bases.filter((b) => !bases.some((o) => o !== b && (o === "" || b.startsWith(`${o}/`))))) walk(root, base, candidates, seen);
-  return candidates.filter((f) => selectedBy(globs, f.rel)).sort((a, b) => a.rel.localeCompare(b.rel));
+  for (const base of bases.filter((b) => !bases.some((o) => o !== b && (o === "" || b.startsWith(`${o}/`))))) walk(root, base, candidates, seen, confine);
+  const selected = candidates.filter((f) => selectedBy(globs, f.rel)).sort((a, b) => a.rel.localeCompare(b.rel));
+  const escaping = selected.filter((f) => f.outside);
+  if (escaping.length > 0) {
+    throw new MachineError("outside-folder", `${escaping.map((f) => `${f.rel} links to ${f.outside}`).join("; ")}: outside ${confine}, so it is not sent`);
+  }
+  return selected.map(({ outside: _o, ...f }) => f);
 }
 
 /**
@@ -116,11 +188,14 @@ export function selectFiles(root: string, globs: readonly string[]): LocalFile[]
  * touched: the kit's files (each kit glob must find one), and each unit's
  * params and inputs (an input a param names must exist).
  */
-export function prepareBatch(job: JobDeclaration, declarationDir: string, units: readonly BatchUnit[]): PreparedBatch {
+export function prepareBatch(job: JobDeclaration, declarationDir: string, units: readonly BatchUnit[], bounds: BatchBounds = {}): PreparedBatch {
   if (units.length === 0) throw new MachineError("bad-unit", `a batch of ${job.name} needs at least one unit`);
   const ids = new Set<string>();
+  const boundary = path.resolve(bounds.kitBoundary ?? defaultKitBoundary(declarationDir));
+  if (!relativeFolder(job.kitRoot)) throw new MachineError("bad-job", `${job.name}: kitRoot "${job.kitRoot}" is not a relative folder`);
   const kitRoot = path.resolve(declarationDir, job.kitRoot);
-  const kit = selectFiles(kitRoot, job.install.kit);
+  if (!insideFolder(boundary, kitRoot)) throw new MachineError("bad-job", `${job.name}: kitRoot "${job.kitRoot}" (${kitRoot}) leaves ${boundary}, the folder its declaration may reach`);
+  const kit = job.install.kit.length > 0 ? selectFiles(kitRoot, job.install.kit, boundary) : [];
   for (const g of job.install.kit) {
     if (!g.startsWith("!") && !kit.some((f) => globToRegExp(g).test(f.rel))) throw new MachineError("bad-job", `${job.name}: the kit file(s) ${g} are not in ${kitRoot}`);
   }
@@ -129,8 +204,13 @@ export function prepareBatch(job: JobDeclaration, declarationDir: string, units:
     if (ids.has(unit.id)) throw new MachineError("bad-unit", `two units of the batch are called ${unit.id}`);
     ids.add(unit.id);
     const params = unitParams(job, unit);
+    if (bounds.unitsRoot) {
+      for (const [what, folder] of [["dir", unit.dir], ["outputDir", unit.outputDir]] as const) {
+        if (!insideFolder(bounds.unitsRoot, folder)) throw new MachineError("bad-unit", `unit ${unit.id}: its ${what} ${folder} is outside ${bounds.unitsRoot}`);
+      }
+    }
     const globs = unitInputs(job, params);
-    const files = selectFiles(unit.dir, globs);
+    const files = selectFiles(unit.dir, globs, bounds.unitsRoot ?? unit.dir);
     job.inputs.forEach((g, k) => {
       if (placeholdersIn(g).length > 0 && !globs[k]!.startsWith("!") && !files.some((f) => globToRegExp(globs[k]!).test(f.rel))) {
         throw new MachineError("bad-unit", `unit ${unit.id}: ${globs[k]} is not in ${unit.dir}`);

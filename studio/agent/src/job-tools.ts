@@ -21,11 +21,19 @@
 // time and cost instead of running. Results land in each unit's output
 // folder and never overwrite a file; the job's final step runs here.
 //
+// A run in the background has a runId: `status` says how it goes, `cancel`
+// stops it (a rented machine is deleted and what it lived is settled). Its
+// run.json names the studio process running it, its lease and its
+// reservation, so a status asked after that process stopped says "unknown"
+// and where to look for its machine, never "failed" while it may still run.
+//
 // Where a declaration is found, by name:
 //   <library>/<channel>/jobs/<name>.job.yaml          (a channel's own)
 //   <library>/<channel>/kits/<kit>/jobs/<name>.job.yaml (a kit's, next to its tools)
 //   studio/agent/jobs/<name>.job.yaml                 (the studio's)
-// or by its path inside the library.
+// or by its path inside the library. A declaration's kitRoot stays inside
+// the kit or channel holding its jobs/ folder (the studio's: its jobs
+// folder); a unit's folders stay inside the library.
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -33,19 +41,20 @@ import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load as loadYaml } from "js-yaml";
 import {
-  fill, findMachine, holdLock, installFingerprint, LOCAL, localShellExec, parseJob, planBatch, prepareBatch, profilesFor, readEstimates, readMeasurements,
-  recordMeasurement, runJobOn, shellQuote, uniquePath,
-  type BatchPlan, type BatchUnit, type Exec, type ExecutorProfile, type JobDeclaration, type JobRunResult, type JobTarget, type Machine, type PreparedBatch,
+  checkRented, defaultKitBoundary, fill, findMachine, holdLock, installFingerprint, LOCAL, localShellExec, paramShell, parseJob, planBatch, prepareBatch, profilesFor,
+  readEstimates, readLeases, readMeasurements, recordMeasurement, runJobOn, shellQuote, uniquePath,
+  type BatchPlan, type BatchUnit, type Exec, type ExecutorProfile, type JobDeclaration, type JobRunResult, type JobTarget, type Lease, type Machine, type PreparedBatch,
   type UnitResult,
 } from "@av/machines";
 import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, toMicros } from "@studio/contracts/src/budget.mjs";
 import { channelPath, episodePath } from "@studio/contracts/src/layout.mjs";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
-import { machineDeps, studioMachines } from "./machines.js";
+import { leasesDir, machineDeps, studioMachines } from "./machines.js";
 import { estimateLine, estimateRented, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
 
 export const RUN_JOB_TOOL = "pva_run_job";
@@ -84,6 +93,8 @@ export interface FoundJob {
   file: string;
   dir: string;
   from: "path" | "channel" | "studio";
+  /** The folder its kitRoot may reach: the kit or channel holding its jobs/ folder, the studio's jobs folder. */
+  boundary: string;
 }
 
 function inside(root: string, file: string): boolean {
@@ -127,7 +138,8 @@ export function findJob(libraryRoot: string, name: string, channel?: string): Fo
     const file = resolve(libraryRoot, wanted);
     if (!inside(libraryRoot, file)) throw new Error(`${wanted} is outside the library`);
     if (!existsSync(file)) throw new Error(`there is no job declaration at ${wanted}`);
-    return { job: readJobFile(file), file, dir: dirname(file), from: "path" };
+    const boundary = defaultKitBoundary(dirname(file));
+    return { job: readJobFile(file), file, dir: dirname(file), from: "path", boundary: inside(libraryRoot, boundary) ? boundary : resolve(libraryRoot) };
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(wanted)) throw new Error(`"${wanted}" is not a job name`);
   const channels = channel ? [channel] : channelsOf(libraryRoot);
@@ -139,9 +151,10 @@ export function findJob(libraryRoot: string, name: string, channel?: string): Fo
     if (existsSync(kits)) for (const kit of readdirSync(kits, { withFileTypes: true }).filter((d) => d.isDirectory())) found.push(...declarationsIn(join(kits, kit.name, "jobs"), wanted));
   }
   if (found.length > 1) throw new Error(`${found.length} jobs are called ${wanted}: ${found.map((f) => relative(libraryRoot, f)).join(", ")}; name one by its path`);
-  if (found.length === 1) return { job: readJobFile(found[0]!), file: found[0]!, dir: dirname(found[0]!), from: "channel" };
-  const studio = declarationsIn(jobDeps.studioJobsDir ?? STUDIO_JOBS_DIR, wanted);
-  if (studio.length > 0) return { job: readJobFile(studio[0]!), file: studio[0]!, dir: dirname(studio[0]!), from: "studio" };
+  if (found.length === 1) return { job: readJobFile(found[0]!), file: found[0]!, dir: dirname(found[0]!), from: "channel", boundary: defaultKitBoundary(dirname(found[0]!)) };
+  const studioDir = jobDeps.studioJobsDir ?? STUDIO_JOBS_DIR;
+  const studio = declarationsIn(studioDir, wanted);
+  if (studio.length > 0) return { job: readJobFile(studio[0]!), file: studio[0]!, dir: dirname(studio[0]!), from: "studio", boundary: resolve(studioDir) };
   throw new Error(`no job called ${wanted}${channel ? ` in ${channel}'s jobs or kits` : " in the library's channels"} nor among the studio's (${jobDeps.studioJobsDir ?? STUDIO_JOBS_DIR})`);
 }
 
@@ -160,14 +173,22 @@ export interface UnitRef {
   episode?: string;
 }
 
-/** The call's units with their folders here: `dir` inside the library (default: the episode's), `outputDir` default `<dir>/output`. */
+/** A folder the call names: relative to the library, never absolute. */
+function libraryFolder(libraryRoot: string, id: string, what: string, given: string): string {
+  if (isAbsolute(given) || /^([A-Za-z]:|[\\/~])/.test(given)) throw new Error(`unit ${id}: ${what} "${given}" is an absolute path; give it relative to the library`);
+  const folder = resolve(libraryRoot, given);
+  if (!inside(libraryRoot, folder)) throw new Error(`unit ${id}: ${given} is outside the library`);
+  return folder;
+}
+
+/** The call's units with their folders here: `dir` inside the library (default: the episode's), `outputDir` default `<dir>/output`; never absolute, never leaving it. */
 export function batchUnits(libraryRoot: string, units: readonly UnitParam[], ref: UnitRef = {}): BatchUnit[] {
   const episode = ref.channel && ref.series && ref.episode ? episodePath(libraryRoot, ref.channel, ref.series, ref.episode) : undefined;
   return units.map((u) => {
-    const dir = u.dir ? resolve(libraryRoot, u.dir) : episode;
+    const dir = u.dir ? libraryFolder(libraryRoot, u.id, "dir", u.dir) : episode;
     if (!dir) throw new Error(`unit ${u.id}: give its dir (inside the library), or channel, series and episode`);
     if (!inside(libraryRoot, dir)) throw new Error(`unit ${u.id}: ${u.dir} is outside the library`);
-    const outputDir = u.outputDir ? resolve(libraryRoot, u.outputDir) : join(dir, "output");
+    const outputDir = u.outputDir ? libraryFolder(libraryRoot, u.id, "outputDir", u.outputDir) : join(dir, "output");
     if (!inside(libraryRoot, outputDir)) throw new Error(`unit ${u.id}: ${u.outputDir} is outside the library`);
     return { id: u.id, dir, outputDir, ...(u.params ? { params: u.params } : {}) };
   });
@@ -326,10 +347,11 @@ async function finalStep(job: JobDeclaration, unit: PreparedBatch["units"][numbe
   const wanted = final.output ? fill(final.output, { id: unit.id }) : `${unit.id}-${job.name}`;
   const file = uniquePath(join(unit.outputDir, ...wanted.split("/")));
   mkdirSync(dirname(file), { recursive: true });
-  const values: Record<string, string> = { staging: shellQuote(posix(staging)), output: shellQuote(posix(unit.outputDir)), final: shellQuote(posix(file)), id: shellQuote(unit.id) };
-  for (const [k, v] of Object.entries(unit.params)) values[k] = shellQuote(v);
+  // the params as variables of their own, as on the machine: a value is never run
+  const { assignments, values: params } = paramShell(unit.params);
+  const values: Record<string, string> = { ...params, staging: shellQuote(posix(staging)), output: shellQuote(posix(unit.outputDir)), final: shellQuote(posix(file)), id: shellQuote(unit.id) };
   mkdirSync(staging, { recursive: true });
-  const r = await localExec()("local", `cd ${shellQuote(posix(staging))} && set -e && ${fill(final.command, values)}`, signal ? { signal } : {});
+  const r = await localExec()("local", `cd ${shellQuote(posix(staging))} && set -e\n${assignments}${fill(final.command, values)}`, signal ? { signal } : {});
   if (r.code !== 0) return { ok: false, error: `the final step failed (exit ${r.code}): ${r.stderr.split("\n").filter((l) => l.trim()).slice(-5).join(" | ")}` };
   return existsSync(file) ? { ok: true, file } : { ok: true };
 }
@@ -349,6 +371,9 @@ export async function runJobBatch(options: {
   estimate?: RentedEstimate;
   signal?: AbortSignal;
   onLog?: (line: string) => void;
+  /** A rented run: told its reservation, then its machine's lease. */
+  onReserved?: (reserveId: string, ledger: string) => void;
+  onLease?: (lease: Lease) => void;
 }): Promise<JobOutcome> {
   const { libraryRoot, found, batch, executor, runId } = options;
   const job = found.job;
@@ -361,11 +386,13 @@ export async function runJobBatch(options: {
   let result: JobRunResult;
   let rented: JobOutcome["rented"];
   if (executor.kind === "rented") {
+    checkRented(job, found.file);
     const estimate = options.estimate ?? rentedJobEstimate(libraryRoot, executor.machine, job, batch.amount);
     const outcome = await runRented({
       libraryRoot, machine: executor.name, job: job.name, units: batch.amount, unitName: job.planner.unit,
       ...(options.unit ? { unit: options.unit } : {}), estimate, recipe: `job:${job.name}`, fingerprint: installFingerprint(job), owner: runId,
       ...(options.signal ? { signal: options.signal } : {}), onLog: log,
+      ...(options.onReserved ? { onReserved: options.onReserved } : {}), ...(options.onLease ? { onLease: options.onLease } : {}),
       work: (session) => runJobOn(
         { name: executor.name, kind: "rented", exec: session.exec, destination: session.destination, system: true },
         batch, { ...common, signal: session.signal, onReady: () => session.ready() },
@@ -426,17 +453,33 @@ export interface JobRunRecord {
   runId: string;
   job: string;
   executor: string;
-  state: "running" | "done" | "failed";
+  kind?: JobExecutor["kind"];
+  /**
+   * running; done or failed once it ended; cancelled when `cancel` stopped it;
+   * unknown when the studio process running it stopped first (its machine may
+   * still run: see `note`).
+   */
+  state: "running" | "done" | "failed" | "cancelled" | "unknown";
   started: string;
   finished?: string;
+  /** The studio process running it (Pi and the MCP server are two). */
+  process?: { pid: number; host: string };
+  /** A rented run: its estimate's reservation in the ledger, open until the run settles it. */
+  reservation?: { id: string; ledger: string };
+  /** A rented run: its machine's lease, once the machine answered. */
+  lease?: { id: string; machine: string; provider: string };
   /** The last lines of its progress. */
   log: string[];
   estimate?: string;
   outcome?: JobOutcome;
   error?: string;
+  /** What to do about a run in another process, or one whose process stopped. */
+  note?: string;
+  /** For an unknown rented run: the leases on disk that are its (machines started and not seen gone). */
+  leases?: { id: string; machine: string; provider: string; started: string }[];
 }
 
-const active = new Map<string, { record: JobRunRecord; done: Promise<JobRunRecord> }>();
+const active = new Map<string, { record: JobRunRecord; done: Promise<JobRunRecord>; cancel: () => void }>();
 
 function recordFile(libraryRoot: string, runId: string): string {
   return join(libraryRoot, JOB_RUNS_RELATIVE, runId, "run.json");
@@ -446,22 +489,77 @@ function save(libraryRoot: string, record: JobRunRecord): void {
   const file = recordFile(libraryRoot, record.runId);
   try {
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(`${file}.tmp`, `${JSON.stringify(record, null, 2)}\n`);
+    writeFileSync(`${file}.tmp`, `${JSON.stringify(record, null, 2)}
+`);
     renameSync(`${file}.tmp`, file);
   } catch {
     // the record is a convenience: the run itself goes on
   }
 }
 
-/** A run's record: in flight in this process, else as its file last said. */
+/** Whether a process of this machine is alive (signal 0 only asks). */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * A run's record: in flight in this process; else as its file last said,
+ * checked against the process that wrote it. A run another studio process
+ * still holds stays "running"; one whose process stopped is "unknown" (never
+ * "failed": its rented machine may still run, its reservation is still open),
+ * with its leases on disk and how to find and stop its machine.
+ */
 export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
   const live = active.get(runId);
   if (live) return live.record;
   const file = recordFile(libraryRoot, runId);
   if (!existsSync(file)) throw new Error(`no job run ${runId} in ${join(libraryRoot, JOB_RUNS_RELATIVE)}`);
   const record = JSON.parse(readFileSync(file, "utf-8")) as JobRunRecord;
-  // a record that says running but is in no process here was cut short (the studio stopped)
-  return record.state === "running" ? { ...record, state: "failed", error: record.error ?? "the studio stopped while it ran: check pva_rented_machines for a machine left running" } : record;
+  if (record.state !== "running") return record;
+  const p = record.process;
+  if (p && p.pid !== process.pid && (p.host !== hostname() || alive(p.pid))) {
+    return { ...record, note: `it runs in another studio process (pid ${p.pid} on ${p.host}): this is what that process last wrote; cancel it there` };
+  }
+  const rented = record.kind === "rented" || !!record.reservation || !!record.lease;
+  const leases = rented
+    ? readLeases(leasesDir(libraryRoot)).filter((l) => l.owner === runId || l.id === record.lease?.id)
+      .map((l) => ({ id: l.id, machine: l.machine, provider: l.provider, started: l.started }))
+    : [];
+  const reservation = record.reservation
+    ? ` Its reservation ${record.reservation.id} stays open in the ${record.reservation.ledger} ledger (counted at the estimate) until it is settled.`
+    : "";
+  const note = !rented
+    ? `unknown: the studio process that ran it on ${record.executor} stopped while it ran; the results it brought back are in the units' output folders, and the run's folder may be left on that machine.`
+    : leases.length > 0
+      ? `unknown — machine may be running: the studio process that ran it stopped. Its lease ${leases.map((l) => `${l.id} (${l.machine}, ${l.provider})`).join(", ")} is still on disk: ` +
+        `pva_rented_machines action "list" says whether the provider still runs it, action "stop" with lease "${leases[0]!.id}" deletes it.${reservation}`
+      : `unknown — machine may be running: the studio process that ran it stopped and no lease of it is on disk (its machine was deleted or never created); ` +
+        `pva_rented_machines action "list" shows any machine a provider still runs for this library.${reservation}`;
+  return { ...record, state: "unknown", note, ...(rented ? { leases } : {}) };
+}
+
+/**
+ * Cancels a run this process holds: its signal is aborted, which stops the
+ * work and, on a rented machine, deletes it and settles what it lived. A run
+ * of another process, or one whose process stopped, is not this call's to
+ * stop: the error says where its machine is and how to stop it.
+ */
+export async function cancelJobRun(libraryRoot: string, runId: string): Promise<JobRunRecord> {
+  const live = active.get(runId);
+  if (live) {
+    live.cancel();
+    return live.done;
+  }
+  const record = jobRunStatus(libraryRoot, runId);
+  if (record.state === "running" || record.state === "unknown") {
+    throw new Error(`${runId} is not running in this studio process, so it cannot be cancelled from here: ${record.note ?? ""}`.trim());
+  }
+  throw new Error(`${runId} already ended (${record.state}${record.finished ? ` at ${record.finished}` : ""}): nothing to cancel`);
 }
 
 /** Waits for a run started in the background, for tests and for a caller that has nothing else to do. */
@@ -498,10 +596,12 @@ export function registerJobTools(pi: ExtensionAPI): void {
       "units side by side to fill it, results back as they finish, always deleted, its real cost recorded). Without executor the series', channel's " +
       "or library's executors setting for the job (or its role) decides; with none, `plan` comes back instead: every executor with time and cost, " +
       "cheapest and fastest. Results land in each unit's output folder and never overwrite a file. Gather the whole batch first: one machine, one start. " +
-      "A rented or long run goes on in the background: it returns a runId at once; `action: \"status\"` with that runId says how it is going and what it made. " +
+      "A rented or long run goes on in the background: it returns a runId at once; `action: \"status\"` with that runId says how it is going and what it made, " +
+      "`action: \"cancel\"` stops it (a rented machine is deleted and what it lived is recorded). A status of \"unknown\" means the studio process running it stopped: " +
+      "its machine may still run, and the status says how to find and stop it with pva_rented_machines. " +
       "Name a rented machine only when the operator asked for one.",
     parameters: Type.Object({
-      action: Type.Optional(StringEnum(["run", "plan", "status"] as const, { description: "run (default), plan (only the options, nothing runs) or status (of a runId)" })),
+      action: Type.Optional(StringEnum(["run", "plan", "status", "cancel"] as const, { description: "run (default), plan (only the options, nothing runs), status or cancel (of a runId)" })),
       job: Type.Optional(Type.String({ description: "The job's name (found in the channel's jobs/ or kits/*/jobs/, then the studio's), or the path of its .job.yaml inside the library" })),
       units: Type.Optional(Type.Array(Type.Object({
         id: Type.String({ description: "The unit's name in the batch: letters, digits, '.', '_', '-'" }),
@@ -514,7 +614,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
       series: Type.Optional(Type.String()),
       episode: Type.Optional(Type.String({ description: "With channel and series: the unit whose budget pays for a rented machine (else the library's ledger), and the default folder of the units" })),
       wait: Type.Optional(Type.Boolean({ description: "Return only when the batch is done (default: a rented machine runs in the background and the call returns a runId)" })),
-      runId: Type.Optional(Type.String({ description: "For status: the run's id" })),
+      runId: Type.Optional(Type.String({ description: "For status and cancel: the run's id" })),
     }),
     async execute(_id, params, signal, onUpdate) {
       const libraryRoot = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
@@ -523,12 +623,17 @@ export function registerJobTools(pi: ExtensionAPI): void {
         const record = jobRunStatus(libraryRoot, params.runId);
         return { content: text(record), details: record as unknown as Record<string, unknown> };
       }
+      if (params.action === "cancel") {
+        if (!params.runId) throw new Error("cancel needs the runId a run returned");
+        const record = await cancelJobRun(libraryRoot, params.runId);
+        return { content: text(record), details: record as unknown as Record<string, unknown> };
+      }
       if (!params.job) throw new Error("job: the name of a declared job");
       const ref: UnitRef = { ...(params.channel ? { channel: params.channel } : {}), ...(params.series ? { series: params.series } : {}), ...(params.episode ? { episode: params.episode } : {}) };
       const found = findJob(libraryRoot, params.job, params.channel);
       const units = params.units ?? [];
       if (units.length === 0) throw new Error(`units: the batch of ${found.job.name} to run (at least one)`);
-      const batch = prepareBatch(found.job, found.dir, batchUnits(libraryRoot, units, ref));
+      const batch = prepareBatch(found.job, found.dir, batchUnits(libraryRoot, units, ref), { kitBoundary: found.boundary, unitsRoot: libraryRoot });
       const chosen = params.action === "plan" ? { from: null } : resolveJobExecutor(libraryRoot, found.job, params.executor, ref);
       if (!chosen.executor) {
         const plan = planSummary(jobPlan(libraryRoot, found.job, batch.amount));
@@ -543,12 +648,14 @@ export function registerJobTools(pi: ExtensionAPI): void {
       const unit: RentedUnit | undefined = ref.channel && ref.series && ref.episode ? { channel: ref.channel, series: ref.series, episode: ref.episode } : undefined;
       let estimate: RentedEstimate | undefined;
       if (executor.kind === "rented") {
+        checkRented(found.job, found.file);
         estimate = rentedJobEstimate(libraryRoot, executor.machine, found.job, batch.amount);
         await checkBudget(libraryRoot, unit, estimate.usd);
       }
       const runId = newRunId(found.job.name);
       const record: JobRunRecord = {
-        runId, job: found.job.name, executor: executor.name, state: "running", started: new Date().toISOString(), log: [],
+        runId, job: found.job.name, executor: executor.name, kind: executor.kind, state: "running", started: new Date().toISOString(),
+        process: { pid: process.pid, host: hostname() }, log: [],
         ...(estimate ? { estimate: estimateLine(estimate, found.job.planner.unit) } : {}),
       };
       const say = (line: string) => {
@@ -559,31 +666,42 @@ export function registerJobTools(pi: ExtensionAPI): void {
       // runRented says the estimate itself; the record keeps it
       save(libraryRoot, record);
       const background = params.wait !== true && executor.kind === "rented";
-      // a background run is not stopped by the call that started it ending; only a foreground one listens to the call's signal
+      // `cancel` aborts this; a background run is not stopped by the call that started it ending, a foreground one is
+      const cancel = new AbortController();
+      const runSignal = !background && signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal;
       const done = runJobBatch({
         libraryRoot, found, batch, executor, runId, ...(unit ? { unit } : {}), ...(estimate ? { estimate } : {}),
-        ...(!background && signal ? { signal } : {}), onLog: say,
+        signal: runSignal, onLog: say,
+        onReserved: (id, ledger) => {
+          record.reservation = { id, ledger };
+          save(libraryRoot, record);
+        },
+        onLease: (lease) => {
+          record.lease = { id: lease.id, machine: lease.machine, provider: lease.provider };
+          save(libraryRoot, record);
+        },
       }).then((outcome) => {
         Object.assign(record, { state: outcome.failed === 0 ? "done" : outcome.ok === 0 ? "failed" : "done", finished: new Date().toISOString(), outcome });
         return record;
       }, (e: unknown) => {
-        Object.assign(record, { state: "failed", finished: new Date().toISOString(), error: e instanceof Error ? e.message : String(e) });
+        const said = e instanceof Error ? e.message : String(e);
+        Object.assign(record, { state: cancel.signal.aborted ? "cancelled" : "failed", finished: new Date().toISOString(), error: said });
         return record;
       }).finally(() => {
         save(libraryRoot, record);
         active.delete(runId);
       });
-      active.set(runId, { record, done });
+      active.set(runId, { record, done, cancel: () => cancel.abort(new Error(`${runId} cancelled`)) });
       if (background) {
         const answer = {
           started: true, runId, job: found.job.name, executor: executor.name, kind: executor.kind, units: batch.units.length,
           ...(estimate ? { estimate: record.estimate } : {}),
-          next: `It runs in the background; carry on, and ask pva_run_job with action "status" and runId "${runId}" for its progress and results.`,
+          next: `It runs in the background; carry on, and ask pva_run_job with action "status" and runId "${runId}" for its progress and results (action "cancel" stops it).`,
         };
         return { content: text(answer), details: answer as Record<string, unknown> };
       }
       const final = await done;
-      if (final.state === "failed" && !final.outcome) throw new Error(final.error ?? `${found.job.name} failed`);
+      if ((final.state === "failed" || final.state === "cancelled") && !final.outcome) throw new Error(final.error ?? `${found.job.name} ${final.state}`);
       return { content: text(final), details: final as unknown as Record<string, unknown> };
     },
   });

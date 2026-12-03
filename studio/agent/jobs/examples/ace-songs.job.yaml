@@ -22,11 +22,14 @@ kitRoot: ".."
 install:
   apt: [ffmpeg, git, curl]
   venv: true
+  # Pinned (2026-12-03): ComfyUI at a commit, the checkpoint at a revision of its repository with the sha256
+  # Hugging Face publishes for it (its LFS oid), so every run installs the same bytes.
   git:
-    - { repo: "https://github.com/comfyanonymous/ComfyUI.git", ref: master, dir: ComfyUI }
+    - { repo: "https://github.com/Comfy-Org/ComfyUI.git", ref: 9e7bef501473f86a55fa6a2a6b8eb651e0f1ceac, dir: ComfyUI }
   downloads:
-    - url: "https://huggingface.co/Comfy-Org/ace_step_1.5_ComfyUI_files/resolve/main/checkpoints/ace_step_1.5_turbo_aio.safetensors"
+    - url: "https://huggingface.co/Comfy-Org/ACE-Step-1.5/resolve/371bb1680f8c88d8c1083f6ffb6330d3d55bff76/checkpoints/ace_step_1.5_turbo_aio.safetensors"
       to: ComfyUI-models/checkpoints/ace_step_1.5_turbo_aio.safetensors
+      sha256: 67b0f43aa5c51c840bd0228e6a935d8ff416ec87e5df2fc0637da17a561252bc
   run:
     - "{{python}} -m pip install -q -r ComfyUI/requirements.txt"
     - "mkdir -p ComfyUI/models/checkpoints && ln -sf \"$PWD\"/ComfyUI-models/checkpoints/ace_step_1.5_turbo_aio.safetensors ComfyUI/models/checkpoints/"

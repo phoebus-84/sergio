@@ -5,11 +5,11 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { defaultJobShell, localShellExec, parseJob, prepareBatch, runJobOn, type Exec, type JobTarget } from "../src/index.js";
+import { defaultJobShell, localShellExec, MachineError, parseJob, prepareBatch, runJobOn, selectFiles, type Exec, type JobTarget } from "../src/index.js";
 
 const shell = defaultJobShell();
 const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && stat -c %s /dev/null"], { encoding: "utf-8" }).status === 0;
@@ -152,4 +152,83 @@ test("a kit file or a unit's input that is not there stops the batch before any 
   assert.throws(() => prepareBatch(job, kit, []), /at least one unit/);
   const dir = unitDir({ "a.json": "{}" });
   assert.throws(() => prepareBatch(job, kit, [{ id: "u", dir, outputDir: tmp(), params: { f: "a.json" } }, { id: "u", dir, outputDir: tmp(), params: { f: "a.json" } }]), /two units of the batch are called u/);
+});
+
+test("a param with $( ), quotes and spaces is only text, here as on any machine", { skip }, async () => {
+  const job = parseJob({
+    name: "title", role: "heavy-cpu", params: { title: { required: true } }, install: {}, inputs: [],
+    command: "echo {{title}} > {{out}}/t.txt\nls -a > {{out}}/ls.txt",
+    outputs: ["*.txt"],
+  });
+  const title = `$(touch pwned) \`touch pwned2\` "q" 'x' ; touch pwned3`;
+  const outputDir = tmp();
+  const m = machine();
+  const result = await runJobOn({ name: "box", kind: "here", exec: m.exec, destination: "local", system: false },
+    prepareBatch(job, tmp(), [{ id: "u", dir: tmp(), outputDir, params: { title } }]), { runId: "r1", staging: tmp(), pollSeconds: 0.1 });
+  assert.equal(result.units[0]!.ok, true, result.units[0]!.log);
+  assert.equal(readFileSync(path.join(outputDir, "t.txt"), "utf-8").trim(), title);
+  assert.doesNotMatch(readFileSync(path.join(outputDir, "ls.txt"), "utf-8"), /pwned/);
+});
+
+test("the kit's folder stays inside its kit (or an explicit boundary), the units' inside their root", () => {
+  const lib = unitDir({ "chan/kits/k/tools/gen.py": "", "chan/kits/k/jobs/x.job.yaml": "", "chan/secret.txt": "s" });
+  const jobs = path.join(lib, "chan", "kits", "k", "jobs");
+  const declared = (kitRoot: string, kit = ["tools/gen.py"]) => parseJob({ name: "k", role: "heavy-cpu", kitRoot, install: { kit }, inputs: [], command: "true", outputs: ["*"] });
+  const unit = (dir: string, outputDir = dir) => [{ id: "u", dir, outputDir }];
+  const ep = path.join(lib, "chan", "ep");
+  mkdirSync(ep, { recursive: true });
+  // a jobs/ folder may reach the kit holding it, not further
+  assert.equal(prepareBatch(declared(".."), jobs, unit(ep)).kit.length, 1);
+  assert.throws(() => prepareBatch(declared("../..", ["secret.txt"]), jobs, unit(ep)), /kitRoot "\.\.\/\.\." .* leaves /);
+  // an explicit boundary widens or narrows it
+  assert.equal(prepareBatch(declared("../../..", ["secret.txt"]), jobs, unit(ep), { kitBoundary: path.join(lib, "chan") }).kit.length, 1);
+  assert.throws(() => prepareBatch(declared(".."), jobs, unit(ep), { kitBoundary: jobs }), /leaves/);
+  // a declaration outside a jobs/ folder reaches only its own folder
+  assert.throws(() => prepareBatch(declared(".."), path.join(lib, "chan", "kits", "k", "tools"), unit(ep)), /leaves/);
+  // an absolute kitRoot never gets this far (parseJob), nor through a declaration made by hand
+  assert.throws(() => prepareBatch({ ...declared("."), kitRoot: lib }, jobs, unit(ep)), /not a relative folder/);
+  // units: dir and outputDir inside the root
+  assert.equal(prepareBatch(declared(".."), jobs, unit(ep), { unitsRoot: lib }).units.length, 1);
+  assert.throws(() => prepareBatch(declared(".."), jobs, unit(tmp()), { unitsRoot: lib }), /unit u: its dir .* is outside/);
+  assert.throws(() => prepareBatch(declared(".."), jobs, unit(ep, path.join(lib, "..", "elsewhere")), { unitsRoot: lib }), /unit u: its outputDir .* is outside/);
+});
+
+test("a link in the kit or a unit to a file outside it is refused; one inside is sent", (t) => {
+  const kit = unitDir({ "tools/gen.py": "gen", "tools/real.py": "real" });
+  const outside = unitDir({ "id_ed25519": "secret" });
+  try {
+    symlinkSync(path.join(outside, "id_ed25519"), path.join(kit, "tools", "key.py"), "file");
+    symlinkSync(path.join(kit, "tools", "real.py"), path.join(kit, "tools", "alias.py"), "file");
+  } catch (e) {
+    t.skip(`no symlinks here (${(e as NodeJS.ErrnoException).code}): Windows without the privilege`);
+    return;
+  }
+  assert.throws(() => selectFiles(kit, ["tools/*.py"]), (e: unknown) => e instanceof MachineError && e.code === "outside-folder" && /tools\/key\.py links to .*id_ed25519/.test(e.message));
+  // not selected: not refused
+  assert.deepEqual(selectFiles(kit, ["tools/*.py", "!tools/key.py"]).map((f) => f.rel), ["tools/alias.py", "tools/gen.py", "tools/real.py"]);
+  const job = parseJob({ name: "k", role: "heavy-cpu", install: { kit: ["tools/*.py"] }, inputs: [], command: "true", outputs: ["*"] });
+  assert.throws(() => prepareBatch(job, kit, [{ id: "u", dir: tmp(), outputDir: tmp() }]), /links to/);
+  // a unit's input linking out of its root is refused the same way
+  const dir = unitDir({ "in.txt": "x" });
+  symlinkSync(path.join(outside, "id_ed25519"), path.join(dir, "key.txt"), "file");
+  const unitJob = parseJob({ name: "u", role: "heavy-cpu", install: {}, inputs: ["*.txt"], command: "true", outputs: ["*"] });
+  assert.throws(() => prepareBatch(unitJob, tmp(), [{ id: "u", dir, outputDir: tmp() }]), /key\.txt links to/);
+});
+
+test("a linked folder on the way out of the kit is refused too; a root that is itself a link still holds its files", () => {
+  const outside = unitDir({ "keys/id_ed25519": "secret" });
+  const kit = unitDir({ "tools/gen.py": "gen" });
+  // a junction on Windows (no privilege needed), a folder link elsewhere
+  symlinkSync(path.join(outside, "keys"), path.join(kit, "linked"), "junction");
+  assert.throws(() => selectFiles(kit, ["linked/*"]), /linked\/id_ed25519 links to .*id_ed25519.*outside/);
+  // a linked folder met while walking is not entered; the kit's own files go
+  assert.deepEqual(selectFiles(kit, ["**/*"]).map((f) => f.rel), ["tools/gen.py"]);
+  // a library reached through a link: its files are inside it
+  const real = unitDir({ "chan/ep/in.txt": "x" });
+  const parent = tmp();
+  const lib = path.join(parent, "library");
+  symlinkSync(real, lib, "junction");
+  assert.deepEqual(selectFiles(path.join(lib, "chan", "ep"), ["*.txt"], lib).map((f) => f.rel), ["in.txt"]);
+  const job = parseJob({ name: "u", role: "heavy-cpu", install: {}, inputs: ["*.txt"], command: "true", outputs: ["*"] });
+  assert.equal(prepareBatch(job, tmp(), [{ id: "u", dir: path.join(lib, "chan", "ep"), outputDir: path.join(lib, "chan", "ep", "output") }], { unitsRoot: lib }).units[0]!.files.length, 1);
 });

@@ -11,18 +11,19 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
+import { hostname } from "node:os";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { load as loadYaml } from "js-yaml";
-import { defaultJobShell, localShellExec, parseJob, TunnelPool, type Exec, type SignalSource } from "@av/machines";
+import { defaultJobShell, localShellExec, parseJob, rentedProblems, TunnelPool, type Exec, type SignalSource } from "@av/machines";
 import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { setMachineDeps } from "../src/machines.js";
-import { findJob, jobPlan, registerJobTools, resolveJobExecutor, setJobDeps, waitForJobRun, STUDIO_JOBS_DIR } from "../src/job-tools.js";
+import { batchUnits, findJob, jobPlan, jobRunStatus, registerJobTools, resolveJobExecutor, setJobDeps, waitForJobRun, STUDIO_JOBS_DIR } from "../src/job-tools.js";
 
 const shell = defaultJobShell();
 const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && stat -c %s /dev/null"], { encoding: "utf-8" }).status === 0;
@@ -154,7 +155,8 @@ afterEach(() => {
     else process.env[name] = value;
   }
   rmSync(root, { recursive: true, force: true });
-  for (const home of homes.values()) rmSync(home, { recursive: true, force: true });
+  // a process the test stopped may still be leaving its folder: retry a moment
+  for (const home of homes.values()) rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 });
 
 describe("declarations: found by name, checked", () => {
@@ -181,6 +183,19 @@ describe("declarations: found by name, checked", () => {
     expect(long).toMatchObject({ role: "heavy-cpu", planner: { unit: "cpu-long-video-minute", amount: "minutes" }, parallelism: { processes: 1 } });
     expect(long.outputs[0]).toMatchObject({ stream: "listed", list: "parts/muto_done.txt", keep: false, remove: true });
     expect(long.final?.output).toBe("{{id}}-lungo.mp4");
+    // each installs the same bytes every run: commits, a revision, sha256s; so each may run on a rented machine
+    for (const job of [lp, ace, long]) expect(rentedProblems(job)).toEqual([]);
+    expect(lp.install.run[0]).toMatch(/revision='[0-9a-f]{40}'/);
+    expect(long.install.downloads[0]!.url).not.toMatch(/latest/);
+  });
+
+  it("a kitRoot that leaves the kit, or a unit folder given absolute or outside the library, is refused", async () => {
+    write("chan/kits/talk/jobs/reach.job.yaml", JOB.replace("name: shout", "name: reach").replace('kitRoot: ".."', 'kitRoot: "../../.."'));
+    await expect(tools().execute("1", { job: "reach", units: units(1), executor: "local", wait: true })).rejects.toThrow(/kitRoot "\.\.\/\.\.\/\.\." .* leaves .*talk/);
+    expect(() => batchUnits(root, [{ id: "u", dir: join(root, "chan") }])).toThrow(/dir ".*" is an absolute path/);
+    expect(() => batchUnits(root, [{ id: "u", dir: "/etc" }])).toThrow(/absolute path/);
+    expect(() => batchUnits(root, [{ id: "u", dir: "chan", outputDir: "../../out" }])).toThrow(/outside the library/);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -285,6 +300,72 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     expect(leaseFiles()).toEqual([]);
     const budget = await readBudget(episodePath(root, "chan", "ser", "ep1"));
     expect(budget.rentedMachines[0]).toMatchObject({ status: "settled", detail: { ok: false, job: "broken" } });
+  });
+
+  it("a declaration that fetches unpinned bytes is refused on a rented machine before anything starts", async () => {
+    write("chan/kits/talk/jobs/loose.job.yaml", JOB.replace("name: shout", "name: loose").replace("install:\n", [
+      "install:",
+      "  downloads: [{ url: \"https://example.org/tool.tar.xz\", to: tool.tar.xz }]",
+      "  git: [{ repo: \"https://example.org/r.git\", ref: main, dir: r }]",
+      "",
+    ].join("\n")));
+    await expect(tools().execute("1", { job: "loose", units: units(1), executor: "cloud-box", ...UNIT })).rejects.toThrow(/cannot run on a rented machine: install\.downloads\[0\].*sha256 is required.*install\.git\[0\].*full commit/);
+    expect(rp.pods.size).toBe(0);
+    expect(calls).toEqual([]);
+    expect(existsSync(join(root, ".render", "job-runs"))).toBe(false);
+  });
+
+  it("cancel stops a background run: the machine is deleted, what it lived is settled, the run says cancelled", async () => {
+    write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", "sleep 4\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt"));
+    const tool = tools();
+    const started = await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT });
+    expect(started.details).toMatchObject({ started: true, runId: "run-1" });
+    expect(started.details.next).toMatch(/action "cancel" stops it/);
+    // the run names its reservation, then its machine's lease, in run.json as it goes
+    for (let i = 0; i < 400 && !jobRunStatus(root, "run-1").lease; i++) await new Promise((r) => setTimeout(r, 25));
+    const file = JSON.parse(readFileSync(join(root, ".render", "job-runs", "run-1", "run.json"), "utf-8"));
+    expect(file).toMatchObject({ state: "running", kind: "rented", process: { pid: process.pid, host: hostname() }, reservation: { ledger: "chan/ser/ep1" }, lease: { machine: "cloud-box", provider: "runpod" } });
+    expect(file.reservation.id).toEqual(expect.any(String));
+
+    const cancelled = await tool.execute("2", { action: "cancel", runId: "run-1" });
+    expect(cancelled.details).toMatchObject({ runId: "run-1", state: "cancelled" });
+    expect(cancelled.details.error).toMatch(/cloud-box was deleted after \d+ s; it cost .*recorded in the chan\/ser\/ep1 ledger/);
+    expect([...rp.pods.values()].every((p) => p.deleted)).toBe(true);
+    expect(leaseFiles()).toEqual([]);
+    const budget = await readBudget(episodePath(root, "chan", "ser", "ep1"));
+    expect(budget.rentedMachines).toHaveLength(1);
+    expect(budget.rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { ok: false, job: "slow" } });
+    expect(existsSync(join(root, "chan", "ser", "episodes", "ep1", "output", "u1.txt"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(root, ".render", "job-runs", "run-1", "run.json"), "utf-8")).state).toBe("cancelled");
+    // a run that ended is not cancelled again
+    await expect(tool.execute("3", { action: "cancel", runId: "run-1" })).rejects.toThrow(/already ended \(cancelled/);
+  });
+
+  it("after the studio stopped, a run is unknown (never failed): its lease and how to stop its machine, its reservation still open", async () => {
+    const dead = spawnSync(process.execPath, ["-e", "0"]).pid!;
+    const record = (runId: string, pid: number) => write(`.render/job-runs/${runId}/run.json`, JSON.stringify({
+      runId, job: "shout", executor: "cloud-box", kind: "rented", state: "running", started: "2026-11-29T10:00:00.000Z",
+      process: { pid, host: hostname() }, reservation: { id: "res-9", ledger: "chan/ser/ep1" }, lease: { id: "pod-9", machine: "cloud-box", provider: "runpod" }, log: [],
+    }));
+    record("run-9", dead);
+    write(".render/leases/cloud-box-pod-9.json", JSON.stringify({ machine: "cloud-box", provider: "runpod", id: "pod-9", type: "GPU-A", pricePerHour: 0.72, started: "2026-11-29T10:00:00.000Z", owner: "run-9" }));
+    const tool = tools();
+    const status = (await tool.execute("1", { action: "status", runId: "run-9" })).details;
+    expect(status.state).toBe("unknown");
+    expect(status.note).toMatch(/^unknown — machine may be running/);
+    expect(status.note).toMatch(/pva_rented_machines action "list".*action "stop" with lease "pod-9"/);
+    expect(status.note).toMatch(/reservation res-9 stays open in the chan\/ser\/ep1 ledger/);
+    expect(status.leases).toEqual([{ id: "pod-9", machine: "cloud-box", provider: "runpod", started: "2026-11-29T10:00:00.000Z" }]);
+    expect(status.error).toBeUndefined();
+    // the file is not rewritten, the ledger not touched
+    expect(JSON.parse(readFileSync(join(root, ".render", "job-runs", "run-9", "run.json"), "utf-8")).state).toBe("running");
+    await expect(tool.execute("2", { action: "cancel", runId: "run-9" })).rejects.toThrow(/not running in this studio process.*machine may be running/);
+    // its lease gone: still unknown, and it says where to look
+    rmSync(join(root, ".render", "leases", "cloud-box-pod-9.json"));
+    expect(jobRunStatus(root, "run-9")).toMatchObject({ state: "unknown", leases: [], note: expect.stringMatching(/no lease of it is on disk/) });
+    // a run another live studio process holds (Pi and the MCP server side by side) is running, not dead
+    record("run-10", process.ppid);
+    expect(jobRunStatus(root, "run-10")).toMatchObject({ state: "running", note: expect.stringMatching(/another studio process \(pid \d+/) });
   });
 
   it("an estimate past the budget is refused before any machine starts", async () => {

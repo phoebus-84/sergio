@@ -28,9 +28,12 @@ kitRoot: ".."
 install:
   apt: [python3-opencv, python3-numpy, python3-pil, xz-utils]
   python: [python3]
+  # The render engines' pinned FFmpeg (packages/render-worker/engine.env: FFMPEG_TAG, FFMPEG_FILE, FFMPEG_SHA256):
+  # a month-end autobuild, kept upstream, never a `latest` one. Bump it there and here together.
   downloads:
-    - url: "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-linux64-gpl-9.0.tar.xz"
+    - url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz"
       to: ffmpeg/ffmpeg.tar.xz
+      sha256: 73e29a56974ae5a651133a04584c7483b21afe941e17dc91d79814a758b608d3
       extract: true
   check: "python3 -c 'import cv2, numpy, PIL' && ls -d {{env}}/ffmpeg/ffmpeg-*/bin"
   kit: ["tools/*.py", "tools/*.sh", "!tools/cloud_long.sh"]

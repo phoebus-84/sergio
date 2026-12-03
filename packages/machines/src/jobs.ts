@@ -18,8 +18,8 @@
 //   install:
 //     apt: [python3-opencv]              # only on a rented machine; elsewhere checked, never installed
 //     pip: [numpy]                       # into the job's own venv, anywhere
-//     downloads: [{ url, to, sha256?, extract? }]
-//     git: [{ repo, ref?, dir }]
+//     downloads: [{ url, to, sha256?, extract? }]   # sha256 required on a rented machine
+//     git: [{ repo, ref?, dir }]             # ref a full commit on a rented machine
 //     run: ["shell line", …]
 //     kit: ["tools/*.py"]                # files of the kit, from kitRoot
 //     env: { KEY: value }
@@ -33,6 +33,14 @@
 //   final: { command: "ffmpeg … {{final}}", output: "{{id}}.mp4" }
 //
 // Placeholders are {{name}}: shell braces and awk programs stay as written.
+// A param's value is never pasted into a command: the script assigns it to a
+// variable of its own once, single-quoted, and each {{param}} expands that
+// variable, so a value with $(…) or quotes is only ever text. A placeholder
+// inside quotes is refused (in double quotes it would come out unquoted, in
+// single quotes not at all).
+//
+// kitRoot stays inside the folder a declaration may reach (its own, or the
+// kit or channel holding its jobs/ folder): job-run.ts checks it.
 
 import { createHash } from "node:crypto";
 import { MachineError } from "./errors.js";
@@ -119,7 +127,7 @@ export interface JobDeclaration {
   estimate?: { startSeconds: number; unitSeconds: number };
   params: Record<string, JobParam>;
   install: JobInstall;
-  /** Where kit globs are read from, relative to the declaration's folder. Default ".". */
+  /** Where kit globs are read from, relative to the declaration's folder ("." or ".." steps and names; never absolute). Default ".". */
   kitRoot: string;
   inputs: string[];
   command: string;
@@ -159,6 +167,74 @@ export function safeGlob(glob: string): boolean {
   const body = glob.startsWith("!") ? glob.slice(1) : glob;
   if (!GLOB_SAFE.test(glob) || body.startsWith("/") || body === "") return false;
   return body.split("/").every((p) => p !== "" && p !== "..");
+}
+
+/** Whether a kitRoot is a relative folder: names, "." and ".." steps, never absolute ("/x", "C:/x", "\\\\host", "~"). */
+export function relativeFolder(p: string): boolean {
+  if (/^([A-Za-z]:|[\\/~])/.test(p) || p.includes("\\")) return false;
+  return p.split("/").every((s) => s !== "" && /^[A-Za-z0-9._-]+$/.test(s));
+}
+
+/** The shell variable a param's value is kept in: SJ_P_<name>, "-" as "_". */
+export function paramVariable(name: string): string {
+  return `SJ_P_${name.replace(/-/g, "_")}`;
+}
+
+/**
+ * The placeholders a shell text puts inside quotes: inside double quotes a
+ * filled value would expand unquoted, inside single quotes not at all.
+ * `$(…)` and backticks open a fresh command inside double quotes; backslashes
+ * and comments are followed.
+ */
+export function placeholdersInQuotes(text: string): { name: string; quote: '"' | "'" }[] {
+  type Frame = { kind: "cmd" | "dq"; close?: ")" | "`"; depth: number };
+  const stack: Frame[] = [{ kind: "cmd", depth: 0 }];
+  const found: { name: string; quote: '"' | "'" }[] = [];
+  const ph = new RegExp(PLACEHOLDER.source, "y");
+  for (let i = 0; i < text.length; i++) {
+    const top = stack[stack.length - 1]!;
+    const c = text[i]!;
+    ph.lastIndex = i;
+    const m = ph.exec(text);
+    if (m) {
+      if (top.kind === "dq") found.push({ name: m[1]!, quote: '"' });
+      i += m[0].length - 1;
+      continue;
+    }
+    if (c === "\\") {
+      i++;
+      continue;
+    }
+    if (c === "$" && text[i + 1] === "(") {
+      stack.push({ kind: "cmd", close: ")", depth: 0 });
+      i++;
+      continue;
+    }
+    if (c === "`") {
+      if (top.kind === "cmd" && top.close === "`") stack.pop();
+      else stack.push({ kind: "cmd", close: "`", depth: 0 });
+      continue;
+    }
+    if (top.kind === "dq") {
+      if (c === '"') stack.pop();
+      continue;
+    }
+    if (c === "'") {
+      const end = text.indexOf("'", i + 1);
+      const span = text.slice(i + 1, end === -1 ? text.length : end);
+      for (const p of placeholdersIn(span)) found.push({ name: p, quote: "'" });
+      i = end === -1 ? text.length : end;
+    } else if (c === '"') stack.push({ kind: "dq", depth: 0 });
+    else if (c === "#" && (i === 0 || /\s/.test(text[i - 1]!))) {
+      const end = text.indexOf("\n", i);
+      i = end === -1 ? text.length : end;
+    } else if (c === "(") top.depth++;
+    else if (c === ")") {
+      if (top.depth > 0) top.depth--;
+      else if (top.close === ")" && stack.length > 1) stack.pop();
+    }
+  }
+  return found;
 }
 
 /**
@@ -241,6 +317,20 @@ export function parseJob(value: unknown, where = "job"): JobDeclaration {
       };
     }
   }
+  const variables = new Map<string, string>();
+  for (const p of Object.keys(params)) {
+    const v = paramVariable(p);
+    if (variables.has(v)) at(`params.${p}`, `"${p}" and "${variables.get(v)}" are the same shell variable (${v}); rename one`);
+    else variables.set(v, p);
+  }
+  const unquoted = (text: string, path: string) => {
+    const seen = new Set<string>();
+    for (const { name: p, quote } of placeholdersInQuotes(text)) {
+      if (seen.has(p + quote)) continue;
+      seen.add(p + quote);
+      at(path, `{{${p}}} is inside ${quote === '"' ? "double" : "single"} quotes: put it outside them (a placeholder is already one quoted word)`);
+    }
+  };
   const known = (allowed: readonly string[], text: string, path: string, withParams = true) => {
     for (const p of placeholdersIn(text)) {
       if (!allowed.includes(p) && !(withParams && Object.hasOwn(params, p))) at(path, `{{${p}}} is not a placeholder here (${[...allowed, ...(withParams ? Object.keys(params) : [])].join(", ")})`);
@@ -366,6 +456,7 @@ export function parseJob(value: unknown, where = "job"): JobDeclaration {
   }
 
   const kitRoot = value.kitRoot === undefined ? "." : str(value.kitRoot, "kitRoot") ?? ".";
+  if (!relativeFolder(kitRoot)) at("kitRoot", "a relative folder (names, '.' or '..' steps joined by '/'), never an absolute path");
 
   // inputs, command, outputs
   const inputs = list(value.inputs, "inputs", (s, p) => {
@@ -375,7 +466,10 @@ export function parseJob(value: unknown, where = "job"): JobDeclaration {
   });
   if (value.inputs === undefined) at("inputs", "required (a list of globs; [] for none)");
   const command = str(value.command, "command") ?? "";
-  if (command) known(COMMAND_PLACEHOLDERS, command, "command");
+  if (command) {
+    known(COMMAND_PLACEHOLDERS, command, "command");
+    unquoted(command, "command");
+  }
 
   const outputs: JobOutput[] = [];
   if (!Array.isArray(value.outputs) || value.outputs.length === 0) at("outputs", "a non-empty list of globs or { glob, keep?, stream?, list?, settleSeconds?, remove? }");
@@ -427,7 +521,10 @@ export function parseJob(value: unknown, where = "job"): JobDeclaration {
       for (const k of own(value.final)) if (!["command", "output"].includes(k)) at(`final.${k}`, "unknown field");
       const c = str(value.final.command, "final.command");
       const o = str(value.final.output, "final.output", false);
-      if (c) known(FINAL_PLACEHOLDERS, c, "final.command");
+      if (c) {
+        known(FINAL_PLACEHOLDERS, c, "final.command");
+        unquoted(c, "final.command");
+      }
       if (o) {
         known(["id"], o, "final.output");
         if (!safeGlob(o.replace(PLACEHOLDER, "x")) || /[*?{}[\]]/.test(o.replace(PLACEHOLDER, "x"))) at("final.output", "a relative file name in the unit's output folder");
@@ -443,6 +540,28 @@ export function parseJob(value: unknown, where = "job"): JobDeclaration {
     ...(estimate ? { estimate } : {}),
     ...(final ? { final } : {}),
   };
+}
+
+/**
+ * What a declaration lacks to run on a rented machine, where nobody looks at
+ * what it fetches: a sha256 for every download and a full commit for every
+ * clone, so each run installs the same bytes. Empty when it may run there.
+ */
+export function rentedProblems(job: JobDeclaration): string[] {
+  const problems: string[] = [];
+  job.install.downloads.forEach((d, i) => {
+    if (!d.sha256) problems.push(`install.downloads[${i}] (${d.url}): a sha256 is required on a rented machine`);
+  });
+  job.install.git.forEach((g, i) => {
+    if (!g.ref || !/^[0-9a-f]{40}$/.test(g.ref)) problems.push(`install.git[${i}] (${g.repo}): ref must be a full commit (40 hex digits) on a rented machine, not ${g.ref ? `"${g.ref}"` : "the default branch"}`);
+  });
+  return problems;
+}
+
+/** Refuses a declaration that may not run on a rented machine (rentedProblems), before any machine starts. */
+export function checkRented(job: JobDeclaration, where = job.name): void {
+  const problems = rentedProblems(job);
+  if (problems.length > 0) throw new MachineError("bad-job", `${where} cannot run on a rented machine: ${problems.join("; ")}`);
 }
 
 // ── Units ────────────────────────────────────────────────────────────────────
@@ -515,11 +634,26 @@ export function doubleQuoted(value: string): string {
   return `"${out}${escapeDouble(value.slice(last))}"`;
 }
 
-/** A unit's command as a shell script (stopping at the first failing line): the paths as the machine's variables, the params quoted. */
+/**
+ * A command's params as shell: one single-quoted assignment per param (the
+ * only place its value is written), and each {{param}} as its variable,
+ * double-quoted. Expanding a variable never runs what is in it.
+ */
+export function paramShell(params: Record<string, string>): { assignments: string; values: Record<string, string> } {
+  const lines: string[] = [];
+  const values: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params)) {
+    const name = paramVariable(k);
+    lines.push(`${name}=${shellQuote(v)}`);
+    values[k] = `"\${${name}}"`;
+  }
+  return { assignments: lines.map((l) => `${l}\n`).join(""), values };
+}
+
+/** A unit's command as a shell script (stopping at the first failing line): the paths as the machine's variables, the params as their own. */
 export function unitCommand(job: JobDeclaration, params: Record<string, string>): string {
-  const values: Record<string, string> = { ...SHELL_VARIABLES };
-  for (const [k, v] of Object.entries(params)) values[k] = shellQuote(v);
-  return `set -e\n${fill(job.command, values)}\n`;
+  const { assignments, values } = paramShell(params);
+  return `set -e\n${assignments}${fill(job.command, { ...values, ...SHELL_VARIABLES })}\n`;
 }
 
 /** A unit's input globs, its params filled. */

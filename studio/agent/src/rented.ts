@@ -161,8 +161,13 @@ export interface RentedRun<T> {
   recipe?: string;
   fingerprint?: string;
   owner?: string;
+  /** Aborting it stops the work and deletes the machine; what it lived is still settled. */
   signal?: AbortSignal;
   onLog?: (line: string) => void;
+  /** Told the reservation's id and the ledger it is in, once the estimate is reserved. */
+  onReserved?: (reserveId: string, ledger: string) => void;
+  /** Told the machine's lease once it answers, before the work starts. */
+  onLease?: (lease: Lease) => void;
   work: (session: RentedWork) => Promise<T>;
 }
 
@@ -207,6 +212,8 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
   const estimate = { currency: "USD", micros: toMicros(run.estimate.usd) };
   run.onLog?.(`estimate: ${estimateLine(run.estimate, run.unitName)}`);
 
+  // cancelled before anything was reserved: nothing to start, nothing to settle
+  run.signal?.throwIfAborted();
   const options = rentOptions(run.libraryRoot);
   const clock = options.now ?? Date.now;
   let stopped: (StopReport & { lease: Lease }) | null = null;
@@ -230,9 +237,13 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
       unit: unitName, estimateSeconds: Math.round(run.estimate.seconds), maxPerHour: run.estimate.pricePerHour, estimateBasis: run.estimate.basis,
     },
   }, async (spend) => {
+    run.onReserved?.(spend.reserveId, unitName);
     spend.sending();
     try {
-      const done = await withRentedMachine(machines, run.machine, (session) => run.work({ ...session, ready: () => void (readyAt ??= clock()) }), {
+      const done = await withRentedMachine(machines, run.machine, (session) => {
+        run.onLease?.(session.lease);
+        return run.work({ ...session, ready: () => void (readyAt ??= clock()) });
+      }, {
         ...options,
         // The provider's own progress (types tried, the pod waiting for its address) goes to the tool's log.
         ...(run.onLog ? { deps: { ...(options.deps ?? {}), log: options.deps?.log ?? run.onLog } } : {}),

@@ -125,6 +125,17 @@ songs).
   inputs stream, units side by side, results streamed back, always deleted, real cost
   settled. It runs **in the background**: the call returns a `runId`; ask
   `action: "status"` with it. `wait: true` holds the call until it is done.
+  `action: "cancel"` with the `runId` stops it: the machine is deleted and what it lived is
+  settled. A status of `unknown` means the studio process running it stopped (a restart):
+  its machine **may still be running** — the status names its lease; `pva_rented_machines`
+  `list` says whether it runs, `stop` with that lease deletes it. Its reservation stays open
+  until then. A status still `running` with a note about another process is Pi's or the MCP
+  server's run: cancel it there.
+- **Pinned bytes on a rented machine**: a declaration runs there only when every download
+  has its `sha256` and every `git` clone a full commit as `ref`; otherwise it is refused
+  before anything starts. Pin model weights to a revision too (Hugging Face: the repo's
+  `sha`; a file's sha256 is its LFS oid). A param placeholder goes outside quotes
+  (`--title {{title}}`, never `"{{title}}"`); `kitRoot` stays inside the kit.
 - Every run is measured (`.render/executor-measurements.json`), so the next plan is from
   this installation's numbers.
 

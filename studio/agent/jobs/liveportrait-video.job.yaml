@@ -21,13 +21,15 @@ params:
   crop: { default: "no", description: "yes when the face in the driving video is small (LivePortrait crops it first)" }
 install:
   apt: [ffmpeg, git]
+  # Pinned (2026-12-03): LivePortrait's code at a commit and its weights at a revision, so every run installs the
+  # same bytes (a rented machine needs a commit). Bump both together after trying the new ones.
   git:
-    - { repo: "https://github.com/KwaiVGI/LivePortrait.git", ref: main, dir: LivePortrait }
+    - { repo: "https://github.com/KlingAIResearch/LivePortrait.git", ref: 9b294b3d0536135442ea73cb01e6cb3ca7029dd3, dir: LivePortrait }
   # onnxruntime-gpu 1.22: the last for CUDA 12 (newer ones want CUDA 13 and fall back to the CPU)
   pip: [pyyaml, opencv-python-headless, scipy, imageio==2.34.2, imageio-ffmpeg, lmdb, tqdm, rich, ffmpeg-python, onnx,
         scikit-image, albumentations, matplotlib, tyro, pykalman, pillow, onnxruntime-gpu==1.22.0, huggingface_hub]
   run:
-    - "{{python}} -c \"from huggingface_hub import snapshot_download as s; s('KwaiVGI/LivePortrait', local_dir='LivePortrait/pretrained_weights', ignore_patterns=['*.git*','README.md','docs/*','liveportrait_animals/*'])\""
+    - "{{python}} -c \"from huggingface_hub import snapshot_download as s; s('KlingTeam/LivePortrait', revision='82a4fa6735ca58432b6ce39301b4b9ee066dea47', local_dir='LivePortrait/pretrained_weights', ignore_patterns=['*.git*','README.md','docs/*','liveportrait_animals/*'])\""
   check: "{{python}} -c 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)'"
   threadsPerProcess: auto
 inputs: ["{{source}}", "{{driving}}"]
