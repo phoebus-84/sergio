@@ -97,5 +97,7 @@ describe("the brief", () => {
     expect(PRODUCER_BRIEF).toContain("pva-executive-producer");
     expect(PRODUCER_BRIEF).toContain("pva_report_issue");
     expect(PRODUCER_BRIEF).toContain("pva_request_approval");
+    // Skills run some commands "from the repository root"; a studio folder is elsewhere.
+    expect(PRODUCER_BRIEF).toContain(`the checkout at ${ROOT}`);
   });
 });

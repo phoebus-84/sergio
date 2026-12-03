@@ -98,12 +98,16 @@ const DEFAULT_GATEWAY_URL = "http://127.0.0.1:5198";
 export const DEFAULT_TTS_WORKER_URL = "http://127.0.0.1:5197";
 
 /**
- * Read environment overrides (never logs values).
+ * Read environment overrides (never logs values): the environment first,
+ * then the .env of the folder the studio runs in, or the file
+ * SERGIO_ENV_FILE names (the gateway names its checkout's for the sessions
+ * it starts in the library).
  */
 export async function readEnv(): Promise<EnvOverrides> {
   const fromFile: EnvOverrides = {};
   try {
-    const raw = await fs.readFile(path.resolve(process.cwd(), ".env"), "utf-8");
+    const file = process.env.SERGIO_ENV_FILE ? path.resolve(process.env.SERGIO_ENV_FILE) : path.resolve(process.cwd(), ".env");
+    const raw = await fs.readFile(file, "utf-8");
     const allowed = new Set<keyof EnvOverrides>([
       "AVG_LIBRARY_ROOT",
       "AVG_GATEWAY_URL",

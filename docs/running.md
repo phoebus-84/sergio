@@ -895,9 +895,9 @@ library is that folder's `library/` unless `AVG_LIBRARY_ROOT` says otherwise,
 and `.env` and `.gateway-token` are read there too. `bin/sergio mcp` (or
 `npm run studio:mcp`) runs the server alone, for any other MCP client.
 
-The repository root still has a `.mcp.json` and hooks that start the same
-server for a session there; they are for development and go when the
-repository becomes the developer's alone.
+A session in the repository is not Sergio: the repository is where Sergio is
+developed, and it has no `.mcp.json`, no production skills and no production
+hooks ([ADR-0058](adr/0058-sergio-works-in-a-studio-folder.md)).
 
 `npm run studio:tool -- <pva_tool> '<json>'` (or `@params.json`) runs one tool
 from the shell, the same registration, and exits: for jobs longer than an MCP
@@ -909,7 +909,7 @@ the result to stdout.
 |---|---|
 | tools `pva_*` | `mcp__plugin_sergio_pva__pva_*` (same names, descriptions, schemas) |
 | `/video`, `/render`, … | the server's prompts: type `/` and look for `video`, `render`, … |
-| skills from `.pi/skills/` | the plugin's, `sergio:<name>`: `plugin/skills/`, written by `npm run compose` from the same sets (never `skills/development`), plus `pva-executive-producer` |
+| the package's skills (`plugin/skills/`) | the plugin's, `sergio:<name>`: `plugin/skills/`, written by `npm run compose` from the same sets (never `skills/development`), plus `pva-executive-producer` |
 | the library-visibility warning at session start | the plugin's `SessionStart` hook (`bin/sergio hook session-start`) |
 | review activity starts a turn | live with `npm run studio:claude` (see below); otherwise it waits for your next prompt (a `UserPromptSubmit` hook) |
 | stage updates in the conversation | the same hook, on the next prompt |
@@ -926,7 +926,7 @@ as it arrives. Claude Code takes such a push only from a *channel*, a research
 preview that works in interactive sessions:
 
 ```bash
-npm run studio:claude        # claude --dangerously-load-development-channels server:pva
+npm run studio:claude -- ~/sergio-studio   # claude in that folder, the pva server as a channel
 ```
 
 Claude Code shows a confirmation at start. Without it the activity is not lost:

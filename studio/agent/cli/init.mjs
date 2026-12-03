@@ -12,9 +12,10 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { codeDenials } from "./code-denials.mjs";
 import { engineRoot } from "./engine.mjs";
 
 /** Tools that only read: allowed without asking in a studio folder. */
@@ -86,12 +87,13 @@ function union(have, add) {
   return [...list, ...add.filter((item) => !list.includes(item))];
 }
 
-/** Add rules to a Claude Code settings file's permissions. */
-export function mergePermissions(path, { allow = [], deny = [] }) {
+/** Add rules and directories to a Claude Code settings file's permissions. */
+export function mergePermissions(path, { allow = [], deny = [], directories = [] }) {
   return editSettings(path, (settings) => {
     const permissions = (settings.permissions ??= {});
     permissions.allow = union(permissions.allow, allow);
     permissions.deny = union(permissions.deny, deny);
+    if (directories.length) permissions.additionalDirectories = union(permissions.additionalDirectories, directories);
   });
 }
 
@@ -145,43 +147,18 @@ const claudeCode = {
     const merged = mergePermissions(settings, {
       allow: READ_ONLY_TOOLS.map((tool) => `mcp__plugin_sergio_pva__${tool}`),
       deny: codeDenials(root, realpathOr(join(studio, "library"))),
+      // Skills read the checkout and run some commands there; its files stay denied to edits.
+      directories: [root],
     });
     return {
       done:
         "plugin sergio@sergio on in this folder" +
-        (merged ? "; read-only tools allowed, edits to Sergio's code denied" : `; ${settings} is not JSON, left as it is`),
+        (merged
+          ? "; read-only tools allowed, Sergio's code readable and its edits denied"
+          : `; ${settings} is not JSON, left as it is`),
     };
   },
 };
-
-/**
- * Permission rules that keep the producer from editing Sergio: the whole
- * checkout, or, when the studio's library lives inside it, everything in it
- * but the library — each entry beside the library and beside every folder
- * that holds it, tracked or not (node_modules, .env, .git), as it is on disk
- * when init runs. `//` makes a rule's path absolute.
- */
-export function codeDenials(root, library) {
-  // An Edit rule covers every tool that writes a file; a path-scoped Write rule matches nothing.
-  const rules = (path) => [`Edit(/${path})`];
-  if (!inside(library, root) || library === root) return rules(`${root}/**`);
-  const around = (dir) =>
-    readdirSync(dir).sort().flatMap((name) => {
-      const path = join(dir, name);
-      if (path === library) return [];
-      if (inside(library, path)) return around(path);
-      return rules(isDirectory(path) ? `${path}/**` : path);
-    });
-  return around(root);
-}
-
-function isDirectory(path) {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 const pi = {
   name: "pi",
@@ -417,6 +394,13 @@ export async function init(args, out = process.stdout) {
     // The studio's tools run in this folder: a .env in Sergio's checkout is not read from here.
     `  Keys: ${join(studio, ".env")}${existsSync(join(studio, ".env")) ? "" : " (none yet)"}, or the environment Claude Code starts with`,
   ];
+  if (inside(realpathOr(library), root)) {
+    lines.push(
+      "  Note: this library lives inside Sergio's code. An agent started there (the gateway starts",
+      "  Pi in an episode's folder) reads the developer's AGENTS.md and the repository's settings.",
+      "  It works, but the library is meant to live outside the checkout: move it when you can.",
+    );
+  }
   const started = [];
   for (const harness of HARNESSES) {
     if (options.only && !options.only.includes(harness.name)) continue;

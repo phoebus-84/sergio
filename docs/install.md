@@ -181,13 +181,17 @@ narration or publishing.
 
 ## Skills
 
-`skills/` is the source of truth; `.pi/skills/` is **generated** by composition
-(ADR-0029). Never edit `.pi/skills/` by hand — the next compose overwrites it.
+`skills/` is the source of truth; every copy is **generated** by composition
+(ADR-0029, ADR-0058): Sergio's skills into `plugin/skills/` (what Claude Code,
+Codex, Pi and `pva_list_skills` read), the developer's into this repository's
+`.claude/skills/` and `.agents/skills/`. Never edit a copy: the next compose
+overwrites it.
 
 | Set | Contents |
 |---|---|
-| `skills/shared/` | Techniques useful in any agent workflow |
-| `skills/studio/` | Production-stage skills bound to the studio pipelines |
+| `skills/shared/` | Techniques useful in any agent workflow (Sergio's) |
+| `skills/studio/` | Production-stage skills bound to the studio pipelines (Sergio's) |
+| `skills/development/` | The developer's: tracking work, design interviews; never Sergio's |
 
 The agent's own operating skill (`pva-executive-producer`) ships inside
 `studio/agent`, because it is the agent's manual rather than a production stage.
