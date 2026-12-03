@@ -23,11 +23,12 @@ They cost money every second they live.
 
 ## When
 
-- **Only when the operator asks** (names a rented machine or the cloud for this work), or
-  when a standing rule of the series or library allows it. Never on your own initiative:
-  the default is this machine and the operator's fixed workstations.
-- Say the estimate before starting: start-up + work, from the table below, and the
-  machine's price per hour. Check `pva_budget_status` first.
+- **Only when the operator asks** (names a rented machine or the cloud for this work).
+  Never on your own initiative: the default is this machine and the operator's fixed
+  workstations.
+- Every run is approved by the operator with its estimate and cap: start-up + work, from
+  the table below, and the machine's price per hour. Check `pva_budget_status`, then ask
+  with `pva_request_approval`. No standing rule replaces this.
 - **Always say what is cheapest for this job right now**, and how long each option takes:
   this machine and the fixed workstations (free when they answer, see `pva_capability_status`),
   the rented machine the table gives (with today's price and stock from the scan below
@@ -39,10 +40,10 @@ They cost money every second they live.
 
 The measured table — job, machine, time with the machine up, cost, the fixed workstation's
 time, fal's price — is [docs/notes/cloud-machines.md](../../docs/notes/cloud-machines.md)
-(Italian copy with the commands: `library/.cloud/README.md`). Read it before choosing. In
+Read it before choosing. In
 short: GPU models (ACE music, LivePortrait, Wan, Animate, Qwen3-TTS, Blender Cycles) go to
-a RunPod pod, the cheapest GPU that holds the model; Remotion and long CPU renders go to
-an AWS c8a spot instance (fast cores, not a GPU); MiniMax H3 only through fal.
+a RunPod pod, the cheapest GPU that holds the model; long CPU renders, and Remotion batches too big for the fixed
+workstation, go to an AWS c8a spot instance (fast cores, not a GPU); MiniMax H3 only through fal.
 
 ## Batches, never one item per machine
 
@@ -58,26 +59,23 @@ Every start pays 1–5 minutes before any work. So:
 
 ## Several runs at once
 
-Independent jobs on different machines run **at the same time**: a Blender scene on one
-GPU, Wan clips on another, a Remotion render on a fixed workstation. Start each in the background, carry
-on with other work, collect results as they come.
+Independent jobs on different machines can run **at the same time**: a Blender scene on one
+GPU, Wan clips on another, a Remotion render on a fixed workstation. Offer it to the
+operator with the summed estimate and caps; if approved, start each in the background,
+carry on with other work, collect results as they come.
 
 - Wait only when a job needs another's output (a render that uses a Wan clip).
-- Before each new run, the sum of the running estimates must fit the budget.
+- The sum of the running estimates must fit the budget.
 
-## How, today
+## How
 
-Until the tools gain the batch form of ADR-0057, the studio's commands for rented
-machines are the scripts in `library/.cloud/` (one per job type, all built on
-`cloud_gpu.sh`). They start a **new** machine, send the inputs, run the batch, bring back
-only the results without overwriting, and **delete the machine and its disk**, also on
-errors or interruption. Run them in the background; follow their progress; never leave a
-machine running. Remotion on AWS uses the studio's own engine through
-`pva_compose_video` with `hosts`/`assembleOn` naming the started machine.
+Use the rented-machines tools, never ad-hoc scripts. They start a **new** machine, send
+the inputs, run the batch, bring back only the results without overwriting, and **delete
+the machine and its disk**, also on errors or interruption. Run in the background; follow
+the progress; never leave a machine running. Remotion on AWS uses the studio's own engine
+through `pva_compose_video` with `hosts`/`assembleOn` naming the started machine.
 
 - Keys stay in the environment (`Runpod_Api_Key`, the AWS profile); never print them.
-- Each run uses its own state folder (`CLOUD_GPU_STATE`), so parallel runs do not touch
-  each other.
 - At the end, check nothing of yours is left running and say what it cost.
 
 ## Looking for better machines
