@@ -11,9 +11,10 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { blenderVersionSupport } from "@av/blender";
+import type { bootstrapEngine, runBlenderRemote } from "@av/render-worker";
 import {
-  candidates, gpuLockOf, placeName, probeMachine, readMachines, ROLES, sshExec, tunnels,
-  type Exec, type Machine, type MachineProbe, type Machines, type Role, type SpawnTunnel, type TunnelPool,
+  candidates, gpuLockOf, isRented, leftovers, placeName, probeMachine, readMachines, ROLES, sshExec, tunnels,
+  type Exec, type Leftovers, type Machine, type MachineProbe, type Machines, type Role, type SpawnTunnel, type TunnelPool, type WithRentedOptions,
 } from "@av/machines";
 
 export const MACHINES_ENV = "AVG_MACHINES";
@@ -24,6 +25,14 @@ export interface MachineDeps {
   exec: Exec;
   spawn?: SpawnTunnel;
   pool: TunnelPool;
+  /**
+   * How rented machines are started, reached and deleted (ADR-0060): the
+   * providers' HTTP client and command runner, the SSH to a started machine,
+   * the public key, the clock. Tests put fake providers here; absent, the real ones.
+   */
+  rent?: Partial<Omit<WithRentedOptions, "stateDir" | "onStopped">>;
+  /** The Blender job on an engine and the engine's bootstrap: render-worker's, or fakes in tests. */
+  blender?: { run?: typeof runBlenderRemote; bootstrap?: typeof bootstrapEngine };
 }
 
 const defaults = (): MachineDeps => ({ exec: sshExec(), pool: tunnels });
@@ -52,6 +61,8 @@ export function studioMachines(libraryRoot: string, env: NodeJS.ProcessEnv = pro
 
 export interface MachineReport extends MachineProbe {
   note?: string;
+  /** For a rented machine: its provider, what it may be, and its cap. Never probed: it exists only while a tool that names it runs. */
+  rented?: { provider: string; what: string; maxPerHour: number };
   roles: Partial<Record<Role, Record<string, unknown>>>;
   /** For a blender machine whose Blender answered: whether @av/blender takes that version. */
   blenderSupported?: boolean;
@@ -68,6 +79,59 @@ export interface MachinesReport {
   routes: Partial<Record<Role, string[]>>;
   /** The older files still read as fallbacks, when present. */
   fallbacks: string[];
+  /** Rented machines that may still be running: leases on disk and instances the providers list as ours. */
+  leftovers?: LeftoverReport;
+}
+
+export interface LeftoverReport {
+  machines: {
+    machine: string; provider: string; id: string; type?: string; region?: string; leased: boolean; state?: string; owner?: string; ageSeconds?: number; pricePerHour?: number; costSoFar?: number;
+    /** The open reservation its run is paid from (ledger and id), settled when it is stopped. */
+    reservation?: { ledger: string; reserveId: string };
+  }[];
+  problems: string[];
+}
+
+/** Where leases are kept: the library's .render/leases. */
+export function leasesDir(libraryRoot: string): string {
+  return join(libraryRoot, ".render", "leases");
+}
+
+/** Leftovers with their age and what they cost so far (age × price), from a lease when there is one. */
+export function leftoverReport(found: Leftovers, now = Date.now()): LeftoverReport {
+  const out: LeftoverReport["machines"] = [];
+  for (const lease of found.leases) {
+    const instance = found.instances.find((i) => i.provider === lease.provider && i.id === lease.id);
+    const started = Date.parse(lease.started);
+    const ageSeconds = Number.isFinite(started) ? Math.max(0, (now - started) / 1000) : undefined;
+    out.push({
+      machine: lease.machine, provider: lease.provider, id: lease.id, type: lease.type, ...(lease.region ? { region: lease.region } : {}), leased: true,
+      ...(instance ? { state: instance.state } : {}), ...(lease.owner ? { owner: lease.owner } : {}),
+      ...(ageSeconds !== undefined ? { ageSeconds: Math.round(ageSeconds), costSoFar: (ageSeconds * lease.pricePerHour) / 3600 } : {}),
+      pricePerHour: lease.pricePerHour,
+      ...(paidBy(lease) ? { reservation: paidBy(lease)! } : {}),
+    });
+  }
+  for (const i of found.instances.filter((x) => !x.leased)) {
+    out.push({
+      machine: i.machine ?? "?", provider: i.provider, id: i.id, ...(i.type ? { type: i.type } : {}), ...(i.region ? { region: i.region } : {}), leased: false, state: i.state,
+      ...(i.pricePerHour !== undefined ? { pricePerHour: i.pricePerHour } : {}),
+    });
+  }
+  return { machines: out, problems: found.problems };
+}
+
+/** The reservation a lease's run is paid from (rented.ts keeps it in the lease's meta.spend). */
+function paidBy(lease: { meta?: Record<string, unknown> }): { ledger: string; reserveId: string } | undefined {
+  const spend = lease.meta?.spend as { unit?: unknown; reserveId?: unknown } | undefined;
+  return spend && typeof spend.unit === "string" && typeof spend.reserveId === "string" ? { ledger: spend.unit, reserveId: spend.reserveId } : undefined;
+}
+
+/** What a rented machine may be: its GPU or instance types, in order. */
+function rentedWhat(machine: Machine): string {
+  const p = machine.provision!;
+  const list = (p.gpuTypes ?? p.types ?? (p.type ? [p.type] : [])) as string[];
+  return list.length > 0 ? list.join(" or ") : p.provider;
 }
 
 function report(machine: Machine, probe: MachineProbe): MachineReport {
@@ -75,6 +139,7 @@ function report(machine: Machine, probe: MachineProbe): MachineReport {
   return {
     ...probe,
     ...(machine.note ? { note: machine.note } : {}),
+    ...(machine.provision ? { rented: { provider: machine.provision.provider, what: rentedWhat(machine), maxPerHour: machine.provision.maxPerHour } } : {}),
     roles: machine.roles as MachineReport["roles"],
     ...(blender ? { blenderSupported: blender.supported } : {}),
   };
@@ -93,12 +158,22 @@ export async function machinesReport(libraryRoot: string, env: NodeJS.ProcessEnv
     return { ...base, error: e instanceof Error ? e.message : String(e), machines: [], routes: {} };
   }
   const probes = await Promise.all(machines.machines.map((m) => probeMachine(deps.exec, m, options.signal ? { signal: options.signal } : {})));
+  // A rented machine is never asked over SSH; its leftovers are asked of its provider.
+  const rented = machines.machines.some(isRented);
+  let left: LeftoverReport | undefined;
+  if (rented || existsSync(leasesDir(libraryRoot))) {
+    try {
+      left = leftoverReport(await leftovers(machines, { stateDir: leasesDir(libraryRoot), ...(deps.rent?.deps ? { deps: deps.rent.deps } : {}) }), (deps.rent?.now ?? Date.now)());
+    } catch (e) {
+      left = { machines: [], problems: [e instanceof Error ? e.message : String(e)] };
+    }
+  }
   const routes: MachinesReport["routes"] = {};
   for (const role of ROLES) {
     const places = candidates(machines, role).map(placeName);
     if (places.length > 0) routes[role] = places;
   }
-  return { ...base, machines: machines.machines.map((m, i) => report(m, probes[i]!)), routes };
+  return { ...base, machines: machines.machines.map((m, i) => report(m, probes[i]!)), routes, ...(left ? { leftovers: left } : {}) };
 }
 
 /** One line per machine and one for the routes, as pva_capability_status lists capabilities. */
@@ -109,13 +184,23 @@ export function machinesCapabilities(r: MachinesReport): Record<string, { availa
   }
   const caps: Record<string, { available: boolean; detail: string }> = {
     machines: {
-      available: r.machines.every((m) => m.reachable),
+      // A rented machine does not answer until a tool starts it: that is not a fault.
+      available: r.machines.every((m) => m.reachable || m.rented !== undefined),
       detail: `${r.file}; the tools route by it, never by hand: ` +
         Object.entries(r.routes).map(([role, places]) => `${role} → ${places.join(", ")}`).join("; ") +
         (r.fallbacks.length > 0 ? `; also read as fallbacks: ${r.fallbacks.join(", ")}` : ""),
     },
   };
   for (const m of r.machines) {
+    if (m.rented) {
+      caps[`machine-${m.name}`] = {
+        available: true,
+        detail: `rented (${m.rented.provider}), started on request: ${m.rented.what}, at most $${m.rented.maxPerHour}/h; ` +
+          `only a tool call that names it starts it, and it is deleted when its batch is done` +
+          `${m.note ? `; ${m.note}` : ""}; roles ${Object.keys(m.roles).join(", ") || "none"}`,
+      };
+      continue;
+    }
     const roles = Object.entries(m.roles).map(([role, settings]) => {
       const facts: string[] = [];
       if (role === "blender") {
@@ -135,6 +220,21 @@ export function machinesCapabilities(r: MachinesReport): Record<string, { availa
       available: m.reachable,
       detail: `ssh ${m.ssh}: ${m.reachable ? `answers${what ? ` (${what})` : ""}` : `does not answer: ${m.reason}`}` +
         `${m.note ? `; ${m.note}` : ""}; roles ${roles.join(", ") || "none"}`,
+    };
+  }
+  if (r.leftovers) {
+    const l = r.leftovers;
+    const lines = l.machines.map((m) => `${m.machine} (${m.provider} ${m.id}${m.type ? `, ${m.type}` : ""}${m.region ? `, ${m.region}` : ""}): ` +
+      (m.leased
+        ? `leased${m.owner ? ` by ${m.owner}` : ""}${m.ageSeconds !== undefined ? `, up ${Math.round(m.ageSeconds)} s, $${(m.costSoFar ?? 0).toFixed(3)} so far` : ""}${m.state ? `, ${m.state}` : ", not listed by its provider"}`
+        : `NO LEASE, ${m.state ?? "running"}${m.pricePerHour !== undefined ? `, $${m.pricePerHour}/h` : ""}`));
+    const stray = l.machines.filter((m) => !m.leased).length;
+    caps["rented-leftovers"] = {
+      available: stray === 0,
+      detail: (l.machines.length === 0 ? "no rented machine is running" : `${l.machines.length} rented machine(s) may be running: ${lines.join("; ")}`) +
+        (l.machines.some((m) => m.leased) ? "; a lease is a run in flight or one that died: pva_rented_machines stops a lease the studio started" : "") +
+        (stray > 0 ? "; an instance with no lease was not started by this library's tools: delete it with its provider" : "") +
+        (l.problems.length > 0 ? `; could not ask: ${l.problems.join("; ")}` : ""),
     };
   }
   return caps;

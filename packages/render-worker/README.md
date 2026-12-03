@@ -49,6 +49,14 @@ The same engine runs `@av/blender`'s functions with its machine's own Blender (A
 
 The engine loads the Blender code for these three commands only, so `version` and `sync` run on a clone whose new dependencies are not installed yet.
 
+Jobs at once on one engine (a batch on a rented GPU) pass the same `serialize` queue: their files are sent one job after the other, since the engine's `receive` and `index.json` are one per unit, and then they run side by side.
+
+## An engine from nothing
+
+`bootstrapEngine({ exec, target, role })` makes an engine of a machine that has nothing, as a rented machine has a minute after it starts (ADR-0060): it makes the clone (`git init`, installing git when the machine lacks it), pushes this commit, checks it out, runs `setup.sh` for the role and `engine.sh sync <sha>`. A job then finds the engine at its commit and syncs nothing. A rented machine's `target` carries its `port` and its lease's `knownHostsFile`, which git's push uses too (`gitRemote`, `gitSshCommand`).
+
+`SETUP_ROLE=blender setup.sh` sets up a Blender-only engine: the libraries the official Linux Blender loads headless (EGL for Eevee, Vulkan) instead of Chrome's, as root without sudo; the pinned Node and Bun, and the distribution's FFmpeg (a Blender engine only encodes its own frames and shares no render cache; the pinned BtbN build is also gone from its releases page); Blender `BLENDER_VERSION` from download.blender.org, checked against `BLENDER_SHA256` (both in `engine.env`), unpacked while the rest installs and linked as `.engine/blender/blender` (`engineBlenderBin(repo)`); and NVIDIA's shader cache sized for Eevee in `.engine/env.sh` (`__GL_SHADER_DISK_CACHE_SIZE=4000000000`, `__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1`: the 128 MB default made parallel processes recompile). No browser, and `bun install` is left to `engine.sh sync`. On RunPod, Eevee also needs the pod started with `NVIDIA_DRIVER_CAPABILITIES=all` (`graphics: true` in the machine's provision block).
+
 ## Sharing a render between machines
 
 `pva_compose_video` also takes `hosts`, a list of machines (`local` is this one, the others as for `host`), and an optional `assembleOn` (`local` by default, and it need not be in `hosts`). It is used only when the operator asks for it. `sharedRenderer` splits the video's segments (one second each, or the render's `segmentFrames`) into contiguous runs, one per machine in order, and each machine draws its run in parallel: `local` into `<outputPath>.shared`, an engine with a `drawOnly` job into its `drawn/`. The assembler then joins every segment, adds the audio, normalises loudness and writes the mp4; only the assembler readies the soundtrack.

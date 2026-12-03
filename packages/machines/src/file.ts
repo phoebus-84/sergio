@@ -10,7 +10,7 @@
 //         "note": "…",
 //         "roles": {
 //           "remotion":  { "repo", "cache", "speed" },
-//           "blender":   { "bin", "repo", "cache", "gpuLock" },
+//           "blender":   { "bin", "repo", "cache", "gpuLock", "eeveeProcesses", "cyclesProcesses" },
 //           "comfyui":   { "port", "host", "url", "gpuLock" },
 //           "heavy-cpu": {},
 //           "heavy-gpu": { "gpuLock" }
@@ -52,11 +52,18 @@ export interface RemotionRole {
 }
 
 export interface BlenderRole {
-  /** The Blender to run there. */
-  bin: string;
+  /**
+   * The Blender to run there. Required on a fixed workstation; on a rented machine it
+   * defaults to the Blender its engine installs when it starts.
+   */
+  bin?: string;
   repo?: string;
   cache?: string;
   gpuLock?: string;
+  /** Blender processes at once on the machine's GPU for Eevee jobs of a batch (the caller's default when absent). */
+  eeveeProcesses?: number;
+  /** The same for Cycles jobs. */
+  cyclesProcesses?: number;
 }
 
 export interface ComfyUiRole {
@@ -104,14 +111,15 @@ export const NO_MACHINES: Machines = Object.freeze({ file: null, machines: [], p
 export const DEFAULT_COMFYUI_PORT = 8188;
 export const DEFAULT_COMFYUI_HOST = "127.0.0.1";
 
-type Field = "path" | "string" | "port" | "url" | "positive";
+type Field = "path" | "string" | "port" | "url" | "positive" | "count";
 const ROLE_FIELDS: { [R in Role]: Record<string, Field> } = {
   remotion: { repo: "path", cache: "path", speed: "positive" },
-  blender: { bin: "path", repo: "path", cache: "path", gpuLock: "path" },
+  blender: { bin: "path", repo: "path", cache: "path", gpuLock: "path", eeveeProcesses: "count", cyclesProcesses: "count" },
   comfyui: { port: "port", host: "string", url: "url", gpuLock: "path" },
   "heavy-cpu": {},
   "heavy-gpu": { gpuLock: "path" },
 };
+/** Required on a fixed workstation; a rented machine's engine installs what it lacks when it starts. */
 const REQUIRED: { [R in Role]?: string[] } = { blender: ["bin"] };
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -128,6 +136,8 @@ function checkField(kind: Field, value: unknown): string | null {
       return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65535 ? null : "is not a port (1–65535)";
     case "positive":
       return typeof value === "number" && Number.isFinite(value) && value > 0 ? null : "is not a positive number";
+    case "count":
+      return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 64 ? null : "is not a whole number from 1 to 64";
     case "url":
       if (typeof value !== "string") return "is not a URL";
       try {
@@ -193,7 +203,7 @@ export function parseMachines(value: unknown, file: string | null = null, option
             const wrong = checkField(kind, settings[k]);
             if (wrong) problems.push(`${rat}.${k}: ${wrong}`);
           }
-          for (const k of REQUIRED[role as Role] ?? []) if (settings[k] === undefined) problems.push(`${rat}.${k}: required`);
+          if (!rented) for (const k of REQUIRED[role as Role] ?? []) if (settings[k] === undefined) problems.push(`${rat}.${k}: required`);
           if (role === "comfyui" && settings.url !== undefined && (settings.port !== undefined || settings.host !== undefined)) {
             problems.push(`${rat}: url, or port and host for a tunnel, not both`);
           }

@@ -6,6 +6,7 @@ import path from "node:path";
 import {
   deriveBudget, envelopeFromSettings, resolveBudgetEnvelope, readLegacySpend, readBudget,
   reserveSpend, settleSpend, releaseSpend, withSpend, SpendRefused, toMicros, formatMoney, newReserveId,
+  RENTED_MACHINE_CAPABILITY, LIBRARY_LEDGER_REF, libraryLedgerDir, resolveLibraryBudget,
 } from "../src/budget.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "../src/journal.mjs";
 
@@ -278,6 +279,20 @@ describe("on disk", () => {
       assert.deepEqual(await kinds(), ["spend-reserved", "spend-settled:estimate"]);
     });
 
+    it("leaves the reservation open when the work may still be billing, to be settled later", async () => {
+      let reserveId = "";
+      await assert.rejects(withSpend(dir, reservation(), async (call) => {
+        call.sending();
+        reserveId = call.reserveId;
+        call.keepOpen();
+        throw new Error("the machine could not be shown deleted");
+      }));
+      assert.deepEqual(await kinds(), ["spend-reserved"]);
+      const settled = await settleSpend(dir, { episode: REF, reserveId, cost: USD(300), basis: "provider" });
+      assert.equal(settled.ok, true);
+      assert.deepEqual(await kinds(), ["spend-reserved", "spend-settled:provider"]);
+    });
+
     it("never calls the provider when the reservation is refused", async () => {
       let called = false;
       await assert.rejects(
@@ -287,5 +302,35 @@ describe("on disk", () => {
       assert.equal(called, false);
       assert.deepEqual(await kinds(), []);
     });
+  });
+});
+
+describe("rented machines in the ledger (ADR-0060)", () => {
+  let root;
+  beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), "rented-ledger-")); });
+  afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+
+  it("records a run's detail at reserve and settle, and lists every rented run apart", async () => {
+    const dir = libraryLedgerDir(root);
+    const run = await withSpend(dir, {
+      episode: LIBRARY_LEDGER_REF, capability: RENTED_MACHINE_CAPABILITY, provider: "runpod", purpose: "blender ×2 on cloud-gpu",
+      estimate: USD(50_000), detail: { kind: "rented-machine", machine: "cloud-gpu", job: "blender", units: 2 },
+    }, async (call) => { call.sending(); return { value: "done", cost: USD(31_000), detail: { type: "GPU-A", region: "EU-RO-1", seconds: 155, pricePerHour: 0.72 } }; });
+    assert.equal(run, "done");
+    const state = await readBudget(dir);
+    assert.equal(state.spentMicros, 31_000);
+    assert.equal(state.rentedMachines.length, 1);
+    assert.deepEqual(state.rentedMachines[0].detail, { kind: "rented-machine", machine: "cloud-gpu", job: "blender", units: 2, type: "GPU-A", region: "EU-RO-1", seconds: 155, pricePerHour: 0.72 });
+    assert.equal(state.rentedMachines[0].status, "settled");
+    assert.deepEqual(state.rentedMachines[0].cost, USD(31_000));
+    // other spends are not rented machines
+    assert.deepEqual(deriveBudget([reserved(R1, 10), settled(R1, 10)]).rentedMachines, []);
+  });
+
+  it("the library's ledger takes its budget from .render/settings.yaml", async () => {
+    assert.deepEqual(await resolveLibraryBudget(root, JSON.parse), { envelope: null, from: null, ledgerDir: path.join(root, ".render", "spend") });
+    await mkdir(path.join(root, ".render"), { recursive: true });
+    await writeFile(path.join(root, ".render", "settings.yaml"), JSON.stringify({ budget: { currency: "USD", limitMicros: 1_000_000 } }));
+    assert.deepEqual((await resolveLibraryBudget(root, JSON.parse)).envelope, LIMIT(1_000_000));
   });
 });

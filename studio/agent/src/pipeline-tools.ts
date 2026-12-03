@@ -433,14 +433,26 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "Get the episode's budget from its spend ledger: the limit, what has been spent, what is reserved by " +
       "calls still open, and what remains. Paid tools (pva_generate_image on fal, pva_generate_flux3_max_video, " +
       "pva_generate_minimax_h3_video, pva_generate_wan_video) " +
-      "are refused once a call would pass the limit; only the operator can raise it or release a reservation.",
+      "are refused once a call would pass the limit; only the operator can raise it or release a reservation. " +
+      "Every run on a rented machine is in it too (rentedMachines: machine, type, region, seconds, price per hour, job, units, cost). " +
+      "Without channel, series and episode: the library's own ledger, where rented runs tied to no unit are recorded.",
     parameters: Type.Object({
-      channel: Type.String({ description: "Channel slug" }),
-      series: Type.String({ description: "Series slug" }),
-      episode: Type.String({ description: "Episode slug" }),
+      channel: Type.Optional(Type.String({ description: "Channel slug" })),
+      series: Type.Optional(Type.String({ description: "Series slug" })),
+      episode: Type.Optional(Type.String({ description: "Episode slug" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
+        if (!params.channel && !params.series && !params.episode) {
+          const { readBudget, resolveLibraryBudget } = await import("@studio/contracts/src/budget.mjs");
+          const { load } = await import("js-yaml");
+          const { join } = await import("node:path");
+          const libraryRoot = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
+          const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => load(t));
+          const result = { scope: "library", ledger: ledgerDir, ...(await readBudget(ledgerDir, { envelope })) };
+          return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: { budget: result } };
+        }
+        if (!params.channel || !params.series || !params.episode) throw new Error("give channel, series and episode for a unit's budget, or none of them for the library's ledger");
         const client = await getClient();
         const result = await client.fetch(
           `/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/budget`,

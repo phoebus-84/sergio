@@ -41,7 +41,7 @@ file and reads no environment for it.
 | `ssh` | What `ssh` connects to: an alias of `~/.ssh/config`, or `[user@]host`. No options: they go in the SSH config. |
 | `note` | Free text, shown in reports. |
 | `roles.remotion` | `repo`, `cache`, `speed`: render-worker's settings for this engine. |
-| `roles.blender` | `bin` (required), `repo`, `cache`, `gpuLock`. |
+| `roles.blender` | `bin` (required on a fixed workstation; on a rented machine, absent means the Blender its engine installs at start), `repo`, `cache`, `gpuLock`, and `eeveeProcesses`/`cyclesProcesses`: Blender processes at once on its GPU for a batch's Eevee or Cycles jobs (the tool's default when absent). |
 | `roles.comfyui` | `port` (default 8188) and `host` (default `127.0.0.1`) on the machine, reached by a tunnel. Or `url`, reached directly. Also `gpuLock`. |
 | `roles.heavy-cpu`, `roles.heavy-gpu` | Declared for reports; `gpuLock` on `heavy-gpu`. |
 | `provision` | The machine is rented: see [Rented machines](#rented-machines). It then has no `ssh`. |
@@ -63,7 +63,7 @@ starts. **Routing never picks it**: a `prefer` list that names it is refused,
 `machinesWith`, `candidates` and `place` skip it, and the probe reports it
 without connecting. Only a tool call that names it starts it, for any role it
 declares (a `comfyui` on a rented GPU serves speech or images exactly as one on
-a home machine).
+a fixed workstation).
 
 ```json
 {
@@ -148,8 +148,10 @@ const done = await withRentedMachine(machines, "cloud-gpu", async ({ exec, desti
 
 - `startRented` asks the provider, writes the lease
   (`<stateDir>/<machine>-<id>.json`: provider, id, type, region, price,
-  started, owner, then the address) the moment the machine exists, and
-  deletes the machine if it never becomes reachable.
+  started, owner, the caller's `meta`, then the address) the moment the
+  machine exists, and deletes the machine if it never becomes reachable.
+  `meta` is kept as given, for whoever finds the lease later (the studio
+  keeps there the budget reservation that pays for the machine).
 - `stopRented` deletes it, waits until the provider says it is gone
   (`stop-unverified` otherwise, and the lease stays), removes the lease and
   returns `{ seconds, cost }`, cost = seconds × price.

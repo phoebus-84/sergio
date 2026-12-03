@@ -108,7 +108,7 @@ test("routing never picks a rented machine: not by prefer, not by a service sear
   assert.throws(() => candidates(forced, "remotion"), /cloud-cpu, which is rented/);
 });
 
-test("a rented machine serves any role a tool names it for, as a home machine does", () => {
+test("a rented machine serves any role a tool names it for, as a fixed workstation does", () => {
   // e.g. speech on Qwen3-TTS through ComfyUI: the tool names "cloud-gpu" as its executor
   const machines = parseMachines(RENTED);
   const named = findMachine(machines, "cloud-gpu")!;
@@ -151,4 +151,18 @@ test("a rented machine's ssh takes its port and a known-hosts file of its own", 
   const args = sshArgs("root@203.0.113.9", "true", { port: 40022, knownHostsFile: "/state/x.known_hosts" });
   assert.deepEqual(args.slice(6, 14), ["-p", "40022", "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=/state/x.known_hosts", "--", "root@203.0.113.9"]);
   assert.ok(!sshArgs("gpu-box", "true").includes("-p"));
+});
+
+test("a rented machine's blender role needs no bin (its engine installs Blender when it starts); a fixed workstation's does", () => {
+  const gpu = { provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1 };
+  const machines = parseMachines({ machines: { g: { provision: gpu, roles: { blender: { eeveeProcesses: 3, cyclesProcesses: 1 } } } } });
+  assert.deepEqual(findMachine(machines, "g")!.roles.blender, { eeveeProcesses: 3, cyclesProcesses: 1 });
+  assert.match(problems({ machines: { h: { ssh: "h", roles: { blender: {} } } } }), /machines.h.roles.blender.bin: required/);
+  assert.match(problems({ machines: { g: { provision: gpu, roles: { blender: { eeveeProcesses: 0, cyclesProcesses: 1.5 } } } } }),
+    /g.roles.blender.eeveeProcesses: is not a whole number from 1 to 64[\s\S]*g.roles.blender.cyclesProcesses: is not a whole number/);
+});
+
+test("a known-hosts path on Windows reaches ssh with forward slashes (a backslash is an escape in an -o value)", () => {
+  const args = sshArgs("root@203.0.113.9", "true", { port: 40022, knownHostsFile: String.raw`F:\lib\.render\leases\rp-gpu-pod1.known_hosts` });
+  assert.ok(args.includes("UserKnownHostsFile=F:/lib/.render/leases/rp-gpu-pod1.known_hosts"));
 });
