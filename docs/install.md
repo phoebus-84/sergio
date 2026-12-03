@@ -1,14 +1,111 @@
 # Install and composition
 
+To use Sergio, install it with one line (just below). The rest of the page
+is for installing it by hand, choosing what is wired, and working on it.
+
+## Alpha: install Sergio
+
+Sergio is in alpha. It runs from a checkout of this repository, and works in
+a **studio folder** of yours somewhere else: the checkout is where Sergio is
+developed, the studio folder is where it makes films. The agent in the studio
+folder is Sergio, with its tools and skills; a session in the checkout is not.
+
+| System | Status |
+|---|---|
+| macOS on Apple Silicon | tried: where Sergio is made and used |
+| macOS on Intel | should work, not tried |
+| Linux (x86_64, arm64) | experimental: the tests run there, a whole production has not been made there yet |
+| Windows | not supported (WSL2 not tried) |
+
+One line installs it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh | sh
+```
+
+To read it first, download it (`… -o install.sh`), read it, then
+`sh install.sh`. It needs `git` and [mise](https://mise.jdx.dev) (or Node 22+,
+Bun 1.2 and, for local speech, Python 3.12), and it:
+
+1. clones Sergio into `~/sergio` at the **newest release** (`--dir=`,
+   `--ref=vX.Y.Z` for another release);
+2. installs the runtimes (`mise install`) and the dependencies (`bun install`);
+3. checks the machine (`bun run doctor`): it reports what is missing (FFmpeg,
+   ImageMagick, Blender…) and installs none of it;
+4. makes a studio folder, `~/sergio-studio` (`--studio=`, `--library=<path>` to
+   link a library you have, `--no-studio` to skip it).
+
+Then put your keys in the studio's `.env` and start Sergio there:
+
+```bash
+cd ~/sergio-studio && claude            # or: pi, or codex
+```
+
+By hand, the same steps are:
+
+```bash
+git clone https://github.com/phoebus-84/sergio ~/sergio && cd ~/sergio
+git checkout "$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
+mise install && bun install && bun run doctor
+bin/sergio init ~/sergio-studio          # a library, and Sergio turned on there
+```
+
+`sergio init <folder>`:
+
+- makes `<folder>/library`, or links an existing one with `--library=<path>`;
+- adds the checkout to Claude Code as the marketplace `sergio` and installs the
+  plugin `sergio@sergio` at project scope: on in that folder, off everywhere
+  else (see [plugin/](https://github.com/phoebus-84/sergio/tree/main/plugin));
+- allows the tools that only read, and denies edits to the checkout: Sergio
+  reports a defect, it does not patch its own code;
+- when Pi is installed, names the checkout's Pi package (`studio/agent`) in
+  `<folder>/.pi/settings.json`: Pi asks once to trust the folder, then loads it
+  in place. Pi has no permission prompts, so the package itself keeps Pi's
+  edit and write tools off the checkout.
+- when Codex is installed, installs the same plugin for Codex, turns it off in
+  `~/.codex/config.toml` and on in `<folder>/.codex/config.toml`, with the `pva`
+  server declared there ([running guide](running.md#_1c-the-same-agent-in-codex)).
+  Codex keeps a copy: run `sergio init` again after updating.
+
+It refuses a folder inside the checkout, a folder that holds it, and your home
+folder (whose `.claude/settings.json` is your own, for every session). It keeps
+whatever the folder's `.claude/settings.json` already says, and can be run
+again; `--library` on a studio that already has another library is refused.
+Put `bin/` on your `PATH` (or link `bin/sergio` into `~/.local/bin`) to type
+`sergio` alone.
+
+**Keys** (`FAL_KEY`, `FREESOUND_API_KEY`, …) are read from the studio folder's
+`.env`, or from the environment Claude Code starts with. A `.env` in the
+checkout is not read from a studio: copy what you need into
+`<folder>/.env`, and keep it out of anything you share.
+
+**Keeping up:** `~/sergio/bin/sergio update` moves the checkout to the newest
+release, reinstalls, and prints what the releases in between changed (from the
+[changelog](https://github.com/phoebus-84/sergio/blob/main/CHANGELOG.md);
+`--to=vX.Y.Z` for another release). Claude Code and Pi load Sergio in place, so
+the next session runs it; Codex keeps a copy, so run `sergio init` on the
+folder again. Running the installer again does the same. A checkout on a
+branch (`main`) is a developer's: `update` leaves it to `git pull`, and a
+checkout with changes of its own is not touched. Installing from `main` gets
+work that is not released yet; the release is what is meant to be used.
+
+**When something fails,** Sergio drafts a GitHub issue (`pva_report_issue`):
+paths, keys and addresses removed, saved in `library/.reports/`, posted only with your yes.
+You can also open one yourself at
+[github.com/phoebus-84/sergio/issues](https://github.com/phoebus-84/sergio/issues).
+
 ## Requirements
+
+The installer does what follows for you; this is the same by hand, and what
+a person working on Sergio needs.
 
 | Tool | Needed for | Notes |
 |---|---|---|
 | Node ≥ 22 | everything | |
 | Bun | dependency installation | the workspace lockfile is a `bun.lock` |
 | FFmpeg + ffprobe | `video.compose`, `media.probe`, `graphics.animate` | `brew install ffmpeg` |
-| Headless Chrome | `video.compose` (Remotion renders in it) | nothing to install: Remotion downloads `chrome-headless-shell` into `node_modules/.remotion` on the first render; `npm run doctor` says whether it is there |
-| A Chrome for music | `pva_music_render`, `pva_music_check` (Strudel is rendered in it, ADR-0053) | nothing to install once a video has been rendered: Remotion's is used. Before that, any Chrome or Chromium on the machine, or the one `STRUDEL_CHROME_PATH` names; `npm run doctor` shows which under `music` |
+| Headless Chrome | `video.compose` (Remotion renders in it) | nothing to install: Remotion downloads `chrome-headless-shell` into `node_modules/.remotion` on the first render; `bun run doctor` says whether it is there |
+| A Chrome for music | `pva_music_render`, `pva_music_check` (Strudel is rendered in it, ADR-0053) | nothing to install once a video has been rendered: Remotion's is used. Before that, any Chrome or Chromium on the machine, or the one `STRUDEL_CHROME_PATH` names; `bun run doctor` shows which under `music` |
 | ImageMagick | vector animation in the agent | `brew install imagemagick` |
 | Python 3.12 | `packages/voice` (local speech) | MLX on Apple Silicon; PyTorch for CPU/CUDA/ROCm — see [portable backends](reference/voice/docs/backends.md) |
 | Blender 4.2–4.x or 5.2.x LTS | `scene.create`, `scene.render` | 5.2.1 live tested; bundled Python; set `BLENDER_BIN` if needed |
@@ -46,8 +143,8 @@ full story, including `AVG_OPERATOR_KEY_FILE` and its default-path pitfall.
 ```bash
 mise install                       # node, bun and python at the pinned versions
 bun install                        # one install for every module
-npm run compose -- --profile=full  # decide which pieces are wired
-npm run doctor                     # check this machine can run them
+bun run compose -- --profile=full  # decide which pieces are wired
+bun run doctor                     # check this machine can run them
 ```
 
 Runtimes are pinned in `mise.toml` and are not interchangeable — most sharply
@@ -67,7 +164,7 @@ their own. **Composition is the step that decides which pieces are wired**, and
 it happens at install time rather than being hardcoded.
 
 ```bash
-npm run compose -- --list
+bun run compose -- --list
 ```
 
 | Profile | What you get |
@@ -100,7 +197,7 @@ so a later `bun install` cannot silently reset a deliberate decision.
 ### Example: taking only the voice tool
 
 ```bash
-npm run compose -- --profile=voice
+bun run compose -- --profile=voice
 ```
 
 ```
@@ -116,8 +213,8 @@ exists, which is the point.
 ### Blender scene production
 
 ```bash
-npm run compose -- --profile=blender
-npm run doctor
+bun run compose -- --profile=blender
+bun run doctor
 ```
 
 Install Blender 5.2 LTS (or 4.5 LTS) separately; composition never installs binaries. Standard
@@ -129,13 +226,17 @@ narration or publishing.
 
 ## Skills
 
-`skills/` is the source of truth; `.pi/skills/` is **generated** by composition
-(ADR-0029). Never edit `.pi/skills/` by hand — the next compose overwrites it.
+`skills/` is the source of truth; every copy is **generated** by composition
+(ADR-0029, ADR-0058): Sergio's skills into `plugin/skills/` (what Claude Code,
+Codex, Pi and `pva_list_skills` read), the developer's into this repository's
+`.claude/skills/` and `.agents/skills/`. Never edit a copy: the next compose
+overwrites it.
 
 | Set | Contents |
 |---|---|
-| `skills/shared/` | Techniques useful in any agent workflow |
-| `skills/studio/` | Production-stage skills bound to the studio pipelines |
+| `skills/shared/` | Techniques useful in any agent workflow (Sergio's) |
+| `skills/studio/` | Production-stage skills bound to the studio pipelines (Sergio's) |
+| `skills/development/` | The developer's: tracking work, design interviews; never Sergio's |
 
 The agent's own operating skill (`pva-executive-producer`) ships inside
 `studio/agent`, because it is the agent's manual rather than a production stage.
@@ -143,7 +244,7 @@ The agent's own operating skill (`pva-executive-producer`) ships inside
 ## Verifying
 
 ```bash
-npm run check     # paths + boundaries + typecheck + tests
+bun run check     # paths + boundaries + typecheck + tests
 ```
 
 Two of those checks exist to stop specific past failures returning:

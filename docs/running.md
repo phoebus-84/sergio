@@ -9,7 +9,7 @@ on your machine; an installed package is not proof that every provider works.
 cd /path/to/sergio
 mise install      # node, bun and python at the pinned versions
 bun install
-npm run doctor
+bun run doctor
 ```
 
 `mise install` is not optional politeness. The runtimes are pinned in
@@ -48,25 +48,30 @@ tree, it is authoritative about the wrong episode.
 
 ## 1. Agent alone — the normal way to work
 
-From the repository root:
+In a studio folder ([Install → Alpha](install.md#alpha-install-sergio)):
 
 ```bash
-pi -e studio/agent/extensions/index.ts
+bin/sergio init ~/sergio-studio    # once, from the checkout
+cd ~/sergio-studio && pi
 ```
 
-That drops you into Pi's TUI with the studio extension loaded: the production
-tools and the slash commands below. Add a prompt to go straight to work, or
-`-p` for one non-interactive answer:
+`sergio init` names the checkout's Pi package, `studio/agent`, in the folder's
+`.pi/settings.json`; Pi asks once to trust the folder, then loads it in place:
+the production tools, the slash commands below and the producer's skills
+(the bundle compose writes in `plugin/skills`, never `skills/development`).
+The package also gives Pi the producer's brief, and blocks Pi's edit and write
+tools on the checkout's files outside the library: Pi asks nothing before a
+tool runs, so the extension does. Add a prompt to go straight to work, or `-p`
+for one non-interactive answer:
 
 ```bash
-pi -e studio/agent/extensions/index.ts -p "list the channels in the library"
+pi -p "list the channels in the library"
 ```
 
-To avoid retyping the flag, install the package once:
+To try it without a studio folder's settings, load the package for one run:
 
 ```bash
-pi install ./studio/agent     # then just: pi
-pi list                       # confirm it is registered
+pi -e /path/to/sergio/studio/agent
 ```
 
 ### Slash commands
@@ -128,10 +133,13 @@ authority on its parameters.
   `pva_cut_frame`, `pva_cut_effects`, `pva_render_cut`. See
   [Making a film](#making-a-film).
 - **Characters:** `pva_characters`, `pva_create_character`,
-  `pva_update_character`, `pva_cast`. See
+  `pva_update_character`, `pva_cast`, `pva_make_face`, `pva_face_timeline`. See
   [Characters and casts](#characters-and-casts).
 - **Styles:** `pva_styles`, `pva_apply_style`, `pva_style`, `pva_set_style`,
   `pva_save_style`. See [Style templates](#style-templates).
+- **When Sergio fails:** `pva_report_issue` drafts a GitHub issue — redacted,
+  saved in `<library>/.reports/` — for the operator to read and post; it never
+  posts on its own.
 
 `pva_synthesize_sound` makes a series' sounds at $0, locally: wind, sea, rain,
 fire, steam, birds, thunder, applause, a whoosh, a shimmer, and a music bed (a
@@ -141,7 +149,7 @@ the same WAV, in `assets/sounds/<soundId>.wav`, with
 stand-ins a person hears as what they name, not recordings.
 
 A tool whose capability is not ready will fail rather than silently degrade.
-`npm run doctor` tells you which are ready; `pva_capability_status` tells the
+`bun run doctor` tells you which are ready; `pva_capability_status` tells the
 agent the same thing from inside a session.
 
 ### Your other machines
@@ -210,7 +218,7 @@ What uses it now:
 |---|---|
 | `remotion` | `pva_compose_video` without `host` renders where `prefer.remotion` says: the first machine whose engine answers (`engine.sh version`), so one with a broken or not-yet-set-up clone is passed over for the next. Name it with `host` to set its clone up. A `remotion` machine is a `host` by name and comes first for `auto`. Its role's settings go over `render-hosts.json`, which still works on its own. |
 | `comfyui` | Unless `AVG_COMFYUI_URL` is set, speech and voice cleaning reach the machine's server themselves: `ssh -N -L` on a free local port, checked with `/system_stats`, reused, closed when the studio exits. They hold its `gpuLock` around each call. The receipt names the machine. |
-| `blender` | `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet` and `pva_blender_render` run where `prefer.blender` says: the first machine that answers and whose Blender (`bin`) the tools take, else the next place (`"local"` is here). The code goes to the machine's engine clone (the role's `repo`, else its `remotion` role's) by git push, the files once by content, and the output comes back checked; the tool keeps it as a local result, with `machine` in its provenance. The role's `gpuLock` is held while Blender runs. A tool's `machine` (`"local"` or a name) picks the place. Files a `.blend` names go with it when they are in the channel or film and named relative to it (*File › External Data › Make Paths Relative*); otherwise the tool says which and runs nothing. Commit `packages/blender` first: an engine runs committed code only. |
+| `blender` | `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet`, `pva_make_face` and `pva_blender_render` run where `prefer.blender` says: the first machine that answers and whose Blender (`bin`) the tools take, else the next place (`"local"` is here). The code goes to the machine's engine clone (the role's `repo`, else its `remotion` role's) by git push, the files once by content, and the output comes back checked; the tool keeps it as a local result, with `machine` in its provenance. The role's `gpuLock` is held while Blender runs. A tool's `machine` (`"local"` or a name) picks the place. Files a `.blend` names go with it when they are in the channel or film and named relative to it (*File › External Data › Make Paths Relative*); otherwise the tool says which and runs nothing. Commit `packages/blender` first: an engine runs committed code only. |
 
 `pva_capability_status` and `pva_config` list every machine, whether it
 answers over SSH (with ssh's reason when it does not), its system, cores and
@@ -231,6 +239,16 @@ and kits: about 2 GB with large paintings.
   tabs: Chrome draws all of a browser's tabs in a single GPU process, which
   past a few tabs is what holds a render back. `AVG_RENDER_BROWSERS=<n>`
   forces their number (`1` is the old single browser).
+- **Segment length.** A cached render cuts the video into one-second segments,
+  each drawn by one browser lane: a 38 s short keeps at most 38 browsers busy,
+  and lasts at least as long as one segment takes to draw.
+  `AVG_RENDER_SEGMENT_SECONDS=0.5` (default `1`; rounded to whole frames) cuts
+  half-second segments, so twice as many browsers can share a short video, on
+  one machine or among a shared render's. It costs a keyframe every segment
+  (slightly bigger files), and the render cache keeps segments by their
+  length: the first render after a change draws everything again.
+  `AVG_RENDER_SEGMENT_FRAMES=<n>` sets the frames directly. Only the machine
+  that controls a render reads it: the engines get it in the job.
 - **GPU.** Left alone, Chrome picks its own graphics path, which on some
   machines is software. `AVG_CHROMIUM_GL=angle` asks for the GPU (other
   values: `egl`, `angle-egl`, `vulkan`, `swangle`, `swiftshader`); on the
@@ -580,7 +598,7 @@ Two things to know:
   is recorded, and its licence is yours to check.
 - **Rendering needs a Chrome.** Remotion's is used once a video has been
   rendered; otherwise any Chrome or Chromium on the machine, or the one
-  `STRUDEL_CHROME_PATH` names. `npm run doctor` shows which, under `music`.
+  `STRUDEL_CHROME_PATH` names. `bun run doctor` shows which, under `music`.
 
 In the web studio, a `.strudel` file opens with a player around its text:
 `Ctrl+Enter` plays the text as it stands (and replaces what is playing),
@@ -721,10 +739,106 @@ cast, or a rig still in the episode, playing a clip, locally, into a clip of
 video like any other: one character on an empty stage. `pva_stage_shot`
 films several in one picture, on a set (a `.blend` with marks) or on an
 empty stage: each stands on a mark and does one thing after another, a walk
-goes at the pace read from its clip, and the tool says who was out of the
-picture, hidden by the set, in another's place, or sliding.
-Motion from a video, a face, and contact between a character and anything
-else are not built. The browser studio has no view of a cast.
+goes at the pace read from its clip and round what stands in its way, a
+hand reaches for a mark, a thing or another player, a thing is taken,
+carried and put down, and the tool says who was out of the picture, hidden
+by the set, in another's place, sliding, through something, or short of
+what it reached for. The set may also be a `.glb` of a place, which the
+stage lights and `setScale`, `setTurn` and `setMove` put right; in a film,
+`locationSet` names a location's 3D set. In a place the camera stays inside
+its walls (brought in front of the first one, its lens widened to keep the
+framing), and a player put where there is no room to stand on the floor, on
+a table, is told so.
+
+A character that speaks has a face drawn on its head ([ADR-0059](adr/0059-a-drawn-face-moved-by-one-face-timeline.md)).
+`pva_make_face` (Blender, local, free) finds the eyes, brows and mouth painted
+on a rig's head, or places them, and keeps the face with a sheet of every
+mouth, feeling, look and view in `artifacts/face/<name>/`;
+`pva_release_model { …, face }` releases it with the rig (for a rig already
+released, a new release with the face). In `pva_rig_shot` and
+`pva_stage_shot` a character with a face wears it, at rest and blinking; an
+act `says` an aligned take, `feels` a feeling (neutral, happy, sad, angry,
+surprised, asking) and `looks` at the camera, a direction or another player.
+The mouth takes the shape of each sound of the take (Italian by rule,
+English from CMUdict, other languages from the voice's loudness), the takes
+come back laid on `<shot>.speech.wav`, as long as the shot, and the tool says
+how the mouth followed each voice. `pva_face_timeline` makes the same face
+timeline alone, for a vector figure: the kit `interprete@1.2.0` draws it.
+Motion from a video is not built, nor mouths for sprites and cut-out
+puppets. The browser studio has no view of a cast.
+
+### A location's 3D set
+
+A film's location can be made once in three dimensions and every angle
+taken from it ([ADR-0057](adr/0057-atlas-builds-location-sets-behind-world-capabilities.md)):
+World Labs Atlas turns pictures of the place into estimated cameras and
+depth, a Gaussian splat, a GLB mesh, and views along a camera path.
+
+> **Written from Atlas's documentation, run against the service once.**
+> Posing, a draft splat and a mesh ran on 2026-11-29; views, a refined splat
+> and cancelling a job have not, and a tool says so when it does one of
+> them. Start with a draft, and read [the notes](notes/worldlabs-atlas-api.md)
+> first.
+
+| | |
+|---|---|
+| `pva_location_set` | pictures of the film (1–64) → posed frames: a camera and a depth map each, on one `size` |
+| `pva_location_views` | an orbit, a push or cameras given in full → stills, with their depth so they can join the splat; `plate` joins them into a clip instead |
+| `pva_location_splat` | the frames, and `withViews` → `draft.spz`; `refined.spz` only after a draft and with the operator's go-ahead |
+| `pva_location_mesh` | a splat → a GLB for `pva_stage_shot { locationSet }` |
+| `pva_location_sets` | what the sets hold and cost, their licence, their running jobs, the prices; `cancel` stops a job |
+
+Everything lands in `library/<film>/locations/<name>/sets/<set>/`, with a
+provenance record per operation and `licence.json`. Nothing there is
+committed to this repository.
+
+- **The key** is `WLT_API_KEY`, in the environment or the untracked `.env`
+  at the repository root, like the other providers' keys (the environment
+  wins): the name Atlas's own CLI and client read. Make it in the Atlas platform, for one project,
+  with the scopes `tasks.create`, `operations.read`, `assets.create` and
+  `assets.read`, and `operations.cancel` if `cancel` is to work.
+- **Your account**, as far as it is not a secret, is
+  `library/.render/worldlabs-atlas.json`:
+
+  ```json
+  {
+    "plan": "paid",
+    "credits": { "images2PosedRGBD": 100, "splats2Mesh": 1000, "atlasGenerate.perView": 50 },
+    "maxWaitMinutes": 45
+  }
+  ```
+
+  - `credits` are the prices of your rate card, in credits (1,000 to the
+    dollar). Atlas's documentation prices only a splat: 500 for a draft,
+    5,000 refined; for the rest it sends you to the rate card in the
+    platform. The numbers above are placeholders, not prices. A step with no
+    price is refused by a film that has a budget, and recorded as unpriced
+    by one that has none.
+  - `plan` is `paid` or `free`. A key does not say which, and the licence of
+    what it makes depends on it: Atlas's Terms give you what paid access
+    makes, and keep what free, trial or promotional access makes, licensed
+    for personal, non-commercial use. A set made under a free or an unstated
+    plan is marked as not for commercial use.
+- **Money.** Every step reserves its price on the film's ledger
+  (`pva_budget_status { channel: <film>, series: _, episode: _ }`) and
+  settles at that price: an Atlas operation does not say what it was
+  charged, so the ledger holds the estimate and your account's Usage page
+  holds the truth. A splat that fails is free, and is released; so is a
+  step Atlas refuses.
+- **One size.** A set is on one of four grids (1280×720, 960×720, 528×704,
+  720×1280; `size`, default 1280×720): its pictures are cropped to it, and
+  every frame of its splat must be on it.
+- **Long jobs.** A draft splat takes about half a minute, a refined one
+  15–30 minutes. A step that outlasts `maxWaitMinutes` stays written in the
+  set (`jobs/<step>.json`), already settled at its estimate; calling the
+  same tool again with the same arguments waits for it and pays nothing
+  more. The same step asked twice is one job at Atlas too: it carries the
+  same idempotency key.
+- **720p.** Views and plates are references and backgrounds, not a film's
+  final picture.
+- **By hand**: `bun run cli --workspace @av/worldlabs-atlas -- health`
+  (no key, no charge), `prices`, `operations`, `operation <id>`,
+  `wait <id>`, `cancel <id>`, `trace <id>`.
 
 ### Style templates
 
@@ -766,20 +880,26 @@ change will make stale.
 
 The tools above are written once, against Pi's extension API, in
 `studio/agent/`. Claude Code gets the same ones from an MCP server that hosts
-that extension unchanged (`studio/agent/mcp/server.ts`, ADR-0048). From the
-repository root:
+that extension unchanged (`studio/agent/mcp/server.ts`, ADR-0048), and the
+skills and hooks come with them in a plugin (`plugin/`). Make a studio folder
+once, then start Claude Code there:
 
 ```bash
-claude
+bin/sergio init ~/sergio-studio
+cd ~/sergio-studio && claude
 ```
 
-That is all: `.mcp.json` starts the `pva` server (Claude Code asks once to
-trust it), and `.claude/settings.json` adds the hooks below. Start it from the
-repository root, as with Pi: the server resolves `tsx` and the library from the
-directory it starts in. `npm run studio:mcp` runs the server alone, for any
-other MCP client.
+The plugin is on in that folder only ([Install → Alpha](install.md#alpha-install-sergio)).
+Its server is `bin/sergio mcp`, run in the folder Claude Code opened: the
+library is that folder's `library/` unless `AVG_LIBRARY_ROOT` says otherwise,
+and `.env` and `.gateway-token` are read there too. `bin/sergio mcp` (or
+`bun run studio:mcp`) runs the server alone, for any other MCP client.
 
-`npm run studio:tool -- <pva_tool> '<json>'` (or `@params.json`) runs one tool
+A session in the repository is not Sergio: the repository is where Sergio is
+developed, and it has no `.mcp.json`, no production skills and no production
+hooks ([ADR-0058](adr/0058-sergio-works-in-a-studio-folder.md)).
+
+`bun run studio:tool -- <pva_tool> '<json>'` (or `@params.json`) runs one tool
 from the shell, the same registration, and exits: for jobs longer than an MCP
 call should wait, such as an hour's render, started in the background with its
 output in a log. Progress (the render bar, one line every 2%) goes to stderr,
@@ -787,17 +907,18 @@ the result to stdout.
 
 | Under Pi | Under Claude Code |
 |---|---|
-| tools `pva_*` | `mcp__pva__pva_*` (same names, descriptions, schemas) |
-| `/video`, `/render`, … | the server's prompts: `/mcp__pva__video create <c>/<s>/<e>`, `/mcp__pva__render …` |
-| skills from `.pi/skills/` | `.claude/skills/<name>/SKILL.md`, written by `npm run compose` from the same sets, plus `pva-executive-producer` |
-| the library-visibility warning at session start | a `SessionStart` hook (`studio/agent/claude/session-start.ts`) |
-| review activity starts a turn | live with `npm run studio:claude` (see below); otherwise it waits for your next prompt (a `UserPromptSubmit` hook) |
+| tools `pva_*` | `mcp__plugin_sergio_pva__pva_*` (same names, descriptions, schemas) |
+| `/video`, `/render`, … | the server's prompts: type `/` and look for `video`, `render`, … |
+| the package's skills (`plugin/skills/`) | the plugin's, `sergio:<name>`: `plugin/skills/`, written by `bun run compose` from the same sets (never `skills/development`), plus `pva-executive-producer` |
+| the library-visibility warning at session start | the plugin's `SessionStart` hook (`bin/sergio hook session-start`) |
+| review activity starts a turn | live with `bun run studio:claude` (see below); otherwise it waits for your next prompt (a `UserPromptSubmit` hook) |
 | stage updates in the conversation | the same hook, on the next prompt |
 | the status bar | `studio/agent/claude/statusline.mjs` (opt in, below) |
 | `/login` for the Codex image route | Pi's login still works when Pi is installed; or `codex login`; or `AVG_CODEX_TOKEN` |
 
 Read-only tools (`pva_channels`, `pva_journal`, `pva_budget_status`, …) are
-allowed in `.claude/settings.json`; anything that writes or spends asks first,
+allowed in the studio folder's `.claude/settings.json`, which `sergio init`
+writes; anything that writes or spends asks first,
 as Claude Code does. Under Pi nothing asks.
 
 **Live review activity.** Under Pi, an operator's review comment starts a turn
@@ -805,18 +926,18 @@ as it arrives. Claude Code takes such a push only from a *channel*, a research
 preview that works in interactive sessions:
 
 ```bash
-npm run studio:claude        # claude --dangerously-load-development-channels server:pva
+bun run studio:claude -- ~/sergio-studio   # claude in that folder, the pva server as a channel
 ```
 
 Claude Code shows a confirmation at start. Without it the activity is not lost:
 it reaches the agent with your next prompt.
 
-**Status line.** It is a personal choice, so the repository does not set it.
-In `.claude/settings.local.json`:
+**Status line.** It is a personal choice, so `sergio init` does not set it.
+In the studio folder's `.claude/settings.local.json`, with your checkout's path:
 
 ```json
 { "statusLine": { "type": "command",
-    "command": "node \"$CLAUDE_PROJECT_DIR\"/studio/agent/claude/statusline.mjs" } }
+    "command": "/path/to/sergio/bin/sergio statusline" } }
 ```
 
 **Long renders.** A tool call that runs past two minutes moves to the
@@ -824,6 +945,34 @@ background in Claude Code and its result arrives when it settles. When the
 client asks for progress, the server reports it every minute, so a render is
 not taken for an idle call (Claude Code gives a silent stdio call 30 minutes;
 `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` changes that).
+
+## 1c. The same agent in Codex
+
+`sergio init` also turns Sergio on for Codex when `codex` is on your PATH:
+
+```bash
+bin/sergio init ~/sergio-studio
+cd ~/sergio-studio && codex          # Codex asks once to trust the folder
+```
+
+It adds the checkout as the marketplace `sergio`, installs the plugin
+`sergio@sergio` (the same `plugin/`, read through its portable manifest
+`plugin/plugin.json`: the producer's skills, as `sergio:<name>`), turns it off
+in your `~/.codex/config.toml` and on in the folder's `.codex/config.toml`, and
+declares the `pva` server there with the folder as its working directory:
+Codex names no project folder to a plugin's own server, so the server is the
+project's. The lines `sergio init` owns sit at the top of that file, between
+`# sergio init: begin` and `# sergio init: end`, as dotted keys
+(`mcp_servers.pva.cwd = …`), so whatever you write below them stays yours.
+A folder whose `.codex/config.toml` already declares `[mcp_servers.pva]` or
+`[plugins."sergio@sergio"]` itself is left alone: remove those, then run init
+again.
+
+Codex keeps a copy of the plugin, unlike Claude Code and Pi, so after
+`git pull && bun install` run `sergio init` on the folder again. Codex reads
+project configuration only in a folder you trust, so until you do, the folder
+has neither the plugin nor the server. The plugin's hooks are Claude Code's;
+Codex asks before running them.
 
 ## 2. Agent plus gateway plus web studio
 
@@ -833,7 +982,7 @@ in its own terminal:
 
 ```bash
 cd studio/gateway
-npx tsx src/index.ts config.json      # or: npm run dev
+npx tsx src/index.ts config.json      # or: bun run dev
 ```
 
 Verify:
@@ -857,7 +1006,7 @@ Then the browser studio:
 
 ```bash
 cd studio/web
-npm run dev            # http://localhost:5173
+bun run dev            # http://localhost:5173
 ```
 
 The agent finds the gateway at `http://127.0.0.1:5198`; `AVG_GATEWAY_URL`
@@ -1468,6 +1617,8 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_BUILTIN_PIPELINES` | `@studio/pipelines`' `pipelines/` | Where `vpr` finds the built-in pipelines |
 | `AVG_HEADLESS` | unset (the gateway sets `1` for Pi) | Any value but empty or `0` makes `vpr` an agent without reading the operator key |
 | `FAL_KEY` | — | Required for `image.generate` / `image.edit` |
+| `WLT_API_KEY` | — | World Labs Atlas, for a film location's 3D set (`world.reconstruct`, `world.mesh`, `world.render`). See [A location's 3D set](#a-location-s-3d-set) |
+| `WLT_API_BASE_URL` | `https://api.atlas.worldlabs.ai/api/v2` | Another Atlas API root, with its `/api/v2` |
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
 | `STRUDEL_CHROME_PATH` | Remotion's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
@@ -1475,7 +1626,7 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_CLAUDE_MODEL` | Claude Code's default | Model of the gateway's Claude sessions |
 | `AVG_CLAUDE_PERMISSION_MODE` | `dontAsk` | Permission mode of the gateway's Claude sessions |
 | `AVG_CLAUDE_ALLOWED_TOOLS` | `mcp__pva,Skill,Read,Write,Edit,Glob,Grep,Bash` | Tools those sessions use without asking |
-| `AVG_CLAUDE_CHANNEL` | unset (`npm run studio:claude` sets `1`) | The MCP server pushes review activity as channel events |
+| `AVG_CLAUDE_CHANNEL` | unset (`bun run studio:claude` sets `1`) | The MCP server pushes review activity as channel events |
 | `AVG_CLAUDE_STATE_DIR` | `.claude/pva` | Where the MCP server leaves status and inbox for Claude Code's hooks |
 | `AVG_CODEX_TOKEN` | — | OpenAI Codex token for the image route outside Pi |
 
@@ -1504,7 +1655,7 @@ error. Pass the flag rather than relying on `AVG_LIBRARY_ROOT`: the fallback
 exists, but a command that journals into a library you did not mean is worse
 than one that refuses.
 
-**A capability fails mid-session** — check `npm run doctor`. The agent is
+**A capability fails mid-session** — check `bun run doctor`. The agent is
 designed to fail rather than substitute a provider, so an unmet requirement
 surfaces as an error, not a quietly worse video.
 

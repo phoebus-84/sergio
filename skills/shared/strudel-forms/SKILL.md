@@ -1,7 +1,7 @@
 ---
 name: strudel-forms
 version: "0.1.0"
-description: Give a piece of Strudel music its shape — sections of exact lengths, parts that enter and leave, harmony and melody from one progression, a build, an ending or a seamless loop, an event on a timecode — and start from a tested whole piece for the job: a bed under a voice, an ambient loop, an explainer underscore, a tension build, a sting, a sixty-second arc. Load strudel-music first
+description: "Give a piece of Strudel music its shape — sections of exact lengths, parts that enter and leave, harmony and melody from one progression, a build, an ending or a seamless loop, an event on a timecode — and start from a tested whole piece for the job: a bed under a voice, an ambient loop, an explainer underscore, a tension build, a sting, a sixty-second arc. Load strudel-music first"
 inputs:
   - name: need
     type: string

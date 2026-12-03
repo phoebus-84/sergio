@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { spawn } from "node:child_process";
-import { PiRpcClient, RpcTimeoutError, RpcDisconnectedError, isRpcEvent, isRpcError, isRpcResult, uuid, piSpawnEnv } from "../src/rpc/client.js";
+import { PiRpcClient, RpcTimeoutError, RpcDisconnectedError, isRpcEvent, isRpcError, isRpcResult, uuid, piSpawnEnv, agentGatewayUrl } from "../src/rpc/client.js";
 import { PassThrough } from "node:stream";
 
 // ── Mock setup ──────────────────────────────────────────────────────────────
@@ -102,6 +102,24 @@ describe("PiRpcClient", () => {
 
     // avg-qr4.3 final review, I4: Pi's bash tool runs `vpr` as the
     // operator's user, and the CLI's default key path made it the operator.
+    it("piSpawnEnv hands the agent the gateway's own address and token, over a stale one", () => {
+      // An agent started in an episode's folder or in the library finds no .gateway-token there,
+      // and a .env may hold an old token: the gateway that starts it knows the right one.
+      const gateway = { url: "http://127.0.0.1:5198", token: "live-token" };
+      const env = piSpawnEnv({ PATH: "/usr/bin", AVG_GATEWAY_TOKEN: "stale", AVG_GATEWAY_URL: "http://old:1" }, gateway);
+      expect(env.AVG_GATEWAY_TOKEN).toBe("live-token");
+      expect(env.AVG_GATEWAY_URL).toBe("http://127.0.0.1:5198");
+      expect(piSpawnEnv({ PATH: "/usr/bin" }).AVG_GATEWAY_TOKEN).toBeUndefined();
+    });
+
+    it("agentGatewayUrl is where an agent on this machine reaches the gateway", () => {
+      expect(agentGatewayUrl("127.0.0.1", 5198)).toBe("http://127.0.0.1:5198");
+      expect(agentGatewayUrl("0.0.0.0", 5198)).toBe("http://127.0.0.1:5198");
+      expect(agentGatewayUrl("::", 7000)).toBe("http://127.0.0.1:7000");
+      expect(agentGatewayUrl("::1", 5198)).toBe("http://[::1]:5198");
+      expect(agentGatewayUrl("localhost", 5198)).toBe("http://localhost:5198");
+    });
+
     it("piSpawnEnv marks Pi headless, overriding whatever the gateway had", () => {
       expect(piSpawnEnv({ PATH: "/usr/bin" }).AVG_HEADLESS).toBe("1");
       expect(piSpawnEnv({ AVG_HEADLESS: "0" }).AVG_HEADLESS).toBe("1");

@@ -24,9 +24,9 @@ package in `packages/`, and on other studio modules.
 ## Commands
 
 ```bash
-npm run build --workspace @studio/adapters
-npm run test --workspace @studio/adapters
-npm run typecheck --workspace @studio/adapters
+bun run --filter @studio/adapters build
+bun run --filter @studio/adapters test
+bun run --filter @studio/adapters typecheck
 ```
 
 ---

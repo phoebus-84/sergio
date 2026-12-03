@@ -54,6 +54,11 @@ Stages request provider-neutral capabilities (`studio/contracts/src/vocabulary.m
 - `media.probe`: FFmpeg probes;
 - `scene.create` and `scene.render`: Blender editable 3D scenes and background
   Eevee/Cycles previews/animation, with a Pi-directed artist-handoff workflow.
+- `world.reconstruct`, `world.mesh` and `world.render`: World Labs Atlas
+  (`@av/worldlabs-atlas`) — a film location in three dimensions from pictures
+  of it, a mesh of it, and views of it along a camera path at 720p. Written
+  from Atlas's documentation; posing, a draft splat and a mesh have run
+  against the real service, views and a refined splat not yet (ADR-0057).
 
 Archive and stock media (`@av/archive-media`) and audio edits (`@av/audio-edit`)
 are tools rather than stage capabilities.
@@ -119,7 +124,7 @@ handoff, not real-time co-editing or a distributed production lock.
 See [channel media transfer](running.md#channel-media-backup-and-restore) for the actual commands, access controls
 and operator-key requirements, and [workspace](workspace.md) for the file
 contracts. Packages never depend on studio concepts; the one-way code boundary
-is enforced by `npm run check:boundaries`.
+is enforced by `bun run check:boundaries`.
 
 ## Source safety and historical decisions
 

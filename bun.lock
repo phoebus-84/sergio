@@ -35,6 +35,9 @@
     "packages/blender": {
       "name": "@av/blender",
       "version": "0.1.0",
+      "dependencies": {
+        "@av/face": "workspace:*",
+      },
       "devDependencies": {
         "@types/node": "^26.1.1",
         "tsx": "^4.19.0",
@@ -78,6 +81,15 @@
         "@types/node": "^20.11.0",
         "typescript": "^5.3.3",
         "vitest": "^1.2.0",
+      },
+    },
+    "packages/face": {
+      "name": "@av/face",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/node": "^24.10.0",
+        "tsx": "^4.21.0",
+        "typescript": "^5.9.0",
       },
     },
     "packages/fal-media": {
@@ -207,6 +219,16 @@
         "vitest": "^1.2.0",
       },
     },
+    "packages/worldlabs-atlas": {
+      "name": "@av/worldlabs-atlas",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/node": "^20.11.0",
+        "tsx": "^4.23.1",
+        "typescript": "^5.3.3",
+        "vitest": "^1.2.0",
+      },
+    },
     "studio/adapters": {
       "name": "@studio/adapters",
       "version": "0.1.0",
@@ -235,6 +257,7 @@
         "@av/comfyui": "workspace:*",
         "@av/comfyui-speech": "workspace:*",
         "@av/elevenlabs": "workspace:*",
+        "@av/face": "workspace:*",
         "@av/fal-media": "workspace:*",
         "@av/machines": "workspace:*",
         "@av/remotion-composer": "workspace:*",
@@ -242,6 +265,7 @@
         "@av/strudel": "workspace:*",
         "@av/terminal-recorder": "workspace:*",
         "@av/video-composer": "workspace:*",
+        "@av/worldlabs-atlas": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.32.1",
         "@studio/cast": "workspace:*",
         "@studio/contracts": "workspace:*",
@@ -335,6 +359,7 @@
         "@fastify/static": "^6.12.0",
         "@fastify/websocket": "^10.0.1",
         "@studio/adapters": "workspace:*",
+        "@studio/agent": "workspace:*",
         "@studio/episode": "workspace:*",
         "@studio/film": "workspace:*",
         "@studio/pipelines": "workspace:*",
@@ -516,6 +541,8 @@
 
     "@av/elevenlabs": ["@av/elevenlabs@workspace:packages/elevenlabs"],
 
+    "@av/face": ["@av/face@workspace:packages/face"],
+
     "@av/fal-media": ["@av/fal-media@workspace:packages/fal-media"],
 
     "@av/graphics": ["@av/graphics@workspace:packages/graphics"],
@@ -533,6 +560,8 @@
     "@av/terminal-recorder": ["@av/terminal-recorder@workspace:packages/terminal-recorder"],
 
     "@av/video-composer": ["@av/video-composer@workspace:packages/video-composer"],
+
+    "@av/worldlabs-atlas": ["@av/worldlabs-atlas@workspace:packages/worldlabs-atlas"],
 
     "@aws-crypto/sha256-browser": ["@aws-crypto/sha256-browser@5.2.0", "", { "dependencies": { "@aws-crypto/sha256-js": "^5.2.0", "@aws-crypto/supports-web-crypto": "^5.2.0", "@aws-crypto/util": "^5.2.0", "@aws-sdk/types": "^3.222.0", "@aws-sdk/util-locate-window": "^3.0.0", "@smithy/util-utf8": "^2.0.0", "tslib": "^2.6.2" } }, "sha512-AXfN/lGotSQwu6HNcEsIASo7kWXZ5HYWvfOmSNKDsEqC4OashTp8alTmaz+F7TC2L083SFv5RdB+qU3Vs1kZqw=="],
 
@@ -2264,6 +2293,8 @@
 
     "@av/codex-image/@types/node": ["@types/node@26.2.0", "", { "dependencies": { "undici-types": "~8.3.0" } }, "sha512-5IviulTZeRNp2vAJ514cc/HUlY5nZ9fCbq9DMyC52BrhFZACo3nI0R7qBxhQmo/d27NFe96ur/b7Wwxklda+kg=="],
 
+    "@av/face/@types/node": ["@types/node@24.13.3", "", { "dependencies": { "undici-types": "~7.18.0" } }, "sha512-Dh8vAsV36ig5wa9OX4pXvMc9D3Veibfw2wix0CUwYODLD8nkj9UsLjASr49nPg+2eKzxhBV+v7L8pXvT4e639Q=="],
+
     "@av/graphics/@types/node": ["@types/node@26.2.0", "", { "dependencies": { "undici-types": "~8.3.0" } }, "sha512-5IviulTZeRNp2vAJ514cc/HUlY5nZ9fCbq9DMyC52BrhFZACo3nI0R7qBxhQmo/d27NFe96ur/b7Wwxklda+kg=="],
 
     "@av/infographics/@types/node": ["@types/node@24.13.3", "", { "dependencies": { "undici-types": "~7.18.0" } }, "sha512-Dh8vAsV36ig5wa9OX4pXvMc9D3Veibfw2wix0CUwYODLD8nkj9UsLjASr49nPg+2eKzxhBV+v7L8pXvT4e639Q=="],
@@ -2609,6 +2640,8 @@
     "@av/blender/@types/node/undici-types": ["undici-types@8.3.0", "", {}, "sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ=="],
 
     "@av/codex-image/@types/node/undici-types": ["undici-types@8.3.0", "", {}, "sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ=="],
+
+    "@av/face/@types/node/undici-types": ["undici-types@7.18.2", "", {}, "sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w=="],
 
     "@av/graphics/@types/node/undici-types": ["undici-types@8.3.0", "", {}, "sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ=="],
 

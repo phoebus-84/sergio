@@ -72,7 +72,7 @@ export function contextFor(entries) {
   ].join("\n");
 }
 
-function main() {
+export function main() {
   const context = contextFor(drainInbox(stateDir()));
   if (!context) return;
   process.stdout.write(

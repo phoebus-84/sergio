@@ -217,6 +217,18 @@ H.264 segments**, plus their concatenated video. A short last segment retains
 its exact frame count. The studio opts in at `<episode>/.cache/remotion`;
 the package knows only the caller's directory.
 
+`segmentFrames` (an option of `renderTimeline`, `drawSegments` and
+`openSegmentDrawer`) sets a segment's length in frames; the default is the
+timeline's fps, one second. Each segment is drawn by one browser lane, so a
+38 s short has 38 segments and no more than 38 browsers can draw it at once,
+however many cores there are. Half-second segments let twice as many draw, at
+the price of a keyframe at every segment (each one starts a GOP) and so
+slightly bigger files. A length other than the default is part of every
+segment's key: segments cached at one length are never reused at another (the
+first render after a change draws everything again). At the default length the
+keys are what they always were. The studio reads it from
+`AVG_RENDER_SEGMENT_SECONDS` ([Render memory](../../docs/running.md#render-memory)).
+
 - Narration/music edits (bytes, timing, gain, fades, ducking, mute) reuse the
   whole video. Audio is mixed afresh by Remotion to a lossless WAV, muxed with
   copied video, then normalised to the requested loudness. No picture is encoded.
