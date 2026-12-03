@@ -92,7 +92,7 @@ there in Italian, same table); the full reports are in `library/production-tests
   parallel processes recompiled from scratch. A fresh machine compiles Eevee's shaders on its first frame (15–37 s, fewer
   vCPU = slower). Eevee: 3 processes per GPU (6 and 8 are no faster); Cycles: one (two are slower).
 
-- **Blender through the tools** (2026-11-29, ADR-0057 phase 2a, `production-tests/lab/blender-cloud-01`): a RunPod
+- **Blender through the tools** (2026-11-29, ADR-0060 phase 2a, `production-tests/lab/blender-cloud-01`): a RunPod
   RTX PRO 4000 pod took ~255 s to give its SSH address (the image was not on the node; 35–47 s in the prototype),
   so a start can cost 4–5 minutes. The pinned BtbN FFmpeg build of `engine.env` is gone (404): a Blender engine
   now uses the system FFmpeg; a new Remotion engine needs a new pin.

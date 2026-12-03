@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // pva_rented_machines: what rented machines may still be running, and
-// stopping one the studio started (ADR-0057)
+// stopping one the studio started (ADR-0060)
 // ---------------------------------------------------------------------------
 // A start writes a lease in the library's .render/leases and a stop removes it
 // once the provider says the machine is gone, so a run that died (a crash, a

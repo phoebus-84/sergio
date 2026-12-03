@@ -34,7 +34,7 @@ import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layou
 export const PAID_CAPABILITIES = Object.freeze(["image.generate", "image.edit", "video.generate"]);
 
 /**
- * The capability a rented machine's run is recorded under (ADR-0057), whatever
+ * The capability a rented machine's run is recorded under (ADR-0060), whatever
  * the job: a Blender batch, speech, a render, a workflow on a rented GPU. Its
  * reservation and settlement carry a `detail` (provider, machine, type,
  * region, seconds, price per hour, job, units), and `deriveBudget` lists them.

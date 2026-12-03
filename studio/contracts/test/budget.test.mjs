@@ -305,7 +305,7 @@ describe("on disk", () => {
   });
 });
 
-describe("rented machines in the ledger (ADR-0057)", () => {
+describe("rented machines in the ledger (ADR-0060)", () => {
   let root;
   beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), "rented-ledger-")); });
   afterEach(async () => { await rm(root, { recursive: true, force: true }); });

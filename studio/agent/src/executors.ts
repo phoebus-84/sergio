@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Where a job runs by default (ADR-0057)
+// Where a job runs by default (ADR-0060)
 // ---------------------------------------------------------------------------
 // A tool that can run in more than one place takes one executor parameter: a
 // machine of the machines file (a fixed workstation or a rented machine), "local", or a service. When a

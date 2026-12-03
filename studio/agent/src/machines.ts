@@ -26,7 +26,7 @@ export interface MachineDeps {
   spawn?: SpawnTunnel;
   pool: TunnelPool;
   /**
-   * How rented machines are started, reached and deleted (ADR-0057): the
+   * How rented machines are started, reached and deleted (ADR-0060): the
    * providers' HTTP client and command runner, the SSH to a started machine,
    * the public key, the clock. Tests put fake providers here; absent, the real ones.
    */

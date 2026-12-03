@@ -229,7 +229,7 @@ with the field's path, in every tool that reads it.
 
 A machine with a `provision` block is rented: a RunPod pod or an AWS instance
 started for one call and deleted after it
-([ADR-0057](adr/0057-disposable-machines-run-batches-on-request.md),
+([ADR-0060](adr/0060-disposable-machines-run-batches-on-request.md),
 `packages/machines/README.md` for the block). It has no `ssh`, is never chosen
 by `prefer`, and its `blender` role needs no `bin` (its engine installs the
 Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it

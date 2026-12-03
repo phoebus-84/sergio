@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Rented machines in the agent's tools (ADR-0057)
+// Rented machines in the agent's tools (ADR-0060)
 // ---------------------------------------------------------------------------
 // Against @av/machines' fake providers (no real cloud) and a fake engine: the
 // generic door every rented run goes through (budget reserved, refused when
