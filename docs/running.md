@@ -253,6 +253,37 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   batch (Eevee scenes side by side, `eeveeProcesses`, default 3; Cycles one at a
   time), brings every result back checked, deletes the machine also on an
   error or Ctrl-C, and settles what it really cost.
+- **Remotion.** An AWS CPU instance with the `remotion` role renders episodes:
+
+  ```json
+  "cloud-render": {
+    "provision": { "provider": "aws", "type": "c8a.24xlarge", "market": "spot", "zones": "auto",
+                   "image": "auto", "region": "us-east-1", "user": "ubuntu", "securityGroups": ["sg-0abc"],
+                   "maxPerHour": 2 },
+    "roles": { "remotion": {} }
+  }
+  ```
+
+  `pva_compose_video` takes it in `host` (drawn and assembled on it), in `hosts`
+  beside fixed workstations, or from `executors.render`; `pva_compose_videos`
+  renders a series' episodes or a list on one machine start (`maxMachines` lets
+  the planner start several together, `episodesAtOnce` renders episodes side by
+  side on one). Both take `estimateOnly`. Each episode is checked before anything
+  starts, renders exactly as here (its own `output/`, audit and `current.json`)
+  and pays its share of its machine's real cost, by its seconds of video, in its
+  own ledger. The engine's tabs are sized on the machine's real CPUs (48 tabs and
+  48 browsers on 96 vCPU) with the render's temporary files in `/dev/shm`; the
+  role's `concurrency`, `browsers` and `episodesAtOnce` override.
+- **Prepared images.** With `image` absent or `"auto"` a rented machine starts
+  from this installation's image recorded in `.render/images.json` (an AWS AMI
+  exists in one account and region, so it is never shared or committed); without
+  one, or with one built from another `setup.sh`/`engine.env`, the engine
+  installs (or updates) at start, 3–4 minutes more. `pva_rented_machines` action
+  `image` (with `machine`) says whether the record matches and what building
+  takes and costs; `build-image` with `confirm: true` builds it after the
+  operator agreed: a clean machine, the engine installed and checked, the image
+  taken with a reboot, the replaced image deleted, the builder deleted, its cost
+  in the library's ledger. Nothing builds an image on its own.
 - **The budget.** Every rented run, whatever the job, is a `machine.rent`
   spend in the unit's ledger, with its provider, machine, type, region,
   seconds, price per hour, job and units: `pva_budget_status` lists them under
@@ -281,7 +312,7 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   { "executors": { "blender": "local", "speech": "local", "render": "local" } }
   ```
 
-  The call's own `machine` wins; with no setting the tool keeps its routing
+  The call's own `machine` (`host`/`hosts` for a render) wins; with no setting the tool keeps its routing
   (`prefer.<role>`, else here). Nothing in code names a default machine. A
   setting that names a rented machine starts it on every such call, so set one
   only when the operator wants that work rented.

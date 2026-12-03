@@ -1,6 +1,6 @@
 ---
 name: rented-machines
-version: "0.2.0"
+version: "0.3.0"
 description: Run heavy work on rented, disposable machines (RunPod GPU pods, AWS spot CPU instances) when the operator asks — which machine for which job with measured times and prices, sending whole batches to one machine, several runs at once on different machines, the budget, and always deleting the machine afterwards
 inputs:
   - name: need
@@ -102,12 +102,45 @@ and the `blender` role) when you pass its name as `machine`:
   with age and cost so far; `pva_rented_machines` lists them and stops a lease the studio
   started, settling its real cost against the open reservation.
 
+### Remotion: through the tools
+
+A rented machine of the machines file with a `provision` block (an AWS CPU instance, e.g.
+`c8a.24xlarge` spot) and the `remotion` role renders episodes:
+
+- **One episode**: `pva_compose_video` with `host: "<machine>"` (drawn and assembled on
+  it), or `hosts: [...]` with it among fixed workstations (assembled here unless
+  `assembleOn` names it), or no machine at all when `executors.render` names it. One rented
+  machine per render.
+- **A batch**: `pva_compose_videos` with `channel` + `series` (every episode) or
+  `episodes: [...]` (slugs, or `channel/series/episode`), on **one** machine start.
+  `maxMachines` (default 1) lets the planner start several together when a machine more
+  cuts the time by a fifth; `episodesAtOnce` (default the role's `episodesAtOnce`, else 1)
+  renders episodes side by side on one machine instead of one after the other.
+- **Estimate first**: call with `estimateOnly: true`, say the plan (machines, episodes on
+  each, time, cost at the cap) and whether the machine starts from this installation's
+  prepared image (about a minute) or installs the engine at start (3–4 minutes more), ask
+  the operator to approve it, then run. Every episode is checked before anything starts (series rules, layout sheet): one
+  that would be refused never pays.
+- Each episode renders exactly as here (its own `output/`, audit, `current.json`) and pays
+  its share of its machine's real cost by its seconds of video, in its own ledger. The
+  machine is **always deleted**; a machine that fails fails only its own episodes.
+- **The prepared image** belongs to the installation. `pva_rented_machines` action
+  `image` with `machine` says whether it still matches render-worker's `setup.sh` and
+  `engine.env` and what building it takes and costs (about 15 min and $0.50 once, plus
+  ~$0.40 a month); `build-image` with `confirm: true` builds it, **only after the operator
+  agreed** to that cost (a clean machine, the engine installed and checked, the image taken
+  with a reboot, the builder deleted, its cost in the library's ledger). Never build on your
+  own; without an image every start installs the engine, which works, only slower.
+- The engine's tabs are sized on the machine's real CPUs (48 tabs, 48 browsers on 96
+  vCPU, measured best); the role's `concurrency`/`browsers` override it.
+
 ### Default executors
 
 Where a job runs when the call does not say comes from settings, never from code:
 `executors:` in the series' `settings.yaml` (a film's scene), then the channel's, then
-`library/.render/executors.json` (`{ "executors": { "blender": "cloud-gpu" } }`). The
-call's `machine` wins. A default that names a rented machine only chooses the machine: each
+`library/.render/executors.json` (`{ "executors": { "blender": "cloud-gpu", "render": "cloud-render" } }`).
+The keys are job types: `blender`, `render` (Remotion), … The call's `machine` (or
+`host`/`hosts`) wins. A default that names a rented machine only chooses the machine: each
 run still needs the operator's approval with its estimate and cap, as above.
 
 ### Other jobs

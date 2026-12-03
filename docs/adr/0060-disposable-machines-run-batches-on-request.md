@@ -37,10 +37,23 @@ Phase 2a implemented, in the tools:
   machine not shown deleted keeps its reservation open, named in its lease (`meta.spend`: ledger, unit,
   reservation id), and stopping it later settles its real cost there.
 
-Phase 2b is the rest of the tools: the other jobs on a rented machine through the same door (speech and ComfyUI
-workflows on a rented GPU with the models their workflows declare in `requires.models`, Remotion batches on AWS
-from a prepared image, LivePortrait and ACE as job types), building images, runs in the background with a job id,
-and the planner.
+Phase 2b, Remotion implemented (not yet run live):
+- the Remotion engine's image recipe in render-worker (`remotionRecipe`: fingerprint `setup.sh` + `engine.env`,
+  install, verify against the pins, warm-up of `node_modules` and `.engine`), built only on the operator's word
+  (`pva_rented_machines` `image` states the cost, `build-image` needs `confirm: true`; the builder's cost in the
+  library's ledger);
+- a machine just started readied by `prepareRentedEngine`: from a matching image only the tuning while the disk
+  warms; from the base image or a stale one the engine installs (or updates) at start; tabs and browsers sized on
+  real CPUs (half each), temporary files in `/dev/shm`;
+- `pva_compose_video` with a rented machine in `host`/`hosts`/`assembleOn` or from `executors.render`, and
+  `pva_compose_videos` for a series' episodes or a list: every episode checked before anything starts, one machine
+  start for the batch or several started together when a machine more cuts the time by a fifth (within the
+  operator's `maxMachines`), episodes one after the other or `episodesAtOnce` together, each episode its own
+  render and its share of its machine's real cost by seconds of video (`runRented`'s `split`), `estimateOnly`.
+
+The rest of phase 2b: the other jobs on a rented machine through the same door (speech and ComfyUI workflows on a
+rented GPU with the models their workflows declare in `requires.models`, LivePortrait and ACE as job types), runs in
+the background with a job id.
 
 ## Context
 

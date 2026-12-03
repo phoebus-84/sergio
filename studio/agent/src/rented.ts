@@ -8,7 +8,8 @@
 //   1. states the estimate (start + work, from this installation's measured
 //      runs, else the tool's conservative assumption) at the machine's cap;
 //   2. reserves it in the unit's spend ledger, the one pva_budget_status
-//      reads (a run tied to no unit: the library's own ledger), and refuses
+//      reads (a run tied to no unit: the library's own ledger; a batch of
+//      units sharing one machine: each unit its part, by weight), and refuses
 //      before anything starts when it does not fit the budget;
 //   3. starts the machine with withRentedMachine (lease, SSH, always deleted,
 //      also on an error or Ctrl-C), runs the work, and stops it when the
@@ -20,10 +21,11 @@
 //   5. records the run's start and per-unit times, for the next estimate.
 //
 // A machine that could not be shown deleted may still be billing: its
-// reservation is not settled at the estimate but left open (counted against
-// the budget), and the lease keeps where it is (`meta.spend`), so stopping the
+// reservation (each payer's, for a batch) is not settled at the estimate but
+// left open (counted against the budget), and the lease keeps where it is
+// (`meta.spend`: one, or a batch's payers with their shares), so stopping the
 // machine later (pva_rented_machines) settles its real cost there
-// (settleLeftover).
+// (settleLeftover), each payer its share.
 //
 // Nothing about providers, types or prices is written here: they are the
 // machines file's, and the measurements are the installation's.
@@ -38,7 +40,7 @@ import {
 } from "@av/machines";
 import {
   formatMoney, LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveBudgetEnvelope, resolveLibraryBudget, settleSpend, toMicros, withSpend,
-  type EpisodeRef,
+  type EpisodeRef, type SpendCall,
 } from "@studio/contracts/src/budget.mjs";
 import { machineDeps, studioMachines } from "./machines.js";
 
@@ -180,6 +182,12 @@ export interface RentedRun<T> {
   unitName?: string;
   /** Who pays; absent: the library's own ledger. */
   unit?: RentedUnit;
+  /**
+   * Several units share the machine (a batch of episodes on one start): each
+   * reserves and is charged its part of the estimate and of the real cost, by
+   * weight (seconds of video, frames). Instead of `unit`.
+   */
+  split?: { unit: RentedUnit; weight: number }[];
   estimate: RentedEstimate;
   /** The role or recipe the machine's prepared image would have (images.json). */
   recipe?: string;
@@ -215,56 +223,89 @@ export interface LeaseSpend {
   reserveId: string;
   /** The unit, for messages: channel/series/episode, or "library". */
   unit: string;
+  /** Its part of the machine's cost, when several units shared the machine (a batch); absent: all of it. */
+  share?: number;
 }
 
-const RENTED_STOP_HINT = "pva_rented_machines stop";
+/** How a machine left running is stopped (and its reservation settled), for messages. */
+export const RENTED_STOP_HINT = "pva_rented_machines stop";
 
-function ledgerRelative(libraryRoot: string, ledgerDir: string): string {
+/** A ledger's folder as a lease keeps it: relative to the library, with forward slashes. */
+export function ledgerRelative(libraryRoot: string, ledgerDir: string): string {
   return relative(libraryRoot, ledgerDir).split(sep).join("/");
 }
 
-/** The reservation a lease's run is paid from, when the lease says (meta.spend). */
-export function leaseSpend(lease: Lease): LeaseSpend | null {
-  const spend = (lease.meta as { spend?: Partial<LeaseSpend> } | undefined)?.spend;
+function readLeaseSpend(spend: Partial<LeaseSpend> | undefined): LeaseSpend | null {
   if (!spend || typeof spend.ledger !== "string" || typeof spend.reserveId !== "string" || !spend.episode || typeof spend.episode !== "object") return null;
   const { channel, series, episode } = spend.episode as Partial<EpisodeRef>;
   if (typeof channel !== "string" || typeof series !== "string" || typeof episode !== "string") return null;
-  return { ledger: spend.ledger, episode: { channel, series, episode }, reserveId: spend.reserveId, unit: typeof spend.unit === "string" ? spend.unit : `${channel}/${series}/${episode}` };
+  return {
+    ledger: spend.ledger, episode: { channel, series, episode }, reserveId: spend.reserveId, unit: typeof spend.unit === "string" ? spend.unit : `${channel}/${series}/${episode}`,
+    ...(typeof spend.share === "number" && spend.share > 0 && spend.share <= 1 ? { share: spend.share } : {}),
+  };
+}
+
+/** Every reservation a lease's run is paid from (meta.spend: one, or a batch's payers each with its share). */
+export function leaseSpends(lease: Lease): LeaseSpend[] {
+  const spend = (lease.meta as { spend?: Partial<LeaseSpend> | Partial<LeaseSpend>[] } | undefined)?.spend;
+  const list = Array.isArray(spend) ? spend.map(readLeaseSpend) : [readLeaseSpend(spend)];
+  return list.every((x): x is LeaseSpend => x !== null) ? list : [];
+}
+
+/** The reservation a lease's run is paid from, when the lease names one only (meta.spend). */
+export function leaseSpend(lease: Lease): LeaseSpend | null {
+  const spends = leaseSpends(lease);
+  return spends.length === 1 ? spends[0]! : null;
 }
 
 export interface LeftoverSettlement {
-  /** True when the open reservation now holds the machine's real cost. */
+  /** True when the open reservation (every one, for a batch) now holds the machine's real cost. */
   settled: boolean;
-  /** The ledger it is in: channel/series/episode, or "library". */
+  /** The ledger it is in: channel/series/episode, or "library"; a batch's, joined. */
   ledger?: string;
   reserveId?: string;
   /** Why nothing was settled. */
   reason?: string;
+  /** A batch's payers, each settled at its share. */
+  parts?: LeftoverSettlement[];
 }
 
 /**
  * Settles the real cost of a leased machine stopped after its run (a machine
  * the run could not show deleted, or a run whose process died) against the
- * reservation its lease names. A lease without one, or a reservation already
- * closed, settles nothing and says why.
+ * reservations its lease names, each payer at its share. A lease without one,
+ * or a reservation already closed, settles nothing and says why.
  */
 export async function settleLeftover(libraryRoot: string, lease: Lease, report: StopReport): Promise<LeftoverSettlement> {
-  const spend = leaseSpend(lease);
-  if (!spend) return { settled: false, reason: "the lease names no reservation (started by an older studio, or not by a tool)" };
-  const ledgerDir = resolve(libraryRoot, spend.ledger);
-  const inside = relative(resolve(libraryRoot), ledgerDir);
-  if (inside.startsWith("..") || isAbsolute(inside)) return { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: `the lease's ledger ${spend.ledger} is outside the library` };
-  const result = await settleSpend(ledgerDir, {
-    episode: spend.episode, actor: "pi", reserveId: spend.reserveId,
-    cost: { currency: "USD", micros: toMicros(report.cost) }, basis: "provider", providerRequestId: lease.id,
-    detail: {
-      type: lease.type, ...(lease.region ? { region: lease.region } : {}), seconds: Math.round(report.seconds * 10) / 10,
-      pricePerHour: lease.pricePerHour, cost: report.cost, lease: lease.id, ok: false, stoppedAfterRun: true,
-    },
-  });
-  return result.ok
-    ? { settled: true, ledger: spend.unit, reserveId: spend.reserveId }
-    : { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: result.reason };
+  const spends = leaseSpends(lease);
+  if (spends.length === 0) return { settled: false, reason: "the lease names no reservation (started by an older studio, or not by a tool)" };
+  const one = async (spend: LeaseSpend): Promise<LeftoverSettlement> => {
+    const ledgerDir = resolve(libraryRoot, spend.ledger);
+    const inside = relative(resolve(libraryRoot), ledgerDir);
+    if (inside.startsWith("..") || isAbsolute(inside)) return { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: `the lease's ledger ${spend.ledger} is outside the library` };
+    const share = spend.share ?? 1;
+    const result = await settleSpend(ledgerDir, {
+      episode: spend.episode, actor: "pi", reserveId: spend.reserveId,
+      cost: { currency: "USD", micros: toMicros(report.cost * share) }, basis: "provider", providerRequestId: lease.id,
+      detail: {
+        type: lease.type, ...(lease.region ? { region: lease.region } : {}), seconds: Math.round(report.seconds * 10) / 10,
+        pricePerHour: lease.pricePerHour, cost: report.cost, lease: lease.id, ok: false, stoppedAfterRun: true,
+        ...(spend.share !== undefined ? { share: spend.share, batchCost: report.cost } : {}),
+      },
+    });
+    return result.ok
+      ? { settled: true, ledger: spend.unit, reserveId: spend.reserveId }
+      : { settled: false, ledger: spend.unit, reserveId: spend.reserveId, reason: result.reason };
+  };
+  if (spends.length === 1) return one(spends[0]!);
+  const parts: LeftoverSettlement[] = [];
+  for (const spend of spends) parts.push(await one(spend));
+  const failed = parts.filter((x) => !x.settled);
+  return {
+    settled: failed.length === 0, ledger: parts.map((x) => x.ledger).join(", "),
+    ...(failed.length > 0 ? { reason: failed.map((x) => `${x.ledger}: ${x.reason}`).join("; ") } : {}),
+    parts,
+  };
 }
 
 /** Errors that mean no machine was ever created: nothing was billed. */
@@ -284,11 +325,18 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
   const machines = studioMachines(run.libraryRoot);
   const machine = rentedMachine(machines, run.machine);
   const provider = machine.provision!.provider;
-  const { envelope, ledgerDir, ref, unitName } = run.unit
-    ? { ...(await resolveBudgetEnvelope(run.libraryRoot, run.unit, (t) => loadYaml(t))), ref: run.unit, unitName: `${run.unit.channel}/${run.unit.series}/${run.unit.episode}` }
-    : { ...(await resolveLibraryBudget(run.libraryRoot, (t) => loadYaml(t))), ref: LIBRARY_LEDGER_REF, unitName: "library" };
-  const estimate = { currency: "USD", micros: toMicros(run.estimate.usd) };
-  run.onLog?.(`estimate: ${estimateLine(run.estimate, run.unitName)}`);
+  const nameOf = (u: RentedUnit) => `${u.channel}/${u.series}/${u.episode}`;
+  // Who pays, and how much of it: one unit (or the library), or a batch's units by weight.
+  const split = (run.split ?? []).filter((s) => s.weight > 0);
+  const totalWeight = split.reduce((n, s) => n + s.weight, 0);
+  const payers = split.length > 0
+    ? await Promise.all(split.map(async (s) => ({ ...(await resolveBudgetEnvelope(run.libraryRoot, s.unit, (t) => loadYaml(t))), ref: s.unit, unitName: nameOf(s.unit), share: s.weight / totalWeight })))
+    : [run.unit
+      ? { ...(await resolveBudgetEnvelope(run.libraryRoot, run.unit, (t) => loadYaml(t))), ref: run.unit, unitName: nameOf(run.unit), share: 1 }
+      : { ...(await resolveLibraryBudget(run.libraryRoot, (t) => loadYaml(t))), ref: LIBRARY_LEDGER_REF, unitName: "library", share: 1 }];
+  const shared = payers.length > 1;
+  const unitName = shared ? payers.map((p) => p.unitName).join(", ") : payers[0]!.unitName;
+  run.onLog?.(`estimate: ${estimateLine(run.estimate, run.unitName)}${shared ? `; shared by ${payers.length} units by ${run.unitName ?? "units"}` : ""}`);
 
   const options = rentOptions(run.libraryRoot);
   const clock = options.now ?? Date.now;
@@ -304,18 +352,40 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
 
   type Done = { result: T } & StopReport & { lease: Lease };
   type Outcome = { ok: true; done: Done } | { ok: false; error: unknown; report: StopReport & { lease: Lease } };
-  const outcome = await withSpend<Outcome>(ledgerDir, {
-    episode: ref, actor: "pi", capability: RENTED_MACHINE_CAPABILITY, provider, profile: run.machine,
-    purpose: `${run.job} ×${run.units} ${run.unitName ?? "units"} on ${run.machine}`,
-    estimate, priced: true, envelope,
-    detail: {
-      kind: "rented-machine", provider, machine: run.machine, job: run.job, units: run.units, ...(run.unitName ? { unitName: run.unitName } : {}),
-      unit: unitName, estimateSeconds: Math.round(run.estimate.seconds), maxPerHour: run.estimate.pricePerHour, estimateBasis: run.estimate.basis,
-    },
-  }, async (spend) => {
-    spend.sending();
-    // Kept in the lease: whoever stops a machine left running settles its real cost there.
-    const paidBy: LeaseSpend = { ledger: ledgerRelative(run.libraryRoot, ledgerDir), episode: { ...ref }, reserveId: spend.reserveId, unit: unitName };
+  /** The whole machine's run: what it gave, what it cost in dollars, its settle detail. */
+  type Whole = { value: Outcome; usd: number; providerRequestId: string; detail: Record<string, unknown> };
+  const onLedgerError = (e: Error) => console.warn(`spend ledger: ${e.message}`);
+  const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
+
+  // One reservation per payer, nested: each refuses before anything starts when its part does not fit.
+  const nest = async (i: number, spends: SpendCall[]): Promise<Whole> => {
+    if (i === payers.length) return perform(spends);
+    const p = payers[i]!;
+    return withSpend<Whole>(p.ledgerDir, {
+      episode: p.ref, actor: "pi", capability: RENTED_MACHINE_CAPABILITY, provider, profile: run.machine,
+      purpose: `${run.job} ×${run.units} ${run.unitName ?? "units"} on ${run.machine}${shared ? ` (${Math.round(p.share * 100)}% of a batch of ${payers.length})` : ""}`,
+      estimate: { currency: "USD", micros: toMicros(run.estimate.usd * p.share) }, priced: true, envelope: p.envelope,
+      detail: {
+        kind: "rented-machine", provider, machine: run.machine, job: run.job, units: run.units, ...(run.unitName ? { unitName: run.unitName } : {}),
+        unit: p.unitName, estimateSeconds: Math.round(run.estimate.seconds), maxPerHour: run.estimate.pricePerHour, estimateBasis: run.estimate.basis,
+        ...(shared ? { share: round6(p.share), batch: payers.map((q) => q.unitName) } : {}),
+      },
+    }, async (spend) => {
+      const whole = await nest(i + 1, [...spends, spend]);
+      return {
+        value: whole, cost: { currency: "USD", micros: toMicros(whole.usd * p.share) }, providerRequestId: whole.providerRequestId,
+        detail: shared ? { ...whole.detail, share: round6(p.share), batchCost: whole.usd, batch: payers.map((q) => q.unitName) } : whole.detail,
+      };
+    }, { onLedgerError });
+  };
+
+  const perform = async (spends: SpendCall[]): Promise<Whole> => {
+    for (const s of spends) s.sending();
+    // Kept in the lease: whoever stops a machine left running settles its real cost there, each payer its share.
+    const paidBy: LeaseSpend[] = spends.map((s, i) => ({
+      ledger: ledgerRelative(run.libraryRoot, payers[i]!.ledgerDir), episode: { ...payers[i]!.ref }, reserveId: s.reserveId, unit: payers[i]!.unitName,
+      ...(shared ? { share: round6(payers[i]!.share) } : {}),
+    }));
     try {
       const done = await withRentedMachine(machines, run.machine, (session) => run.work({ ...session, ready: () => void (readyAt ??= clock()) }), {
         ...options,
@@ -324,41 +394,39 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
         ...(run.owner ? { owner: run.owner } : {}),
         ...(run.signal ? { signal: run.signal } : {}),
         maxSeconds: rentedTimeLimit(run.estimate),
-        meta: { spend: paidBy },
+        meta: { spend: shared ? paidBy : paidBy[0] },
         images: { file: join(run.libraryRoot, IMAGES_RELATIVE), recipe: run.recipe ?? run.job, ...(run.fingerprint ? { fingerprint: run.fingerprint } : {}) },
         onStopped: (report) => void (stopped = report),
       });
-      return {
-        value: { ok: true as const, done },
-        cost: { currency: "USD", micros: toMicros(done.cost) }, providerRequestId: done.lease.id, detail: settleDetail(done.lease, done, { ok: true }),
-      };
+      return { value: { ok: true as const, done }, usd: done.cost, providerRequestId: done.lease.id, detail: settleDetail(done.lease, done, { ok: true }) };
     } catch (e) {
       const left = stopped as (StopReport & { lease: Lease }) | null;
       if (!left) {
         // Never created, nothing billed: released.
-        if (e instanceof MachineError && NEVER_STARTED.has(e.code)) spend.refused();
-        // Created and not shown gone: it may still be billing. The reservation stays open, the lease names it.
+        if (e instanceof MachineError && NEVER_STARTED.has(e.code)) for (const s of spends) s.refused();
+        // Created and not shown gone: it may still be billing. Every payer's reservation stays open, the lease names them.
         else if (e instanceof MachineError && e.code === "lease-left") {
-          spend.keepOpen();
-          const lease = readLeases(options.stateDir).find((l) => leaseSpend(l)?.reserveId === spend.reserveId);
-          e.message = `${e.message}. The machine may still be running: its reservation of ${formatMoney(estimate.micros, "USD")} stays open in the ${unitName} ledger ` +
+          for (const s of spends) s.keepOpen();
+          const lease = readLeases(options.stateDir).find((l) => leaseSpends(l).some((x) => x.reserveId === spends[0]?.reserveId));
+          e.message = `${e.message}. The machine may still be running: its reservation of ${formatMoney(toMicros(run.estimate.usd), "USD")} stays open in the ${unitName} ledger${shared ? "s by share" : ""} ` +
             `until it is stopped (${RENTED_STOP_HINT}${lease ? ` ${lease.id}` : ""}), which settles what it really cost`;
         }
         // Else created and deleted, its cost unknown: settled at the estimate.
         throw e;
       }
       return {
-        value: { ok: false as const, error: e, report: left },
-        cost: { currency: "USD", micros: toMicros(left.cost) }, providerRequestId: left.lease.id,
+        value: { ok: false as const, error: e, report: left }, usd: left.cost, providerRequestId: left.lease.id,
         detail: settleDetail(left.lease, left, { ok: false, error: e instanceof Error ? e.message.slice(0, 300) : String(e) }),
       };
     }
-  }, { onLedgerError: (e) => console.warn(`spend ledger: ${e.message}`) });
+  };
+
+  const outcome = (await nest(0, [])).value;
 
   if (!outcome.ok) {
     const e = outcome.error;
     const limit = e instanceof MachineError && e.code === "time-limit" ? `it ran past what its reservation buys (${rentedTimeLimit(run.estimate)} s): ` : "";
-    const said = `${limit}${run.machine} was deleted after ${Math.round(outcome.report.seconds)} s; it cost ${formatMoney(toMicros(outcome.report.cost), "USD")}, recorded in the ${unitName} ledger`;
+    const said = `${limit}${run.machine} was deleted after ${Math.round(outcome.report.seconds)} s; it cost ${formatMoney(toMicros(outcome.report.cost), "USD")}, recorded in the ${unitName} ledger${shared ? "s by share" : ""}`;
     if (e instanceof Error) {
       e.message = `${e.message} (${said})`;
       throw e;

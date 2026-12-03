@@ -9,7 +9,13 @@
 // of a lease, waits until it is gone, says what it cost, and settles that
 // cost against the reservation the lease names (the run that left it kept it
 // open). An instance with no lease was not started by this library's tools:
-// it is listed, never stopped here.
+// it is listed, never stopped here. A lease of a batch names each payer's
+// reservation and share.
+//
+// `image` and `build-image` are the installation's prepared Remotion image
+// (ADR-0060): `image` builds nothing, it says whether the record still
+// matches and what a build would take and cost; `build-image` builds it only
+// with `confirm: true`, the operator's word on that cost.
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -18,6 +24,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { join } from "node:path";
 import { leftovers, readLeases, stopRented } from "@av/machines";
 import { leasesDir, leftoverReport, machineDeps, studioMachines } from "./machines.js";
+import { buildRemotionImage } from "./rented-render.js";
 import { settleLeftover } from "./rented.js";
 
 export const RENTED_MACHINES_TOOL = "pva_rented_machines";
@@ -31,16 +38,53 @@ export function registerRentedMachineTools(pi: ExtensionAPI): void {
       "and every instance the providers list as ours, with age and cost so far; `stop` deletes the machine of one lease the studio started " +
       "(by its id), waits until the provider says it is gone, says what it cost, and settles that cost against the run's reservation in its unit's ledger " +
       "(left open, counted against the budget, while the machine may be running). A lease is either a run in flight or one that died: " +
-      "stop it only when no run of yours is using it. An instance with no lease is never stopped here.",
+      "stop it only when no run of yours is using it. An instance with no lease is never stopped here. `image` says whether this installation's " +
+      "prepared Remotion image for a rented machine still matches render-worker's setup.sh and engine.env, and what building it would take and cost; " +
+      "`build-image` builds it (a clean machine, the engine installed and checked, the image taken WITH a reboot, the builder deleted, its cost in the " +
+      "library's ledger) only with confirm: true, after the operator agreed. Never build on your own.",
     parameters: Type.Object({
-      action: StringEnum(["list", "stop"] as const),
+      action: StringEnum(["list", "stop", "image", "build-image"] as const, {
+        description: "list, stop; image: whether this installation's prepared Remotion image for `machine` still matches, and what building it would take and cost " +
+          "(nothing is started); build-image: build (or refresh) it, only after the operator agreed to the cost image gave, with confirm: true",
+      }),
       lease: Type.Optional(Type.String({ description: "For stop: the lease's id (the provider's id of the machine), as list gives it" })),
+      machine: Type.Optional(Type.String({ description: "For image and build-image: the rented machine of the machines file (with the remotion role)" })),
+      confirm: Type.Optional(Type.Boolean({ description: "For build-image: true once the operator agreed to the estimate the image action gave" })),
     }),
-    async execute(_id, params) {
+    async execute(_id, params, signal, onUpdate) {
       const libraryRoot = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
       const machines = studioMachines(libraryRoot);
       const deps = machineDeps().rent;
       const options = { stateDir: leasesDir(libraryRoot), ...(deps?.deps ? { deps: deps.deps } : {}), ...(deps?.now ? { now: deps.now } : {}) };
+      if (params.action === "image" || params.action === "build-image") {
+        const name = params.machine?.trim();
+        if (!name) throw new Error(`${params.action} needs the rented machine's name`);
+        const { remotionImageState } = await import("./rented-render.js");
+        const state = remotionImageState(libraryRoot, machines, name);
+        if (params.action === "image" || state.action === "use") {
+          const said = state.action === "use"
+            ? { machine: name, action: "use", ...(state.source === "recorded" ? { image: state.record.image, place: state.place, built: state.record.built, fingerprint: state.fingerprint } : { image: state.image, declared: true }) }
+            : {
+              machine: name, action: state.action, reason: state.reason, place: state.place, fingerprint: state.fingerprint,
+              ...(state.current ? { replaces: state.current.image } : {}),
+              ...(state.action === "build"
+                ? { build: { minutes: Math.round(state.estimate.seconds / 60), cost: state.estimate.cost.build, monthly: state.estimate.cost.monthly }, then: `${RENTED_MACHINES_TOOL} action "build-image" with confirm: true, once the operator agreed` }
+                : { unsupported: state.unsupported }),
+              withoutIt: `each start installs the engine: about ${Math.round((state.alternative?.seconds ?? state.estimate.seconds) / 60)} min more, nothing to pay for the image`,
+            };
+          return { content: text(said), details: said as Record<string, unknown> };
+        }
+        if (state.action !== "build") throw new Error(`${name}: ${state.unsupported ?? "its provider cannot build an image"}; the engine installs at start instead`);
+        if (params.confirm !== true) {
+          throw new Error(`building ${name}'s Remotion image takes about ${Math.round(state.estimate.seconds / 60)} min and $${state.estimate.cost.build.toFixed(2)} once, ` +
+            `plus $${state.estimate.cost.monthly.toFixed(2)} a month: ask the operator, then call again with confirm: true`);
+        }
+        const done = await buildRemotionImage(libraryRoot, machines, name, state.estimate.cost.build, {
+          ...(signal ? { signal } : {}),
+          onLog: (line) => onUpdate?.({ content: [{ type: "text" as const, text: line }], details: { image: line } }),
+        });
+        return { content: text(done), details: done as unknown as Record<string, unknown> };
+      }
       if (params.action === "list") {
         const report = leftoverReport(await leftovers(machines, options), (deps?.now ?? Date.now)());
         const summary = {
