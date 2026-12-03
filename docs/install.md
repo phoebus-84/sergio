@@ -1,64 +1,7 @@
 # Install and composition
 
-## Requirements
-
-| Tool | Needed for | Notes |
-|---|---|---|
-| Node ≥ 22 | everything | |
-| Bun | dependency installation | the workspace lockfile is a `bun.lock` |
-| FFmpeg + ffprobe | `video.compose`, `media.probe`, `graphics.animate` | `brew install ffmpeg` |
-| Headless Chrome | `video.compose` (Remotion renders in it) | nothing to install: Remotion downloads `chrome-headless-shell` into `node_modules/.remotion` on the first render; `npm run doctor` says whether it is there |
-| A Chrome for music | `pva_music_render`, `pva_music_check` (Strudel is rendered in it, ADR-0053) | nothing to install once a video has been rendered: Remotion's is used. Before that, any Chrome or Chromium on the machine, or the one `STRUDEL_CHROME_PATH` names; `npm run doctor` shows which under `music` |
-| ImageMagick | vector animation in the agent | `brew install imagemagick` |
-| Python 3.12 | `packages/voice` (local speech) | MLX on Apple Silicon; PyTorch for CPU/CUDA/ROCm — see [portable backends](reference/voice/docs/backends.md) |
-| Blender 4.2–4.x or 5.2.x LTS | `scene.create`, `scene.render` | 5.2.1 live tested; bundled Python; set `BLENDER_BIN` if needed |
-
-Credentials are environment-only (ADR-0030) — never committed:
-
-| Variable | Needed for |
-|---|---|
-| `FAL_KEY` | `image.generate`, `image.edit` |
-| `AVG_OPERATOR_KEY_FILE` | Pointing the gateway and `vpr` at the same operator key |
-
-### The operator key
-
-A human decision on a stage that declares `gates.review: human` only counts
-when it is signed, and the gateway signs it only for whoever holds the
-**operator key** — a file it generates on first start (`0600`, next to the
-bearer token), not a role anyone assigns. `vpr` reads it; the browser studio
-asks you to paste it once and keeps it in local storage. Pi is given only the
-gateway token and cannot discover this file through its own config, so over
-the API it can request a review but never grant one, and the gateway spawns
-it with `AVG_HEADLESS=1` so its shell's `vpr` is headless too. A caller
-without the key is **headless**: `vpr approve`/`vpr reject` still run, but
-the decision is recorded as a request and the command exits non-zero, the
-same as an unauthenticated gateway caller.
-
-Rotating it (stop the gateway, delete the file, start it again) is
-deliberately destructive: every existing signed human decision then reads
-`does not verify` and must be re-granted (`unsigned` is what pre-v2 legacy
-records read, under any key). See
-[Running the agent → The operator key](running.md#the-operator-key) for the
-full story, including `AVG_OPERATOR_KEY_FILE` and its default-path pitfall.
-
-## The three commands
-
-```bash
-mise install                       # node, bun and python at the pinned versions
-bun install                        # one install for every module
-npm run compose -- --profile=full  # decide which pieces are wired
-npm run doctor                     # check this machine can run them
-```
-
-Runtimes are pinned in `mise.toml` and are not interchangeable — most sharply
-for `packages/voice`'s MLX installation, whose hash-pinned dependencies exist
-only as cp312 wheels. The portable Torch extra is installed separately; choose
-Torch/Torchaudio wheels for the target CPU/GPU, rather than applying the MLX lock. Without mise, match those versions by hand; a newer `python3` fails
-midway through the voice install with what looks like a broken dependency.
-
-`bun install` runs `compose` automatically afterwards, so a plain
-`bun install` leaves you with a working default composition. Running `compose`
-by hand is how you change profile.
+To use Sergio, install it with one line (just below). The rest of the page
+is for installing it by hand, choosing what is wired, and working on it.
 
 ## Alpha: install Sergio
 
@@ -87,7 +30,7 @@ Bun 1.2 and, for local speech, Python 3.12), and it:
 1. clones Sergio into `~/sergio` at the **newest release** (`--dir=`,
    `--ref=vX.Y.Z` for another release);
 2. installs the runtimes (`mise install`) and the dependencies (`bun install`);
-3. checks the machine (`npm run doctor`): it reports what is missing (FFmpeg,
+3. checks the machine (`bun run doctor`): it reports what is missing (FFmpeg,
    ImageMagick, Blender…) and installs none of it;
 4. makes a studio folder, `~/sergio-studio` (`--studio=`, `--library=<path>` to
    link a library you have, `--no-studio` to skip it).
@@ -103,7 +46,7 @@ By hand, the same steps are:
 ```bash
 git clone https://github.com/phoebus-84/sergio ~/sergio && cd ~/sergio
 git checkout "$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
-mise install && bun install && npm run doctor
+mise install && bun install && bun run doctor
 bin/sergio init ~/sergio-studio          # a library, and Sergio turned on there
 ```
 
@@ -151,6 +94,69 @@ paths, keys and addresses removed, saved in `library/.reports/`, posted only wit
 You can also open one yourself at
 [github.com/phoebus-84/sergio/issues](https://github.com/phoebus-84/sergio/issues).
 
+## Requirements
+
+The installer does what follows for you; this is the same by hand, and what
+a person working on Sergio needs.
+
+| Tool | Needed for | Notes |
+|---|---|---|
+| Node ≥ 22 | everything | |
+| Bun | dependency installation | the workspace lockfile is a `bun.lock` |
+| FFmpeg + ffprobe | `video.compose`, `media.probe`, `graphics.animate` | `brew install ffmpeg` |
+| Headless Chrome | `video.compose` (Remotion renders in it) | nothing to install: Remotion downloads `chrome-headless-shell` into `node_modules/.remotion` on the first render; `bun run doctor` says whether it is there |
+| A Chrome for music | `pva_music_render`, `pva_music_check` (Strudel is rendered in it, ADR-0053) | nothing to install once a video has been rendered: Remotion's is used. Before that, any Chrome or Chromium on the machine, or the one `STRUDEL_CHROME_PATH` names; `bun run doctor` shows which under `music` |
+| ImageMagick | vector animation in the agent | `brew install imagemagick` |
+| Python 3.12 | `packages/voice` (local speech) | MLX on Apple Silicon; PyTorch for CPU/CUDA/ROCm — see [portable backends](reference/voice/docs/backends.md) |
+| Blender 4.2–4.x or 5.2.x LTS | `scene.create`, `scene.render` | 5.2.1 live tested; bundled Python; set `BLENDER_BIN` if needed |
+
+Credentials are environment-only (ADR-0030) — never committed:
+
+| Variable | Needed for |
+|---|---|
+| `FAL_KEY` | `image.generate`, `image.edit` |
+| `AVG_OPERATOR_KEY_FILE` | Pointing the gateway and `vpr` at the same operator key |
+
+### The operator key
+
+A human decision on a stage that declares `gates.review: human` only counts
+when it is signed, and the gateway signs it only for whoever holds the
+**operator key** — a file it generates on first start (`0600`, next to the
+bearer token), not a role anyone assigns. `vpr` reads it; the browser studio
+asks you to paste it once and keeps it in local storage. Pi is given only the
+gateway token and cannot discover this file through its own config, so over
+the API it can request a review but never grant one, and the gateway spawns
+it with `AVG_HEADLESS=1` so its shell's `vpr` is headless too. A caller
+without the key is **headless**: `vpr approve`/`vpr reject` still run, but
+the decision is recorded as a request and the command exits non-zero, the
+same as an unauthenticated gateway caller.
+
+Rotating it (stop the gateway, delete the file, start it again) is
+deliberately destructive: every existing signed human decision then reads
+`does not verify` and must be re-granted (`unsigned` is what pre-v2 legacy
+records read, under any key). See
+[Running the agent → The operator key](running.md#the-operator-key) for the
+full story, including `AVG_OPERATOR_KEY_FILE` and its default-path pitfall.
+
+## The three commands
+
+```bash
+mise install                       # node, bun and python at the pinned versions
+bun install                        # one install for every module
+bun run compose -- --profile=full  # decide which pieces are wired
+bun run doctor                     # check this machine can run them
+```
+
+Runtimes are pinned in `mise.toml` and are not interchangeable — most sharply
+for `packages/voice`'s MLX installation, whose hash-pinned dependencies exist
+only as cp312 wheels. The portable Torch extra is installed separately; choose
+Torch/Torchaudio wheels for the target CPU/GPU, rather than applying the MLX lock. Without mise, match those versions by hand; a newer `python3` fails
+midway through the voice install with what looks like a broken dependency.
+
+`bun install` runs `compose` automatically afterwards, so a plain
+`bun install` leaves you with a working default composition. Running `compose`
+by hand is how you change profile.
+
 ## Composition
 
 This repository is not one program. It is a set of pieces, some useful on
@@ -158,7 +164,7 @@ their own. **Composition is the step that decides which pieces are wired**, and
 it happens at install time rather than being hardcoded.
 
 ```bash
-npm run compose -- --list
+bun run compose -- --list
 ```
 
 | Profile | What you get |
@@ -191,7 +197,7 @@ so a later `bun install` cannot silently reset a deliberate decision.
 ### Example: taking only the voice tool
 
 ```bash
-npm run compose -- --profile=voice
+bun run compose -- --profile=voice
 ```
 
 ```
@@ -207,8 +213,8 @@ exists, which is the point.
 ### Blender scene production
 
 ```bash
-npm run compose -- --profile=blender
-npm run doctor
+bun run compose -- --profile=blender
+bun run doctor
 ```
 
 Install Blender 5.2 LTS (or 4.5 LTS) separately; composition never installs binaries. Standard
@@ -238,7 +244,7 @@ The agent's own operating skill (`pva-executive-producer`) ships inside
 ## Verifying
 
 ```bash
-npm run check     # paths + boundaries + typecheck + tests
+bun run check     # paths + boundaries + typecheck + tests
 ```
 
 Two of those checks exist to stop specific past failures returning:
