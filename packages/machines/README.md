@@ -151,8 +151,10 @@ const done = await withRentedMachine(machines, "cloud-gpu", async ({ exec, desti
 
 - `startRented` asks the provider, writes the lease
   (`<stateDir>/<machine>-<id>.json`: provider, id, type, region, price,
-  started, owner, then the address) the moment the machine exists, and
-  deletes the machine if it never becomes reachable.
+  started, owner, the caller's `meta`, then the address) the moment the
+  machine exists, and deletes the machine if it never becomes reachable.
+  `meta` is kept as given, for whoever finds the lease later (the studio
+  keeps there the budget reservation that pays for the machine).
 - `stopRented` deletes it, waits until the provider says it is gone
   (`stop-unverified` otherwise, and the lease stays), removes the lease and
   returns `{ seconds, cost }`, cost = seconds × price.

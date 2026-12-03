@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Rented machines in the agent's tools (ADR-0057)
+// Rented machines in the agent's tools (ADR-0060)
 // ---------------------------------------------------------------------------
 // Against @av/machines' fake providers (no real cloud) and a fake engine: the
 // generic door every rented run goes through (budget reserved, refused when
@@ -14,14 +14,19 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TunnelPool, type Exec, type SignalSource } from "@av/machines";
-import { readBudget } from "@studio/contracts/src/budget.mjs";
+import { readLeases, TunnelPool, type Exec, type SignalSource } from "@av/machines";
+import { readBudget, toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
 import { machinesCapabilities, machinesReport, setMachineDeps } from "../src/machines.js";
 import { chooseExecutor, executorDefault } from "../src/executors.js";
-import { estimateRented, recordSpeed, runRented } from "../src/rented.js";
+import { estimateRented, leaseSpend, recordSpeed, rentedTimeLimit, runRented } from "../src/rented.js";
 import { placeBlender, runBlenderBatch, type BlenderJobSpec } from "../src/blender-place.js";
+// imported here, not in a test: its first load takes seconds
+import { registerRentedMachineTools } from "../src/rented-tools.js";
+import { registerRigShotTools } from "../src/rig-shot-tools.js";
+import { registerStageShotTools } from "../src/stage-shot-tools.js";
+import { BIPED, rigGlb } from "./fixtures/rig-glb.js";
 
 let root: string;
 let clock: number;
@@ -88,7 +93,13 @@ beforeEach(() => {
         clock += 10_000;
         running--;
         if (request.fail) throw new Error("Blender failed on this scene");
-        return { outputDir: request.outputDir, mediaPath: join(request.outputDir, "animation.mp4"), frameCount: 48, machine: { name: "cloud-gpu", blender: "Blender 5.2.5 LTS" } };
+        // what a shot tool reads back: the film and its report
+        mkdirSync(request.outputDir, { recursive: true });
+        writeFileSync(join(request.outputDir, "animation.mp4"), "mp4");
+        return {
+          outputDir: request.outputDir, mediaPath: join(request.outputDir, "animation.mp4"), frameCount: 48, machine: { name: "cloud-gpu", blender: "Blender 5.2.5 LTS" },
+          report: { seconds: 1, width: 64, height: 64, fps: 24, frames: 24, players: [], camera: { kind: "set" }, marks: [], notes: [], tooClose: [] },
+        };
       }) as never,
     },
   });
@@ -177,6 +188,66 @@ describe("every rented run goes through one door: budget before, real cost after
     expect(budget.rentedMachines[0]!.detail).toMatchObject({ ok: false, error: "the model did not load" });
   });
 
+  it("the reservation is the run's time limit: what it buys at the cap, plus a tenth", () => {
+    const estimate = estimateRented(root, machine(), "speech", 10, { startSeconds: 120, secondsPerUnit: 6 });
+    expect(rentedTimeLimit(estimate)).toBe(198); // $0.05 at $1/h buys 180 s, plus 10 %
+    expect(rentedTimeLimit({ ...estimate, usd: 0.1 })).toBe(396);
+  });
+
+  it("stops a run that goes past what its reservation buys, deletes the machine, and settles its real cost", async () => {
+    // $0.0002 at $1/h buys 0.72 s: the limit is 1 s
+    const estimate = { ...estimateRented(root, machine(), "speech", 1, { startSeconds: 0.5, secondsPerUnit: 0.22 }) };
+    expect(rentedTimeLimit(estimate)).toBe(1);
+    let aborted = false;
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate,
+      work: (s) => new Promise((_, reject) => {
+        clock += 2_000;
+        s.signal.addEventListener("abort", () => { aborted = true; reject(s.signal.reason); });
+      }),
+    })).rejects.toThrow(/ran past maxSeconds .*it ran past what its reservation buys \(1 s\): cloud-gpu was deleted after 2 s/);
+    expect(aborted).toBe(true);
+    expect([...rp.pods.values()].every((p) => p.deleted)).toBe(true);
+    expect(leaseFiles()).toEqual([]);
+    const budget = await ledger();
+    expect(budget.rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider" });
+    expect(budget.counts.open).toBe(0);
+  });
+
+  it("a machine that could not be shown deleted keeps its reservation open, named in its lease, until it is stopped", async () => {
+    const estimate = estimateRented(root, machine(), "speech", 1, { startSeconds: 600, secondsPerUnit: 600 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        clock += 50_000;
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/could not be shown deleted.*may still be running: its reservation of \$0\.333333 stays open in the chan\/ser\/ep1 ledger until it is stopped \(pva_rented_machines stop pod/s);
+    let budget = await ledger();
+    expect(budget.counts.open).toBe(1);
+    expect(budget.reservedMicros).toBe(toMicros(estimate.usd));
+    expect(budget.rentedMachines[0]).toMatchObject({ status: "open" });
+    const [lease] = readLeases(join(root, ".render", "leases"));
+    expect(leaseSpend(lease!)).toEqual({ ledger: "chan/series/ser/episodes/ep1", episode: UNIT, reserveId: budget.open[0]!.reserveId, unit: "chan/ser/ep1" });
+
+    const tools = new Map<string, { execute: (...a: unknown[]) => Promise<any> }>();
+    registerRentedMachineTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
+    const tool = tools.get("pva_rented_machines")!;
+    expect((await tool.execute("1", { action: "list" })).details.machines[0]).toMatchObject({ id: pod, reservation: { ledger: "chan/ser/ep1", reserveId: budget.open[0]!.reserveId } });
+    // later the provider lets it go: the stop settles the real cost (100 s at $0.72/h) against the open reservation
+    rp.undying.delete(pod);
+    clock += 50_000;
+    const stop = await tool.execute("2", { action: "stop", lease: pod });
+    expect(stop.details).toMatchObject({ stopped: pod, seconds: 100, budget: { settled: true, ledger: "chan/ser/ep1" } });
+    budget = await ledger();
+    expect(budget.counts.open).toBe(0);
+    expect(budget.spentMicros).toBe(20_000);
+    expect(budget.rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { lease: pod, seconds: 100, stoppedAfterRun: true } });
+  });
+
   it("a machine that never started (no stock) costs nothing: the reservation is released", async () => {
     rp.stock.clear();
     const estimate = estimateRented(root, machine(), "speech", 1, { startSeconds: 60, secondsPerUnit: 1 });
@@ -242,6 +313,27 @@ describe("Blender on a rented machine", () => {
     expect(budget.spentMicros).toBe(Math.round((batch.rented!.seconds * 0.72 / 3600) * 1e6));
   });
 
+  it("a shot is estimated from its own length (seconds × fps, or its clips), not a fixed 48 frames", async () => {
+    const models = join(episodePath(root, "chan", "ser", "ep1"), "assets", "models");
+    mkdirSync(models, { recursive: true });
+    writeFileSync(join(models, "guide.glb"), rigGlb(BIPED));
+    writeFileSync(join(models, "guide.clip.wave.glb"), rigGlb({ ...BIPED, clips: [{ name: "wave", seconds: 3, moves: [3] }] }));
+    const tools = new Map<string, { execute: (...a: unknown[]) => Promise<any> }>();
+    const pi = { registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never;
+    registerRigShotTools(pi);
+    registerStageShotTools(pi);
+    const units = async () => (await ledger()).rentedMachines.map((r) => r.detail.units);
+
+    await tools.get("pva_rig_shot")!.execute("1", { ...UNIT, shotId: "ten-seconds", rigPath: "assets/models/guide.glb", seconds: 10, fps: 24, machine: "cloud-gpu" }, undefined, undefined);
+    await tools.get("pva_rig_shot")!.execute("2", { ...UNIT, shotId: "waves", rigPath: "assets/models/guide.glb", clip: "wave", loops: 2, fps: 30, machine: "cloud-gpu" }, undefined, undefined);
+    await tools.get("pva_stage_shot")!.execute("3", {
+      ...UNIT, shotId: "stage", fps: 24, machine: "cloud-gpu",
+      players: [{ name: "guide", rigPath: "assets/models/guide.glb", does: [{ clip: "wave" }, { seconds: 2 }] }],
+    }, undefined, undefined);
+    expect(await units()).toEqual([240, 180, 120]);
+    expect([...rp.pods.values()].every((p) => p.deleted)).toBe(true);
+  });
+
   it("deletes the machine when the engine cannot be installed, and records the cost", async () => {
     setMachineDeps({
       exec: async () => ({ code: 0, stdout: "", stderr: "" }), pool: new TunnelPool(),
@@ -268,7 +360,6 @@ describe("the capability report and pva_rented_machines", () => {
     expect(caps["machine-cloud-gpu"]!.detail).not.toMatch(/does not answer/);
     expect(caps["rented-leftovers"]!.detail).toContain(`cloud-gpu (runpod ${rented.lease.id}, GPU-A, EU-RO-1): leased by run-7, up 600 s, $0.120 so far, RUNNING`);
 
-    const { registerRentedMachineTools } = await import("../src/rented-tools.js");
     const tools = new Map<string, { execute: (...a: unknown[]) => Promise<any> }>();
     registerRentedMachineTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
     const tool = tools.get("pva_rented_machines")!;

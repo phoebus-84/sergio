@@ -44,7 +44,7 @@ export interface BudgetReport {
   exhausted: boolean;
   /** The open reservations, so an operator can check and release them. */
   open: LedgerReport["open"];
-  /** Every rented machine's run (ADR-0057): machine, type, region, seconds, price per hour, job, units, cost. */
+  /** Every rented machine's run (ADR-0060): machine, type, region, seconds, price per hour, job, units, cost. */
   rentedMachines: LedgerReport["rentedMachines"];
   /** Where each figure came from, so the numbers can be audited. */
   sources: {

@@ -252,6 +252,21 @@ test("withRentedMachine on Ctrl-C with a delete that fails says so before the pr
   assert.equal(leaseFiles(t.stateDir).length, 1);
 });
 
+test("a lease keeps the caller's meta, also when the machine could not be shown deleted", async () => {
+  const t = setup();
+  const meta = { spend: { ledger: "chan/ser/ep", reserveId: "r-1" } };
+  await assert.rejects(
+    withRentedMachine(MACHINES, "cloud-gpu", async (s) => {
+      t.rp.undying.add(s.lease.id);
+      throw new Error("the batch failed");
+    }, { ...t.options, signals: new EventEmitter() as EventEmitter & SignalSource, meta }),
+    { code: "lease-left" },
+  );
+  const [lease] = readLeases(t.stateDir);
+  assert.deepEqual(lease?.meta, meta);
+  assert.ok(lease?.address, "the address was added and the meta kept");
+});
+
 test("the wait for SSH is bounded in time, not only in tries", async () => {
   const t = setup();
   const signals = new EventEmitter() as EventEmitter & SignalSource;

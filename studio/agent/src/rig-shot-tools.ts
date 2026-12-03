@@ -29,6 +29,7 @@ import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
 import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { CLIP_NAME, resolveRig } from "./rig-source.js";
+import { rigShotFrames } from "./shot-frames.js";
 import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
 
 export const RIG_SHOT_TOOL = "pva_rig_shot";
@@ -117,6 +118,8 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
         const shot = { ...request, outputDir: join(work, "shot") };
         const { report, mediaPath, machine } = await runBlenderAt(where, "rig-shot", shot, () => rigShot(shot, signal ? { signal } : {}), {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
+          // on a rented machine, what its estimate counts: the shot's own length
+          ...(where.kind === "rented" ? { frames: rigShotFrames({ ...settings, clip: played ? filmed : null }) } : {}),
         });
         mkdirSync(videoDir, { recursive: true });
         copyFileSync(mediaPath, videoFull);

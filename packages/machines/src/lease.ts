@@ -31,6 +31,12 @@ export interface Lease {
   started: string;
   /** Who started it: a run, a job id. */
   owner?: string;
+  /**
+   * What the caller keeps with the machine, as it gave it (`RentOptions.meta`):
+   * the studio keeps the budget reservation that pays for it, so whoever stops
+   * a machine left running settles its real cost there.
+   */
+  meta?: Record<string, unknown>;
   /** Set once the provider gave it. */
   address?: RentedAddress;
   /** The image it started from; `stale` when a recorded image's fingerprint is not the one asked for. */
@@ -49,6 +55,8 @@ export interface LeaseOptions {
 
 export interface RentOptions extends LeaseOptions {
   owner?: string;
+  /** Written into the lease as it is (JSON), from the moment the provider says the machine exists. No secrets. */
+  meta?: Record<string, unknown>;
   /** The SSH public key the machine lets in; default ~/.ssh/id_ed25519.pub, else id_rsa.pub. */
   publicKey?: string;
   signal?: AbortSignal;
@@ -157,6 +165,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
       pricePerHour: created.pricePerHour,
       started: new Date(now()).toISOString(),
       ...(options.owner ? { owner: options.owner } : {}),
+      ...(options.meta ? { meta: options.meta } : {}),
     });
   };
   let started: Started;
