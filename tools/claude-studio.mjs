@@ -17,6 +17,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { READ_ONLY_TOOLS } from "../studio/agent/cli/init.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const [folder, ...rest] = process.argv.slice(2);
@@ -44,6 +45,10 @@ const child = spawn(
     JSON.stringify(mcpConfig),
     "--dangerously-load-development-channels",
     "server:pva",
+    // The studio's settings allow the read-only tools under the plugin's server name
+    // (mcp__plugin_sergio_pva__…); this server is "pva", so they are allowed here by that name.
+    "--allowedTools",
+    READ_ONLY_TOOLS.map((tool) => `mcp__pva__${tool}`).join(","),
     ...rest,
   ],
   {
