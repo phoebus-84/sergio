@@ -84,15 +84,23 @@ cd ~/sergio-studio && claude
 - allows the tools that only read, and denies edits to the checkout: Sergio
   reports a defect, it does not patch its own code.
 
-It refuses a folder inside the checkout, keeps whatever the folder's
-`.claude/settings.json` already says, and can be run again. Put `bin/` on your
-`PATH` (or link `bin/sergio` into `~/.local/bin`) to type `sergio` alone.
+It refuses a folder inside the checkout, a folder that holds it, and your home
+folder (whose `.claude/settings.json` is your own, for every session). It keeps
+whatever the folder's `.claude/settings.json` already says, and can be run
+again; `--library` on a studio that already has another library is refused.
+Put `bin/` on your `PATH` (or link `bin/sergio` into `~/.local/bin`) to type
+`sergio` alone.
+
+**Keys** (`FAL_KEY`, `FREESOUND_API_KEY`, …) are read from the studio folder's
+`.env`, or from the environment Claude Code starts with. A `.env` in the
+checkout is not read from a studio: copy what you need into
+`<folder>/.env`, and keep it out of anything you share.
 
 **Keeping up:** `git pull && bun install` in the checkout. Claude Code loads the
 plugin in place, so the next session runs the new code.
 
 **When something fails,** Sergio drafts a GitHub issue (`pva_report_issue`):
-paths and keys removed, saved in `library/.reports/`, posted only with your yes.
+paths, keys and addresses removed, saved in `library/.reports/`, posted only with your yes.
 You can also open one yourself at
 [github.com/phoebus-84/sergio/issues](https://github.com/phoebus-84/sergio/issues).
 
