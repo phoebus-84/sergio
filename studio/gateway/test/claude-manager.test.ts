@@ -224,6 +224,20 @@ describe("what the agent runs with", () => {
     expect(deny).toEqual(["Edit(//repo/**)"]);
   });
 
+  it("gives the agent and its pva server the gateway's address and token", () => {
+    const manager = new ClaudeSessionManager({
+      libraryRoot: "/lib", bus: new EventBus(), repoRoot: "/repo", queryFn: fakeQuery().fn,
+      env: { PATH: "/usr/bin", AVG_GATEWAY_TOKEN: "stale" },
+      gateway: { url: "http://127.0.0.1:5198", token: "live-token" },
+    });
+    const options = manager.sdkOptions(SLUG, "/tmp/state");
+    const pva = options.mcpServers!.pva as { env: Record<string, string> };
+    for (const env of [options.env as Record<string, string>, pva.env]) {
+      expect(env.AVG_GATEWAY_TOKEN).toBe("live-token");
+      expect(env.AVG_GATEWAY_URL).toBe("http://127.0.0.1:5198");
+    }
+  });
+
   it("takes the tool list and permission mode from the environment", () => {
     const { manager } = make(new EventBus(), {
       AVG_CLAUDE_ALLOWED_TOOLS: "mcp__pva, Read",
