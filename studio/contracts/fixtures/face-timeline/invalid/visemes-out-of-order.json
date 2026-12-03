@@ -1,0 +1,11 @@
+{
+  "expect": "visemes-order",
+  "base": "greeting.json",
+  "patch": [
+    {
+      "op": "replace",
+      "path": "/visemes/3/t",
+      "value": 0.5
+    }
+  ]
+}

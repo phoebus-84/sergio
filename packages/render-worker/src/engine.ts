@@ -372,6 +372,9 @@ function alive(pid: number): boolean {
 
 function checkJob(job: RenderJob): RenderJob {
   if (job?.version !== PROTOCOL_VERSION) throw new RenderWorkerError("bad-request", `the job is protocol ${String(job?.version)}, this engine speaks ${PROTOCOL_VERSION}`);
+  if (job.segmentFrames !== undefined && (!Number.isInteger(job.segmentFrames) || job.segmentFrames < 1)) {
+    throw new RenderWorkerError("bad-request", `a segment is a whole number of frames, at least 1, not ${String(job.segmentFrames)}`);
+  }
   return job;
 }
 
@@ -388,6 +391,8 @@ function jobOptions(dir: string, job: RenderJob, ctx: EngineContext) {
       cacheDir: path.join(dir, "cache"),
       concurrency,
       browsers,
+      // The job's, never this engine's own: every machine cuts the video alike.
+      ...(job.segmentFrames !== undefined ? { segmentFrames: job.segmentFrames } : {}),
     },
     engine: { concurrency, browsers, commit: gitHead(ctx.repo) },
   };

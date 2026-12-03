@@ -198,6 +198,7 @@ describe('validateTimeline', () => {
       ['figure-title', '1.0.0', 'overlay'],
       ['interlinear', '1.0.0', 'overlay'],
       ['interprete', '1.1.0', 'fill'],
+      ['interprete', '1.2.0', 'fill'],
       ['merge', '1.0.0', 'fill'],
       ['monitor-wall', '1.0.0', 'fill'],
       ['oxymoron', '1.0.0', 'fill'],

@@ -1,0 +1,11 @@
+{
+  "expect": "open-length",
+  "base": "greeting.json",
+  "patch": [
+    {
+      "op": "replace",
+      "path": "/open/rate",
+      "value": 20
+    }
+  ]
+}

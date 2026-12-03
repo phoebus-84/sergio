@@ -128,7 +128,7 @@ authority on its parameters.
   `pva_cut_frame`, `pva_cut_effects`, `pva_render_cut`. See
   [Making a film](#making-a-film).
 - **Characters:** `pva_characters`, `pva_create_character`,
-  `pva_update_character`, `pva_cast`. See
+  `pva_update_character`, `pva_cast`, `pva_make_face`, `pva_face_timeline`. See
   [Characters and casts](#characters-and-casts).
 - **Styles:** `pva_styles`, `pva_apply_style`, `pva_style`, `pva_set_style`,
   `pva_save_style`. See [Style templates](#style-templates).
@@ -213,7 +213,7 @@ What uses it now:
 |---|---|
 | `remotion` | `pva_compose_video` without `host` renders where `prefer.remotion` says: the first machine whose engine answers (`engine.sh version`), so one with a broken or not-yet-set-up clone is passed over for the next. Name it with `host` to set its clone up. A `remotion` machine is a `host` by name and comes first for `auto`. Its role's settings go over `render-hosts.json`, which still works on its own. |
 | `comfyui` | Unless `AVG_COMFYUI_URL` is set, speech and voice cleaning reach the machine's server themselves: `ssh -N -L` on a free local port, checked with `/system_stats`, reused, closed when the studio exits. They hold its `gpuLock` around each call. The receipt names the machine. |
-| `blender` | `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet` and `pva_blender_render` run where `prefer.blender` says: the first machine that answers and whose Blender (`bin`) the tools take, else the next place (`"local"` is here). The code goes to the machine's engine clone (the role's `repo`, else its `remotion` role's) by git push, the files once by content, and the output comes back checked; the tool keeps it as a local result, with `machine` in its provenance. The role's `gpuLock` is held while Blender runs. A tool's `machine` (`"local"` or a name) picks the place. Files a `.blend` names go with it when they are in the channel or film and named relative to it (*File › External Data › Make Paths Relative*); otherwise the tool says which and runs nothing. Commit `packages/blender` first: an engine runs committed code only. |
+| `blender` | `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet`, `pva_make_face` and `pva_blender_render` run where `prefer.blender` says: the first machine that answers and whose Blender (`bin`) the tools take, else the next place (`"local"` is here). The code goes to the machine's engine clone (the role's `repo`, else its `remotion` role's) by git push, the files once by content, and the output comes back checked; the tool keeps it as a local result, with `machine` in its provenance. The role's `gpuLock` is held while Blender runs. A tool's `machine` (`"local"` or a name) picks the place. Files a `.blend` names go with it when they are in the channel or film and named relative to it (*File › External Data › Make Paths Relative*); otherwise the tool says which and runs nothing. Commit `packages/blender` first: an engine runs committed code only. |
 
 `pva_capability_status` and `pva_config` list every machine, whether it
 answers over SSH (with ssh's reason when it does not), its system, cores and
@@ -234,6 +234,16 @@ and kits: about 2 GB with large paintings.
   tabs: Chrome draws all of a browser's tabs in a single GPU process, which
   past a few tabs is what holds a render back. `AVG_RENDER_BROWSERS=<n>`
   forces their number (`1` is the old single browser).
+- **Segment length.** A cached render cuts the video into one-second segments,
+  each drawn by one browser lane: a 38 s short keeps at most 38 browsers busy,
+  and lasts at least as long as one segment takes to draw.
+  `AVG_RENDER_SEGMENT_SECONDS=0.5` (default `1`; rounded to whole frames) cuts
+  half-second segments, so twice as many browsers can share a short video, on
+  one machine or among a shared render's. It costs a keyframe every segment
+  (slightly bigger files), and the render cache keeps segments by their
+  length: the first render after a change draws everything again.
+  `AVG_RENDER_SEGMENT_FRAMES=<n>` sets the frames directly. Only the machine
+  that controls a render reads it: the engines get it in the job.
 - **GPU.** Left alone, Chrome picks its own graphics path, which on some
   machines is software. `AVG_CHROMIUM_GL=angle` asks for the GPU (other
   values: `egl`, `angle-egl`, `vulkan`, `swangle`, `swiftshader`); on the
@@ -724,10 +734,106 @@ cast, or a rig still in the episode, playing a clip, locally, into a clip of
 video like any other: one character on an empty stage. `pva_stage_shot`
 films several in one picture, on a set (a `.blend` with marks) or on an
 empty stage: each stands on a mark and does one thing after another, a walk
-goes at the pace read from its clip, and the tool says who was out of the
-picture, hidden by the set, in another's place, or sliding.
-Motion from a video, a face, and contact between a character and anything
-else are not built. The browser studio has no view of a cast.
+goes at the pace read from its clip and round what stands in its way, a
+hand reaches for a mark, a thing or another player, a thing is taken,
+carried and put down, and the tool says who was out of the picture, hidden
+by the set, in another's place, sliding, through something, or short of
+what it reached for. The set may also be a `.glb` of a place, which the
+stage lights and `setScale`, `setTurn` and `setMove` put right; in a film,
+`locationSet` names a location's 3D set. In a place the camera stays inside
+its walls (brought in front of the first one, its lens widened to keep the
+framing), and a player put where there is no room to stand on the floor, on
+a table, is told so.
+
+A character that speaks has a face drawn on its head ([ADR-0059](adr/0059-a-drawn-face-moved-by-one-face-timeline.md)).
+`pva_make_face` (Blender, local, free) finds the eyes, brows and mouth painted
+on a rig's head, or places them, and keeps the face with a sheet of every
+mouth, feeling, look and view in `artifacts/face/<name>/`;
+`pva_release_model { …, face }` releases it with the rig (for a rig already
+released, a new release with the face). In `pva_rig_shot` and
+`pva_stage_shot` a character with a face wears it, at rest and blinking; an
+act `says` an aligned take, `feels` a feeling (neutral, happy, sad, angry,
+surprised, asking) and `looks` at the camera, a direction or another player.
+The mouth takes the shape of each sound of the take (Italian by rule,
+English from CMUdict, other languages from the voice's loudness), the takes
+come back laid on `<shot>.speech.wav`, as long as the shot, and the tool says
+how the mouth followed each voice. `pva_face_timeline` makes the same face
+timeline alone, for a vector figure: the kit `interprete@1.2.0` draws it.
+Motion from a video is not built, nor mouths for sprites and cut-out
+puppets. The browser studio has no view of a cast.
+
+### A location's 3D set
+
+A film's location can be made once in three dimensions and every angle
+taken from it ([ADR-0057](adr/0057-atlas-builds-location-sets-behind-world-capabilities.md)):
+World Labs Atlas turns pictures of the place into estimated cameras and
+depth, a Gaussian splat, a GLB mesh, and views along a camera path.
+
+> **Written from Atlas's documentation, run against the service once.**
+> Posing, a draft splat and a mesh ran on 2026-11-29; views, a refined splat
+> and cancelling a job have not, and a tool says so when it does one of
+> them. Start with a draft, and read [the notes](notes/worldlabs-atlas-api.md)
+> first.
+
+| | |
+|---|---|
+| `pva_location_set` | pictures of the film (1–64) → posed frames: a camera and a depth map each, on one `size` |
+| `pva_location_views` | an orbit, a push or cameras given in full → stills, with their depth so they can join the splat; `plate` joins them into a clip instead |
+| `pva_location_splat` | the frames, and `withViews` → `draft.spz`; `refined.spz` only after a draft and with the operator's go-ahead |
+| `pva_location_mesh` | a splat → a GLB for `pva_stage_shot { locationSet }` |
+| `pva_location_sets` | what the sets hold and cost, their licence, their running jobs, the prices; `cancel` stops a job |
+
+Everything lands in `library/<film>/locations/<name>/sets/<set>/`, with a
+provenance record per operation and `licence.json`. Nothing there is
+committed to this repository.
+
+- **The key** is `WLT_API_KEY`, in the environment or the untracked `.env`
+  at the repository root, like the other providers' keys (the environment
+  wins): the name Atlas's own CLI and client read. Make it in the Atlas platform, for one project,
+  with the scopes `tasks.create`, `operations.read`, `assets.create` and
+  `assets.read`, and `operations.cancel` if `cancel` is to work.
+- **Your account**, as far as it is not a secret, is
+  `library/.render/worldlabs-atlas.json`:
+
+  ```json
+  {
+    "plan": "paid",
+    "credits": { "images2PosedRGBD": 100, "splats2Mesh": 1000, "atlasGenerate.perView": 50 },
+    "maxWaitMinutes": 45
+  }
+  ```
+
+  - `credits` are the prices of your rate card, in credits (1,000 to the
+    dollar). Atlas's documentation prices only a splat: 500 for a draft,
+    5,000 refined; for the rest it sends you to the rate card in the
+    platform. The numbers above are placeholders, not prices. A step with no
+    price is refused by a film that has a budget, and recorded as unpriced
+    by one that has none.
+  - `plan` is `paid` or `free`. A key does not say which, and the licence of
+    what it makes depends on it: Atlas's Terms give you what paid access
+    makes, and keep what free, trial or promotional access makes, licensed
+    for personal, non-commercial use. A set made under a free or an unstated
+    plan is marked as not for commercial use.
+- **Money.** Every step reserves its price on the film's ledger
+  (`pva_budget_status { channel: <film>, series: _, episode: _ }`) and
+  settles at that price: an Atlas operation does not say what it was
+  charged, so the ledger holds the estimate and your account's Usage page
+  holds the truth. A splat that fails is free, and is released; so is a
+  step Atlas refuses.
+- **One size.** A set is on one of four grids (1280×720, 960×720, 528×704,
+  720×1280; `size`, default 1280×720): its pictures are cropped to it, and
+  every frame of its splat must be on it.
+- **Long jobs.** A draft splat takes about half a minute, a refined one
+  15–30 minutes. A step that outlasts `maxWaitMinutes` stays written in the
+  set (`jobs/<step>.json`), already settled at its estimate; calling the
+  same tool again with the same arguments waits for it and pays nothing
+  more. The same step asked twice is one job at Atlas too: it carries the
+  same idempotency key.
+- **720p.** Views and plates are references and backgrounds, not a film's
+  final picture.
+- **By hand**: `npm run cli --workspace @av/worldlabs-atlas -- health`
+  (no key, no charge), `prices`, `operations`, `operation <id>`,
+  `wait <id>`, `cancel <id>`, `trace <id>`.
 
 ### Style templates
 
@@ -1478,6 +1584,8 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_BUILTIN_PIPELINES` | `@studio/pipelines`' `pipelines/` | Where `vpr` finds the built-in pipelines |
 | `AVG_HEADLESS` | unset (the gateway sets `1` for Pi) | Any value but empty or `0` makes `vpr` an agent without reading the operator key |
 | `FAL_KEY` | — | Required for `image.generate` / `image.edit` |
+| `WLT_API_KEY` | — | World Labs Atlas, for a film location's 3D set (`world.reconstruct`, `world.mesh`, `world.render`). See [A location's 3D set](#a-location-s-3d-set) |
+| `WLT_API_BASE_URL` | `https://api.atlas.worldlabs.ai/api/v2` | Another Atlas API root, with its `/api/v2` |
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
 | `STRUDEL_CHROME_PATH` | Remotion's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
