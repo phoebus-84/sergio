@@ -9,7 +9,7 @@ on your machine; an installed package is not proof that every provider works.
 cd /path/to/sergio
 mise install      # node, bun and python at the pinned versions
 bun install
-npm run doctor
+bun run doctor
 ```
 
 `mise install` is not optional politeness. The runtimes are pinned in
@@ -149,7 +149,7 @@ the same WAV, in `assets/sounds/<soundId>.wav`, with
 stand-ins a person hears as what they name, not recordings.
 
 A tool whose capability is not ready will fail rather than silently degrade.
-`npm run doctor` tells you which are ready; `pva_capability_status` tells the
+`bun run doctor` tells you which are ready; `pva_capability_status` tells the
 agent the same thing from inside a session.
 
 ### Your other machines
@@ -598,7 +598,7 @@ Two things to know:
   is recorded, and its licence is yours to check.
 - **Rendering needs a Chrome.** Remotion's is used once a video has been
   rendered; otherwise any Chrome or Chromium on the machine, or the one
-  `STRUDEL_CHROME_PATH` names. `npm run doctor` shows which, under `music`.
+  `STRUDEL_CHROME_PATH` names. `bun run doctor` shows which, under `music`.
 
 In the web studio, a `.strudel` file opens with a player around its text:
 `Ctrl+Enter` plays the text as it stands (and replaces what is playing),
@@ -836,7 +836,7 @@ committed to this repository.
   same idempotency key.
 - **720p.** Views and plates are references and backgrounds, not a film's
   final picture.
-- **By hand**: `npm run cli --workspace @av/worldlabs-atlas -- health`
+- **By hand**: `bun run cli --workspace @av/worldlabs-atlas -- health`
   (no key, no charge), `prices`, `operations`, `operation <id>`,
   `wait <id>`, `cancel <id>`, `trace <id>`.
 
@@ -893,13 +893,13 @@ The plugin is on in that folder only ([Install → Alpha](install.md#alpha-insta
 Its server is `bin/sergio mcp`, run in the folder Claude Code opened: the
 library is that folder's `library/` unless `AVG_LIBRARY_ROOT` says otherwise,
 and `.env` and `.gateway-token` are read there too. `bin/sergio mcp` (or
-`npm run studio:mcp`) runs the server alone, for any other MCP client.
+`bun run studio:mcp`) runs the server alone, for any other MCP client.
 
 A session in the repository is not Sergio: the repository is where Sergio is
 developed, and it has no `.mcp.json`, no production skills and no production
 hooks ([ADR-0058](adr/0058-sergio-works-in-a-studio-folder.md)).
 
-`npm run studio:tool -- <pva_tool> '<json>'` (or `@params.json`) runs one tool
+`bun run studio:tool -- <pva_tool> '<json>'` (or `@params.json`) runs one tool
 from the shell, the same registration, and exits: for jobs longer than an MCP
 call should wait, such as an hour's render, started in the background with its
 output in a log. Progress (the render bar, one line every 2%) goes to stderr,
@@ -909,9 +909,9 @@ the result to stdout.
 |---|---|
 | tools `pva_*` | `mcp__plugin_sergio_pva__pva_*` (same names, descriptions, schemas) |
 | `/video`, `/render`, … | the server's prompts: type `/` and look for `video`, `render`, … |
-| the package's skills (`plugin/skills/`) | the plugin's, `sergio:<name>`: `plugin/skills/`, written by `npm run compose` from the same sets (never `skills/development`), plus `pva-executive-producer` |
+| the package's skills (`plugin/skills/`) | the plugin's, `sergio:<name>`: `plugin/skills/`, written by `bun run compose` from the same sets (never `skills/development`), plus `pva-executive-producer` |
 | the library-visibility warning at session start | the plugin's `SessionStart` hook (`bin/sergio hook session-start`) |
-| review activity starts a turn | live with `npm run studio:claude` (see below); otherwise it waits for your next prompt (a `UserPromptSubmit` hook) |
+| review activity starts a turn | live with `bun run studio:claude` (see below); otherwise it waits for your next prompt (a `UserPromptSubmit` hook) |
 | stage updates in the conversation | the same hook, on the next prompt |
 | the status bar | `studio/agent/claude/statusline.mjs` (opt in, below) |
 | `/login` for the Codex image route | Pi's login still works when Pi is installed; or `codex login`; or `AVG_CODEX_TOKEN` |
@@ -926,7 +926,7 @@ as it arrives. Claude Code takes such a push only from a *channel*, a research
 preview that works in interactive sessions:
 
 ```bash
-npm run studio:claude -- ~/sergio-studio   # claude in that folder, the pva server as a channel
+bun run studio:claude -- ~/sergio-studio   # claude in that folder, the pva server as a channel
 ```
 
 Claude Code shows a confirmation at start. Without it the activity is not lost:
@@ -982,7 +982,7 @@ in its own terminal:
 
 ```bash
 cd studio/gateway
-npx tsx src/index.ts config.json      # or: npm run dev
+npx tsx src/index.ts config.json      # or: bun run dev
 ```
 
 Verify:
@@ -1006,7 +1006,7 @@ Then the browser studio:
 
 ```bash
 cd studio/web
-npm run dev            # http://localhost:5173
+bun run dev            # http://localhost:5173
 ```
 
 The agent finds the gateway at `http://127.0.0.1:5198`; `AVG_GATEWAY_URL`
@@ -1626,7 +1626,7 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_CLAUDE_MODEL` | Claude Code's default | Model of the gateway's Claude sessions |
 | `AVG_CLAUDE_PERMISSION_MODE` | `dontAsk` | Permission mode of the gateway's Claude sessions |
 | `AVG_CLAUDE_ALLOWED_TOOLS` | `mcp__pva,Skill,Read,Write,Edit,Glob,Grep,Bash` | Tools those sessions use without asking |
-| `AVG_CLAUDE_CHANNEL` | unset (`npm run studio:claude` sets `1`) | The MCP server pushes review activity as channel events |
+| `AVG_CLAUDE_CHANNEL` | unset (`bun run studio:claude` sets `1`) | The MCP server pushes review activity as channel events |
 | `AVG_CLAUDE_STATE_DIR` | `.claude/pva` | Where the MCP server leaves status and inbox for Claude Code's hooks |
 | `AVG_CODEX_TOKEN` | — | OpenAI Codex token for the image route outside Pi |
 
@@ -1655,7 +1655,7 @@ error. Pass the flag rather than relying on `AVG_LIBRARY_ROOT`: the fallback
 exists, but a command that journals into a library you did not mean is worse
 than one that refuses.
 
-**A capability fails mid-session** — check `npm run doctor`. The agent is
+**A capability fails mid-session** — check `bun run doctor`. The agent is
 designed to fail rather than substitute a provider, so an unmet requirement
 surfaces as an error, not a quietly worse video.
 

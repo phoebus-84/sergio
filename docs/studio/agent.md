@@ -24,8 +24,8 @@ package in `packages/`, and on other studio modules.
 ## Commands
 
 ```bash
-npm run test --workspace @studio/agent
-npm run typecheck --workspace @studio/agent
+bun run --filter @studio/agent test
+bun run --filter @studio/agent typecheck
 ```
 
 ---

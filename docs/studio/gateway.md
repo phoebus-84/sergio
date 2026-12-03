@@ -27,9 +27,9 @@ package in `packages/`, and on other studio modules.
 ## Commands
 
 ```bash
-npm run build --workspace @studio/gateway
-npm run test --workspace @studio/gateway
-npm run typecheck --workspace @studio/gateway
+bun run --filter @studio/gateway build
+bun run --filter @studio/gateway test
+bun run --filter @studio/gateway typecheck
 ```
 
 ---

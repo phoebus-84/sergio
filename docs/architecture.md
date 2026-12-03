@@ -124,7 +124,7 @@ handoff, not real-time co-editing or a distributed production lock.
 See [channel media transfer](running.md#channel-media-backup-and-restore) for the actual commands, access controls
 and operator-key requirements, and [workspace](workspace.md) for the file
 contracts. Packages never depend on studio concepts; the one-way code boundary
-is enforced by `npm run check:boundaries`.
+is enforced by `bun run check:boundaries`.
 
 ## Source safety and historical decisions
 

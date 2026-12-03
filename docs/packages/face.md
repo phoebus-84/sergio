@@ -15,7 +15,7 @@
 ## Using it outside this project
 
 This is a reusable tool. It does not know what an episode, a series or a
-pipeline is, and it must never learn — `npm run check:boundaries` fails if
+pipeline is, and it must never learn — `bun run check:boundaries` fails if
 it grows a dependency on `studio/*`. Studio-specific integration lives in
 [`studio/agent`](../studio/agent.md).
 
@@ -26,10 +26,10 @@ it grows a dependency on `studio/*`. Studio-specific integration lives in
 ## Commands
 
 ```bash
-npm run build --workspace @av/face
-npm run test --workspace @av/face
-npm run typecheck --workspace @av/face
-npm run check --workspace @av/face
+bun run --filter @av/face build
+bun run --filter @av/face test
+bun run --filter @av/face typecheck
+bun run --filter @av/face check
 ```
 
 ---

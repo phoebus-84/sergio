@@ -23,7 +23,7 @@ So the rule is one-directional:
 
 > **`packages/*` may not depend on `studio/*`.**
 
-`npm run check:boundaries` enforces it, failing on a declared `@studio/*`
+`bun run check:boundaries` enforces it, failing on a declared `@studio/*`
 dependency, a `@studio/*` import, or any workspace reaching into another by
 relative path. See [ADR-0032](adr/0032-single-repository-with-reusable-packages.md).
 
