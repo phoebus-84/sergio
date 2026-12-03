@@ -23,6 +23,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, cpSync, rea
 import { join, resolve, relative } from "node:path";
 import { checkRequirements } from "./requirements.mjs";
 import { syncClaudeSkills } from "./claude-skills.mjs";
+import { buildPlugin, producerSkillSources } from "./plugin.mjs";
 import { isCapability, CAPABILITIES } from "@studio/contracts/src/vocabulary.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -190,18 +191,29 @@ function syncSkills(sets) {
   return synced;
 }
 
-const syncedSkills = syncSkills(profile.skills);
+// The developer's skill sets are for whoever works on the code in this
+// repository, whatever the profile; they are never part of Sergio.
+const developerSets = Object.entries(CONFIG.skillSets)
+  .filter(([, set]) => set.audience === "developer")
+  .map(([name]) => name);
+const repositorySets = [...new Set([...profile.skills, ...developerSets])];
+
+const syncedSkills = syncSkills(repositorySets);
 
 // The same skills for Claude Code, plus the agent's own (Pi gets those from
 // the agent package's manifest).
 const CLAUDE_SKILLS = join(ROOT, ".claude", "skills");
 syncClaudeSkills(
   [
-    ...profile.skills.map((setName) => CONFIG.skillSets[setName]?.path).filter(Boolean).map((p) => join(ROOT, p)),
+    ...repositorySets.map((setName) => CONFIG.skillSets[setName]?.path).filter(Boolean).map((p) => join(ROOT, p)),
     join(ROOT, "studio", "agent", "skills"),
   ],
   CLAUDE_SKILLS,
 );
+
+// Sergio as a plugin: the producer's skills, and a server and hooks that run
+// this checkout from whatever studio folder the plugin is installed in.
+const plugin = buildPlugin({ root: ROOT, skillSources: producerSkillSources(ROOT, CONFIG, profile.skills) });
 
 // ── Write composed.json ─────────────────────────────────────────────────────
 
@@ -238,6 +250,7 @@ for (const [cap, info] of Object.entries(capabilities)) {
   log(`  ${info.ready ? "✓" : "!"} ${cap.padEnd(20)} <- ${info.provider}`);
 }
 log(`\nSkills: ${syncedSkills.length} synced into .pi/skills/ and .claude/skills/`);
+log(`Plugin: ${plugin.skills.length} skills, server and hooks in plugin/ (run here: ${ROOT})`);
 
 if (problems.length) {
   console.error(`\n✗ ${problems.length} composition problem(s):`);

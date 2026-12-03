@@ -10,6 +10,13 @@ composed.json
 # What the studio's MCP server leaves for Claude Code's hooks and status line.
 .claude/pva/
 
+# Sergio's plugin, made by `npm run compose` for this machine: its server and
+# hooks run this checkout by absolute path (tools/plugin.mjs). Only the
+# manifest is tracked.
+plugin/skills/
+plugin/.mcp.json
+plugin/hooks/
+
 # Secrets are environment-only (ADR-0030).
 .env
 .env.*

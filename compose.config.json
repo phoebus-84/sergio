@@ -318,6 +318,11 @@
     "studio": {
       "path": "skills/studio",
       "summary": "Production-stage skills bound to the studio pipelines."
+    },
+    "development": {
+      "path": "skills/development",
+      "summary": "The developer's skills: for working on Sergio's code, never part of Sergio.",
+      "audience": "developer"
     }
   },
   "profiles": {

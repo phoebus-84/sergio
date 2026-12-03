@@ -58,6 +58,8 @@ export const INSTRUCTIONS = [
   "first; stage skills (write-brief, write-script, compose-video, …) say how to do each stage.",
   "Paid generation is budgeted per episode: check pva_budget_status before spending.",
   "Only the operator approves a stage; ask with pva_request_approval.",
+  "When Sergio itself fails (a tool errors or misbehaves), draft an issue with pva_report_issue",
+  "and post it only with the operator's yes; never edit Sergio's own code to work around it.",
 ].join(" ");
 
 const CHANNEL_INSTRUCTIONS =
@@ -253,7 +255,8 @@ function toMcpContent(content: Array<{ type: string; [key: string]: unknown }> |
   });
 }
 
-async function main(): Promise<void> {
+/** Serve the studio over stdio until the client goes away (`sergio mcp`, or this file run directly). */
+export async function main(): Promise<void> {
   // stdout carries MCP frames; anything the extension logs goes to stderr.
   for (const method of ["log", "info", "debug"] as const) {
     console[method] = (...args: unknown[]) => console.error(...args);

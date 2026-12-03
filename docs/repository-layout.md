@@ -5,7 +5,8 @@
 ```
 packages/     reusable outside this project
 studio/       the product, built on packages/
-skills/       shared/ for any workflow, studio/ for production stages
+skills/       shared/ for any workflow, studio/ for production stages,
+              development/ for whoever works on this code
 tools/        workspace tooling (compose, checks, doc generation)
 docs/         all documentation
 ```
@@ -31,6 +32,7 @@ relative path. See [ADR-0032](adr/0032-single-repository-with-reusable-packages.
 | …connects a package to the studio's contracts | `studio/agent` |
 | …teaches Pi a technique reusable in other workflows | `skills/shared/` |
 | …teaches Pi how to perform a production stage | `skills/studio/` |
+| …helps someone work on this code, not make a video | `skills/development/` |
 
 The third row is the one people get wrong. When `packages/voice` needs to
 produce narration segments that satisfy the studio's narration contract, that
