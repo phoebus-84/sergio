@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { awsProvisioner, MachineError, runpodProvisioner, type AwsProvision, type Created, type RunPodProvision } from "../src/index.js";
-import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "./cloud-fakes.js";
+import { aws, awsProvisioner, BUILT_IN_PROVIDERS, checkProvision, MachineError, runpodProvisioner, type AwsProvision, type Created, type RunPodProvision } from "../src/index.js";
+import { fakeAws, fakeRunPod, noSleep, RUNPOD_BASE, RUNPOD_KEY } from "./cloud-fakes.js";
 
 const GPU: RunPodProvision = {
   provider: "runpod", gpuTypes: ["GPU-A", "GPU-B", "GPU-C"], image: "runpod/pytorch:1.0.2", diskGb: 40, minVcpu: 12, maxPerHour: 1.2,
@@ -163,8 +163,8 @@ test("runpod: an image \"auto\" or absent is this installation's, else baseImage
 
 test("aws: on-demand uses the declared price and lets AWS pick the zone; stop terminates and waits; list finds ours", async () => {
   const ec2 = fakeAws();
-  const spec: AwsProvision = { provider: "aws", type: "g6.xlarge", market: "on-demand", pricePerHour: 0.8, image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", maxPerHour: 1, profile: "studio" };
-  const p = awsProvisioner({ run: ec2.run });
+  const spec: AwsProvision = { provider: "aws", type: "g6.xlarge", market: "on-demand", pricePerHour: 0.8, image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", keyName: "studio", securityGroups: ["sg-0abc"], maxPerHour: 1, profile: "studio" };
+  const p = awsProvisioner({ run: ec2.run, sleep: noSleep });
   const started = await p.start(spec, { machine: "gpu-od" });
   assert.equal(started.pricePerHour, 0.8);
   const launch = ec2.calls.find((c) => c[2] === "run-instances")!;
@@ -175,6 +175,161 @@ test("aws: on-demand uses the declared price and lets AWS pick the zone; stop te
   assert.equal(ec2.instances.get(started.id)!.state, "terminated");
   assert.ok(ec2.calls.some((c) => c[2] === "wait" && c[3] === "instance-terminated"));
   assert.deepEqual(await p.list(spec), []);
-  // an id AWS no longer knows is gone, not an error
-  await p.stop({ id: "i-0999", region: "eu-north-1" }, spec);
+  // an id AWS no longer knows, started long ago, is gone at the first answer, not an error
+  const before = ec2.calls.length;
+  await p.stop({ id: "i-0999", region: "eu-north-1", started: "2026-01-01T00:00:00Z" }, spec);
+  assert.equal(ec2.calls.length - before, 1);
+});
+
+test("runpod: a lease that cannot be written still deletes the pod", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  const start = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).start(GPU, {
+    machine: "g", publicKey: "k", onCreated: () => {
+      throw new Error("EACCES: the leases folder is not writable");
+    },
+  });
+  await assert.rejects(start, /EACCES/);
+  assert.deepEqual([...rp.pods.values()].map((p) => p.deleted), [true]);
+});
+
+test("runpod: a refused pod that cannot be deleted is never lost: a lease is written and the error is lease-left", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 5, dc: "EU-RO-1" });
+  rp.undeletable.add("pod1");
+  const created: Created[] = [];
+  await assert.rejects(
+    runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).start(GPU, { machine: "g", publicKey: "k", onCreated: (c) => void created.push(c) }),
+    (e: Error) => code("lease-left")(e) && /pod1 \(GPU-A\) was refused \(costs 5/.test(e.message) && /a lease was written/.test(e.message),
+  );
+  assert.deepEqual(created.map((c) => [c.id, c.endpoint]), [["pod1", RUNPOD_BASE]]);
+  // without a lease hook, the error still names the pod
+  rp.undeletable.add("pod2");
+  await assert.rejects(runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).start(GPU, { machine: "g", publicKey: "k" }), (e: Error) => code("lease-left")(e) && /pod2/.test(e.message));
+});
+
+test("runpod: the create request is never aborted; an abort during it records the pod, then deletes it", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  const controller = new AbortController();
+  rp.onCreate = () => controller.abort(new Error("Ctrl-C"));
+  const created: Created[] = [];
+  await assert.rejects(
+    runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).start(GPU, { machine: "g", publicKey: "k", signal: controller.signal, onCreated: (c) => void created.push(c) }),
+    /Ctrl-C/,
+  );
+  assert.equal(rp.requests.find((r) => r.method === "POST")!.signal, false, "the POST carries no signal");
+  assert.deepEqual(created.map((c) => c.id), ["pod1"]);
+  assert.equal(rp.pods.get("pod1")!.deleted, true);
+});
+
+test("runpod: a pod is stopped through the API it was created at; a 404 counts as gone only when the list agrees", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  const a = await p.start(GPU, { machine: "g", publicKey: "k" });
+  assert.equal(a.endpoint, RUNPOD_BASE);
+  const moved: RunPodProvision = { ...GPU, api: "https://elsewhere.example/v2" };
+  // the file's api was edited since: a stop without the recorded endpoint does not take a 404 from elsewhere for gone
+  await assert.rejects(p.stop({ id: a.id }, moved), (e: Error) => code("stop-unverified")(e) && /list of pods could not be read/.test(e.message));
+  assert.equal(rp.pods.get(a.id)!.deleted, false);
+  await p.stop({ id: a.id, endpoint: a.endpoint! }, moved);
+  assert.equal(rp.pods.get(a.id)!.deleted, true);
+  // a pod already gone: 404, and the list does not show it
+  await p.stop({ id: a.id, endpoint: a.endpoint! }, GPU);
+  await p.stop({ id: "pod-never", endpoint: RUNPOD_BASE }, GPU);
+});
+
+test("runpod: the key is only sent over https; an http api is refused by the file and at the call", async () => {
+  const block = { provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1 };
+  assert.match(checkProvision({ ...block, api: "http://api.runpod.io/v2" }, "m", BUILT_IN_PROVIDERS).join(), /api: is not an https URL/);
+  assert.deepEqual(checkProvision({ ...block, api: "https://api.runpod.io/v2" }, "m", BUILT_IN_PROVIDERS), []);
+  const rp = fakeRunPod();
+  await assert.rejects(runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).stop({ id: "pod1", endpoint: "http://api.runpod.io/v2" }, GPU), /must be an https URL/);
+  assert.equal(rp.requests.length, 0, "nothing was sent");
+});
+
+test("aws: NotFound right after a launch is EC2 catching up, not gone: asked again until the grace is over", async () => {
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  let slept = 0;
+  const p = awsProvisioner({ run: ec2.run, sleep: async () => void slept++ });
+  const started = await p.start(CPU, { machine: "c" });
+  ec2.unseen.set(started.id, 3);
+  await p.stop({ id: started.id, region: "eu-north-1" }, CPU);
+  assert.equal(ec2.instances.get(started.id)!.state, "terminated", "terminated once EC2 knew it");
+  assert.equal(slept, 3);
+  // started a moment ago (the lease says so): the same
+  const second = await p.start(CPU, { machine: "c" });
+  ec2.unseen.set(second.id, 2);
+  await p.stop({ id: second.id, region: "eu-north-1", started: new Date().toISOString() }, CPU);
+  assert.equal(ec2.instances.get(second.id)!.state, "terminated");
+  // never seen for the whole grace: gone
+  slept = 0;
+  await p.stop({ id: "i-0lost", region: "eu-north-1" }, CPU);
+  assert.equal(ec2.calls.filter((c) => c[2] === "terminate-instances" && c[4] === "i-0lost").length, 12, "asked for two minutes, every 10 s");
+  assert.equal(slept, 11);
+});
+
+test("aws: run-instances is never aborted; an abort during it records the instance, then terminates it", async () => {
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  const controller = new AbortController();
+  ec2.onLaunch = () => controller.abort(new Error("Ctrl-C"));
+  const created: Created[] = [];
+  await assert.rejects(awsProvisioner({ run: ec2.run, sleep: noSleep }).start(CPU, { machine: "c", signal: controller.signal, onCreated: (c) => void created.push(c) }), /Ctrl-C/);
+  assert.ok(!ec2.signalled.includes("run-instances"));
+  assert.deepEqual(created.map((c) => c.id), ["i-01"]);
+  assert.equal(ec2.instances.get("i-01")!.state, "terminated");
+});
+
+test("aws: SSH must be able to get in: a key and a security group letting tcp 22 in, checked before anything is launched", async () => {
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  const { keyName: _key, ...keyless } = CPU;
+  await assert.rejects(awsProvisioner({ run: ec2.run }).start(keyless as AwsProvision, { machine: "c" }), /needs keyName or the SSH public key/);
+  ec2.sshOpen = false;
+  await assert.rejects(awsProvisioner({ run: ec2.run }).start(CPU, { machine: "c" }), /none of the security groups sg-0abc lets SSH \(tcp 22\) in/);
+  assert.equal(ec2.calls.filter((c) => c[2] === "run-instances").length, 0, "nothing was launched");
+  const { securityGroups: _sg, ...open } = CPU;
+  assert.match(checkProvision(open, "m", BUILT_IN_PROVIDERS).join(), /m.securityGroups: required/);
+});
+
+test("aws: the caller's key and a shutdown timer go in through cloud-init; a shutdown from inside terminates", async () => {
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  const { keyName: _key, ...keyless } = CPU;
+  await awsProvisioner({ run: ec2.run }).start(keyless as AwsProvision, { machine: "c", publicKey: "ssh-ed25519 AAAA op@desk", maxSeconds: 3600 });
+  const launch = ec2.calls.find((c) => c[2] === "run-instances")!;
+  const at = (name: string) => launch[launch.indexOf(name) + 1]!;
+  assert.equal(at("--instance-initiated-shutdown-behavior"), "terminate");
+  assert.ok(!launch.includes("--key-name"));
+  assert.equal(at("--user-data"), '#cloud-config\nssh_authorized_keys:\n  - "ssh-ed25519 AAAA op@desk"\nruncmd:\n  - [shutdown, -h, "+75"]\n');
+  // with a key pair and no limit, no user data is needed
+  await awsProvisioner({ run: ec2.run }).start(CPU, { machine: "c" });
+  const plain = ec2.calls.filter((c) => c[2] === "run-instances").pop()!;
+  assert.ok(!plain.includes("--user-data") && plain.includes("--instance-initiated-shutdown-behavior"));
+});
+
+test("aws: on-demand prices are per type: each type is held to maxPerHour at its own price, and recorded at it", async () => {
+  const ec2 = fakeAws();
+  const spec: AwsProvision = {
+    provider: "aws", types: ["c8a.12xlarge", "c8a.24xlarge", "c7a.24xlarge"], market: "on-demand", pricePerHour: { "c8a.12xlarge": 0.9, "c8a.24xlarge": 1.8, "c7a.24xlarge": 1.1 },
+    image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", keyName: "studio", securityGroups: ["sg-0abc"], maxPerHour: 1.2,
+  };
+  ec2.full.add("c8a.12xlarge@eu-north-1a");
+  const p = awsProvisioner({ run: ec2.run, sleep: noSleep });
+  const started = await p.start(spec, { machine: "c" });
+  assert.deepEqual([started.type, started.pricePerHour], ["c7a.24xlarge", 1.1]);
+  assert.deepEqual(started.skipped.map((s) => s.reason), ["InsufficientInstanceCapacity", "costs 1.8 $/h, over maxPerHour 1.2"]);
+  assert.deepEqual(ec2.calls.filter((c) => c[2] === "run-instances").map((c) => c[c.indexOf("--instance-type") + 1]), ["c8a.12xlarge", "c7a.24xlarge"]);
+  assert.deepEqual((await p.prices!(spec)).map((q) => [q.type, q.pricePerHour]), [["c8a.12xlarge", 0.9], ["c7a.24xlarge", 1.1], ["c8a.24xlarge", 1.8]]);
+  const check = (block: Record<string, unknown>) => checkProvision({ ...spec, ...block }, "m", { aws }).join("; ");
+  assert.equal(check({ maxPerHour: 2 }), "");
+  assert.match(check({ pricePerHour: 0.9 }), /m.pricePerHour: one price per type/);
+  assert.match(check({ pricePerHour: { "c8a.12xlarge": 0.9, "c8a.24xlarge": 1.1 } }), /m.pricePerHour: no price for c7a.24xlarge/);
+  assert.match(check({ maxPerHour: 2, pricePerHour: { "c8a.12xlarge": 0.9, "c8a.24xlarge": 1.1, "c7a.24xlarge": 1, "m7i.large": 0.1 } }), /m.pricePerHour: m7i.large is not one of the types/);
+  assert.match(check({ pricePerHour: { "c8a.12xlarge": "cheap" } }), /m.pricePerHour: has c8a.12xlarge: cheap, which is not a positive number/);
+  const { types: _types, ...single } = spec;
+  assert.deepEqual(checkProvision({ ...single, type: "c8a.12xlarge", pricePerHour: 0.9 }, "m", { aws }), [], "one type may keep one number");
 });

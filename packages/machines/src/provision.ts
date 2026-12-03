@@ -37,6 +37,21 @@ export interface Created {
   pricePerHour: number;
   /** Where it runs: a data centre, or region/zone. Needed again to stop it. */
   region?: string;
+  /**
+   * The API base it was created through, when the provider has one (RunPod):
+   * recorded in the lease and used to stop it, so an edited or mistyped
+   * `api` in the file never makes a stop "succeed" on a 404 from elsewhere.
+   */
+  endpoint?: string;
+}
+
+/** What a stop needs: the provider's id and what the lease recorded about it. */
+export interface StopTarget {
+  id: string;
+  region?: string;
+  endpoint?: string;
+  /** When it was created (ISO time), when known: a provider may not see an instance it just created (AWS). */
+  started?: string;
 }
 
 export interface Started extends Created {
@@ -70,9 +85,19 @@ export interface StartOptions {
   machine: string;
   /** The SSH public key the machine lets in (RunPod passes it as PUBLIC_KEY). */
   publicKey?: string;
+  /**
+   * Aborts the start. A create request already sent is never cut short (its
+   * answer holds the id): the instance is recorded, then deleted.
+   */
   signal?: AbortSignal;
   /** Called the moment the instance exists, before waiting for its address: write the lease here. */
   onCreated?: (created: Created) => void | Promise<void>;
+  /**
+   * The most seconds the machine is meant to live. A provider that can
+   * (AWS) gives the machine a timer of its own, a little longer, after which
+   * it powers off and is deleted even if nothing is left to delete it.
+   */
+  maxSeconds?: number;
   /**
    * This installation's prepared image for a place (an AWS region; "runpod"),
    * asked when the block's `image` is absent or "auto". Undefined: start from
@@ -90,7 +115,7 @@ export interface Provisioner {
    */
   start(spec: Provision, options: StartOptions): Promise<Started>;
   /** Deletes it, disk included, and resolves only once the provider says it is gone. */
-  stop(instance: { id: string; region?: string }, spec: Provision): Promise<void>;
+  stop(instance: StopTarget, spec: Provision): Promise<void>;
   /** The instances this package started (by tag or name) that still exist. */
   list(spec: Provision): Promise<RentedInstance[]>;
   /** Today's prices for the block's types, where the provider can say without starting anything. */
@@ -115,6 +140,8 @@ export interface ProvisionerDeps {
   /** Where credentials are read; default process.env. */
   env?: Record<string, string | undefined>;
   sleep?: (ms: number) => Promise<void>;
+  /** The clock, in ms; default Date.now. */
+  now?: () => number;
   /** Progress lines. Never given a credential. */
   log?: (line: string) => void;
 }
