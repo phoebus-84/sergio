@@ -4,13 +4,21 @@
 // from the cheapest spot price up, the next zone when one has no capacity,
 // every instance and its disk tagged with the machine it is for, and
 // terminate-then-wait-until-terminated to stop.
+//
+// An instance launches with instance-initiated-shutdown-behavior=terminate:
+// powered off from inside, it is deleted. With `maxSeconds` it also gets its
+// own timer (`shutdown -h`, a little after the limit), so it ends even if the
+// process that should delete it died. SSH needs a security group that lets
+// port 22 in (checked before anything is launched) and a key: the EC2 key
+// pair `keyName`, or the caller's public key, given through cloud-init.
 
 import { MachineError } from "../errors.js";
 import { either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  instanceName, MACHINE_TAG, runCommand, said,
+  instanceName, MACHINE_TAG, realSleep, runCommand, said,
   type CommandRunner, type Created, type PriceQuote, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StartOptions,
+  type StopTarget,
 } from "../provision.js";
 
 export interface AwsProvision extends Provision {
@@ -36,11 +44,16 @@ export interface AwsProvision extends Provision {
   regions?: string[];
   /** The SSH user the image lets in (ubuntu, ec2-user, …). */
   user: string;
-  /** The EC2 key pair whose private key this machine's ssh holds. */
+  /** The EC2 key pair whose private key this machine's ssh holds. Absent: the caller's public key is let in through cloud-init. */
   keyName?: string;
-  securityGroups?: string[];
-  /** The on-demand price in $/h, as the operator read it (required on-demand: it is not looked up). */
-  pricePerHour?: number;
+  /** Required: at least one of them must let SSH (tcp 22) in; the default group does not. */
+  securityGroups: string[];
+  /**
+   * The on-demand price in $/h, as the operator read it (required on-demand:
+   * it is not looked up). One number for one type; with several types, one
+   * price per type ({ "c8a.12xlarge": 0.9, "c8a.24xlarge": 1.8 }).
+   */
+  pricePerHour?: number | Record<string, number>;
   /** The aws CLI profile. */
   profile?: string;
 }
@@ -50,12 +63,25 @@ const AMI = /^ami-[0-9a-f]{8,}$/;
 const REGION = /^[a-z]{2}(-[a-z]+)+-\d+$/;
 const ZONE = /^[a-z]{2}(-[a-z]+)+-\d+[a-z]$/;
 const STATES_ALIVE = "pending,running,stopping,stopped,shutting-down";
+const NOT_FOUND = /InvalidInstanceID\.NotFound/;
+/**
+ * EC2 is eventually consistent: right after RunInstances, TerminateInstances
+ * and DescribeInstances may answer NotFound for an instance that exists. A
+ * NotFound is believed only for an instance older than this, or after
+ * answering NotFound for this long.
+ */
+const NOT_FOUND_GRACE_MS = 120_000;
+const NOT_FOUND_POLL_MS = 10_000;
+/** Minutes past `maxSeconds` before an instance's own timer powers it off. */
+const SHUTDOWN_MARGIN_MINUTES = 15;
 
 /** Errors after which another zone, type or region may still work. */
 const NO_ROOM = /InsufficientInstanceCapacity|InsufficientCapacity|MaxSpotInstanceCountExceeded|SpotMaxPriceTooLow|InstanceLimitExceeded|VcpuLimitExceeded|Unsupported|capacity-not-available/;
 const NO_CREDENTIALS = /UnauthorizedOperation|AuthFailure|Unable to locate credentials|ExpiredToken|InvalidClientTokenId|SignatureDoesNotMatch|NoCredentialProviders|could not be found.*profile|config profile .* could not be found/i;
 
 const typesOf = (s: AwsProvision) => s.types ?? (s.type ? [s.type] : []);
+/** The declared on-demand price of `type`. */
+const priceOf = (s: AwsProvision, type: string): number | undefined => (typeof s.pricePerHour === "number" ? s.pricePerHour : s.pricePerHour?.[type]);
 const regionsOf = (s: AwsProvision) => s.regions ?? (s.region ? [s.region] : []);
 const inRegion = (image: string | Record<string, string> | undefined, region: string) => (typeof image === "string" ? image : image?.[region]);
 
@@ -69,9 +95,37 @@ function parse<T>(stdout: string): T {
   return (clean ? JSON.parse(clean) : {}) as T;
 }
 
+/**
+ * The cloud-init user data: the caller's key let in for the image's user, and
+ * a timer that powers the instance off (so terminates it) after `maxSeconds`
+ * and a margin. Undefined when there is neither.
+ */
+export function awsUserData(publicKey: string | undefined, maxSeconds: number | undefined): string | undefined {
+  const lines: string[] = [];
+  if (publicKey) lines.push("ssh_authorized_keys:", `  - ${JSON.stringify(publicKey)}`);
+  if (maxSeconds !== undefined) lines.push("runcmd:", `  - [shutdown, -h, "+${Math.ceil(maxSeconds / 60) + SHUTDOWN_MARGIN_MINUTES}"]`);
+  return lines.length > 0 ? ["#cloud-config", ...lines, ""].join("\n") : undefined;
+}
+
+interface Permission {
+  IpProtocol?: string;
+  FromPort?: number;
+  ToPort?: number;
+  IpRanges?: unknown[];
+  Ipv6Ranges?: unknown[];
+  PrefixListIds?: unknown[];
+}
+
+/** Whether a security group's inbound rule lets SSH (tcp 22) in from some address. */
+const letsSshIn = (p: Permission) =>
+  (p.IpProtocol === "-1" || ((p.IpProtocol === "tcp" || p.IpProtocol === "6") && (p.FromPort ?? 0) <= 22 && (p.ToPort ?? 65535) >= 22))
+  && ((p.IpRanges?.length ?? 0) + (p.Ipv6Ranges?.length ?? 0) + (p.PrefixListIds?.length ?? 0)) > 0;
+
 export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const run: CommandRunner = deps.run ?? runCommand;
   const log = deps.log ?? (() => undefined);
+  const sleep = deps.sleep ?? realSleep;
+  const clock = deps.now ?? Date.now;
 
   const aws = async (spec: AwsProvision, region: string, args: string[], signal?: AbortSignal) => {
     const full = [...args, "--region", region, "--output", "json", ...(spec.profile ? ["--profile", spec.profile] : [])];
@@ -133,27 +187,59 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     return rootDevice.get(key)!;
   };
 
+  /** Its state, or "not-found" when EC2 does not know the id (gone long ago, or launched a moment ago). */
   const state = async (spec: AwsProvision, region: string, id: string): Promise<string> => {
     const result = await aws(spec, region, ["ec2", "describe-instances", "--instance-ids", id]);
     if (result.code !== 0) {
-      if (/InvalidInstanceID\.NotFound/.test(result.stderr)) return "terminated";
+      if (NOT_FOUND.test(result.stderr)) return "not-found";
       throw new MachineError("provider-failed", `aws ec2 describe-instances failed in ${region}: ${said(result.stderr)}`);
     }
     const found = parse<{ Reservations?: { Instances?: { State?: { Name?: string } }[] }[] }>(result.stdout);
-    return found.Reservations?.[0]?.Instances?.[0]?.State?.Name ?? "terminated";
+    return found.Reservations?.[0]?.Instances?.[0]?.State?.Name ?? "not-found";
   };
 
-  const stop = async (instance: { id: string; region?: string }, block: Provision): Promise<void> => {
+  const sshChecked = new Set<string>();
+  /** Refuses, before anything is launched, security groups none of which lets SSH in. */
+  const checkSsh = async (spec: AwsProvision, region: string) => {
+    const key = `${region}/${spec.securityGroups.join(",")}`;
+    if (sshChecked.has(key)) return;
+    const groups = await must<{ SecurityGroups?: { GroupId?: string; IpPermissions?: Permission[] }[] }>(spec, region, [
+      "ec2", "describe-security-groups", "--group-ids", ...spec.securityGroups,
+    ]);
+    if (!(groups.SecurityGroups ?? []).some((g) => (g.IpPermissions ?? []).some(letsSshIn))) {
+      throw new MachineError("provider-failed", `none of the security groups ${spec.securityGroups.join(", ")} lets SSH (tcp 22) in, in ${region}: add an inbound rule, or the machine could never be reached`);
+    }
+    sshChecked.add(key);
+  };
+
+  const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
     const spec = block as AwsProvision;
     const region = instance.region ?? regionsOf(spec)[0]!;
-    const ended = await aws(spec, region, ["ec2", "terminate-instances", "--instance-ids", instance.id]);
-    if (ended.code !== 0 && !/InvalidInstanceID\.NotFound/.test(ended.stderr)) {
-      throw new MachineError("provider-failed", `AWS did not terminate ${instance.id} in ${region}: ${said(ended.stderr)}`);
+    const started = instance.started ? Date.parse(instance.started) : NaN;
+    let unseen = 0;
+    /** After one more NotFound: whether to believe it gone (else it has waited a poll and asks again). */
+    const gone = async () => {
+      unseen++;
+      const young = !(clock() - started >= NOT_FOUND_GRACE_MS); // unknown age counts as young
+      if (!young || unseen * NOT_FOUND_POLL_MS >= NOT_FOUND_GRACE_MS) return true;
+      log(`aws: ${instance.id} not found yet in ${region} (just launched?); asking again`);
+      await sleep(NOT_FOUND_POLL_MS);
+      return false;
+    };
+    for (;;) {
+      const ended = await aws(spec, region, ["ec2", "terminate-instances", "--instance-ids", instance.id]);
+      if (ended.code === 0) break;
+      if (!NOT_FOUND.test(ended.stderr)) throw new MachineError("provider-failed", `AWS did not terminate ${instance.id} in ${region}: ${said(ended.stderr)}`);
+      if (await gone()) return;
     }
     // the CLI's waiter polls every 15 s for up to 10 minutes; its exit says only whether it saw the state
     await aws(spec, region, ["ec2", "wait", "instance-terminated", "--instance-ids", instance.id]);
-    const now = await state(spec, region, instance.id);
-    if (now !== "terminated") throw new MachineError("stop-unverified", `AWS instance ${instance.id} in ${region} is ${now}, not terminated: check it in the EC2 console`);
+    for (;;) {
+      const now = await state(spec, region, instance.id);
+      if (now === "terminated") return;
+      if (now !== "not-found") throw new MachineError("stop-unverified", `AWS instance ${instance.id} in ${region} is ${now}, not terminated: check it in the EC2 console`);
+      if (await gone()) return;
+    }
   };
 
   return {
@@ -161,6 +247,11 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     async start(block, options): Promise<Started> {
       const spec = block as AwsProvision;
       const market = spec.market ?? "on-demand";
+      if (!spec.keyName && !options.publicKey) {
+        throw new MachineError("provider-failed", "an AWS machine needs keyName or the SSH public key to let in (none was given): it could never be reached");
+      }
+      if (!spec.securityGroups?.length) throw new MachineError("provider-failed", "an AWS machine needs securityGroups, one of which lets SSH (tcp 22) in");
+      const userData = awsUserData(options.publicKey, options.maxSeconds);
       const skipped: Started["skipped"] = [];
       let priceOnly = true;
       const tags = JSON.stringify(["instance", "volume"].map((ResourceType) => ({
@@ -168,6 +259,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
         Tags: [{ Key: "Name", Value: instanceName(options.machine) }, { Key: MACHINE_TAG, Value: options.machine }],
       })));
       for (const region of regionsOf(spec)) {
+        await checkSsh(spec, region);
         for (const type of typesOf(spec)) {
           options.signal?.throwIfAborted();
           const image = await imageFor(spec, region, type, options.imageFor);
@@ -186,7 +278,13 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             } else if (listed) zones = listed.map((zone) => ({ zone, price: prices.get(zone) }));
             else zones = [{ zone: null, price: prices.size > 0 ? Math.min(...prices.values()) : undefined }];
           } else {
-            zones = (listed ?? [null]).map((zone) => ({ zone, price: spec.pricePerHour }));
+            const price = priceOf(spec, type);
+            if (price === undefined) {
+              priceOnly = false;
+              skipped.push({ what: `${type} in ${region}`, reason: "no on-demand price declared for it" });
+              continue;
+            }
+            zones = (listed ?? [null]).map((zone) => ({ zone, price }));
           }
           for (const { zone, price } of zones) {
             const where = `${type} in ${zone ?? region}`;
@@ -197,7 +295,10 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             const args = [
               "ec2", "run-instances", "--image-id", ami, "--instance-type", type, "--count", "1",
               ...(spec.keyName ? ["--key-name", spec.keyName] : []),
-              ...(spec.securityGroups ? ["--security-group-ids", ...spec.securityGroups] : []),
+              "--security-group-ids", ...spec.securityGroups,
+              // powered off from inside (its own timer, or a shutdown), it is deleted, never kept stopped
+              "--instance-initiated-shutdown-behavior", "terminate",
+              ...(userData ? ["--user-data", userData] : []),
               ...(zone ? ["--placement", `AvailabilityZone=${zone}`] : []),
               ...(market === "spot"
                 ? ["--instance-market-options", JSON.stringify({ MarketType: "spot", SpotOptions: { MaxPrice: String(spec.maxPerHour), SpotInstanceType: "one-time" } })]
@@ -208,7 +309,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               "--tag-specifications", tags,
             ];
             log(`aws: launching ${where} (${market}${price !== undefined ? `, ${price} $/h` : ""})`);
-            const launched = await aws(spec, region, args, options.signal);
+            // never aborted: a launch AWS accepted names its instance only in the answer; an abort is honoured once it is recorded
+            const launched = await aws(spec, region, args);
             if (launched.code !== 0) {
               const why = NO_ROOM.exec(launched.stderr)?.[0];
               if (!why) throw new MachineError("provider-failed", `aws ec2 run-instances failed for ${where}: ${said(launched.stderr)}`);
@@ -228,6 +330,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             const created: Created = { id, type, pricePerHour: cost ?? spec.maxPerHour, region };
             try {
               await options.onCreated?.(created);
+              options.signal?.throwIfAborted();
               await must(spec, region, ["ec2", "wait", "instance-running", "--instance-ids", id], options.signal);
               const described = await must<{ Reservations?: { Instances?: { PublicIpAddress?: string }[] }[] }>(spec, region, ["ec2", "describe-instances", "--instance-ids", id], options.signal);
               const host = described.Reservations?.[0]?.Instances?.[0]?.PublicIpAddress;
@@ -268,7 +371,10 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       const quotes: PriceQuote[] = [];
       for (const region of regionsOf(spec)) {
         for (const type of typesOf(spec)) {
-          if ((spec.market ?? "on-demand") === "on-demand") quotes.push({ type, region, pricePerHour: spec.pricePerHour! });
+          if ((spec.market ?? "on-demand") === "on-demand") {
+            const price = priceOf(spec, type);
+            if (price !== undefined) quotes.push({ type, region, pricePerHour: price });
+          }
           else for (const [zone, pricePerHour] of await spotPrices(spec, region, type)) quotes.push({ type, region: zone, pricePerHour });
         }
       }
@@ -290,6 +396,15 @@ const amis: Check = (v) => {
   }
   return null;
 };
+const prices: Check = (v) => {
+  if (positive(v) === null) return null;
+  if (!isObject(v) || Object.keys(v).length === 0) return "is not a price in $/h, or an object of one price per instance type";
+  for (const [type, price] of Object.entries(v)) {
+    if (!TYPE.test(type)) return `has ${type}, which is not an instance type`;
+    if (positive(price) !== null) return `has ${type}: ${String(price)}, which is not a positive number`;
+  }
+  return null;
+};
 const regionList: Check = (v) => texts(v) ?? ((v as string[]).every((r) => REGION.test(r)) ? null : "names something that is not a region");
 const zoneList: Check = (v) => texts(v) ?? ((v as string[]).every((z) => ZONE.test(z)) ? null : "names something that is not a zone");
 
@@ -308,10 +423,10 @@ export const aws: ProviderDefinition = {
     user: text,
     keyName: text,
     securityGroups: (v) => texts(v) ?? ((v as string[]).every((g) => /^sg-[0-9a-f]+$/.test(g)) ? null : "names something that is not a security group id (sg-…)"),
-    pricePerHour: positive,
+    pricePerHour: prices,
     profile: text,
   },
-  required: ["user"],
+  required: ["user", "securityGroups"],
   check(block) {
     const problems: string[] = [];
     if ((block.type === undefined) === (block.types === undefined)) problems.push("type, or types, one of them");
@@ -322,8 +437,20 @@ export const aws: ProviderDefinition = {
     }
     if (Array.isArray(block.zones)) for (const z of block.zones as string[]) if (!regions.some((r) => z.startsWith(r))) problems.push(`.zones: ${z} is in none of the regions`);
     if ((block.market ?? "on-demand") === "on-demand") {
-      if (block.pricePerHour === undefined) problems.push(".pricePerHour: required on-demand (it is not looked up)");
-      else if ((block.pricePerHour as number) > (block.maxPerHour as number)) problems.push(".pricePerHour: over maxPerHour");
+      const types = (block.types as string[] | undefined) ?? (block.type ? [block.type as string] : []);
+      const price = block.pricePerHour;
+      if (price === undefined) problems.push(".pricePerHour: required on-demand (it is not looked up)");
+      else if (typeof price === "number") {
+        if (types.length > 1) problems.push(".pricePerHour: one price per type ({ \"<type>\": <$/h>, … }): types has several, each with its own price");
+        else if (price > (block.maxPerHour as number)) problems.push(".pricePerHour: over maxPerHour");
+      } else {
+        const map = price as Record<string, number>;
+        for (const t of types) {
+          if (map[t] === undefined) problems.push(`.pricePerHour: no price for ${t}`);
+          else if (map[t]! > (block.maxPerHour as number)) problems.push(`.pricePerHour.${t}: over maxPerHour`);
+        }
+        for (const t of Object.keys(map)) if (!types.includes(t)) problems.push(`.pricePerHour: ${t} is not one of the types`);
+      }
     } else if (block.pricePerHour !== undefined) problems.push(".pricePerHour: only on-demand (a spot price is read from AWS)");
     return problems;
   },
