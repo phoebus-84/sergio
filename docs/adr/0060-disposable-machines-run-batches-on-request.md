@@ -1,4 +1,4 @@
-# ADR-0057: Rented machines are declared like the others, started only on request, and fed whole batches
+# ADR-0060: Rented machines are declared like the others, started only on request, and fed whole batches
 
 ## Status
 
@@ -32,7 +32,10 @@ Phase 2a implemented, in the tools:
   `SETUP_ROLE=blender`: Blender pinned with its sha256, NVIDIA's shader cache sized for Eevee), Eevee jobs side by
   side (the role's `eeveeProcesses`, default 3; Cycles 1), always deleted;
 - rented machines reported as started on request, leftovers (leases, tagged instances, age, cost so far) in
-  `pva_capability_status`, and `pva_rented_machines` (list, stop a lease the studio started).
+  `pva_capability_status`, and `pva_rented_machines` (list, stop a lease the studio started);
+- the budget bounds the run: the reservation at the machine's cap, plus a tenth, is the run's `maxSeconds`; a
+  machine not shown deleted keeps its reservation open, named in its lease (`meta.spend`: ledger, unit,
+  reservation id), and stopping it later settles its real cost there.
 
 Phase 2b-3 implemented, declared jobs on any executor:
 - a job is declared once by a channel kit or the studio (`<name>.job.yaml`, checked by `parseJob` in
@@ -60,9 +63,12 @@ spot instance exists only while it works and costs money every second it lives. 
 - GPU models (ACE-Step music, LivePortrait, Wan 2.2 and Animate, Qwen3-TTS) run well on a RunPod pod of
   0,57–1,09 $/h; each run pays a fixed start (pod, install, model download: 1–5 min) and then little per item
   (ACE: 15 s per 3-minute track; LivePortrait: 20–30 s per close-up).
-- Remotion renders want fast CPU cores, not a GPU: an AWS c8a.24xlarge spot (96 cores) draws a 38-second
-  short in 24 s; started from a prepared machine image it is ready in ~50–80 s.
-- Long CPU renders (vapor-skeleton) go to the same AWS family.
+- Remotion wants fast CPU cores, not a GPU. One render on an AWS c8a.24xlarge spot (96 cores) draws a short in
+  29 s plus a start of minutes, against 14 s on the fixed workstation: for a single render the rented machine
+  loses. It pays only for a batch, when many renders share one start and the fixed workstation would be busy
+  for hours.
+- Long CPU renders (vapor-skeleton) go to the same AWS family: a 90-minute long took ~24 min for ~0,60 $ on
+  one c8a spot instance, against ~56 min on the fixed workstation.
 
 Until now this lived in prototype scripts under `library/.cloud/`, outside the tools: machine types, images,
 GPU lists and prices written into shell scripts, one script per job, one job per machine, no budget, no
@@ -156,8 +162,8 @@ model can run on a fixed workstation's GPU while another runs on a rented one, a
 
 Every tool that can run in more than one place takes **one executor parameter**, the same under Claude Code
 and under Pi: a machine of `machines.json` (home or rented), `"local"`, or a service's name. Speech can go to
-ElevenLabs, to Qwen3-TTS here, to Qwen3-TTS on a home machine's ComfyUI or on a rented pod; a render here, on a
-home machine or on AWS; a video model to fal or to RunPod. A rented machine serves whatever roles its entry
+ElevenLabs, to Qwen3-TTS here, to Qwen3-TTS on a fixed workstation's ComfyUI or on a rented pod; a render here, on a
+fixed workstation or on AWS; a video model to fal or to RunPod. A rented machine serves whatever roles its entry
 declares (a `comfyui` on a rented GPU is reached as one at home), so the parameter needs nothing new in the
 file. Its default comes from the series' or the library's settings, never from code; when the call gives none
 and no setting does, the agent shows the executors that can run the job, with estimated time and cost, and
@@ -184,9 +190,9 @@ clips on another, a Remotion render on the fixed workstation, songs on a third. 
   not touch the others. Two runs never share a machine unless the batch planner put them there on purpose
   (same role, room left).
 - **When the agent may do it:** it starts parallel runs on its own when the jobs do not depend on each other
-  and the operator has allowed rented machines for this work (by naming them, or by a standing rule in the
-  series or the library), within the budget left. **When it must:** if jobs are independent and waiting would
-  only cost time, it does not serialise them. **When it must not:** a job that needs another's output (a render
+  and the operator has approved them: parallel runs are an option the operator accepts together with the summed
+  estimate and caps, not a duty. Every rented run, alone or in parallel, is approved with its estimate and cap
+  (`pva_request_approval`), and there is no standing rule for now. **When it must not:** a job that needs another's output (a render
   that uses a Wan clip) waits for it; and the sum of the running estimates must fit the budget before a new run
   starts.
 - `pva_capability_status` (or a dedicated status tool) lists every run in flight: executor, job, progress,

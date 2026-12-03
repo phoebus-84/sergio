@@ -165,7 +165,7 @@ export function checkCharacter(root: string, owner: Owner, id: string, options: 
     if (form.medium === "photo" && !manifest.likeness) {
       warn("likeness-unstated", "$.likeness", `the form "${form.id}" is a photograph: if it shows a real person, say whose likeness it is and what permits it`);
     }
-    if (!form.can || [form.can.actions, form.can.expressions, form.can.mouths, form.can.views].every((list) => !list?.length)) {
+    if (!form.can || (!form.can.gaze && [form.can.actions, form.can.expressions, form.can.mouths, form.can.views].every((list) => !list?.length))) {
       warn("can-nothing", `${at}.can`, `the form "${form.id}" does not say what it can do: a script cannot be checked against it`);
     }
     releases.forEach((release, r) => {

@@ -90,15 +90,37 @@ export interface CacheReport {
 }
 
 /**
+ * How many frames a segment holds: `segmentFrames` when given, else one
+ * second (fps). A whole number of at least one frame, or an error.
+ */
+export function segmentLength(fps: number, segmentFrames?: number): number {
+  if (segmentFrames === undefined) return fps;
+  if (!Number.isInteger(segmentFrames) || segmentFrames < 1) {
+    throw new Error(`a segment is a whole number of frames, at least 1, not ${String(segmentFrames)}`);
+  }
+  return segmentFrames;
+}
+
+/**
  * renderer identifies code, dependencies and encoding settings, NOT the
  * timeline. A kit item is keyed by what its kit says the segment's frames
  * read (KitVersion.segmentProps), when it says so; otherwise by its props.
+ *
+ * Segments are `segmentFrames` long (default one second, fps), the last one
+ * shorter when the duration is not a multiple. Shorter segments let more
+ * browsers draw one video at once, at the price of a keyframe at each one. A
+ * segment of another length is encoded differently (its keyframes), so its
+ * key says the length: caches made with different lengths never mix. At the
+ * default length the keys are what they always were, so existing caches stay
+ * valid.
  */
-export function planVideo(timeline: EditTimeline, renderer: string, assetFrames: Record<string, number> = {}, kits?: readonly KitVersion[]): VideoPlan {
-  const key = rangeKeys(timeline, renderer, assetFrames, kits);
+export function planVideo(timeline: EditTimeline, renderer: string, assetFrames: Record<string, number> = {}, kits?: readonly KitVersion[], segmentFrames?: number): VideoPlan {
+  const step = segmentLength(timeline.fps, segmentFrames);
+  const range = rangeKeys(timeline, renderer, assetFrames, kits);
+  const key = step === timeline.fps ? range : (from: number, to: number) => cacheKey({segmentFrames: step, range: range(from, to)});
   const segments: VideoSegment[] = [];
-  for (let from = 0; from < timeline.durationInFrames; from += timeline.fps) {
-    const to = Math.min(from + timeline.fps, timeline.durationInFrames) - 1;
+  for (let from = 0; from < timeline.durationInFrames; from += step) {
+    const to = Math.min(from + step, timeline.durationInFrames) - 1;
     segments.push({from, to, key: key(from, to)});
   }
   return {key: cacheKey(segments), segments};
@@ -246,7 +268,8 @@ export async function cachedVideo(options: {
   onProgress?: (progress: number) => void;
   /**
    * Longest run rendered by one call, in segments (default 30: half a minute at
-   * one second each). With 120, the four lanes of a 3:28 biography each drew one
+   * one second each; renderWithCache keeps it at half a minute whatever the
+   * segments' length). With 120, the four lanes of a 3:28 biography each drew one
    * run of 52 s and all four ended together: when FFmpeg could not start at that
    * moment (Windows 0xC0000142, the machine short of memory) the whole render was
    * lost at 100% with nothing in the cache (2026-10-20). Shorter runs publish as

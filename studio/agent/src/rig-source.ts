@@ -30,6 +30,8 @@ export interface RigSource {
   stood: boolean;
   /** rig-3d, model-3d: the medium of a role's form. Unknown for a rig of the episode. */
   medium: string | null;
+  /** The folder of the face released with it (pva_make_face, pva_release_model): face.json and its images. */
+  face?: string;
 }
 
 export interface RigAsked {
@@ -85,6 +87,7 @@ export async function resolveRig(
       cast: { role: asked.role, character: role.role.character, form: role.form.id, release: role.release.id, treeSha256: role.release.tree.sha256 },
       stood: record !== null,
       medium,
+      ...(record?.face ? { face: join(folder, record.face.dir) } : {}),
     };
   }
 

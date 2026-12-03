@@ -49,6 +49,14 @@ test("a role's character is this owner's, or another's by its path", () => {
   assert.deepEqual(parseCharacterRef("sketches/special/guide"), { owner: ["sketches", "special"], id: "guide" });
 });
 
+test("a form says whether its eyes can look somewhere other than ahead", () => {
+  const doc = structuredClone(puppet);
+  doc.forms[0].can = { ...doc.forms[0].can, gaze: true };
+  assert.deepEqual(validateCharacter(doc), []);
+  doc.forms[0].can.gaze = "yes";
+  assert.deepEqual(validateCharacter(doc).map((p) => [p.code, p.path]), [["type", "$.forms[0].can.gaze"]]);
+});
+
 test("what a script asks for that a form cannot do", () => {
   const [form] = puppet.forms;
   assert.deepEqual(cannot(form, { actions: ["walk", "salute"], expressions: ["proud"] }), { actions: [], expressions: [], mouths: [], views: [] });

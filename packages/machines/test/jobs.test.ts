@@ -1,4 +1,4 @@
-// Job declarations (ADR-0057, phase 2b-3): checked, defaults filled, every
+// Job declarations (ADR-0060, phase 2b-3): checked, defaults filled, every
 // problem at once; globs, params, placeholders, lanes from a machine's real
 // cores and GPU memory; the tar both ways. Pure: no shell, no machine.
 

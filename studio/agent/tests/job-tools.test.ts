@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// pva_run_job: a declared job's batch on any executor (ADR-0057, phase 2b-3)
+// pva_run_job: a declared job's batch on any executor (ADR-0060, phase 2b-3)
 // ---------------------------------------------------------------------------
 // No real machine and no real cloud: every "machine" is a local POSIX shell
 // with a home of its own (so its ~/.sergio-jobs is a temporary folder), the
@@ -23,6 +23,7 @@ import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fake
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { setMachineDeps } from "../src/machines.js";
+import { registerRentedMachineTools } from "../src/rented-tools.js";
 import { batchUnits, findJob, jobPlan, jobRunStatus, registerJobTools, resolveJobExecutor, setJobDeps, waitForJobRun, STUDIO_JOBS_DIR } from "../src/job-tools.js";
 
 const shell = defaultJobShell();
@@ -341,6 +342,33 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     await expect(tool.execute("3", { action: "cancel", runId: "run-1" })).rejects.toThrow(/already ended \(cancelled/);
   });
 
+  it("cancel on a machine that cannot be shown deleted keeps the run's reservation open, named in its lease; stopping the machine settles it there", async () => {
+    write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", "sleep 4\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt"));
+    const tool = tools();
+    await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT });
+    for (let i = 0; i < 400 && !jobRunStatus(root, "run-1").lease; i++) await new Promise((r) => setTimeout(r, 25));
+    const pod = jobRunStatus(root, "run-1").lease!.id;
+    rp.undying.add(pod);
+    const cancelled = await tool.execute("2", { action: "cancel", runId: "run-1" });
+    expect(cancelled.details).toMatchObject({ runId: "run-1", state: "cancelled" });
+    expect(cancelled.details.error).toMatch(/could not be shown deleted.*may still be running: its reservation of \$[\d.]+ stays open in the chan\/ser\/ep1 ledger until it is stopped \(pva_rented_machines stop/s);
+    let budget = await readBudget(episodePath(root, "chan", "ser", "ep1"));
+    expect(budget.counts.open).toBe(1);
+    // the lease names the reservation the run's record names: one design, whoever stops the machine
+    const [file] = leaseFiles();
+    const lease = JSON.parse(readFileSync(join(root, ".render", "leases", file!), "utf-8"));
+    expect(lease.meta.spend).toMatchObject({ reserveId: cancelled.details.reservation.id, unit: "chan/ser/ep1" });
+
+    const rented = new Map<string, { execute: (...a: unknown[]) => Promise<any> }>();
+    registerRentedMachineTools({ registerTool: (t: { name: string }) => rented.set(t.name, t as never) } as never);
+    rp.undying.delete(pod);
+    const stop = await rented.get("pva_rented_machines")!.execute("3", { action: "stop", lease: pod });
+    expect(stop.details).toMatchObject({ stopped: pod, budget: { settled: true, ledger: "chan/ser/ep1", reserveId: cancelled.details.reservation.id } });
+    budget = await readBudget(episodePath(root, "chan", "ser", "ep1"));
+    expect(budget.counts.open).toBe(0);
+    expect(budget.rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { lease: pod, stoppedAfterRun: true } });
+  });
+
   it("after the studio stopped, a run is unknown (never failed): its lease and how to stop its machine, its reservation still open", async () => {
     const dead = spawnSync(process.execPath, ["-e", "0"]).pid!;
     const record = (runId: string, pid: number) => write(`.render/job-runs/${runId}/run.json`, JSON.stringify({
@@ -354,7 +382,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     expect(status.state).toBe("unknown");
     expect(status.note).toMatch(/^unknown — machine may be running/);
     expect(status.note).toMatch(/pva_rented_machines action "list".*action "stop" with lease "pod-9"/);
-    expect(status.note).toMatch(/reservation res-9 stays open in the chan\/ser\/ep1 ledger/);
+    expect(status.note).toMatch(/"stop" with lease "pod-9" deletes it and settles what it really cost against its reservation res-9 in the chan\/ser\/ep1 ledger, open/);
     expect(status.leases).toEqual([{ id: "pod-9", machine: "cloud-box", provider: "runpod", started: "2026-11-29T10:00:00.000Z" }]);
     expect(status.error).toBeUndefined();
     // the file is not rewritten, the ledger not touched

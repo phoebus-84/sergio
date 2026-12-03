@@ -1,0 +1,11 @@
+{
+  "expect": "viseme-outside",
+  "base": "greeting.json",
+  "patch": [
+    {
+      "op": "replace",
+      "path": "/visemes/5/t",
+      "value": 2.6
+    }
+  ]
+}

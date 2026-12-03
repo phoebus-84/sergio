@@ -60,6 +60,13 @@ describe("PiProcessManager", () => {
     }) };
   }
 
+  it("hands each Pi session the gateway's address and token", async () => {
+    const gateway = { url: "http://127.0.0.1:5198", token: "live-token" };
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), gateway });
+    await mgr.session("ch1/series1/ep1");
+    expect(vi.mocked(PiRpcClient).mock.calls[0]![0]).toMatchObject({ gateway });
+  });
+
   it("starts with zero sessions", () => {
     const { mgr } = createManager();
     expect(mgr.activeSessions).toBe(0);

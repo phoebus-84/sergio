@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// pva_run_job: a declared job, a batch of units, any executor (ADR-0057,
+// pva_run_job: a declared job, a batch of units, any executor (ADR-0060,
 // phase 2b-3)
 // ---------------------------------------------------------------------------
 // A channel kit (or the studio) declares a job once, in a `<name>.job.yaml`
@@ -530,16 +530,17 @@ export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
     ? readLeases(leasesDir(libraryRoot)).filter((l) => l.owner === runId || l.id === record.lease?.id)
       .map((l) => ({ id: l.id, machine: l.machine, provider: l.provider, started: l.started }))
     : [];
-  const reservation = record.reservation
-    ? ` Its reservation ${record.reservation.id} stays open in the ${record.reservation.ledger} ledger (counted at the estimate) until it is settled.`
-    : "";
+  const reservation = record.reservation ? `its reservation ${record.reservation.id} in the ${record.reservation.ledger} ledger` : "its reservation";
+  // The lease names the reservation (meta.spend, as runRented writes it): stopping the machine settles its real cost there.
   const note = !rented
     ? `unknown: the studio process that ran it on ${record.executor} stopped while it ran; the results it brought back are in the units' output folders, and the run's folder may be left on that machine.`
     : leases.length > 0
       ? `unknown — machine may be running: the studio process that ran it stopped. Its lease ${leases.map((l) => `${l.id} (${l.machine}, ${l.provider})`).join(", ")} is still on disk: ` +
-        `pva_rented_machines action "list" says whether the provider still runs it, action "stop" with lease "${leases[0]!.id}" deletes it.${reservation}`
+        `pva_rented_machines action "list" says whether the provider still runs it, action "stop" with lease "${leases[0]!.id}" deletes it and settles what it really cost against ` +
+        `${reservation}, open (counted at the estimate) until then.`
       : `unknown — machine may be running: the studio process that ran it stopped and no lease of it is on disk (its machine was deleted or never created); ` +
-        `pva_rented_machines action "list" shows any machine a provider still runs for this library.${reservation}`;
+        `pva_rented_machines action "list" shows any machine a provider still runs for this library.` +
+        `${record.reservation ? ` ${reservation[0]!.toUpperCase()}${reservation.slice(1)} stays open, counted at the estimate: no lease is left to settle it against.` : ""}`;
   return { ...record, state: "unknown", note, ...(rented ? { leases } : {}) };
 }
 

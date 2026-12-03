@@ -279,6 +279,20 @@ describe("on disk", () => {
       assert.deepEqual(await kinds(), ["spend-reserved", "spend-settled:estimate"]);
     });
 
+    it("leaves the reservation open when the work may still be billing, to be settled later", async () => {
+      let reserveId = "";
+      await assert.rejects(withSpend(dir, reservation(), async (call) => {
+        call.sending();
+        reserveId = call.reserveId;
+        call.keepOpen();
+        throw new Error("the machine could not be shown deleted");
+      }));
+      assert.deepEqual(await kinds(), ["spend-reserved"]);
+      const settled = await settleSpend(dir, { episode: REF, reserveId, cost: USD(300), basis: "provider" });
+      assert.equal(settled.ok, true);
+      assert.deepEqual(await kinds(), ["spend-reserved", "spend-settled:provider"]);
+    });
+
     it("never calls the provider when the reservation is refused", async () => {
       let called = false;
       await assert.rejects(
@@ -291,7 +305,7 @@ describe("on disk", () => {
   });
 });
 
-describe("rented machines in the ledger (ADR-0057)", () => {
+describe("rented machines in the ledger (ADR-0060)", () => {
   let root;
   beforeEach(async () => { root = await mkdtemp(path.join(tmpdir(), "rented-ledger-")); });
   afterEach(async () => { await rm(root, { recursive: true, force: true }); });

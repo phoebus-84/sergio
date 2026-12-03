@@ -1,4 +1,4 @@
-// A job, declared once, that runs on any executor (ADR-0057, phase 2b-3).
+// A job, declared once, that runs on any executor (ADR-0060, phase 2b-3).
 //
 // A channel kit (or the studio) declares a job in a small file: what to
 // install, which files of a unit to send, the command to run per unit, which

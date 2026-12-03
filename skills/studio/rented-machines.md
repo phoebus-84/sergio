@@ -18,16 +18,17 @@ capabilities:
 
 The operator's own machines (ADR-0056, `library/.render/machines.json`) are always
 there. Rented machines are started for one batch and deleted after it
-([ADR-0057](../../docs/adr/0057-disposable-machines-run-batches-on-request.md)).
+([ADR-0060](../../docs/adr/0060-disposable-machines-run-batches-on-request.md)).
 They cost money every second they live.
 
 ## When
 
-- **Only when the operator asks** (names a rented machine or the cloud for this work), or
-  when a standing rule of the series or library allows it. Never on your own initiative:
-  the default is this machine and the operator's fixed workstations.
-- Say the estimate before starting: start-up + work, from the table below, and the
-  machine's price per hour. Check `pva_budget_status` first.
+- **Only when the operator asks** (names a rented machine or the cloud for this work).
+  Never on your own initiative: the default is this machine and the operator's fixed
+  workstations.
+- Every run is approved by the operator with its estimate and cap: start-up + work, from
+  the table below, and the machine's price per hour. Check `pva_budget_status`, then ask
+  with `pva_request_approval`. No standing rule replaces this.
 - **Always say what is cheapest for this job right now**, and how long each option takes:
   this machine and the fixed workstations (free when they answer, see `pva_capability_status`),
   the rented machine the table gives (with today's price and stock from the scan below
@@ -38,11 +39,10 @@ They cost money every second they live.
 ## Which machine for which job
 
 The measured table — job, machine, time with the machine up, cost, the fixed workstation's
-time, fal's price — is [docs/notes/cloud-machines.md](../../docs/notes/cloud-machines.md)
-(Italian copy with the commands: `library/.cloud/README.md`). Read it before choosing. In
-short: GPU models (ACE music, LivePortrait, Wan, Animate, Qwen3-TTS, Blender Cycles) go to
-a RunPod pod, the cheapest GPU that holds the model; Remotion and long CPU renders go to
-an AWS c8a spot instance (fast cores, not a GPU); MiniMax H3 only through fal.
+time, fal's price — is [docs/notes/cloud-machines.md](../../docs/notes/cloud-machines.md).
+Read it before choosing. In short: GPU models (ACE music, LivePortrait, Wan, Animate, Qwen3-TTS, Blender Cycles) go to
+a RunPod pod, the cheapest GPU that holds the model; long CPU renders, and Remotion batches too big for the fixed
+workstation, go to an AWS c8a spot instance (fast cores, not a GPU); MiniMax H3 only through fal.
 
 ## Batches, never one item per machine
 
@@ -58,16 +58,25 @@ Every start pays 1–5 minutes before any work. So:
 
 ## Several runs at once
 
-Independent jobs on different machines run **at the same time**: a Blender scene on one
-GPU, Wan clips on another, a Remotion render on a fixed workstation. Start each in the background, carry
-on with other work, collect results as they come.
+Independent jobs on different machines can run **at the same time**: a Blender scene on one
+GPU, Wan clips on another, a Remotion render on a fixed workstation. Offer it to the
+operator with the summed estimate and caps; if approved, start each in the background,
+carry on with other work, collect results as they come.
 
 - Wait only when a job needs another's output (a render that uses a Wan clip).
-- Before each new run, the sum of the running estimates must fit the budget.
+- The sum of the running estimates must fit the budget.
 
-## How, today
+## How
 
-### Blender: through the tools
+Use the studio's tools, never ad-hoc scripts. They start a **new** machine, send the
+inputs, run the batch, bring back only the results without overwriting, and **delete the
+machine and its disk**, also on errors or interruption. Run in the background; follow the
+progress; never leave a machine running. Remotion on AWS uses the studio's own engine
+through `pva_compose_video` with `hosts`/`assembleOn` naming the started machine.
+
+- Keys stay in the environment (`Runpod_Api_Key`, the AWS profile); never print them.
+
+### Blender
 
 The Blender tools (`pva_blender_render`, `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet`)
 run on a rented machine of `library/.render/machines.json` (one with a `provision` block
@@ -75,27 +84,31 @@ and the `blender` role) when you pass its name as `machine`:
 
 - `pva_blender_render` with `batch: [{ sceneId, blendPath, mode?, settings? }, …]` renders
   every scene of the episode on **one** machine: gather them first.
-- The tool says the estimate first (start + frames, from this library's measured runs,
+- The tool works out the estimate (start + frames, from this library's measured runs,
   else a slow first guess) at the machine's `maxPerHour`, reserves it in the unit's budget
-  and refuses when it does not fit. Then it starts the machine, installs the engine and
-  the pinned Blender (sha256 checked), renders the Eevee scenes side by side (3 per GPU
-  unless the machine's `eeveeProcesses` says otherwise; Cycles one at a time), brings each
-  result back checked, and **deletes the machine**, also on an error or Ctrl-C.
+  and refuses when it does not fit. The reservation is also the run's time limit: the
+  machine is stopped and deleted when the reserved money runs out. Then it starts the
+  machine, installs the engine and the pinned Blender (sha256 checked), renders the Eevee
+  scenes side by side (3 per GPU unless the machine's `eeveeProcesses` says otherwise;
+  Cycles one at a time), brings each result back checked, and **deletes the machine**,
+  also on an error or Ctrl-C.
 - Its answer has `rented`: machine, type, region, seconds, price per hour, cost, and the
   ledger it was recorded in. Every rented run is in `pva_budget_status` under
   `rentedMachines`; a run tied to no unit is in the library's ledger (`pva_budget_status`
   without channel, series and episode).
-- `pva_capability_status` lists rented machines as "started on request" and any
-  leftovers (leases, instances the providers list as ours) with age and cost so far;
-  `pva_rented_machines` lists them and stops a lease the studio started.
+- If the machine could not be shown deleted, the reservation stays open ("machine may be
+  running") and the lease is kept. `pva_capability_status` lists rented machines as
+  "started on request" and any leftovers (leases, instances the providers list as ours)
+  with age and cost so far; `pva_rented_machines` lists them and stops a lease the studio
+  started, settling its real cost against the open reservation.
 
 ### Default executors
 
 Where a job runs when the call does not say comes from settings, never from code:
 `executors:` in the series' `settings.yaml` (a film's scene), then the channel's, then
 `library/.render/executors.json` (`{ "executors": { "blender": "cloud-gpu" } }`). The
-call's `machine` wins. A default that names a rented machine starts it on every such call:
-it is a standing rule the operator set, so follow it, and still say the estimate.
+call's `machine` wins. A default that names a rented machine only chooses the machine: each
+run still needs the operator's approval with its estimate and cap, as above.
 
 ### Declared jobs: `pva_run_job`
 
@@ -120,16 +133,18 @@ songs).
   machine at its cap), cheapest and fastest, plus fixed workstations not measured yet.
   Say it to the operator as the short table, recommend one, call again with `executor`.
   `action: "plan"` asks for it on purpose.
-- **Rented**: the estimate is checked against the budget first (refused, nothing started),
-  then the same door as Blender (`runRented`): reserved, started, installed while the
+- **Rented**: say the estimate and cap and have the operator approve the run; the estimate
+  is checked against the budget first (refused, nothing started), then the same door as
+  Blender (`runRented`): reserved, started, installed while the
   inputs stream, units side by side, results streamed back, always deleted, real cost
   settled. It runs **in the background**: the call returns a `runId`; ask
   `action: "status"` with it. `wait: true` holds the call until it is done.
   `action: "cancel"` with the `runId` stops it: the machine is deleted and what it lived is
-  settled. A status of `unknown` means the studio process running it stopped (a restart):
-  its machine **may still be running** — the status names its lease; `pva_rented_machines`
-  `list` says whether it runs, `stop` with that lease deletes it. Its reservation stays open
-  until then. A status still `running` with a note about another process is Pi's or the MCP
+  settled (a machine that cannot be shown deleted keeps its reservation open, as above). A
+  status of `unknown` means the studio process running it stopped (a restart): its machine
+  **may still be running** — the status names its lease; `pva_rented_machines` `list` says
+  whether it runs, `stop` with that lease deletes it and settles its real cost against the
+  reservation the lease names, open until then. A status still `running` with a note about another process is Pi's or the MCP
   server's run: cancel it there.
 - **Pinned bytes on a rented machine**: a declaration runs there only when every download
   has its `sha256` and every `git` clone a full commit as `ref`; otherwise it is refused
@@ -139,21 +154,14 @@ songs).
 - Every run is measured (`.render/executor-measurements.json`), so the next plan is from
   this installation's numbers.
 
-### Other jobs: the scripts
+### Other jobs
 
 Speech, ComfyUI workflows, Wan/Animate and Remotion on a rented machine do not go through
-`pva_run_job`; neither does a job nobody has declared yet: use the scripts in
-`library/.cloud/` (one per job type, all built on `cloud_gpu.sh`), or declare the job. They start a **new** machine, send the inputs, run
-the batch, bring back only the results without overwriting, and **delete the machine and
-its disk**, also on errors or interruption. Run them in the background; follow their
-progress; never leave a machine running. Remotion on AWS uses the studio's own engine
-through `pva_compose_video` with `hosts`/`assembleOn` naming the started machine. Their
-cost is not in the budget by itself: say it, and add it when the operator asks.
+`pva_run_job`, and a job nobody has declared yet does not run on one until it is declared.
+Tell the operator, and run them where the tools can (this machine, a fixed workstation,
+fal), or declare the job.
 
-- Keys stay in the environment (`Runpod_Api_Key`, the AWS profile); never print them.
-- Each script run uses its own state folder (`CLOUD_GPU_STATE`), so parallel runs do not
-  touch each other.
-- At the end, check nothing of yours is left running and say what it cost.
+At the end, check nothing of yours is left running and say what it cost.
 
 ## Looking for better machines
 

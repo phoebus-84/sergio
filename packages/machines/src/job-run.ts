@@ -1,4 +1,4 @@
-// A batch of a declared job, run on one executor (ADR-0057, phase 2b-3).
+// A batch of a declared job, run on one executor (ADR-0060, phase 2b-3).
 //
 // The executor is anything an `Exec` reaches: this machine (a local shell),
 // a fixed workstation (ssh), or a rented machine (the ssh its lease gives).
