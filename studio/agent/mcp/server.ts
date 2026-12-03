@@ -43,6 +43,7 @@ import {
   type ToolHost,
 } from "./host.js";
 import { SessionState, stateDir } from "./state.js";
+import { PRODUCER_BRIEF } from "../src/producer-brief.js";
 
 export const SERVER_NAME = "pva";
 
@@ -52,15 +53,8 @@ const PROMPT_ARGS = 6;
 /** How often a long tool call reports that it is still working. */
 const HEARTBEAT_MS = 60_000;
 
-export const INSTRUCTIONS = [
-  "Sergio: the pva_* tools produce narrated, illustrated videos in the library",
-  "(channels → series → episodes). For production work load the pva-executive-producer skill",
-  "first; stage skills (write-brief, write-script, compose-video, …) say how to do each stage.",
-  "Paid generation is budgeted per episode: check pva_budget_status before spending.",
-  "Only the operator approves a stage; ask with pva_request_approval.",
-  "When Sergio itself fails (a tool errors or misbehaves), draft an issue with pva_report_issue",
-  "and post it only with the operator's yes; never edit Sergio's own code to work around it.",
-].join(" ");
+/** The producer's brief (src/producer-brief.ts), as the server's instructions to its client. */
+export const INSTRUCTIONS = PRODUCER_BRIEF;
 
 const CHANNEL_INSTRUCTIONS =
   " Studio events arrive as <channel source=\"pva\" kind=\"...\">: kind=review means the operator " +

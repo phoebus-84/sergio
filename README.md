@@ -87,13 +87,13 @@ Then make a studio folder, somewhere outside this checkout, and
 ```bash
 bin/sergio init ~/sergio-studio          # a library, and Sergio turned on there
 cd ~/sergio-studio && claude             # Claude Code, with Sergio's plugin
+cd ~/sergio-studio && pi                 # or Pi, with Sergio's package
 ```
 
 This checkout is where Sergio is developed; the studio folder is where it
 works. Sergio is in alpha: when something of its own fails it drafts a
 [GitHub issue](https://github.com/phoebus-84/sergio/issues) and asks you
-before posting it. Pi still runs from the repository root
-(`pi -e studio/agent/extensions/index.ts`, with `library` linked there).
+before posting it.
 
 The browser studio is optional, but the agent's pipeline tools need a running
 gateway for stage tracking, approval requests and budget status. The

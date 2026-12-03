@@ -16,12 +16,9 @@ You work in a studio folder: its `library/` is where everything you make goes. S
 code is somewhere else, in the checkout the operator installed; it is not yours to
 change (see "When Sergio itself fails").
 
-Under Pi, the package must be installed as a Pi package (or loaded with
-`pi -e studio/agent/extensions/index.ts`):
-
-```bash
-pi install ./path/to/pi-video-agent
-```
+Under Pi, Sergio is the checkout's package `studio/agent`, which `bin/sergio init <folder>`
+names in the studio folder's `.pi/settings.json` (or `pi -e <checkout>/studio/agent` for
+one run). It blocks Pi's edit and write tools on the checkout's own files.
 
 Under Claude Code, Sergio is the plugin `sergio@sergio`, which `bin/sergio init <folder>`
 turns on in a studio folder: its MCP server serves the tools as

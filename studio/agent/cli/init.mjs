@@ -8,13 +8,13 @@
 // folder only, so a session anywhere else (this repository above all) never
 // gets the producer's tools.
 //
-//   sergio init [folder] [--library=<path>] [--only=claude-code]
+//   sergio init [folder] [--library=<path>] [--only=claude-code,pi]
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { engineRoot } from "./engine.mjs";
 
 /** Tools that only read: allowed without asking in a studio folder. */
@@ -62,10 +62,10 @@ function run(command, args, cwd) {
 }
 
 /**
- * Add rules to a settings file's permissions, keeping everything it says.
+ * Change a JSON settings file in place, keeping everything else it says.
  * Returns false when the file is there but is not JSON this can safely edit.
  */
-export function mergePermissions(path, { allow = [], deny = [] }) {
+function editSettings(path, change) {
   let settings = {};
   if (existsSync(path)) {
     try {
@@ -75,14 +75,42 @@ export function mergePermissions(path, { allow = [], deny = [] }) {
     }
     if (!settings || typeof settings !== "object" || Array.isArray(settings)) return false;
   }
-  const permissions = (settings.permissions ??= {});
-  for (const [key, rules] of [["allow", allow], ["deny", deny]]) {
-    const have = Array.isArray(permissions[key]) ? permissions[key] : [];
-    permissions[key] = [...have, ...rules.filter((rule) => !have.includes(rule))];
-  }
+  change(settings);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify(settings, null, 2) + "\n");
   return true;
+}
+
+function union(have, add) {
+  const list = Array.isArray(have) ? have : [];
+  return [...list, ...add.filter((item) => !list.includes(item))];
+}
+
+/** Add rules to a Claude Code settings file's permissions. */
+export function mergePermissions(path, { allow = [], deny = [] }) {
+  return editSettings(path, (settings) => {
+    const permissions = (settings.permissions ??= {});
+    permissions.allow = union(permissions.allow, allow);
+    permissions.deny = union(permissions.deny, deny);
+  });
+}
+
+/** Where Pi is: on PATH, or where Bun and the usual installers put it (as the gateway looks). */
+function findPi(env = process.env) {
+  const home = env.HOME ?? "";
+  const candidates = [
+    ...(env.PATH ?? "").split(delimiter).filter(Boolean).map((dir) => join(dir, "pi")),
+    join(home, ".bun", "bin", "pi"),
+    join(home, ".local", "bin", "pi"),
+  ];
+  return candidates.find((path) => {
+    try {
+      accessSync(path, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
 const claudeCode = {
@@ -155,8 +183,61 @@ function isDirectory(path) {
   }
 }
 
+const pi = {
+  name: "pi",
+  label: "Pi",
+  start: "pi",
+  enable(studio, root) {
+    if (!findPi()) return { skipped: "pi was not found on PATH or in ~/.bun/bin" };
+    // A local package loads in place: the extension, and the skills compose bundled.
+    const settings = join(studio, ".pi", "settings.json");
+    const elsewhere = otherSergioPackage(settings, join(root, "studio", "agent"));
+    if (elsewhere) {
+      return {
+        skipped:
+          `this folder's Pi already loads Sergio from another checkout (${elsewhere}). ` +
+          `To use this one: remove it from ${settings}, then run init again.`,
+      };
+    }
+    const merged = editSettings(settings, (s) => {
+      s.packages = union(s.packages, [join(root, "studio", "agent")]);
+    });
+    if (!merged) return { failed: `${settings} is not JSON, left as it is` };
+    return { done: "package studio/agent on in this folder (Pi asks once to trust it)" };
+  },
+};
+
+/**
+ * A Sergio package other than `mine` that a Pi settings file loads: a local
+ * package whose package.json is Sergio's agent. Pi would load both.
+ */
+function otherSergioPackage(settings, mine) {
+  let packages;
+  try {
+    packages = JSON.parse(readFileSync(settings, "utf-8")).packages;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(packages)) return null;
+  const me = realpathOr(mine);
+  for (const entry of packages) {
+    const source = typeof entry === "string" ? entry : entry?.source;
+    if (typeof source !== "string" || /^(npm|git|github|https?|ssh|builtin):/.test(source)) continue;
+    const local = source.replace(/^file:\/\//, "").replace(/^~(?=\/|$)/, homedir());
+    for (const path of isAbsolute(local) ? [local] : [resolve(dirname(settings), local), resolve(dirname(dirname(settings)), local)]) {
+      try {
+        if (JSON.parse(readFileSync(join(path, "package.json"), "utf-8")).name !== "@studio/agent") continue;
+      } catch {
+        continue;
+      }
+      if (realpathOr(path) !== me) return path;
+    }
+  }
+  return null;
+}
+
 /** The harnesses init knows, in the order it turns them on. */
-export const HARNESSES = [claudeCode];
+export const HARNESSES = [claudeCode, pi];
 
 function realpathOr(path) {
   try {
@@ -243,7 +324,7 @@ export async function init(args, out = process.stdout) {
   if (started.length > 0) {
     lines.push(`Start Sergio there:  cd ${quote(studio)} && ${started.join("   (or)  ")}`);
   } else {
-    lines.push("No harness was turned on: install Claude Code, then run sergio init again.");
+    lines.push("No harness was turned on: install Claude Code or Pi, then run sergio init again.");
   }
   out.write(lines.join("\n") + "\n");
 }

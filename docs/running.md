@@ -48,25 +48,30 @@ tree, it is authoritative about the wrong episode.
 
 ## 1. Agent alone — the normal way to work
 
-From the repository root:
+In a studio folder ([Install → Alpha](install.md#alpha-install-sergio)):
 
 ```bash
-pi -e studio/agent/extensions/index.ts
+bin/sergio init ~/sergio-studio    # once, from the checkout
+cd ~/sergio-studio && pi
 ```
 
-That drops you into Pi's TUI with the studio extension loaded: the production
-tools and the slash commands below. Add a prompt to go straight to work, or
-`-p` for one non-interactive answer:
+`sergio init` names the checkout's Pi package, `studio/agent`, in the folder's
+`.pi/settings.json`; Pi asks once to trust the folder, then loads it in place:
+the production tools, the slash commands below and the producer's skills
+(the bundle compose writes in `plugin/skills`, never `skills/development`).
+The package also gives Pi the producer's brief, and blocks Pi's edit and write
+tools on the checkout's files outside the library: Pi asks nothing before a
+tool runs, so the extension does. Add a prompt to go straight to work, or `-p`
+for one non-interactive answer:
 
 ```bash
-pi -e studio/agent/extensions/index.ts -p "list the channels in the library"
+pi -p "list the channels in the library"
 ```
 
-To avoid retyping the flag, install the package once:
+To try it without a studio folder's settings, load the package for one run:
 
 ```bash
-pi install ./studio/agent     # then just: pi
-pi list                       # confirm it is registered
+pi -e /path/to/sergio/studio/agent
 ```
 
 ### Slash commands
