@@ -18,7 +18,7 @@
 #   2. clones Sergio into --dir at the newest release tag (or --ref), or, when
 #      --dir is a checkout it made before, runs `sergio update` there;
 #   3. installs the runtimes (mise install) and the dependencies (bun install);
-#   4. checks the machine (npm run doctor): it reports, it installs nothing;
+#   4. checks the machine (bun run doctor): it reports, it installs nothing;
 #   5. makes a studio folder (sergio init --studio, linking --library).
 # It never asks for a password and installs nothing outside --dir and --studio
 # but what mise and bun put in their own folders.
@@ -121,9 +121,9 @@ fi
 
 # ── 4. The machine ─────────────────────────────────────────────────────────
 
-say "Checking this machine (npm run doctor) …"
-if ! in_checkout npm run doctor; then
-  warn "npm run doctor found something missing (above): Sergio runs without it, but not the tools that need it."
+say "Checking this machine (bun run doctor) …"
+if ! in_checkout bun run doctor; then
+  warn "bun run doctor found something missing (above): Sergio runs without it, but not the tools that need it."
 fi
 
 # ── 5. The studio folder ───────────────────────────────────────────────────

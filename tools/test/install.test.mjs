@@ -1,7 +1,7 @@
 // install.sh: one line puts Sergio on a machine — a checkout at the newest
 // release, its runtimes and dependencies, a check of the machine, and a
 // studio folder. Run here against a local repository with two releases and
-// stand-in uname, mise, bun and npm that record what they were asked.
+// stand-in uname, mise and bun that record what they were asked.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -44,8 +44,7 @@ function fixture(t) {
   mkdirSync(stubs);
   script(join(stubs, "uname"), `if [ "$1" = "-m" ]; then echo arm64; else echo "\${STUB_UNAME:-Darwin}"; fi`);
   script(join(stubs, "mise"), `echo "mise $*" >> "${log}"\nif [ "$1" = "exec" ]; then shift; [ "$1" = "--" ] && shift; exec "$@"; fi\nexit 0`);
-  script(join(stubs, "bun"), `echo "bun $*" >> "${log}"`);
-  script(join(stubs, "npm"), `echo "npm $*" >> "${log}"\nexit \${STUB_NPM_STATUS:-0}`);
+  script(join(stubs, "bun"), `echo "bun $*" >> "${log}"\nif [ "$1 $2" = "run doctor" ]; then exit \${STUB_DOCTOR_STATUS:-0}; fi`);
   return { dir, log, remote, stubs };
 }
 
@@ -67,7 +66,7 @@ test("installs the newest release, its runtimes and dependencies, checks the mac
   assert.equal(git(checkout, "describe", "--tags", "--exact-match", "HEAD"), "v0.2.0");
   assert.ok(!existsSync(join(checkout, "unreleased.txt")), "work after the release is not installed");
   const seen = calls(f);
-  const order = ["mise trust", "mise install", "bun install --frozen-lockfile", "npm run doctor", `sergio init ${studio}`];
+  const order = ["mise trust", "mise install", "bun install --frozen-lockfile", "bun run doctor", `sergio init ${studio}`];
   let at = -1;
   for (const step of order) {
     const next = seen.findIndex((line, i) => i > at && line.includes(step));
@@ -94,9 +93,9 @@ test("passes --library to the studio, installs another release with --ref, and c
 
 test("goes on when the machine check finds something missing, and says so", (t) => {
   const f = fixture(t);
-  const run = install(f, [`--dir=${join(f.dir, "sergio")}`, "--no-studio"], { STUB_NPM_STATUS: "1" });
+  const run = install(f, [`--dir=${join(f.dir, "sergio")}`, "--no-studio"], { STUB_DOCTOR_STATUS: "1" });
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout + run.stderr, /npm run doctor/);
+  assert.match(run.stdout + run.stderr, /bun run doctor/);
 });
 
 test("runs on Linux with a word that it is experimental there, and refuses other systems", (t) => {
