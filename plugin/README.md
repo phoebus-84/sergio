@@ -12,7 +12,8 @@ machine by `npm run compose` (which `bun install` runs):
 
 | | |
 |---|---|
-| `.claude-plugin/plugin.json` | the manifest — tracked |
+| `.claude-plugin/plugin.json` | the manifest Claude Code reads — tracked |
+| `plugin.json` | the portable manifest Codex reads — tracked |
 | `skills/` | the producer's skills, from `skills/shared`, `skills/studio` and `studio/agent/skills`; never `skills/development` |
 | `.mcp.json` | the `pva` server: `bin/sergio mcp`, run in the studio folder |
 | `hooks/hooks.json` | `bin/sergio hook session-start` and `hook inbox` |
@@ -25,3 +26,7 @@ developed, not where it works.
 
 Claude Code loads a plugin from a local marketplace in place, so after
 `git pull` and `bun install` the next session already runs the new code.
+Codex keeps a copy of it, so run `sergio init` on the studio folder again.
+Codex reads the root marketplace through `.agents/plugins/marketplace.json`,
+and its `pva` server is declared in the studio folder's `.codex/config.toml`
+rather than here: Codex names no project folder to a plugin's server.

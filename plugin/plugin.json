@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "sergio",
+  "description": "Sergio, a studio for video made with AI agents: produce narrated, illustrated videos and films in a library, stage by stage, with a person approving each stage.",
+  "author": {
+    "name": "phoebus-84",
+    "url": "https://github.com/phoebus-84"
+  },
+  "homepage": "https://phoebus-84.github.io/video-studio-site/",
+  "repository": "https://github.com/phoebus-84/sergio",
+  "license": "AGPL-3.0-only",
+  "keywords": ["video", "film", "animation", "narration", "production"],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Sergio",
+        "shortDescription": "A studio for video made with AI agents",
+        "developerName": "phoebus-84",
+        "category": "Productivity",
+        "websiteURL": "https://phoebus-84.github.io/video-studio-site/"
+      }
+    }
+  }
+}

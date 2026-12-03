@@ -192,6 +192,101 @@ describe("sergio init", () => {
     expect(out.stdout).toMatch(/&& claude\s+\(or\)\s+pi/);
   });
 
+  it("turns Codex's plugin and the pva server on in the folder, and the plugin off everywhere else", () => {
+    const codexHome = join(dir, "codex-home");
+    mkdirSync(codexHome);
+    writeFileSync(join(codexHome, "config.toml"), 'model = "gpt"\n');
+    // Like the real one, `plugin add` turns the plugin on for every folder.
+    writeFileSync(
+      join(fakeBin, "codex"),
+      `#!/bin/sh
+echo "$(pwd) $*" >> "${log}"
+if [ "$1 $2" = "plugin add" ] && ! grep -q 'sergio@sergio' "$CODEX_HOME/config.toml"; then
+  printf '\\n[plugins."sergio@sergio"]\\nenabled = true\\n' >> "$CODEX_HOME/config.toml"
+fi
+exit 0
+`,
+    );
+    chmodSync(join(fakeBin, "codex"), 0o755);
+    const studio = join(dir, "studio");
+    mkdirSync(join(studio, ".codex"), { recursive: true });
+    writeFileSync(join(studio, ".codex", "config.toml"), 'approval_policy = "on-request"\n');
+
+    for (let run = 0; run < 2; run++) {
+      const out = init([studio, "--only=codex"], { CODEX_HOME: codexHome });
+      expect(out.status).toBe(0);
+      expect(out.stdout).toContain("Codex: plugin sergio@sergio and the pva server on");
+    }
+    expect(calls()).toContain(`${studio} plugin marketplace add ${ROOT}`);
+    expect(calls()).toContain(`${studio} plugin add sergio@sergio`);
+
+    const user = readFileSync(join(codexHome, "config.toml"), "utf-8");
+    expect(user).toContain('model = "gpt"');
+    expect(user).toMatch(/\[plugins\."sergio@sergio"\]\nenabled = false/);
+
+    const project = readFileSync(join(studio, ".codex", "config.toml"), "utf-8");
+    expect(project).toContain('approval_policy = "on-request"');
+    expect(project.match(/sergio init: begin/g)).toHaveLength(1);
+    expect(project).toContain('plugins."sergio@sergio".enabled = true');
+    expect(project).toContain(`mcp_servers.pva.args = [${JSON.stringify(join(ROOT, "bin", "sergio"))}, "mcp"]`);
+    expect(project).toContain(`mcp_servers.pva.cwd = ${JSON.stringify(studio)}`);
+    // Dotted keys at the top, no table: a key written after the block is still the file's own.
+    expect(project.startsWith("# sergio init: begin")).toBe(true);
+    expect(project.split("\n").some((line) => /^\s*\[/.test(line))).toBe(false);
+  });
+
+  it("moves an older block to the top, and leaves alone a Codex config that already declares the server or the plugin", () => {
+    writeFileSync(join(fakeBin, "codex"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(fakeBin, "codex"), 0o755);
+    const codexHome = join(dir, "codex-home");
+    mkdirSync(codexHome);
+    const studio = join(dir, "studio");
+    mkdirSync(join(studio, ".codex"), { recursive: true });
+    const config = join(studio, ".codex", "config.toml");
+    // An older init appended its block, tables included, at the end.
+    writeFileSync(config, 'model = "gpt"\n\n# sergio init: begin (old)\n[mcp_servers.pva]\ncommand = "node"\n# sergio init: end\nsandbox = "x"\n');
+    expect(init([studio, "--only=codex"], { CODEX_HOME: codexHome }).status).toBe(0);
+    const moved = readFileSync(config, "utf-8");
+    expect(moved.startsWith("# sergio init: begin")).toBe(true);
+    expect(moved.match(/sergio init: begin/g)).toHaveLength(1);
+    expect(moved).toContain('model = "gpt"');
+    expect(moved).toContain('sandbox = "x"');
+    expect(moved.split("\n").some((line) => /^\s*\[/.test(line))).toBe(false);
+
+    for (const table of ["[mcp_servers.pva]", '[plugins."sergio@sergio"]', "[mcp_servers]"]) {
+      const before = `${table}\ncommand = "mine"\n`;
+      writeFileSync(config, before);
+      const out = init([studio, "--only=codex"], { CODEX_HOME: codexHome });
+      expect(out.status).toBe(0);
+      expect(out.stdout).toMatch(/Codex: skipped, .*already declares/);
+      expect(readFileSync(config, "utf-8")).toBe(before);
+    }
+  });
+
+  it("reads Codex's marketplace list however it prints the folder", () => {
+    const other = join(dir, "elsewhere");
+    mkdirSync(other);
+    const codexHome = join(dir, "codex-home");
+    mkdirSync(codexHome);
+    const fake = (listing: string) => {
+      writeFileSync(
+        join(fakeBin, "codex"),
+        `#!/bin/sh\necho "$(pwd) $*" >> "${log}"\nif [ "$1 $2 $3" = "plugin marketplace list" ]; then printf '%s\\n' '${listing}'; fi\nexit 0\n`,
+      );
+      chmodSync(join(fakeBin, "codex"), 0o755);
+    };
+    for (const listing of [`sergio  ${other}`, `sergio: ${other} (local)`, `- sergio (${other})`, `  * sergio   path=${other}`]) {
+      fake(listing);
+      const out = init([join(dir, "studio"), "--only=codex"], { CODEX_HOME: codexHome });
+      expect(out.stdout, listing).toMatch(/Codex: skipped, .*another checkout/);
+    }
+    for (const listing of [`sergio  ${ROOT}`, `sergio-other  ${other}`, "sergio  /no/such/folder"]) {
+      fake(listing);
+      const out = init([join(dir, "studio"), "--only=codex"], { CODEX_HOME: codexHome });
+      expect(out.stdout, listing).toContain("Codex: plugin sergio@sergio and the pva server on");
+    }
+  });
+
   it("leaves alone a Pi studio that loads Sergio from another checkout", () => {
     // Two Sergio packages in one folder: Pi would load both, or fail on the one that moved.
     writeFileSync(join(fakeBin, "pi"), "#!/bin/sh\nexit 0\n");
