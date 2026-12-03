@@ -123,6 +123,17 @@ never saved over: an episode appends the rig and animates a copy.
      short jacket and an A-pose, three.
    - **Ask for a tall picture.** A standing figure on a square canvas loses
      its cap and its boots: `outputWidth: 1024, outputHeight: 1536`.
+   - **Draw it to have a face**, when it will speak. By default the picture
+     the model is made from is the approved one with its face left off —
+     skin where the eyes, brows and mouth go — and the face is drawn on the
+     head afterwards (`pva_make_face`), placed by `landmarks` read off the
+     approved picture. A model made from a painted face carries it sculpted
+     (bumps for eyes, a groove for a mouth) and painted into its normal map:
+     the drawn face covers it, but a groove shows in a close-up. The
+     operator may want the face painted on the model all the same: then
+     make it so. A character that is not a person — a lamp, a fish — says
+     in its `character.md` whether it speaks and with what ("it does not
+     speak", "it speaks without a mouth") and where its front is.
 2. **A model** from that picture: `pva_generate_model { channel, series,
    episode, modelId, imagePath, texture }`. It is paid per model and goes
    through the episode's budget, so approve the picture first. It answers
@@ -279,6 +290,32 @@ never saved over: an episode appends the rig and animates a copy.
 A form lists a clip as an action only when the clip has been played and
 looked at.
 
+**A face, for a character that speaks.** A face is drawn by code on the
+head, not sculpted: eyes as beads, brows, a mouth that makes the shape of
+each sound (the studio-9 mouths), feelings (neutral, happy, sad, angry,
+surprised, asking), a look, a blink — the same face for every form, moved by
+one face timeline (ADR-0059).
+- `pva_make_face { channel, series, episode, rigPath | role }`: local, free.
+  It finds the eyes, brows and mouth painted on the head (or places them by
+  a toy's proportions on a head with nothing painted, and says so), keeps
+  the face in `artifacts/face/<name>/` and renders its sheet: every mouth
+  from the front and three quarters, every feeling, nine looks, four views,
+  and the front picture with what was found marked.
+- **Read the sheet.** The numbers say where to look: whether the face was
+  found or placed, whether both brows were found, whether the skin's mask
+  spills onto hair or clothes, how far the head can turn from the camera
+  before its mouth is seen at less than half its size (`holdsTo`: keep a
+  speaking face within it — the shot tools warn of a line said past it; a set
+  of profile features is not made yet), how
+  far the painted eyes stand out
+  of the head. A face placed wrong is made again with `landmarks`: the eyes
+  (and the mouth) as `[x, y]` shares of the front picture from its top left.
+- **Release it with the rig.** `pva_release_model { …, modelPath, face }`
+  for a rig of the episode, or `pva_release_model { channel, series,
+  episode, character, face }` for a rig already released: a new release,
+  copied from the one the face was made on, with the face. The form then
+  lists its `mouths`, its feelings in `expressions`, and `gaze`.
+
 5. **A release, in one step.** `pva_release_model { channel, series,
    episode, modelPath, character, height }` takes the rig — or a model with
    no skeleton — from the episode that made it and makes it the
@@ -321,7 +358,11 @@ looked at.
    Then give it a role: `pva_cast { channel, series, role, character }`.
 
 6. **A shot.** `pva_rig_shot { channel, series, episode, shotId, role,
-   clip, camera, framing }` films the character playing one of its clips:
+   clip, camera, framing }` films the character playing one of its clips.
+   A character with a face wears it, at rest and blinking; `says: <take>`
+   makes it say an aligned take (the shot lasts as long, the take is kept
+   beside the clip as `<shotId>.speech.wav`, and the tool says how the mouth
+   followed the voice), `feels` and `looks` give it a feeling and a look. It is
    local, free, a couple of dozen seconds for a few seconds of film. It
    lands in `assets/video/<shotId>.mp4` with no sound, as generated clips
    do, and goes on a timeline or in a cut like any other. Like
@@ -357,6 +398,11 @@ looked at.
    - **Who.** Each player is a `role` of the cast, or a `rigPath` still in
      the episode. Release each at its own `height` first: a child of 0.95
      beside a man of 1.7 is in proportion only then.
+   - **What they say.** An act `says` an aligned take; `feels` and `looks`
+     (the camera, a direction, or another player by name: the eyes go 25°,
+     the head turns for the rest) hold from that act on. Each mouth is
+     measured apart; the takes are laid on one `<shotId>.speech.wav` at the
+     moments their acts begin. On a `.blend` set give `fps`.
    - **Where.** A stage is laid out as it is seen from the front: x to the
      right, y away from the audience, in metres. A place is a mark of the
      set by name, or `"x, y"`. `turn` is in degrees — 0 faces the audience,
@@ -378,8 +424,44 @@ looked at.
      walk measured 0.70 m/s on a figure one metre tall and 0.83 on the same
      figure at 1.2. Give `seconds` to a way only when the shot needs it
      sooner, and expect to be told the feet slide. A clip that carries the
-     body by itself is kept on the way. The floor is followed: a step up
-     onto a pavement is taken where it is.
+     body by itself is kept on the way.
+   - **A walk finds its way.** It goes straight when nothing stands there;
+     otherwise round what does: a thing of the set from knee height up, and
+     a player who goes nowhere in the shot. It steps onto what is no higher
+     than 18% of its own height (a kerb, a stair) and keeps off the edge of
+     a step when there is room beside. The act's line says what it went
+     round and how long the way was. With no way round within four metres,
+     or with someone standing where it is sent, the shot is refused and
+     what stands there is named: send it by a place first, one act for
+     each, or move the thing. A player that moves is in nobody's way: two
+     that cross are still told they stood in one place.
+   - **A hand on something: `reach`.** `reach: { with: "right hand", mark:
+     "handle" }` in an act brings the middle of that hand to a mark of the
+     set and keeps it there while the act lasts, over what the clip does;
+     `object: "door"` goes for the nearest of a thing of the set, by its
+     object's name; `player: "child", part: "right shoulder"` for a part of
+     another player — a hand or a foot, a shoulder (on top of it), or the
+     nearest of its head, body, an upper arm or a leg. It comes in 0.4 s
+     and goes back in 0.4 s; `after` and `seconds` place it inside the act;
+     the same reach in the next act stays on, so two walk hand in hand.
+     Two hands that reach for each other meet between the two, at the
+     height of a hanging elbow: a handshake. Feet reach too (`left foot`).
+     One of `reach`, `take` and `put` in an act.
+   - **A thing carried: `take` and `put`.** `take: { object: "can", with:
+     "right hand" }` brings the hand to a thing of the set, which from then
+     goes where the hand goes, through every act that follows, a walk
+     among them. `put: { object: "can", at: "shelf" }` puts it down by its
+     lowest point on a mark, or on the floor at `"x, y"`, and it stays. One
+     player takes a thing from another's hand: the one who has it reaches
+     for the other's hand, and the other takes it in an act that starts
+     once that reach is on.
+   - **An arm is as long as it is.** Nothing stretches: a hand stops as far
+     short as the arm is short, and the line says how far, how far the
+     thing was from the shoulder and how long the arm is (a toy-like figure
+     1.2 m tall has an arm of 33 cm). Stand the player within reach — send
+     it to a place in metres beside the thing — and film again. A hand
+     that stays more than a twentieth of the body's height from a thing
+     does not take it: the thing is left where it was, and that is said.
    - **The set** is a `.blend` of the episode, made as any Blender scene is
      (`blender-scene`): in metres, z up, its front towards -y, with no
      character in it. An object named `mark.<name>` is a place called
@@ -398,13 +480,22 @@ looked at.
      between it and the camera; pairs that came to stand in one place; a
      body moved faster or slower than its feet step; a part of a body that
      went into another of it, how many centimetres and when, marked from 5%
-     of its height. Then look at the film:
-     a hand through a wall, a look that misses the other's face, a light
-     that flatters nobody are seen, not measured.
-   - **What it does not do.** Nobody touches anything: no hand on a door, no
-     object carried, no two bodies in contact. No face moves. A player
-     walks in straight lines from place to place. For those, the scene is
-     still built by hand in Blender.
+     of its height; its skin through a thing of the set (an arm through a
+     post it passes, a body stood in a wall), the same way; for each reach,
+     take and put, how far the middle of the hand stayed from where it was
+     to be; and what was carried, by whom, from when, and where it was
+     left. A reach that bends an arm through its own body shows among the
+     parts gone into each other: move the player so the thing is before
+     it, not behind. Then look at the film: fingers that do not close on
+     what they hold, a hand in someone else's body, a look that misses the
+     other's face, a light that flatters nobody are seen, not measured.
+   - **What it does not do.** Hands do not close: a thing held lies against
+     the middle of the hand, and the fingers stay as the clip has them. The
+     body does not lean or step to reach, and the hand keeps its clip's
+     turn at the wrist. Nothing is pushed, opened or thrown: a door that
+     opens is moved by the set. A way is found once, before the shot: it
+     does not avoid a player that moves. No face moves. For those, the
+     scene is still built by hand in Blender.
 
 A model is made in an episode, where the budget is, and lands in
 `assets/models/`. `pva_release_model` (step 5) makes it the character's: do

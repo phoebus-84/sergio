@@ -66,9 +66,11 @@ there in Italian, same table); the full reports are in `library/production-tests
   NVIDIA GPU: Vulkan wants VK_EXT_headless_surface, EGL finds no display; Vulkan in chrome-for-testing hangs). Even
   then the drawing takes 132 s against 14 s on a fixed workstation: the bottleneck is CPU speed per core, not the GPU. Rejected.
   The FFmpeg pinned in `packages/render-worker/engine.env` (n9.0.2) no longer exists upstream: the pin needs a bump.
-- **Remotion in the cloud was rejected** (2026-11-27/28): AWS CPU-only is 2× slower than the fixed workstation; on RunPod
+- **Remotion in the cloud loses for a single render** (2026-11-27/28): AWS CPU-only is 2× slower than the fixed workstation, with minutes of start; on RunPod
   Chrome does not see the GPU inside the container (177 s); AWS Lambda timed out (0,75 $ for no video). Untested
-  candidate: AWS g6e.16xlarge spot (L40S + 64 vCPU, ~2 $/h), the GPU quota is missing.
+  candidate: AWS g6e.16xlarge spot (L40S + 64 vCPU, ~2 $/h), the GPU quota is missing. What changed afterwards (ADR-0060): large spot CPU instances are worth it for **batches**,
+  where one start is shared by many renders and the fixed workstation would be busy for hours (the 90-minute long
+  took ~24 min for ~0,60 $ against ~56 min); a single render stays on the fixed workstation.
 - **Wan Animate**: DWPose must use the torchscript detector (`yolox_l.torchscript.pt`). The onnx one falls back to the
   CPU (current onnxruntime-gpu wants CUDA 13): ~3 s a frame instead of ~10 ms, and a replace run stopped after
   20 min without a video. SageAttention + `--fast` add ~12% on Wan turbo.

@@ -6,6 +6,7 @@ import { registerRoutes } from "./routes/index.js";
 import { EventStreamManager } from "./events/bus.js";
 import { PiProcessManager } from "./rpc/process-manager.js";
 import { ClaudeSessionManager } from "./rpc/claude-manager.js";
+import { agentGatewayUrl } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
 import { registerEditorRoutes, registerChannelFileRoutes, registerSeriesFileRoutes } from "./routes/editor.js";
@@ -166,9 +167,12 @@ export async function createGateway(
   // throwaway manager per request and never spawn anything. Pi unless
   // AVG_AGENT_BACKEND=claude, which runs the same tools under the Claude
   // Agent SDK instead.
+  // The agents reach this gateway with its own token: the folders they start
+  // in hold none, and a .env may hold an old one (#118).
+  const gateway = { url: agentGatewayUrl(config.host, config.port), token };
   const piManager: AgentSessionManager = agentBackendFrom() === "claude"
-    ? new ClaudeSessionManager({ libraryRoot, bus: events.bus })
-    : new PiProcessManager({ libraryRoot, bus: events.bus });
+    ? new ClaudeSessionManager({ libraryRoot, bus: events.bus, gateway })
+    : new PiProcessManager({ libraryRoot, bus: events.bus, gateway });
   piManager.start();
 
   // ── Adapter bridge health ──────────────────────────────────────────────

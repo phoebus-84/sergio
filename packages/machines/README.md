@@ -1,7 +1,7 @@
 # machines
 
 The operator's machines, declared once (ADR-0056), rented ones included
-(ADR-0057). The package says which machines exist, how SSH reaches each, what
+(ADR-0060). The package says which machines exist, how SSH reaches each, what
 each is for, and in which order to use them. It answers two questions:
 
 - **Where do I run role X?** `place(machines, role, probe)` gives the first
@@ -59,7 +59,7 @@ are comments.
 
 ## Rented machines
 
-A machine with a `provision` block is rented (ADR-0057): a RunPod pod or an
+A machine with a `provision` block is rented (ADR-0060): a RunPod pod or an
 AWS instance that exists only while a tool that names it runs, and costs money
 every second it lives. It has no `ssh`: its provider gives an address when it
 starts. **Routing never picks it**: a `prefer` list that names it is refused,
@@ -116,14 +116,23 @@ never kept.
 | | `diskGb` | The container disk, deleted with the pod (required). |
 | | `env` | Variables for the pod. A name that looks like a secret (`*KEY*`, `*TOKEN*`, …) is refused. |
 | | `regions`, `excludeRegions` | Data centres it may land in, and never in. A pod that lands outside is deleted at once. |
-| | `cloud`, `minCudaVersion`, `graphics`, `user`, `api` | `SECURE` (default) or `COMMUNITY`; a CUDA floor; OpenGL/EGL in the container; the SSH user (`root`); the API's base URL. |
+| | `cloud`, `minCudaVersion`, `graphics`, `user`, `api` | `SECURE` (default) or `COMMUNITY`; a CUDA floor; OpenGL/EGL in the container; the SSH user (`root`); the API's base URL (https only: the key is sent to it). The lease records the API a pod was created at, and the pod is stopped through it; a 404 counts as gone only when that API's list of pods agrees. |
 | `aws` | `type` or `types` | Instance types, in order. |
-| | `market` | `spot` or `on-demand` (default). On-demand needs `pricePerHour`, the price as the operator read it; a spot price is read from AWS. |
+| | `market` | `spot` or `on-demand` (default). On-demand needs `pricePerHour`, the price as the operator read it: one number for one type, else one per type (`{ "c8a.12xlarge": 0.9, "c8a.24xlarge": 1.8 }`), each held to `maxPerHour` and recorded in the lease. A spot price is read from AWS. |
 | | `zones` | `"auto"`: every zone of the region, cheapest spot price first; or zones in order; absent: AWS picks. A zone over `maxPerHour` is not tried; one without capacity passes to the next. A spot request carries `maxPerHour` as its `MaxPrice`. |
 | | `image`, `baseImage` | An AMI id, or one per region; or `"auto"`/absent: this installation's prepared image for the region, else `baseImage`, else the latest Ubuntu 24.04 LTS for the type's architecture (`AWS_BASE_IMAGE`). |
 | | `diskGb` | The root disk, deleted with the instance; absent: the image's size. |
 | | `region` or `regions` | Tried in order. |
-| | `user`, `keyName`, `securityGroups`, `profile` | The SSH user the image lets in; the EC2 key pair; security groups; the aws CLI profile. |
+| | `user`, `keyName`, `securityGroups`, `profile` | The SSH user the image lets in; the EC2 key pair (absent: the caller's public key is let in through cloud-init); security groups (required: one must let tcp 22 in, checked before anything is launched); the aws CLI profile. |
+
+An AWS instance launches with `instance-initiated-shutdown-behavior=terminate`,
+and with `maxSeconds` it gets a timer of its own (`shutdown -h`, 15 minutes
+past the limit): a machine whose controller died still ends. A create request
+(RunPod's POST, `run-instances`) is never aborted: its answer holds the id, so
+an abort is honoured once the instance is recorded, by deleting it. EC2 may
+answer `InvalidInstanceID.NotFound` for an instance it just launched: a stop
+believes it only for an instance older than two minutes, or after asking for
+two minutes.
 
 Credentials never go in the file. RunPod's key is read from `Runpod_Api_Key`,
 else `RUNPOD_API_KEY`, and sent only in the `Authorization` header. AWS uses the
@@ -148,10 +157,16 @@ const done = await withRentedMachine(machines, "cloud-gpu", async ({ exec, desti
   (`stop-unverified` otherwise, and the lease stays), removes the lease and
   returns `{ seconds, cost }`, cost = seconds × price.
 - `withRentedMachine` starts, waits for SSH (`true`, over an `Exec` with the
-  machine's port and a known-hosts file of its own), runs the work, and
-  always deletes: on success, on a throw, on SIGINT/SIGTERM/SIGHUP. On a
-  signal the work's `signal` is aborted and the machine deleted at once; then,
-  if nothing else listens to that signal, the process exits as it would have.
+  machine's port and a known-hosts file of its own; `sshTries`,
+  `sshIntervalMs`, and no longer than `sshWaitSeconds`, default 600), runs the
+  work, and always deletes: on success, on a throw, on SIGINT/SIGTERM/SIGHUP,
+  and past `maxSeconds`. On a signal the work's `signal` is aborted and the
+  machine deleted at once; then, if nothing else listens to that signal, the
+  process exits as it would have, after telling `report` (default stderr) of a
+  machine it could not show deleted. Past `maxSeconds` (counted from the call)
+  the work's `signal` is aborted with `time-limit`, the machine deleted at
+  once, and the call rejects with `time-limit`, without waiting for work that
+  ignores its signal.
 - `leftovers(machines, { stateDir })` lists the leases still on disk and every
   instance a provider lists as ours (named `av-<machine>`, tagged
   `av-machine=<machine>` on AWS), each marked `leased` or not. A provider that
@@ -180,7 +195,13 @@ its fingerprint is not the one asked for: rebuilding or updating it is the
 caller's call), else the base image (`source: "base"`: the role installs at
 start, a few minutes slower, never blocked). `fingerprint(parts)` hashes an
 install recipe's files; `recordImage(file, record)` replaces the record of the
-same provider, place and recipe and hands back the old one, to delete.
+same provider, place and recipe and hands back the old one, to delete. In the
+same write the old image moves to the file's `retired` list, where it stays
+until its deletion is confirmed (`forgetRetiredImage`): an image that may
+still exist, and bill its snapshots, is never out of the record.
+`leftovers(machines, { ..., images: file })` and `ensureImage` report the
+retired images; `deleteRetiredImages({ machines, machine, record })` deletes
+them, each only when the provider shows it ours.
 
 ### Building an image
 
@@ -220,13 +241,23 @@ an explicit call:
 2. runs the recipe's `install`, then `verify`;
 3. takes the image: on AWS `create-image --reboot` (an image of a running disk
    had half-written files in our test), tagged `av-recipe`, `av-fingerprint`,
-   `av-commit`, `av-built-on` (image and snapshot), then waits until it is
-   `available`; an image that fails is deleted with its snapshots;
+   `av-commit`, `av-built-on` (image and snapshot). `create-image` is never
+   aborted: the id AWS gives is recorded at once (retired, `unfinished`), and
+   only then is a Ctrl-C or a time limit honoured; it waits until the image is
+   `available`; an image that fails or is aborted is deleted with its
+   snapshots (when it cannot be, it stays retired and the error is
+   `image-left`);
 4. records it (provider, region, account, recipe, fingerprint, commit, size,
-   built, and the builder's cost) before deleting the builder;
+   built, and the builder's cost) before deleting the builder, the image it
+   replaces moving to `retired` in the same write;
 5. deletes the image it replaced, and that image's snapshots only, once the
-   new one is available (`deleteReplaced: false` keeps it). Only an image of
-   the record is ever deleted, and never one of another account.
+   new one is available (`deleteReplaced: false` keeps it, retired), and
+   takes it off the record only then. It deletes only when both records name
+   the same account (an account that could not be read is not the same), and
+   the provider's `remove` refuses (`image-not-ours`) an image that is not of
+   this account or lacks the builder's `av-recipe`/`av-fingerprint` tags
+   matching the record. A replaced image not deleted stays retired, and the
+   result says why.
 
 On RunPod it returns `{ status: "unsupported" }` and starts nothing: pods
 start from public Docker images; an own registry image is a later option.
@@ -393,6 +424,7 @@ run the other machine in-process (`test/helpers.ts` runs it in a local `sh`, so
 | `stop-unverified` | The machine was deleted but the provider still lists it; its lease stays. |
 | `lease-left` | A start or a run failed and the machine could not be shown deleted; the message names its lease. |
 | `interrupted` | A signal stopped the run (the work's abort reason). |
+| `time-limit` | The run went past `maxSeconds` (the work's abort reason, and the error); or `maxSeconds` is not a positive number. |
 | `bad-measurements-file` | The measurements file is not JSON or a run in it is invalid. |
 | `bad-measurement` | A run given to `recordMeasurement` is invalid; the file is not touched. |
 | `bad-estimates-file` | An estimates file cannot be read or is invalid; every problem is listed. |

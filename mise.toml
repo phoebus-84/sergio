@@ -21,6 +21,11 @@ bun = "1.2.0"
 # packages/voice/requirements.txt was compiled with
 # `uv pip compile --python-version 3.12`. This is not a preference.
 python = "3.12"
+# Language servers, for an agent working on this code: definitions and
+# references by symbol rather than by text (Claude Code's typescript-lsp and
+# pyright-lsp plugins, turned on in .claude/settings.json, run these).
+"npm:typescript-language-server" = "6"
+"npm:pyright" = "1.1"
 
 [env]
 # The voice worker defaults to port 8000, but the studio looks for speech at

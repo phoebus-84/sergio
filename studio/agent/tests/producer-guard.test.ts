@@ -1,0 +1,103 @@
+/**
+ * Under Pi, Sergio gets the brief Claude Code reads from the MCP server, and
+ * the rule a studio folder's Claude Code settings enforce: the producer does
+ * not edit Sergio's code. Pi asks nothing before a tool runs, so the
+ * extension blocks it.
+ */
+
+import { describe, expect, it } from "vitest";
+import { mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { PRODUCER_BRIEF } from "../src/producer-brief.js";
+import { blockedEdit, registerProducerGuard } from "../src/producer-guard.js";
+
+const ROOT = realpathSync(resolve(__dirname, "..", "..", ".."));
+const STUDIO = "/home/ada/sergio-studio";
+
+describe("blockedEdit", () => {
+  it("refuses an edit or a write into Sergio's code from a studio folder", () => {
+    for (const toolName of ["edit", "write"]) {
+      const reason = blockedEdit({ toolName, path: join(ROOT, "studio", "agent", "src", "x.ts"), cwd: STUDIO, root: ROOT });
+      expect(reason).toContain("pva_report_issue");
+    }
+  });
+
+  it("resolves a relative path from where Pi runs", () => {
+    expect(blockedEdit({ toolName: "edit", path: "../../x.ts", cwd: join(ROOT, "studio", "agent"), root: ROOT })).toBeNull();
+    expect(blockedEdit({ toolName: "write", path: "library/a.md", cwd: STUDIO, root: ROOT })).toBeNull();
+  });
+
+  it("lets the producer write into a library that lives inside the checkout", () => {
+    const library = join(ROOT, "library");
+    expect(blockedEdit({ toolName: "write", path: join(library, "a", "brief.md"), cwd: STUDIO, root: ROOT, library })).toBeNull();
+    expect(blockedEdit({ toolName: "write", path: join(ROOT, "README.md"), cwd: STUDIO, root: ROOT, library })).not.toBeNull();
+  });
+
+  it("sees through a link to a new file inside the checkout", () => {
+    const studio = mkdtempSync(join(tmpdir(), "sergio-guard-"));
+    try {
+      symlinkSync(join(ROOT, "studio"), join(studio, "code"));
+      expect(blockedEdit({ toolName: "write", path: "code/new-file.ts", cwd: studio, root: ROOT })).not.toBeNull();
+    } finally {
+      rmSync(studio, { recursive: true, force: true });
+    }
+  });
+
+  it("reads a path the way Pi does: @, ~ and file:// do not get past it", () => {
+    for (const path of [`@${join(ROOT, "package.json")}`, `file://${join(ROOT, "package.json")}`, "~/package.json", "@~/package.json"]) {
+      expect(blockedEdit({ toolName: "write", path, cwd: STUDIO, root: ROOT, home: ROOT }), path).not.toBeNull();
+    }
+    expect(blockedEdit({ toolName: "write", path: "~/notes.md", cwd: STUDIO, root: ROOT, home: "/home/ada" })).toBeNull();
+  });
+
+  it("keeps guarding a session that runs inside a library kept in the checkout", () => {
+    // The gateway starts Pi in an episode's folder, and that folder is in the checkout when the library is.
+    const episode = join(ROOT, "library", "tide", "series", "a", "episodes", "e1");
+    expect(blockedEdit({ toolName: "edit", path: join(ROOT, "studio", "agent", "src", "x.ts"), cwd: episode, root: ROOT })).not.toBeNull();
+    expect(blockedEdit({ toolName: "edit", path: "../../../../../../package.json", cwd: episode, root: ROOT })).not.toBeNull();
+    expect(blockedEdit({ toolName: "write", path: "brief.md", cwd: episode, root: ROOT })).toBeNull();
+    expect(blockedEdit({ toolName: "write", path: join(ROOT, "library", "tide", "channel.md"), cwd: episode, root: ROOT })).toBeNull();
+  });
+
+  it("lets the developer, working in the checkout, edit it", () => {
+    expect(blockedEdit({ toolName: "edit", path: join(ROOT, "package.json"), cwd: ROOT, root: ROOT })).toBeNull();
+  });
+
+  it("leaves other tools and other folders alone", () => {
+    expect(blockedEdit({ toolName: "read", path: join(ROOT, "package.json"), cwd: STUDIO, root: ROOT })).toBeNull();
+    expect(blockedEdit({ toolName: "write", path: join(STUDIO, "library", "x.py"), cwd: STUDIO, root: ROOT })).toBeNull();
+  });
+});
+
+describe("registerProducerGuard", () => {
+  function handlers() {
+    const on = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+    registerProducerGuard({ on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => on.set(name, fn) } as never);
+    return on;
+  }
+
+  it("adds the producer's brief to the system prompt", () => {
+    const result = handlers().get("before_agent_start")!({ systemPrompt: "You are Pi." }, { cwd: STUDIO }) as { systemPrompt: string };
+    expect(result.systemPrompt.startsWith("You are Pi.")).toBe(true);
+    expect(result.systemPrompt).toContain(PRODUCER_BRIEF);
+  });
+
+  it("blocks the call through Pi's tool_call event", () => {
+    const result = handlers().get("tool_call")!(
+      { toolName: "write", input: { path: join(ROOT, "bin", "sergio") } },
+      { cwd: STUDIO },
+    ) as { block: boolean; reason: string };
+    expect(result.block).toBe(true);
+  });
+});
+
+describe("the brief", () => {
+  it("says the same thing to every harness", () => {
+    expect(PRODUCER_BRIEF).toContain("pva-executive-producer");
+    expect(PRODUCER_BRIEF).toContain("pva_report_issue");
+    expect(PRODUCER_BRIEF).toContain("pva_request_approval");
+    // Skills run some commands "from the repository root"; a studio folder is elsewhere.
+    expect(PRODUCER_BRIEF).toContain(`the checkout at ${ROOT}`);
+  });
+});

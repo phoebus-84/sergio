@@ -136,7 +136,10 @@ const { mediaPath, report } = await rigShot({
 
 The camera, the light and the ground are made from the body's own size and
 the way it faces; the camera keeps the body in frame as it travels unless
-`follow` is false. Frames are rendered with Eevee and joined by FFmpeg into
+`follow` is false. Whatever the framing, the whole head is held, from its
+bone's root to its top with a quarter of its height around it, so a close
+shot of a big-headed toy does not cut its chin; the report's `head` says
+where it is in the first frame, in shares of the picture's height. Frames are rendered with Eevee and joined by FFmpeg into
 an H.264 file with no sound. No script comes with a request, so it asks for
 no `trustedInput`. One character on an empty stage.
 
@@ -170,9 +173,31 @@ const { mediaPath, report } = await stageShot({
   stays down and goes backwards under the body, and the way takes as long
   as that says unless `seconds` is given. A clip that carries the body by
   itself is kept on the way.
+- **A walk finds its way** (`python/way.py`). The straight one is kept when
+  it is free. Otherwise the floor is laid out in squares and the shortest
+  way over the free ones is found, then pulled straight between its
+  corners; the body turns through a corner over as much of the way as it
+  is wide. A place is free for a body when nothing of the set is over its
+  floor from 18% of its height (a step it takes) to its head, at its
+  middle and half its width about it, and no player who goes nowhere in
+  the shot stands there. Half its width is measured without its arms. The
+  edge of a step counts three times its length, so a body crosses a kerb
+  and does not walk along it. With no way within four metres of the
+  straight one (or three quarters of its length), or with someone
+  standing where it ends, `stageShot` throws and names what stands there.
+- **A hand or a foot reaches** (`reach`) for a mark, the nearest of a thing
+  of the set, or a part of another player, and stays on it over what the
+  clip does: a short bone is added to the limb, ending at the middle of
+  the hand's skin, and Blender's IK brings it there by turning the two
+  bones before it, eased in and out over 0.4 s. Two hands that reach for
+  each other meet between their shoulders. A thing of the set is taken
+  (`take`) by a hand that gets within a twentieth of the body's height of
+  it, goes where that hand goes, and is put down (`put`) by its lowest
+  point on a mark or on the floor.
 - **The camera** is the set's own, or made from the size of the players it
   is on and where they stand. It goes with them and keeps its framing,
   nearer as they come together; told to stay, it holds everywhere they go.
+  Each head it is on is held whole, as in `rigShot`.
 - **Between clips a body stands.** A two-legged body that plays nothing —
   before its first clip, between two, after its last — has its arms brought
   down from its rig's A- or T-pose to 75° below the horizontal, or less low
@@ -181,14 +206,81 @@ const { mediaPath, report } = await stageShot({
   w at or above 0 before they are played, so a blend between two takes the
   short way round instead of spinning a limb.
 - **The report** says, for each player, what it did and when, the pace and
-  the speed of each way, the share of the shot its chest was in the picture
-  and the share the set hid it, and the parts of it that went into each
-  other (`through`, in metres, as the rig sheet measures them); and the
-  pairs that came to stand in one place.
+  the speed of each way and what it went round (`round`), the share of the
+  shot its chest was in the picture and the share the set hid it, the
+  parts of it that went into each other (`through`, in metres, as the rig
+  sheet measures them) and its skin through things of the set (`inSet`:
+  points of it on the far side of a surface from its own middle, above
+  what it steps on); for each reach, take and put, how far the middle of
+  the hand stayed from where it was to be (`gap`), how far that was from
+  the shoulder (`far`) and how long the limb is (`long`); the pairs that
+  came to stand in one place; and what was carried, by whom, until when,
+  and where it was left (`carried`).
 
-The set's own Python is not run, and no script comes with a request. Nobody
-touches anything: there is no contact between a body and the set, or
-another body.
+- **A set is a `.blend`, or a `.glb` of a place.** A `.blend` brings its
+  light, its world, its frame rate, its camera and its marks. A `.glb` — a
+  scan, a reconstruction from photographs, a model made elsewhere — is only
+  a mesh: the stage lights it as it lights an empty stage, it is its own
+  ground, it is filmed at 24 frames a second unless `fps` says otherwise,
+  and the camera is asked for in words unless the file holds one. Its size
+  and origin are whatever its maker left, so `setPlacement` puts it right:
+
+  ```ts
+  await stageShot({
+    outputDir: "/tmp/yard-001",
+    set: "yard.glb",
+    setPlacement: { scale: 2.4, turn: 90, move: [0, 0, -0.3] },  // metres to a unit; degrees about the vertical; where its origin goes
+    players: [{ name: "guide", path: "guide.glb", at: [1.5, -2] }],
+  });
+  ```
+
+  The report gives `setFormat` and, for a `.glb`, `setBounds`: the box the
+  set fills on the stage once placed, to choose places in. A player sent
+  where there is no floor under it stands at height 0. A walk goes round
+  the walls and furniture of a place as it goes round the things of a
+  `.blend`.
+
+The set's own Python is not run, and no script comes with a request. Hands
+do not close on what they hold, a body does not lean or step to reach, and
+nothing of the set is pushed or opened by a player.
+
+## A face, drawn on a head
+
+A rigged character speaks with a face drawn on its head, not sculpted into
+it: `makeFace` finds the eyes, brows and mouth painted on the head's texture
+(or places them by a toy's proportions on a head with nothing painted, or
+where `landmarks` says), and writes the face — `face.json`, `base.png` (the
+skin with the painted features covered), `masks.png` — with a sheet to read:
+
+```ts
+import { makeFace } from "@av/blender/face-make";
+
+const { faceDir, sheetPath, report } = await makeFace({
+  path: "guide.glb",                 // a rigged figure; +z as a released form stands
+  outputDir: "/tmp/guide-face",
+  landmarks: { eyes: [[0.42, 0.31], [0.58, 0.31]] },  // only when what was found is wrong
+});
+```
+
+The face is a layer projected from the front of the head, mixed over its own
+colour: where it draws, the painted relief is faded out of the normal map,
+and the groove of a painted mouth is flattened. The sheet shows every mouth
+from the front and three quarters, every feeling, nine looks and four
+views; the report says what was found (`found`: `painted`, `proportions`,
+`given`), how much of the head the skin's mask covers and whether it
+spills, both brows or one mirrored, and `holdsTo`: how far the head can turn
+from the camera before its mouth is seen at less than half its size (or the
+layer stretches by half).
+
+`rigShot` and `stageShot` take a face for a body (`face`, or a player's
+`face`): its files, the face at rest (`rest`, a `FaceFrame` of `@av/face`,
+blinking by itself) and the frames it says from a moment (`frames`, `at`).
+Each frame is drawn twice: once for the picture, once flat, to measure how
+much of the inside of the mouth shows; the report gives those areas, and
+whether the mouth was seen opening. On a stage a body `looks` at the camera,
+a direction or another player: the eyes go up to 25°, the head turns for
+the rest. `@av/face`'s `measureSync` turns the areas and the voice into how
+well the mouth followed it.
 
 ## Standalone workflow
 

@@ -1,5 +1,6 @@
 // A renderer with renderTimeline's shape that shares a video among machines:
-// its one-second segments wait in a queue (queue.ts), each machine draws
+// its segments (one second each, or the render's `segmentFrames`; the job
+// carries it, so every machine cuts alike) wait in a queue (queue.ts), each machine draws
 // chunk after chunk of them (into its own cache, so a later render reuses
 // them) until the queue is empty, and one of them, local or remote,
 // assembles the video from everyone's segments with the soundtrack and
@@ -79,11 +80,17 @@ export function sharedRenderer(options: SharedRendererOptions): (render: RenderT
   return async (render) => {
     const timeline = render.timeline as { durationInFrames?: number; fps?: number };
     if (!timeline.durationInFrames || !timeline.fps) throw new RenderWorkerError("bad-request", "the timeline has no durationInFrames or fps");
-    const total = Math.ceil(timeline.durationInFrames / timeline.fps);
+    // The segments as the composer's planVideo cuts them, on every machine.
+    const step = render.segmentFrames ?? timeline.fps;
+    if (!Number.isInteger(step) || step < 1) throw new RenderWorkerError("bad-request", `a segment is a whole number of frames, at least 1, not ${String(step)}`);
+    const total = Math.ceil(timeline.durationInFrames / step);
+    /** Seconds of video in a segment. Speeds are kept in seconds of video per second of drawing, whatever the segments' length. */
+    const perSegment = step / timeline.fps;
+    const videoSeconds = (segments: number) => Number((segments * perSegment).toFixed(2));
     const config = hostsConfigOf(options);
     const keys = hosts.map((h) => speedKey(h, LOCAL));
     const weights = weightsFor(hosts, keys, readSpeeds(options.speedsFile), config);
-    // More machines than seconds: the slowest ones sit out.
+    // More machines than segments: the slowest ones sit out.
     const order = hosts.map((_, i) => i).sort((a, b) => weights[b]! - weights[a]!).slice(0, total).sort((a, b) => a - b);
     const drawers = order.map((i) => hosts[i]!);
     const runs = order.map((i) => ({ host: hosts[i]!, key: keys[i]!, weight: weights[i]!, segments: [] as number[] }));
@@ -113,7 +120,7 @@ export function sharedRenderer(options: SharedRendererOptions): (render: RenderT
     let assembly = 0;
     let reported = 0;
     let cachedHere = 0;
-    /** The seconds this machine's cache holds: the local assembly takes them from there. */
+    /** The segments this machine's cache holds: the local assembly takes them from there. */
     let cachedSet = new Set<number>();
     const report = () => {
       const drawn = (cachedHere + segmentsDone + [...chunkDone.values()].reduce((a, b) => a + b, 0)) / total;
@@ -249,7 +256,8 @@ export function sharedRenderer(options: SharedRendererOptions): (render: RenderT
     // assembly takes them from there, and no machine's speed counts them. When
     // what is left takes this machine less than an engine's start, it draws
     // alone: a correction redraws a few seconds and waits for no engine.
-    const queued = (r: (typeof runs)[number]) => ({ host: r.host, prior: r.weight, fromFront: r.host === front });
+    // The queue counts segments: a weight (seconds of video a second) becomes segments a second.
+    const queued = (r: (typeof runs)[number]) => ({ host: r.host, prior: r.weight / perSegment, fromFront: r.host === front });
     const queueReady = (async () => {
       const toDraw = Array.from({ length: total }, (_, i) => i);
       let drawing = runs;
@@ -260,10 +268,10 @@ export function sharedRenderer(options: SharedRendererOptions): (render: RenderT
         cachedHere = cached.size;
         cachedSet = cached;
         const local = runs.find((r) => r.host === LOCAL);
-        const alone = local !== undefined && cached.size > 0 && missing.length / local.weight <= ALONE_SECONDS;
+        const alone = local !== undefined && cached.size > 0 && (missing.length * perSegment) / local.weight <= ALONE_SECONDS;
         if (alone && runs.length > 1) drawing = runs.filter((r) => r.host === LOCAL);
         if (cached.size > 0 || drawing !== runs) {
-          log(`${cached.size} s of video cached here, ${missing.length} s to draw${drawing !== runs ? `, ${LOCAL} alone` : ""}`);
+          log(`${videoSeconds(cached.size)} s of video cached here, ${videoSeconds(missing.length)} s to draw${drawing !== runs ? `, ${LOCAL} alone` : ""}`);
         }
         report();
         return new SegmentQueue(missing, drawing.map(queued));
@@ -375,7 +383,7 @@ export function sharedRenderer(options: SharedRendererOptions): (render: RenderT
         chunkDone.delete(host);
         segmentsDone += chunk.length;
         report();
-        log(`${host}: ${chunk[0]}–${chunk.at(-1)} in ${took.toFixed(0)} s, ${queue.left} s of video left`);
+        log(`${host}: ${chunk[0]}–${chunk.at(-1)} in ${took.toFixed(0)} s, ${videoSeconds(queue.left)} s of video left`);
       }
     };
 
@@ -426,7 +434,7 @@ export function sharedRenderer(options: SharedRendererOptions): (render: RenderT
     };
 
     try {
-      log(`shared render: ${total} s among ${drawers.join(", ")} chunk by chunk, starting by speed ${runs.map((r) => r.weight.toFixed(3)).join(" : ")}; ${assembler} assembles`);
+      log(`shared render: ${step === timeline.fps ? `${total} s` : `${total} segments (${videoSeconds(total)} s)`} among ${drawers.join(", ")} chunk by chunk, starting by speed ${runs.map((r) => r.weight.toFixed(3)).join(" : ")}; ${assembler} assembles`);
       // The engines get their code and files while this machine bundles: no
       // engine waits for the bundle, nor the bundle for an engine. When this
       // machine holds segments, a correction may be its alone: the engines
@@ -465,22 +473,24 @@ export function sharedRenderer(options: SharedRendererOptions): (render: RenderT
       if (failed) throw failed.reason;
       if (options.speedsFile) {
         try {
-          recordSpeeds(options.speedsFile, runs.map((r) => ({ key: r.key, segments: drawnNow.get(r.host) ?? 0, seconds: seconds.get(r.host) ?? 0 })));
+          // In seconds of video (one-second segments): a speed measured with
+          // half-second segments still weighs the same against the others.
+          recordSpeeds(options.speedsFile, runs.map((r) => ({ key: r.key, segments: (drawnNow.get(r.host) ?? 0) * perSegment, seconds: seconds.get(r.host) ?? 0 })));
         } catch (error) {
           warn(`the machines' speeds were not saved: ${(error as Error).message}`);
         }
       }
 
-      // Every second must come from a machine that was asked to draw it, or
-      // from this machine's cache. When every engine left, the seconds they
+      // Every segment must come from a machine that was asked to draw it, or
+      // from this machine's cache. When every engine left, the segments they
       // took are nobody's: the assembly would draw them itself, here or on a
       // remote assembler, which is the work the operator sent elsewhere.
       const have = assembler === LOCAL ? new Set([...held.keys(), ...cachedSet]) : new Set(assemblerHas.keys());
       const undrawn = Array.from({ length: total }, (_, i) => i).filter((i) => !have.has(i));
       if (undrawn.length > 0) {
-        const seconds = runsOf(undrawn).map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(", ");
+        const segments = runsOf(undrawn).map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join(", ");
         throw new RenderWorkerError("no-engine",
-          `no machine of ${drawers.join(", ")} drew second(s) ${seconds}${warnings.length ? `: ${warnings.join("; ")}` : ""}`);
+          `no machine of ${drawers.join(", ")} drew segment(s) ${segments}${warnings.length ? `: ${warnings.join("; ")}` : ""}`);
       }
 
       log(`${assembler} assembles the video`);

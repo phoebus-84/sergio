@@ -26,7 +26,7 @@ package in `packages/`, and on other studio modules.
 ## Commands
 
 ```bash
-npm run test --workspace @studio/pipelines
+bun run --filter @studio/pipelines test
 ```
 
 ---

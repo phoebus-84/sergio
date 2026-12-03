@@ -1,0 +1,11 @@
+{
+  "expect": "gaze-range",
+  "base": "greeting.json",
+  "patch": [
+    {
+      "op": "replace",
+      "path": "/gaze/1/from",
+      "value": 2.5
+    }
+  ]
+}

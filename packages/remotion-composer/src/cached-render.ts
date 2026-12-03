@@ -9,7 +9,7 @@ import {ensureBrowser, openBrowser, renderMedia} from '@remotion/renderer';
 import {timed} from './timings.js';
 import type {VideoConfig} from 'remotion';
 import {shapesSegments} from './identity.js';
-import {cachedVideo, cacheKey, planAudio, planVideo, sha256Cached, VideoCache, type CacheReport} from './render-cache.js';
+import {cachedVideo, cacheKey, planAudio, planVideo, segmentLength, sha256Cached, VideoCache, type CacheReport} from './render-cache.js';
 import type {TimelineProps} from './Timeline.js';
 import type {KitVersion} from './kits/types.js';
 import type {VisualItem} from './schema.js';
@@ -169,7 +169,7 @@ async function loudnessKey(): Promise<string> {
 export const soundTabs = (concurrency: number | undefined) => Math.max(1, Math.min(4, Math.floor((concurrency ?? 2) / 2)));
 
 /** Keyframes only where gopSize puts them: the encoding step gets -sc_threshold 0 after its -g. */
-function keyframesEverySecond({args}: {args: string[]}): string[] {
+function keyframesEverySegment({args}: {args: string[]}): string[] {
   const at = args.indexOf('-g');
   return at < 0 ? args : [...args.slice(0, at + 2), '-sc_threshold', '0', ...args.slice(at + 2)];
 }
@@ -211,21 +211,21 @@ export async function checkJoinable(files: string[], provided: number[], frames:
   }
 }
 
-async function planOf(options: {inputProps: TimelineProps; serveUrl: string; kits?: readonly KitVersion[]}) {
+async function planOf(options: {inputProps: TimelineProps; serveUrl: string; kits?: readonly KitVersion[]; segmentFrames?: number}) {
   const {inputProps} = options;
   // Keys use asset ids, not staging filenames (which change when audio is added).
   const assetFrames = Object.fromEntries(Object.entries(inputProps.files)
     .filter(([, file]) => inputProps.assetFrames[file] !== undefined)
     .map(([id, file]) => [id, inputProps.assetFrames[file]!]));
   const renderer = await timed('renderer key', () => rendererKey(options.serveUrl));
-  return {renderer, assetFrames, plan: planVideo(inputProps.timeline, renderer, assetFrames, options.kits)};
+  return {renderer, assetFrames, plan: planVideo(inputProps.timeline, renderer, assetFrames, options.kits, options.segmentFrames)};
 }
 
 /**
  * The segments `cacheDir` already holds, by index: a render takes them from
  * there and draws none of them. A shared render leaves them out of its queue.
  */
-export async function cachedSegments(options: {inputProps: TimelineProps; serveUrl: string; cacheDir: string; kits?: readonly KitVersion[]}): Promise<number[]> {
+export async function cachedSegments(options: {inputProps: TimelineProps; serveUrl: string; cacheDir: string; kits?: readonly KitVersion[]; segmentFrames?: number}): Promise<number[]> {
   const {plan} = await planOf(options);
   const cache = new VideoCache(path.join(options.cacheDir, 'segments'), []);
   const held = await Promise.all(plan.segments.map((s) => cache.has(s.key)));
@@ -261,6 +261,8 @@ export async function renderWithCache(options: {
   sounds?: readonly PlacedSound[] | null;
   /** The library kits drawn, for the segment keys of those that say what a segment reads. */
   kits?: readonly KitVersion[];
+  /** Frames in a segment (default fps: one second); see planVideo. */
+  segmentFrames?: number;
   concurrency?: number;
   /**
    * Browsers that draw the pictures at once (default 1), with the tabs shared
@@ -375,8 +377,12 @@ export async function renderWithCache(options: {
   };
   try {
     const share = options.segments;
+    // Frames in a segment, as planVideo cut them: every segment starts on a multiple of it.
+    const step = segmentLength(timeline.fps, options.segmentFrames);
     const pictures = () => cachedVideo({
       plan, cacheDir: options.cacheDir, work, lanes: browsers, deferStore: true,
+      // A run stays about half a minute of video, whatever the segments' length.
+      maxRunSegments: Math.max(1, Math.ceil((30 * timeline.fps) / step)),
       ...(share ? {only: share.indices} : {}),
       ...(options.provided ? {provided: options.provided} : {}),
       checkProvided: (files, provided) => timed('check provided segments', () =>
@@ -384,18 +390,19 @@ export async function renderWithCache(options: {
       onProgress: (p) => { videoDone = p; report(); },
       renderRun: async (segments, outputs, onRunProgress, lane) => {
         // One renderer call for the whole run, every tab busy across it. A
-        // keyframe every second (gopSize) puts one at each segment's first
-        // frame: segments start on multiples of fps and so does the run, so
-        // ffmpeg cuts it into the cached segments without re-encoding. x264
-        // would also start a GOP at each scene cut, which resets the count and
-        // moves every later keyframe off the second: scene-cut detection off.
+        // keyframe every segment (gopSize) puts one at each segment's first
+        // frame: segments start on multiples of the segment's length and so
+        // does the run, so ffmpeg cuts it into the cached segments without
+        // re-encoding. x264 would also start a GOP at each scene cut, which
+        // resets the count and moves every later keyframe off the segment's
+        // start: scene-cut detection off.
         const first = segments[0]!, last = segments.at(-1)!;
         const whole = segments.length === 1 ? outputs[0]! : path.join(work, `run-${first.from}.mp4`);
         try {
           await timed(`frames ${first.from}-${last.to} (lane ${lane})`, async () => renderMedia({
             ...common, concurrency: browsers > 1 ? tabsEach : common.concurrency, ...encoding, puppeteerInstance: await lanes.get(lane),
             ...withProps(silentProps), outputLocation: whole,
-            frameRange: [first.from, last.to], gopSize: timeline.fps, ffmpegOverride: keyframesEverySecond,
+            frameRange: [first.from, last.to], gopSize: step, ffmpegOverride: keyframesEverySegment,
             onProgress: ({progress}) => onRunProgress(progress),
           }));
         } catch (error) {
