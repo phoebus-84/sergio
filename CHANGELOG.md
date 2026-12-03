@@ -7,27 +7,58 @@ change, and a release is the merge of the release pull request.
 
 ## [0.4.0](https://github.com/phoebus-84/sergio/compare/v0.3.0...v0.4.0) (2026-12-03)
 
+Sergio leaves its own repository: it installs into a studio folder of yours,
+as a Claude Code plugin, a Pi package or a Codex plugin, and the repository
+becomes the home of whoever develops it.
 
-### ⚠ BREAKING CHANGES
+### Needs action
 
-* **dev:** the repository becomes the developer's home (ADR-0058) ([#145](https://github.com/phoebus-84/sergio/issues/145))
+- **Sergio no longer works from the repository root.** The root has no
+  `.mcp.json`, no production skills and no production hooks: a session there
+  is the developer's. Make a studio folder with `bin/sergio init <folder>`
+  (`--library=<path>` keeps your library), put your keys in its `.env`, and
+  start Claude Code, Pi or Codex there. The browser studio's agent sessions
+  follow on their own. A library kept inside the checkout still works, but is
+  meant to move out (ADR-0058).
 
 ### Added
 
-* **agent:** Sergio as a Pi package — its skills, its brief, and init for Pi ([#143](https://github.com/phoebus-84/sergio/issues/143)) ([2800cbd](https://github.com/phoebus-84/sergio/commit/2800cbdc95b3b5a472f5c5f4b140fb7f6405d827))
-* **dev:** the repository becomes the developer's home (ADR-0058) ([#145](https://github.com/phoebus-84/sergio/issues/145)) ([644ecb8](https://github.com/phoebus-84/sergio/commit/644ecb86be8851ee8874ee683591f338e34b3a9e))
-* **plugin:** Sergio in Codex — the same plugin, on in the studio folder only ([#144](https://github.com/phoebus-84/sergio/issues/144)) ([f50593c](https://github.com/phoebus-84/sergio/commit/f50593c819adf97bc4df61703daa6aaaf4ff9a1e))
-* **plugin:** Sergio installs into a studio folder: the sergio command, a Claude Code plugin, issue reports ([#141](https://github.com/phoebus-84/sergio/issues/141)) ([dcc58c4](https://github.com/phoebus-84/sergio/commit/dcc58c428cc0ace998c7e23edf8118da32329bf1))
-
+- **Sergio installs into a studio folder of yours.** `bin/sergio init <folder>`
+  makes a library there (or links yours with `--library`) and turns Sergio on
+  in that folder only: for Claude Code, the plugin `sergio@sergio` served from
+  your checkout (the producer's skills, the `pva` server and its hooks); for
+  Pi, the checkout's package `studio/agent`, which carries the same skills and
+  the producer's brief and keeps Pi's edits off the checkout; for Codex, the
+  same plugin through a portable manifest, on in that folder and off in your
+  user configuration, with the `pva` server declared in the folder. The
+  producer is denied edits to Sergio's code, and keys are read from the
+  studio's `.env` or the environment. `bin/sergio` is the command a harness
+  starts (`sergio mcp`, `sergio hook …`, `sergio statusline`,
+  `sergio version`). See [Install → Alpha](docs/install.md#alpha-install-sergio).
+- **Sergio reports its own failures.** When a tool errors or does the wrong
+  thing, `pva_report_issue` drafts a GitHub issue (what happened, what Sergio
+  was doing, the error, the engine) with paths, keys and addresses removed,
+  saves it in `library/.reports/` and returns a link that opens it filled in.
+  It never posts: you read it and say yes.
+- **A home for whoever develops Sergio.** The repository's instructions are
+  now the developer's alone: a short `AGENTS.md` (which `CLAUDE.md` imports),
+  a code map generated from the manifest (`docs/map.md`), rules that load with
+  the files they govern (`.claude/rules`), a read-only `explorer` agent, and
+  language servers for TypeScript and Python (`mise install`).
 
 ### Fixed
 
-* **gateway:** the agents the gateway starts get its own address and token ([#157](https://github.com/phoebus-84/sergio/issues/157)) ([babaf34](https://github.com/phoebus-84/sergio/commit/babaf34b3d192985887c453ad5ef8d2ece9a759c))
-
+- **The agents the browser studio starts reach the gateway.** Pi and Claude
+  sessions started by the gateway are now given its address and token. They
+  used to read a token from a `.env`, and a stale one there made every call
+  to the gateway (budget, paid generation, channels) fail with 401, which the
+  status line reported as "Gateway reports no library roots".
 
 ### Documentation
 
-* a pull request names the commit-override markers only to use them ([#153](https://github.com/phoebus-84/sergio/issues/153)) ([44bb616](https://github.com/phoebus-84/sergio/commit/44bb6168bfa06a4a0750cd24b02fdb8a2fd880fd))
+- **How a release is made.** Pull request titles are conventional and checked,
+  each one is a line of this changelog, and a release is the merge of the
+  release pull request ([contributing](docs/contributing.md#releases)).
 
 ## 0.3.0 — 2026-12-03
 
