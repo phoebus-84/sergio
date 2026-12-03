@@ -67,12 +67,44 @@ a **studio folder** of yours somewhere else: the checkout is where Sergio is
 developed, the studio folder is where it makes films. The agent in the studio
 folder is Sergio, with its tools and skills; a session in the checkout is not.
 
+| System | Status |
+|---|---|
+| macOS on Apple Silicon | tried: where Sergio is made and used |
+| macOS on Intel | should work, not tried |
+| Linux (x86_64, arm64) | experimental: the tests run there, a whole production has not been made there yet |
+| Windows | not supported (WSL2 not tried) |
+
+One line installs it:
+
 ```bash
-git clone https://github.com/phoebus-84/sergio ~/sergio
-cd ~/sergio
+curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh | sh
+```
+
+To read it first, download it (`… -o install.sh`), read it, then
+`sh install.sh`. It needs `git` and [mise](https://mise.jdx.dev) (or Node 22+,
+Bun 1.2 and, for local speech, Python 3.12), and it:
+
+1. clones Sergio into `~/sergio` at the **newest release** (`--dir=`,
+   `--ref=vX.Y.Z` for another release);
+2. installs the runtimes (`mise install`) and the dependencies (`bun install`);
+3. checks the machine (`npm run doctor`): it reports what is missing (FFmpeg,
+   ImageMagick, Blender…) and installs none of it;
+4. makes a studio folder, `~/sergio-studio` (`--studio=`, `--library=<path>` to
+   link a library you have, `--no-studio` to skip it).
+
+Then put your keys in the studio's `.env` and start Sergio there:
+
+```bash
+cd ~/sergio-studio && claude            # or: pi, or codex
+```
+
+By hand, the same steps are:
+
+```bash
+git clone https://github.com/phoebus-84/sergio ~/sergio && cd ~/sergio
+git checkout "$(git tag --list 'v*' --sort=-v:refname | head -n 1)"
 mise install && bun install && npm run doctor
 bin/sergio init ~/sergio-studio          # a library, and Sergio turned on there
-cd ~/sergio-studio && claude            # or: pi, or codex
 ```
 
 `sergio init <folder>`:
@@ -104,8 +136,15 @@ Put `bin/` on your `PATH` (or link `bin/sergio` into `~/.local/bin`) to type
 checkout is not read from a studio: copy what you need into
 `<folder>/.env`, and keep it out of anything you share.
 
-**Keeping up:** `git pull && bun install` in the checkout. Claude Code and Pi
-load Sergio in place, so the next session runs the new code.
+**Keeping up:** `~/sergio/bin/sergio update` moves the checkout to the newest
+release, reinstalls, and prints what the releases in between changed (from the
+[changelog](https://github.com/phoebus-84/sergio/blob/main/CHANGELOG.md);
+`--to=vX.Y.Z` for another release). Claude Code and Pi load Sergio in place, so
+the next session runs it; Codex keeps a copy, so run `sergio init` on the
+folder again. Running the installer again does the same. A checkout on a
+branch (`main`) is a developer's: `update` leaves it to `git pull`, and a
+checkout with changes of its own is not touched. Installing from `main` gets
+work that is not released yet; the release is what is meant to be used.
 
 **When something fails,** Sergio drafts a GitHub issue (`pva_report_issue`):
 paths, keys and addresses removed, saved in `library/.reports/`, posted only with your yes.

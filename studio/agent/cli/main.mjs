@@ -7,6 +7,7 @@
 // checkout it runs from is only where the code is.
 //
 //   sergio init [folder]   make a studio folder and turn Sergio on there
+//   sergio update          move this checkout to the newest release
 //   sergio mcp             the studio's tools over MCP on stdio
 //   sergio hook <name>     a Claude Code hook: session-start, inbox
 //   sergio statusline      Claude Code's status line, from the server's status
@@ -21,11 +22,14 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { engineRoot, engineVersion } from "./engine.mjs";
 import { init } from "./init.mjs";
+import { update } from "./update.mjs";
 
 const USAGE = `Usage:
   sergio init [folder]   make folder a studio and turn Sergio on there only
                          (--library=<path> links an existing library;
                           --only=claude-code,pi,codex turns on just those)
+  sergio update          move this checkout to the newest release, reinstall,
+                         and say what changed (--to=vX.Y.Z for another one)
   sergio mcp             serve the studio's tools over MCP on stdio
   sergio hook <name>     run a Claude Code hook (session-start, inbox)
   sergio statusline      print Claude Code's status line for this studio
@@ -102,6 +106,14 @@ switch (command) {
       await init(rest);
     } catch (error) {
       process.stderr.write(`sergio init: ${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 1;
+    }
+    break;
+  case "update":
+    try {
+      process.exitCode = update(rest);
+    } catch (error) {
+      process.stderr.write(`sergio update: ${error instanceof Error ? error.message : String(error)}\n`);
       process.exitCode = 1;
     }
     break;
