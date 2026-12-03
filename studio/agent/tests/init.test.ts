@@ -192,6 +192,23 @@ describe("sergio init", () => {
     expect(out.stdout).toMatch(/&& claude\s+\(or\)\s+pi/);
   });
 
+  it("leaves alone a Pi studio that loads Sergio from another checkout", () => {
+    // Two Sergio packages in one folder: Pi would load both, or fail on the one that moved.
+    writeFileSync(join(fakeBin, "pi"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(fakeBin, "pi"), 0o755);
+    const other = join(dir, "elsewhere", "sergio", "studio", "agent");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "package.json"), JSON.stringify({ name: "@studio/agent" }));
+    const studio = join(dir, "studio");
+    mkdirSync(join(studio, ".pi"), { recursive: true });
+    writeFileSync(join(studio, ".pi", "settings.json"), JSON.stringify({ packages: [other] }));
+    const out = init([studio]);
+    expect(out.status).toBe(0);
+    expect(out.stdout).toMatch(/Pi: skipped, .*another checkout/);
+    expect(out.stdout).toContain(other);
+    expect(JSON.parse(readFileSync(join(studio, ".pi", "settings.json"), "utf-8")).packages).toEqual([other]);
+  });
+
   it("says so when Claude Code is not installed, and still makes the studio", () => {
     const out = init([join(dir, "studio")], {}, "/usr/bin:/bin");
     expect(out.status).toBe(0);

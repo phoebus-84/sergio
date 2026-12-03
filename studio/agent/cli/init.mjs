@@ -191,6 +191,14 @@ const pi = {
     if (!findPi()) return { skipped: "pi was not found on PATH or in ~/.bun/bin" };
     // A local package loads in place: the extension, and the skills compose bundled.
     const settings = join(studio, ".pi", "settings.json");
+    const elsewhere = otherSergioPackage(settings, join(root, "studio", "agent"));
+    if (elsewhere) {
+      return {
+        skipped:
+          `this folder's Pi already loads Sergio from another checkout (${elsewhere}). ` +
+          `To use this one: remove it from ${settings}, then run init again.`,
+      };
+    }
     const merged = editSettings(settings, (s) => {
       s.packages = union(s.packages, [join(root, "studio", "agent")]);
     });
@@ -198,6 +206,35 @@ const pi = {
     return { done: "package studio/agent on in this folder (Pi asks once to trust it)" };
   },
 };
+
+/**
+ * A Sergio package other than `mine` that a Pi settings file loads: a local
+ * package whose package.json is Sergio's agent. Pi would load both.
+ */
+function otherSergioPackage(settings, mine) {
+  let packages;
+  try {
+    packages = JSON.parse(readFileSync(settings, "utf-8")).packages;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(packages)) return null;
+  const me = realpathOr(mine);
+  for (const entry of packages) {
+    const source = typeof entry === "string" ? entry : entry?.source;
+    if (typeof source !== "string" || /^(npm|git|github|https?|ssh|builtin):/.test(source)) continue;
+    const local = source.replace(/^file:\/\//, "").replace(/^~(?=\/|$)/, homedir());
+    for (const path of isAbsolute(local) ? [local] : [resolve(dirname(settings), local), resolve(dirname(dirname(settings)), local)]) {
+      try {
+        if (JSON.parse(readFileSync(join(path, "package.json"), "utf-8")).name !== "@studio/agent") continue;
+      } catch {
+        continue;
+      }
+      if (realpathOr(path) !== me) return path;
+    }
+  }
+  return null;
+}
 
 /** The harnesses init knows, in the order it turns them on. */
 export const HARNESSES = [claudeCode, pi];
