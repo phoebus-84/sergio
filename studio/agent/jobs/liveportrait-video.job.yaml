@@ -1,0 +1,45 @@
+# LivePortrait driven by a video (KwaiVGI's official code, as fal's live-portrait): a portrait takes the
+# expressions, mouth, eyes and head of a driving video. One unit = one close-up; a batch of close-ups shares one
+# GPU machine, several at once when its memory allows. Port of the prototype library/.cloud/cloud_liveportrait_video.sh
+# (CLOUD_GPU_SETUP=lpv); measured 2026-11-29 on a RunPod RTX PRO 4000: 30 s of driving video in 140 s of compute,
+# 3.4 min with the machine up (docs/notes/cloud-machines.md).
+#
+#   pva_run_job job=liveportrait-video executor=<a heavy-gpu machine, or local on a machine with an NVIDIA GPU>
+#     units=[{ id: "nina-01", dir: "<channel>/<series>/episodes/<ep>/assets", outputDir: "…/assets/video",
+#              params: { source: "images/nina.png", driving: "guides/d6.mp4", seconds: 12 } }, …]
+#
+# The driving video: a face in close-up, already framed; for a small face in a wide shot pass
+# crop: yes. Its fps and sound are kept.
+name: liveportrait-video
+description: LivePortrait close-ups driven by a video, a batch per GPU machine
+role: heavy-gpu
+planner: { unit: liveportrait-video-second, amount: seconds }
+params:
+  source: { required: true, description: "The portrait (PNG or JPEG), relative to the unit's folder" }
+  driving: { required: true, description: "The driving video (a face in close-up), relative to the unit's folder" }
+  seconds: { default: 30, description: "The driving video's length in seconds: what the estimate counts" }
+  crop: { default: "no", description: "yes when the face in the driving video is small (LivePortrait crops it first)" }
+install:
+  apt: [ffmpeg, git]
+  # Pinned (2026-12-03): LivePortrait's code at a commit and its weights at a revision, so every run installs the
+  # same bytes (a rented machine needs a commit). Bump both together after trying the new ones.
+  git:
+    - { repo: "https://github.com/KlingAIResearch/LivePortrait.git", ref: 9b294b3d0536135442ea73cb01e6cb3ca7029dd3, dir: LivePortrait }
+  # onnxruntime-gpu 1.22: the last for CUDA 12 (newer ones want CUDA 13 and fall back to the CPU)
+  pip: [pyyaml, opencv-python-headless, scipy, imageio==2.34.2, imageio-ffmpeg, lmdb, tqdm, rich, ffmpeg-python, onnx,
+        scikit-image, albumentations, matplotlib, tyro, pykalman, pillow, onnxruntime-gpu==1.22.0, huggingface_hub]
+  run:
+    - "{{python}} -c \"from huggingface_hub import snapshot_download as s; s('KlingTeam/LivePortrait', revision='82a4fa6735ca58432b6ce39301b4b9ee066dea47', local_dir='LivePortrait/pretrained_weights', ignore_patterns=['*.git*','README.md','docs/*','liveportrait_animals/*'])\""
+  check: "{{python}} -c 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)'"
+  threadsPerProcess: auto
+inputs: ["{{source}}", "{{driving}}"]
+command: |
+  mkdir -p {{out}}/lp
+  cd {{env}}/LivePortrait
+  if [ {{crop}} = yes ]; then set -- --flag-crop-driving-video; else set --; fi
+  {{python}} inference.py -s {{in}}/{{source}} -d {{in}}/{{driving}} -o {{out}}/lp "$@"
+  made=$(ls {{out}}/lp/*.mp4 | grep -v _concat | head -1)
+  test -n "$made"
+  mv "$made" {{out}}/{{id}}.mp4
+outputs: ["*.mp4"]
+parallelism: { gpuMemoryGbPerProcess: 6, cpusPerProcess: 3, maxProcesses: 4 }

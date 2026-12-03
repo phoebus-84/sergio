@@ -1,6 +1,6 @@
 ---
 name: rented-machines
-version: "0.2.0"
+version: "0.3.0"
 description: Run heavy work on rented, disposable machines (RunPod GPU pods, AWS spot CPU instances) when the operator asks — which machine for which job with measured times and prices, sending whole batches to one machine, several runs at once on different machines, the budget, and always deleting the machine afterwards
 inputs:
   - name: need
@@ -110,11 +110,56 @@ Where a job runs when the call does not say comes from settings, never from code
 call's `machine` wins. A default that names a rented machine only chooses the machine: each
 run still needs the operator's approval with its estimate and cap, as above.
 
+### Declared jobs: `pva_run_job`
+
+A job a channel kit (or the studio) declares in a `<name>.job.yaml` runs anywhere with
+`pva_run_job`: a kit's `jobs/` folder next to its tools (`<channel>/kits/<kit>/jobs/`),
+a channel's `jobs/`, or the studio's (`liveportrait-video`). The declaration says what
+to install, which files of a unit to send, the command per unit, the results to bring
+back (and when: at the unit's end, once settled, or as the tool lists them done), how many
+processes a machine holds (from its real cores and GPU memory) and an optional last step
+here (a join). References: `studio/agent/jobs/examples/` (the vapor-skeleton long, ACE
+songs).
+
+- **Gather the batch**: `units: [{ id, dir?, outputDir?, params }]`, all of them in one
+  call (80–100 songs, every close-up, every long to draw). `dir` defaults to the episode's
+  folder; results land in `outputDir` (default `<dir>/output`), never overwriting.
+- **Where**: `executor` = `"local"`, a fixed workstation (ssh; its `heavy-gpu` GPU lock is
+  held for a GPU job; system packages are only checked there, never installed), or a
+  rented machine with the job's role (`heavy-cpu`/`heavy-gpu`). Without it, the series',
+  channel's or library's `executors` setting for the job's name, then its role.
+- **No executor and no setting**: nothing runs; the answer is `plan` — every executor with
+  time and cost (this installation's measured runs, else the shipped estimates, a rented
+  machine at its cap), cheapest and fastest, plus fixed workstations not measured yet.
+  Say it to the operator as the short table, recommend one, call again with `executor`.
+  `action: "plan"` asks for it on purpose.
+- **Rented**: say the estimate and cap and have the operator approve the run; the estimate
+  is checked against the budget first (refused, nothing started), then the same door as
+  Blender (`runRented`): reserved, started, installed while the
+  inputs stream, units side by side, results streamed back, always deleted, real cost
+  settled. It runs **in the background**: the call returns a `runId`; ask
+  `action: "status"` with it. `wait: true` holds the call until it is done.
+  `action: "cancel"` with the `runId` stops it: the machine is deleted and what it lived is
+  settled (a machine that cannot be shown deleted keeps its reservation open, as above). A
+  status of `unknown` means the studio process running it stopped (a restart): its machine
+  **may still be running** — the status names its lease; `pva_rented_machines` `list` says
+  whether it runs, `stop` with that lease deletes it and settles its real cost against the
+  reservation the lease names, open until then. A status still `running` with a note about another process is Pi's or the MCP
+  server's run: cancel it there.
+- **Pinned bytes on a rented machine**: a declaration runs there only when every download
+  has its `sha256` and every `git` clone a full commit as `ref`; otherwise it is refused
+  before anything starts. Pin model weights to a revision too (Hugging Face: the repo's
+  `sha`; a file's sha256 is its LFS oid). A param placeholder goes outside quotes
+  (`--title {{title}}`, never `"{{title}}"`); `kitRoot` stays inside the kit.
+- Every run is measured (`.render/executor-measurements.json`), so the next plan is from
+  this installation's numbers.
+
 ### Other jobs
 
-Speech, ComfyUI workflows, Wan/Animate, LivePortrait and ACE do not run on a rented machine
-through the tools yet. Tell the operator, and run them where the tools can (this machine,
-a fixed workstation, fal).
+Speech, ComfyUI workflows, Wan/Animate and Remotion on a rented machine do not go through
+`pva_run_job`, and a job nobody has declared yet does not run on one until it is declared.
+Tell the operator, and run them where the tools can (this machine, a fixed workstation,
+fal), or declare the job.
 
 At the end, check nothing of yours is left running and say what it cost.
 
