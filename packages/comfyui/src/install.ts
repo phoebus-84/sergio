@@ -26,8 +26,18 @@
 import { requiredModels, GIT_REF, HTTPS_URL, MODEL_FILE, MODEL_FOLDER, PIP_SPEC, type DeclaredWorkflow, type PackRequirement } from "./workflows.js";
 
 export const COMFYUI_REPO = "https://github.com/comfyanonymous/ComfyUI.git";
-/** The ComfyUI installed when the machine's role names no comfyRef. */
-export const DEFAULT_COMFYUI_REF = "master";
+/**
+ * The ComfyUI installed when the machine's role names no comfyRef: a commit,
+ * never a branch, so two runs of one batch install the same ComfyUI and an
+ * upstream change cannot become a paid failure. To bump it on purpose:
+ *   git ls-remote https://github.com/comfyanonymous/ComfyUI master
+ * take that commit, run a batch of the shipped workflows on a rented machine,
+ * and change it here (the way packages/render-worker/engine.env pins Blender
+ * and FFmpeg). Pinned 2026-12-03.
+ */
+export const DEFAULT_COMFYUI_REF = "9e7bef501473f86a55fa6a2a6b8eb651e0f1ceac";
+/** SageAttention's version, pinned like ComfyUI (bump on purpose). */
+export const SAGEATTENTION_VERSION = "1.0.6";
 export const DEFAULT_LAUNCH_ARGS: readonly string[] = ["--fast"];
 export const DEFAULT_INSTALL_PORT = 8188;
 /** The file the script writes when the server answers; its last line names the commit and the arguments. */
@@ -80,6 +90,7 @@ export function installPlan(entries: readonly InstallEntry[]): InstallPlan {
       const what = `${name}: ${file ?? `${m.classType}.${m.input}`} (node ${m.node}, ${m.classType}.${m.input})`;
       if (file === null) { problems.push(`${what} names no file`); continue; }
       if (!m.url) { problems.push(`${what} declares no url: a machine installed from nothing cannot download it; add requires.models[].url`); continue; }
+      if (!m.sha256) { problems.push(`${what} declares no sha256: a model downloaded to a rented machine is checked against its hash; add requires.models[].sha256`); continue; }
       if (asked !== null && asked !== m.file) {
         problems.push(`${name}: ${m.inputName} = ${asked} is not ${m.file}, the file its url downloads: on a rented machine use the default, or a workflow whose url is that file's`);
         continue;
@@ -103,7 +114,8 @@ export function installPlan(entries: readonly InstallEntry[]): InstallPlan {
       }
       const dir = packDir(p.repo);
       if (!HTTPS_URL.test(p.repo) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(dir)) { problems.push(`${name}: pack ${p.name}: ${p.repo} is not an https git URL`); continue; }
-      if (p.ref !== undefined && !GIT_REF.test(p.ref)) { problems.push(`${name}: pack ${p.name}: ref "${p.ref}" is not a tag, branch or commit`); continue; }
+      if (p.ref === undefined) { problems.push(`${name}: pack ${p.name} has no ref: pin a tag or commit in requires.packs[].ref, a rented machine does not install whatever a branch is that day`); continue; }
+      if (!GIT_REF.test(p.ref)) { problems.push(`${name}: pack ${p.name}: ref "${p.ref}" is not a tag, branch or commit`); continue; }
       const known = packs.get(dir);
       if (known && (known.repo !== p.repo || known.ref !== p.ref)) { problems.push(`pack ${dir}: two workflows of the batch ask for different repositories or refs`); continue; }
       packs.set(dir, { name: p.name, repo: p.repo, ...(p.ref ? { ref: p.ref } : {}), dir });
@@ -170,21 +182,25 @@ export function installScript(plan: InstallPlan, options: InstallOptions = {}): 
     "APT=$!",
     `if [ ! -d "$ROOT/.git" ]; then git clone -q ${quote(COMFYUI_REPO)} "$ROOT" || fail "ComfyUI did not clone"; else git -C "$ROOT" fetch -q origin || true; fi`,
     `git -C "$ROOT" checkout -q ${quote(ref)} || fail "ComfyUI has no ref ${ref.replace(/"/g, "")}"`,
-    `git -C "$ROOT" merge -q --ff-only ${quote(`origin/${ref}`)} 2>/dev/null || true`,
     'say "ComfyUI $(git -C "$ROOT" rev-parse --short HEAD)"',
     // Models: one download each, all at once, while ComfyUI and the packs install.
     "dl() {",
     '  local dest="$ROOT/models/$1/$2"',
     '  mkdir -p "$(dirname "$dest")"',
-    '  if [ -s "$dest" ]; then say "model there: $1/$2"; return 0; fi',
-    '  curl -sfL --retry 3 --retry-delay 5 -o "$dest.part" "$3" || { say "MODEL FAILED: $1/$2"; rm -f "$dest.part"; return 1; }',
+    // An existing file is kept only when it matches its hash (a half-finished earlier run, or a wrong file on an image, is downloaded again).
+    '  if [ -s "$dest" ]; then',
+    '    if [ -z "$4" ] || echo "$4  $dest" | sha256sum -c --quiet - >/dev/null 2>&1; then say "model there: $1/$2"; return 0; fi',
+    '    say "model there but its sha256 differs, downloading again: $1/$2"; rm -f "$dest"',
+    "  fi",
+    // A stalled download fails (under 1 MB/s for a minute) instead of billing the GPU until someone notices.
+    '  curl -sfL --retry 3 --retry-delay 5 --speed-limit 1000000 --speed-time 60 -o "$dest.part" "$3" || { say "MODEL FAILED: $1/$2"; rm -f "$dest.part"; return 1; }',
     '  if [ -n "$4" ] && ! echo "$4  $dest.part" | sha256sum -c --quiet - >/dev/null 2>&1; then say "MODEL SHA256 DIFFERS: $1/$2"; rm -f "$dest.part"; return 1; fi',
     '  mv "$dest.part" "$dest" && say "model ok: $1/$2 ($(du -h "$dest" | cut -f1))"',
     "}",
     'DOWNLOADS=""',
     ...plan.models.map((m) => `dl ${quote(m.folder)} ${quote(m.file)} ${quote(m.url)} ${quote(m.sha256 ?? "")} & DOWNLOADS="$DOWNLOADS $!"`),
     '"$VPY" -m pip install -q -r "$ROOT/requirements.txt" || fail "ComfyUI\'s requirements did not install"',
-    ...(sage ? ['"$VPY" -m pip install -q sageattention >/dev/null 2>&1 || say "no SageAttention wheel here: running without it"'] : []),
+    ...(sage ? [`"$VPY" -m pip install -q sageattention==${SAGEATTENTION_VERSION} >/dev/null 2>&1 || say "no SageAttention wheel here: running without it"`] : []),
     ...plan.packs.flatMap((p) => [
       `D="$ROOT/custom_nodes/"${quote(p.dir)}`,
       `[ -d "$D/.git" ] || git clone -q ${quote(p.repo)} "$D" || fail ${quote(`pack ${p.dir} did not clone`)}`,

@@ -1037,6 +1037,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       `Provider "${QWEN_RENTED_PROVIDER}" with a rented machine (machine, or the unit's executors.speech; only when the operator asks) speaks many lines on ONE machine: ` +
       "lines [{ sceneId, text, voice | referenceAudioPath + referenceText + voiceConsentPath, language?, instruct?, seed? }], every line checked first, the estimate " +
       "reserved in the unit's budget, Qwen3-TTS batched on the GPU, each take written as artifacts/narration/<sceneId>.wav + .synthesis.json, the machine deleted after. " +
+      "Existing narration is never overwritten: a sceneId that already has a wav or receipt refuses the batch before anything is spent (replace: true only when the operator asked), and nothing is moved into place until every line is fetched. " +
+      "A clone SENDS ITS REFERENCE RECORDING to a third-party rented machine (RunPod/AWS) for the run: the voice's consent record (voiceConsentPath) is checked against the recording's hash but has no field for third-party processing, so before a clone confirm with the operator that the voice's owner agreed to it being processed on rented hardware; the receipt records the consent used. " +
       `Without a rented machine, "${QWEN_RENTED_PROVIDER}" is the local worker. "${COMFYUI_PROVIDER}" with machine speaks on that fixed workstation's ComfyUI.`,
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
@@ -1055,6 +1057,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         instruct: Type.Optional(Type.String()),
         seed: Type.Optional(Type.Integer({ minimum: 0 })),
       }), { minItems: 1, description: "qwen on a rented machine: many lines in one machine run (lines of a mode and seed are spoken in one batched call)" })),
+      replace: Type.Optional(Type.Boolean({ description: "qwen on a rented machine: replace narration already in artifacts/narration for these sceneIds (default false: refused). Only when the operator asked." })),
       modelSize: Type.Optional(StringEnum([...QWEN_SIZES], { description: "qwen on a rented machine: the checkpoint size (default 1.7B)" })),
       voiceId: Type.Optional(Type.String({ description: "elevenlabs only: the ElevenLabs voice id that speaks" })),
       model: Type.Optional(Type.String({ description: "elevenlabs only: the model id, when not the default" })),
@@ -1133,6 +1136,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             const made = await runQwenBatchRented({
               libraryRoot: LIBRARY_ROOT, dir: ws.dir, machine: named, lines, speakers: QWEN_SPEAKERS, languages: QWEN_LANGUAGES,
               ...(params.modelSize ? { size: params.modelSize } : {}),
+              ...(params.replace ? { replace: true } : {}),
               ...(ws.kind === "episode" ? { unit: { channel: ws.channel, series: ws.series, episode: ws.episode } } : {}),
               ...(signal ? { signal } : {}),
               onLog: (line) => onUpdate?.({ content: [{ type: "text" as const, text: line }], details: {} }),

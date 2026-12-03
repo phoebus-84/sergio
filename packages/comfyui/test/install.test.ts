@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
-  BUILT_IN_WORKFLOWS_DIR, checkWorkflow, installPlan, installScript, launchArgsOf, listWorkflows, packName, type DeclaredWorkflow,
+  BUILT_IN_WORKFLOWS_DIR, DEFAULT_COMFYUI_REF, checkWorkflow, installPlan, installScript, launchArgsOf, listWorkflows, packName, type DeclaredWorkflow,
 } from "../src/index.js";
 
 const builtIn = (name: string) => listWorkflows([]).find((e) => e.name === name)!.workflow!;
@@ -18,7 +18,7 @@ const custom = (over: Partial<DeclaredWorkflow> = {}): DeclaredWorkflow => ({
   requires: {
     packs: [{ name: "KJ nodes", repo: "https://github.com/kijai/ComfyUI-KJNodes.git", ref: "v1.2.3" }],
     pip: ["sageattention==1.0.6"],
-    models: [{ node: "1", input: "unet_name", folder: "diffusion_models", url: "https://example.org/files/pose-fp8.safetensors" }],
+    models: [{ node: "1", input: "unet_name", folder: "diffusion_models", url: "https://example.org/files/pose-fp8.safetensors", sha256: "a".repeat(64) }],
   },
   rented: { job: "animate-clip-10s", secondsPerRun: 360, notes: "DWPose: the torchscript detector" },
   prompt: {
@@ -118,6 +118,25 @@ describe("installScript", () => {
     // Valid bash.
     const syntax = spawnSync("bash", ["-n"], { input: script, encoding: "utf-8" });
     if (syntax.error === undefined) expect(syntax.status, syntax.stderr).toBe(0);
+  });
+
+  it("pins ComfyUI to a commit, stops a stalled download, and checks a model already there against its hash", () => {
+    const script = installScript(plan);
+    expect(DEFAULT_COMFYUI_REF).toMatch(/^[0-9a-f]{40}$/);
+    expect(script).toContain(`checkout -q '${DEFAULT_COMFYUI_REF}'`);
+    expect(script).not.toContain("--ff-only");
+    expect(script).toContain("--speed-limit 1000000 --speed-time 60");
+    expect(script).toContain("its sha256 differs, downloading again");
+    expect(script).toMatch(/sageattention==\d/);
+  });
+
+  it("makes a model without sha256 and a pack without ref plan problems", () => {
+    const w = custom();
+    w.requires!.models = [{ node: "1", input: "unet_name", folder: "diffusion_models", url: "https://example.org/a.safetensors" }];
+    w.requires!.packs = [{ name: "KJ nodes", repo: "https://github.com/kijai/ComfyUI-KJNodes.git" }];
+    const plan = installPlan([{ name: "mine", workflow: w }]);
+    expect(plan.problems.join("\n")).toMatch(/declares no sha256/);
+    expect(plan.problems.join("\n")).toMatch(/has no ref/);
   });
 
   it("refuses start arguments a shell would read, and the installer's own", () => {

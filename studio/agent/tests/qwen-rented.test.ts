@@ -59,6 +59,8 @@ async function speak(params: Record<string, unknown>): Promise<{ text: string; d
   return { text: r.content[0].text, details: r.details, error: Boolean(r.isError) };
 }
 
+let failFetch = "";
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "pva-qwen-rented-"));
   dir = episodePath(root, REF.channel, REF.series, REF.episode);
@@ -75,6 +77,7 @@ beforeEach(() => {
   requests = [];
   runnerFails = false;
   installFails = false;
+  failFetch = "";
   files.clear();
 
   const read = async (stdin: unknown) => {
@@ -105,6 +108,7 @@ beforeEach(() => {
     }
     const cat = /^cat (\S+)$/.exec(command);
     if (cat) {
+      if (failFetch && cat[1]!.endsWith(`/${failFetch}.wav`)) { input.stdout!.end(); return { code: 1, stdout: "", stderr: "connection lost" }; }
       const bytes = files.get(cat[1]!);
       if (!bytes) return { code: 1, stdout: "", stderr: "no such file" };
       input.stdout!.end(bytes);
@@ -209,6 +213,28 @@ describe("many lines of Qwen speech on one rented machine", () => {
     const poor = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES });
     expect(poor.text).toMatch(/past its \$0\.001 budget/);
     expect(posts()).toHaveLength(0);
+  });
+
+  it("never overwrites narration: refuses before renting when a take exists, and a failed fetch changes nothing", async () => {
+    mkdirSync(narration(""), { recursive: true });
+    writeFileSync(narration("n2.wav"), "APPROVED");
+    const refused = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES });
+    expect(refused.error).toBe(true);
+    expect(refused.text).toMatch(/artifacts\/narration already has n2\.wav; narration is never overwritten/);
+    expect(posts()).toHaveLength(0);
+    expect(readFileSync(narration("n2.wav"), "utf-8")).toBe("APPROVED");
+    // Replacing is explicit; the last line fails to fetch: the first lines are not moved into place, the approved one stays.
+    failFetch = "n3";
+    const failed = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES, replace: true });
+    expect(failed.error).toBe(true);
+    expect(failed.text).toMatch(/n3\.wav could not be fetched/);
+    expect(readFileSync(narration("n2.wav"), "utf-8")).toBe("APPROVED");
+    expect(existsSync(narration("n1.wav"))).toBe(false);
+    expect(readdirSync(narration("")).filter((f) => f.includes(".part"))).toEqual([]);
+    failFetch = "";
+    const ok = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES, replace: true });
+    expect(ok.error, ok.text).toBe(false);
+    expect(readFileSync(narration("n2.wav"), "utf-8")).toContain("RIFF");
   });
 
   it("deletes the machine when the install or the runner fails, and records what it cost", async () => {
