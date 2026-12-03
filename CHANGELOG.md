@@ -7,10 +7,18 @@ change, and a release is the merge of the release pull request.
 
 ## [0.4.2](https://github.com/phoebus-84/sergio/compare/v0.4.1...v0.4.2) (2026-12-03)
 
+The documentation starts where a person does: with the one-line installer.
 
 ### Documentation
 
-* installing starts with the one-line installer, and commands run with bun ([#160](https://github.com/phoebus-84/sergio/issues/160)) ([b50f6b8](https://github.com/phoebus-84/sergio/commit/b50f6b8881d2d5e027ad045417e083ca43a89755))
+- **Installing starts with one line.** The install guide (the site's
+  "Install and composition" page) and the README open with the installer,
+  what it does and how to keep up with `sergio update`; installing by hand
+  and working on Sergio follow.
+- **Commands run with Bun.** Bun installs Sergio's dependencies and runs its
+  scripts, so the guides now say `bun run …` where they said `npm run …`
+  (`bun run --filter <package> <script>` for one package), and the installer
+  checks the machine with `bun run doctor`: one tool to have, not two.
 
 ## [0.4.1](https://github.com/phoebus-84/sergio/compare/v0.4.0...v0.4.1) (2026-12-03)
 
