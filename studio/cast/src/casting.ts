@@ -235,6 +235,8 @@ export interface Ask {
   expressions?: string[];
   mouths?: string[];
   views?: string[];
+  /** The script has the role look at someone, the camera or a direction. */
+  gaze?: boolean;
 }
 
 /**
@@ -262,6 +264,12 @@ export function checkAsks(root: string, production: Production, asks: readonly A
           message: `"${ask.role}" (${entry.character?.name ?? "?"}, form "${entry.form.id}") has no ${kind.slice(0, -1)} "${name}"${has.length ? `: it has ${has.join(", ")}` : `: the form lists no ${kind}`}`,
         });
       }
+    }
+    if (ask.gaze && !entry.form.can?.gaze) {
+      problems.push({
+        code: "cannot-gaze", path: `${at}.gaze`, severity: "error",
+        message: `"${ask.role}" (${entry.character?.name ?? "?"}, form "${entry.form.id}") cannot look anywhere but ahead: its form does not say it can (can.gaze)`,
+      });
     }
   });
   return problems;

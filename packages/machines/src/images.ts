@@ -1,4 +1,4 @@
-// Prepared machine images belong to the installation (ADR-0057): an AWS AMI
+// Prepared machine images belong to the installation (ADR-0060): an AWS AMI
 // exists in one account and one region, a registry image in one account, so
 // another installation can never use ours. A rented machine whose `image` is
 // absent or "auto" starts from the image this installation recorded for its

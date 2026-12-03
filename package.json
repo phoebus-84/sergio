@@ -1,10 +1,18 @@
 {
   "name": "sergio",
-  "version": "0.2.0",
+  "version": "0.4.2",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
-  "description": "Sergio \u2014 a studio for video made with AI agents, directed from Pi or Claude Code. `packages/*` are reusable outside this project; `studio/*` is the product built on top of them.",
+  "description": "Sergio — a studio for video made with AI agents, directed from Pi or Claude Code. `packages/*` are reusable outside this project; `studio/*` is the product built on top of them.",
+  "homepage": "https://phoebus-84.github.io/video-studio-site/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/phoebus-84/sergio.git"
+  },
+  "bugs": {
+    "url": "https://github.com/phoebus-84/sergio/issues"
+  },
   "engines": {
     "node": ">=22"
   },
@@ -17,6 +25,7 @@
     "packages/comfyui",
     "packages/comfyui-speech",
     "packages/elevenlabs",
+    "packages/face",
     "packages/fal-media",
     "packages/graphics",
     "packages/infographics",
@@ -26,6 +35,7 @@
     "packages/machines",
     "packages/render-worker",
     "packages/strudel",
+    "packages/worldlabs-atlas",
     "studio/contracts",
     "studio/series",
     "studio/episode",
@@ -54,11 +64,11 @@
     "doctor": "node tools/doctor.mjs",
     "smoke:blender": "node --import tsx tools/smoke-blender-harness.mjs",
     "resolve:plan": "node studio/agent/src/resolve-handoff.mjs",
-    "studio:mcp": "node --import tsx studio/agent/mcp/server.ts",
+    "studio:mcp": "node bin/sergio mcp",
     "studio:tool": "node --import tsx studio/agent/mcp/run.ts",
     "studio:claude": "node tools/claude-studio.mjs",
-    "docs:generate": "node tools/gen-docs.mjs && npm run docs:sync",
-    "docs:check": "node tools/gen-docs.mjs --check",
+    "docs:generate": "node tools/gen-docs.mjs && node tools/gen-map.mjs && npm run docs:sync",
+    "docs:check": "node tools/gen-docs.mjs --check && node tools/gen-map.mjs --check",
     "build": "node tools/run-all.mjs build",
     "docs:sync": "node tools/sync-doc-sources.mjs",
     "docs:dev": "npm run docs:generate && vitepress dev docs",

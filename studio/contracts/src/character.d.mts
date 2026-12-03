@@ -35,6 +35,8 @@ export interface FormCan {
   expressions?: string[];
   mouths?: string[];
   views?: string[];
+  /** Its eyes can look somewhere other than ahead. */
+  gaze?: boolean;
   note?: string;
 }
 

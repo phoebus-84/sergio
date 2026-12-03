@@ -24,10 +24,10 @@ package in `packages/`, and on other studio modules.
 ## Commands
 
 ```bash
-npm run build --workspace @studio/style
-npm run test --workspace @studio/style
-npm run typecheck --workspace @studio/style
-npm run check --workspace @studio/style
+bun run --filter @studio/style build
+bun run --filter @studio/style test
+bun run --filter @studio/style typecheck
+bun run --filter @studio/style check
 ```
 
 ---

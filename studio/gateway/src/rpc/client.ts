@@ -45,6 +45,20 @@ export interface RpcClientOptions {
   cwd?: string;
   defaultTimeoutMs?: number;
   maxLineBytes?: number;
+  /** The gateway that starts Pi: its address and token, handed to Pi (see piSpawnEnv). */
+  gateway?: AgentGateway;
+}
+
+/** Where an agent the gateway starts reaches it, and the token it may use. */
+export interface AgentGateway {
+  url: string;
+  token: string;
+}
+
+/** The gateway's address for an agent on this machine: a wildcard host is reached on loopback. */
+export function agentGatewayUrl(host: string, port: number): string {
+  const reachable = host === "0.0.0.0" || host === "::" || host === "" ? "127.0.0.1" : host;
+  return `http://${reachable.includes(":") ? `[${reachable}]` : reachable}:${port}`;
 }
 
 export type RpcState =
@@ -59,14 +73,21 @@ export type RpcState =
  * would otherwise hand that same pointer to every Pi session, and Pi holds
  * only the agent token.
  */
-export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function piSpawnEnv(env: NodeJS.ProcessEnv = process.env, gateway?: AgentGateway): NodeJS.ProcessEnv {
   const { [OPERATOR_KEY_ENV]: _operatorKeyFile, ...rest } = env;
   // Headless (avg-qr4.3 final review, I4): Pi's bash tool runs `vpr` as the
   // operator's own user, and the CLI's default key path made that shell the
   // operator by accident. With this set, `resolveCliCredential` answers
   // "agent" without reading the key. It stops accidents, not a process that
   // unsets it and reads the file itself — that boundary is avg-qr4.8.
-  return { ...rest, [HEADLESS_ENV]: "1" };
+  return {
+    ...rest,
+    [HEADLESS_ENV]: "1",
+    // The agent token is this gateway's: an agent started in an episode's
+    // folder or in the library finds no .gateway-token there, and a .env may
+    // hold an old one. The environment comes before any file the agent reads.
+    ...(gateway ? { AVG_GATEWAY_URL: gateway.url, AVG_GATEWAY_TOKEN: gateway.token } : {}),
+  };
 }
 
 // ── Errors ──────────────────────────────────────────────────────────────────
@@ -158,9 +179,11 @@ export class PiRpcClient extends EventEmitter {
   }>();
   private reqCounter = 0;
   private stderrBuf: string[] = [];
+  private readonly gateway: AgentGateway | undefined;
 
   constructor(options: RpcClientOptions = {}) {
     super();
+    this.gateway = options.gateway;
     this.piCmd = options.piCommand ?? "pi";
     this.piArgs = options.piArgs ?? [];
     this.cwd = options.cwd ?? process.cwd();
@@ -179,7 +202,7 @@ export class PiRpcClient extends EventEmitter {
         cwd: this.cwd,
         stdio: ["pipe", "pipe", "pipe"],
         // Not a bare `{ ...process.env }` (avg-qr4.3): see `piSpawnEnv`.
-        env: piSpawnEnv(),
+        env: piSpawnEnv(process.env, this.gateway),
         windowsHide: true,
       });
 

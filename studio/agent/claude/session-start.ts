@@ -10,9 +10,11 @@
 //   cd "$CLAUDE_PROJECT_DIR" && node --import tsx studio/agent/claude/session-start.ts
 // ---------------------------------------------------------------------------
 
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { checkServiceHealth, resolveConfig } from "../src/config.js";
 
-async function main(): Promise<void> {
+export async function main(): Promise<void> {
   const config = await resolveConfig();
   const { health } = await checkServiceHealth(config);
   const visibility = health["library-visibility"];
@@ -27,5 +29,13 @@ async function main(): Promise<void> {
   );
 }
 
+function isEntryPoint(): boolean {
+  try {
+    return realpathSync(process.argv[1] ?? "") === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
 // Advisory only: never fail a session over a diagnostic.
-main().catch(() => {}).finally(() => process.exit(0));
+if (isEntryPoint()) main().catch(() => {}).finally(() => process.exit(0));

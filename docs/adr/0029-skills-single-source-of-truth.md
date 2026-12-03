@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, amended. Skills live in `skills/shared/`, `skills/studio/` and `studio/agent/skills/`; `npm run compose` writes `.pi/skills/` and `.claude/skills/` from them ([ADR-0048](0048-tools-written-once-served-to-any-harness)).
+Accepted, amended. Skills live in `skills/shared/`, `skills/studio/`, `skills/development/` and `studio/agent/skills/`; `npm run compose` writes Sergio's into `plugin/skills/` and the developer's into `.claude/skills/` and `.agents/skills/` ([ADR-0058](0058-sergio-works-in-a-studio-folder)); `.pi/skills/` is no longer written.
 
 ## Decision
 

@@ -19,13 +19,14 @@
 // ---------------------------------------------------------------------------
 
 import { createRequire } from "node:module";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { codeDenials } from "@studio/agent/cli/code-denials.mjs";
 import { createEvent, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
 import type { AgentSessionManager } from "./agent-sessions.js";
-import { piSpawnEnv } from "./client.js";
+import { piSpawnEnv, type AgentGateway } from "./client.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 
 /** The part of a Claude Agent SDK query this manager drives. */
@@ -53,6 +54,8 @@ export interface ClaudeManagerOptions {
   /** The SDK's query(); injected by tests. */
   queryFn?: QueryFn;
   env?: NodeJS.ProcessEnv;
+  /** This gateway's address and token, handed to each session and its pva server. */
+  gateway?: AgentGateway;
 }
 
 /**
@@ -443,7 +446,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
     // pointed at the library this gateway serves and at a state directory of
     // its own, so its hooks never read an interactive session's inbox.
     const agentEnv: Record<string, string> = {};
-    for (const [key, value] of Object.entries(piSpawnEnv(env))) {
+    for (const [key, value] of Object.entries(piSpawnEnv(env, this.options.gateway))) {
       if (value !== undefined) agentEnv[key] = value;
     }
     // A gateway started from inside a Claude Code session would otherwise hand
@@ -451,23 +454,37 @@ export class ClaudeSessionManager implements AgentSessionManager {
     for (const key of INHERITED_SESSION_ENV) delete agentEnv[key];
     agentEnv.AVG_LIBRARY_ROOT = this.options.libraryRoot;
     agentEnv.AVG_CLAUDE_STATE_DIR = stateDir;
+    // The producer keeps no memory of its own; the journal is its record. Without
+    // this, a library inside the checkout would hand it the developer's memory.
+    agentEnv.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
+    // The agent works in the library, where no .env is: its keys are this
+    // checkout's, as they were when its sessions ran at the repository's root.
+    if (!agentEnv.SERGIO_ENV_FILE && existsSync(join(repoRoot, ".env"))) agentEnv.SERGIO_ENV_FILE = join(repoRoot, ".env");
     const resume = this.resumable.get(episodeSlug);
     const model = this.options.model ?? env.AVG_CLAUDE_MODEL;
 
     return {
-      cwd: repoRoot,
+      // The producer works in the library, never in Sergio's code: the
+      // repository's settings, CLAUDE.md and hooks are its developer's.
+      cwd: this.options.libraryRoot,
       env: agentEnv,
-      // Project settings: CLAUDE.md, the generated skills and the hooks.
-      settingSources: ["project"],
+      settingSources: [],
+      // Sergio as a plugin: the producer's skills and hooks.
+      plugins: [{ type: "local", path: join(repoRoot, "plugin") }],
+      // The server is given here, with this gateway's library; strict leaves
+      // out the plugin's own declaration of it.
       mcpServers: {
         pva: {
           type: "stdio",
           command: process.execPath,
-          args: ["--import", "tsx", join(repoRoot, "studio", "agent", "mcp", "server.ts")],
+          args: [join(repoRoot, "bin", "sergio"), "mcp"],
           env: agentEnv,
         },
       },
       strictMcpConfig: true,
+      // No settings file is read (settingSources is empty), so the rule a studio
+      // folder's settings carry is given here: the producer does not edit Sergio.
+      settings: { permissions: { deny: codeDenials(realpathOr(repoRoot), realpathOr(this.options.libraryRoot)) } },
       allowedTools: allowed,
       permissionMode: this.options.permissionMode ?? (env.AVG_CLAUDE_PERMISSION_MODE as Options["permissionMode"] | undefined) ?? "dontAsk",
       ...(model ? { model } : {}),
@@ -525,5 +542,14 @@ export class ClaudeSessionManager implements AgentSessionManager {
       if (!oldest || session.lastActive < oldest.lastActive) oldest = session;
     }
     if (oldest) void this.shutdownSession(oldest.episodeSlug);
+  }
+}
+
+/** The real path of a folder, or the path itself when it is not there. */
+function realpathOr(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
   }
 }

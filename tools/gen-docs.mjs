@@ -91,7 +91,7 @@ for (const [name, component] of Object.entries(CONFIG.components)) {
     lines.push("");
     lines.push(
       "This is a reusable tool. It does not know what an episode, a series or a",
-      "pipeline is, and it must never learn — `npm run check:boundaries` fails if",
+      "pipeline is, and it must never learn — `bun run check:boundaries` fails if",
       "it grows a dependency on `studio/*`. Studio-specific integration lives in",
       "[`studio/agent`](../studio/agent.md).",
     );
@@ -120,7 +120,7 @@ for (const [name, component] of Object.entries(CONFIG.components)) {
     lines.push("");
     lines.push("```bash");
     for (const s of ["build", "test", "typecheck", "check"].filter((s) => pkg.scripts[s])) {
-      lines.push(`npm run ${s} --workspace ${pkg.name}`);
+      lines.push(`bun run --filter ${pkg.name} ${s}`);
     }
     lines.push("```");
     lines.push("");

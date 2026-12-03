@@ -1,3 +1,8 @@
+---
+name: gpt-image-prompting
+description: Write prompts for gpt-image-2 (through a ChatGPT plan or the Images API) — prose briefs, text in pictures, edits with references — and how it differs from the fal models
+---
+
 # GPT-Image Prompt Engineering Guide
 
 ## Model Info
