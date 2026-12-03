@@ -48,6 +48,12 @@ function init(args: string[], env: Record<string, string> = {}, path = `${fakeBi
   return { stdout: result.stdout, stderr: result.stderr, status: result.status };
 }
 
+/** Whether an Edit(/…) rule covers `path`: the rule's own path, or a folder above it. */
+function coversPath(rule: string, path: string): boolean {
+  const target = rule.slice("Edit(/".length, -1).replace(/\/\*\*$/, "");
+  return path === target || path.startsWith(`${target}/`);
+}
+
 function calls(): string[] {
   return existsSync(log) ? readFileSync(log, "utf-8").trim().split("\n") : [];
 }
@@ -102,7 +108,24 @@ describe("sergio init", () => {
       expect(deny).not.toContain(`Edit(/${ROOT}/**)`);
       expect(deny).toContain(`Edit(/${ROOT}/studio/**)`);
       expect(deny).toContain(`Edit(/${ROOT}/package.json)`);
-      expect(deny.some((rule) => rule.includes(".test-tmp"))).toBe(false);
+      expect(deny.filter((rule) => coversPath(rule, library))).toEqual([]);
+    } finally {
+      rmSync(library, { recursive: true, force: true });
+    }
+  });
+
+  it("denies what git does not track too, when the library lives inside the checkout", () => {
+    // node_modules and .env are untracked, and editing them changes Sergio as much as its source does.
+    const library = join(ROOT, ".test-tmp", `library-${process.pid}`);
+    mkdirSync(library, { recursive: true });
+    try {
+      const studio = join(dir, "studio");
+      expect(init([studio, `--library=${library}`]).status).toBe(0);
+      const deny: string[] = JSON.parse(readFileSync(join(studio, ".claude", "settings.json"), "utf-8")).permissions.deny;
+      expect(deny).toContain(`Edit(/${ROOT}/node_modules/**)`);
+      // .git is a folder in a clone and a file in a worktree: covered either way.
+      expect(deny.some((rule) => coversPath(rule, join(ROOT, ".git")))).toBe(true);
+      expect(deny.filter((rule) => coversPath(rule, library))).toEqual([]);
     } finally {
       rmSync(library, { recursive: true, force: true });
     }

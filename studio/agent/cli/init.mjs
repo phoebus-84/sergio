@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { engineRoot } from "./engine.mjs";
 
@@ -127,21 +127,31 @@ const claudeCode = {
 
 /**
  * Permission rules that keep the producer from editing Sergio: the whole
- * checkout, or, when the studio's library lives inside it, every entry git
- * tracks at its top (the library is untracked, so it stays writable).
- * `//` makes a rule's path absolute.
+ * checkout, or, when the studio's library lives inside it, everything in it
+ * but the library — each entry beside the library and beside every folder
+ * that holds it, tracked or not (node_modules, .env, .git), as it is on disk
+ * when init runs. `//` makes a rule's path absolute.
  */
 export function codeDenials(root, library) {
   // An Edit rule covers every tool that writes a file; a path-scoped Write rule matches nothing.
   const rules = (path) => [`Edit(/${path})`];
-  if (!inside(library, root)) return rules(`${root}/**`);
-  const listed = spawnSync("git", ["-C", root, "ls-tree", "HEAD"], { encoding: "utf-8" });
-  if (listed.status !== 0) return rules(`${root}/**`);
-  return listed.stdout
-    .split("\n")
-    .map((line) => /^\d+ (tree|blob|commit) [0-9a-f]+\t(.+)$/.exec(line))
-    .filter(Boolean)
-    .flatMap(([, type, name]) => rules(type === "blob" ? `${root}/${name}` : `${root}/${name}/**`));
+  if (!inside(library, root) || library === root) return rules(`${root}/**`);
+  const around = (dir) =>
+    readdirSync(dir).sort().flatMap((name) => {
+      const path = join(dir, name);
+      if (path === library) return [];
+      if (inside(library, path)) return around(path);
+      return rules(isDirectory(path) ? `${path}/**` : path);
+    });
+  return around(root);
+}
+
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** The harnesses init knows, in the order it turns them on. */
