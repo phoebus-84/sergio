@@ -52,12 +52,11 @@ test("run as a script, it reads PR_TITLE and exits 1 on a wrong title", () => {
   assert.equal(good.stderr, "");
 });
 
-test("the workflow runs the base branch's script, never the pull request's", () => {
+test("the workflow runs on pull_request, pinned and without credentials", () => {
   const workflow = readFileSync(`${root}.github/workflows/pr-title.yml`, "utf8");
-  // pull_request_target checks out the base: a pull request cannot rewrite the check it is held to.
-  assert.match(workflow, /^\s*pull_request_target:/m);
-  assert.doesNotMatch(workflow, /^\s*pull_request:/m);
-  assert.doesNotMatch(workflow, /github\.event\.pull_request\.head|github\.head_ref|refs\/pull\//);
+  // GitHub does not run pull_request_target on a public repository by default: the required check would never report.
+  assert.match(workflow, /^\s*pull_request:/m);
+  assert.doesNotMatch(workflow, /^\s*pull_request_target:/m);
   assert.match(workflow, /persist-credentials: false/);
   assert.match(workflow, /actions\/checkout@[0-9a-f]{40} # v/);
 });

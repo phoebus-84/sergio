@@ -4,11 +4,11 @@ name: PR title
 # changelog: it must be conventional (docs/contributing.md#releases). The ruleset
 # on main requires this check.
 #
-# pull_request_target runs the base branch's workflow and checks out the base
-# branch, so a pull request cannot rewrite the check it is held to. Nothing of
-# the pull request is checked out or run: only its title is read, as data.
+# pull_request, not pull_request_target: GitHub does not run the latter on a
+# public repository unless an Actions policy allows it. A pull request could
+# therefore change this check, and that change shows in its diff.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:

@@ -3,7 +3,7 @@
 // commit subject: `type(scope): what changed`, with `!` for a change that
 // needs action (docs/contributing.md#releases).
 //
-// Run by .github/workflows/pr-title.yml, from the base branch, with the title
+// Run by .github/workflows/pr-title.yml with the title
 // in PR_TITLE, never interpolated into the script.
 import { pathToFileURL } from "node:url";
 
