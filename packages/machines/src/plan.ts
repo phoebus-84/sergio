@@ -86,6 +86,9 @@ export function profileProblems(p: Partial<ExecutorProfile>): string[] {
   if (!finite(p.startSeconds) || p.startSeconds < 0) problems.push("startSeconds: not a number ≥ 0");
   if (p.pricePerHour !== undefined && (!finite(p.pricePerHour) || p.pricePerHour < 0)) problems.push("pricePerHour: not a number ≥ 0");
   if (p.pricePerUnit !== undefined && (!finite(p.pricePerUnit) || p.pricePerUnit < 0)) problems.push("pricePerUnit: not a number ≥ 0");
+  // A kind that bills must say its price: a missing one would plan the run at $0 and make it the cheapest.
+  if (p.kind === "rented" && p.pricePerHour === undefined) problems.push("pricePerHour: required for a rented machine");
+  if (p.kind === "service" && p.pricePerUnit === undefined) problems.push("pricePerUnit: required for a service");
   if (p.maxMachines !== undefined && !(Number.isInteger(p.maxMachines) && p.maxMachines > 0)) problems.push("maxMachines: not a positive whole number");
   if (typeof p.available !== "boolean") problems.push("available: not true or false");
   return problems;
