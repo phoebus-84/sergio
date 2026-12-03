@@ -12,7 +12,8 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { engineRoot } from "./engine.mjs";
 
@@ -160,21 +161,31 @@ const claudeCode = {
 
 /**
  * Permission rules that keep the producer from editing Sergio: the whole
- * checkout, or, when the studio's library lives inside it, every entry git
- * tracks at its top (the library is untracked, so it stays writable).
- * `//` makes a rule's path absolute.
+ * checkout, or, when the studio's library lives inside it, everything in it
+ * but the library — each entry beside the library and beside every folder
+ * that holds it, tracked or not (node_modules, .env, .git), as it is on disk
+ * when init runs. `//` makes a rule's path absolute.
  */
 export function codeDenials(root, library) {
   // An Edit rule covers every tool that writes a file; a path-scoped Write rule matches nothing.
   const rules = (path) => [`Edit(/${path})`];
-  if (!inside(library, root)) return rules(`${root}/**`);
-  const listed = spawnSync("git", ["-C", root, "ls-tree", "HEAD"], { encoding: "utf-8" });
-  if (listed.status !== 0) return rules(`${root}/**`);
-  return listed.stdout
-    .split("\n")
-    .map((line) => /^\d+ (tree|blob|commit) [0-9a-f]+\t(.+)$/.exec(line))
-    .filter(Boolean)
-    .flatMap(([, type, name]) => rules(type === "blob" ? `${root}/${name}` : `${root}/${name}/**`));
+  if (!inside(library, root) || library === root) return rules(`${root}/**`);
+  const around = (dir) =>
+    readdirSync(dir).sort().flatMap((name) => {
+      const path = join(dir, name);
+      if (path === library) return [];
+      if (inside(library, path)) return around(path);
+      return rules(isDirectory(path) ? `${path}/**` : path);
+    });
+  return around(root);
+}
+
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 const pi = {
@@ -185,6 +196,14 @@ const pi = {
     if (!findPi()) return { skipped: "pi was not found on PATH or in ~/.bun/bin" };
     // A local package loads in place: the extension, and the skills compose bundled.
     const settings = join(studio, ".pi", "settings.json");
+    const elsewhere = otherSergioPackage(settings, join(root, "studio", "agent"));
+    if (elsewhere) {
+      return {
+        skipped:
+          `this folder's Pi already loads Sergio from another checkout (${elsewhere}). ` +
+          `To use this one: remove it from ${settings}, then run init again.`,
+      };
+    }
     const merged = editSettings(settings, (s) => {
       s.packages = union(s.packages, [join(root, "studio", "agent")]);
     });
@@ -205,13 +224,48 @@ function tomlString(text) {
   return JSON.stringify(text);
 }
 
-/** A TOML file with the block `sergio init` owns replaced, or appended when it is not there. */
+/** The file without the block `sergio init` owns (from any version of init), wherever it is. */
+function withoutBlock(text) {
+  const start = text.search(/^# sergio init: begin/m);
+  const end = text.indexOf(END, start);
+  if (start === -1 || end === -1) return text;
+  return text.slice(0, start) + text.slice(end + END.length).replace(/^\n/, "");
+}
+
+/**
+ * A TOML file with the block `sergio init` owns at its top. The block is
+ * dotted keys, no table: TOML gives every key after a [table] to that table,
+ * so a block of tables at the end took whatever the user wrote below it.
+ */
 export function withBlock(text, block) {
-  const managed = `${BEGIN}\n${block.trim()}\n${END}\n`;
-  const start = text.indexOf(BEGIN);
-  const end = text.indexOf(END);
-  if (start !== -1 && end > start) return text.slice(0, start) + managed + text.slice(end + END.length).replace(/^\n/, "");
-  return `${text}${text && !text.endsWith("\n") ? "\n" : ""}${text ? "\n" : ""}${managed}`;
+  const rest = withoutBlock(text).replace(/^\n+/, "");
+  return `${BEGIN}\n${block.trim()}\n${END}\n${rest ? `\n${rest}` : ""}`;
+}
+
+/**
+ * What a project config already says of its own that the block would say
+ * again: two definitions of one table are not TOML, and Codex would not start.
+ */
+export function declaresSergio(text) {
+  const own = withoutBlock(text);
+  const table = /^\s*\[\s*(?:mcp_servers|plugins)\s*\]\s*$|^\s*\[\s*mcp_servers\s*\.\s*"?pva"?\s*\]|^\s*\[\s*plugins\s*\.\s*"sergio@sergio"\s*\]/m.exec(own);
+  const dotted = /^\s*(?:mcp_servers\s*\.\s*"?pva"?|plugins\s*\.\s*"sergio@sergio")\s*[.=]/m.exec(own);
+  return (table ?? dotted)?.[0].trim() ?? null;
+}
+
+/**
+ * The folder `codex plugin marketplace list` names for the marketplace
+ * "sergio", or null. Its exact output is not documented: the line that
+ * starts with the name, and the first absolute path in it that exists.
+ */
+export function sergioMarketplace(out) {
+  for (const line of out.split("\n")) {
+    if (!/^[\s*-]*sergio\b(?![-@])/.test(line)) continue;
+    for (const [candidate] of line.matchAll(/\/[^\s(),'"]+/g)) {
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
 }
 
 /** The user's config with Sergio's plugin turned off, so only a studio folder turns it on. */
@@ -232,14 +286,18 @@ const codex = {
   enable(studio, root) {
     const listed = run("codex", ["plugin", "marketplace", "list"], studio);
     if (listed.missing) return { skipped: "codex was not found on PATH" };
-    const other = listed.out
-      .split("\n")
-      .map((line) => /^sergio\s+(\S.*)$/.exec(line.trim()))
-      .find(Boolean);
-    if (other && realpathOr(other[1].trim()) !== root) {
+    // Checked before anything changes, so a refusal leaves Codex as it was.
+    const projectConfig = join(studio, ".codex", "config.toml");
+    const existing = existsSync(projectConfig) ? readFileSync(projectConfig, "utf-8") : "";
+    const declared = declaresSergio(existing);
+    if (declared) {
+      return { skipped: `${projectConfig} already declares ${declared} of its own: remove it, then run init again` };
+    }
+    const other = sergioMarketplace(listed.out);
+    if (other && realpathOr(other) !== root) {
       return {
         skipped:
-          `the marketplace "sergio" is already another checkout (${other[1].trim()}). ` +
+          `the marketplace "sergio" is already another checkout (${other}). ` +
           "To use this one: codex plugin marketplace remove sergio, then run init again.",
       };
     }
@@ -252,22 +310,47 @@ const codex = {
     // `plugin add` turns it on for every folder; off there, on here.
     const userConfig = join(codexHome(), "config.toml");
     writeFileSync(userConfig, pluginOffEverywhere(existsSync(userConfig) ? readFileSync(userConfig, "utf-8") : ""));
-    const projectConfig = join(studio, ".codex", "config.toml");
     mkdirSync(dirname(projectConfig), { recursive: true });
     const block = [
-      '[plugins."sergio@sergio"]',
-      "enabled = true",
-      "",
+      'plugins."sergio@sergio".enabled = true',
       // Declared here rather than in the plugin: Codex names no project folder to a plugin's server.
-      "[mcp_servers.pva]",
-      `command = ${tomlString(process.execPath)}`,
-      `args = [${tomlString(join(root, "bin", "sergio"))}, "mcp"]`,
-      `cwd = ${tomlString(realpathOr(studio))}`,
+      `mcp_servers.pva.command = ${tomlString(process.execPath)}`,
+      `mcp_servers.pva.args = [${tomlString(join(root, "bin", "sergio"))}, "mcp"]`,
+      `mcp_servers.pva.cwd = ${tomlString(realpathOr(studio))}`,
     ].join("\n");
-    writeFileSync(projectConfig, withBlock(existsSync(projectConfig) ? readFileSync(projectConfig, "utf-8") : "", block));
+    writeFileSync(projectConfig, withBlock(existing, block));
     return { done: "plugin sergio@sergio and the pva server on in this folder (Codex asks once to trust it)" };
   },
 };
+
+/**
+ * A Sergio package other than `mine` that a Pi settings file loads: a local
+ * package whose package.json is Sergio's agent. Pi would load both.
+ */
+function otherSergioPackage(settings, mine) {
+  let packages;
+  try {
+    packages = JSON.parse(readFileSync(settings, "utf-8")).packages;
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(packages)) return null;
+  const me = realpathOr(mine);
+  for (const entry of packages) {
+    const source = typeof entry === "string" ? entry : entry?.source;
+    if (typeof source !== "string" || /^(npm|git|github|https?|ssh|builtin):/.test(source)) continue;
+    const local = source.replace(/^file:\/\//, "").replace(/^~(?=\/|$)/, homedir());
+    for (const path of isAbsolute(local) ? [local] : [resolve(dirname(settings), local), resolve(dirname(dirname(settings)), local)]) {
+      try {
+        if (JSON.parse(readFileSync(join(path, "package.json"), "utf-8")).name !== "@studio/agent") continue;
+      } catch {
+        continue;
+      }
+      if (realpathOr(path) !== me) return path;
+    }
+  }
+  return null;
+}
 
 /** The harnesses init knows, in the order it turns them on. */
 export const HARNESSES = [claudeCode, pi, codex];
@@ -295,18 +378,33 @@ export async function init(args, out = process.stdout) {
   const options = parse(args);
   const root = engineRoot();
   const studio = resolve(options.folder ?? process.cwd());
+  const real = realpathOr(studio);
+  const home = realpathOr(homedir());
 
-  if (inside(realpathOr(studio), root)) {
+  if (inside(real, root)) {
     throw new Error(
       `${studio} is inside Sergio's code (${root}). That is where Sergio is developed; ` +
         `a studio folder goes anywhere else, e.g. sergio init ~/sergio-studio`,
     );
+  }
+  if (inside(root, real)) {
+    throw new Error(`${studio} holds Sergio's code (${root}): a studio folder goes beside it, e.g. sergio init ~/sergio-studio`);
+  }
+  // There, .claude/settings.json and .codex/config.toml are the user's own: the plugin would be on everywhere.
+  if (inside(home, real)) {
+    throw new Error(`${studio} is your home folder, or holds it: a studio folder is one of its own, e.g. sergio init ~/sergio-studio`);
   }
 
   mkdirSync(studio, { recursive: true });
   const library = join(studio, "library");
   let libraryNote;
   if (existsSync(library) || isLink(library)) {
+    if (options.library && realpathOr(library) !== realpathOr(resolve(options.library))) {
+      throw new Error(
+        `${studio} already has a library (${realpathOr(library)}), not ${resolve(options.library)}: ` +
+          `remove or rename ${library} to link another`,
+      );
+    }
     libraryNote = `library: ${library} (already there)`;
   } else if (options.library) {
     const target = resolve(options.library);
@@ -318,7 +416,12 @@ export async function init(args, out = process.stdout) {
     libraryNote = `library: ${library} (new, empty)`;
   }
 
-  const lines = [`Studio: ${studio}`, `  ${libraryNote}`];
+  const lines = [
+    `Studio: ${studio}`,
+    `  ${libraryNote}`,
+    // The studio's tools run in this folder: a .env in Sergio's checkout is not read from here.
+    `  Keys: ${join(studio, ".env")}${existsSync(join(studio, ".env")) ? "" : " (none yet)"}, or the environment Claude Code starts with`,
+  ];
   if (inside(realpathOr(library), root)) {
     lines.push(
       "  Note: this library lives inside Sergio's code. An agent started there (the gateway starts",

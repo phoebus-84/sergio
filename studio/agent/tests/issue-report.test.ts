@@ -52,6 +52,45 @@ describe("redact", () => {
     }
     expect(out).toContain("Bearer ***");
   });
+
+  it("removes keys written in JSON, in URLs, after a flag, or in shapes it was not told about", () => {
+    const text = [
+      '{"api_key":"json-secret-1","password": "json-secret-2", "token" : "json-secret-3"}',
+      "Authorization: Basic YWRhOmh1bnRlcjJodW50ZXIy",
+      "fetch https://ada:url-secret-4@example.com/x failed",
+      "replicate --api-key flag-secret-5 --model x",
+      "hf hf_AbCdEfGhIjKlMnOpQrStUvWx",
+      "stripe sk_live_AbCdEfGhIjKlMnOp12",
+      "eleven sk_0123456789abcdef0123456789abcdef",
+      "google AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz0123456",
+      "slack xoxb-1234567890-abcdefghij",
+      "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
+    ].join("\n");
+    const out = redact(text, ENV);
+    for (const secret of [
+      "json-secret-1", "json-secret-2", "json-secret-3", "YWRhOmh1bnRlcjJodW50ZXIy", "url-secret-4", "flag-secret-5",
+      "hf_AbCd", "sk_live_AbCd", "sk_0123456789abcdef", "AIzaSyAbCd", "xoxb-1234567890", "eyJzdWIiOiIxIn0",
+    ]) {
+      expect(out).not.toContain(secret);
+    }
+    expect(out).toContain("https://ada:***@example.com/x");
+    expect(out).toContain("--api-key ***");
+  });
+
+  it("removes the operator's address, private network addresses and mounted disks", () => {
+    const out = redact(
+      "mail ada.lovelace@example.org · ssh 192.168.1.20 · wg 10.89.89.1 · tailnet 100.101.102.103 · lan 172.20.0.4 · /Volumes/Archivio 2/films · git@github.com:phoebus-84/sergio",
+      ENV,
+    );
+    for (const personal of ["ada.lovelace@example.org", "192.168.1.20", "10.89.89.1", "100.101.102.103", "172.20.0.4", "Archivio 2"]) {
+      expect(out).not.toContain(personal);
+    }
+    expect(out).toContain("<email>");
+    expect(out).toContain("<private-address>");
+    expect(out).toContain("/Volumes/<disk>/films");
+    // A repository's address is not the operator's.
+    expect(out).toContain("git@github.com:phoebus-84/sergio");
+  });
 });
 
 describe("draftIssue", () => {

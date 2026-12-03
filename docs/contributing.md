@@ -153,12 +153,13 @@ One number for the whole repository, in the root `package.json`, tagged on
 `main` as `vMAJOR.MINOR.PATCH`. The workspaces keep `0.1.0` until one of them
 is published on its own; from then on that package has its own number.
 
-While the major is 0:
+While the major is 0 (the release tooling is set to this, which is not the
+usual reading of conventional commits: a `feat` is a patch here):
 
-| Bump | When |
-|---|---|
-| **minor** | anything a person, a library or an agent has to change for: a tool's parameters or name, a contract or a file a library keeps, a CLI command, a pipeline's stages. Listed under *Needs action* in the changelog. |
-| **patch** | everything else: fixes, additions that ask nothing of what exists, docs |
+| Bump | When | Title |
+|---|---|---|
+| **minor** | anything a person, a library or an agent has to change for: a tool's parameters or name, a contract or a file a library keeps, a CLI command, a pipeline's stages. Listed under *⚠ BREAKING CHANGES* in the changelog. | `!` before the colon (`feat(agent)!: …`) |
+| **patch** | everything else: fixes, additions that ask nothing of what exists, docs | any other type |
 
 What a release does not break without saying so: an episode or a film made
 with the one before can still be read, checked and rendered. Series releases
@@ -166,13 +167,57 @@ pin their own code (ADR-0041) and pipeline snapshots keep the plan an episode
 was resolved with, so most changes cost a library nothing; one that does is a
 minor, with the steps in the changelog.
 
-Commits already follow `type(scope): what changed`, and that is what the
-changelog is written from, by hand, for a reader who does not know the code:
+### Pull requests
 
-1. On `main`, with `npm run check` green: move *Unreleased* in `CHANGELOG.md`
-   under the new number and date, and set `version` in the root `package.json`.
-2. Commit it as `chore(release): vX.Y.Z`, tag that commit `vX.Y.Z` (annotated,
-   with the changelog's section as its message) and push the tag.
-3. Make the GitHub release from the tag, with the same text.
+A pull request's title is a conventional commit subject,
+`type(scope): what changed`, with a type among `feat`, `fix`, `perf`,
+`refactor`, `docs`, `test`, `build`, `ci`, `chore`, `revert` and `style`; the
+check *PR title* holds it to that, and `main` takes no pull request without
+it. Pull requests are squashed, and the title becomes the commit on `main` and
+the line in `CHANGELOG.md`, so write it for a reader who does not know the
+code. A change that needs action has `!` in its title and says the steps in
+its body.
 
-A tag is never moved. A mistake in a release is fixed by the next one.
+What release-please reads is the squash commit, not the pull request: merge
+without changing its subject (`gh pr merge <n> --squash`, no `--subject`),
+since a subject edited at the merge is checked by nothing and one it cannot
+read drops out of the changelog unseen. The commit's body is empty unless
+written at the merge; one that is written is read too, so no paragraph of it
+starts with `type:` (that becomes another line of the changelog), and
+`BREAKING CHANGE:` goes in it only for a change that needs action (it makes
+the release a minor). GitHub's *Revert* button titles a pull request
+`Revert "…"`: retitle it `revert: …`.
+
+A pull request does not edit `CHANGELOG.md`. To reword a line after the
+merge, put the new commit subject between `BEGIN_COMMIT_OVERRIDE` and
+`END_COMMIT_OVERRIDE` in the merged pull request's body; the release pull
+request takes it on its next update. Write those two words in a pull
+request's body only to use them: release-please reads whatever follows the
+first one as the commit, so a body that merely names it loses its line from
+the changelog.
+
+### Cutting a release
+
+Every merge to `main` updates one release pull request,
+`chore(release): vX.Y.Z`: the next number, from the titles merged since the
+last release, and the changelog's new section (`feat` under *Added*, `fix`
+under *Fixed*, `perf` under *Faster*, `revert` under *Reverted*, `docs`
+under *Documentation*; `chore`,
+`ci`, `test`, `build`, `refactor` and `style` left out). It is
+`.github/workflows/release.yml`, with release-please configured in
+`release-please-config.json` and the current number in
+`.release-please-manifest.json`.
+
+1. When `main` holds what the release should, with its CI green, read the
+   release pull request. Reword its section there if needed, right before
+   merging (a merge to `main` in between rewrites it), in both places it is:
+   the pull request's `CHANGELOG.md` and its description, which becomes the
+   GitHub release's text.
+2. Merge it: `gh pr merge <n> --squash --admin`. The pull request is the
+   workflow's own, which runs no checks, so it is merged by bypassing the
+   ruleset, as only an administrator can.
+3. The workflow tags the merge `vX.Y.Z` and makes the GitHub release from the
+   pull request's description.
+
+A tag is never moved (a ruleset refuses moving or deleting a `v*` tag). A
+mistake in a release is fixed by the next one.

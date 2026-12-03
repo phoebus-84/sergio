@@ -1,6 +1,6 @@
 {
   "name": "sergio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
@@ -25,6 +25,7 @@
     "packages/comfyui",
     "packages/comfyui-speech",
     "packages/elevenlabs",
+    "packages/face",
     "packages/fal-media",
     "packages/graphics",
     "packages/infographics",
@@ -34,6 +35,7 @@
     "packages/machines",
     "packages/render-worker",
     "packages/strudel",
+    "packages/worldlabs-atlas",
     "studio/contracts",
     "studio/series",
     "studio/episode",

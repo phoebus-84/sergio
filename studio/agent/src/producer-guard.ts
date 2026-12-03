@@ -5,14 +5,16 @@
 // MCP server's instructions carry the producer's brief. Pi has neither a
 // permission prompt nor server instructions, so the extension does both:
 // it adds the brief to the system prompt and blocks Pi's own edit and write
-// tools on files inside the checkout — but only when Pi runs outside it. A
-// session started in the checkout is its developer's.
+// tools on files inside the checkout — but only when Pi runs outside it, or
+// in a library kept inside it (the gateway starts Pi in an episode's folder).
+// A session started anywhere else in the checkout is its developer's.
 //
 // Bash is not parsed: the brief and the executive producer's skill say the
 // code is not the producer's, and a defect goes to pva_report_issue.
 // ---------------------------------------------------------------------------
 
 import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -41,6 +43,22 @@ function libraryOf(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
   return realpathOr(resolve(cwd, env.AVG_LIBRARY_ROOT ?? "library"));
 }
 
+const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+
+/**
+ * The file Pi's edit and write tools open for `path`, as Pi 1.4 resolves it
+ * (resolveToCwd): unicode spaces made plain, a leading @ dropped, ~ expanded,
+ * a file:// URL read as its path, then taken from `cwd`.
+ */
+export function piPath(path: string, cwd: string, home = homedir()): string {
+  let normalized = path.replace(UNICODE_SPACES, " ");
+  if (normalized.startsWith("@")) normalized = normalized.slice(1);
+  if (normalized === "~") normalized = home;
+  else if (normalized.startsWith("~/")) normalized = join(home, normalized.slice(2));
+  else if (/^file:\/\//.test(normalized)) normalized = fileURLToPath(normalized);
+  return isAbsolute(normalized) ? resolve(normalized) : resolve(cwd, normalized);
+}
+
 /** Why Pi must not run this call, or null when it may. */
 export function blockedEdit(call: {
   toolName: string;
@@ -48,15 +66,20 @@ export function blockedEdit(call: {
   cwd: string;
   root?: string;
   library?: string;
+  home?: string;
 }): string | null {
   if (call.toolName !== "edit" && call.toolName !== "write") return null;
   if (typeof call.path !== "string" || call.path === "") return null;
   const root = call.root ?? ROOT;
-  if (inside(realpathOr(call.cwd), root)) return null;
-  const target = realpathOr(resolve(call.cwd, call.path));
+  // The session's library, and the one the checkout keeps at its top: the gateway starts Pi inside the latter.
+  const libraries = [call.library ?? libraryOf(call.cwd), join(root, "library")].map(realpathOr);
+  const cwd = realpathOr(call.cwd);
+  // A session in the checkout is its developer's, unless it runs in a library kept there.
+  if (inside(cwd, root) && !libraries.some((library) => inside(cwd, library))) return null;
+  const target = realpathOr(piPath(call.path, call.cwd, call.home));
   if (!inside(target, root)) return null;
   // A library kept inside the checkout (linked from the studio folder) is still the producer's.
-  if (inside(target, call.library ?? libraryOf(call.cwd))) return null;
+  if (libraries.some((library) => inside(target, library))) return null;
   return (
     `${call.path} is Sergio's own code (${root}), and you are its producer, not its developer. ` +
     "Do not change it: if Sergio is failing, draft an issue with pva_report_issue and show it to the operator."

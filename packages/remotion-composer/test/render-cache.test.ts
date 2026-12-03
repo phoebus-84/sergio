@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {link, mkdtemp, mkdir, readFile, readdir, rm, utimes, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {cachedVideo, missRuns, planAudio, planVideo, sha256Cached, VideoCache, type VideoPlan, type VideoSegment} from '../src/render-cache.js';
+import {cachedVideo, missRuns, planAudio, planVideo, rangeKeys, sha256Cached, VideoCache, type VideoPlan, type VideoSegment} from '../src/render-cache.js';
 import {sha256} from '../src/assets.js';
 import type {KitVersion} from '../src/kits/types.js';
 import type {EditTimeline, VisualItem} from '../src/schema.js';
@@ -19,6 +19,31 @@ const each = (write: (segment: VideoSegment, output: string) => Promise<void>) =
 describe('video cache plan', () => {
   it('uses original inclusive one-second ranges, including a short tail', () => {
     assert.deepEqual(planVideo(cacheTimeline(), 'r').segments.map(({from, to}) => [from, to]), [[0, 29], [30, 59], [60, 74]]);
+  });
+
+  it('cuts shorter segments when asked: half a second gives twice as many, with a short tail', () => {
+    const doc = {...cacheTimeline(), durationInFrames: 80};
+    assert.deepEqual(planVideo(doc, 'r').segments.map(({from, to}) => [from, to]), [[0, 29], [30, 59], [60, 79]]);
+    assert.deepEqual(planVideo(doc, 'r', {}, undefined, doc.fps / 2).segments.map(({from, to}) => [from, to]),
+      [[0, 14], [15, 29], [30, 44], [45, 59], [60, 74], [75, 79]]);
+  });
+
+  it('keeps the keys of one-second segments as they were, and keys other lengths apart', () => {
+    const doc = cacheTimeline();
+    const range = rangeKeys(doc, 'r');
+    const plain = planVideo(doc, 'r');
+    // The default length, given or not, keys a segment by its range alone: caches made before stay valid.
+    assert.deepEqual(plain.segments.map((s) => s.key), plain.segments.map((s) => range(s.from, s.to)));
+    assert.deepEqual(planVideo(doc, 'r', {}, undefined, doc.fps), plain);
+    // Another length keys even the same frames differently: its segments are encoded with other keyframes.
+    const tail = planVideo({...doc, durationInFrames: 15}, 'r', {}, undefined, 15).segments[0]!;
+    assert.deepEqual([tail.from, tail.to], [0, 14]);
+    assert.notEqual(tail.key, rangeKeys({...doc, durationInFrames: 15}, 'r')(0, 14));
+    assert.notEqual(planVideo(doc, 'r', {}, undefined, 15).key, plain.key);
+  });
+
+  it('refuses a segment that is not a whole number of frames', () => {
+    for (const bad of [0, -30, 7.5, Number.NaN]) assert.throws(() => planVideo(cacheTimeline(), 'r', {}, undefined, bad), /whole number of frames/);
   });
 
   it('ignores narration bytes, timing, gain, ducking, mute and editorial metadata', () => {

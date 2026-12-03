@@ -2,17 +2,19 @@
 
 What changed for someone who uses the studio, newest first. How a release is
 cut and what its number promises: [contributing](docs/contributing.md#releases).
+From 0.3.1 on, each line is the title of the pull request that made the
+change, and a release is the merge of the release pull request.
 
-## Unreleased — to be 0.3.0
+## 0.3.0 — 2026-12-03
+
+The product is called Sergio. Characters walk round what is in their way,
+touch things and speak with a face drawn on the head; music is written as
+code or generated; your other machines are declared once and the tools go
+there themselves; a film's location can be made in three dimensions; and a
+channel, a series or a film can take a ready-made style.
 
 ### Needs action
 
-- **Sergio no longer works from the repository root.** The root has no
-  `.mcp.json`, no production skills and no production hooks: a session there
-  is the developer's. Make a studio folder with `bin/sergio init <folder>`
-  (`--library=<path>` to keep your library) and start Claude Code, Pi or Codex
-  there. The browser studio's agent sessions follow on their own. A library
-  kept inside the checkout still works, but is meant to move out (ADR-0058).
 - **The product is called Sergio.** The name it had is gone from the code,
   the documentation and what the tools say. Nothing a library keeps is
   renamed: the tools are still `pva_*`, the variables `AVG_*`, the packages
@@ -29,29 +31,45 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 
 ### Added
 
-- **Sergio installs into a studio folder of yours.** `bin/sergio init <folder>`
-  makes a library there (or links yours with `--library`) and turns Sergio on
-  in that folder only: for Claude Code, the plugin `sergio@sergio` served from
-  your checkout (the producer's skills, the `pva` server and its hooks); for
-  Pi, the checkout's package `studio/agent`, which now carries the same skills
-  and the producer's brief, and blocks Pi's edits to the checkout; for Codex,
-  the same plugin through a portable manifest, on in that folder and off in
-  your user configuration, with the `pva` server declared in the folder. A
-  session in the checkout is no longer the producer's, and the producer is
-  denied edits to the checkout. `bin/sergio` is the command a harness starts
-  (`sergio mcp`, `sergio hook …`, `sergio statusline`, `sergio version`), so
-  nothing needs the repository root as its working directory. See
-  [Install → Alpha](docs/install.md#alpha-install-sergio).
-- **Sergio reports its own failures.** When a tool errors or does the wrong
-  thing, `pva_report_issue` drafts a GitHub issue — what happened, what Sergio
-  was doing, the error, the engine — with paths and keys removed, saves it in
-  `library/.reports/` and returns a link that opens it filled in. It never
-  posts: the operator reads it and says yes.
-- **A home for whoever develops Sergio.** The repository's instructions are
-  now the developer's alone: a short `AGENTS.md` (which `CLAUDE.md` imports),
-  a code map generated from the manifest (`docs/map.md`), rules that load with
-  the files they govern (`.claude/rules`), a read-only `explorer` agent, and
-  language servers for TypeScript and Python (`mise install`).
+- **Characters speak, with a face drawn on the head.** A rigged character
+  gets a face — eyes, brows and a mouth that makes the shape of each sound,
+  feelings, a look, blinks — drawn by code on its head, moved by one face
+  timeline made from an aligned take (ADR-0059). `pva_make_face` (Blender,
+  local, free) finds the features painted on the head, or places them, and
+  keeps the face with a sheet to read; `pva_release_model { …, face }`
+  releases it with the rig (a rig already released gets a new release with
+  its face). In `pva_rig_shot` and `pva_stage_shot` an act `says` a take,
+  `feels` and `looks` — at the camera, a direction or another player, the
+  head turning — and the tool says how the mouth followed each voice; the
+  takes come back laid on `<shot>.speech.wav`, as long as the shot, to lay
+  with the clip. `pva_face_timeline` makes the timeline alone, and the kit
+  `interprete@1.2.0` draws it on its SVG figure. Italian by rule, English
+  from CMUdict, other languages from the voice's loudness. `@av/face` is the
+  reusable package. **A face holds to about 50° from the camera** on a round
+  head (past it the mouth is seen at less than half its size), and a realistic close-up is not what it is for. On a `.blend` set,
+  give `fps` with a line. A new 3D character that will speak is best
+  generated from its picture with the face left off (the `character-forms`
+  skill says how). Released rigs are not changed: to give one a face, make
+  it and release again.
+- **A film's location in three dimensions.** A place many shots return to
+  can be made once, from pictures of it, and every angle taken from it
+  (ADR-0057). `pva_location_set` poses the pictures, `pva_location_views`
+  renders the place from other sides (stills, and a plate), `pva_location_splat`
+  makes a Gaussian splat — a draft first, the refined one only on your word —
+  and `pva_location_mesh` a GLB. `pva_stage_shot` takes that GLB as its set
+  (`locationSet`, or any `.glb` of a place as `set`), with `setScale`,
+  `setTurn` and `setMove`. It is World Labs Atlas, paid, on the film's
+  budget: set `WLT_API_KEY` (the name Atlas's own tools read) in your
+  environment or the untracked `.env`, and say your plan and your rate
+  card's prices in `library/.render/worldlabs-atlas.json`. Views are 720p at
+  most: references and plates, not final picture. **It has run against the
+  real service once**, posing, a draft splat and a mesh of a kitchen; views,
+  a refined splat and cancelling have not, so make their first run small
+  ([running](docs/running.md#a-location-s-3d-set)). A set's mesh says where
+  its floor is and where the floor is open; on the stage, the camera stays
+  inside a place's walls.
+  `@av/worldlabs-atlas` is the reusable client; the capabilities are
+  `world.reconstruct`, `world.mesh` and `world.render`.
 - **Your other machines, declared once.** `library/.render/machines.json`
   (`AVG_MACHINES` names another file) says which machines you have, how SSH
   reaches each (an alias of your SSH config), what each is for (`remotion`,
@@ -257,6 +275,20 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
   - **A walk goes at its clip's pace**, read from the foot that carries the
     body: the body is moved as far as its feet step. Given a time of its
     own, a way is taken in that time, and the tool says the feet slide.
+  - **A walk goes round what stands in its way**: a thing of the set, a
+    player who goes nowhere in the shot. It steps onto a kerb or a stair,
+    and keeps off the edge of one when there is room beside. With no way
+    round, or with someone standing where it is sent, the shot is refused
+    and what stands there is named, instead of the walk going through it.
+  - **Characters touch things.** `reach` in an act brings a hand or a foot
+    to a mark of the set, to a thing of the set or to a part of another
+    player — a hand, a shoulder, the head — and keeps it there over what
+    the clip does; two hands that reach for each other meet between the
+    two. `take` puts a thing of the set in a hand, where it stays through
+    a walk and whatever follows; `put` puts it down on a mark or on the
+    floor; one player takes it from another's hand. An arm is as long as
+    it is: the tool says how far the hand stayed from what it reached
+    for, and a hand that does not get to a thing does not take it.
   - **A set is a `.blend` of the episode**, in metres, with no character in
     it. An object named `mark.<name>` is a place by that name. The set
     brings its light and its world; its own camera films when asked, or a
@@ -267,16 +299,45 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
     or to standing, the short way round: a limb no longer spins on the way.
   - It reports what one frame does not show: the share of the shot each
     player was in the picture, the share the set hid it, pairs that came to
-    stand in one place, and a part of a body that went into another of it,
-    how many centimetres and when.
-  - Nobody touches anything: a hand on a door, an object carried and two
-    bodies in contact are still a scene built by hand.
+    stand in one place, a part of a body that went into another of it or
+    through a thing of the set, how many centimetres and when, and what
+    was carried and where it was left.
+  - Hands do not close on what they hold, and a body does not lean or step
+    to reach: those are still a scene built by hand.
   `@av/blender/stage-shot` is the reusable part.
 - **`pva_rig_shot` films a role of the cast.** `role` in place of `rigPath`
   films the release the role pins, after reading its files back against
   their record; the shot's provenance says who played it.
 - **A fal call that runs out of time names the request it left.** The job
   may still finish and be charged; the message says which one it was.
+- **The studio says what a render did.** When the render of a cut finishes,
+  the cut editor says how much of the picture it drew and how much it kept
+  from before: "picture: 1 of 3 windows rendered, 2 kept as they were", so a
+  small change is seen to redo only the part of the picture it touched. The
+  gateway's `render.completed` event carries the render's count (`work`).
+- **Shorter render segments, when you ask.** An episode's render is cached in
+  one-second segments, each drawn by one browser, so a short video keeps most
+  browsers of a many-core machine idle. `AVG_RENDER_SEGMENT_SECONDS` (say
+  `0.5`), or `AVG_RENDER_SEGMENT_FRAMES`, set on the machine that controls the
+  render, makes them shorter: more browsers draw at once, for a keyframe at
+  each segment and slightly bigger files. Every engine of a shared render cuts
+  alike. Unset, nothing changes; another length draws its segments once more.
+  How much faster it is on a big machine has not been measured yet.
+
+### Fixed
+
+- **A new render engine installs again.** The FFmpeg build the engines pin
+  had been deleted upstream, so `setup.sh` failed on every new engine. The
+  pin is now a month-end build, which the FFmpeg builds project keeps, and
+  CI installs the same one.
+- **`vpr doctor` no longer calls a library restored from git broken.** It
+  demanded every folder `init` makes in an episode (`prompts/`, `attempts/`,
+  `assets/graphics/`, …) and a series' `episodes/` folder, but git keeps no
+  empty folder, so every produced episode of a channel repository counted as
+  errors (143 on the operator's library) and the gateway's health said so. An
+  episode now needs its `episode.yaml` and contract, a series its own files;
+  the tools create the working folders when they write. Files beside the
+  channels (`README.md`, `index.json`) are no longer taken for channels.
 
 ### Documentation
 
@@ -335,6 +396,13 @@ something. `0.1.0` was never tagged: it is whatever `main` was before this.
 
 ### Fixed
 
+- **A close shot no longer cuts the chin of a big-headed character.** In
+  `pva_rig_shot` and `pva_stage_shot` every framing holds the whole head,
+  from its bone's root to its top with a quarter of its height around it:
+  `close` was made for a grown body, whose head is an eighth of it, and put
+  the mouth of a figure whose head is a third on the edge of the picture. A
+  grown body's framing is unchanged. The report says where each head is in
+  the first frame (`head`).
 - **Two processes writing one cut.** The gateway and the agent could both read
   a revision, both pass the check and both write the next one; the second
   replaced the first unseen. The read, the check and the write are now held
