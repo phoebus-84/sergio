@@ -5,6 +5,30 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.4.0](https://github.com/phoebus-84/sergio/compare/v0.3.0...v0.4.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **dev:** the repository becomes the developer's home (ADR-0058) ([#145](https://github.com/phoebus-84/sergio/issues/145))
+
+### Added
+
+* **agent:** Sergio as a Pi package — its skills, its brief, and init for Pi ([#143](https://github.com/phoebus-84/sergio/issues/143)) ([2800cbd](https://github.com/phoebus-84/sergio/commit/2800cbdc95b3b5a472f5c5f4b140fb7f6405d827))
+* **dev:** the repository becomes the developer's home (ADR-0058) ([#145](https://github.com/phoebus-84/sergio/issues/145)) ([644ecb8](https://github.com/phoebus-84/sergio/commit/644ecb86be8851ee8874ee683591f338e34b3a9e))
+* **plugin:** Sergio in Codex — the same plugin, on in the studio folder only ([#144](https://github.com/phoebus-84/sergio/issues/144)) ([f50593c](https://github.com/phoebus-84/sergio/commit/f50593c819adf97bc4df61703daa6aaaf4ff9a1e))
+* **plugin:** Sergio installs into a studio folder: the sergio command, a Claude Code plugin, issue reports ([#141](https://github.com/phoebus-84/sergio/issues/141)) ([dcc58c4](https://github.com/phoebus-84/sergio/commit/dcc58c428cc0ace998c7e23edf8118da32329bf1))
+
+
+### Fixed
+
+* **gateway:** the agents the gateway starts get its own address and token ([#157](https://github.com/phoebus-84/sergio/issues/157)) ([babaf34](https://github.com/phoebus-84/sergio/commit/babaf34b3d192985887c453ad5ef8d2ece9a759c))
+
+
+### Documentation
+
+* a pull request names the commit-override markers only to use them ([#153](https://github.com/phoebus-84/sergio/issues/153)) ([44bb616](https://github.com/phoebus-84/sergio/commit/44bb6168bfa06a4a0750cd24b02fdb8a2fd880fd))
+
 ## 0.3.0 — 2026-12-03
 
 The product is called Sergio. Characters walk round what is in their way,
