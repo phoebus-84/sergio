@@ -54,11 +54,17 @@ export interface EnvOverrides {
   SMITHSONIAN_KEY?: string;
   JAMENDO_CLIENT_ID?: string;
   MAPILLARY_TOKEN?: string;
+  /** World Labs Atlas, for a film location's 3D set (ADR-0057). */
+  WLT_API_KEY?: string;
+  WLT_API_BASE_URL?: string;
 }
 
 /** Stock keys only; never pass gateway/provider-generation credentials to the archive client. */
 export const ARCHIVE_ENV_KEYS = ["FREESOUND_API_KEY", "FREESOUND_API_TOKEN", "PEXELS_API_KEY", "PIXABAY_API_KEY",
   "UNSPLASH_ACCESS_KEY", "COVERR_KEY", "SMITHSONIAN_KEY", "JAMENDO_CLIENT_ID", "MAPILLARY_TOKEN"] as const;
+
+/** World Labs Atlas: the names its own CLI and client read. Only the location tools pass them on. */
+export const ATLAS_ENV_KEYS = ["WLT_API_KEY", "WLT_API_BASE_URL"] as const;
 
 // ── Client types ────────────────────────────────────────────────────────────
 
@@ -105,6 +111,7 @@ export async function readEnv(): Promise<EnvOverrides> {
       "FAL_KEY",
       "AVG_TTS_WORKER_URL",
       ...ARCHIVE_ENV_KEYS,
+      ...ATLAS_ENV_KEYS,
     ]);
     for (const line of raw.split(/\r?\n/)) {
       const match = line.match(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
@@ -126,6 +133,7 @@ export async function readEnv(): Promise<EnvOverrides> {
     FAL_KEY: process.env.FAL_KEY ?? fromFile.FAL_KEY,
     AVG_TTS_WORKER_URL: process.env.AVG_TTS_WORKER_URL ?? fromFile.AVG_TTS_WORKER_URL,
     ...Object.fromEntries(ARCHIVE_ENV_KEYS.map((key) => [key, process.env[key] ?? fromFile[key]])),
+    ...Object.fromEntries(ATLAS_ENV_KEYS.map((key) => [key, process.env[key] ?? fromFile[key]])),
     FREESOUND_API_KEY: process.env.FREESOUND_API_KEY ?? fromFile.FREESOUND_API_KEY ?? process.env.FREESOUND_API_TOKEN ?? fromFile.FREESOUND_API_TOKEN,
   };
 }

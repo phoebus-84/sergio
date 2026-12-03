@@ -12,7 +12,8 @@
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { engineRoot } from "./engine.mjs";
 
@@ -155,21 +156,31 @@ const claudeCode = {
 
 /**
  * Permission rules that keep the producer from editing Sergio: the whole
- * checkout, or, when the studio's library lives inside it, every entry git
- * tracks at its top (the library is untracked, so it stays writable).
- * `//` makes a rule's path absolute.
+ * checkout, or, when the studio's library lives inside it, everything in it
+ * but the library — each entry beside the library and beside every folder
+ * that holds it, tracked or not (node_modules, .env, .git), as it is on disk
+ * when init runs. `//` makes a rule's path absolute.
  */
 export function codeDenials(root, library) {
   // An Edit rule covers every tool that writes a file; a path-scoped Write rule matches nothing.
   const rules = (path) => [`Edit(/${path})`];
-  if (!inside(library, root)) return rules(`${root}/**`);
-  const listed = spawnSync("git", ["-C", root, "ls-tree", "HEAD"], { encoding: "utf-8" });
-  if (listed.status !== 0) return rules(`${root}/**`);
-  return listed.stdout
-    .split("\n")
-    .map((line) => /^\d+ (tree|blob|commit) [0-9a-f]+\t(.+)$/.exec(line))
-    .filter(Boolean)
-    .flatMap(([, type, name]) => rules(type === "blob" ? `${root}/${name}` : `${root}/${name}/**`));
+  if (!inside(library, root) || library === root) return rules(`${root}/**`);
+  const around = (dir) =>
+    readdirSync(dir).sort().flatMap((name) => {
+      const path = join(dir, name);
+      if (path === library) return [];
+      if (inside(library, path)) return around(path);
+      return rules(isDirectory(path) ? `${path}/**` : path);
+    });
+  return around(root);
+}
+
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 const pi = {
@@ -214,18 +225,33 @@ export async function init(args, out = process.stdout) {
   const options = parse(args);
   const root = engineRoot();
   const studio = resolve(options.folder ?? process.cwd());
+  const real = realpathOr(studio);
+  const home = realpathOr(homedir());
 
-  if (inside(realpathOr(studio), root)) {
+  if (inside(real, root)) {
     throw new Error(
       `${studio} is inside Sergio's code (${root}). That is where Sergio is developed; ` +
         `a studio folder goes anywhere else, e.g. sergio init ~/sergio-studio`,
     );
+  }
+  if (inside(root, real)) {
+    throw new Error(`${studio} holds Sergio's code (${root}): a studio folder goes beside it, e.g. sergio init ~/sergio-studio`);
+  }
+  // There, .claude/settings.json and .codex/config.toml are the user's own: the plugin would be on everywhere.
+  if (inside(home, real)) {
+    throw new Error(`${studio} is your home folder, or holds it: a studio folder is one of its own, e.g. sergio init ~/sergio-studio`);
   }
 
   mkdirSync(studio, { recursive: true });
   const library = join(studio, "library");
   let libraryNote;
   if (existsSync(library) || isLink(library)) {
+    if (options.library && realpathOr(library) !== realpathOr(resolve(options.library))) {
+      throw new Error(
+        `${studio} already has a library (${realpathOr(library)}), not ${resolve(options.library)}: ` +
+          `remove or rename ${library} to link another`,
+      );
+    }
     libraryNote = `library: ${library} (already there)`;
   } else if (options.library) {
     const target = resolve(options.library);
@@ -237,7 +263,12 @@ export async function init(args, out = process.stdout) {
     libraryNote = `library: ${library} (new, empty)`;
   }
 
-  const lines = [`Studio: ${studio}`, `  ${libraryNote}`];
+  const lines = [
+    `Studio: ${studio}`,
+    `  ${libraryNote}`,
+    // The studio's tools run in this folder: a .env in Sergio's checkout is not read from here.
+    `  Keys: ${join(studio, ".env")}${existsSync(join(studio, ".env")) ? "" : " (none yet)"}, or the environment Claude Code starts with`,
+  ];
   const started = [];
   for (const harness of HARNESSES) {
     if (options.only && !options.only.includes(harness.name)) continue;

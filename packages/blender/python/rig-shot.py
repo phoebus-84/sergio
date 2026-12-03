@@ -7,14 +7,23 @@ the file holds. Frames are written as PNGs; the caller joins them.
 
 No script comes with the request: the camera, the light and the ground are
 made here from the body's own size and the way it faces.
+
+With a face (made by face-make.py), the head wears it: at rest, blinking by
+itself, and saying what the face's frames say. A second pass renders the
+inside of the mouth alone, to measure it in every frame.
 """
 import json
 import math
+import random
 import sys
 from pathlib import Path
 
 import bpy
 import mathutils
+from bpy_extras.object_utils import world_to_camera_view
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import body as anatomy  # noqa: E402
 
 cfg = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 OUT = Path(cfg["outputDir"])
@@ -27,6 +36,9 @@ VIEWS = {"front": FRONT, "three-quarter": FRONT + SIDE * 0.75, "side": SIDE, "ba
 # How much of the body's height a frame holds, the height it is aimed at (both in heights of the body),
 # and how much of the body's width it must hold whatever its shape: a tall frame is not let cut the shoulders.
 FRAMINGS = {"full": (1.3, 0.5, 1.25), "medium": (0.62, 0.72, 0.8), "close": (0.36, 0.86, 0.55)}
+# Whatever the framing, the whole head is held, from its bone's root to its top, with this share of its height
+# above and below it: a close-up made for a grown body, whose head is an eighth of it, cuts the chin of a toy's.
+HEAD_ROOM = 0.25
 
 
 def colour(text):
@@ -40,6 +52,40 @@ def linear(c):
 
 def moving(actions):
     return [a for a in actions if a.frame_range[1] - a.frame_range[0] > 1.5]
+
+
+def blink_at(t, blinks):
+    """How shut the lids are at t from blinks at given times: 60 ms closing, 40 shut, 90 opening."""
+    shut = 0.0
+    for b in blinks:
+        d = t - b
+        if 0 <= d < 0.06:
+            shut = max(shut, d / 0.06)
+        elif 0.06 <= d < 0.10:
+            shut = 1.0
+        elif 0.10 <= d < 0.19:
+            shut = max(shut, 1 - (d - 0.10) / 0.09)
+    return shut
+
+
+def face_frames(face, count, fps):
+    """The face in every frame of the shot: what its frames say from `at`, else at rest, blinking every 2 to 4.5 s."""
+    rnd = random.Random(face.get("seed", 41))
+    blinks, t = [], 0.6 + rnd.random() * 1.2
+    while t < count / fps:
+        blinks.append(t)
+        t += 2 + rnd.random() * 2.5
+    said, start = face.get("frames") or [], round(face.get("at", 0) * fps)
+    out = []
+    for index in range(count):
+        k = index - start
+        if 0 <= k < len(said):
+            out.append(said[k])
+        else:
+            rest = json.loads(json.dumps(face["rest"]))
+            rest["lids"]["upper"] = max(rest["lids"]["upper"], blink_at(index / fps, blinks))
+            out.append(rest)
+    return out
 
 
 def main():
@@ -56,6 +102,12 @@ def main():
     for o in scene.objects:
         if o.type == "MESH" and o not in body:
             o.hide_render = True  # the importer's bone shapes
+    face_notes = []
+    if cfg.get("face"):
+        import face_layer
+        files = cfg["face"]["files"]
+        face, drawing = face_layer.load_files(files["face"], files["base"], files["masks"])
+        skin = face_layer.skin_of(body, face_notes, hide=False)
 
     found = moving(bpy.data.actions)
     action = max(found, key=lambda a: a.frame_range[1] - a.frame_range[0]) if found else None
@@ -72,6 +124,9 @@ def main():
     tall = high.z - low.z
     wide = abs((high - low).dot(SIDE))
     centre = (low + high) / 2
+    # The head, from its bone's root up to the top of the body.
+    head = arm.pose.bones.get(face["head"]["bone"]) if cfg.get("face") else anatomy.find_head(arm, SIDE, low, high)
+    head_base = (arm.matrix_world @ head.head).z if head else None
 
     if action:
         arm.animation_data_create()
@@ -98,6 +153,11 @@ def main():
     width, height = cfg["width"], cfg["height"]
     share, aim, across = FRAMINGS[cfg["framing"]]
     held = max(tall * share, wide * across * height / width)
+    middle = low.z + tall * aim
+    if head:
+        room = (high.z - head_base) * HEAD_ROOM
+        bottom, top = min(middle - held / 2, head_base - room), max(middle + held / 2, high.z + room)
+        held, middle = top - bottom, (top + bottom) / 2
     data = bpy.data.cameras.new("camera")
     data.lens = 85 if cfg["framing"] == "close" else 50
     data.sensor_fit = "VERTICAL"
@@ -108,7 +168,7 @@ def main():
     scene.collection.objects.link(camera)
     scene.camera = camera
     view = mathutils.Vector(VIEWS[cfg["camera"]]).normalized()
-    target = mathutils.Vector((centre.x, centre.y, low.z + tall * aim))
+    target = mathutils.Vector((centre.x, centre.y, middle))
     # A little above what it looks at, so the ground is seen and the face is not looked up at.
     offset = view * distance + UP * distance * 0.12
     def place(at):
@@ -151,22 +211,66 @@ def main():
     scene.render.image_settings.color_mode = "RGB"
     scene.render.film_transparent = False
 
-    (OUT / "frames").mkdir()
-    travel = 0.0
-    for index in range(frames):
+    applied = flattened = None
+    if cfg.get("face"):
+        face_layer.write_frames(drawing, face_frames(cfg["face"], frames, fps), OUT / "face" / "layer", OUT / "face" / "hole")
+        applied, flattened = face_layer.apply(face, drawing, skin, OUT / "face" / "layer", OUT / "face" / "hole", frames, notes=face_notes)
+
+    def pose(index):
+        """The body, the camera and the ground at a frame of the shot; how far the body has gone."""
         if action:
             at = (index / fps) % clip_seconds if clip_seconds > 0 else 0
             source = first + at * imported_fps
             scene.frame_set(int(math.floor(source)), subframe=source - math.floor(source))
+        if applied:
+            applied.show(index)
         moved = where() - start
         moved.z = 0
-        travel = max(travel, moved.length)
         if cfg["follow"]:
             place(target + moved)
             if ground:
                 ground.location = (centre.x + moved.x, centre.y + moved.y, low.z)
+        return moved.length
+
+    (OUT / "frames").mkdir()
+    travel = 0.0
+    framed = None
+    for index in range(frames):
+        travel = max(travel, pose(index))
+        if index == 0 and head:
+            # Where the head's root and its top are in the first frame, in shares of the picture's height from its bottom.
+            bpy.context.view_layer.update()
+            root = arm.matrix_world @ head.head
+            framed = {"base": round(world_to_camera_view(scene, camera, root).y, 3), "top": round(world_to_camera_view(scene, camera, root + UP * (high.z - head_base)).y, 3)}
         scene.render.filepath = str(OUT / "frames" / f"{index + 1:06d}.png")
         bpy.ops.render.render(write_still=True)
+
+    areas = None
+    if applied:
+        # The measuring pass: the inside of the mouth alone shines, on black; nothing else is lit or seen.
+        import numpy as np
+        if ground:
+            ground.hide_render = True
+        shade.inputs[1].default_value = 0.0
+        scene.eevee.taa_render_samples = 1
+        scale = min(1.0, 320 / max(width, height))
+        scene.render.resolution_x, scene.render.resolution_y = max(2, round(width * scale)), max(2, round(height * scale))
+        applied.measure((1.0, 0.0, 0.0))
+        others = {slot.material for o in scene.objects if o.type == "MESH" and o is not skin for slot in o.material_slots}
+        for switch in face_layer.blackout(others):
+            switch.inputs[0].default_value = 1.0
+        (OUT / "face" / "measure").mkdir(parents=True, exist_ok=True)
+        areas, turned = [], []
+        head = arm.pose.bones[face["head"]["bone"]]
+        for index in range(frames):
+            pose(index)
+            path = OUT / "face" / "measure" / f"{index + 1:06d}.png"
+            scene.render.filepath = str(path)
+            bpy.ops.render.render(write_still=True)
+            pic = face_layer.read_png(path)
+            areas.append(int((pic[..., 0] > 0.5).sum()))
+            bpy.context.view_layer.update()
+            turned.append(round(face_layer.turned_from(scene.camera, arm, head, skin, face["projection"]["front"])))
 
     (OUT / "shot.json").write_text(json.dumps({
         "frames": frames, "fps": fps, "seconds": round(frames / fps, 3), "width": width, "height": height,
@@ -175,7 +279,9 @@ def main():
         # How far the body goes over the ground, in its own heights.
         "travel": round(travel / max(tall, 1e-9), 2),
         "body": {"tall": round(tall, 3), "wide": round(wide, 3)},
+        **({"head": framed} if framed else {}),
         "engine": scene.render.engine, "blender": bpy.app.version_string,
+        **({"face": {"areas": areas, "turned": turned, "flattened": flattened, "notes": face_notes}} if applied else {}),
     }, indent=2) + "\n")
 
 

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const ROOT = realpathSync(resolve(__dirname, "..", "..", ".."));
 const BIN = join(ROOT, "bin", "sergio");
@@ -46,6 +46,12 @@ function init(args: string[], env: Record<string, string> = {}, path = `${fakeBi
     timeout: 60_000,
   });
   return { stdout: result.stdout, stderr: result.stderr, status: result.status };
+}
+
+/** Whether an Edit(/…) rule covers `path`: the rule's own path, or a folder above it. */
+function coversPath(rule: string, path: string): boolean {
+  const target = rule.slice("Edit(/".length, -1).replace(/\/\*\*$/, "");
+  return path === target || path.startsWith(`${target}/`);
 }
 
 function calls(): string[] {
@@ -102,10 +108,57 @@ describe("sergio init", () => {
       expect(deny).not.toContain(`Edit(/${ROOT}/**)`);
       expect(deny).toContain(`Edit(/${ROOT}/studio/**)`);
       expect(deny).toContain(`Edit(/${ROOT}/package.json)`);
-      expect(deny.some((rule) => rule.includes(".test-tmp"))).toBe(false);
+      expect(deny.filter((rule) => coversPath(rule, library))).toEqual([]);
     } finally {
       rmSync(library, { recursive: true, force: true });
     }
+  });
+
+  it("denies what git does not track too, when the library lives inside the checkout", () => {
+    // node_modules and .env are untracked, and editing them changes Sergio as much as its source does.
+    const library = join(ROOT, ".test-tmp", `library-${process.pid}`);
+    mkdirSync(library, { recursive: true });
+    try {
+      const studio = join(dir, "studio");
+      expect(init([studio, `--library=${library}`]).status).toBe(0);
+      const deny: string[] = JSON.parse(readFileSync(join(studio, ".claude", "settings.json"), "utf-8")).permissions.deny;
+      expect(deny).toContain(`Edit(/${ROOT}/node_modules/**)`);
+      // .git is a folder in a clone and a file in a worktree: covered either way.
+      expect(deny.some((rule) => coversPath(rule, join(ROOT, ".git")))).toBe(true);
+      expect(deny.filter((rule) => coversPath(rule, library))).toEqual([]);
+    } finally {
+      rmSync(library, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses the home folder, and a folder that holds the checkout", () => {
+    // In the home folder, .claude/settings.json is the user's own: the plugin would be on everywhere.
+    const home = init([]);
+    expect(home.status).toBe(1);
+    expect(home.stderr).toContain("home folder");
+    expect(existsSync(join(dir, "library"))).toBe(false);
+    const above = init([dirname(ROOT)]);
+    expect(above.status).toBe(1);
+    expect(above.stderr).toContain("holds Sergio's code");
+    expect(calls()).toEqual([]);
+  });
+
+  it("refuses a --library other than the library the studio already has", () => {
+    const studio = join(dir, "studio");
+    expect(init([studio]).status).toBe(0);
+    const films = join(dir, "films");
+    mkdirSync(films);
+    const out = init([studio, `--library=${films}`]);
+    expect(out.status).toBe(1);
+    expect(out.stderr).toContain("already has a library");
+    const linked = join(dir, "linked");
+    expect(init([linked, `--library=${films}`]).status).toBe(0);
+    expect(init([linked, `--library=${films}`]).status).toBe(0);
+  });
+
+  it("says where Sergio reads its keys from in a studio", () => {
+    const out = init([join(dir, "studio")]);
+    expect(out.stdout).toContain(`Keys: ${join(dir, "studio", ".env")}`);
   });
 
   it("refuses a studio inside Sergio's own code", () => {
