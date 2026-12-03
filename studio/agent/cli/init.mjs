@@ -219,13 +219,48 @@ function tomlString(text) {
   return JSON.stringify(text);
 }
 
-/** A TOML file with the block `sergio init` owns replaced, or appended when it is not there. */
+/** The file without the block `sergio init` owns (from any version of init), wherever it is. */
+function withoutBlock(text) {
+  const start = text.search(/^# sergio init: begin/m);
+  const end = text.indexOf(END, start);
+  if (start === -1 || end === -1) return text;
+  return text.slice(0, start) + text.slice(end + END.length).replace(/^\n/, "");
+}
+
+/**
+ * A TOML file with the block `sergio init` owns at its top. The block is
+ * dotted keys, no table: TOML gives every key after a [table] to that table,
+ * so a block of tables at the end took whatever the user wrote below it.
+ */
 export function withBlock(text, block) {
-  const managed = `${BEGIN}\n${block.trim()}\n${END}\n`;
-  const start = text.indexOf(BEGIN);
-  const end = text.indexOf(END);
-  if (start !== -1 && end > start) return text.slice(0, start) + managed + text.slice(end + END.length).replace(/^\n/, "");
-  return `${text}${text && !text.endsWith("\n") ? "\n" : ""}${text ? "\n" : ""}${managed}`;
+  const rest = withoutBlock(text).replace(/^\n+/, "");
+  return `${BEGIN}\n${block.trim()}\n${END}\n${rest ? `\n${rest}` : ""}`;
+}
+
+/**
+ * What a project config already says of its own that the block would say
+ * again: two definitions of one table are not TOML, and Codex would not start.
+ */
+export function declaresSergio(text) {
+  const own = withoutBlock(text);
+  const table = /^\s*\[\s*(?:mcp_servers|plugins)\s*\]\s*$|^\s*\[\s*mcp_servers\s*\.\s*"?pva"?\s*\]|^\s*\[\s*plugins\s*\.\s*"sergio@sergio"\s*\]/m.exec(own);
+  const dotted = /^\s*(?:mcp_servers\s*\.\s*"?pva"?|plugins\s*\.\s*"sergio@sergio")\s*[.=]/m.exec(own);
+  return (table ?? dotted)?.[0].trim() ?? null;
+}
+
+/**
+ * The folder `codex plugin marketplace list` names for the marketplace
+ * "sergio", or null. Its exact output is not documented: the line that
+ * starts with the name, and the first absolute path in it that exists.
+ */
+export function sergioMarketplace(out) {
+  for (const line of out.split("\n")) {
+    if (!/^[\s*-]*sergio\b(?![-@])/.test(line)) continue;
+    for (const [candidate] of line.matchAll(/\/[^\s(),'"]+/g)) {
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
 }
 
 /** The user's config with Sergio's plugin turned off, so only a studio folder turns it on. */
@@ -246,14 +281,18 @@ const codex = {
   enable(studio, root) {
     const listed = run("codex", ["plugin", "marketplace", "list"], studio);
     if (listed.missing) return { skipped: "codex was not found on PATH" };
-    const other = listed.out
-      .split("\n")
-      .map((line) => /^sergio\s+(\S.*)$/.exec(line.trim()))
-      .find(Boolean);
-    if (other && realpathOr(other[1].trim()) !== root) {
+    // Checked before anything changes, so a refusal leaves Codex as it was.
+    const projectConfig = join(studio, ".codex", "config.toml");
+    const existing = existsSync(projectConfig) ? readFileSync(projectConfig, "utf-8") : "";
+    const declared = declaresSergio(existing);
+    if (declared) {
+      return { skipped: `${projectConfig} already declares ${declared} of its own: remove it, then run init again` };
+    }
+    const other = sergioMarketplace(listed.out);
+    if (other && realpathOr(other) !== root) {
       return {
         skipped:
-          `the marketplace "sergio" is already another checkout (${other[1].trim()}). ` +
+          `the marketplace "sergio" is already another checkout (${other}). ` +
           "To use this one: codex plugin marketplace remove sergio, then run init again.",
       };
     }
@@ -266,19 +305,15 @@ const codex = {
     // `plugin add` turns it on for every folder; off there, on here.
     const userConfig = join(codexHome(), "config.toml");
     writeFileSync(userConfig, pluginOffEverywhere(existsSync(userConfig) ? readFileSync(userConfig, "utf-8") : ""));
-    const projectConfig = join(studio, ".codex", "config.toml");
     mkdirSync(dirname(projectConfig), { recursive: true });
     const block = [
-      '[plugins."sergio@sergio"]',
-      "enabled = true",
-      "",
+      'plugins."sergio@sergio".enabled = true',
       // Declared here rather than in the plugin: Codex names no project folder to a plugin's server.
-      "[mcp_servers.pva]",
-      `command = ${tomlString(process.execPath)}`,
-      `args = [${tomlString(join(root, "bin", "sergio"))}, "mcp"]`,
-      `cwd = ${tomlString(realpathOr(studio))}`,
+      `mcp_servers.pva.command = ${tomlString(process.execPath)}`,
+      `mcp_servers.pva.args = [${tomlString(join(root, "bin", "sergio"))}, "mcp"]`,
+      `mcp_servers.pva.cwd = ${tomlString(realpathOr(studio))}`,
     ].join("\n");
-    writeFileSync(projectConfig, withBlock(existsSync(projectConfig) ? readFileSync(projectConfig, "utf-8") : "", block));
+    writeFileSync(projectConfig, withBlock(existing, block));
     return { done: "plugin sergio@sergio and the pva server on in this folder (Codex asks once to trust it)" };
   },
 };

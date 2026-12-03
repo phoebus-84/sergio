@@ -961,8 +961,12 @@ It adds the checkout as the marketplace `sergio`, installs the plugin
 in your `~/.codex/config.toml` and on in the folder's `.codex/config.toml`, and
 declares the `pva` server there with the folder as its working directory:
 Codex names no project folder to a plugin's own server, so the server is the
-project's. The lines `sergio init` owns sit between `# sergio init: begin` and
-`# sergio init: end`; edit outside them.
+project's. The lines `sergio init` owns sit at the top of that file, between
+`# sergio init: begin` and `# sergio init: end`, as dotted keys
+(`mcp_servers.pva.cwd = …`), so whatever you write below them stays yours.
+A folder whose `.codex/config.toml` already declares `[mcp_servers.pva]` or
+`[plugins."sergio@sergio"]` itself is left alone: remove those, then run init
+again.
 
 Codex keeps a copy of the plugin, unlike Claude Code and Pi, so after
 `git pull && bun install` run `sergio init` on the folder again. Codex reads
