@@ -168,7 +168,7 @@ its snapshot.
    package API.
 
 ```bash
-npm run check:pipelines
+bun run check:pipelines
 ```
 
 The [capability checklist](contributing.md) covers installation, registration,

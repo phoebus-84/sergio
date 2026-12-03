@@ -6,7 +6,7 @@ does my code go?", which is the question most changes hinge on.
 Before pushing:
 
 ```bash
-npm run check   # paths + boundaries + typecheck + tests
+bun run check   # paths + boundaries + typecheck + tests
 ```
 
 ## Adding a reusable package
@@ -32,9 +32,9 @@ Use this end-to-end checklist (Blender is the scene-provider example):
 1. Define the provider-neutral input/output semantics. Reuse a capability only
    when its semantics match; source creation, rendering and editing are different.
 2. Add new names to both `studio/contracts/src/vocabulary.mjs` and
-   `schemas/v1alpha1/vocabulary.schema.json`; run `npm run bindings:generate
+   `schemas/v1alpha1/vocabulary.schema.json`; run `bun run bindings:generate
    --workspace @studio/contracts`. Extend `fixtures/vocabulary/valid/bindings.json`
-   and add schema fixtures/conformance tests. `npm run check:contracts` verifies
+   and add schema fixtures/conformance tests. `bun run check:contracts` verifies
    vocabulary, fixtures and generated bindings (also run by root `check`).
 3. Implement a reusable `@av/*` package with validation, readiness probing,
    explicit provider/device selection, bounded cancellable execution, provenance,
@@ -58,7 +58,7 @@ Use this end-to-end checklist (Blender is the scene-provider example):
    trust/path boundaries and source preservation; add an opt-in live smoke test.
    Test actual skill/tool discovery and pipeline validation as well as the package.
 8. Run `bun install`, compose the intended profile, run doctor, regenerate docs,
-   then `npm run check`. Validate profiles without the new provider too. Record
+   then `bun run check`. Validate profiles without the new provider too. Record
    external requirements and unverified live behavior; do not equate “wired” with
    “ready” or “authorized.”
 
@@ -87,7 +87,7 @@ the canonical schema owned by `studio/contracts` (ADR-0024) — this package doe
 not define its own.
 
 ```bash
-npm run check:pipelines
+bun run check:pipelines
 ```
 
 ## Dependencies
@@ -104,14 +104,14 @@ is a boundary violation even when it happens to resolve.
 
 A channel's, a series' or an episode's name never appears in `studio/`,
 `packages/`, `skills/`, `tools/` or `docs/` (ADR-0044): what a channel wants is
-written in its own skills, in its library. `npm run check:library-names`
+written in its own skills, in its library. `bun run check:library-names`
 reads the names from the library on this machine and fails on any it finds in
 the application's tracked files; with no library (CI) it passes. Tests,
 fixtures, evaluation records and sealed kits are left out unless you pass
 `--all`; a vendored tree (one with a `VENDORED.md`) is never read. A name that
 is an ordinary word goes in `library/.app-names-allowed`.
 
-It is not yet part of `npm run check`: against the operator's library it still
+It is not yet part of `bun run check`: against the operator's library it still
 reports names to move (#88, #89). Run it by hand until #89 puts it back.
 
 ## Documentation
@@ -119,9 +119,9 @@ reports names to move (#88, #89). Run it by hand until #89 puts it back.
 The site is [VitePress](https://vitepress.dev):
 
 ```bash
-npm run docs:dev       # local server with hot reload
-npm run docs:build     # production build; fails on any dead internal link
-npm run docs:preview   # serve the built site
+bun run docs:dev       # local server with hot reload
+bun run docs:build     # production build; fails on any dead internal link
+bun run docs:preview   # serve the built site
 ```
 
 What is hand-written and what is generated:
@@ -134,8 +134,8 @@ What is hand-written and what is generated:
 
 Component reference pages take their facts — capabilities, requirements, tier,
 package name — from `compose.config.json`, so a page cannot disagree with what
-the composer will actually do. `npm run docs:check` fails if they are stale;
-run `npm run docs:generate` after changing the manifest.
+the composer will actually do. `bun run docs:check` fails if they are stale;
+run `bun run docs:generate` after changing the manifest.
 
 Each component's own Markdown stays next to its code. It is copied into
 `docs/reference/` when the site builds, with relative links rewritten to
