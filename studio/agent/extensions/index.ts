@@ -35,7 +35,11 @@ import { registerMotionTools } from "../src/motion-tools.js";
 import { registerRigShotTools } from "../src/rig-shot-tools.js";
 import { registerReleaseTools } from "../src/release-tools.js";
 import { registerStageShotTools } from "../src/stage-shot-tools.js";
+import { registerFaceTools } from "../src/face-tools.js";
+import { registerLocationTools } from "../src/location-tools.js";
 import { registerSkillTools } from "../src/skill-tools.js";
+import { registerIssueTools } from "../src/issue-report.js";
+import { registerProducerGuard } from "../src/producer-guard.js";
 import { registerSlashCommands } from "../src/slash-commands.js";
 import { registerTuiComponents } from "../src/tui-status.js";
 import { registerRpcHardening } from "../src/rpc-hardening.js";
@@ -338,10 +342,20 @@ export default function (pi: ExtensionAPI): void {
   registerRigShotTools(pi);
   registerReleaseTools(pi);
   registerStageShotTools(pi);
+  registerFaceTools(pi);
+  registerLocationTools(pi);
 
   // --- Register skill and context tools ---------------------------------
 
   registerSkillTools(pi);
+
+  // --- When Sergio itself fails: a GitHub issue for the operator to post ---
+
+  registerIssueTools(pi);
+
+  // --- Under Pi: the producer's brief, and Sergio's code out of reach ---
+
+  registerProducerGuard(pi);
 
   // --- Register slash commands ------------------------------------------
 

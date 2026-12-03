@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video.studio/schemas/v1alpha1/face-timeline.schema.json",
+  "title": "Sergio face timeline schema",
+  "description": "How one role's face moves while it says one or more takes: the mouths it makes (the studio-9 visemes), how open, its feelings, where it looks, when it blinks. Seconds from the timeline's own start, independent of any frame rate; bound to its takes' audio by hash. Shared by every form that draws a face. Rules a schema cannot express (order, ranges, the feelings' names, the length of `open`) are checked by validateFaceTimeline in src/face-timeline.mjs.",
+  "$defs": {
+    "ContentHash": {
+      "type": "string",
+      "pattern": "^sha256:[a-f0-9]{64}$"
+    },
+    "Seconds": {
+      "type": "number",
+      "minimum": 0
+    },
+    "Unit": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "Viseme": {
+      "type": "string",
+      "enum": ["A", "B", "C", "D", "E", "F", "G", "H", "X"],
+      "description": "A closed (m b p), B teeth together, C open, D wide, E rounded, F puckered (u w), G lip under the teeth (f v), H tongue (l, th), X rest."
+    },
+    "Source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["take", "timing", "audioSha256", "offset"],
+      "properties": {
+        "take": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$" },
+        "timing": { "type": "string", "minLength": 1, "description": "The take's WordTiming, relative to the unit." },
+        "audioSha256": { "$ref": "#/$defs/ContentHash" },
+        "offset": { "$ref": "#/$defs/Seconds", "description": "Where the take's audio starts in this timeline." }
+      }
+    },
+    "VisemeEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["t", "v"],
+      "properties": {
+        "t": { "$ref": "#/$defs/Seconds" },
+        "v": { "$ref": "#/$defs/Viseme" },
+        "phoneme": { "type": "string", "minLength": 1 },
+        "word": { "type": "string", "minLength": 1 }
+      }
+    },
+    "Open": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rate", "values"],
+      "properties": {
+        "rate": { "type": "number", "exclusiveMinimum": 0, "description": "Samples per second." },
+        "values": { "type": "array", "items": { "$ref": "#/$defs/Unit" } }
+      }
+    },
+    "Expression": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "name", "intensity", "ease"],
+      "properties": {
+        "from": { "$ref": "#/$defs/Seconds" },
+        "to": { "$ref": "#/$defs/Seconds" },
+        "name": { "type": "string", "minLength": 1, "description": "One of neutral, happy, sad, angry, surprised, asking." },
+        "intensity": { "$ref": "#/$defs/Unit" },
+        "ease": { "$ref": "#/$defs/Seconds" }
+      }
+    },
+    "Gaze": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "at"],
+      "properties": {
+        "from": { "$ref": "#/$defs/Seconds" },
+        "to": { "$ref": "#/$defs/Seconds" },
+        "at": { "type": "string", "minLength": 1, "description": "camera, a direction (left, up-left…) from where it looks, or a role or player to look at." }
+      }
+    },
+    "Blink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["t"],
+      "properties": {
+        "t": { "$ref": "#/$defs/Seconds" },
+        "why": { "type": "string", "enum": ["gaze-shift"] }
+      }
+    },
+    "Saccades": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seed", "amplitudeDeg", "every"],
+      "properties": {
+        "seed": { "type": "integer", "minimum": 0 },
+        "amplitudeDeg": { "type": "number", "minimum": 0 },
+        "every": { "type": "array", "prefixItems": [{ "$ref": "#/$defs/Seconds" }, { "$ref": "#/$defs/Seconds" }], "minItems": 2, "maxItems": 2, "items": false }
+      }
+    },
+    "Made": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by", "rules", "lead"],
+      "properties": {
+        "by": { "type": "string", "minLength": 1 },
+        "rules": { "type": "string", "enum": ["it-g2p@1", "en-cmudict@1", "energy@1"] },
+        "lead": { "$ref": "#/$defs/Seconds", "description": "How far the mouths move ahead of the sound." },
+        "fps": { "type": "number", "exclusiveMinimum": 0, "description": "The frame rate its holds were made for." }
+      }
+    },
+    "FaceTimeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["apiVersion", "kind", "role", "duration", "sources", "visemeSet", "visemes", "open", "expressions", "gaze", "blinks", "saccades", "made"],
+      "properties": {
+        "apiVersion": { "type": "string", "const": "studio.video/v1alpha1" },
+        "kind": { "type": "string", "const": "FaceTimeline" },
+        "role": { "type": "string", "minLength": 1 },
+        "duration": { "type": "number", "exclusiveMinimum": 0 },
+        "sources": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Source" } },
+        "visemeSet": { "type": "string", "const": "studio-9" },
+        "visemes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/VisemeEvent" } },
+        "open": { "$ref": "#/$defs/Open" },
+        "expressions": { "type": "array", "items": { "$ref": "#/$defs/Expression" } },
+        "gaze": { "type": "array", "items": { "$ref": "#/$defs/Gaze" } },
+        "blinks": { "type": "array", "items": { "$ref": "#/$defs/Blink" } },
+        "saccades": { "$ref": "#/$defs/Saccades" },
+        "made": { "$ref": "#/$defs/Made" },
+        "checks": { "type": "object", "description": "What the maker noticed: m b p and u w spans, words widened, words without a rule, notes." }
+      }
+    }
+  }
+}

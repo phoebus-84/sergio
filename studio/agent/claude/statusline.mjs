@@ -47,7 +47,7 @@ function readStdin() {
   }
 }
 
-function main() {
+export function main() {
   let projectDir = process.env.CLAUDE_PROJECT_DIR;
   try {
     const input = JSON.parse(readStdin() || "{}");

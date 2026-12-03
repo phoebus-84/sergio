@@ -25,6 +25,8 @@ jobs:
       - run: npm run check:paths
       - run: npm run check:boundaries
       - run: npm run docs:check
+      # The installer under Linux's sh (dash), the PR title check, the studio launcher.
+      - run: node --test tools/test/install.test.mjs tools/test/check-pr-title.test.mjs tools/test/claude-studio.test.mjs
 
   # The docs site build is also a link checker: VitePress fails on a dead
   # internal link, which catches a renamed page or a moved component doc.

@@ -12,8 +12,8 @@
 //   send-drawn <key>   ← [index…]                      → bundle of drawn/segment-<i>.mp4
 //   receive-drawn <key> ← bundle of drawn/segment-<i>.mp4 → {"received":n,"bytes":n}
 //
-// A shared render (shared.ts) splits a video's one-second segments among
-// engines: a job with `drawOnly` draws its share into the job's drawn/ and
+// A shared render (shared.ts) splits a video's segments (one second each,
+// unless the job's `segmentFrames` says otherwise) among engines: a job with `drawOnly` draws its share into the job's drawn/ and
 // answers with their hashes (`draw` does the same chunk after chunk, preparing
 // the job once); the assembling engine's job lists in `drawn` every
 // segment in its drawn/: its own share and those receive-drawn put there.
@@ -67,6 +67,12 @@ export interface RenderJob {
   sharedRoots: string[];
   kits: LibraryKit[];
   loudness?: LoudnessTarget;
+  /**
+   * Frames in a cached segment, as the controlling machine cuts the video:
+   * every engine cuts alike, whatever its own settings. Absent, one second
+   * (the timeline's fps), as before the field existed.
+   */
+  segmentFrames?: number;
   /** A shared render's share: draw only these segments into drawn/, no video. */
   drawOnly?: { segments: number[]; audio?: boolean };
   /** A shared render's assembly: every segment in drawn/, by index → hash. */

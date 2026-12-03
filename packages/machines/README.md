@@ -1,7 +1,7 @@
 # machines
 
 The operator's machines, declared once (ADR-0056), rented ones included
-(ADR-0057). The package says which machines exist, how SSH reaches each, what
+(ADR-0060). The package says which machines exist, how SSH reaches each, what
 each is for, and in which order to use them. It answers two questions:
 
 - **Where do I run role X?** `place(machines, role, probe)` gives the first
@@ -59,7 +59,7 @@ are comments.
 
 ## Rented machines
 
-A machine with a `provision` block is rented (ADR-0057): a RunPod pod or an
+A machine with a `provision` block is rented (ADR-0060): a RunPod pod or an
 AWS instance that exists only while a tool that names it runs, and costs money
 every second it lives. It has no `ssh`: its provider gives an address when it
 starts. **Routing never picks it**: a `prefer` list that names it is refused,

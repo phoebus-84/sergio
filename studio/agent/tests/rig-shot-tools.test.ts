@@ -8,11 +8,13 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { castRole, createCharacter, releaseForm, updateCharacter } from "@studio/cast";
 import { registerRigShotTools } from "../src/rig-shot-tools.js";
+import { writeFace, writeTake } from "./fixtures/face-episode.js";
 
 const REF = { channel: "sample-channel", series: "sample-series", episode: "ep" };
 
@@ -37,7 +39,9 @@ mkdirSync(join(cfg.outputDir, 'frames'));
 for (const frame of [1, frames]) writeFileSync(join(cfg.outputDir, 'frames', String(frame).padStart(6, '0') + '.png'), 'png');
 writeFileSync(join(cfg.outputDir, 'shot.json'), JSON.stringify({ frames, fps: cfg.fps, seconds, width: cfg.width, height: cfg.height,
   action: clip ? 'Armature|walk' : null, clipSeconds: clip ? clip.seconds : 0, camera: cfg.camera, framing: cfg.framing, follow: cfg.follow,
-  travel: clip ? clip.travel : 0, body: { tall: 1, wide: 0.6 }, engine: 'BLENDER_EEVEE', blender: '5.2.1 LTS' }));
+  travel: clip ? clip.travel : 0, body: { tall: 1, wide: 0.6 }, engine: 'BLENDER_EEVEE', blender: '5.2.1 LTS',
+  ...(cfg.face ? { face: { areas: Array.from({ length: frames }, (_, i) => (cfg.face.frames?.[i]?.mouth.open ?? 0) > 0.1 ? 40 : 0),
+    turned: Array.from({ length: frames }, () => (cfg.camera === 'side' ? 85 : 5)), flattened: {}, notes: [] } } : {}) }));
 `;
 const FAKE_FFMPEG = `#!/usr/bin/env node
 import { writeFileSync } from 'node:fs';
@@ -185,5 +189,41 @@ describe("pva_rig_shot", () => {
       await expect(filmRole({ clip: "walking" })).rejects.toThrow('the files of "rig" v1 are not what was released: the role "host" is not filmed from them');
       expect(existsSync(join(dir, "assets", "video"))).toBe(false);
     });
+  });
+
+  it("films a rig saying a take with the face made on it: as long as the line, its sound kept beside it, its mouth measured", async () => {
+    writeTake(dir);
+    const face = writeFace(dir, "guide", "the rig, at rest");
+    const result = await film({ says: "line", face, feels: "happy@0" });
+    expect(readdirSync(join(dir, "assets", "video")).sort()).toEqual(["guide-walks.mp4", "guide-walks.provenance.json", "guide-walks.speech.wav"]);
+    const kept = JSON.parse(readFileSync(video("guide-walks.provenance.json"), "utf8"));
+    expect(kept.seconds).toBe(2);
+    // The shot's own timeline, by hash: one made for another use is not replaced.
+    expect(kept.face).toMatchObject({ dir: face, says: "line", timeline: "artifacts/face/guide-walks.line.face.json" });
+    expect(kept.face.timelineSha256).toBe(createHash("sha256").update(readFileSync(join(dir, kept.face.timeline))).digest("hex"));
+    expect(existsSync(join(dir, "artifacts", "face", "line.face.json"))).toBe(false);
+    const text = result.content[0]!.text;
+    expect(text).toMatch(/the line "line": the mouth followed the voice/);
+    expect(text).toMatch(/m b p shut \d\/2/);
+    expect(text).toContain("assets/video/guide-walks.speech.wav");
+  });
+
+  it("warns of a line said with the face turned further from the camera than it holds", async () => {
+    writeTake(dir);
+    const face = writeFace(dir, "guide", "the rig, at rest");
+    expect((await film({ says: "line", face })).content[0]!.text).not.toMatch(/turned up to/);
+    const side = await film({ says: "line", face, camera: "side", shotId: "guide-side" });
+    expect(side.content[0]!.text).toMatch(/⚠️ it said "line" turned up to 85° from the camera: its face holds to 60°/);
+  });
+
+  it("refuses a face made on another rig", async () => {
+    writeTake(dir);
+    const face = writeFace(dir, "other", "another rig");
+    await expect(film({ says: "line", face })).rejects.toThrow(/artifacts\/face\/other was made on another rig: make the face on this one \(pva_make_face\)/);
+  });
+
+  it("refuses a line for a rig with no face, and says how to give it one", async () => {
+    writeTake(dir);
+    await expect(film({ says: "line" })).rejects.toThrow(/has no face to say it with: make one \(pva_make_face\)/);
   });
 });

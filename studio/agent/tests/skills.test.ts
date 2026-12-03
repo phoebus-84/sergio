@@ -126,3 +126,21 @@ describe("skills — SKILL.md format", () => {
     });
   }
 });
+
+describe("the skills Sergio ships (plugin/skills, as compose bundles them)", () => {
+  const bundle = resolve(__dirname, "..", "..", "..", "plugin", "skills");
+
+  it.skipIf(!existsSync(bundle))("each has front matter a strict YAML reader takes, with its name and a description", async () => {
+    // Pi drops a skill whose front matter does not parse as YAML, without a word in the session.
+    const { load } = await import("js-yaml");
+    const names = readdirSync(bundle).filter((name) => existsSync(join(bundle, name, "SKILL.md")));
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) {
+      const text = readFileSync(join(bundle, name, "SKILL.md"), "utf-8");
+      const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
+      const front = load(block) as { name?: string; description?: string } | undefined;
+      expect(front?.name, name).toBe(name);
+      expect(typeof front?.description === "string" && front.description.length <= 1024, name).toBe(true);
+    }
+  });
+});

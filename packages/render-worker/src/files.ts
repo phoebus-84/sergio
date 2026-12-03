@@ -117,6 +117,7 @@ export async function prepareJob(options: RenderTimelineOptions): Promise<Prepar
     sharedRoots: (options.sharedRoots ?? []).map((r) => mirrorPath(path.resolve(r))),
     kits,
     ...(options.loudness ? { loudness: options.loudness } : {}),
+    ...(options.segmentFrames !== undefined ? { segmentFrames: options.segmentFrames } : {}),
   };
   return { job, files: [...files.values()] };
 }

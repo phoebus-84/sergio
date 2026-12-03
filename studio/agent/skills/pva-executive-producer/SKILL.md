@@ -12,18 +12,21 @@ reviews, and reruns.
 
 ## Setup
 
-Under Pi, the package must be installed as a Pi package (or loaded with
-`pi -e studio/agent/extensions/index.ts`):
+You work in a studio folder: its `library/` is where everything you make goes. Sergio's
+code is somewhere else, in the checkout the operator installed; it is not yours to
+change (see "When Sergio itself fails").
 
-```bash
-pi install ./path/to/pi-video-agent
-```
+Under Pi, Sergio is the checkout's package `studio/agent`, which `bin/sergio init <folder>`
+names in the studio folder's `.pi/settings.json` (or `pi -e <checkout>/studio/agent` for
+one run). It blocks Pi's edit and write tools on the checkout's own files.
 
-Runtime dependencies are installed automatically during package installation.
+Under Claude Code, Sergio is the plugin `sergio@sergio`, which `bin/sergio init <folder>`
+turns on in a studio folder: its MCP server serves the tools as
+`mcp__plugin_sergio_pva__pva_*`, its skills are `sergio:<name>`, and the slash commands
+are the server's prompts (`video`, `render`, …).
 
-Under Claude Code, start `claude` from the repository root: its `.mcp.json` starts the
-`pva` MCP server, which serves the same tools as `mcp__pva__pva_*`. The slash commands
-are its prompts (`/mcp__pva__video`, `/mcp__pva__render`, …).
+Under Codex, the same plugin gives the skills as `sergio:<name>`, and the studio folder's
+`.codex/config.toml` declares the `pva` server.
 
 ## Where heavy work runs
 
@@ -43,7 +46,7 @@ ADR-0056): how SSH reaches each, what each is for, and in which order to use the
   - `pva_compose_video` renders where `prefer.remotion` says when you give no `host`;
   - `pva_synthesize_speech` / `pva_clean_voice` with provider `comfyui-qwen` reach the
     machine's ComfyUI themselves, through a tunnel they open, holding its GPU lock.
-  - `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet` and `pva_blender_render` run
+  - `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet`, `pva_make_face` and `pva_blender_render` run
     Blender where `prefer.blender` says: the first machine that answers with a supported
     Blender, its job sent with the code, the files and the GPU lock, the result brought
     back checked; else here. Their answer says where Blender ran and which machines were
@@ -184,15 +187,40 @@ channel, a series or a film, not to an episode, and is the same next week:
 - `pva_release_model` — a model or a rig of an episode released as a character's form in
   one step (local, free): stood facing +z with its feet on the ground at the height you
   give, copied with its clips, sheets and records, and put on the character's record.
+  With `face`, its face goes with it; with `face` and no `modelPath`, a released rig gets
+  its face in a new release.
 - `pva_rig_shot` — a rigged character filmed playing one of its clips (Blender and
   FFmpeg, local, free): a `role` of the cast or a rig of the episode, the camera and the
   framing asked for in words, a clip of video in `assets/video/`. One character on an
-  empty stage.
+  empty stage. With a face, it `says` an aligned take, `feels` and `looks`; the take comes
+  back beside the clip as `<shotId>.speech.wav`.
+- `pva_make_face` — a face for a rigged character (Blender, local, free): its painted
+  eyes, brows and mouth found (or placed by a toy's proportions, or by `landmarks`),
+  written as a layer its shots draw a speaking face on, with a sheet of every mouth,
+  feeling, look and view and the numbers to read on it. Release it with the rig:
+  `pva_release_model { …, face }`.
+- `pva_face_timeline` — how a face says an aligned take: its mouths, how open, its
+  feelings, its look, its blinks, in `artifacts/face/<take>.face.json` (local, free). The
+  shot tools make it themselves from `says`; make it alone for a vector puppet.
 - `pva_stage_shot` — several characters in one picture, on a set or an empty stage
   (Blender and FFmpeg, local, free): each a role or a rig, on a mark, doing one thing
-  after another — a clip, a walk to another mark at its clip's pace, a turn, a wait. The
-  set is a `.blend` with marks; the camera is the set's or asked for in words. It says
-  who was out of the picture, hidden by the set, in another's place, or sliding.
+  after another — a clip, a walk to another mark at its clip's pace and round what
+  stands in its way, a turn, a wait, a hand brought to a mark, a thing or another player
+  (`reach`), a thing taken in a hand and put down (`take`, `put`), a line said with its
+  face (`says`, `feels`, `looks` — at someone, the head turning). The set is a `.blend`
+  with marks, or a `.glb` of a place — in a film, a location's 3D set (`locationSet`),
+  scaled and turned as asked; the camera is the set's or asked for in words. It says who
+  was out of the picture, hidden by the set, in another's place, sliding, through
+  something, or short of what it reached for.
+- `pva_location_set`, `pva_location_views`, `pva_location_splat`, `pva_location_mesh` —
+  a film location in three dimensions, made once from pictures of it (World Labs
+  Atlas, paid, on the film's budget) and then every angle taken from it: posed frames,
+  views along a camera path, a splat, a GLB to stage in. A draft splat first, always;
+  the refined one only when the operator has said so. 720p at most: references and
+  plates, never the film's final picture. A step whose wait runs out is called again
+  with the same arguments, never under another name. Load `film-breakdown` first.
+- `pva_location_sets` — a film's sets, what they hold and cost, the licence each was
+  made under, the jobs still running, and what each step is priced at (free).
 
 A **style template** — a ready-made look and way of making it — can be given to a
 channel, a series, a film or a scene when the person asks for one; nothing needs one.
@@ -228,6 +256,23 @@ description is the authority on its parameters.
 on an episode, read the channel's and the series' own skills (`library/<channel>/skills/`,
 `library/<channel>/series/<series>/skills/`, found with `pva_list_skills`): a
 channel's preferred tools, voices, music rules and procedures are written there.
+
+## When Sergio itself fails
+
+Sergio is in alpha. A `pva_*` tool may error on input it should take, do something other
+than its description says, or report a capability as ready that is not. That is a defect
+in Sergio, and the people who fix it need to hear about it:
+
+1. Make sure it is Sergio's: a missing key, an exhausted budget, a machine that does not
+   answer or a stage waiting for the operator is not a defect; say what the operator can do.
+2. Do not work around it by changing Sergio's code. You are the producer, not its developer:
+   the code is not yours to edit, and a fix made here is lost at the next update. Keep the
+   production moving another way when there is one, and say so.
+3. Draft the issue with `pva_report_issue`: a title naming what fails, what happened, what you
+   were doing, the error verbatim, what you expected. Leave out channel, film and episode
+   names and the operator's own text unless they agree.
+4. Show the operator the draft. The repository is public: post only with their yes, through
+   the link the tool returns or, if they use `gh`, the command it returns. Then go on.
 
 ## Reference
 

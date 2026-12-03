@@ -18,7 +18,7 @@ capabilities:
 
 The operator's own machines (ADR-0056, `library/.render/machines.json`) are always
 there. Rented machines are started for one batch and deleted after it
-([ADR-0057](../../docs/adr/0057-disposable-machines-run-batches-on-request.md)).
+([ADR-0060](../../docs/adr/0060-disposable-machines-run-batches-on-request.md)).
 They cost money every second they live.
 
 ## When

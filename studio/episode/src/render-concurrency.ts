@@ -19,6 +19,7 @@
 // docs/notes/remotion-render-benchmark.md). Each browser has its own overhead;
 // the count is bounded and shares the existing tab budget, not extra tabs.
 // AVG_RENDER_BROWSERS forces their number.
+// How long a cached segment is (renderSegmentFrames) is set here too.
 
 import { spawnSync } from "node:child_process";
 import { cpus, freemem, platform } from "node:os";
@@ -38,6 +39,37 @@ export function renderBrowsers(options: {concurrency: number; env: Record<string
   const forced = options.env.AVG_RENDER_BROWSERS;
   if (forced !== undefined && /^[1-9]\d*$/.test(forced.trim())) return Math.min(Number(forced.trim()), options.concurrency);
   return Math.max(1, Math.min(4, Math.floor(options.concurrency / 2)));
+}
+
+/**
+ * Frames in a cached segment of a render at `fps`, or undefined for the
+ * composer's default (one second). Each segment is drawn by one browser lane:
+ * a 38 s short has 38 one-second segments, so no more than 38 browsers draw
+ * it, however many a machine (or a shared render's machines) could run, and
+ * the render lasts at least one segment's drawing. Half-second segments let
+ * twice as many draw, for a keyframe every half second (slightly bigger
+ * files). A different length keys different segments: what the cache holds
+ * at another length is drawn again.
+ * AVG_RENDER_SEGMENT_SECONDS (e.g. 0.5) sets it, rounded to whole frames;
+ * AVG_RENDER_SEGMENT_FRAMES sets the frames themselves and wins. Read only on
+ * the machine that controls the render: a shared render sends it to every
+ * engine in the job, so all of them cut alike. A value that is not a
+ * positive number, or makes less than one frame, is refused.
+ */
+export function renderSegmentFrames(options: {fps: number; env: Record<string, string | undefined>}): number | undefined {
+  const frames = options.env.AVG_RENDER_SEGMENT_FRAMES?.trim();
+  if (frames) {
+    if (!/^[1-9]\d*$/.test(frames)) throw new Error(`AVG_RENDER_SEGMENT_FRAMES is a whole number of frames, at least 1, not "${frames}"`);
+    return Number(frames);
+  }
+  const seconds = options.env.AVG_RENDER_SEGMENT_SECONDS?.trim();
+  if (!seconds) return undefined;
+  const value = Number(seconds);
+  const rounded = Math.round(options.fps * value);
+  if (!/^\d*\.?\d+$/.test(seconds) || !Number.isFinite(value) || rounded < 1) {
+    throw new Error(`AVG_RENDER_SEGMENT_SECONDS is a length in seconds of at least one frame (1/${options.fps} s), not "${seconds}"`);
+  }
+  return rounded;
 }
 
 /**
