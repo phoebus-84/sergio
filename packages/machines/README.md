@@ -223,7 +223,7 @@ registered, and no tool changes.
 
 ## Planning a batch
 
-An executor is anywhere a job can run (ADR-0057): this machine (`here`), one
+An executor is anywhere a job can run (ADR-0060): this machine (`here`), one
 of the operator's fixed workstations (`fixed`), a rented machine (`rented`) or
 a paid service that is not a machine (`service`: fal, ElevenLabs). A profile
 says, for one executor and one job type, how fast and how dear it is:

@@ -1,4 +1,4 @@
-// Where a batch should run, and what each choice costs (ADR-0057, "Money").
+// Where a batch should run, and what each choice costs (ADR-0060, "Money").
 //
 // An executor is anywhere a job can run: this machine ("here"), one of the
 // operator's fixed workstations ("fixed"), a rented machine ("rented") or a
