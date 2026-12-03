@@ -88,6 +88,15 @@ For each line, in the order it is spoken:
    (`durationSeconds`), with air around it. Too long: a tighter read, not a
    faster playback. Still too long: the shot is too short — say so; the cut
    can hold it longer.
+5. **A character with a face says it on screen.** Once the take is aligned,
+   the shot that shows the character speaking says it (`pva_rig_shot` or
+   `pva_stage_shot` with `says`): the mouth makes each sound of the take,
+   and the shot comes with `<shot>.speech.wav`, the takes laid at the
+   moments they are said, as long as the shot. That file is the line's
+   dialogue track for the cut: lay it with the clip, at the clip's start, and
+   the mouth and the voice stay together. The tool says how the mouth
+   followed the voice and whether the face was seen; a line not seen is
+   heard off screen.
 
 ### Ambience
 

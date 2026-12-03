@@ -68,11 +68,42 @@ the pieces that changed.
 
 ## Try it
 
+One line installs the newest release and a studio folder of yours (macOS;
+Linux is experimental; [what it does](docs/install.md#alpha-install-sergio)):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh | sh
+```
+
+Then put your keys in the studio folder's `.env` and start the agent there:
+
+```bash
+cd ~/sergio-studio && claude             # Claude Code, with Sergio's plugin
+cd ~/sergio-studio && pi                 # or Pi, with Sergio's package
+cd ~/sergio-studio && codex              # or Codex, with the same plugin
+```
+
+`~/sergio/bin/sergio update` keeps it at the newest release. The checkout in
+`~/sergio` is where Sergio's code lives; the studio folder is where it works.
+Sergio is in alpha: when something of its own fails it drafts a
+[GitHub issue](https://github.com/phoebus-84/sergio/issues) and asks you
+before posting it.
+
+The browser studio is optional, but the agent's pipeline tools need a running
+gateway for stage tracking, approval requests and budget status. The
+[running guide](docs/running.md) explains both.
+
+### From a checkout
+
+To work on Sergio, or to install it by hand, from a clone of this repository
+(Bun installs the dependencies and runs the scripts):
+
 ```bash
 bun install                       # one install for every module
-npm run compose -- --profile=full # wire the pieces you want
-npm run doctor                    # check this machine can run them
-npm run demo:render               # six seconds of titles, rendered and audited
+bun run compose -- --profile=full # wire the pieces you want
+bun run doctor                    # check this machine can run them
+bun run demo:render               # six seconds of titles, rendered and audited
+bin/sergio init ~/sergio-studio   # a studio folder, with Sergio turned on there
 ```
 
 The first render needs no account and no key. It runs once the workspace and
@@ -81,19 +112,7 @@ This installs and wires the workspace, not every external tool or provider:
 [`docs/install.md`](docs/install.md) covers profiles, requirements and
 credentials.
 
-Then [run the agent](docs/running.md) from the repository root:
-
-```bash
-ln -sfn /path/to/your/library library    # once: where episodes live
-pi -e studio/agent/extensions/index.ts   # Pi
-claude                                   # or Claude Code
-```
-
-The browser studio is optional, but the agent's pipeline tools need a running
-gateway for stage tracking, approval requests and budget status. The
-[running guide](docs/running.md) explains both.
-
-You do not have to take all of it. `npm run compose -- --list` shows the
+You do not have to take all of it. `bun run compose -- --list` shows the
 profiles: `--profile=voice` gives you just the voice tool, `--profile=render`
 just the rendering packages.
 
@@ -105,7 +124,7 @@ packages generate media. Remotion renders the episode's timeline, FFmpeg
 masters and checks it, and a gateway connects the agent to a browser studio.
 
 The repository is split along one line, enforced by
-`npm run check:boundaries`:
+`bun run check:boundaries`:
 
 ```
 packages/   reusable anywhere: they know nothing about episodes, pipelines or the studio
@@ -125,6 +144,7 @@ episodes is the studio's business, not the tool's.
 | `packages/render-worker` | Renders that timeline on other machines over SSH, or shares it among several |
 | `packages/voice` | Speech synthesis, voice cloning, forced alignment and transcription on MLX |
 | `packages/fal-media` | Tracked image, video and 3D model generation, and rigging, against fal.ai, with provenance and cost |
+| `packages/worldlabs-atlas` | A place in three dimensions from pictures of it, through World Labs Atlas: a splat, a mesh, views along a camera path. Written from its documentation; posing, a draft splat and a mesh have run against the real service |
 | `packages/codex-image` | Image generation and editing through an OpenAI subscription or the Images API |
 | `packages/elevenlabs` | ElevenLabs client: forced alignment, with rate and retry rules |
 | `packages/archive-media` | Free archive and stock media with verifiable licences |
@@ -165,8 +185,8 @@ from this one. The films are named there and not here: the application knows
 no library (ADR-0044).
 
 The application's own documentation is under [`docs/`](docs/index.md), with a
-lightweight VitePress reference site (`npm run docs:dev`, and
-`npm run docs:build`, which also fails on any dead internal link).
+lightweight VitePress reference site (`bun run docs:dev`, and
+`bun run docs:build`, which also fails on any dead internal link).
 
 - [Install and composition](docs/install.md) and [running the agent](docs/running.md)
 - [Architecture](docs/architecture.md), [domain language](docs/context.md) and [pipelines](docs/pipelines.md)
@@ -182,12 +202,12 @@ lightweight VitePress reference site (`npm run docs:dev`, and
 <summary><strong>Everyday commands</strong></summary>
 
 ```bash
-npm test                  # every module's tests
-npm run typecheck         # every module's typecheck
-npm run check             # paths + boundaries + typecheck + tests
-npm run compose -- --list # available profiles
-npm run doctor            # toolchain, credentials, capability readiness
-npm run resolve:plan -- --help # offline Resolve handoff preflight; live edits use upstream MCP
+bun run test              # every module's tests
+bun run typecheck         # every module's typecheck
+bun run check             # paths + boundaries + typecheck + tests
+bun run compose -- --list # available profiles
+bun run doctor            # toolchain, credentials, capability readiness
+bun run resolve:plan -- --help # offline Resolve handoff preflight; live edits use upstream MCP
 ```
 
 </details>

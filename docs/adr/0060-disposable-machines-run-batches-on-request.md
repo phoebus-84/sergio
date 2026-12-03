@@ -1,4 +1,4 @@
-# ADR-0057: Rented machines are declared like the others, started only on request, and fed whole batches
+# ADR-0060: Rented machines are declared like the others, started only on request, and fed whole batches
 
 ## Status
 

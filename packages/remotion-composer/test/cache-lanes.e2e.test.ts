@@ -48,3 +48,44 @@ it('two browser lanes preserve every frame versus one browser, including the sho
     await rm(root, {recursive: true, force: true});
   }
 });
+
+it('half-second segments keep every frame, with a keyframe at each segment', {
+  skip: process.env.REMOTION_E2E !== '1' && 'set REMOTION_E2E=1', timeout: 180_000,
+}, async () => {
+  const {renderTimeline} = await import('../dist/index.js');
+  const root = await mkdtemp(path.join(tmpdir(), 'composer-half-e2e-'));
+  try {
+    const timeline = cacheTimeline();
+    timeline.tracks = timeline.tracks.filter((track) => track.type === 'visual');
+    delete timeline.assets.voice;
+    for (const [id, color] of [['a', 'red'], ['b', 'blue']]) {
+      const asset = timeline.assets[id]!;
+      ffmpeg(['-f', 'lavfi', '-i', `color=${color}:s=320x180`, '-frames:v', '1', path.join(root, asset.path)]);
+      asset.hash = await sha256(path.join(root, asset.path));
+    }
+    const render = (name: string, segmentFrames?: number) => renderTimeline({timeline, assetRoot: root, concurrency: 2, browsers: 2,
+      cacheDir: path.join(root, `cache-${name}`), outputPath: path.join(root, `out-${name}.mp4`), ...(segmentFrames ? {segmentFrames} : {})});
+    const second = await render('second');
+    const half = await render('half', 15);
+    assert.equal(second.cache!.totalSegments, 3);
+    assert.equal(half.cache!.totalSegments, 5, '75 frames in 15-frame segments');
+    assert.equal(half.cache!.segmentsRendered, 5);
+    // Cut and joined without re-encoding: a keyframe starts every segment, and only there.
+    const probe = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=key_frame', '-of', 'csv=p=0', half.path], {maxBuffer: 8 * 1024 * 1024});
+    const keys = probe.stdout.toString().trim().split(/\s+/).flatMap((flag, frame) => (flag.startsWith('1') ? [frame] : []));
+    assert.deepEqual(keys, [0, 15, 30, 45, 60]);
+    const [a, b] = [second, half].map((r) => ffmpeg(['-i', r.path, '-map', '0:v:0', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']));
+    const frameSize = 320 * 180 * 3, frames = timeline.durationInFrames;
+    assert.equal(a!.length, frames * frameSize);
+    assert.equal(b!.length, frames * frameSize);
+    for (let frame = 0; frame < frames; frame++) {
+      let error = 0;
+      for (let i = frame * frameSize; i < (frame + 1) * frameSize; i++) error += Math.abs(a![i]! - b![i]!);
+      assert.ok(error / frameSize < 3, `frame ${frame}: mean pixel error ${error / frameSize}`);
+    }
+    // A second render at the same length takes the whole video from the cache.
+    assert.equal((await render('half', 15)).cache!.wholeVideoReused, true);
+  } finally {
+    await rm(root, {recursive: true, force: true});
+  }
+});

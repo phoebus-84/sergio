@@ -1,0 +1,4 @@
+#!/usr/bin/env node
+// Sergio's command. Link it anywhere on PATH; it finds this checkout through
+// its own real path. What it does: studio/agent/cli/main.mjs.
+import "../studio/agent/cli/main.mjs";

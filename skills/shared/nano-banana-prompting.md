@@ -1,3 +1,8 @@
+---
+name: nano-banana-prompting
+description: Write prompts for Nano Banana (Gemini image on fal) — quoted text in pictures, plan-evaluate-improve, edits and references
+---
+
 # Nano Banana 2 Prompt Engineering Guide
 
 ## Model Info

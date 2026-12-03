@@ -65,6 +65,26 @@ function fakeLock(commands: string[]): Exec {
   };
 }
 
+test("a face's three files go with a shot, a rig's and each player's", async () => {
+  const { unit, request } = shotFiles();
+  mkdirSync(path.join(unit, "face"), { recursive: true });
+  const files = Object.fromEntries(["face.json", "base.png", "masks.png"].map((file) => {
+    writeFileSync(path.join(unit, "face", file), `the face's ${file}`);
+    return [file === "face.json" ? "face" : file.slice(0, -4), path.join(unit, "face", file)];
+  })) as { face: string; base: string; masks: string };
+  const rig = await prepareBlenderJob("rig-shot", { path: request.players[0]!.path, outputDir: "x", face: { files, rest: {} } });
+  assert.deepEqual((rig.request.face as { files: typeof files }).files, { face: mirrorPath(files.face), base: mirrorPath(files.base), masks: mirrorPath(files.masks) });
+  assert.equal(rig.files.length, 4);
+  const stage = await prepareBlenderJob("stage-shot", { ...request, players: [{ ...request.players[0]!, face: { files, rest: {} } }] });
+  const player = (stage.request.players as { face: { files: typeof files } }[])[0]!;
+  assert.equal(player.face.files.masks, mirrorPath(files.masks));
+  assert.equal(stage.files.length, 6);
+  // Finding a face reads the rig alone.
+  const made = await prepareBlenderJob("face-make", { path: request.players[0]!.path, outputDir: "x" });
+  assert.equal(made.request.path, mirrorPath(request.players[0]!.path));
+  assert.equal(made.files.length, 1);
+});
+
 test("a request's files are mirrored and named under files/, and a mirror goes back to its path", async () => {
   const { request } = shotFiles();
   const prepared = await prepareBlenderJob("stage-shot", request);
@@ -224,4 +244,15 @@ test("a rendered .blend's manifest names this machine's files, and the engine's 
   assert.ok(manifest.machine.paths.inputBlend.startsWith(engine.cache));
   assert.ok(manifest.machine.paths.outputDir.startsWith(engine.cache));
   assert.equal(sha256(readFileSync(path.join(outputDir, "preview.png"))), sha256("a picture"));
+});
+
+test("a Blender job counts as its code every workspace package @av/blender is built from", async () => {
+  const { BLENDER_CODE } = await import("../src/blender-job.js");
+  const root = path.resolve(import.meta.dirname, "../../..");
+  const blender = JSON.parse(readFileSync(path.join(root, "packages/blender/package.json"), "utf8")) as { dependencies?: Record<string, string> };
+  const own = Object.entries(blender.dependencies ?? {}).filter(([, version]) => version.startsWith("workspace:")).map(([name]) => name);
+  for (const name of own) {
+    const dir = ["packages", "studio"].map((top) => `${top}/${name.split("/")[1]}`).find((one) => existsSync(path.join(root, one, "package.json")) && JSON.parse(readFileSync(path.join(root, one, "package.json"), "utf8")).name === name);
+    assert.ok(dir && BLENDER_CODE.includes(dir), `${name} (${dir}) is not in BLENDER_CODE: its uncommitted edits would run stale on a remote engine`);
+  }
 });

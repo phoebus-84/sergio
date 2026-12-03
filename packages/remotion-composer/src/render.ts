@@ -18,7 +18,7 @@ import {bundleInto} from './bundle-cache.js';
 import {soundLayers} from './layers.js';
 import {resolveKit} from './kits/index.js';
 import {placeSounds} from './sound-mix.js';
-import type {CacheReport} from './render-cache.js';
+import {segmentLength, type CacheReport} from './render-cache.js';
 import type {TimelineProps} from './Timeline.js';
 import {timed} from './timings.js';
 import {createHash} from 'node:crypto';
@@ -35,8 +35,17 @@ export interface RenderTimelineOptions {
   concurrency?: number;
   /** With `cacheDir`: browsers drawing the pictures at once, the `concurrency` tabs shared among them (default 1). */
   browsers?: number;
-  /** Opt in to disposable one-second video segments and whole-video reuse. */
+  /** Opt in to disposable video segments (one second each, see `segmentFrames`) and whole-video reuse. */
   cacheDir?: string;
+  /**
+   * With `cacheDir`: frames in a cached segment (default the timeline's fps,
+   * one second). Each segment is drawn by one browser lane, so shorter ones
+   * let more browsers share a short video, for a keyframe at each (slightly
+   * bigger files). A different length keys different segments: the cache
+   * made with another length is not reused. Every machine of a shared render
+   * must cut alike: the controlling machine sends it in the job.
+   */
+  segmentFrames?: number;
   onProgress?: (progress: number) => void;
   /** Overrides the timeline's `profile.loudness`. */
   loudness?: LoudnessTarget;
@@ -84,6 +93,12 @@ async function prepareComposition(options: Omit<RenderTimelineOptions, 'outputPa
     throw new ComposerError(code, `the timeline cannot be rendered: ${checked.problems.map((p) => `${p.code} at ${p.path}`).join('; ')}`, checked.problems);
   }
   const timeline = checked.timeline;
+  // Refused before anything is staged or bundled.
+  try {
+    segmentLength(timeline.fps, options.segmentFrames);
+  } catch (e) {
+    throw new ComposerError('render-failed', `the segments cannot be cut: ${(e as Error).message}`);
+  }
   const staging = await timed('stage assets', () => stageAssets(timeline, options.assetRoot, options.sharedRoots));
   if (!staging.ok) {
     throw new ComposerError(staging.problems[0]!.code, `assets are not what the timeline says: ${staging.problems.map((p) => p.message).join('; ')}`, staging.problems);
@@ -156,6 +171,7 @@ const cacheOptions = (options: Omit<RenderTimelineOptions, 'outputPath'>, cacheD
   sounds: prepared.hasAudio ? placeSounds({timeline: prepared.timeline, soundItems: prepared.soundItems, files: prepared.staged.files,
     sources: prepared.staged.sources, assetFrames: prepared.inputProps.assetFrames, kits: prepared.library.versions}) : null,
   kits: prepared.library.versions, concurrency: options.concurrency, browsers: options.browsers, onProgress: options.onProgress,
+  ...(options.segmentFrames !== undefined ? {segmentFrames: options.segmentFrames} : {}),
 });
 
 export async function renderTimeline(options: RenderTimelineOptions): Promise<RenderResult> {
@@ -217,7 +233,7 @@ export async function renderTimeline(options: RenderTimelineOptions): Promise<Re
 
 export interface DrawSegmentsOptions extends Omit<RenderTimelineOptions, 'outputPath' | 'drawn' | 'cacheDir'> {
   cacheDir: string;
-  /** The one-second segments to draw, by index (segment i starts at frame i × fps). */
+  /** The segments to draw, by index (segment i starts at frame i × segmentFrames, one second by default). */
   segments: number[];
   /** Where segment-<index>.mp4 are written. */
   dir: string;

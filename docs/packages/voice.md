@@ -14,7 +14,7 @@
 ## Using it outside this project
 
 This is a reusable tool. It does not know what an episode, a series or a
-pipeline is, and it must never learn — `npm run check:boundaries` fails if
+pipeline is, and it must never learn — `bun run check:boundaries` fails if
 it grows a dependency on `studio/*`. Studio-specific integration lives in
 [`studio/agent`](../studio/agent.md).
 
