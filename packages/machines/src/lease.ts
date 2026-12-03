@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { MachineError } from "./errors.js";
 import { findMachine, type Machine, type Machines } from "./file.js";
-import { findImage, readImages, type ChosenImage } from "./images.js";
+import { findImage, readImages, readRetiredImages, type ChosenImage, type RetiredImage } from "./images.js";
 import { realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
 import { provisionerFor } from "./providers.js";
 import { sshExec, type Exec } from "./ssh.js";
@@ -226,15 +226,23 @@ export interface Leftovers {
   leases: Lease[];
   /** What the providers list as ours and still alive; `leased` when a lease names it. */
   instances: (RentedInstance & { provider: string; leased: boolean })[];
+  /** Prepared images retired and not yet shown deleted (they still bill): with `images`, the record's retired list. */
+  images: RetiredImage[];
   /** Providers that could not be asked, and why. */
   problems: string[];
 }
 
-/** Every rented machine that may still be running: by lease, and by what each provider lists as ours. */
-export async function leftovers(machines: Machines, options: LeaseOptions): Promise<Leftovers> {
+/** Every rented machine that may still be running: by lease, and by what each provider lists as ours; with `images`, the prepared images retired and not yet deleted. */
+export async function leftovers(machines: Machines, options: LeaseOptions & { images?: string }): Promise<Leftovers> {
   const leases = readLeases(options.stateDir);
-  const instances: Leftovers["instances"] = [];
+  let images: RetiredImage[] = [];
   const problems: string[] = [];
+  try {
+    images = options.images ? readRetiredImages(options.images) : [];
+  } catch (e) {
+    problems.push(`${options.images}: ${message(e)}`);
+  }
+  const instances: Leftovers["instances"] = [];
   const asked = new Set<string>();
   for (const machine of machines.machines) {
     if (!machine.provision) continue;
@@ -252,7 +260,7 @@ export async function leftovers(machines: Machines, options: LeaseOptions): Prom
       problems.push(`${machine.name} (${machine.provision.provider}): ${message(e)}`);
     }
   }
-  return { leases, instances, problems };
+  return { leases, instances, images, problems };
 }
 
 /** What the work gets: the machine, its address, an Exec that reaches it, and a signal aborted on Ctrl-C. */

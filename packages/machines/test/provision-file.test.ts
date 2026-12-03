@@ -8,7 +8,7 @@ import {
 // Machine names here are made up.
 const RENTED = {
   machines: {
-    "home-box": { ssh: "home-box", roles: { remotion: {}, comfyui: {}, "heavy-gpu": {} } },
+    "workstation": { ssh: "workstation", roles: { remotion: {}, comfyui: {}, "heavy-gpu": {} } },
     "cloud-cpu": {
       provision: {
         provider: "aws", types: ["c8a.24xlarge", "c7a.24xlarge"], market: "spot", zones: "auto", image: "ami-0123456789abcdef0",
@@ -25,7 +25,7 @@ const RENTED = {
       roles: { comfyui: { port: 8188 }, "heavy-gpu": {} },
     },
   },
-  prefer: { remotion: ["home-box", "local"] },
+  prefer: { remotion: ["workstation", "local"] },
 };
 
 const problems = (value: unknown, options = {}) => {
@@ -45,7 +45,7 @@ test("a rented machine is read with its provision block and no address", () => {
   assert.equal(gpu.ssh, "");
   assert.equal(gpu.provision!.provider, "runpod");
   assert.deepEqual(gpu.provision!.gpuTypes, ["NVIDIA RTX PRO 4000 Blackwell", "NVIDIA RTX A6000"]);
-  assert.equal(isRented(findMachine(machines, "home-box")!), false);
+  assert.equal(isRented(findMachine(machines, "workstation")!), false);
   assert.deepEqual(rentedWith(machines).map((m) => m.name), ["cloud-cpu", "cloud-gpu"]);
   assert.deepEqual(rentedWith(machines, "comfyui").map((m) => m.name), ["cloud-gpu"]);
 });
@@ -95,20 +95,20 @@ test("an image may be absent or \"auto\": this installation's prepared image (Ru
 test("routing never picks a rented machine: not by prefer, not by a service search, not by auto", async () => {
   const machines = parseMachines(RENTED, "machines.json");
   // a service role is looked for on its machines: the home one only
-  assert.deepEqual(candidates(machines, "comfyui").map(placeName), ["home-box"]);
-  assert.deepEqual(machinesWith(machines, "remotion").map((m) => m.name), ["home-box"]);
-  assert.deepEqual(machinesWith(machines, "heavy-gpu").map((m) => m.name), ["home-box"]);
+  assert.deepEqual(candidates(machines, "comfyui").map(placeName), ["workstation"]);
+  assert.deepEqual(machinesWith(machines, "remotion").map((m) => m.name), ["workstation"]);
+  assert.deepEqual(machinesWith(machines, "heavy-gpu").map((m) => m.name), ["workstation"]);
   const chosen = await place(machines, "comfyui", async () => ({ ok: false, reason: "down" })).catch((e: Error) => e.message);
-  assert.match(String(chosen), /home-box: down/);
+  assert.match(String(chosen), /workstation: down/);
   assert.doesNotMatch(String(chosen), /cloud-gpu/);
   // naming one in prefer is refused when the file is read…
-  assert.match(problems({ ...RENTED, prefer: { comfyui: ["cloud-gpu", "home-box"] } }), /prefer.comfyui: cloud-gpu is rented, so it is never chosen by preference/);
+  assert.match(problems({ ...RENTED, prefer: { comfyui: ["cloud-gpu", "workstation"] } }), /prefer.comfyui: cloud-gpu is rented, so it is never chosen by preference/);
   // …and a hand-built Machines that does it anyway is refused by candidates
   const forced: Machines = { ...machines, prefer: { remotion: ["cloud-cpu", "local"] } };
   assert.throws(() => candidates(forced, "remotion"), /cloud-cpu, which is rented/);
 });
 
-test("a rented machine serves any role a tool names it for, as a home machine does", () => {
+test("a rented machine serves any role a tool names it for, as a fixed workstation does", () => {
   // e.g. speech on Qwen3-TTS through ComfyUI: the tool names "cloud-gpu" as its executor
   const machines = parseMachines(RENTED);
   const named = findMachine(machines, "cloud-gpu")!;
