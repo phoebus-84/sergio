@@ -192,7 +192,13 @@ its fingerprint is not the one asked for: rebuilding or updating it is the
 caller's call), else the base image (`source: "base"`: the role installs at
 start, a few minutes slower, never blocked). `fingerprint(parts)` hashes an
 install recipe's files; `recordImage(file, record)` replaces the record of the
-same provider, place and recipe and hands back the old one, to delete.
+same provider, place and recipe and hands back the old one, to delete. In the
+same write the old image moves to the file's `retired` list, where it stays
+until its deletion is confirmed (`forgetRetiredImage`): an image that may
+still exist, and bill its snapshots, is never out of the record.
+`leftovers(machines, { ..., images: file })` and `ensureImage` report the
+retired images; `deleteRetiredImages({ machines, machine, record })` deletes
+them, each only when the provider shows it ours.
 
 ### Building an image
 
@@ -232,13 +238,23 @@ an explicit call:
 2. runs the recipe's `install`, then `verify`;
 3. takes the image: on AWS `create-image --reboot` (an image of a running disk
    had half-written files in our test), tagged `av-recipe`, `av-fingerprint`,
-   `av-commit`, `av-built-on` (image and snapshot), then waits until it is
-   `available`; an image that fails is deleted with its snapshots;
+   `av-commit`, `av-built-on` (image and snapshot). `create-image` is never
+   aborted: the id AWS gives is recorded at once (retired, `unfinished`), and
+   only then is a Ctrl-C or a time limit honoured; it waits until the image is
+   `available`; an image that fails or is aborted is deleted with its
+   snapshots (when it cannot be, it stays retired and the error is
+   `image-left`);
 4. records it (provider, region, account, recipe, fingerprint, commit, size,
-   built, and the builder's cost) before deleting the builder;
+   built, and the builder's cost) before deleting the builder, the image it
+   replaces moving to `retired` in the same write;
 5. deletes the image it replaced, and that image's snapshots only, once the
-   new one is available (`deleteReplaced: false` keeps it). Only an image of
-   the record is ever deleted, and never one of another account.
+   new one is available (`deleteReplaced: false` keeps it, retired), and
+   takes it off the record only then. It deletes only when both records name
+   the same account (an account that could not be read is not the same), and
+   the provider's `remove` refuses (`image-not-ours`) an image that is not of
+   this account or lacks the builder's `av-recipe`/`av-fingerprint` tags
+   matching the record. A replaced image not deleted stays retired, and the
+   result says why.
 
 On RunPod it returns `{ status: "unsupported" }` and starts nothing: pods
 start from public Docker images; an own registry image is a later option.

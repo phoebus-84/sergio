@@ -25,11 +25,11 @@ export {
   type Lease, type LeaseOptions, type Leftovers, type Rented, type RentedSession, type RentOptions, type SignalSource, type StopReport, type WithRentedOptions,
 } from "./lease.js";
 export {
-  asksForRecordedImage, findImage, fingerprint, readImages, recordImage,
-  type ChosenImage, type ImageRecord, type ImagesFile, type ImageSource,
+  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, readImages, readImagesFile, readRetiredImages, recordImage, retireImage,
+  type ChosenImage, type ImageRecord, type ImagesFile, type ImageSource, type RetiredImage,
 } from "./images.js";
 export {
-  awsImageMaker, buildImage, BUILT_IN_IMAGE_MAKERS, ensureImage, IMAGE_TAGS, imagePlaces, recipeFingerprint, warmUp, warmUpCommand,
-  type BuildImageOptions, type BuildResult, type EnsureImageOptions, type EnsureResult, type FingerprintInputs, type ImageMaker, type ImageMakers,
+  awsImageMaker, buildImage, BUILT_IN_IMAGE_MAKERS, deleteRetiredImages, ensureImage, IMAGE_TAGS, imagePlaces, recipeFingerprint, warmUp, warmUpCommand,
+  type BuildImageOptions, type BuildResult, type DeleteRetiredOptions, type EnsureImageOptions, type EnsureResult, type FingerprintInputs, type ImageMaker, type ImageMakers,
   type ImageRecipe, type RecipeContext,
 } from "./image-builder.js";

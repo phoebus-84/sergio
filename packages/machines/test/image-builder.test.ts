@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  buildImage, ensureImage, parseMachines, readImages, recipeFingerprint, recordImage, warmUp, warmUpCommand,
-  type Exec, type ImageRecipe, type SignalSource,
+  buildImage, deleteRetiredImages, ensureImage, leftovers, parseMachines, readImages, readImagesFile, readRetiredImages, recipeFingerprint, recordImage, warmUp, warmUpCommand,
+  type CommandRunner, type Exec, type ImageRecipe, type SignalSource,
 } from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "./cloud-fakes.js";
 import { localShell } from "./helpers.js";
@@ -121,16 +121,53 @@ test("an image that fails is deleted with its snapshot, nothing is recorded, the
   assert.equal(t.ec2.snapshots.size, 0);
   assert.ok([...t.ec2.instances.values()].every((i) => i.state === "terminated"));
   assert.deepEqual(t.leases(), []);
-  assert.ok(!existsSync(t.record));
+  // it was recorded as unfinished the moment AWS named it, and forgotten once deleted
+  assert.deepEqual(readImagesFile(t.record), { version: 1, images: [], retired: [] });
 });
 
-function withOld(t: ReturnType<typeof setup>, account = "111122223333") {
-  t.ec2.images.set("ami-0old0000001", { state: "available", region: "eu-north-1", name: "av-remotion-old", snapshots: ["snap-0old1"], sizeGb: 30, tags: {} });
+test("create-image is never aborted: an abort during it records the image, then deletes it (and keeps it recorded if it cannot)", async () => {
+  for (const removable of [true, false]) {
+    const t = setup();
+    const stop = new AbortController();
+    t.ec2.onCreateImage = () => {
+      stop.abort(new Error("operator pressed Ctrl-C"));
+      // the account was read before; now it cannot be, so the half-made image cannot be shown ours
+      if (!removable) t.ec2.stsFails = true;
+    };
+    await assert.rejects(buildImage({ ...t.options, signal: stop.signal }), (e: Error & { code?: string }) =>
+      removable ? /Ctrl-C/.test(e.message) : e.code === "image-left" && /Ctrl-C/.test(e.message) && /retired/.test(e.message));
+    assert.ok(!t.ec2.signalled.includes("create-image"), "create-image got no signal");
+    assert.equal(t.awsCalls("create-image").length, 1);
+    assert.ok([...t.ec2.instances.values()].every((i) => i.state === "terminated"));
+    assert.deepEqual(t.leases(), []);
+    assert.deepEqual(readImages(t.record), []);
+    const retired = readRetiredImages(t.record);
+    if (removable) {
+      assert.equal(t.ec2.images.size, 0);
+      assert.equal(t.ec2.snapshots.size, 0);
+      assert.deepEqual(retired, []);
+    } else {
+      const [id] = [...t.ec2.images.keys()];
+      assert.deepEqual(retired.map((r) => [r.image, r.why, r.recipe]), [[id, "unfinished", "remotion"]]);
+      assert.match(retired[0]!.problem!, /account could not be read/);
+      // found again later, and deleted once the account can be read
+      t.ec2.stsFails = false;
+      const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: t.record, deps: t.options.deps });
+      assert.deepEqual(cleaned.deleted.map((d) => d.image), [id]);
+      assert.equal(t.ec2.images.size, 0);
+      assert.deepEqual(readRetiredImages(t.record), []);
+    }
+  }
+});
+
+function withOld(t: ReturnType<typeof setup>, account: string | null = "111122223333", image: { tags?: Record<string, string>; owner?: string } = {}) {
+  const tags = image.tags ?? { "av-recipe": "remotion", "av-fingerprint": "sha256:old" };
+  t.ec2.images.set("ami-0old0000001", { state: "available", region: "eu-north-1", name: "av-remotion-old", snapshots: ["snap-0old1"], sizeGb: 30, tags, ...(image.owner ? { owner: image.owner } : {}) });
   t.ec2.snapshots.add("snap-0old1");
   // an image nobody recorded: never touched
   t.ec2.images.set("ami-0other00001", { state: "available", region: "eu-north-1", name: "hand-made", snapshots: ["snap-0other1"], sizeGb: 8, tags: {} });
   t.ec2.snapshots.add("snap-0other1");
-  recordImage(t.record, { provider: "aws", place: "eu-north-1", recipe: "remotion", image: "ami-0old0000001", fingerprint: "sha256:old", built: "2026-11-01T00:00:00Z", account });
+  recordImage(t.record, { provider: "aws", place: "eu-north-1", recipe: "remotion", image: "ami-0old0000001", fingerprint: "sha256:old", built: "2026-11-01T00:00:00Z", ...(account ? { account } : {}) });
 }
 
 test("the replaced image and its snapshots are deleted once the new one is available; an image not recorded by us never is", async () => {
@@ -145,6 +182,79 @@ test("the replaced image and its snapshots are deleted once the new one is avail
   assert.ok(t.ec2.images.has("ami-0other00001") && t.ec2.snapshots.has("snap-0other1"));
   assert.deepEqual(t.awsCalls("deregister-image").map((c) => c[c.indexOf("--image-id") + 1]), ["ami-0old0000001"]);
   assert.deepEqual(readImages(t.record).map((r) => r.image), [built.record.image]);
+  assert.deepEqual(readRetiredImages(t.record), []);
+});
+
+test("the replaced image stays recorded as retired until its deletion is confirmed: a builder left running does not lose it", async () => {
+  const t = setup();
+  withOld(t);
+  // deleting the builder fails: buildImage rejects before it gets to the replaced image
+  const run: CommandRunner = (program, args, options) =>
+    args[1] === "terminate-instances" ? Promise.resolve({ code: 254, stdout: "", stderr: "An error occurred (RequestLimitExceeded)" }) : t.ec2.run(program, args, options);
+  await assert.rejects(buildImage({ ...t.options, deps: { ...t.options.deps, run } }), { code: "lease-left" });
+  const [current] = readImages(t.record);
+  assert.match(current!.image, /^ami-0img/);
+  assert.deepEqual(readRetiredImages(t.record).map((r) => [r.image, r.why]), [["ami-0old0000001", "replaced"]]);
+  assert.ok(t.ec2.images.has("ami-0old0000001"));
+  // leftovers and ensureImage say it still bills
+  const found = await leftovers(MACHINES, { stateDir: path.join(path.dirname(t.record), "leases"), deps: t.options.deps, images: t.record });
+  assert.deepEqual(found.images.map((r) => r.image), ["ami-0old0000001"]);
+  const ensured = ensureImage({ machines: MACHINES, machine: "cloud-engine", recipe: t.recipe, record: t.record, root: t.root, estimate: { pricePerGbMonth: 0.05 } });
+  assert.deepEqual(ensured.action === "use" && ensured.source === "recorded" && ensured.retired?.map((r) => r.image), ["ami-0old0000001"]);
+  // deleted later, and only then forgotten
+  const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: t.record, deps: t.options.deps });
+  assert.deepEqual(cleaned, { deleted: [{ image: "ami-0old0000001", place: "eu-north-1", snapshots: ["snap-0old1"] }], kept: [] });
+  assert.ok(!t.ec2.images.has("ami-0old0000001") && !t.ec2.snapshots.has("snap-0old1"));
+  assert.deepEqual(readRetiredImages(t.record), []);
+  assert.deepEqual(readImages(t.record).map((r) => r.image), [current!.image]);
+});
+
+test("remove deletes only an image of ours: this account, the builder's recipe and fingerprint tags; otherwise it stays retired", async () => {
+  const cases: [string, Parameters<typeof withOld>[2], RegExp][] = [
+    ["hand-made, same account", { tags: {} }, /no av-recipe tag/],
+    ["another recipe", { tags: { "av-recipe": "blender", "av-fingerprint": "sha256:old" } }, /av-recipe is blender, not remotion/],
+    ["another fingerprint", { tags: { "av-recipe": "remotion", "av-fingerprint": "sha256:other" } }, /av-fingerprint is sha256:other/],
+    ["another owner", { owner: "999988887777" }, /belongs to account 999988887777, not 111122223333/],
+  ];
+  for (const [what, image, problem] of cases) {
+    const t = setup();
+    withOld(t, "111122223333", image);
+    const built = await buildImage(t.options);
+    assert.equal(built.status === "built" && built.replaced?.deleted, false, what);
+    assert.match(built.status === "built" ? built.replaced!.problem! : "", problem, what);
+    assert.equal(t.awsCalls("deregister-image").length, 0, what);
+    assert.equal(t.awsCalls("delete-snapshot").length, 0, what);
+    assert.ok(t.ec2.images.has("ami-0old0000001") && t.ec2.snapshots.has("snap-0old1"), what);
+    const [kept] = readRetiredImages(t.record);
+    assert.equal(kept?.image, "ami-0old0000001", what);
+    assert.match(kept!.problem!, problem, what);
+    // and the later clean-up refuses it too
+    const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: t.record, deps: t.options.deps });
+    assert.deepEqual(cleaned.deleted, [], what);
+    assert.ok(t.ec2.images.has("ami-0old0000001"), what);
+  }
+});
+
+test("an unknown account is not the same account: the replaced image is kept, recorded, and the result says why", async () => {
+  // the old record names no account
+  const a = setup();
+  withOld(a, null);
+  const first = await buildImage(a.options);
+  assert.equal(first.status === "built" && first.replaced?.deleted, false);
+  assert.match(first.status === "built" ? first.replaced!.problem! : "", /account .*unknown/);
+  // this account cannot be read (sts fails): the new record has none
+  const b = setup();
+  withOld(b);
+  b.ec2.stsFails = true;
+  const second = await buildImage(b.options);
+  assert.equal(second.status === "built" && second.record.account, undefined);
+  assert.equal(second.status === "built" && second.replaced?.deleted, false);
+  assert.match(second.status === "built" ? second.replaced!.problem! : "", /not read/);
+  for (const t of [a, b]) {
+    assert.equal(t.awsCalls("deregister-image").length, 0);
+    assert.ok(t.ec2.images.has("ami-0old0000001"));
+    assert.deepEqual(readRetiredImages(t.record).map((r) => r.image), ["ami-0old0000001"]);
+  }
 });
 
 test("deleteReplaced: false keeps the replaced image; one of another account is never deleted", async () => {
@@ -154,6 +264,8 @@ test("deleteReplaced: false keeps the replaced image; one of another account is 
   assert.deepEqual(a.status === "built" && a.replaced, { image: "ami-0old0000001", deleted: false, snapshots: [] });
   assert.ok(kept.ec2.images.has("ami-0old0000001"));
   assert.equal(kept.awsCalls("deregister-image").length, 0);
+  // kept, so still recorded: retired, to delete later
+  assert.deepEqual(readRetiredImages(kept.record).map((r) => [r.image, r.why]), [["ami-0old0000001", "replaced"]]);
 
   const other = setup();
   withOld(other, "999988887777");

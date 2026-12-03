@@ -94,7 +94,11 @@ export interface FakeAws {
   /** Fail every call as the CLI does without credentials. */
   noCredentials: boolean;
   /** Images (AMIs) the account owns, with their snapshots and tags. */
-  images: Map<string, { state: string; region: string; name: string; snapshots: string[]; sizeGb: number; tags: Record<string, string> }>;
+  images: Map<string, { state: string; region: string; name: string; snapshots: string[]; sizeGb: number; tags: Record<string, string>; owner?: string }>;
+  /** Called on each create-image before it is answered (to abort mid-request). */
+  onCreateImage?: () => void;
+  /** Fail sts get-caller-identity (the account cannot be read). */
+  stsFails: boolean;
   /** Snapshots that exist. */
   snapshots: Set<string>;
   /** Images made from now on end in this state after their waiter ("failed": AWS could not make it). */
@@ -115,6 +119,7 @@ export function fakeAws(): FakeAws {
     snapshots: new Set(),
     imageEnds: "available",
     account: "111122223333",
+    stsFails: false,
     signalled: [],
     sshOpen: true,
     unseen: new Map(),
@@ -135,17 +140,18 @@ export function fakeAws(): FakeAws {
         const arch = /noble-24\.04-(\w+)-server/.exec(arg("--filters")!)?.[1];
         return ok({ Images: [{ ImageId: `ami-0${arch}old000000`, CreationDate: "2026-01-01T00:00:00Z" }, { ImageId: `ami-0${arch}new000000`, CreationDate: "2026-11-01T00:00:00Z" }] });
       }
-      if (args[0] === "sts" && verb === "get-caller-identity") return ok({ Account: fake.account });
+      if (args[0] === "sts" && verb === "get-caller-identity") return fake.stsFails ? fail("An error occurred (ExpiredToken) when calling the GetCallerIdentity operation") : ok({ Account: fake.account });
       if (verb === "describe-images") {
         const id = arg("--image-ids")!;
         const image = fake.images.get(id);
         if (image) {
-          return ok({ Images: [{ ImageId: id, State: image.state, RootDeviceName: "/dev/sda1", BlockDeviceMappings: image.snapshots.map((SnapshotId) => ({ DeviceName: "/dev/sda1", Ebs: { SnapshotId, VolumeSize: image.sizeGb } })) }] });
+          return ok({ Images: [{ ImageId: id, State: image.state, OwnerId: image.owner ?? fake.account, Name: image.name, Tags: Object.entries(image.tags).map(([Key, Value]) => ({ Key, Value })), RootDeviceName: "/dev/sda1", BlockDeviceMappings: image.snapshots.map((SnapshotId) => ({ DeviceName: "/dev/sda1", Ebs: { SnapshotId, VolumeSize: image.sizeGb } })) }] });
         }
         if (/^ami-0(img|gone)/.test(id)) return fail(`An error occurred (InvalidAMIID.NotFound) when calling the DescribeImages operation: The image id '[${id}]' does not exist`);
         return ok({ Images: [{ RootDeviceName: "/dev/sda1" }] });
       }
       if (verb === "create-image") {
+        fake.onCreateImage?.();
         if (!fake.instances.has(arg("--instance-id")!)) return fail("An error occurred (InvalidInstanceID.NotFound) when calling the CreateImage operation");
         const id = `ami-0img${String(next++).padStart(6, "0")}`;
         const snapshot = `snap-0${id.slice(4)}`;

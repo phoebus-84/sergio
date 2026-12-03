@@ -22,7 +22,10 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { MachineError } from "./errors.js";
 import type { Machines } from "./file.js";
-import { asksForRecordedImage, findImage, fingerprint, readImages, recordImage, type ImageRecord } from "./images.js";
+import {
+  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, readImagesFile, readRetiredImages, recordImage, retireImage,
+  type ImageRecord, type RetiredImage,
+} from "./images.js";
 import { rentedMachine, withRentedMachine, type Lease, type RentedSession, type WithRentedOptions } from "./lease.js";
 import type { AwsProvision } from "./providers/aws.js";
 import { RUNPOD_IMAGE_PLACE } from "./providers/runpod.js";
@@ -69,12 +72,21 @@ export interface ImageMaker {
   place(spec: Provision, lease: Lease): string;
   /** The account it will belong to, when the provider can say. */
   account?(spec: Provision, place: string): Promise<string | undefined>;
-  /** Takes the image of the builder, consistently (AWS: with a reboot). */
-  create(spec: Provision, request: { instance: string; place: string; name: string; description: string; tags: Record<string, string>; signal?: AbortSignal }): Promise<string>;
+  /**
+   * Takes the image of the builder, consistently (AWS: with a reboot). It gets
+   * no abort signal: an image the provider registers is always known to the
+   * caller, which records it before honouring an abort.
+   */
+  create(spec: Provision, request: { instance: string; place: string; name: string; description: string; tags: Record<string, string> }): Promise<string>;
   /** Resolves once the image can be started from; throws when it failed. */
   waitAvailable(spec: Provision, image: { id: string; place: string }, signal?: AbortSignal): Promise<{ sizeGb?: number }>;
-  /** Deletes the image and its own snapshots; returns the snapshots deleted. Resolves when it is already gone. */
-  remove(spec: Provision, image: { id: string; place: string }): Promise<{ snapshots: string[] }>;
+  /**
+   * Deletes the image and its own snapshots; returns the snapshots deleted.
+   * Resolves when it is already gone. Refuses (`image-not-ours`) an image it
+   * cannot show this installation built: of this account, tagged by the
+   * builder with the recipe (and the fingerprint) given.
+   */
+  remove(spec: Provision, image: { id: string; place: string; recipe?: string; fingerprint?: string }): Promise<{ snapshots: string[] }>;
 }
 
 export type ImageMakers = Readonly<Record<string, (deps: ProvisionerDeps) => ImageMaker>>;
@@ -146,7 +158,15 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
     const clean = r.stdout.replace(/\r/g, "").trim();
     return (clean ? JSON.parse(clean) : {}) as T;
   };
-  type Described = { Images?: { State?: string; StateReason?: { Message?: string }; BlockDeviceMappings?: { Ebs?: { SnapshotId?: string; VolumeSize?: number } }[] }[] };
+  type Described = {
+    Images?: {
+      State?: string;
+      StateReason?: { Message?: string };
+      OwnerId?: string;
+      Tags?: { Key?: string; Value?: string }[];
+      BlockDeviceMappings?: { Ebs?: { SnapshotId?: string; VolumeSize?: number } }[];
+    }[];
+  };
   const describe = async (spec: Provision, region: string, id: string) => {
     const r = await call(spec, region, ["ec2", "describe-images", "--image-ids", id]);
     if (r.code !== 0) {
@@ -155,17 +175,18 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
     }
     return (JSON.parse(r.stdout.replace(/\r/g, "").trim() || "{}") as Described).Images?.[0];
   };
+  const account = async (spec: Provision, region: string) => {
+    const r = await call(spec, region, ["sts", "get-caller-identity"]).catch(() => null);
+    if (!r || r.code !== 0) return undefined;
+    try {
+      return (JSON.parse(r.stdout.replace(/\r/g, "").trim()) as { Account?: string }).Account;
+    } catch {
+      return undefined;
+    }
+  };
   return {
     place: (_spec, lease) => lease.region!,
-    async account(spec, region) {
-      const r = await call(spec, region, ["sts", "get-caller-identity"]).catch(() => null);
-      if (!r || r.code !== 0) return undefined;
-      try {
-        return (JSON.parse(r.stdout.replace(/\r/g, "").trim()) as { Account?: string }).Account;
-      } catch {
-        return undefined;
-      }
-    },
+    account,
     async create(spec, request) {
       const tags = Object.entries({ Name: request.name, ...request.tags }).map(([Key, Value]) => ({ Key, Value }));
       const made = await must<{ ImageId?: string }>(spec, request.place, [
@@ -175,7 +196,7 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
         // a consistent disk: AWS stops the system cleanly before the snapshot (an image of a running disk was corrupt)
         "--reboot",
         "--tag-specifications", JSON.stringify(["image", "snapshot"].map((ResourceType) => ({ ResourceType, Tags: tags }))),
-      ], request.signal);
+      ]);
       if (!made.ImageId) throw new MachineError("provider-failed", `aws ec2 create-image did not say the image it made of ${request.instance}`);
       return made.ImageId;
     },
@@ -199,6 +220,19 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
     async remove(spec, image) {
       const found = await describe(spec, image.place, image.id);
       if (!found) return { snapshots: [] };
+      // only an image this installation built: of this account, with the builder's tags
+      const tags = Object.fromEntries((found.Tags ?? []).map((t) => [t.Key ?? "", t.Value ?? ""]));
+      const ours = await account(spec, image.place);
+      const problems: string[] = [];
+      if (!ours) problems.push("this account could not be read (aws sts get-caller-identity), so the image cannot be shown ours");
+      else if (found.OwnerId !== ours) problems.push(`it belongs to account ${found.OwnerId ?? "(not said)"}, not ${ours}`);
+      const recipe = tags[IMAGE_TAGS.recipe];
+      if (!recipe) problems.push(`it has no ${IMAGE_TAGS.recipe} tag: @av/machines did not build it`);
+      else if (image.recipe !== undefined && recipe !== image.recipe) problems.push(`its ${IMAGE_TAGS.recipe} is ${recipe}, not ${image.recipe}`);
+      if (image.fingerprint !== undefined && tags[IMAGE_TAGS.fingerprint] !== image.fingerprint) {
+        problems.push(`its ${IMAGE_TAGS.fingerprint} is ${tags[IMAGE_TAGS.fingerprint] ?? "(none)"}, not the recorded ${image.fingerprint}`);
+      }
+      if (problems.length > 0) throw new MachineError("image-not-ours", `image ${image.id} in ${image.place} was not deleted: ${problems.join("; ")}`);
       const snapshots = (found.BlockDeviceMappings ?? []).map((m) => m.Ebs?.SnapshotId).filter((s): s is string => Boolean(s));
       await must(spec, image.place, ["ec2", "deregister-image", "--image-id", image.id]);
       for (const s of snapshots) await must(spec, image.place, ["ec2", "delete-snapshot", "--snapshot-id", s]);
@@ -223,7 +257,11 @@ export interface BuildImageOptions extends Omit<WithRentedOptions, "images"> {
   root?: string;
   /** The commit of the code installed: tagged and recorded. */
   commit?: string;
-  /** Delete the image this one replaces (and its snapshots) once the new one is available. Default true. */
+  /**
+   * Delete the image this one replaces (and its snapshots) once the new one is
+   * available. Default true. Until it is shown deleted it stays in the
+   * record's retired list (`deleteRetiredImages` deletes it later).
+   */
   deleteReplaced?: boolean;
   imageMakers?: ImageMakers;
 }
@@ -237,7 +275,7 @@ export type BuildResult =
     cost: number;
     lease: Lease;
     verified: true;
-    /** The image this one replaced, and whether it is gone. */
+    /** The image this one replaced, and whether it is gone; when not, it stays in the record's retired list. */
     replaced?: { image: string; deleted: boolean; snapshots: string[]; problem?: string };
   }
   | { status: "unsupported"; provider: string; reason: string };
@@ -300,6 +338,7 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
     const built = now();
     const name = `av-${recipe.name}-${options.commit ? `${options.commit}-` : ""}${stamp(built)}`;
     log(`image: taking ${name} of ${session.lease.id} (with a reboot)`);
+    // never aborted: an image AWS registers must never be lost here
     const id = await maker.create(spec, {
       instance: session.lease.id,
       place,
@@ -311,20 +350,8 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
         ...(options.commit ? { [IMAGE_TAGS.commit]: options.commit } : {}),
         [IMAGE_TAGS.machine]: machine.name,
       },
-      signal: session.signal,
     });
-    let size: { sizeGb?: number };
-    try {
-      size = await maker.waitAvailable(spec, { id, place }, session.signal);
-    } catch (e) {
-      // never leave a half-made image billing its snapshots
-      await maker.remove(spec, { id, place }).catch((removeError: unknown) => {
-        throw new MachineError("image-left", `${message(e)}; and image ${id} in ${place} could not be deleted: ${message(removeError)}`);
-      });
-      throw e;
-    }
-    log(`image: ${id} available in ${place}`);
-    recorded = {
+    const made: ImageRecord = {
       provider: spec.provider,
       place,
       recipe: recipe.name,
@@ -333,33 +360,99 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
       built: new Date(built).toISOString(),
       ...(account ? { account } : {}),
       ...(options.commit ? { commit: options.commit } : {}),
-      ...(size.sizeGb ? { sizeGb: size.sizeGb } : {}),
     };
-    // recorded at once: should deleting the builder fail, the image is still known
-    replaced = recordImage(options.record, recorded);
+    // recorded at once, as unfinished: should the process end before it is available, it is still known, to delete
+    retireImage(options.record, made, "unfinished", { now });
+    let size: { sizeGb?: number };
+    try {
+      session.signal.throwIfAborted();
+      size = await maker.waitAvailable(spec, { id, place }, session.signal);
+    } catch (e) {
+      // never leave a half-made image billing its snapshots
+      try {
+        await maker.remove(spec, { id, place, recipe: recipe.name, fingerprint: fp });
+      } catch (removeError) {
+        retireImage(options.record, made, "unfinished", { problem: message(removeError), now });
+        throw new MachineError("image-left", `${message(e)}; and image ${id} in ${place} could not be deleted: ${message(removeError)}; it stays in ${options.record} under "retired"`);
+      }
+      forgetRetiredImage(options.record, made);
+      throw e;
+    }
+    log(`image: ${id} available in ${place}`);
+    recorded = { ...made, ...(size.sizeGb ? { sizeGb: size.sizeGb } : {}) };
+    // recorded at once, in one write with the image it replaces moving to "retired":
+    // should deleting the builder fail, both images are still known
+    replaced = recordImage(options.record, recorded, now);
     return id;
   }, { ...options, owner: options.owner ?? `image:${recipe.name}` });
 
   const record: ImageRecord = { ...recorded!, cost: round(done.cost) };
-  recordImage(options.record, record);
+  recordImage(options.record, record, now);
   const result: Extract<BuildResult, { status: "built" }> = { status: "built", record, seconds: done.seconds, cost: done.cost, lease: done.lease, verified: true };
 
   const old = replaced as ImageRecord | undefined;
   if (old && old.image !== record.image) {
-    const sameAccount = !old.account || !record.account || old.account === record.account;
-    if (options.deleteReplaced === false) result.replaced = { image: old.image, deleted: false, snapshots: [] };
-    else if (!sameAccount) result.replaced = { image: old.image, deleted: false, snapshots: [], problem: `it belongs to account ${old.account}, not ${record.account}` };
-    else {
+    // an account nobody could read is not the same account: never delete on a guess
+    const sameAccount = Boolean(old.account && record.account && old.account === record.account);
+    const keep = (problem?: string) => {
+      result.replaced = { image: old.image, deleted: false, snapshots: [], ...(problem ? { problem } : {}) };
+      if (problem) retireImage(options.record, old, "replaced", { problem, now });
+    };
+    if (options.deleteReplaced === false) keep();
+    else if (!sameAccount) {
+      keep(!old.account || !record.account
+        ? `its account or this one is unknown (${old.account ?? "not recorded"} / ${record.account ?? "not read"}): not deleted`
+        : `it belongs to account ${old.account}, not ${record.account}`);
+      log(`image: kept the replaced ${old.image}: ${result.replaced!.problem}`);
+    } else {
       try {
-        const removed = await maker.remove(spec, { id: old.image, place: old.place });
+        const removed = await maker.remove(spec, { id: old.image, place: old.place, recipe: old.recipe, fingerprint: old.fingerprint });
+        forgetRetiredImage(options.record, old);
         result.replaced = { image: old.image, deleted: true, snapshots: removed.snapshots };
         log(`image: deleted the replaced ${old.image}${removed.snapshots.length ? ` and ${removed.snapshots.join(", ")}` : ""}`);
       } catch (e) {
-        result.replaced = { image: old.image, deleted: false, snapshots: [], problem: message(e) };
+        keep(message(e));
       }
     }
   }
   return result;
+}
+
+export interface DeleteRetiredOptions {
+  machines: Machines;
+  /** The rented machine whose provider (and its account settings: an AWS profile) the images are deleted through. */
+  machine: string;
+  record: string;
+  deps?: ProvisionerDeps;
+  imageMakers?: ImageMakers;
+  now?: () => number;
+}
+
+/**
+ * Deletes the retired images of the machine's provider (replaced or
+ * unfinished, see `readRetiredImages`): each only when the provider shows it
+ * ours, and each taken off the list only once it is deleted. One that cannot
+ * be deleted stays, with why.
+ */
+export async function deleteRetiredImages(options: DeleteRetiredOptions): Promise<{ deleted: { image: string; place: string; snapshots: string[] }[]; kept: RetiredImage[] }> {
+  const machine = rentedMachine(options.machines, options.machine);
+  const spec = machine.provision!;
+  const makerOf = (options.imageMakers ?? BUILT_IN_IMAGE_MAKERS)[spec.provider];
+  const deleted: { image: string; place: string; snapshots: string[] }[] = [];
+  const kept: RetiredImage[] = [];
+  const retired = readRetiredImages(options.record).filter((r) => r.provider === spec.provider);
+  if (!makerOf) return { deleted, kept: retired };
+  const maker = makerOf(options.deps ?? {});
+  for (const r of retired) {
+    try {
+      const removed = await maker.remove(spec, { id: r.image, place: r.place, recipe: r.recipe, fingerprint: r.fingerprint });
+      forgetRetiredImage(options.record, r);
+      deleted.push({ image: r.image, place: r.place, snapshots: removed.snapshots });
+    } catch (e) {
+      kept.push(retireImage(options.record, r, r.why, { problem: message(e), ...(options.now ? { now: options.now } : {}) }));
+    }
+  }
+  return { deleted, kept };
 }
 
 // ---------------------------------------------------------------- ensure
@@ -381,7 +474,11 @@ export interface EnsureImageOptions {
 }
 
 export type EnsureResult =
-  | { action: "use"; source: "recorded"; record: ImageRecord; fingerprint: string; place: string }
+  | {
+    action: "use"; source: "recorded"; record: ImageRecord; fingerprint: string; place: string;
+    /** Images of this provider, place and recipe retired and not yet deleted (they still bill): `deleteRetiredImages`. */
+    retired?: RetiredImage[];
+  }
   | { action: "use"; source: "declared"; image: string | Record<string, string> }
   | {
     action: "build" | "install-at-start";
@@ -400,6 +497,8 @@ export type EnsureResult =
     alternative?: { action: "install-at-start"; seconds: number };
     /** Why it cannot be built, when it cannot. */
     unsupported?: string;
+    /** Images of this provider, place and recipe retired and not yet deleted (they still bill): `deleteRetiredImages`. */
+    retired?: RetiredImage[];
   };
 
 /**
@@ -415,8 +514,12 @@ export function ensureImage(options: EnsureImageOptions): EnsureResult {
   const fp = recipeFingerprint(options.recipe, options.root);
   const place = imagePlaces(spec)[0];
   if (!place) throw new MachineError("bad-machines-file", `${machine.name} names no place to start in`);
-  const current = findImage(readImages(options.record), { provider: spec.provider, place, recipe: options.recipe.name });
-  if (current && current.fingerprint === fp) return { action: "use", source: "recorded", record: current, fingerprint: fp, place };
+  const file = readImagesFile(options.record);
+  const key = { provider: spec.provider, place, recipe: options.recipe.name };
+  const current = findImage(file.images, key);
+  const left = (file.retired ?? []).filter((r) => r.provider === key.provider && r.place === key.place && r.recipe === key.recipe);
+  const retired = left.length > 0 ? { retired: left } : {};
+  if (current && current.fingerprint === fp) return { action: "use", source: "recorded", record: current, fingerprint: fp, place, ...retired };
   const e = options.estimate;
   const reason = current ? "stale" as const : "missing" as const;
   const installSeconds = e.installSeconds ?? options.recipe.estimate?.installSeconds ?? 240;
@@ -426,6 +529,7 @@ export function ensureImage(options: EnsureImageOptions): EnsureResult {
       action: "install-at-start", reason, fingerprint: fp, place, ...(current ? { current } : {}),
       estimate: { seconds: installSeconds, cost: { build: 0, monthly: 0 } },
       unsupported: UNSUPPORTED[spec.provider] ?? `building an image on ${spec.provider} is not supported`,
+      ...retired,
     };
   }
   const seconds = e.buildSeconds ?? options.recipe.estimate?.buildSeconds ?? 900;
@@ -435,6 +539,7 @@ export function ensureImage(options: EnsureImageOptions): EnsureResult {
     action: "build", reason, fingerprint: fp, place, ...(current ? { current } : {}),
     estimate: { seconds, cost: { build: round((seconds * perHour) / 3600), monthly: round(gb * e.pricePerGbMonth) } },
     alternative: { action: "install-at-start", seconds: installSeconds },
+    ...retired,
   };
 }
 
