@@ -5,6 +5,9 @@
 // is under test is what the gateway sends the agent and what it publishes.
 
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { EventBus, createEvent, type GatewayEvent } from "../src/events/bus.js";
 import {
@@ -196,6 +199,20 @@ describe("what the agent runs with", () => {
       expect(env.AVG_OPERATOR_KEY_FILE).toBeUndefined();
       expect(env.CLAUDE_CODE_SESSION_ID).toBeUndefined();
       expect(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+    }
+  });
+
+  it("names the checkout's .env for the keys, since the agent works in the library", () => {
+    const repo = mkdtempSync(join(tmpdir(), "sergio-repo-"));
+    try {
+      const make = (env: NodeJS.ProcessEnv) => new ClaudeSessionManager({ libraryRoot: "/lib", bus: new EventBus(), repoRoot: repo, queryFn: fakeQuery().fn, env });
+      const envOf = (m: ClaudeSessionManager) => (m.sdkOptions(SLUG, "/tmp/state").mcpServers!.pva as { env: Record<string, string> }).env;
+      expect(envOf(make({ PATH: "/usr/bin" })).SERGIO_ENV_FILE).toBeUndefined();
+      writeFileSync(join(repo, ".env"), "FAL_KEY=x\n");
+      expect(envOf(make({ PATH: "/usr/bin" })).SERGIO_ENV_FILE).toBe(join(repo, ".env"));
+      expect(envOf(make({ PATH: "/usr/bin", SERGIO_ENV_FILE: "/keys/mine.env" })).SERGIO_ENV_FILE).toBe("/keys/mine.env");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
     }
   });
 

@@ -19,7 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import { createRequire } from "node:module";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -454,6 +454,9 @@ export class ClaudeSessionManager implements AgentSessionManager {
     // The producer keeps no memory of its own; the journal is its record. Without
     // this, a library inside the checkout would hand it the developer's memory.
     agentEnv.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
+    // The agent works in the library, where no .env is: its keys are this
+    // checkout's, as they were when its sessions ran at the repository's root.
+    if (!agentEnv.SERGIO_ENV_FILE && existsSync(join(repoRoot, ".env"))) agentEnv.SERGIO_ENV_FILE = join(repoRoot, ".env");
     const resume = this.resumable.get(episodeSlug);
     const model = this.options.model ?? env.AVG_CLAUDE_MODEL;
 
