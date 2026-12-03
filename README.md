@@ -81,7 +81,14 @@ This installs and wires the workspace, not every external tool or provider:
 [`docs/install.md`](docs/install.md) covers profiles, requirements and
 credentials.
 
-Then make a studio folder, somewhere outside this checkout, and
+To use Sergio rather than work on it, one line installs the newest release
+and a studio folder (macOS; Linux is experimental; [what it does](docs/install.md#alpha-install-sergio)):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh | sh
+```
+
+From a checkout, make a studio folder, somewhere outside it, and
 [run the agent](docs/running.md) there:
 
 ```bash
