@@ -47,6 +47,14 @@ export function changesSince(changelog, from) {
   return kept.join("\n\n");
 }
 
+/** Whether release tag `a` (vX.Y.Z) comes after `b`. */
+function newer(a, b) {
+  const parts = (tag) => tag.replace(/^v/, "").split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const [x, y] = [parts(a), parts(b)];
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+}
+
 /**
  * Moves the checkout to the newest release (or `--to=<tag>`). Writes what it
  * did to `out`; returns the exit code.
@@ -85,14 +93,16 @@ export function update(args, out = process.stdout, deps = {}) {
   git(root, "-c", "advice.detachedHead=false", "checkout", "--quiet", target);
   (deps.install ?? install)(root);
 
-  say(`Sergio ${current ?? git(root, "rev-parse", "--short", "HEAD@{1}")} → ${target}`);
+  const back = current !== null && newer(current, target);
+  say(`Sergio ${current ?? git(root, "rev-parse", "--short", "HEAD@{1}")} → ${target}${back ? " (an older release)" : ""}`);
   let changelog = "";
   try {
     changelog = readFileSync(join(root, "CHANGELOG.md"), "utf-8");
   } catch {
     // An archive without its changelog: the versions have to do.
   }
-  const changes = current ? changesSince(changelog, current.replace(/^v/, "")) : "";
+  // Going back, the newer releases' changes are not new: nothing to tell.
+  const changes = current && !back ? changesSince(changelog, current.replace(/^v/, "")) : "";
   if (changes) say(`\nWhat changed:\n\n${changes}\n`);
   say("Codex keeps its own copy of the plugin: if you use Codex, run sergio init <studio folder> again.");
   return 0;

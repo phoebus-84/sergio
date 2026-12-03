@@ -76,6 +76,16 @@ describe("sergio update", () => {
     expect(git(checkout, "describe", "--tags", "--exact-match", "HEAD")).toBe("v0.2.0");
   });
 
+  it("goes back to an older release when asked, without calling the newer ones' changes new", () => {
+    git(checkout, "-c", "advice.detachedHead=false", "checkout", "-q", "v0.3.0");
+    const { result, out } = run(["--to=v0.1.0"]);
+    expect(result).toBe(0);
+    expect(git(checkout, "describe", "--tags", "--exact-match", "HEAD")).toBe("v0.1.0");
+    expect(out).toContain("v0.3.0 → v0.1.0");
+    expect(out).toContain("an older release");
+    expect(out).not.toContain("What changed");
+  });
+
   it("leaves a developer's checkout, on a branch, to git", () => {
     git(checkout, "checkout", "-q", "main");
     const { result, out, installs } = run();
