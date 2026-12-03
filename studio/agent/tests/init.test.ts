@@ -156,6 +156,11 @@ describe("sergio init", () => {
     expect(init([linked, `--library=${films}`]).status).toBe(0);
   });
 
+  it("says where Sergio reads its keys from in a studio", () => {
+    const out = init([join(dir, "studio")]);
+    expect(out.stdout).toContain(`Keys: ${join(dir, "studio", ".env")}`);
+  });
+
   it("refuses a studio inside Sergio's own code", () => {
     const out = init([join(ROOT, "studio-here")]);
     expect(out.status).toBe(1);

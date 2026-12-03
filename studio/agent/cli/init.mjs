@@ -219,7 +219,12 @@ export async function init(args, out = process.stdout) {
     libraryNote = `library: ${library} (new, empty)`;
   }
 
-  const lines = [`Studio: ${studio}`, `  ${libraryNote}`];
+  const lines = [
+    `Studio: ${studio}`,
+    `  ${libraryNote}`,
+    // The studio's tools run in this folder: a .env in Sergio's checkout is not read from here.
+    `  Keys: ${join(studio, ".env")}${existsSync(join(studio, ".env")) ? "" : " (none yet)"}, or the environment Claude Code starts with`,
+  ];
   const started = [];
   for (const harness of HARNESSES) {
     if (options.only && !options.only.includes(harness.name)) continue;
