@@ -181,3 +181,15 @@ test("estimates: every problem at once, unknown fields refused, available defaul
     }
   }
 });
+
+test("a rented machine or a service without a price is skipped, never planned for free", () => {
+  const { pricePerHour: _h, ...noHour } = GPU;
+  const { pricePerUnit: _u, ...noUnit } = FAL;
+  const plan = planBatch("song", 4, [{ ...noHour, executor: "gpu-unpriced" }, { ...noUnit, executor: "fal-unpriced" }, DESK]);
+  assert.deepEqual(plan.options.map((o) => o.executor), ["desk"]);
+  assert.equal(plan.cheapest?.executor, "desk");
+  assert.deepEqual(plan.skipped.map((s) => s.executor), ["gpu-unpriced", "fal-unpriced"]);
+  assert.match(plan.skipped[0]!.reason, /pricePerHour/);
+  assert.match(plan.skipped[1]!.reason, /pricePerUnit/);
+  assert.equal(planBatch("song", 4, [{ ...noHour }]).cheapest, undefined);
+});
