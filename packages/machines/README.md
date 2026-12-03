@@ -11,6 +11,9 @@ each is for, and in which order to use them. It answers two questions:
   gives a base URL. That is the role's `url`, or a tunnel to a server that
   listens only on the machine's loopback.
 
+- **Where is a batch cheapest, and where fastest?** `planBatch(job, units, profiles)`
+  gives every executor's time and cost for it (see [Planning a batch](#planning-a-batch)).
+
 It also starts and deletes rented machines, with a lease for each while it
 lives. It knows nothing about episodes, pipelines or the studio. The caller names the
 file and reads no environment for it.
@@ -63,7 +66,7 @@ starts. **Routing never picks it**: a `prefer` list that names it is refused,
 `machinesWith`, `candidates` and `place` skip it, and the probe reports it
 without connecting. Only a tool call that names it starts it, for any role it
 declares (a `comfyui` on a rented GPU serves speech or images exactly as one on
-a home machine).
+a fixed workstation).
 
 ```json
 {
@@ -218,6 +221,78 @@ to `BUILT_IN_PROVIDERS` in `src/providers.ts`, or call `registerProvider(other)`
 before the machines file is read: the file is checked against whatever is
 registered, and no tool changes.
 
+## Planning a batch
+
+An executor is anywhere a job can run (ADR-0060): this machine (`here`), one
+of the operator's fixed workstations (`fixed`), a rented machine (`rented`) or
+a paid service that is not a machine (`service`: fal, ElevenLabs). A profile
+says, for one executor and one job type, how fast and how dear it is:
+
+| Field | Meaning |
+|---|---|
+| `executor`, `job` | The executor's name (a machine of machines.json, `"local"`, a service's name) and the job type (`ace-song`, `blender-eevee-frame`, …). |
+| `kind` | `here`, `fixed`, `rented` or `service`. |
+| `unitSeconds` | Seconds of work per unit with the executor full (all its lanes, processes or requests busy). |
+| `startSeconds` | Seconds before the first unit: start, install, models, inputs. |
+| `pricePerHour` | While it lives (a rented machine). |
+| `pricePerUnit` | Per unit (a service). |
+| `maxMachines` | Rented: how many may run together. Service: requests at once. Default 1. |
+| `available` | Whether it can take the job now; the caller decides (it answers, the provider is configured, the operator allowed it). |
+
+```ts
+const plan = planBatch("ace-song", 13, profiles);
+// plan.options: [{ executor, kind, machines, shares, seconds, cost, source }], cheapest first
+// plan.cheapest, plan.fastest, plan.skipped: [{ executor, reason }]
+```
+
+- One option per executor; a rented one has one per number of machines started
+  together, 1 to `maxMachines`, never more than the units. The units are
+  shared as evenly as whole units allow (a fractional count, like seconds of
+  audio, splits evenly).
+- `seconds` = start + the biggest share × `unitSeconds`.
+- `cost` = each machine's lifetime (start + its share) × `pricePerHour` + units
+  × `pricePerUnit`. Splitting is faster but pays the start once per machine.
+- A fixed workstation or a service runs all it can at once (nothing is paid
+  for starting it): one option.
+- An unavailable executor, a second profile for the same executor, or a profile
+  with a bad field is left out and listed in `skipped`.
+
+### Measurements and estimates
+
+Every finished run records, per executor that took part, what it did:
+
+```ts
+recordMeasurement("<library>/.render/executor-measurements.json", {
+  executor: "rented-runpod-pro-4000", job: "ace-song", kind: "rented",
+  units: 4, workSeconds: 60, startSeconds: 150, pricePerHour: 0.57,
+});
+const profiles = profilesFor("ace-song", readMeasurements(file), {
+  estimates: readEstimates().profiles,              // until an executor is measured
+  set: { "rented-runpod-pro-4000": { pricePerHour: 0.61 }, local: { available: false } },
+});
+```
+
+- The file belongs to the installation, the caller names it. It keeps the last
+  `KEPT_RUNS` (7) runs per executor and job type, and is written whole (a
+  temporary file renamed over it).
+- `profilesFor` gives, for each executor with runs, the median time per unit
+  and the median start (one odd run moves nothing) and the latest price
+  recorded; for one without, its estimate (`source: "estimate"`). A later
+  estimate for the same executor and job replaces an earlier one, so an
+  installation's own estimates file goes after the shipped one. `set` applies
+  last: today's price from a scan, whether the executor answers, how many may
+  run.
+- `readEstimates(file?)` reads starting profiles (`{ measuredOn, jobs: { <job>:
+  { unit } }, profiles: [...] }`; `available` defaults to true, unknown fields
+  are refused). Without a file it reads the package's
+  [`data/executor-estimates.json`](data/executor-estimates.json): estimates from
+  the runs of 2026-11-29 in
+  [docs/notes/cloud-machines.md](../../docs/notes/cloud-machines.md), with
+  generic names (`rented-runpod-pro-4000`, `rented-aws-c8a`, `service-fal`,
+  `service-elevenlabs`, …). Fixed workstations and this machine are not in it:
+  they differ on every installation and start measured, or from an estimate the
+  installation writes.
+
 ## Tunnels
 
 `openTunnel(spec, { healthy })` runs this command on a free port:
@@ -280,3 +355,6 @@ run the other machine in-process (`test/helpers.ts` runs it in a local `sh`, so
 | `lease-left` | A start or a run failed and the machine could not be shown deleted; the message names its lease. |
 | `interrupted` | A signal stopped the run (the work's abort reason). |
 | `time-limit` | The run went past `maxSeconds` (the work's abort reason, and the error); or `maxSeconds` is not a positive number. |
+| `bad-measurements-file` | The measurements file is not JSON or a run in it is invalid. |
+| `bad-measurement` | A run given to `recordMeasurement` is invalid; the file is not touched. |
+| `bad-estimates-file` | An estimates file cannot be read or is invalid; every problem is listed. |
