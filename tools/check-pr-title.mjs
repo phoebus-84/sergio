@@ -3,12 +3,13 @@
 // commit subject: `type(scope): what changed`, with `!` for a change that
 // needs action (docs/contributing.md#releases).
 //
-// Run by .github/workflows/pr-title.yml with the title in PR_TITLE, never
-// interpolated into the script.
+// Run by .github/workflows/pr-title.yml, from the base branch, with the title
+// in PR_TITLE, never interpolated into the script.
 import { pathToFileURL } from "node:url";
 
 const TYPES = ["feat", "fix", "perf", "refactor", "docs", "test", "build", "ci", "chore", "revert", "style"];
-const TITLE = new RegExp(`^(${TYPES.join("|")})(\\([^)]+\\))?!?: \\S`);
+// A scope holds no parenthesis: release-please cannot read `feat(a(b): x`.
+const TITLE = new RegExp(`^(${TYPES.join("|")})(\\([^()\\r\\n]+\\))?!?: \\S`);
 
 /** Null when `title` is a conventional commit subject; otherwise what to tell its author. */
 export function checkPrTitle(title) {

@@ -8,9 +8,12 @@ on:
   push:
     branches: [main]
 
+# issues: write for the labels release-please puts on its pull request
+# (autorelease: pending, then tagged): it finds its merged release by them.
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 concurrency:
   group: release
