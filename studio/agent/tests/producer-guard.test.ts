@@ -44,6 +44,22 @@ describe("blockedEdit", () => {
     }
   });
 
+  it("reads a path the way Pi does: @, ~ and file:// do not get past it", () => {
+    for (const path of [`@${join(ROOT, "package.json")}`, `file://${join(ROOT, "package.json")}`, "~/package.json", "@~/package.json"]) {
+      expect(blockedEdit({ toolName: "write", path, cwd: STUDIO, root: ROOT, home: ROOT }), path).not.toBeNull();
+    }
+    expect(blockedEdit({ toolName: "write", path: "~/notes.md", cwd: STUDIO, root: ROOT, home: "/home/ada" })).toBeNull();
+  });
+
+  it("keeps guarding a session that runs inside a library kept in the checkout", () => {
+    // The gateway starts Pi in an episode's folder, and that folder is in the checkout when the library is.
+    const episode = join(ROOT, "library", "tide", "series", "a", "episodes", "e1");
+    expect(blockedEdit({ toolName: "edit", path: join(ROOT, "studio", "agent", "src", "x.ts"), cwd: episode, root: ROOT })).not.toBeNull();
+    expect(blockedEdit({ toolName: "edit", path: "../../../../../../package.json", cwd: episode, root: ROOT })).not.toBeNull();
+    expect(blockedEdit({ toolName: "write", path: "brief.md", cwd: episode, root: ROOT })).toBeNull();
+    expect(blockedEdit({ toolName: "write", path: join(ROOT, "library", "tide", "channel.md"), cwd: episode, root: ROOT })).toBeNull();
+  });
+
   it("lets the developer, working in the checkout, edit it", () => {
     expect(blockedEdit({ toolName: "edit", path: join(ROOT, "package.json"), cwd: ROOT, root: ROOT })).toBeNull();
   });

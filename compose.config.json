@@ -45,6 +45,23 @@
       },
       "docs": "docs/packages/fal-media.md"
     },
+    "worldlabs-atlas": {
+      "path": "packages/worldlabs-atlas",
+      "kind": "node",
+      "standalone": true,
+      "summary": "A place in three dimensions from pictures of it, through World Labs Atlas: estimated cameras and depth, a Gaussian splat (draft or refined), a GLB mesh, and views along a camera path at 720p. Tracked operations that outlast a wait and are never paid twice, with provenance and a price in credits. Written from the documentation; posing, a draft splat and a mesh have run against the real service, views and a refined splat not yet (ADR-0057).",
+      "capabilities": [
+        "world.reconstruct",
+        "world.mesh",
+        "world.render"
+      ],
+      "requires": {
+        "env": [
+          "WLT_API_KEY"
+        ]
+      },
+      "docs": "docs/packages/worldlabs-atlas.md"
+    },
     "comfyui": {
       "path": "packages/comfyui",
       "kind": "node",
@@ -156,6 +173,15 @@
       "capabilities": [],
       "requires": {},
       "docs": "docs/packages/machines.md"
+    },
+    "face": {
+      "path": "packages/face",
+      "kind": "node",
+      "standalone": true,
+      "summary": "A face that speaks, as data: visemes from words aligned to a voice (Italian by rule, English from CMUdict, other languages from the voice's energy), how open the mouth is, expressions, gaze and blinks over time, sampled into one frame of drawing parameters per video frame for any form to draw, and how well a drawn mouth followed the voice.",
+      "capabilities": [],
+      "requires": {},
+      "docs": "docs/packages/face.md"
     },
     "render-worker": {
       "path": "packages/render-worker",
@@ -306,6 +332,7 @@
         "blender",
         "voice",
         "fal-media",
+        "worldlabs-atlas",
         "codex-image",
         "graphics",
         "terminal-recorder",
@@ -313,6 +340,7 @@
         "video-composer",
         "remotion-composer",
         "machines",
+        "face",
         "render-worker",
         "comfyui",
         "comfyui-speech",
@@ -346,6 +374,7 @@
       "components": [
         "blender",
         "fal-media",
+        "worldlabs-atlas",
         "codex-image",
         "graphics",
         "terminal-recorder",
@@ -353,6 +382,7 @@
         "video-composer",
         "remotion-composer",
         "machines",
+        "face",
         "render-worker",
         "comfyui",
         "comfyui-speech",
@@ -384,12 +414,14 @@
       "summary": "Production core with no browser studio \u2014 CLI and agent only.",
       "components": [
         "fal-media",
+        "worldlabs-atlas",
         "codex-image",
         "graphics",
         "terminal-recorder",
         "video-composer",
         "remotion-composer",
         "machines",
+        "face",
         "render-worker",
         "comfyui",
         "comfyui-speech",
@@ -416,7 +448,7 @@
     },
     "blender": {
       "summary": "Local 3D production with the agent and browser; no cloud image or MLX voice requirement.",
-      "components": ["blender", "video-composer", "remotion-composer", "machines", "render-worker", "strudel", "contracts", "series", "episode", "film", "cast", "style", "runtime", "pipelines", "agent", "adapters", "gateway", "web"],
+      "components": ["blender", "video-composer", "remotion-composer", "machines", "face", "render-worker", "strudel", "contracts", "series", "episode", "film", "cast", "style", "runtime", "pipelines", "agent", "adapters", "gateway", "web"],
       "skills": ["shared", "studio"],
       "defaultProviders": {
         "video.compose": "remotion-composer"

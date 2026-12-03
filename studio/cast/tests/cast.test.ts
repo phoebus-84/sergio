@@ -158,6 +158,16 @@ describe("a channel's cast", () => {
     expect(codes(checkCharacter(root, channel, "sergeant", { verify: false }).filter((p) => p.severity === "error"))).toEqual([]);
   });
 
+  it("asks a role to look somewhere only of a form whose eyes can", () => {
+    expect(checkAsks(root, series, [{ role: "sergeant", gaze: true }]).map((p) => [p.code, p.message])).toEqual([
+      ["cannot-gaze", '"sergeant" (Sergeant Hale, form "puppet") cannot look anywhere but ahead: its form does not say it can (can.gaze)'],
+    ]);
+    expect(checkAsks(root, series, [{ role: "sergeant", gaze: false }])).toEqual([]);
+    // A form whose only gift is its eyes still says what it can do.
+    updateCharacter(root, channel, "sergeant", { form: { id: "eyes", medium: "graphic", can: { gaze: true } } });
+    expect(checkCharacter(root, channel, "sergeant").filter((p) => p.code === "can-nothing").map((p) => p.path)).not.toContain("$.forms[2].can");
+  });
+
   it("warns of a photograph that says nothing of whose likeness it is", () => {
     createCharacter(root, ["clinic"], { id: "doctor", name: "Dr. Reed" });
     updateCharacter(root, ["clinic"], "doctor", { form: { id: "portrait", medium: "photo" } });

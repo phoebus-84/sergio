@@ -4,7 +4,7 @@
 // browser at the same frames until it ran with one tab (avg-dcf.8).
 
 import { describe, expect, it } from "vitest";
-import { renderBrowsers, renderConcurrency } from "../src/render-concurrency.js";
+import { renderBrowsers, renderConcurrency, renderSegmentFrames } from "../src/render-concurrency.js";
 
 const GB = 1024 ** 3;
 
@@ -42,5 +42,32 @@ describe('renderBrowsers', () => {
     expect(renderBrowsers({concurrency: 8, env: {AVG_RENDER_BROWSERS: '1'}})).toBe(1);
     expect(renderBrowsers({concurrency: 2, env: {AVG_RENDER_BROWSERS: '6'}})).toBe(2);
     expect(renderBrowsers({concurrency: 8, env: {AVG_RENDER_BROWSERS: 'many'}})).toBe(4);
+  });
+});
+
+describe('renderSegmentFrames', () => {
+  it('leaves the composer its one-second segments when nothing is set', () => {
+    expect(renderSegmentFrames({fps: 30, env: {}})).toBeUndefined();
+    expect(renderSegmentFrames({fps: 30, env: {AVG_RENDER_SEGMENT_SECONDS: ' '}})).toBeUndefined();
+  });
+
+  it('turns seconds into whole frames at the timeline fps', () => {
+    expect(renderSegmentFrames({fps: 30, env: {AVG_RENDER_SEGMENT_SECONDS: '0.5'}})).toBe(15);
+    expect(renderSegmentFrames({fps: 60, env: {AVG_RENDER_SEGMENT_SECONDS: '0.5'}})).toBe(30);
+    expect(renderSegmentFrames({fps: 25, env: {AVG_RENDER_SEGMENT_SECONDS: '0.5'}})).toBe(13);
+    expect(renderSegmentFrames({fps: 30, env: {AVG_RENDER_SEGMENT_SECONDS: '2'}})).toBe(60);
+  });
+
+  it('takes frames as they are, over seconds', () => {
+    expect(renderSegmentFrames({fps: 30, env: {AVG_RENDER_SEGMENT_FRAMES: '10', AVG_RENDER_SEGMENT_SECONDS: '0.5'}})).toBe(10);
+  });
+
+  it('refuses what is not at least one frame', () => {
+    for (const AVG_RENDER_SEGMENT_SECONDS of ['0', '0.01', '-1', 'half', '1e-1']) {
+      expect(() => renderSegmentFrames({fps: 30, env: {AVG_RENDER_SEGMENT_SECONDS}})).toThrow(/AVG_RENDER_SEGMENT_SECONDS/);
+    }
+    for (const AVG_RENDER_SEGMENT_FRAMES of ['0', '1.5', 'many']) {
+      expect(() => renderSegmentFrames({fps: 30, env: {AVG_RENDER_SEGMENT_FRAMES}})).toThrow(/AVG_RENDER_SEGMENT_FRAMES/);
+    }
   });
 });

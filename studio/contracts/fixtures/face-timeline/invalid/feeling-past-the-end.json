@@ -1,0 +1,11 @@
+{
+  "expect": "expression-range",
+  "base": "greeting.json",
+  "patch": [
+    {
+      "op": "replace",
+      "path": "/expressions/0/to",
+      "value": 3.0
+    }
+  ]
+}

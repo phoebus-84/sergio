@@ -80,13 +80,36 @@ function engine(root = ROOT): { version: string; commit: string | null } {
 }
 
 const SHAPED_LIKE_SECRETS: Array<[RegExp, string]> = [
+  // A password in a URL, before anything reads its host as an address.
+  [/\b([a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)[^\s/@]+@/gi, "$1***@"],
   [/\bBearer\s+[A-Za-z0-9._~+/-]+=*/g, "Bearer ***"],
+  [/\b(Basic|Token)\s+[A-Za-z0-9+/._~-]{8,}=*/g, "$1 ***"],
   [/\bsk-[A-Za-z0-9_-]{16,}/g, "***"],
+  [/\b[rs]k_(?:live|test)_[A-Za-z0-9]{10,}/g, "***"],
+  [/\bsk_[A-Za-z0-9]{20,}/g, "***"],
+  [/\bhf_[A-Za-z0-9]{20,}/g, "***"],
   [/\bgh[pousr]_[A-Za-z0-9]{20,}/g, "***"],
   [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "***"],
   [/\bAKIA[0-9A-Z]{16}\b/g, "***"],
+  [/\bAIza[0-9A-Za-z_-]{35}/g, "***"],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, "***"],
+  [/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g, "***"],
   [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}:[0-9a-f]{32}\b/gi, "***"],
-  [/\b([A-Za-z0-9_-]*(?:api[_-]?key|token|secret|password)[A-Za-z0-9_-]*)(\s*[=:]\s*)["']?[^\s"']+["']?/gi, "$1$2***"],
+  // name=value, name: value, and JSON's "name": "value".
+  [/\b([A-Za-z0-9_-]*(?:api[_-]?key|token|secret|password)[A-Za-z0-9_-]*)(["']?\s*[=:]\s*)["']?[^\s"',}]+["']?/gi, "$1$2***"],
+  // --api-key VALUE, --token VALUE.
+  [/(--?[A-Za-z0-9-]*(?:api[_-]?key|token|secret|password)[A-Za-z0-9-]*)(\s+|=)(?!\*\*\*)[^\s"']+/gi, "$1$2***"],
+];
+
+/** What says who or where the operator is, as distinct from a secret. */
+const PERSONAL: Array<[RegExp, string]> = [
+  // An e-mail address; git@host is a repository's address, not a person's.
+  [/\b(?!git@)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "<email>"],
+  // Private and carrier-grade (Tailscale) networks: the operator's machines.
+  [/\b(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d{1,3}\.\d{1,3}\b/g, "<private-address>"],
+  // A disk's name says whose it is.
+  [/\/Volumes\/[^/\n]+/g, "/Volumes/<disk>"],
+  [/\/mnt\/[^/\s]+/g, "/mnt/<disk>"],
 ];
 
 function escapeRegExp(text: string): string {
@@ -103,13 +126,14 @@ function variants(path: string): string[] {
   return [...out].filter((p) => p.length > 1).sort((a, b) => b.length - a.length);
 }
 
-/** The text with the library, the home folder and anything secret taken out. */
+/** The text with the library, the home folder, anything secret and what says who or where the operator is taken out. */
 export function redact(text: string, env: Pick<IssueEnvironment, "home" | "libraryRoot" | "secrets">): string {
   let out = text;
   for (const secret of env.secrets ?? []) {
     if (secret.length >= 8) out = out.split(secret).join("***");
   }
   for (const [pattern, replacement] of SHAPED_LIKE_SECRETS) out = out.replace(pattern, replacement);
+  for (const [pattern, replacement] of PERSONAL) out = out.replace(pattern, replacement);
   for (const library of variants(env.libraryRoot)) {
     out = out.replace(new RegExp(escapeRegExp(library) + "(?=/|\\b|$)", "g"), "<library>");
   }
