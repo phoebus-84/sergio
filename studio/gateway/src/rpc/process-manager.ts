@@ -6,7 +6,7 @@
 // ---------------------------------------------------------------------------
 
 import { PiRpcClient } from "../rpc/client.js";
-import type { RpcState, RpcEvent } from "../rpc/client.js";
+import type { AgentGateway, RpcState, RpcEvent } from "../rpc/client.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -44,6 +44,8 @@ export interface ProcessManagerOptions {
   maxProcesses?: number;
   /** Period between idle eviction scans (default 60s). */
   evictionScanMs?: number;
+  /** This gateway's address and token, handed to every Pi session. */
+  gateway?: AgentGateway;
 }
 
 export interface SessionHandle {
@@ -107,9 +109,11 @@ export class PiProcessManager {
   private evictionScanMs: number;
   private piCommand: string;
   private agentExtension: string;
+  private gateway: AgentGateway | undefined;
 
   constructor(options: ProcessManagerOptions) {
     this.libraryRoot = options.libraryRoot;
+    this.gateway = options.gateway;
     this.bus = options.bus;
     // `pi` is frequently a shell function or a bun-installed script rather than
     // a binary on PATH, and spawn() does not consult the shell — so spawning
@@ -187,6 +191,7 @@ export class PiProcessManager {
       ],
       cwd: sessionDir,
       defaultTimeoutMs: 30_000,
+      ...(this.gateway ? { gateway: this.gateway } : {}),
     });
 
     const now = new Date().toISOString();

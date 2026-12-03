@@ -26,7 +26,7 @@ import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-a
 import { codeDenials } from "@studio/agent/cli/code-denials.mjs";
 import { createEvent, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
 import type { AgentSessionManager } from "./agent-sessions.js";
-import { piSpawnEnv } from "./client.js";
+import { piSpawnEnv, type AgentGateway } from "./client.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 
 /** The part of a Claude Agent SDK query this manager drives. */
@@ -54,6 +54,8 @@ export interface ClaudeManagerOptions {
   /** The SDK's query(); injected by tests. */
   queryFn?: QueryFn;
   env?: NodeJS.ProcessEnv;
+  /** This gateway's address and token, handed to each session and its pva server. */
+  gateway?: AgentGateway;
 }
 
 /**
@@ -444,7 +446,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
     // pointed at the library this gateway serves and at a state directory of
     // its own, so its hooks never read an interactive session's inbox.
     const agentEnv: Record<string, string> = {};
-    for (const [key, value] of Object.entries(piSpawnEnv(env))) {
+    for (const [key, value] of Object.entries(piSpawnEnv(env, this.options.gateway))) {
       if (value !== undefined) agentEnv[key] = value;
     }
     // A gateway started from inside a Claude Code session would otherwise hand
