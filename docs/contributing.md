@@ -177,7 +177,10 @@ its body.
 A pull request does not edit `CHANGELOG.md`. To reword a line after the
 merge, put the new commit subject between `BEGIN_COMMIT_OVERRIDE` and
 `END_COMMIT_OVERRIDE` in the merged pull request's body; the release pull
-request takes it on its next update.
+request takes it on its next update. Write those two words in a pull
+request's body only to use them: release-please reads whatever follows the
+first one as the commit, so a body that merely names it loses its line from
+the changelog.
 
 ### Cutting a release
 
