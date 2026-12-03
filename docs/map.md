@@ -23,6 +23,7 @@ rule that splits `packages/` from `studio/`, and each workspace's README for its
 - `packages/comfyui/` (`@av/comfyui`): A ComfyUI server's HTTP API (queue, wait, upload, download) and workflows kept as API-format templates with named placeholders
 - `packages/comfyui-speech/` (`@av/comfyui-speech`): Speech from the Qwen3-TTS nodes of a ComfyUI server: preset speakers, cloned and saved voices, and cleaning a reference before cloning it
 - `packages/elevenlabs/` (`@av/elevenlabs`): ElevenLabs API client: forced alignment (avg-8hs.2), with the studio's rate and retry rules
+- `packages/face/` (`@av/face`): A face that speaks, as data: visemes from words aligned to a voice (Italian by rule, English from CMUdict, other languages from the voice's energy), how open the mouth is, expressions, gaze and blinks over time, sampled into one frame of drawing parameters per video frame for any form to draw, and how well a drawn mouth followed the voice
 - `packages/fal-media/` (`@av/fal-media`): Tracked image, video, 3D model, rigging and motion jobs against fal.ai, with provenance and cost — `image.generate`, `image.edit`, `video.generate`, `model.generate`, `rig.create`, `motion.generate`
 - `packages/graphics/` (`@av/graphics`): Deterministic SVG/PNG rendering of code frames, diagrams, callouts and titles — `graphics.render`
 - `packages/infographics/` (`@av/infographics`): Frame-accurate animated infographics rendered through Remotion — `graphics.animate`
@@ -32,6 +33,7 @@ rule that splits `packages/` from `studio/`, and each workspace's README for its
 - `packages/strudel/` (`@av/strudel`): Music written as Strudel code, checked without a sound and rendered offline by the pinned Strudel engine in a headless Chrome: parts, stretches of cycles, tails, seamless loops, stems, and measurements of what was made
 - `packages/terminal-recorder/` (`@av/terminal-recorder`): Records a terminal session to video from a VHS tape — `terminal.record`
 - `packages/video-composer/` (`@av/video-composer`): Compiles a typed edit timeline into an FFmpeg filter graph; probes and QAs the result — `video.compose`, `media.probe`
+- `packages/worldlabs-atlas/` (`@av/worldlabs-atlas`): A place in three dimensions from pictures of it, through World Labs Atlas: estimated cameras and depth, a Gaussian splat (draft or refined), a GLB mesh, and views along a camera path at 720p — `world.reconstruct`, `world.mesh`, `world.render`
 
 ## The product (`@studio/*`)
 
