@@ -7,10 +7,28 @@ change, and a release is the merge of the release pull request.
 
 ## [0.4.1](https://github.com/phoebus-84/sergio/compare/v0.4.0...v0.4.1) (2026-12-03)
 
+One line installs Sergio, and `sergio update` keeps it at the newest release.
 
 ### Added
 
-* one line installs Sergio at its newest release, and sergio update keeps it there ([#158](https://github.com/phoebus-84/sergio/issues/158)) ([1338e66](https://github.com/phoebus-84/sergio/commit/1338e66397b66725c319016410beaa785446510a))
+- **One line installs Sergio.**
+  `curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh | sh`
+  checks the system (macOS; Linux is experimental) and the runtimes (mise, or
+  Node 22+ and Bun), clones Sergio into `~/sergio` at the newest release,
+  installs its runtimes and dependencies, checks the machine (`npm run doctor`,
+  which reports what is missing and installs none of it) and makes a studio
+  folder, `~/sergio-studio`. `--dir`, `--studio`, `--library`, `--ref` and
+  `--no-studio` change that; run again, it updates. See
+  [Install → Alpha](docs/install.md#alpha-install-sergio).
+- **`sergio update` keeps a checkout at the newest release.** It fetches the
+  releases, checks out the newest (or `--to=vX.Y.Z`), installs again and
+  prints what the releases in between changed. A checkout on a branch is a
+  developer's, and is left to git.
+
+### Documentation
+
+- **Which systems Sergio runs on.** The install guide says what is tried
+  (macOS on Apple Silicon), experimental (Linux) and not supported (Windows).
 
 ## [0.4.0](https://github.com/phoebus-84/sergio/compare/v0.3.0...v0.4.0) (2026-12-03)
 
