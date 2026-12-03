@@ -5,6 +5,61 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.4.0](https://github.com/phoebus-84/sergio/compare/v0.3.0...v0.4.0) (2026-12-03)
+
+Sergio leaves its own repository: it installs into a studio folder of yours,
+as a Claude Code plugin, a Pi package or a Codex plugin, and the repository
+becomes the home of whoever develops it.
+
+### Needs action
+
+- **Sergio no longer works from the repository root.** The root has no
+  `.mcp.json`, no production skills and no production hooks: a session there
+  is the developer's. Make a studio folder with `bin/sergio init <folder>`
+  (`--library=<path>` keeps your library), put your keys in its `.env`, and
+  start Claude Code, Pi or Codex there. The browser studio's agent sessions
+  follow on their own. A library kept inside the checkout still works, but is
+  meant to move out (ADR-0058).
+
+### Added
+
+- **Sergio installs into a studio folder of yours.** `bin/sergio init <folder>`
+  makes a library there (or links yours with `--library`) and turns Sergio on
+  in that folder only: for Claude Code, the plugin `sergio@sergio` served from
+  your checkout (the producer's skills, the `pva` server and its hooks); for
+  Pi, the checkout's package `studio/agent`, which carries the same skills and
+  the producer's brief and keeps Pi's edits off the checkout; for Codex, the
+  same plugin through a portable manifest, on in that folder and off in your
+  user configuration, with the `pva` server declared in the folder. The
+  producer is denied edits to Sergio's code, and keys are read from the
+  studio's `.env` or the environment. `bin/sergio` is the command a harness
+  starts (`sergio mcp`, `sergio hook …`, `sergio statusline`,
+  `sergio version`). See [Install → Alpha](docs/install.md#alpha-install-sergio).
+- **Sergio reports its own failures.** When a tool errors or does the wrong
+  thing, `pva_report_issue` drafts a GitHub issue (what happened, what Sergio
+  was doing, the error, the engine) with paths, keys and addresses removed,
+  saves it in `library/.reports/` and returns a link that opens it filled in.
+  It never posts: you read it and say yes.
+- **A home for whoever develops Sergio.** The repository's instructions are
+  now the developer's alone: a short `AGENTS.md` (which `CLAUDE.md` imports),
+  a code map generated from the manifest (`docs/map.md`), rules that load with
+  the files they govern (`.claude/rules`), a read-only `explorer` agent, and
+  language servers for TypeScript and Python (`mise install`).
+
+### Fixed
+
+- **The agents the browser studio starts reach the gateway.** Pi and Claude
+  sessions started by the gateway are now given its address and token. They
+  used to read a token from a `.env`, and a stale one there made every call
+  to the gateway (budget, paid generation, channels) fail with 401, which the
+  status line reported as "Gateway reports no library roots".
+
+### Documentation
+
+- **How a release is made.** Pull request titles are conventional and checked,
+  each one is a line of this changelog, and a release is the merge of the
+  release pull request ([contributing](docs/contributing.md#releases)).
+
 ## 0.3.0 — 2026-12-03
 
 The product is called Sergio. Characters walk round what is in their way,

@@ -1,10 +1,10 @@
 {
   "name": "sergio",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
-  "description": "Sergio \u2014 a studio for video made with AI agents, directed from Pi or Claude Code. `packages/*` are reusable outside this project; `studio/*` is the product built on top of them.",
+  "description": "Sergio — a studio for video made with AI agents, directed from Pi or Claude Code. `packages/*` are reusable outside this project; `studio/*` is the product built on top of them.",
   "homepage": "https://phoebus-84.github.io/video-studio-site/",
   "repository": {
     "type": "git",
