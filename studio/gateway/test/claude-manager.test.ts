@@ -216,6 +216,14 @@ describe("what the agent runs with", () => {
     }
   });
 
+  it("denies the agent edits to Sergio's code, which no settings file does for it", () => {
+    // settingSources is empty, so the deny rules a studio folder's settings carry are not read here.
+    const { manager } = make();
+    const options = manager.sdkOptions(SLUG, "/tmp/state");
+    const deny = (options.settings as { permissions: { deny: string[] } }).permissions.deny;
+    expect(deny).toEqual(["Edit(//repo/**)"]);
+  });
+
   it("takes the tool list and permission mode from the environment", () => {
     const { manager } = make(new EventBus(), {
       AVG_CLAUDE_ALLOWED_TOOLS: "mcp__pva, Read",

@@ -19,10 +19,11 @@
 // ---------------------------------------------------------------------------
 
 import { createRequire } from "node:module";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { codeDenials } from "@studio/agent/cli/code-denials.mjs";
 import { createEvent, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
 import type { AgentSessionManager } from "./agent-sessions.js";
 import { piSpawnEnv } from "./client.js";
@@ -479,6 +480,9 @@ export class ClaudeSessionManager implements AgentSessionManager {
         },
       },
       strictMcpConfig: true,
+      // No settings file is read (settingSources is empty), so the rule a studio
+      // folder's settings carry is given here: the producer does not edit Sergio.
+      settings: { permissions: { deny: codeDenials(realpathOr(repoRoot), realpathOr(this.options.libraryRoot)) } },
       allowedTools: allowed,
       permissionMode: this.options.permissionMode ?? (env.AVG_CLAUDE_PERMISSION_MODE as Options["permissionMode"] | undefined) ?? "dontAsk",
       ...(model ? { model } : {}),
@@ -536,5 +540,14 @@ export class ClaudeSessionManager implements AgentSessionManager {
       if (!oldest || session.lastActive < oldest.lastActive) oldest = session;
     }
     if (oldest) void this.shutdownSession(oldest.episodeSlug);
+  }
+}
+
+/** The real path of a folder, or the path itself when it is not there. */
+function realpathOr(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
   }
 }
