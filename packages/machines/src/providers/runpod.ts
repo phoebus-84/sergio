@@ -1,0 +1,301 @@
+// RunPod pods, through RunPod's REST API, as library/.cloud's prototype
+// measured them: try the GPU types in the block's order until one has stock,
+// let the SSH key in through the pod's PUBLIC_KEY, wait for its direct SSH
+// address, and delete it (container disk included), checking it is gone.
+//
+// The key is read from the environment (Runpod_Api_Key, else RUNPOD_API_KEY)
+// and only ever sent in the Authorization header.
+
+import { MachineError } from "../errors.js";
+import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
+import { asksForRecordedImage, type ChosenImage } from "../images.js";
+import {
+  instanceName, NAME_PREFIX, realSleep, said,
+  type Created, type HttpClient, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StopTarget,
+} from "../provision.js";
+
+export const RUNPOD_API = "https://api.runpod.io/v2";
+const POLL_MS = 3000;
+/** 6 minutes for the pod's direct SSH address, as measured. */
+const ADDRESS_TRIES = 120;
+const GONE_TRIES = 20;
+
+export interface RunPodProvision extends Provision {
+  provider: "runpod";
+  /** Catalog ids, in order of preference. */
+  gpuTypes: string[];
+  gpuCount?: number;
+  /** Fewest vCPUs per GPU. */
+  minVcpu?: number;
+  /** A public image, or "auto"/absent: this installation's prepared image, else `baseImage`. */
+  image?: string;
+  /** The public image to start from when none is prepared (the role installs at start). */
+  baseImage?: string;
+  /** The container disk, deleted with the pod. */
+  diskGb: number;
+  /** Variables for the pod; no secrets. */
+  env?: Record<string, string>;
+  /** The data centres it may land in, in order; none outside them. */
+  regions?: string[];
+  /** Data centres it must never land in. */
+  excludeRegions?: string[];
+  cloud?: "SECURE" | "COMMUNITY";
+  minCudaVersion?: string;
+  /** OpenGL/EGL in the container (NVIDIA_DRIVER_CAPABILITIES=all), for Eevee or a browser on the GPU. */
+  graphics?: boolean;
+  /** The SSH user. Default root. */
+  user?: string;
+  /** The API's base URL (https: the key is sent to it). Recorded in each lease, which is stopped through it. */
+  api?: string;
+}
+
+interface Pod {
+  id?: string;
+  name?: string;
+  cost?: number;
+  costPerHr?: number;
+  dataCenterId?: string;
+  desiredStatus?: string;
+  status?: string;
+  gpu?: { id?: string; vcpuCount?: number };
+  ssh?: { direct?: { host?: string; port?: number | string } };
+}
+
+function credential(env: Record<string, string | undefined>): string {
+  const key = env.Runpod_Api_Key || env.RUNPOD_API_KEY;
+  if (!key) throw new MachineError("no-credentials", "no RunPod key in the environment (Runpod_Api_Key or RUNPOD_API_KEY)");
+  return key;
+}
+
+/** The API base a block names, without a trailing slash. */
+const baseOf = (spec: RunPodProvision) => (spec.api ?? RUNPOD_API).replace(/\/$/, "");
+
+function client(deps: ProvisionerDeps) {
+  const fetch: HttpClient = deps.fetch ?? (globalThis.fetch as unknown as HttpClient);
+  const env = deps.env ?? process.env;
+  return async (base: string, method: string, path: string, body?: unknown, signal?: AbortSignal) => {
+    // the key goes only over https, whatever a file or a lease says
+    if (!/^https:\/\//i.test(base)) throw new MachineError("provider-failed", `RunPod's API must be an https URL (the key is sent to it), not ${said(base, 80)}`);
+    const headers: Record<string, string> = { Authorization: `Bearer ${credential(env)}` };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const response = await fetch(`${base}${path}`, {
+      method,
+      headers,
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(signal ? { signal } : {}),
+    });
+    const raw = await response.text();
+    let json: unknown = null;
+    try {
+      json = raw ? JSON.parse(raw) : null;
+    } catch {
+      json = null;
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new MachineError("no-credentials", `RunPod refused the key (${response.status})`);
+    }
+    const detail = json && typeof json === "object" ? String((json as { detail?: unknown; error?: unknown }).detail ?? (json as { error?: unknown }).error ?? "") : said(raw);
+    return { status: response.status, json, detail };
+  };
+}
+
+const priceOf = (pod: Pod) => Number(pod.cost ?? pod.costPerHr);
+const ended = (pod: Pod | null | undefined) => /^(TERMINATED|DELETED)$/i.test(String(pod?.desiredStatus ?? ""));
+const podsOf = (json: unknown): Pod[] => {
+  const raw = json as Pod[] | { pods?: Pod[]; items?: Pod[]; data?: Pod[] } | null;
+  return Array.isArray(raw) ? raw : (raw?.pods ?? raw?.items ?? raw?.data ?? []);
+};
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The place a RunPod image is recorded for: images are pulled from a registry, the same in every data centre. */
+export const RUNPOD_IMAGE_PLACE = "runpod";
+
+function podRequest(spec: RunPodProvision, image: string, type: string, machine: string, publicKey: string) {
+  return {
+    name: instanceName(machine),
+    image,
+    cloud: spec.cloud ?? "SECURE",
+    disk: spec.diskGb,
+    ports: ["22/tcp"],
+    startSsh: true,
+    gpu: {
+      id: type,
+      count: spec.gpuCount ?? 1,
+      ...(spec.minCudaVersion ? { minCudaVersion: spec.minCudaVersion } : {}),
+      ...(spec.minVcpu ? { minVcpuCountPerGpu: spec.minVcpu } : {}),
+    },
+    ...(spec.regions ? { dataCenterIds: spec.regions } : {}),
+    env: { ...(spec.env ?? {}), ...(spec.graphics ? { NVIDIA_DRIVER_CAPABILITIES: "all" } : {}), PUBLIC_KEY: publicKey },
+  };
+}
+
+export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
+  const api = client(deps);
+  const sleep = deps.sleep ?? realSleep;
+  const log = deps.log ?? (() => undefined);
+
+  /**
+   * Whether the account's list of pods at `base` still shows `id`. A 404 on
+   * one pod means gone only when the list, read at the same address, agrees:
+   * a wrong address answers 404 to everything.
+   */
+  const stillListed = async (base: string, id: string): Promise<boolean> => {
+    const listed = await api(base, "GET", "/pods");
+    if (listed.status !== 200) {
+      throw new MachineError("stop-unverified", `RunPod answered 404 for pod ${id} at ${base}, and the list of pods could not be read there (${listed.status}): check it in RunPod`);
+    }
+    return podsOf(listed.json).some((p) => p.id === id && !ended(p));
+  };
+
+  const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
+    const spec = block as RunPodProvision;
+    // the address it was created through, as its lease recorded it; the file's only for a lease from before
+    const base = (instance.endpoint ?? baseOf(spec)).replace(/\/$/, "");
+    const path = `/pods/${encodeURIComponent(instance.id)}`;
+    const deleted = await api(base, "DELETE", path);
+    if (deleted.status === 404) {
+      if (!(await stillListed(base, instance.id))) return;
+      throw new MachineError("stop-unverified", `RunPod answered 404 to deleting pod ${instance.id} at ${base} but still lists it: check it in RunPod`);
+    }
+    if (![200, 202, 204].includes(deleted.status)) {
+      throw new MachineError("provider-failed", `RunPod did not delete pod ${instance.id} (${deleted.status}${deleted.detail ? `: ${deleted.detail}` : ""})`);
+    }
+    let last = 0;
+    for (let i = 0; i < GONE_TRIES; i++) {
+      const pod = await api(base, "GET", path);
+      last = pod.status;
+      if (pod.status === 404 && !(await stillListed(base, instance.id))) return;
+      if (pod.status === 200 && ended(pod.json as Pod | null)) return;
+      await sleep(POLL_MS);
+    }
+    throw new MachineError("stop-unverified", `RunPod pod ${instance.id} still answers (${last}) after it was deleted: check it in RunPod`);
+  };
+
+  return {
+    provider: "runpod",
+    async start(block, options): Promise<Started> {
+      const spec = block as RunPodProvision;
+      if (!options.publicKey) throw new MachineError("provider-failed", "a RunPod pod needs the SSH public key to let in (none was given)");
+      const base = baseOf(spec);
+      const recorded = asksForRecordedImage(spec.image) ? options.imageFor?.(RUNPOD_IMAGE_PLACE) : undefined;
+      const image: ChosenImage = !asksForRecordedImage(spec.image)
+        ? { id: spec.image!, source: "declared" }
+        : recorded
+          ? { id: recorded.id, source: "recorded", ...(recorded.fingerprint ? { fingerprint: recorded.fingerprint } : {}) }
+          : { id: spec.baseImage!, source: "base" };
+      const skipped: Started["skipped"] = [];
+      let priceOnly = true;
+      for (const type of spec.gpuTypes) {
+        options.signal?.throwIfAborted();
+        // never aborted: a create RunPod accepted names its pod only in the answer; an abort is honoured once it is recorded
+        const made = await api(base, "POST", "/pods", podRequest(spec, image.id, type, options.machine, options.publicKey));
+        if (made.status !== 200 && made.status !== 201) {
+          priceOnly = false;
+          skipped.push({ what: type, reason: `no stock (${made.status}${made.detail ? `: ${made.detail}` : ""})` });
+          log(`runpod: ${type}: no stock (${made.status})`);
+          continue;
+        }
+        const pod = (made.json ?? {}) as Pod;
+        if (!pod.id) throw new MachineError("provider-failed", `RunPod created a pod but did not say its id (${made.status})`);
+        const created: Created = { id: pod.id, type, pricePerHour: priceOf(pod), ...(pod.dataCenterId ? { region: pod.dataCenterId } : {}), endpoint: base };
+        // RunPod says a pod's price only once it exists: a refused one lives a few seconds
+        const refuse = !(created.pricePerHour > 0)
+          ? "RunPod did not say its price"
+          : created.pricePerHour > spec.maxPerHour
+            ? `costs ${created.pricePerHour} $/h, over maxPerHour ${spec.maxPerHour}`
+            : spec.excludeRegions?.includes(pod.dataCenterId ?? "") || (spec.regions && !spec.regions.includes(pod.dataCenterId ?? ""))
+              ? `landed in ${pod.dataCenterId ?? "an unknown data centre"}, outside the allowed regions`
+              : null;
+        if (refuse) {
+          if (!refuse.startsWith("costs")) priceOnly = false;
+          log(`runpod: ${type}: ${refuse}; deleting pod ${pod.id}`);
+          try {
+            await stop(created, spec);
+          } catch (stopError) {
+            // never lose it: a lease names it (the start's caller tries the delete again, leftovers() finds it)
+            let kept = "";
+            if (options.onCreated) {
+              try {
+                await options.onCreated(created);
+                kept = "; a lease was written for it";
+              } catch (writeError) {
+                kept = `; and no lease could be written for it (${message(writeError)})`;
+              }
+            }
+            throw new MachineError("lease-left", `RunPod pod ${pod.id} (${type}) was refused (${refuse}) and could not be deleted (${message(stopError)})${kept}: check it in RunPod`);
+          }
+          skipped.push({ what: type, reason: refuse });
+          continue;
+        }
+        try {
+          // inside the try: a lease that cannot be written still deletes the pod
+          await options.onCreated?.(created);
+          log(`runpod: pod ${pod.id}: ${type}, ${pod.gpu?.vcpuCount ?? "?"} vCPU, ${pod.dataCenterId ?? "?"}, ${created.pricePerHour} $/h; waiting for its SSH address`);
+          for (let i = 0; i < ADDRESS_TRIES; i++) {
+            options.signal?.throwIfAborted();
+            const now = await api(base, "GET", `/pods/${encodeURIComponent(pod.id)}`, undefined, options.signal);
+            const direct = (now.json as Pod | null)?.ssh?.direct;
+            if (direct?.host && direct.port) {
+              return { ...created, address: { host: direct.host, port: Number(direct.port), user: spec.user ?? "root" }, image, skipped };
+            }
+            await sleep(POLL_MS);
+          }
+          throw new MachineError("provider-failed", `RunPod pod ${pod.id} had no direct SSH address after ${(ADDRESS_TRIES * POLL_MS) / 1000} s; it was deleted`);
+        } catch (e) {
+          await stop(created, spec);
+          throw e;
+        }
+      }
+      const tried = skipped.map((s) => `${s.what}: ${s.reason}`).join("; ");
+      if (priceOnly && skipped.length > 0) throw new MachineError("over-price", `every GPU type costs more than maxPerHour ${spec.maxPerHour}: ${tried}`);
+      throw new MachineError("no-capacity", `no GPU type of the list has stock now: ${tried}`);
+    },
+    stop,
+    async list(block): Promise<RentedInstance[]> {
+      const spec = block as RunPodProvision;
+      const listed = await api(baseOf(spec), "GET", "/pods");
+      if (listed.status !== 200) throw new MachineError("provider-failed", `RunPod did not list the pods (${listed.status}${listed.detail ? `: ${listed.detail}` : ""})`);
+      return podsOf(listed.json)
+        .filter((p) => p.id && (p.name ?? "").startsWith(NAME_PREFIX) && !ended(p))
+        .map((p) => ({
+          id: p.id!,
+          machine: p.name!.slice(NAME_PREFIX.length),
+          state: p.desiredStatus ?? p.status ?? "unknown",
+          ...(p.gpu?.id ? { type: p.gpu.id } : {}),
+          ...(p.dataCenterId ? { region: p.dataCenterId } : {}),
+          ...(priceOf(p) > 0 ? { pricePerHour: priceOf(p) } : {}),
+        }));
+    },
+  };
+}
+
+export const runpod: ProviderDefinition = {
+  name: "runpod",
+  fields: {
+    gpuTypes: texts,
+    gpuCount: positiveInteger,
+    minVcpu: positiveInteger,
+    image: text,
+    baseImage: text,
+    diskGb: positiveInteger,
+    env: environment,
+    regions: texts,
+    excludeRegions: texts,
+    cloud: oneOf("SECURE", "COMMUNITY"),
+    minCudaVersion: matching(/^\d+\.\d+$/, "a CUDA version (12.8)"),
+    graphics: flag,
+    user: text,
+    api: secureUrl,
+  },
+  required: ["gpuTypes", "diskGb"],
+  check(block) {
+    const problems: string[] = [];
+    const both = ((block.regions as string[] | undefined) ?? []).filter((r) => ((block.excludeRegions as string[] | undefined) ?? []).includes(r));
+    if (both.length > 0) problems.push(`${both.join(", ")} both allowed and excluded`);
+    if (asksForRecordedImage(block.image) && block.baseImage === undefined) {
+      problems.push(".baseImage: required when image is \"auto\" or absent (the public image to start from when none is prepared)");
+    }
+    return problems;
+  },
+  create: runpodProvisioner,
+};

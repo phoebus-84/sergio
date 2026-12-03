@@ -169,7 +169,7 @@
       "path": "packages/machines",
       "kind": "node",
       "standalone": true,
-      "summary": "The operator's machines, declared once in a library file: how SSH reaches each, what each is for (Remotion, Blender, ComfyUI, heavy CPU or GPU work) and in which order to use them. Says where to run a role and reaches a service on a machine's loopback through a health-checked tunnel. Optional at run time: without the file, everything runs here as before.",
+      "summary": "The operator's machines, declared once in a library file: how SSH reaches each, what each is for (Remotion, Blender, ComfyUI, heavy CPU or GPU work) and in which order to use them. Says where to run a role and reaches a service on a machine's loopback through a health-checked tunnel. Starts and deletes rented machines (RunPod, AWS, or a provider registered by name) with a lease for each, never routing to them unless a tool names one. Optional at run time: without the file, everything runs here as before.",
       "capabilities": [],
       "requires": {},
       "docs": "docs/packages/machines.md"

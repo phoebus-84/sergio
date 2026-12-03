@@ -4,7 +4,7 @@
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
-  "description": "The operator's machines, declared once: which exist, how SSH reaches them, what each is for and in which order to use them. Answers where to run a role and how to reach a service on a machine's loopback (a health-checked ssh -L tunnel). Knows nothing about episodes or the studio.",
+  "description": "The operator's machines, declared once: which exist, how SSH reaches them, what each is for and in which order to use them. Answers where to run a role and how to reach a service on a machine's loopback (a health-checked ssh -L tunnel). Starts, leases and always deletes rented machines (RunPod, AWS, or a provider registered by name). Knows nothing about episodes or the studio.",
   "exports": {
     ".": "./src/index.ts"
   },

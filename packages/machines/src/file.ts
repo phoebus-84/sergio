@@ -5,7 +5,8 @@
 //   {
 //     "machines": {
 //       "<name>": {
-//         "ssh": "<alias or [user@]host>",
+//         "ssh": "<alias or [user@]host>",       (not for a rented machine)
+//         "provision": { "provider": "<runpod|aws|…>", "maxPerHour": n, … },
 //         "note": "…",
 //         "roles": {
 //           "remotion":  { "repo", "cache", "speed" },
@@ -21,9 +22,16 @@
 //
 // A field the loader does not know is an error, so a secret pasted in by
 // mistake is reported rather than kept. Keys starting with "$" are comments.
+//
+// A machine with `provision` is rented (ADR-0060): it has no address until a
+// provider starts it, so it has no `ssh`, and it is never routed to by
+// `prefer` or by a service search. It is used only when a tool names it.
 
 import { existsSync, readFileSync } from "node:fs";
 import { MachineError } from "./errors.js";
+import { isObject, keys } from "./fields.js";
+import { checkProvision, type Provision, type Providers } from "./provision.js";
+import { registeredProviders } from "./providers.js";
 
 export const ROLES = ["remotion", "blender", "comfyui", "heavy-cpu", "heavy-gpu"] as const;
 export type Role = (typeof ROLES)[number];
@@ -75,8 +83,10 @@ export interface RoleSettings {
 
 export interface Machine {
   name: string;
-  /** What ssh connects to: an alias of ~/.ssh/config or [user@]host. */
+  /** What ssh connects to: an alias of ~/.ssh/config or [user@]host. Empty for a rented machine: its address comes from its lease. */
   ssh: string;
+  /** How to rent it, when it is rented (ADR-0060). */
+  provision?: Provision;
   note?: string;
   roles: { [R in Role]?: RoleSettings[R] };
 }
@@ -108,8 +118,6 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** An ssh destination, never an option: no leading "-", no spaces, nothing a shell would read. */
 const DESTINATION = /^[A-Za-z0-9_[][A-Za-z0-9._@:%+[\]-]*$/;
 
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
-const keys = (o: Record<string, unknown>) => Object.keys(o).filter((k) => !k.startsWith("$"));
 
 function checkField(kind: Field, value: unknown): string | null {
   switch (kind) {
@@ -131,7 +139,8 @@ function checkField(kind: Field, value: unknown): string | null {
 }
 
 /** Checks a parsed file; every problem at once, each with its path. */
-export function parseMachines(value: unknown, file: string | null = null): Machines {
+export function parseMachines(value: unknown, file: string | null = null, options: { providers?: Providers } = {}): Machines {
+  const providers = options.providers ?? registeredProviders();
   const problems: string[] = [];
   const machines: Machine[] = [];
   const prefer: Machines["prefer"] = {};
@@ -151,8 +160,12 @@ export function parseMachines(value: unknown, file: string | null = null): Machi
         problems.push(`${at}: not an object`);
         continue;
       }
-      for (const k of keys(raw)) if (!["ssh", "note", "roles"].includes(k)) problems.push(`${at}.${k}: unknown field`);
-      if (typeof raw.ssh !== "string" || !DESTINATION.test(raw.ssh)) {
+      for (const k of keys(raw)) if (!["ssh", "note", "roles", "provision"].includes(k)) problems.push(`${at}.${k}: unknown field`);
+      const rented = raw.provision !== undefined;
+      if (rented) {
+        problems.push(...checkProvision(raw.provision, `${at}.provision`, providers));
+        if (raw.ssh !== undefined) problems.push(`${at}.ssh: a rented machine has no fixed address (its provider gives one when it starts)`);
+      } else if (typeof raw.ssh !== "string" || !DESTINATION.test(raw.ssh)) {
         problems.push(`${at}.ssh: an SSH alias or [user@]host, with no options (put those in ~/.ssh/config)`);
       }
       if (raw.note !== undefined && typeof raw.note !== "string") problems.push(`${at}.note: not a string`);
@@ -188,7 +201,16 @@ export function parseMachines(value: unknown, file: string | null = null): Machi
           (roles as Record<string, unknown>)[role] = own;
         }
       }
-      machines.push({ name, ssh: String(raw.ssh), ...(typeof raw.note === "string" ? { note: raw.note } : {}), roles });
+      const provision = rented && isObject(raw.provision)
+        ? (Object.fromEntries(keys(raw.provision).map((k) => [k, (raw.provision as Record<string, unknown>)[k]])) as Provision)
+        : undefined;
+      machines.push({
+        name,
+        ssh: rented ? "" : String(raw.ssh),
+        ...(provision ? { provision } : {}),
+        ...(typeof raw.note === "string" ? { note: raw.note } : {}),
+        roles,
+      });
     }
   }
 
@@ -217,6 +239,7 @@ export function parseMachines(value: unknown, file: string | null = null): Machi
         const machine = machines.find((m) => m.name === name);
         if (!machine) problems.push(`${at}: no machine is called ${name}`);
         else if (!machine.roles[role as Role]) problems.push(`${at}: ${name} has no ${role} role`);
+        else if (machine.provision) problems.push(`${at}: ${name} is rented, so it is never chosen by preference: a tool call names it`);
       }
       prefer[role as Role] = [...seen];
     }
@@ -251,9 +274,22 @@ export function findMachine(machines: Machines, name: string): Machine | undefin
   return machines.machines.find((m) => m.name.toLowerCase() === name.toLowerCase());
 }
 
-/** The machines with `role`, in the file's order. */
+/** Whether a machine is rented (has a provision block): started only when a tool names it. */
+export function isRented(machine: Machine): boolean {
+  return machine.provision !== undefined;
+}
+
+/**
+ * The machines with `role` that routing may pick, in the file's order: never
+ * a rented one (see `rentedWith`).
+ */
 export function machinesWith(machines: Machines, role: Role): Machine[] {
-  return machines.machines.filter((m) => m.roles[role] !== undefined);
+  return machines.machines.filter((m) => m.roles[role] !== undefined && !isRented(m));
+}
+
+/** The rented machines, with `role` when given, in the file's order. Only for a tool call that names one, and reports. */
+export function rentedWith(machines: Machines, role?: Role): Machine[] {
+  return machines.machines.filter((m) => isRented(m) && (role === undefined || m.roles[role] !== undefined));
 }
 
 /** The GPU lock a role's work takes on a machine, if any. */
