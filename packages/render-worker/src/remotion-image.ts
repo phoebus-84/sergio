@@ -26,7 +26,7 @@
 // stale image, or when the engine does not answer, it is installed (or updated
 // in place) at start, which the caller states first.
 
-import { knownHostsFile, warmUp as warmDisk, type ImageRecipe, type Lease, type RecipeContext } from "@av/machines";
+import { knownHostsFile, parseCpuFacts, REAL_CPUS_COMMAND, realCores, warmUp as warmDisk, type ImageRecipe, type Lease, type RecipeContext } from "@av/machines";
 import { bootstrapEngine } from "./bootstrap.js";
 import type { Git } from "./code-sync.js";
 import { DEFAULT_REPO, engineCommand, probeEngine, type EngineTarget } from "./hosts.js";
@@ -62,21 +62,12 @@ export function engineTuning(cpus: number, fixed: { concurrency?: number; browse
   return { concurrency, browsers: Math.max(1, Math.min(fixed.browsers ?? concurrency, concurrency)), tmpdir: ENGINE_TMPDIR };
 }
 
-/**
- * Prints the CPUs the machine really has for this process: nproc, lowered to
- * the cgroup's quota when one is set (a container's nproc counts the host's).
- */
-export const REAL_CPUS_COMMAND = [
-  "n=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)",
-  "q=$(awk '$1 != \"max\" && $2 > 0 { printf \"%d\", $1 / $2 }' /sys/fs/cgroup/cpu.max 2>/dev/null || true)",
-  "if [ -n \"$q\" ] && [ \"$q\" -gt 0 ] && [ \"$q\" -lt \"$n\" ]; then n=$q; fi",
-  "echo \"$n\"",
-].join("; ");
+/** The machine's real CPUs, over SSH: nproc lowered to the container's cgroup quota or cpuset (@av/machines' probe). */
+export { REAL_CPUS_COMMAND };
 
-/** The machine's real CPUs, over SSH. */
 export async function realCpus(exec: Exec, destination: string, signal?: AbortSignal): Promise<number> {
   const run = await exec(destination, REAL_CPUS_COMMAND, signal ? { signal } : {});
-  const n = Number(run.stdout.trim().split(/\s+/).pop());
+  const n = realCores(parseCpuFacts(run.stdout));
   if (run.code !== 0 || !Number.isInteger(n) || n < 1) throw new RenderWorkerError("engine-failed", `could not count ${destination}'s CPUs: ${run.stderr.trim() || run.stdout.trim() || `exit ${run.code}`}`);
   return n;
 }

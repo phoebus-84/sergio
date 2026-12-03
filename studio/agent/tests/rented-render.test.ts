@@ -366,7 +366,8 @@ describe("the installation's Remotion image: asked first, built only on the oper
     const images = JSON.parse(readFileSync(join(root, ".render", "images.json"), "utf-8")) as { images: { recipe: string; image: string }[] };
     expect(images.images).toEqual([expect.objectContaining({ recipe: "remotion", image: (built.details as { image: string }).image })]);
     const library = await readBudget(join(root, ".render", "spend"));
-    expect(library.rentedMachines[0]).toMatchObject({ status: "settled", detail: { job: "image:remotion", unit: "library" } });
+    expect(library.rentedMachines[0]).toMatchObject({ status: "settled", detail: { job: "image:remotion", unit: "library", recurring: { period: "month" } } });
+    expect(typeof (built.details as { monthly: number }).monthly).toBe("number");
 
     // now the image matches: asked again, it is used; a batch starts from it and says so
     expect((await machinesTool({ action: "image", machine: "cloud-render" })).details).toMatchObject({ action: "use" });
@@ -376,5 +377,16 @@ describe("the installation's Remotion image: asked first, built only on the oper
     const start = runs().at(-1)!;
     expect(start[start.indexOf("--image-id") + 1]).toBe((built.details as { image: string }).image);
     expect((await ledger("ep-a")).rentedMachines[0]!.detail).toMatchObject({ job: "render" });
+  });
+
+  it("a build that fails after the builder started settles the builder's real seconds in the library ledger, not the estimate, and says so", async () => {
+    setRentedRenderDeps({
+      prepare: fakePrepare, renderer: fakeRenderer,
+      imageRecipe: (o) => remotionRecipe({ ...o, bootstrap: async () => { throw new Error("npm install failed"); } }),
+    });
+    await expect(machinesTool({ action: "build-image", machine: "cloud-render", confirm: true })).rejects.toThrow(/npm install failed.*builder was deleted after \d+ s; it cost \$/);
+    expect(allGone()).toBe(true);
+    const library = await readBudget(join(root, ".render", "spend"));
+    expect(library.rentedMachines.at(-1)).toMatchObject({ status: "settled", basis: "provider", detail: { job: "image:remotion", ok: false, error: expect.stringContaining("npm install failed") } });
   });
 });

@@ -44,6 +44,10 @@ test("tuning: half the real CPUs as tabs and as many browsers (48/48 on 96 vCPU)
 
 test("real CPUs: the machine's count, a failure said", async () => {
   assert.equal(await realCpus(async () => ({ code: 0, stdout: "96\n", stderr: "" }), "m"), 96);
+  // a container: nproc says the host's 48; its share is the quota (v1 or v2) or the cpuset, the smallest wins
+  assert.equal(await realCpus(async () => ({ code: 0, stdout: "cores=48\ncpuset=0-5\n", stderr: "" }), "m"), 6);
+  assert.equal(await realCpus(async () => ({ code: 0, stdout: "cores=128\nquota=25\ncpuset=0-47\n", stderr: "" }), "m"), 25);
+  assert.equal(await realCpus(async () => ({ code: 0, stdout: "cores=48\nquota=8\ncpuset=0,2,4-7\n", stderr: "" }), "m"), 6);
   await assert.rejects(realCpus(async () => ({ code: 127, stdout: "", stderr: "nproc: not found" }), "m"), /could not count m's CPUs: nproc: not found/);
 });
 

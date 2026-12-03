@@ -38,3 +38,4 @@ export {
   type BuildImageOptions, type BuildResult, type EnsureImageOptions, type EnsureResult, type FingerprintInputs, type ImageMaker, type ImageMakers,
   type ImageRecipe, type RecipeContext,
 } from "./image-builder.js";
+export { CGROUP_PROBE_LINES, cpusetSize, parseCpuFacts, REAL_CPUS_COMMAND, realCores } from "./cpus.js";

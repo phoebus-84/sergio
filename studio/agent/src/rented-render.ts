@@ -33,7 +33,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import {
-  buildImage, ensureImage, ESTIMATES_FILE, findMachine, planBatch, type EnsureResult, type ExecutorProfile, type Machine, type Machines,
+  buildImage, ensureImage, ESTIMATES_FILE, findMachine, planBatch, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
 } from "@av/machines";
 import {
   LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveLibraryBudget, toMicros, withSpend,
@@ -170,6 +170,8 @@ export interface BuiltImage {
   sizeGb?: number;
   seconds: number;
   cost: number;
+  /** What keeping the image costs each month (its snapshot), in dollars; recorded in the settlement's detail too. */
+  monthly: number;
   replaced?: { image: string; deleted: boolean; problem?: string };
   ledger: "library";
 }
@@ -192,19 +194,36 @@ export async function buildRemotionImage(
   const head = await localGit(DEFAULT_REPO_ROOT)(["rev-parse", "--short", "HEAD"]);
   const commit = head.code === 0 ? head.stdout.trim() : undefined;
   const log = options.onLog ?? (() => undefined);
-  return withSpend<BuiltImage>(ledgerDir, {
+  const pricePerGbMonth = imageStoragePrice(provider);
+  const round = (v: number) => Math.round(v * 100) / 100;
+  /** The builder's real run, from the lease: what a failed build settles at instead of the estimate. */
+  let stopped: (StopReport & { lease: Lease }) | null = null;
+  type Built = { ok: true; value: BuiltImage } | { ok: false; error: unknown; report: StopReport & { lease: Lease } };
+  const outcome = await withSpend<Built>(ledgerDir, {
     episode: LIBRARY_LEDGER_REF, actor: "pi", capability: RENTED_MACHINE_CAPABILITY, provider, profile: name,
     purpose: `the Remotion image built on ${name}`, estimate: { currency: "USD", micros: toMicros(estimateUsd) }, priced: true, envelope,
     detail: { kind: "rented-machine", provider, machine: name, job: "image:remotion", units: 1, unit: "library", maxPerHour: machine.provision!.maxPerHour },
   }, async (spend) => {
     spend.sending();
-    const built = await buildImage({
+    let built;
+    try {
+      built = await buildImage({
       ...rent, machines, machine: name,
       recipe: deps.imageRecipe({ ...(role.repo ? { repo: role.repo } : {}), fixed: { ...(role.concurrency ? { concurrency: role.concurrency } : {}), ...(role.browsers ? { browsers: role.browsers } : {}) } }),
       record: join(libraryRoot, IMAGES_RELATIVE), root: DEFAULT_REPO_ROOT, stateDir: join(libraryRoot, LEASES_RELATIVE), owner: "image:remotion",
       ...(commit ? { commit } : {}), ...(options.signal ? { signal: options.signal } : {}),
       deps: { ...(rent.deps ?? {}), log: rent.deps?.log ?? log },
-    });
+      onStopped: (report) => void (stopped = report),
+      });
+    } catch (e) {
+      // The builder ran (an install failure, image-left, lease-left): the ledger gets its real seconds, not the estimate.
+      const left = stopped as (StopReport & { lease: Lease }) | null;
+      if (!left) throw e;
+      return {
+        value: { ok: false, error: e, report: left }, cost: { currency: "USD", micros: toMicros(left.cost) }, providerRequestId: left.lease.id,
+        detail: { type: left.lease.type, ...(left.lease.region ? { region: left.lease.region } : {}), seconds: Math.round(left.seconds * 10) / 10, pricePerHour: left.lease.pricePerHour, cost: left.cost, lease: left.lease.id, ok: false, error: e instanceof Error ? e.message.slice(0, 300) : String(e) },
+      };
+    }
     if (built.status !== "built") {
       spend.refused();
       throw new Error(built.reason);
@@ -213,14 +232,28 @@ export async function buildRemotionImage(
       machine: name, image: built.record.image, place: built.record.place, fingerprint: built.record.fingerprint,
       ...(built.record.commit ? { commit: built.record.commit } : {}), ...(built.record.sizeGb ? { sizeGb: built.record.sizeGb } : {}),
       seconds: Math.round(built.seconds), cost: built.cost,
+      monthly: round((built.record.sizeGb ?? 0) * pricePerGbMonth),
       ...(built.replaced ? { replaced: { image: built.replaced.image, deleted: built.replaced.deleted, ...(built.replaced.problem ? { problem: built.replaced.problem } : {}) } } : {}),
       ledger: "library",
     };
     return {
-      value, cost: { currency: "USD", micros: toMicros(built.cost) }, providerRequestId: built.lease.id,
-      detail: { type: built.lease.type, ...(built.lease.region ? { region: built.lease.region } : {}), seconds: Math.round(built.seconds * 10) / 10, pricePerHour: built.lease.pricePerHour, cost: built.cost, lease: built.lease.id, image: built.record.image },
+      value: { ok: true, value }, cost: { currency: "USD", micros: toMicros(built.cost) }, providerRequestId: built.lease.id,
+      detail: {
+        type: built.lease.type, ...(built.lease.region ? { region: built.lease.region } : {}), seconds: Math.round(built.seconds * 10) / 10, pricePerHour: built.lease.pricePerHour, cost: built.cost, lease: built.lease.id, image: built.record.image,
+        // not part of this settlement's cost: the snapshot bills every month until the image is replaced or deleted
+        recurring: { period: "month", usd: value.monthly, ...(built.record.sizeGb ? { sizeGb: built.record.sizeGb } : {}), pricePerGbMonth },
+      },
     };
   }, { onLedgerError: (e) => console.warn(`spend ledger: ${e.message}`) });
+  if (!outcome.ok) {
+    const said = `${name}'s builder was deleted after ${Math.round(outcome.report.seconds)} s; it cost $${outcome.report.cost.toFixed(2)}, recorded in the library ledger`;
+    if (outcome.error instanceof Error) {
+      outcome.error.message = `${outcome.error.message} (${said})`;
+      throw outcome.error;
+    }
+    throw new Error(`${String(outcome.error)} (${said})`);
+  }
+  return outcome.value;
 }
 
 /** Whether a start boots an engine that is already there (a matching recorded image, or one the file names). */
