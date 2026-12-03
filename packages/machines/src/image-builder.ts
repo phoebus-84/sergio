@@ -1,4 +1,4 @@
-// Building this installation's prepared image (ADR-0057, "Prepared images
+// Building this installation's prepared image (ADR-0060, "Prepared images
 // belong to the installation"): a clean machine from the provider's base
 // image, the role's install recipe run on it and verified, then the
 // provider's own image step, the image recorded with the fingerprint of what
