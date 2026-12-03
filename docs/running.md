@@ -251,10 +251,14 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   `rentedMachines`. A run tied to no unit goes to the library's own ledger
   (`.render/spend`, budget from `budget:` in `.render/settings.yaml`), which
   `pva_budget_status` reports when called without channel, series and episode.
+  The reservation is also the run's time limit: past what it buys at the
+  machine's cap (plus a tenth) the work is stopped and the machine deleted.
 - **Leftovers.** A start writes a lease in `.render/leases` and a verified
   stop removes it. `pva_capability_status` lists leases and every instance the
   providers list as ours, with age and cost so far; `pva_rented_machines`
-  lists them and stops a lease the studio started.
+  lists them and stops a lease the studio started. A machine a run could not
+  show deleted keeps its reservation open (counted against the budget), named
+  in its lease; stopping it settles its real cost there.
 - **Default executors.** Where a job runs when the call does not say, by job
   type: `executors:` in the series' `settings.yaml` (a film's scene), then the
   channel's (a film), then `library/.render/executors.json`:

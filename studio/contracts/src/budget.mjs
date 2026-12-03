@@ -562,6 +562,11 @@ export class SpendRefused extends Error {
  *   spent nothing and the reservation is released.
  * - `call.refused()` when the provider answered with a refusal (an error
  *   status): it did no work, so the reservation is released.
+ * - `call.keepOpen()` when the work may still be running and billing (a
+ *   rented machine that could not be shown deleted): a throw then writes
+ *   nothing, and the reservation stays open, counted against the budget,
+ *   until whoever stops the work settles it with its real cost
+ *   (`settleSpend` with `call.reserveId`).
  *
  * A throw after `sending()` and without `refused()` — a dropped connection,
  * a failed download of a finished result — settles at the estimate: the
@@ -588,6 +593,7 @@ export async function withSpend(episodeDir, reservation, perform, { onLedgerErro
     reserveId: reserved.reserveId,
     sending: () => { phase = "sent"; },
     refused: () => { phase = "refused"; },
+    keepOpen: () => { phase = "open"; },
   };
 
   let out;
@@ -595,6 +601,7 @@ export async function withSpend(episodeDir, reservation, perform, { onLedgerErro
     out = await perform(call);
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
+    if (phase === "open") throw e;
     if (phase === "sent") {
       report(await settleSpend(episodeDir, { ...base, cost: reservation.estimate, basis: "estimate" }));
     } else {

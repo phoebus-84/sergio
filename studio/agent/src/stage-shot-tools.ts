@@ -36,6 +36,7 @@ import { CLIP_NAME, resolveRig } from "./rig-source.js";
 import { THROUGH_MARK, throughText } from "./rig-sheet-tools.js";
 import { guardEpisodePath } from "./trust-guards.js";
 import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
+import { stageShotFrames } from "./shot-frames.js";
 
 export const STAGE_SHOT_TOOL = "pva_stage_shot";
 
@@ -244,6 +245,8 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
         const shot = { ...request, outputDir: join(work, "shot") };
         const { report, mediaPath, machine } = await runBlenderAt(where, "stage-shot", shot, () => stageShot(shot, signal ? { signal } : {}), {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
+          // on a rented machine, what its estimate counts: the shot's own length
+          ...(where.kind === "rented" ? { frames: stageShotFrames(request) } : {}),
         });
         mkdirSync(videoDir, { recursive: true });
         copyFileSync(mediaPath, videoFull);

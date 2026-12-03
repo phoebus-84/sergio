@@ -32,7 +32,10 @@ Phase 2a implemented, in the tools:
   `SETUP_ROLE=blender`: Blender pinned with its sha256, NVIDIA's shader cache sized for Eevee), Eevee jobs side by
   side (the role's `eeveeProcesses`, default 3; Cycles 1), always deleted;
 - rented machines reported as started on request, leftovers (leases, tagged instances, age, cost so far) in
-  `pva_capability_status`, and `pva_rented_machines` (list, stop a lease the studio started).
+  `pva_capability_status`, and `pva_rented_machines` (list, stop a lease the studio started);
+- the budget bounds the run: the reservation at the machine's cap, plus a tenth, is the run's `maxSeconds`; a
+  machine not shown deleted keeps its reservation open, named in its lease (`meta.spend`: ledger, unit,
+  reservation id), and stopping it later settles its real cost there.
 
 Phase 2b is the rest of the tools: the other jobs on a rented machine through the same door (speech and ComfyUI
 workflows on a rented GPU with the models their workflows declare in `requires.models`, Remotion batches on AWS

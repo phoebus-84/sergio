@@ -84,7 +84,11 @@ export interface MachinesReport {
 }
 
 export interface LeftoverReport {
-  machines: { machine: string; provider: string; id: string; type?: string; region?: string; leased: boolean; state?: string; owner?: string; ageSeconds?: number; pricePerHour?: number; costSoFar?: number }[];
+  machines: {
+    machine: string; provider: string; id: string; type?: string; region?: string; leased: boolean; state?: string; owner?: string; ageSeconds?: number; pricePerHour?: number; costSoFar?: number;
+    /** The open reservation its run is paid from (ledger and id), settled when it is stopped. */
+    reservation?: { ledger: string; reserveId: string };
+  }[];
   problems: string[];
 }
 
@@ -105,6 +109,7 @@ export function leftoverReport(found: Leftovers, now = Date.now()): LeftoverRepo
       ...(instance ? { state: instance.state } : {}), ...(lease.owner ? { owner: lease.owner } : {}),
       ...(ageSeconds !== undefined ? { ageSeconds: Math.round(ageSeconds), costSoFar: (ageSeconds * lease.pricePerHour) / 3600 } : {}),
       pricePerHour: lease.pricePerHour,
+      ...(paidBy(lease) ? { reservation: paidBy(lease)! } : {}),
     });
   }
   for (const i of found.instances.filter((x) => !x.leased)) {
@@ -114,6 +119,12 @@ export function leftoverReport(found: Leftovers, now = Date.now()): LeftoverRepo
     });
   }
   return { machines: out, problems: found.problems };
+}
+
+/** The reservation a lease's run is paid from (rented.ts keeps it in the lease's meta.spend). */
+function paidBy(lease: { meta?: Record<string, unknown> }): { ledger: string; reserveId: string } | undefined {
+  const spend = lease.meta?.spend as { unit?: unknown; reserveId?: unknown } | undefined;
+  return spend && typeof spend.unit === "string" && typeof spend.reserveId === "string" ? { ledger: spend.unit, reserveId: spend.reserveId } : undefined;
 }
 
 /** What a rented machine may be: its GPU or instance types, in order. */
