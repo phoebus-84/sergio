@@ -1,6 +1,6 @@
 ---
 name: rented-machines
-version: "0.2.0"
+version: "0.3.0"
 description: Run heavy work on rented, disposable machines (RunPod GPU pods, AWS spot CPU instances) when the operator asks — which machine for which job with measured times and prices, sending whole batches to one machine, several runs at once on different machines, the budget, and always deleting the machine afterwards
 inputs:
   - name: need
@@ -53,8 +53,8 @@ Every start pays 1–5 minutes before any work. So:
   run. Split over several machines only when one would take too long; start them in
   parallel.
 - Keep the machine full: the scripts run items in parallel up to what it holds (GPU
-  memory, real cores). Qwen3-TTS must run batched (`QWENTTS_BATCH=1`): one sentence at a
-  time is slower than real time.
+  memory, real cores). Qwen3-TTS must run batched: one sentence at a time is slower than
+  real time; `pva_synthesize_speech` provider `qwen` with `lines` batches them.
 
 ## Several runs at once
 
@@ -102,17 +102,51 @@ and the `blender` role) when you pass its name as `machine`:
   with age and cost so far; `pva_rented_machines` lists them and stops a lease the studio
   started, settling its real cost against the open reservation.
 
+### ComfyUI workflows: through `pva_comfyui_run`
+
+A rented machine with a `provision` block and the `comfyui` role (optionally `comfyRef`,
+`launchArgs`, `port`; never `url`) runs workflows when you pass its name as `machine`:
+
+- Put every run in `batch: [{ name, inputs, workflow?, folder? }, …]`: ONE machine is
+  started for the whole batch. Every run is checked before anything is rented (inputs,
+  names, the outputs' places).
+- Only the models the batch's workflows declare are downloaded, each once, from the `url`
+  each declares (checked against its `sha256`); a model without a url refuses the batch,
+  nothing is guessed. Packs come from their declared `repo` at their `ref`.
+  `pva_comfyui_workflows` with a workflow name says whether it is ready for a rented
+  machine.
+- The estimate comes first (start ~5 min + runs, from measured runs, else the workflow's
+  `rented.secondsPerRun`, else its job type's estimate): the operator approves it, then it
+  is reserved in the unit's budget. Two prompts are on the server at a time, so the GPU never waits; each result is
+  written with its receipt (naming the machine and lease) as it comes back; a run that
+  fails does not stop the others. The machine is deleted after, its cost in the ledger.
+
+### Speech: `pva_synthesize_speech` provider `qwen`
+
+With a rented machine (`machine`: a GPU machine with the `heavy-gpu` or `comfyui` role) and
+`lines: [{ sceneId, text, voice | referenceAudioPath + referenceText + voiceConsentPath,
+language?, instruct?, seed? }, …]`, Qwen3-TTS speaks every line in one machine run:
+qwen-tts and the checkpoints at the revisions packages/voice pins, the lines of a mode and
+seed in one batched call (RTF ~0.7 on an RTX 2000 Ada, ~3 min start). Each take is written
+as `artifacts/narration/<sceneId>.wav` + `.synthesis.json`, as the local worker's are;
+register and align them as usual. Gather the whole narration first.
+
+The operator chooses per call: `qwen-local` (this machine's worker), `comfyui-qwen` with
+`machine` naming a fixed workstation (its ComfyUI), `qwen` with a rented machine, or
+`elevenlabs` (paid). Never switch provider on your own.
+
 ### Default executors
 
 Where a job runs when the call does not say comes from settings, never from code:
 `executors:` in the series' `settings.yaml` (a film's scene), then the channel's, then
-`library/.render/executors.json` (`{ "executors": { "blender": "cloud-gpu" } }`). The
+`library/.render/executors.json` (`{ "executors": { "blender": "cloud-gpu" } }`). The job
+types the tools read: `blender`, `comfyui`, `speech` (provider `qwen` only). The
 call's `machine` wins. A default that names a rented machine only chooses the machine: each
 run still needs the operator's approval with its estimate and cap, as above.
 
 ### Other jobs
 
-Speech, ComfyUI workflows, Wan/Animate, LivePortrait and ACE do not run on a rented machine
+Wan/Animate outside a ComfyUI workflow, LivePortrait and ACE do not run on a rented machine
 through the tools yet. Tell the operator, and run them where the tools can (this machine,
 a fixed workstation, fal).
 

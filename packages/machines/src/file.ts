@@ -11,7 +11,7 @@
 //         "roles": {
 //           "remotion":  { "repo", "cache", "speed" },
 //           "blender":   { "bin", "repo", "cache", "gpuLock", "eeveeProcesses", "cyclesProcesses" },
-//           "comfyui":   { "port", "host", "url", "gpuLock" },
+//           "comfyui":   { "port", "host", "url", "gpuLock", "comfyRef", "launchArgs" },
 //           "heavy-cpu": {},
 //           "heavy-gpu": { "gpuLock" }
 //         }
@@ -74,6 +74,13 @@ export interface ComfyUiRole {
   /** The server as reached directly from here: no tunnel. */
   url?: string;
   gpuLock?: string;
+  /**
+   * On a rented machine, which ComfyUI to install when it starts: a git ref
+   * (tag, branch or commit) of the ComfyUI repository. The installer's default when absent.
+   */
+  comfyRef?: string;
+  /** On a rented machine, the arguments ComfyUI is started with (default "--fast"). */
+  launchArgs?: string;
 }
 
 export interface HeavyRole {
@@ -115,7 +122,7 @@ type Field = "path" | "string" | "port" | "url" | "positive" | "count";
 const ROLE_FIELDS: { [R in Role]: Record<string, Field> } = {
   remotion: { repo: "path", cache: "path", speed: "positive" },
   blender: { bin: "path", repo: "path", cache: "path", gpuLock: "path", eeveeProcesses: "count", cyclesProcesses: "count" },
-  comfyui: { port: "port", host: "string", url: "url", gpuLock: "path" },
+  comfyui: { port: "port", host: "string", url: "url", gpuLock: "path", comfyRef: "string", launchArgs: "string" },
   "heavy-cpu": {},
   "heavy-gpu": { gpuLock: "path" },
 };

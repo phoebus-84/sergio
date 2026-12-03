@@ -37,10 +37,23 @@ Phase 2a implemented, in the tools:
   machine not shown deleted keeps its reservation open, named in its lease (`meta.spend`: ledger, unit,
   reservation id), and stopping it later settles its real cost there.
 
-Phase 2b is the rest of the tools: the other jobs on a rented machine through the same door (speech and ComfyUI
-workflows on a rented GPU with the models their workflows declare in `requires.models`, Remotion batches on AWS
-from a prepared image, LivePortrait and ACE as job types), building images, runs in the background with a job id,
-and the planner.
+Phase 2b-1 implemented: ComfyUI workflows and Qwen3-TTS speech on a rented GPU, through the same door:
+- a workflow declares what a machine installed from nothing needs: each model's `url` (and `sha256`), its packs
+  with their `repo` and `ref`, its `pip` packages, and `rented` hints (job type, seconds a run, notes such as
+  torchscript DWPose for Animate); `@av/comfyui`'s `installPlan` gathers a batch's needs (each model once, a
+  model without a url refuses the batch) and `installScript` writes the idempotent install (ComfyUI at the role's
+  `comfyRef`, models downloaded in parallel and checked, `--fast`, SageAttention only when it imports);
+- `pva_comfyui_run` takes `batch` and `machine` (a fixed workstation or a rented machine with the `comfyui` role,
+  else `executors.comfyui`): on a rented machine ONE machine per batch, every run checked first, the estimate
+  reserved, the server reached by the same ssh tunnel code through the lease's address and known-hosts file, two
+  prompts on the server at a time, each result written with its receipt (naming the lease) as it comes back;
+- `pva_synthesize_speech` provider `qwen` with a rented machine (or `executors.speech`) speaks `lines` in one
+  machine run: qwen-tts at packages/voice's pin, checkpoints at torch-catalog.json's revisions,
+  `packages/voice/rented/qwen_tts_batch.py` batching each mode and seed; takes and receipts as the local worker's.
+  `comfyui-qwen` takes `machine` for a fixed workstation's ComfyUI. ElevenLabs and qwen-local are unchanged.
+
+The rest of phase 2b: Remotion batches on AWS from a prepared image, LivePortrait and ACE as job types, building
+images, runs in the background with a job id, and the planner.
 
 ## Context
 

@@ -14,9 +14,10 @@
   "outputs": { "59": "audio" },
   "requires": {
     "models": [
-      { "node": "40", "input": "ckpt_name", "folder": "checkpoints", "source": "Hugging Face Comfy-Org/ACE-Step_ComfyUI_repackaged" }
+      { "node": "40", "input": "ckpt_name", "folder": "checkpoints", "source": "Hugging Face Comfy-Org/ACE-Step", "url": "https://huggingface.co/Comfy-Org/ACE-Step/resolve/main/all_in_one/ace_step_v1_3.5b.safetensors", "sha256": "f07cad74c4adce52ca14ca1bdf74cf3c14cbafb0823b95eca4459467fa369f40" }
     ]
   },
+  "rented": { "secondsPerRun": 90, "gpuMemoryGb": 16, "notes": "A first guess (not measured on a rented GPU): a minute of music at 50 steps." },
   "prompt": {
     "40": { "class_type": "CheckpointLoaderSimple", "inputs": { "ckpt_name": "{{checkpoint}}" } },
     "14": { "class_type": "TextEncodeAceStepAudio", "inputs": { "clip": ["40", 1], "tags": "{{tags}}", "lyrics": "{{lyrics}}", "lyrics_strength": "{{lyricsStrength}}" } },
