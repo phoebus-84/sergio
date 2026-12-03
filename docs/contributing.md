@@ -174,6 +174,16 @@ the line in `CHANGELOG.md`, so write it for a reader who does not know the
 code. A change that needs action has `!` in its title and says the steps in
 its body.
 
+What release-please reads is the squash commit, not the pull request: merge
+without changing its subject (`gh pr merge <n> --squash`, no `--subject`),
+since a subject edited at the merge is checked by nothing and one it cannot
+read drops out of the changelog unseen. The commit's body is empty unless
+written at the merge; one that is written is read too, so no paragraph of it
+starts with `type:` (that becomes another line of the changelog), and
+`BREAKING CHANGE:` goes in it only for a change that needs action (it makes
+the release a minor). GitHub's *Revert* button titles a pull request
+`Revert "…"`: retitle it `revert: …`.
+
 A pull request does not edit `CHANGELOG.md`. To reword a line after the
 merge, put the new commit subject between `BEGIN_COMMIT_OVERRIDE` and
 `END_COMMIT_OVERRIDE` in the merged pull request's body; the release pull
@@ -187,19 +197,23 @@ the changelog.
 Every merge to `main` updates one release pull request,
 `chore(release): vX.Y.Z`: the next number, from the titles merged since the
 last release, and the changelog's new section (`feat` under *Added*, `fix`
-under *Fixed*, `perf` under *Faster*, `docs` under *Documentation*; `chore`,
+under *Fixed*, `perf` under *Faster*, `revert` under *Reverted*, `docs`
+under *Documentation*; `chore`,
 `ci`, `test`, `build`, `refactor` and `style` left out). It is
 `.github/workflows/release.yml`, with release-please configured in
 `release-please-config.json` and the current number in
 `.release-please-manifest.json`.
 
 1. When `main` holds what the release should, with its CI green, read the
-   release pull request. Reword its `CHANGELOG.md` section there if needed,
-   right before merging: a merge to `main` in between rewrites it.
+   release pull request. Reword its section there if needed, right before
+   merging (a merge to `main` in between rewrites it), in both places it is:
+   the pull request's `CHANGELOG.md` and its description, which becomes the
+   GitHub release's text.
 2. Merge it: `gh pr merge <n> --squash --admin`. The pull request is the
    workflow's own, which runs no checks, so it is merged by bypassing the
    ruleset, as only an administrator can.
-3. The workflow tags the merge `vX.Y.Z` and makes the GitHub release with the
-   section's text.
+3. The workflow tags the merge `vX.Y.Z` and makes the GitHub release from the
+   pull request's description.
 
-A tag is never moved. A mistake in a release is fixed by the next one.
+A tag is never moved (a ruleset refuses moving or deleting a `v*` tag). A
+mistake in a release is fixed by the next one.
