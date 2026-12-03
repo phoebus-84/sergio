@@ -12,9 +12,9 @@ import { localShell } from "./helpers.js";
 
 const MACHINES = parseMachines({
   machines: {
-    "cloud-engine": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", image: "auto", region: "eu-north-1", user: "ubuntu", maxPerHour: 1.8 }, roles: { remotion: {} } },
+    "cloud-engine": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", image: "auto", region: "eu-north-1", user: "ubuntu", securityGroups: ["sg-0abc"], maxPerHour: 1.8 }, roles: { remotion: {} } },
     "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], baseImage: "runpod/pytorch:1.0.2", diskGb: 20, maxPerHour: 1 }, roles: { comfyui: {} } },
-    "cloud-fixed-ami": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", maxPerHour: 1 }, roles: { remotion: {} } },
+    "cloud-fixed-ami": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", securityGroups: ["sg-0abc"], maxPerHour: 1 }, roles: { remotion: {} } },
   },
 });
 
