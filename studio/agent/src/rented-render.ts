@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Remotion renders on a rented machine, in batches (ADR-0057, phase 2b)
+// Remotion renders on a rented machine, in batches (ADR-0060, phase 2b)
 // ---------------------------------------------------------------------------
 // pva_compose_video with a rented machine (in `host`, `hosts` or `assembleOn`,
 // or the series', channel's or library's executors.render) and
@@ -33,7 +33,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import {
-  buildImage, ensureImage, ESTIMATES_FILE, findMachine, planBatch, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
+  buildImage, ensureImage, ESTIMATES_FILE, findMachine, MachineError, planBatch, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
 } from "@av/machines";
 import {
   LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveLibraryBudget, toMicros, withSpend,
@@ -44,7 +44,9 @@ import {
 } from "@av/render-worker";
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import { machineDeps } from "./machines.js";
-import { estimateLine, estimateRented, IMAGES_RELATIVE, LEASES_RELATIVE, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
+import {
+  estimateLine, estimateRented, IMAGES_RELATIVE, LEASES_RELATIVE, ledgerRelative, RENTED_STOP_HINT, runRented, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
+} from "./rented.js";
 
 /** The executors key and the job type of a Remotion render, as settings and measurements name it. */
 export const RENDER_JOB = "render";
@@ -205,6 +207,8 @@ export async function buildRemotionImage(
     detail: { kind: "rented-machine", provider, machine: name, job: "image:remotion", units: 1, unit: "library", maxPerHour: machine.provision!.maxPerHour },
   }, async (spend) => {
     spend.sending();
+    // Kept in the lease: a builder left running is settled there when it is stopped (pva_rented_machines stop).
+    const paidBy: LeaseSpend = { ledger: ledgerRelative(libraryRoot, ledgerDir), episode: { ...LIBRARY_LEDGER_REF }, reserveId: spend.reserveId, unit: "library" };
     let built;
     try {
       built = await buildImage({
@@ -213,12 +217,20 @@ export async function buildRemotionImage(
       record: join(libraryRoot, IMAGES_RELATIVE), root: DEFAULT_REPO_ROOT, stateDir: join(libraryRoot, LEASES_RELATIVE), owner: "image:remotion",
       ...(commit ? { commit } : {}), ...(options.signal ? { signal: options.signal } : {}),
       deps: { ...(rent.deps ?? {}), log: rent.deps?.log ?? log },
+      meta: { spend: paidBy },
       onStopped: (report) => void (stopped = report),
       });
     } catch (e) {
-      // The builder ran (an install failure, image-left, lease-left): the ledger gets its real seconds, not the estimate.
+      // The builder ran and was deleted (an install failure, image-left): the ledger gets its real seconds, not the estimate.
       const left = stopped as (StopReport & { lease: Lease }) | null;
-      if (!left) throw e;
+      if (!left) {
+        // Not shown deleted: it may still be billing. The reservation stays open until it is stopped, which settles its real cost.
+        if (e instanceof MachineError && e.code === "lease-left") {
+          spend.keepOpen();
+          e.message = `${e.message}. The builder may still be running: its reservation of $${estimateUsd.toFixed(2)} stays open in the library ledger until it is stopped (${RENTED_STOP_HINT}), which settles what it really cost`;
+        }
+        throw e;
+      }
       return {
         value: { ok: false, error: e, report: left }, cost: { currency: "USD", micros: toMicros(left.cost) }, providerRequestId: left.lease.id,
         detail: { type: left.lease.type, ...(left.lease.region ? { region: left.lease.region } : {}), seconds: Math.round(left.seconds * 10) / 10, pricePerHour: left.lease.pricePerHour, cost: left.cost, lease: left.lease.id, ok: false, error: e instanceof Error ? e.message.slice(0, 300) : String(e) },

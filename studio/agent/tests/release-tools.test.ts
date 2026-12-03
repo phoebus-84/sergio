@@ -258,4 +258,66 @@ describe("pva_release_model", () => {
     expect(existsSync(join(root, REF.channel, "series", REF.series, "characters", "guide", "forms", "rig", "v1", "rig.glb"))).toBe(true);
     expect(existsSync(join(character(), "forms"))).toBe(false);
   });
+
+  /** A face pva_make_face kept in the episode: its record, its images, its sheet, made on `rig`. */
+  const faceOf = (rig: Uint8Array, options: { sheet?: boolean } = {}) => {
+    const kept = join(root, REF.channel, "series", REF.series, "episodes", REF.episode, "artifacts", "face", "guide");
+    mkdirSync(kept, { recursive: true });
+    writeFileSync(join(kept, "face.json"), JSON.stringify({ format: "face-layer/1", found: "painted" }));
+    for (const file of ["base.png", "masks.png", "landmark.png", "sheet.png"]) writeFileSync(join(kept, file), file);
+    rmSync(join(kept, "sheet.json"), { force: true });
+    if (options.sheet !== false) {
+      writeFileSync(join(kept, "sheet.json"), JSON.stringify({
+        found: "painted", rigSha256: sha256(rig), mouths: ["A", "B", "C", "D", "E", "F", "G", "H", "X"], expressions: ["neutral", "happy", "sad"], holdsTo: 60,
+      }));
+    }
+    return "artifacts/face/guide";
+  };
+
+  it("releases a rig with the face made on it: its files, its sheet, and what its form can now do with it", async () => {
+    pose(RIG, ["walking"]);
+    const result = await release({ face: faceOf(RIG) });
+    const folder = join(character(), "forms", "rig", "v1");
+    expect(listed(folder)).toEqual(expect.arrayContaining(["face/base.png", "face/face.json", "face/landmark.png", "face/masks.png", "sheets/face.json", "sheets/face.png"]));
+    expect(readReleasedForm(folder)!.face).toEqual({ dir: "face", sheet: "sheets/face.json", picture: "sheets/face.png", found: "painted" });
+    const can = readCharacter(root, [REF.channel], "guide").manifest!.forms![0]!.can!;
+    expect(can).toMatchObject({ mouths: ["A", "B", "C", "D", "E", "F", "G", "H", "X"], expressions: ["neutral", "happy", "sad"], gaze: true });
+    expect(result.content[0]!.text).toMatch(/face: 9 mouths, 3 feelings, it looks where it is told/);
+  });
+
+  it("refuses a face made on another rig, and a face whose sheet is not there", async () => {
+    pose(RIG, ["walking"]);
+    await expect(release({ face: faceOf(clipOf("walk")) })).rejects.toThrow(/the face was made on another rig: make it again on this one \(pva_make_face\)/);
+    await expect(release({ face: faceOf(RIG, { sheet: false }) })).rejects.toThrow(/the face has no sheet: make it with pva_make_face and look at it/);
+  });
+
+  it("gives a released rig a face in a new release, from the release the face was made on", async () => {
+    pose(RIG, ["walking"]);
+    await release();
+    const first = join(character(), "forms", "rig", "v1");
+    const result = await tool.execute("call", { ...REF, character: "guide", face: faceOf(readFileSync(join(first, "rig.glb"))) });
+    const second = join(character(), "forms", "rig", "v2");
+    expect(listed(second)).toEqual([...listed(first).filter((file) => file !== "form.json"), "face/base.png", "face/face.json", "face/landmark.png", "face/masks.png", "form.json", "sheets/face.json", "sheets/face.png"].sort());
+    expect(readReleasedForm(second)!.clips.map((clip) => clip.name)).toEqual(["walking"]);
+    expect(readFileSync(join(second, "rig.glb"))).toEqual(readFileSync(join(first, "rig.glb")));
+    expect(result.content[0]!.text).toContain('"rig" v2 released from v1 with a face');
+    const manifest = readCharacter(root, [REF.channel], "guide").manifest!;
+    expect(manifest.forms![0]!.current).toBe("v2");
+    castRole(root, { channel: REF.channel, series: REF.series }, { role: "guide", character: "guide" });
+    const { resolveRig } = await import("../src/rig-source.js");
+    expect((await resolveRig(root, REF, { role: "guide" })).face).toBe(join(second, "face"));
+    await expect(tool.execute("call", { ...REF, character: "guide", face: faceOf(RIG) })).rejects.toThrow(/no release of guide's form "rig" is the rig the face was made on/);
+  });
+
+  it("starts a face's release from the newest release of the rig the face was made on, with its clips", async () => {
+    // v1 with a walk; v2 the same rig with a wave too.
+    pose(RIG, ["walking"]);
+    await release({ clips: ["walking"] });
+    pose(RIG, ["walking", "wave"]);
+    await release({ clips: ["walking", "wave"] });
+    const v2 = join(character(), "forms", "rig", "v2");
+    const result = await tool.execute("call", { ...REF, character: "guide", face: faceOf(readFileSync(join(v2, "rig.glb"))) });
+    expect(result.content[0]!.text).toContain('"rig" v3 released from v2 with a face');
+    expect(readReleasedForm(join(character(), "forms", "rig", "v3"))!.clips.map((clip) => clip.name)).toEqual(["walking", "wave"]);
+  });
 });

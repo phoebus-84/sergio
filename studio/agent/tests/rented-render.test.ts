@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Remotion renders on a rented machine, in batches (ADR-0057, phase 2b)
+// Remotion renders on a rented machine, in batches (ADR-0060, phase 2b)
 // ---------------------------------------------------------------------------
 // Against @av/machines' fake AWS CLI (no real cloud), a fake engine
 // preparation and a fake shared renderer that writes the video; the episodes
@@ -36,11 +36,11 @@ const MACHINES = {
   machines: {
     "cloud-render": {
       note: "96 fast cores by the second",
-      provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "auto", region: "us-east-1", user: "ubuntu", maxPerHour: 2 },
+      provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "auto", region: "us-east-1", user: "ubuntu", securityGroups: ["sg-0abc"], maxPerHour: 2 },
       roles: { remotion: {} },
     },
     "cloud-other": {
-      provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", region: "us-east-1", user: "ubuntu", maxPerHour: 2 },
+      provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", region: "us-east-1", user: "ubuntu", securityGroups: ["sg-0abc"], maxPerHour: 2 },
       roles: { remotion: {} },
     },
     "gpu-box": { ssh: "gpu-box", roles: { remotion: { repo: "~/sergio" } } },

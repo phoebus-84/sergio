@@ -426,7 +426,7 @@ test("when every engine leaves, nothing is drawn here: the render fails and says
   let assembled = false;
   await assert.rejects(
     renderer(exec, { hosts: ["box-a"], cached: async () => [], renderLocal: async (o) => { assembled = true; return fakeRender(o); } })(options),
-    (error: Error & { code?: string }) => error.code === "no-engine" && /second\(s\) 0–4/.test(error.message) && /box-a does not draw/.test(error.message),
+    (error: Error & { code?: string }) => error.code === "no-engine" && /segment\(s\) 0–4/.test(error.message) && /box-a does not draw/.test(error.message),
   );
   assert.equal(assembled, false, "the local renderer was never called");
   assert.ok(!existsSync(options.outputPath));
@@ -439,4 +439,57 @@ test("a machine that left is in the result's warnings, not only in the log", asy
   const result = await renderer(exec, { hosts: ["local", "box-a"] })(options);
   assert.equal(result.engine.warnings.length, 1);
   assert.match(result.engine.warnings[0]!, /box-a does not draw/);
+});
+
+test("half-second segments: the job carries their length, and every machine cuts the video alike", async () => {
+  const { ep, options } = episode();
+  const { engines, exec } = machines();
+  const half = { ...options, segmentFrames: 15 };
+  const result = await renderer(exec, { hosts: ["box-a", "box-c"], assembleOn: "box-b" })(half);
+  const assembly = engines.get("box-b")!.renders[0]!;
+  assert.equal(assembly.segmentFrames, 15, "the assembler cuts as the drawers did");
+  assert.deepEqual(Object.keys(assembly.drawn ?? {}).map(Number).sort((a, b) => a - b), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  for (const name of ["box-a", "box-c"]) {
+    assert.ok(engines.get(name)!.draws.every((d) => d.segmentFrames === 15), `${name} draws half-second segments`);
+  }
+  assert.equal(result.engine.shares.reduce((n, s) => n + s.segments, 0), 10, "five seconds are ten segments");
+  assert.ok(existsSync(path.join(ep, "out.mp4")));
+});
+
+test("half-second segments drawn here and on an engine, assembled here", async () => {
+  const { ep, options } = episode();
+  const { engines, exec } = machines();
+  const here: (number | undefined)[] = [];
+  const draw: SharedRendererOptions["draw"] = async (o) => {
+    here.push(o.segmentFrames);
+    await new Promise((r) => setTimeout(r, 100));
+    return fakeDraw("local")(o);
+  };
+  let assembledWith: number | undefined;
+  const result = await renderer(exec, { hosts: ["local", "box-a"], draw, renderLocal: async (o) => { assembledWith = o.segmentFrames; return fakeRender(o); } })({ ...options, segmentFrames: 15 });
+  assert.deepEqual(drawnBy(path.join(ep, "out.mp4")).map((d) => d.i), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.ok(here.length > 0 && here.every((f) => f === 15));
+  assert.ok(engines.get("box-a")!.draws.every((d) => d.segmentFrames === 15));
+  assert.equal(assembledWith, 15);
+  assert.equal(result.engine.shares.reduce((n, s) => n + s.segments, 0), 10);
+});
+
+test("a job without a segment length draws one-second segments", async () => {
+  const { ep, options } = episode();
+  const { engines, exec } = machines();
+  const result = await renderer(exec, { hosts: ["box-a"], assembleOn: "box-b" })(options);
+  assertAssembled(path.join(ep, "out.mp4"), result.engine.shares, "box-b");
+  assert.ok(engines.get("box-a")!.draws.every((d) => d.segmentFrames === undefined), "the engine is given no length: the composer's default, one second");
+  assert.equal(engines.get("box-b")!.renders[0]!.segmentFrames, undefined);
+});
+
+test("a segment length that is not a whole number of frames is refused", async () => {
+  const { options } = episode();
+  const { exec } = machines();
+  for (const segmentFrames of [0, 7.5]) {
+    await assert.rejects(renderer(exec, { hosts: ["box-a"] })({ ...options, segmentFrames }), (e: Error & { code?: string }) => e.code === "bad-request");
+  }
+  const cache = tempDir();
+  const job = JSON.stringify({ version: 1, timeline: {}, assetRoot: "files/x", sharedRoots: [], kits: [], segmentFrames: -1, drawOnly: { segments: [0] } });
+  assert.match((await engineRun(["render", "a/b/c"], cache, job)).stdout, /"code":"bad-request"/);
 });

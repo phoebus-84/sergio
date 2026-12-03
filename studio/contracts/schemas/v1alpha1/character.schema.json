@@ -131,6 +131,10 @@
           "uniqueItems": true,
           "description": "The sides it can be shown from."
         },
+        "gaze": {
+          "type": "boolean",
+          "description": "Its eyes can look somewhere other than ahead: at the camera, someone, a direction."
+        },
         "note": {
           "type": "string",
           "maxLength": 1000

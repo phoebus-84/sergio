@@ -1,5 +1,5 @@
 // An engine on a machine that has nothing yet: a rented machine started a
-// minute ago (ADR-0057). The clone is made, this commit pushed and checked
+// minute ago (ADR-0060). The clone is made, this commit pushed and checked
 // out, setup.sh run for the role (the pinned Node, FFmpeg and Bun, and for
 // Blender the official build engine.env pins, its sha256 checked), and
 // `engine.sh sync` installs the dependencies. After it, the engine answers as

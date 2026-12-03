@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // pva_compose_videos: several episodes rendered on a rented machine start
-// (ADR-0057, phase 2b)
+// (ADR-0060, phase 2b)
 // ---------------------------------------------------------------------------
 // The batch form of pva_compose_video: a series' episodes (or a list) on ONE
 // rented machine, which pays its start once, or split over several started

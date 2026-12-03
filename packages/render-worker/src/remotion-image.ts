@@ -1,4 +1,4 @@
-// The Remotion engine on a rented machine (ADR-0057): the recipe its prepared
+// The Remotion engine on a rented machine (ADR-0060): the recipe its prepared
 // image is built with, and what a machine just started needs before it
 // renders.
 //

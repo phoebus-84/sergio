@@ -32,7 +32,7 @@ export interface RemoteRendererOptions {
   /**
    * Engines reached their own way, by host name: a rented machine, which has
    * its own address, port and known-hosts file for as long as it lives
-   * (ADR-0057). Such a host is not looked up: its target and Exec are used
+   * (ADR-0060). Such a host is not looked up: its target and Exec are used
    * as they are, and it must answer as an engine.
    */
   engines?: Readonly<Record<string, { target: EngineTarget; exec: Exec }>>;

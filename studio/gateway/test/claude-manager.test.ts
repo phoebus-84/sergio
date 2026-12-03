@@ -5,6 +5,9 @@
 // is under test is what the gateway sends the agent and what it publishes.
 
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { EventBus, createEvent, type GatewayEvent } from "../src/events/bus.js";
 import {
@@ -180,20 +183,58 @@ describe("what the agent runs with", () => {
       CLAUDE_CODE_SESSION_ID: "parent-session",
     });
     const options = manager.sdkOptions(SLUG, "/tmp/state");
-    expect(options.cwd).toBe("/repo");
-    expect(options.settingSources).toEqual(["project"]);
+    expect(options.cwd).toBe("/lib");
+    expect(options.settingSources).toEqual([]);
+    expect(options.plugins).toEqual([{ type: "local", path: "/repo/plugin" }]);
     expect(options.strictMcpConfig).toBe(true);
     expect(options.permissionMode).toBe("dontAsk");
     expect(options.allowedTools).toEqual(DEFAULT_ALLOWED_TOOLS);
     expect(options.model).toBe("claude-opus-5-5");
     const pva = options.mcpServers!.pva as { command: string; args: string[]; env: Record<string, string> };
-    expect(pva.args).toEqual(["--import", "tsx", "/repo/studio/agent/mcp/server.ts"]);
+    expect(pva.args).toEqual(["/repo/bin/sergio", "mcp"]);
     for (const env of [options.env as Record<string, string>, pva.env]) {
       expect(env.AVG_LIBRARY_ROOT).toBe("/lib");
       expect(env.AVG_CLAUDE_STATE_DIR).toBe("/tmp/state");
       expect(env.AVG_HEADLESS).toBe("1");
       expect(env.AVG_OPERATOR_KEY_FILE).toBeUndefined();
       expect(env.CLAUDE_CODE_SESSION_ID).toBeUndefined();
+      expect(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+    }
+  });
+
+  it("names the checkout's .env for the keys, since the agent works in the library", () => {
+    const repo = mkdtempSync(join(tmpdir(), "sergio-repo-"));
+    try {
+      const make = (env: NodeJS.ProcessEnv) => new ClaudeSessionManager({ libraryRoot: "/lib", bus: new EventBus(), repoRoot: repo, queryFn: fakeQuery().fn, env });
+      const envOf = (m: ClaudeSessionManager) => (m.sdkOptions(SLUG, "/tmp/state").mcpServers!.pva as { env: Record<string, string> }).env;
+      expect(envOf(make({ PATH: "/usr/bin" })).SERGIO_ENV_FILE).toBeUndefined();
+      writeFileSync(join(repo, ".env"), "FAL_KEY=x\n");
+      expect(envOf(make({ PATH: "/usr/bin" })).SERGIO_ENV_FILE).toBe(join(repo, ".env"));
+      expect(envOf(make({ PATH: "/usr/bin", SERGIO_ENV_FILE: "/keys/mine.env" })).SERGIO_ENV_FILE).toBe("/keys/mine.env");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("denies the agent edits to Sergio's code, which no settings file does for it", () => {
+    // settingSources is empty, so the deny rules a studio folder's settings carry are not read here.
+    const { manager } = make();
+    const options = manager.sdkOptions(SLUG, "/tmp/state");
+    const deny = (options.settings as { permissions: { deny: string[] } }).permissions.deny;
+    expect(deny).toEqual(["Edit(//repo/**)"]);
+  });
+
+  it("gives the agent and its pva server the gateway's address and token", () => {
+    const manager = new ClaudeSessionManager({
+      libraryRoot: "/lib", bus: new EventBus(), repoRoot: "/repo", queryFn: fakeQuery().fn,
+      env: { PATH: "/usr/bin", AVG_GATEWAY_TOKEN: "stale" },
+      gateway: { url: "http://127.0.0.1:5198", token: "live-token" },
+    });
+    const options = manager.sdkOptions(SLUG, "/tmp/state");
+    const pva = options.mcpServers!.pva as { env: Record<string, string> };
+    for (const env of [options.env as Record<string, string>, pva.env]) {
+      expect(env.AVG_GATEWAY_TOKEN).toBe("live-token");
+      expect(env.AVG_GATEWAY_URL).toBe("http://127.0.0.1:5198");
     }
   });
 

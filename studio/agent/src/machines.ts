@@ -26,7 +26,7 @@ export interface MachineDeps {
   spawn?: SpawnTunnel;
   pool: TunnelPool;
   /**
-   * How rented machines are started, reached and deleted (ADR-0057): the
+   * How rented machines are started, reached and deleted (ADR-0060): the
    * providers' HTTP client and command runner, the SSH to a started machine,
    * the public key, the clock. Tests put fake providers here; absent, the real ones.
    */
@@ -84,7 +84,13 @@ export interface MachinesReport {
 }
 
 export interface LeftoverReport {
-  machines: { machine: string; provider: string; id: string; type?: string; region?: string; leased: boolean; state?: string; owner?: string; ageSeconds?: number; pricePerHour?: number; costSoFar?: number }[];
+  machines: {
+    machine: string; provider: string; id: string; type?: string; region?: string; leased: boolean; state?: string; owner?: string; ageSeconds?: number; pricePerHour?: number; costSoFar?: number;
+    /** The open reservation its run is paid from (ledger and id), settled when it is stopped. */
+    reservation?: { ledger: string; reserveId: string };
+    /** A batch's open reservations, one per unit that shared the machine, each with its share of the cost. */
+    reservations?: { ledger: string; reserveId: string; share?: number }[];
+  }[];
   problems: string[];
 }
 
@@ -105,6 +111,7 @@ export function leftoverReport(found: Leftovers, now = Date.now()): LeftoverRepo
       ...(instance ? { state: instance.state } : {}), ...(lease.owner ? { owner: lease.owner } : {}),
       ...(ageSeconds !== undefined ? { ageSeconds: Math.round(ageSeconds), costSoFar: (ageSeconds * lease.pricePerHour) / 3600 } : {}),
       pricePerHour: lease.pricePerHour,
+      ...paidBy(lease),
     });
   }
   for (const i of found.instances.filter((x) => !x.leased)) {
@@ -114,6 +121,23 @@ export function leftoverReport(found: Leftovers, now = Date.now()): LeftoverRepo
     });
   }
   return { machines: out, problems: found.problems };
+}
+
+/** The reservation a lease's run is paid from (rented.ts keeps it in the lease's meta.spend), or a batch's, one per unit. */
+function paidBy(lease: { meta?: Record<string, unknown> }): { reservation?: { ledger: string; reserveId: string }; reservations?: { ledger: string; reserveId: string; share?: number }[] } {
+  const one = (spend: unknown) => {
+    const s = spend as { unit?: unknown; reserveId?: unknown; share?: unknown } | undefined;
+    return s && typeof s.unit === "string" && typeof s.reserveId === "string"
+      ? { ledger: s.unit, reserveId: s.reserveId, ...(typeof s.share === "number" ? { share: s.share } : {}) }
+      : undefined;
+  };
+  const spend = lease.meta?.spend;
+  if (Array.isArray(spend)) {
+    const list = spend.map(one).filter((x): x is NonNullable<typeof x> => !!x);
+    return list.length > 0 ? { reservations: list } : {};
+  }
+  const single = one(spend);
+  return single ? { reservation: { ledger: single.ledger, reserveId: single.reserveId } } : {};
 }
 
 /** What a rented machine may be: its GPU or instance types, in order. */

@@ -15,7 +15,7 @@ export * as fields from "./fields.js";
 export {
   checkProvision, instanceName, MACHINE_TAG, NAME_PREFIX, runCommand,
   type CommandResult, type CommandRunner, type Created, type HttpClient, type PriceQuote, type ProviderDefinition, type Providers, type Provision,
-  type Provisioner, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StartOptions,
+  type Provisioner, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StartOptions, type StopTarget,
 } from "./provision.js";
 export { BUILT_IN_PROVIDERS, provisionerFor, registeredProviders, registerProvider } from "./providers.js";
 export { RUNPOD_API, RUNPOD_IMAGE_PLACE, runpod, runpodProvisioner, type RunPodProvision } from "./providers/runpod.js";
@@ -30,12 +30,12 @@ export {
   type ProfileOverrides, type ProfilePatch,
 } from "./plan.js";
 export {
-  asksForRecordedImage, findImage, fingerprint, readImages, recordImage,
-  type ChosenImage, type ImageRecord, type ImagesFile, type ImageSource,
+  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, readImages, readImagesFile, readRetiredImages, recordImage, retireImage,
+  type ChosenImage, type ImageRecord, type ImagesFile, type ImageSource, type RetiredImage,
 } from "./images.js";
 export {
-  awsImageMaker, buildImage, BUILT_IN_IMAGE_MAKERS, ensureImage, IMAGE_TAGS, imagePlaces, recipeFingerprint, warmUp, warmUpCommand,
-  type BuildImageOptions, type BuildResult, type EnsureImageOptions, type EnsureResult, type FingerprintInputs, type ImageMaker, type ImageMakers,
+  awsImageMaker, buildImage, BUILT_IN_IMAGE_MAKERS, deleteRetiredImages, ensureImage, IMAGE_TAGS, imagePlaces, recipeFingerprint, warmUp, warmUpCommand,
+  type BuildImageOptions, type BuildResult, type DeleteRetiredOptions, type EnsureImageOptions, type EnsureResult, type FingerprintInputs, type ImageMaker, type ImageMakers,
   type ImageRecipe, type RecipeContext,
 } from "./image-builder.js";
 export { CGROUP_PROBE_LINES, cpusetSize, parseCpuFacts, REAL_CPUS_COMMAND, realCores } from "./cpus.js";

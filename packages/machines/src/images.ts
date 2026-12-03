@@ -1,4 +1,4 @@
-// Prepared machine images belong to the installation (ADR-0057): an AWS AMI
+// Prepared machine images belong to the installation (ADR-0060): an AWS AMI
 // exists in one account and one region, a registry image in one account, so
 // another installation can never use ours. A rented machine whose `image` is
 // absent or "auto" starts from the image this installation recorded for its
@@ -7,7 +7,10 @@
 //
 // The record lives in the library's dot folder (the caller names the file,
 // e.g. <library>/.render/images.json). Each image carries the fingerprint of
-// what it installed, so a caller can tell when it no longer matches.
+// what it installed, so a caller can tell when it no longer matches. An image
+// no start uses any more (replaced, or made by a build that stopped) stays in
+// the file's `retired` list until its deletion is confirmed, so an image that
+// may still bill is never out of the record.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -38,9 +41,25 @@ export interface ImageRecord {
   note?: string;
 }
 
+/**
+ * An image no start uses any more that may still exist (and bill its
+ * snapshots): kept in the record until its deletion is confirmed, so it can
+ * always be found and deleted later.
+ */
+export interface RetiredImage extends ImageRecord {
+  /** When it was retired (ISO time). */
+  retired: string;
+  /** replaced: a newer build took its place; unfinished: a build made it and stopped before it was recorded. */
+  why: "replaced" | "unfinished";
+  /** Why it is not deleted yet, when a deletion was tried. */
+  problem?: string;
+}
+
 export interface ImagesFile {
   version: 1;
   images: ImageRecord[];
+  /** Images to delete: retired, and not yet shown deleted. */
+  retired?: RetiredImage[];
 }
 
 /** Where an image is used from, as a start reports it. */
@@ -64,44 +83,99 @@ export function fingerprint(parts: (string | Buffer)[]): string {
   return `sha256:${hash.digest("hex")}`;
 }
 
-/** The images an installation recorded; none when the file is missing. */
-export function readImages(file: string): ImageRecord[] {
-  if (!existsSync(file)) return [];
+/** The images an installation recorded, and those it retired; none when the file is missing. */
+export function readImagesFile(file: string): ImagesFile {
+  if (!existsSync(file)) return { version: 1, images: [], retired: [] };
   let value: unknown;
   try {
     value = JSON.parse(readFileSync(file, "utf-8"));
   } catch (e) {
     throw new MachineError("bad-images-file", `${file} is not JSON: ${e instanceof Error ? e.message : String(e)}`);
   }
-  const images = (value as Partial<ImagesFile> | null)?.images;
+  const body = value as Partial<ImagesFile> | null;
+  const images = body?.images;
   if (!Array.isArray(images)) throw new MachineError("bad-images-file", `${file}: no "images" list`);
+  const retired = body?.retired ?? [];
+  if (!Array.isArray(retired)) throw new MachineError("bad-images-file", `${file}: "retired" is not a list`);
   const problems: string[] = [];
-  (images as unknown[]).forEach((item, i) => {
+  const check = (list: unknown[], name: string) => list.forEach((item, i) => {
     const r = item as Record<string, unknown> | null;
     for (const k of ["provider", "place", "recipe", "image", "fingerprint", "built"]) {
-      if (typeof r?.[k] !== "string" || !(r[k] as string).trim()) problems.push(`images[${i}].${k}: required`);
+      if (typeof r?.[k] !== "string" || !(r[k] as string).trim()) problems.push(`${name}[${i}].${k}: required`);
     }
   });
+  check(images, "images");
+  check(retired, "retired");
   if (problems.length > 0) throw new MachineError("bad-images-file", `${file} is not valid: ${problems.join("; ")}`);
-  return images as ImageRecord[];
+  return { version: 1, images: images as ImageRecord[], retired: retired as RetiredImage[] };
+}
+
+/** The images an installation recorded; none when the file is missing. */
+export function readImages(file: string): ImageRecord[] {
+  return readImagesFile(file).images;
+}
+
+/** The images retired and not yet shown deleted. */
+export function readRetiredImages(file: string): RetiredImage[] {
+  return readImagesFile(file).retired ?? [];
+}
+
+function writeImagesFile(file: string, body: ImagesFile): void {
+  const next: ImagesFile = { version: 1, images: body.images, ...(body.retired && body.retired.length > 0 ? { retired: body.retired } : {}) };
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(`${file}.tmp`, `${JSON.stringify(next, null, 2)}
+`);
+  renameSync(`${file}.tmp`, file);
 }
 
 const sameKey = (a: Pick<ImageRecord, "provider" | "place" | "recipe">, b: Pick<ImageRecord, "provider" | "place" | "recipe">) =>
   a.provider === b.provider && a.place === b.place && a.recipe === b.recipe;
 
+const sameImage = (a: Pick<ImageRecord, "provider" | "place" | "image">, b: Pick<ImageRecord, "provider" | "place" | "image">) =>
+  a.provider === b.provider && a.place === b.place && a.image === b.image;
+
 export function findImage(records: ImageRecord[], key: Pick<ImageRecord, "provider" | "place" | "recipe">): ImageRecord | undefined {
   return records.find((r) => sameKey(r, key));
 }
 
-/** Records an image, replacing the one of the same provider, place and recipe. Returns the one replaced, to delete. */
-export function recordImage(file: string, record: ImageRecord): ImageRecord | undefined {
-  const records = readImages(file);
-  const old = findImage(records, record);
-  const next: ImagesFile = { version: 1, images: [...records.filter((r) => !sameKey(r, record)), record] };
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(`${file}.tmp`, `${JSON.stringify(next, null, 2)}\n`);
-  renameSync(`${file}.tmp`, file);
+/**
+ * Records an image, replacing the one of the same provider, place and recipe,
+ * in one write. The one replaced (another image) moves to the retired list,
+ * where it stays until `forgetRetiredImage` says it is deleted; the image
+ * recorded leaves that list. Returns the one replaced, to delete.
+ */
+export function recordImage(file: string, record: ImageRecord, now = Date.now): ImageRecord | undefined {
+  const body = readImagesFile(file);
+  const old = findImage(body.images, record);
+  let retired = (body.retired ?? []).filter((r) => !sameImage(r, record));
+  if (old && !sameImage(old, record)) {
+    retired = [...retired.filter((r) => !sameImage(r, old)), { ...old, retired: new Date(now()).toISOString(), why: "replaced" }];
+  }
+  writeImagesFile(file, { version: 1, images: [...body.images.filter((r) => !sameKey(r, record)), record], retired });
   return old;
+}
+
+/** Adds an image to the retired list (or updates its entry, e.g. with why it is not deleted yet). */
+export function retireImage(file: string, record: ImageRecord, why: RetiredImage["why"], options: { problem?: string; now?: () => number } = {}): RetiredImage {
+  const body = readImagesFile(file);
+  const before = (body.retired ?? []).find((r) => sameImage(r, record));
+  const { retired: _r, why: _w, problem: _p, ...plain } = record as RetiredImage;
+  const entry: RetiredImage = {
+    ...plain,
+    retired: before?.retired ?? new Date((options.now ?? Date.now)()).toISOString(),
+    why: before?.why ?? why,
+    ...(options.problem ? { problem: options.problem } : {}),
+  };
+  writeImagesFile(file, { version: 1, images: body.images, retired: [...(body.retired ?? []).filter((r) => !sameImage(r, record)), entry] });
+  return entry;
+}
+
+/** Takes an image off the retired list, once it is shown deleted. */
+export function forgetRetiredImage(file: string, image: Pick<ImageRecord, "provider" | "place" | "image">): void {
+  const body = readImagesFile(file);
+  const retired = body.retired ?? [];
+  if (!retired.some((r) => sameImage(r, image))) return;
+  writeImagesFile(file, { version: 1, images: body.images, retired: retired.filter((r) => !sameImage(r, image)) });
 }
 
 /** Whether a block's `image` names an image itself, or asks for this installation's ("auto", absent). */

@@ -1,17 +1,19 @@
 // ---------------------------------------------------------------------------
 // pva_rented_machines: what rented machines may still be running, and
-// stopping one the studio started (ADR-0057)
+// stopping one the studio started (ADR-0060)
 // ---------------------------------------------------------------------------
 // A start writes a lease in the library's .render/leases and a stop removes it
 // once the provider says the machine is gone, so a run that died (a crash, a
 // lost network) leaves a lease. `list` shows the leases and every instance the
 // providers list as ours, with age and cost so far; `stop` deletes the machine
-// of a lease, waits until it is gone and says what it cost. An instance with
-// no lease was not started by this library's tools: it is listed, never
-// stopped here.
+// of a lease, waits until it is gone, says what it cost, and settles that
+// cost against the reservation the lease names (the run that left it kept it
+// open). An instance with no lease was not started by this library's tools:
+// it is listed, never stopped here. A lease of a batch names each payer's
+// reservation and share.
 //
 // `image` and `build-image` are the installation's prepared Remotion image
-// (ADR-0057): `image` builds nothing, it says whether the record still
+// (ADR-0060): `image` builds nothing, it says whether the record still
 // matches and what a build would take and cost; `build-image` builds it only
 // with `confirm: true`, the operator's word on that cost.
 // ---------------------------------------------------------------------------
@@ -23,6 +25,7 @@ import { join } from "node:path";
 import { leftovers, readLeases, stopRented } from "@av/machines";
 import { leasesDir, leftoverReport, machineDeps, studioMachines } from "./machines.js";
 import { buildRemotionImage } from "./rented-render.js";
+import { settleLeftover } from "./rented.js";
 
 export const RENTED_MACHINES_TOOL = "pva_rented_machines";
 
@@ -33,7 +36,8 @@ export function registerRentedMachineTools(pi: ExtensionAPI): void {
     name: RENTED_MACHINES_TOOL, label: "Rented machines",
     description: "Rented machines (RunPod pods, AWS instances) that may still be running: `list` gives the leases the studio's runs wrote " +
       "and every instance the providers list as ours, with age and cost so far; `stop` deletes the machine of one lease the studio started " +
-      "(by its id), waits until the provider says it is gone, and says what it cost. A lease is either a run in flight or one that died: " +
+      "(by its id), waits until the provider says it is gone, says what it cost, and settles that cost against the run's reservation in its unit's ledger " +
+      "(left open, counted against the budget, while the machine may be running). A lease is either a run in flight or one that died: " +
       "stop it only when no run of yours is using it. An instance with no lease is never stopped here. `image` says whether this installation's " +
       "prepared Remotion image for a rented machine still matches render-worker's setup.sh and engine.env, and what building it would take and cost; " +
       "`build-image` builds it (a clean machine, the engine installed and checked, the image taken WITH a reboot, the builder deleted, its cost in the " +
@@ -96,7 +100,8 @@ export function registerRentedMachineTools(pi: ExtensionAPI): void {
       const lease = readLeases(options.stateDir).find((l) => l.id === id);
       if (!lease) throw new Error(`no lease ${id} in ${options.stateDir}: only a machine the studio started (with a lease) is stopped here`);
       const report = await stopRented(machines, lease, options);
-      const done = { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(report.seconds), cost: report.cost, leaseRemoved: true };
+      const budget = await settleLeftover(libraryRoot, lease, report);
+      const done = { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(report.seconds), cost: report.cost, leaseRemoved: true, budget };
       return { content: text(done), details: done as Record<string, unknown> };
     },
   });

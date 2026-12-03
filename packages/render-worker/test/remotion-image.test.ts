@@ -85,7 +85,7 @@ function builderShell(answer = version()) {
 const MACHINES = parseMachines({
   machines: {
     "cloud-render": {
-      provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "auto", region: "us-east-1", user: "ubuntu", maxPerHour: 2 },
+      provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "auto", region: "us-east-1", user: "ubuntu", securityGroups: ["sg-0abc"], maxPerHour: 2 },
       roles: { remotion: {} },
     },
   },
