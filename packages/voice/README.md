@@ -10,7 +10,7 @@ Model discovery/download state, load and unload lifecycle, one reusable model ca
 
 With the MLX backend it also aligns: `POST /align` returns when each word of a known text is said in an audio file, with Qwen3-ForcedAligner (`QTW_ALIGN_MODEL`, default `mlx-community/Qwen3-ForcedAligner-0.6B-8bit`, downloaded and loaded on first use). See [the API contract](docs/API.md#forced-alignment).
 
-On a rented GPU the studio does not run this worker: `rented/qwen_tts_batch.py` is the machine's side of `pva_synthesize_speech` provider `qwen` (ADR-0057). It reads a batch of lines on stdin, loads the CustomVoice and Base checkpoints at the revisions [`torch-catalog.json`](src/qwen_tts_worker/models/torch-catalog.json) pins, with `qwen-tts` at this package's pin, warms each model once and speaks every line of a mode and seed in one batched call (RTF ~0.7 against ~1.7 one line at a time). Change a pin here and the rented runs follow.
+On a rented GPU the studio does not run this worker: `rented/qwen_tts_batch.py` is the machine's side of `pva_synthesize_speech` provider `qwen` (ADR-0060). It reads a batch of lines on stdin, loads the CustomVoice and Base checkpoints at the revisions [`torch-catalog.json`](src/qwen_tts_worker/models/torch-catalog.json) pins, with `qwen-tts` at this package's pin, warms each model once and speaks every line of a mode and seed in one batched call (RTF ~0.7 against ~1.7 one line at a time). Change a pin here and the rented runs follow.
 
 ## Design correction over the prototype
 

@@ -167,6 +167,8 @@ export interface SpendCall {
   sending(): void;
   /** The provider answered with a refusal: it did no work. */
   refused(): void;
+  /** The work may still be running and billing: a throw leaves the reservation open, to be settled by whoever stops it. */
+  keepOpen(): void;
 }
 
 export declare function withSpend<T>(

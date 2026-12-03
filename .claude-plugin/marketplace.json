@@ -1,0 +1,16 @@
+{
+  "name": "sergio",
+  "description": "Sergio, a studio for video made with AI agents. Add this marketplace from a checkout you installed: the plugin runs that checkout.",
+  "owner": {
+    "name": "phoebus-84",
+    "url": "https://github.com/phoebus-84"
+  },
+  "plugins": [
+    {
+      "name": "sergio",
+      "source": "./plugin",
+      "description": "Produce narrated, illustrated videos and films in a library, stage by stage, with a person approving each stage.",
+      "category": "media"
+    }
+  ]
+}

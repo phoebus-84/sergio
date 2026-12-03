@@ -28,9 +28,9 @@ package in `packages/`, and on other studio modules.
 ## Commands
 
 ```bash
-npm run build --workspace @studio/web
-npm run test --workspace @studio/web
-npm run check --workspace @studio/web
+bun run --filter @studio/web build
+bun run --filter @studio/web test
+bun run --filter @studio/web check
 ```
 
 ---

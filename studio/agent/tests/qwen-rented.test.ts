@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// pva_synthesize_speech provider "qwen" on a rented GPU (ADR-0057 phase 2b)
+// pva_synthesize_speech provider "qwen" on a rented GPU (ADR-0060 phase 2b)
 // ---------------------------------------------------------------------------
 // Against @av/machines' fake RunPod, and a fake SSH that plays the machine:
 // the install script is captured, the speech runner's request read from its

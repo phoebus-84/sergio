@@ -30,6 +30,16 @@ export const url: Check = (v) => {
   }
 };
 
+/** An https URL: any URL a credential is sent to (an API key in a header) is one of these, never plain http. */
+export const secureUrl: Check = (v) => {
+  if (typeof v !== "string") return "is not a URL";
+  try {
+    return new URL(v).protocol === "https:" ? null : "is not an https URL (a credential is sent to it)";
+  } catch {
+    return "is not a URL";
+  }
+};
+
 /** A non-empty list of distinct non-empty strings, in order. */
 export const texts: Check = (v) => {
   if (!Array.isArray(v) || v.length === 0 || !v.every(plainString)) return "is not a non-empty list of strings";

@@ -7,9 +7,12 @@ import type { CommandRunner, HttpClient } from "../src/index.js";
 
 export const RUNPOD_KEY = "rp_TEST_KEY_never_logged";
 
+/** The only address the fake RunPod answers at; anywhere else, every path is 404, as a wrong `api` would be. */
+export const RUNPOD_BASE = "https://api.runpod.io/v2";
+
 export interface FakeRunPod {
   fetch: HttpClient;
-  requests: { method: string; path: string; body?: unknown; auth?: string }[];
+  requests: { method: string; path: string; body?: unknown; auth?: string; base: string; signal: boolean }[];
   pods: Map<string, { name: string; type: string; cost: number; dc: string; polls: number; deleted: boolean }>;
   /** GPU types that have stock, with their price and data centre. */
   stock: Map<string, { cost: number; dc: string }>;
@@ -17,6 +20,10 @@ export interface FakeRunPod {
   addressAfter: number;
   /** Pods that keep answering after DELETE. */
   undying: Set<string>;
+  /** Pods whose DELETE fails (500). */
+  undeletable: Set<string>;
+  /** Called on each POST /pods before it is answered (to abort mid-request). */
+  onCreate?: () => void;
 }
 
 export function fakeRunPod(): FakeRunPod {
@@ -27,14 +34,18 @@ export function fakeRunPod(): FakeRunPod {
     stock: new Map(),
     addressAfter: 2,
     undying: new Set(),
+    undeletable: new Set(),
     fetch: async (url, init) => {
       const path = new URL(url).pathname.replace(/^\/v2/, "");
+      const base = url.slice(0, url.length - path.length);
       const body = init.body ? JSON.parse(init.body) : undefined;
-      fake.requests.push({ method: init.method, path, ...(body ? { body } : {}), ...(init.headers.Authorization ? { auth: init.headers.Authorization } : {}) });
+      fake.requests.push({ method: init.method, path, base, signal: !!init.signal, ...(body ? { body } : {}), ...(init.headers.Authorization ? { auth: init.headers.Authorization } : {}) });
       const reply = (status: number, json?: unknown) => ({ status, text: async () => (json === undefined ? "" : JSON.stringify(json)) });
+      if (base !== RUNPOD_BASE) return reply(404, { error: "no such route" });
       if (init.headers.Authorization !== `Bearer ${RUNPOD_KEY}`) return reply(401, { error: "unauthorized" });
       const id = decodeURIComponent(path.split("/")[2] ?? "");
       if (init.method === "POST" && path === "/pods") {
+        fake.onCreate?.();
         const type = body.gpu.id as string;
         const s = fake.stock.get(type);
         if (!s) return reply(500, { detail: `There are no instances currently available for ${type}` });
@@ -54,6 +65,7 @@ export function fakeRunPod(): FakeRunPod {
       }
       if (init.method === "DELETE") {
         if (!pod) return reply(404);
+        if (fake.undeletable.has(id)) return reply(500, { error: "internal error" });
         pod.deleted = true;
         return reply(204);
       }
@@ -66,6 +78,14 @@ export function fakeRunPod(): FakeRunPod {
 export interface FakeAws {
   run: CommandRunner;
   calls: string[][];
+  /** The verbs that were given an abort signal. */
+  signalled: string[];
+  /** Whether the security groups let SSH in. */
+  sshOpen: boolean;
+  /** Ids EC2 answers NotFound for, so many more times (eventual consistency right after launch). */
+  unseen: Map<string, number>;
+  /** Called on each run-instances before it is answered (to abort mid-launch). */
+  onLaunch?: () => void;
   /** Spot prices per type and zone. */
   spot: Map<string, Record<string, number>>;
   /** Type@zone pairs with no capacity. */
@@ -74,7 +94,11 @@ export interface FakeAws {
   /** Fail every call as the CLI does without credentials. */
   noCredentials: boolean;
   /** Images (AMIs) the account owns, with their snapshots and tags. */
-  images: Map<string, { state: string; region: string; name: string; snapshots: string[]; sizeGb: number; tags: Record<string, string> }>;
+  images: Map<string, { state: string; region: string; name: string; snapshots: string[]; sizeGb: number; tags: Record<string, string>; owner?: string }>;
+  /** Called on each create-image before it is answered (to abort mid-request). */
+  onCreateImage?: () => void;
+  /** Fail sts get-caller-identity (the account cannot be read). */
+  stsFails: boolean;
   /** Snapshots that exist. */
   snapshots: Set<string>;
   /** Images made from now on end in this state after their waiter ("failed": AWS could not make it). */
@@ -95,8 +119,13 @@ export function fakeAws(): FakeAws {
     snapshots: new Set(),
     imageEnds: "available",
     account: "111122223333",
-    run: async (program, args) => {
+    stsFails: false,
+    signalled: [],
+    sshOpen: true,
+    unseen: new Map(),
+    run: async (program, args, options) => {
       fake.calls.push([program, ...args]);
+      if (options?.signal) fake.signalled.push(args[1]!);
       const ok = (json: unknown) => ({ code: 0, stdout: `${JSON.stringify(json)}\r\n`, stderr: "" });
       const fail = (stderr: string) => ({ code: 254, stdout: "", stderr });
       if (fake.noCredentials) return fail("Unable to locate credentials. You can configure credentials by running \"aws configure\".");
@@ -111,17 +140,18 @@ export function fakeAws(): FakeAws {
         const arch = /noble-24\.04-(\w+)-server/.exec(arg("--filters")!)?.[1];
         return ok({ Images: [{ ImageId: `ami-0${arch}old000000`, CreationDate: "2026-01-01T00:00:00Z" }, { ImageId: `ami-0${arch}new000000`, CreationDate: "2026-11-01T00:00:00Z" }] });
       }
-      if (args[0] === "sts" && verb === "get-caller-identity") return ok({ Account: fake.account });
+      if (args[0] === "sts" && verb === "get-caller-identity") return fake.stsFails ? fail("An error occurred (ExpiredToken) when calling the GetCallerIdentity operation") : ok({ Account: fake.account });
       if (verb === "describe-images") {
         const id = arg("--image-ids")!;
         const image = fake.images.get(id);
         if (image) {
-          return ok({ Images: [{ ImageId: id, State: image.state, RootDeviceName: "/dev/sda1", BlockDeviceMappings: image.snapshots.map((SnapshotId) => ({ DeviceName: "/dev/sda1", Ebs: { SnapshotId, VolumeSize: image.sizeGb } })) }] });
+          return ok({ Images: [{ ImageId: id, State: image.state, OwnerId: image.owner ?? fake.account, Name: image.name, Tags: Object.entries(image.tags).map(([Key, Value]) => ({ Key, Value })), RootDeviceName: "/dev/sda1", BlockDeviceMappings: image.snapshots.map((SnapshotId) => ({ DeviceName: "/dev/sda1", Ebs: { SnapshotId, VolumeSize: image.sizeGb } })) }] });
         }
         if (/^ami-0(img|gone)/.test(id)) return fail(`An error occurred (InvalidAMIID.NotFound) when calling the DescribeImages operation: The image id '[${id}]' does not exist`);
         return ok({ Images: [{ RootDeviceName: "/dev/sda1" }] });
       }
       if (verb === "create-image") {
+        fake.onCreateImage?.();
         if (!fake.instances.has(arg("--instance-id")!)) return fail("An error occurred (InvalidInstanceID.NotFound) when calling the CreateImage operation");
         const id = `ami-0img${String(next++).padStart(6, "0")}`;
         const snapshot = `snap-0${id.slice(4)}`;
@@ -141,7 +171,19 @@ export function fakeAws(): FakeAws {
         if (!fake.snapshots.delete(id)) return fail(`An error occurred (InvalidSnapshot.NotFound) when calling the DeleteSnapshot operation: ${id}`);
         return { code: 0, stdout: "", stderr: "" };
       }
+      if (verb === "describe-security-groups") {
+        const rule = fake.sshOpen
+          ? { IpProtocol: "tcp", FromPort: 22, ToPort: 22, IpRanges: [{ CidrIp: "203.0.113.0/24" }] }
+          : { IpProtocol: "tcp", FromPort: 443, ToPort: 443, IpRanges: [{ CidrIp: "0.0.0.0/0" }] };
+        return ok({ SecurityGroups: [{ GroupId: arg("--group-ids"), IpPermissions: [rule] }] });
+      }
+      const target = arg("--instance-ids");
+      if (target && (fake.unseen.get(target) ?? 0) > 0 && (verb === "terminate-instances" || verb === "describe-instances")) {
+        fake.unseen.set(target, fake.unseen.get(target)! - 1);
+        return fail(`An error occurred (InvalidInstanceID.NotFound) when calling the ${verb === "terminate-instances" ? "TerminateInstances" : "DescribeInstances"} operation: The instance ID '${target}' does not exist`);
+      }
       if (verb === "run-instances") {
+        fake.onLaunch?.();
         const type = arg("--instance-type")!;
         const zone = args.includes("--placement") ? arg("--placement")!.split("=")[1]! : `${region}a`;
         if (fake.full.has(`${type}@${zone}`)) return fail(`An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation: We currently do not have sufficient ${type} capacity in the Availability Zone you requested (${zone}).`);
@@ -171,7 +213,8 @@ export function fakeAws(): FakeAws {
       }
       if (verb === "terminate-instances") {
         const i = fake.instances.get(arg("--instance-ids")!);
-        if (i) i.state = "terminated";
+        if (!i) return fail(`An error occurred (InvalidInstanceID.NotFound) when calling the TerminateInstances operation: The instance ID '${arg("--instance-ids")}' does not exist`);
+        i.state = "terminated";
         return ok({});
       }
       return fail(`unknown command ${args.join(" ")}`);

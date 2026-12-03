@@ -71,9 +71,46 @@ export interface ReleasedForm {
   clips: ReleasedClip[];
   leftOut: { name: string; why: string }[];
   sheet?: { poses: string; report: string; pulled: string[] };
+  /** A face drawn on its head (pva_make_face): its layer's folder, its sheet, and how it was found. */
+  face?: { dir: "face"; sheet: string; picture: string; found: string };
   files: { file: string; from: string; sha256: string }[];
   madeAt: string;
 }
+
+/** A face pva_make_face kept in an episode, ready to be released with a rig. */
+interface FaceKept {
+  dir: string;
+  sheet: { rigSha256?: string; mouths?: string[]; expressions?: string[]; found?: string };
+}
+
+const FACE_LAYER = ["face.json", "base.png", "masks.png", "landmark.png"];
+
+/** The face in an episode's folder: its record and its sheet, there and readable. */
+async function faceIn(libraryRoot: string, ref: { channel: string; series: string; episode: string }, path: string): Promise<FaceKept> {
+  const guard = await guardEpisodePath(libraryRoot, ref.channel, ref.series, ref.episode, path);
+  if (!guard.allowed) throw new Error(guard.reason ?? `Face path rejected: ${path}`);
+  const dir = join(episodePath(libraryRoot, ref.channel, ref.series, ref.episode), path);
+  for (const file of FACE_LAYER) if (!existsSync(join(dir, file))) throw new Error(`the face in ${path} has no ${file}: make it with pva_make_face`);
+  const sheet = readJson<FaceKept["sheet"]>(join(dir, "sheet.json"));
+  if (!sheet || !existsSync(join(dir, "sheet.png"))) throw new Error(`the face has no sheet: make it with pva_make_face and look at it`);
+  return { dir, sheet };
+}
+
+/** Copies a face into a release being made: its layer in face/, its sheet in sheets/. */
+function keepFace(face: FaceKept, keep: (from: string, to: string) => void): NonNullable<ReleasedForm["face"]> {
+  for (const file of FACE_LAYER) keep(join(face.dir, file), `face/${file}`);
+  keep(join(face.dir, "sheet.png"), "sheets/face.png");
+  keep(join(face.dir, "sheet.json"), "sheets/face.json");
+  return { dir: "face", sheet: "sheets/face.json", picture: "sheets/face.png", found: face.sheet.found ?? "painted" };
+}
+
+/** What a form can do once it has a face: the mouths its sheet showed, its feelings with the ones it had, a gaze. */
+function canWithFace<T extends { expressions?: string[] }>(can: T, face: FaceKept): T & { mouths: string[]; expressions: string[]; gaze: true } {
+  const expressions = [...new Set([...(face.sheet.expressions ?? []), ...(can.expressions ?? [])])];
+  return { ...can, mouths: face.sheet.mouths ?? [], expressions, gaze: true };
+}
+
+const faceLine = (face: FaceKept) => `   face: ${face.sheet.mouths?.length ?? 0} mouths, ${face.sheet.expressions?.length ?? 0} feelings, it looks where it is told — film it saying a take: pva_rig_shot { role, says } or pva_stage_shot`;
 
 /** A released model's own record, or null when the folder is not one this tool made. */
 export function readReleasedForm(folder: string): ReleasedForm | null {
@@ -111,6 +148,82 @@ function nextRelease(taken: ReadonlySet<string>, formDir: string): string {
   throw new Error("no free release id: name one with `release`");
 }
 
+/**
+ * A released rig given a face: a new release of its form, a copy of the release the face was made on
+ * (found by its rig's hash) with the face added. Nothing of the first release is changed.
+ */
+async function releaseFace(
+  libraryRoot: string,
+  params: { channel: string; series: string; episode: string; character: string; face: string; form?: string; release?: string; note?: string; current?: boolean; licence?: Record<string, unknown> },
+  face: FaceKept,
+) {
+  const found = findCharacter(libraryRoot, { channel: params.channel, series: params.series }, params.character);
+  if ("missing" in found) throw new Error(`${found.missing}: make the character first (pva_create_character)`);
+  const id = found.manifest.id;
+  const formId = params.form ?? "rig";
+  const form = found.manifest.forms?.find((entry) => entry.id === formId);
+  if (!form || form.medium !== "rig-3d") throw new Error(`${id} has no rig form "${formId}" to give a face: release the rig first, or give modelPath`);
+  // Several releases may hold the same rig (a later one added clips): the newest is the one to carry on.
+  const source = [...(form.releases ?? [])].reverse().find((release) => {
+    const entry = join(found.dir, ...release.path.split("/"), release.entry ?? "rig.glb");
+    return existsSync(entry) && sha256(readFileSync(entry)) === face.sheet.rigSha256;
+  });
+  if (!source) throw new Error(`no release of ${id}'s form "${formId}" is the rig the face was made on: make the face on a released rig (pva_make_face { role }), or release the rig with its face (modelPath, face)`);
+  const from = join(found.dir, ...source.path.split("/"));
+  const sourceRecord = readReleasedForm(from);
+  if (!sourceRecord) throw new Error(`the release ${source.id} of "${formId}" has no form.json: it was not made by ${RELEASE_TOOL}`);
+  const formDir = join(found.dir, FORMS_DIR, formId);
+  const releaseId = params.release ?? nextRelease(new Set((form.releases ?? []).map((entry) => entry.id)), formDir);
+  if (!SLUG.test(releaseId)) throw new Error(`the release's id "${releaseId}" must be lowercase letters, digits and single hyphens`);
+  const folder = join(formDir, releaseId);
+  if (form.releases?.some((entry) => entry.id === releaseId) || existsSync(folder)) throw new Error(`the release "${releaseId}" of ${id}'s form "${formId}" is already there: a release is never edited`);
+
+  const work = join(formDir, `.${releaseId}.making-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  const files: ReleasedForm["files"] = [];
+  const keep = (file: string, to: string) => {
+    mkdirSync(dirname(join(work, to)), { recursive: true });
+    copyFileSync(file, join(work, to));
+    files.push({ file: to, from: relative(libraryRoot, file), sha256: sha256(readFileSync(file)) });
+  };
+  try {
+    const walk = (under: string): string[] => readdirSync(join(from, under), { withFileTypes: true })
+      .flatMap((item) => (item.isDirectory() ? walk(join(under, item.name)) : [join(under, item.name)]));
+    for (const file of walk("").sort()) if (file !== RELEASED_FORM_FILE && !file.startsWith(`face${"/"}`) && file !== "sheets/face.png" && file !== "sheets/face.json") keep(join(from, file), file);
+    const faced = keepFace(face, keep);
+    const record: ReleasedForm = { ...sourceRecord, face: faced, files, madeAt: new Date().toISOString() };
+    writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
+    renameSync(work, folder);
+    let recorded;
+    try {
+      updateCharacter(libraryRoot, found.owner, id, { form: { id: formId, can: canWithFace(form.can ?? {}, face) } });
+      recorded = releaseForm(libraryRoot, found.owner, id, {
+        form: formId, release: releaseId, entry: source.entry ?? "rig.glb",
+        madeWith: [...(source.madeWith ?? []), { tool: "pva_make_face", note: `a face added to ${source.id}` }],
+        ...(params.licence ? { licence: params.licence as unknown as FormLicence } : source.licence ? { licence: source.licence } : {}),
+        note: params.note ?? `${source.id} with a face`,
+        ...(params.current === false ? { current: false } : {}),
+      });
+    } catch (error) {
+      rmSync(folder, { recursive: true, force: true });
+      throw error instanceof CastError ? new Error(`${error.code}: ${error.message}`) : error;
+    }
+    const tree = recorded.release.tree;
+    const lines = [
+      `✅ ${found.manifest.name} (${ownerLabel(found.owner)}/${id}): "${formId}" ${releaseId} released from ${source.id} with a face — ${tree.files} files, tree ${tree.sha256.slice(0, 12)}…`,
+      faceLine(face),
+      `   in ${relative(libraryRoot, folder)}; the roles cast with ${source.id} keep it until they are cast again (pva_cast)`,
+    ];
+    return {
+      content: [{ type: "text" as const, text: lines.join("\n") }],
+      details: { folder, character: recorded.manifest, release: recorded.release, form: record } as unknown as Record<string, unknown>,
+    };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 export function registerReleaseTools(pi: ExtensionAPI): void {
   const LIBRARY_ROOT = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
 
@@ -132,7 +245,8 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       channel: Type.String({ description: "Channel slug of the episode the model was made in" }),
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
-      modelPath: Type.String({ description: "The model or the rig, episode-relative: assets/models/<id>.glb" }),
+      modelPath: Type.Optional(Type.String({ description: "The model or the rig, episode-relative: assets/models/<id>.glb. Leave it out with `face` to give an already released rig a face in a new release" })),
+      face: Type.Optional(Type.String({ description: "A face made on this rig with pva_make_face, episode-relative: artifacts/face/<name>. Released with the rig: its form can then speak, show feelings and look" })),
       character: Type.String({ description: "The character it is a form of, by id; another owner's as owner/id" }),
       form: Type.Optional(Type.String({ description: "The form's id. Default: rig for a body with a skeleton, model for one without" })),
       release: Type.Optional(Type.String({ description: "The release's id. Default: the next of v1, v2, …" })),
@@ -150,6 +264,12 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params) {
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
+      const ref = { channel: params.channel, series: params.series, episode: params.episode };
+      const face = params.face !== undefined ? await faceIn(LIBRARY_ROOT, ref, params.face) : null;
+      if (params.modelPath === undefined) {
+        if (!face) throw new Error("say what is released: a model or a rig of the episode (modelPath), or a face (face) for a rig already released");
+        return releaseFace(LIBRARY_ROOT, params as typeof params & { face: string }, face);
+      }
       const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.modelPath);
       if (!guard.allowed) throw new Error(guard.reason ?? `Model path rejected: ${params.modelPath}`);
       const modelFull = join(dir, params.modelPath);
@@ -195,6 +315,10 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         if (sheet.rigSha256 !== sha256(bytes)) throw new Error(`the rig changed since it was posed: ${shown(sheetPath)} is of another file. Run pva_rig_sheet again, look at the sheet, then release it`);
       } else if (!params.faces) {
         throw new Error("say which way the model faces in its file (`faces`: +z, +x, -x or -z): look at its preview. A model from pva_generate_model has faced +x");
+      }
+      if (face) {
+        if (!rigged) throw new Error("a face is drawn on a rig's head: this model has no skeleton");
+        if (face.sheet.rigSha256 !== sha256(bytes)) throw new Error("the face was made on another rig: make it again on this one (pva_make_face)");
       }
       if (!rigged && params.clips?.length) throw new Error("a model with no skeleton has no clips to release");
 
@@ -317,6 +441,8 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         const did = [turned, sized, movedBy].filter(Boolean).join(", ");
         makers.push({ tool: RELEASE_TOOL, note: stood.changed ? `stood: ${did}` : "it stood already: the file is as it was made" });
 
+        const faceRecord = face ? keepFace(face, (from, to) => keep(from, to)) : null;
+        if (faceRecord) makers.push({ tool: "pva_make_face", note: faceRecord.found === "painted" ? "the face found where it was painted" : faceRecord.found === "given" ? "the face placed where it was told" : "the face placed by a toy's proportions" });
         const record: ReleasedForm = {
           version: 1, tool: RELEASE_TOOL, medium, entry,
           from: { channel: params.channel, series: params.series, episode: params.episode, path: params.modelPath, sha256: sha256(bytes) },
@@ -325,6 +451,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
           ...(rigged ? { skeleton: { joints: exam.joints, kind: sheet?.rig?.skeleton ?? "unknown", influences: exam.influences } } : {}),
           clips, leftOut,
           ...(sheet ? { sheet: { poses: "sheets/poses.png", report: "sheets/sheet.json", pulled: pulledPoses } } : {}),
+          ...(faceRecord ? { face: faceRecord } : {}),
           files,
           madeAt: new Date().toISOString(),
         };
@@ -333,8 +460,9 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         renameSync(work, folder);
         let recorded;
         try {
-          const can = { ...(existing?.can ?? {}), actions: clips.map((clip) => clip.name), views: VIEWS };
-          if (can.actions.length === 0) delete (can as { actions?: string[] }).actions;
+          const plainCan = { ...(existing?.can ?? {}), actions: clips.map((clip) => clip.name), views: VIEWS };
+          if (plainCan.actions.length === 0) delete (plainCan as { actions?: string[] }).actions;
+          const can = face ? canWithFace(plainCan, face) : plainCan;
           updateCharacter(LIBRARY_ROOT, owner, id, { form: { id: formId, ...(existing ? {} : { medium }), can } });
           recorded = releaseForm(LIBRARY_ROOT, owner, id, {
             form: formId, release: releaseId, entry, madeWith: makers,
@@ -355,6 +483,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         ];
         if (rigged) lines.push(clips.length ? `   actions: ${clips.map((clip) => clip.name).join(", ")}` : "   no actions: it has no clip that was played on its sheet. It can stand");
         if (leftOut.length) lines.push(`   left out: ${leftOut.map((clip) => `${clip.name} (${clip.why})`).join(", ")}`);
+        if (face) lines.push(faceLine(face));
         if (pulledPoses.length) lines.push(`   ⚠️ on its sheet these poses pulled the surface further than a sound rig does: ${pulledPoses.join(", ")}. It was released as it is; look at sheets/poses.png`);
         if (!params.licence) lines.push("   no licence was stated: say whose it is and whether it may be published with pva_update_character before the channel is shared");
         lines.push(

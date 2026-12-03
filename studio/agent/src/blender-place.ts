@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Where the Blender tools run (ADR-0056, ADR-0057)
+// Where the Blender tools run (ADR-0056, ADR-0060)
 // ---------------------------------------------------------------------------
 // pva_stage_shot, pva_rig_shot, pva_rig_sheet and pva_blender_render run where
 // their `machine` parameter says; without it, where the series', channel's or

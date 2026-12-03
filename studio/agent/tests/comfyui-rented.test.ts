@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// pva_comfyui_run on a rented GPU (ADR-0057 phase 2b)
+// pva_comfyui_run on a rented GPU (ADR-0060 phase 2b)
 // ---------------------------------------------------------------------------
 // Against @av/machines' fake RunPod (no real cloud), a fake SSH that plays the
 // machine (the install script is captured, not run), a fake ssh tunnel, and a

@@ -29,6 +29,8 @@ import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
 import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { CLIP_NAME, resolveRig } from "./rig-source.js";
+import { rigShotFrames } from "./shot-frames.js";
+import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
 
 export const RIG_SHOT_TOOL = "pva_rig_shot";
 
@@ -59,7 +61,7 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       role: Type.Optional(Type.String({ description: "A role of the series' cast (pva_cast), in place of rigPath: the released rig the role pins is filmed" })),
       clip: Type.Optional(Type.String({ description: "One of the rig's clips, by name: the <name> of <rig>.clip.<name>.glb, or one of the actions of the role's form. Without it the character stands at rest" })),
       camera: Type.Optional(StringEnum(SHOT_CAMERAS as unknown as [ShotCamera, ...ShotCamera[]], { default: RIG_SHOT_DEFAULTS.camera, description: "Where the camera stands, seen from the body" })),
-      framing: Type.Optional(StringEnum(SHOT_FRAMINGS as unknown as [ShotFraming, ...ShotFraming[]], { default: RIG_SHOT_DEFAULTS.framing, description: "full: the whole body. medium: from the waist up. close: head and shoulders" })),
+      framing: Type.Optional(StringEnum(SHOT_FRAMINGS as unknown as [ShotFraming, ...ShotFraming[]], { default: RIG_SHOT_DEFAULTS.framing, description: "full: the whole body. medium: from the waist up. close: head and shoulders. Each holds the whole head, however big" })),
       follow: Type.Optional(Type.Boolean({ default: true, description: "The camera keeps the body in frame as it travels. false: the camera stays and the body may walk out" })),
       seconds: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: RIG_SHOT_LIMITS.seconds, description: "How long. Default: the clip once, or two seconds for a body at rest" })),
       loops: Type.Optional(Type.Integer({ minimum: 1, maximum: RIG_SHOT_LIMITS.loops, description: "How many times the clip is played, when seconds is not given" })),
@@ -69,6 +71,10 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       background: Type.Optional(Type.String({ description: `What is behind the character, as #rrggbb. Default ${RIG_SHOT_DEFAULTS.background}` })),
       ground: Type.Optional(Type.Boolean({ default: true, description: "A floor that takes the character's shadow. false: the character on the bare colour" })),
       faces: Type.Optional(StringEnum(RIG_FACINGS as unknown as [RigFacing, ...RigFacing[]], { default: "+z", description: "Which way the body faces in its file" })),
+      says: Type.Optional(Type.String({ description: "A take it says (its id in takes.json, aligned): its face moves with it, the shot lasts as long unless `seconds` says, and the take is kept beside the clip as <shotId>.speech.wav. Needs a face" })),
+      feels: Type.Optional(Type.String({ description: "Its feeling: \"happy\" or \"happy:0.8\"; with `says`, feelings over the line, \"happy@0,asking@1.6\". The faces know neutral, happy, sad, angry, surprised, asking. Needs a face" })),
+      looks: Type.Optional(Type.String({ description: "Where its eyes look: camera, left, right, up, down, up-left, up-right, down-left, down-right. Needs a face" })),
+      face: Type.Optional(Type.String({ description: "For a rig of the episode: the face made on it with pva_make_face, artifacts/face/<name>. A role wears the face released with its rig" })),
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace an existing clip of video of this shotId" })),
       machine: MACHINE_PARAM,
     }),
@@ -79,6 +85,11 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       const rig = await resolveRig(LIBRARY_ROOT, params, { role: params.role, rigPath: params.rigPath });
       if (rig.stood && params.faces !== undefined && params.faces !== "+z") throw new Error("a released rig faces +z: leave `faces` out");
       const { rigFull, rigShown, cast } = rig;
+      // Its face, when it has one: worn at rest in every shot, and moving with what it says.
+      const face = await faceOf(LIBRARY_ROOT, params, dir, rig, params.face);
+      if (!face && (params.says !== undefined || params.feels !== undefined || params.looks !== undefined)) throw noFace(cast ? `the role ${cast.role}` : rigShown);
+      const fps = params.fps ?? RIG_SHOT_DEFAULTS.fps;
+      const line = face && params.says !== undefined ? lineOf(dir, params.says, { ...(cast ? { role: cast.role } : {}), ...(params.feels ? { feels: params.feels } : {}), ...(params.looks ? { looks: `${params.looks}@0` } : {}), fps, name: `${params.shotId}.${params.says}` }) : null;
       const played = params.clip !== undefined ? rig.clip(params.clip) : null;
       const filmed = played?.full ?? rigFull;
       const filmedShown = played?.shown ?? rigShown;
@@ -88,10 +99,13 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       const request = {
         path: filmed,
         ...(params.faces ? { faces: params.faces } : {}), ...(params.camera ? { camera: params.camera } : {}), ...(params.framing ? { framing: params.framing } : {}),
-        ...(params.follow !== undefined ? { follow: params.follow } : {}), ...(params.seconds !== undefined ? { seconds: params.seconds } : {}),
+        ...(params.follow !== undefined ? { follow: params.follow } : {}),
+        ...(params.seconds !== undefined ? { seconds: params.seconds } : line ? { seconds: Math.min(line.seconds, RIG_SHOT_LIMITS.seconds) } : {}),
         ...(params.loops !== undefined ? { loops: params.loops } : {}), ...(params.width !== undefined ? { width: params.width } : {}),
         ...(params.height !== undefined ? { height: params.height } : {}), ...(params.fps !== undefined ? { fps: params.fps } : {}),
         ...(params.background ? { background: params.background } : {}), ...(params.ground !== undefined ? { ground: params.ground } : {}),
+        // After its line, the face keeps the feeling the line ended in, and where it looked.
+        ...(face ? { face: { files: face.files, rest: restOf(line && params.feels ? feelingAfter(params.feels, line.built.audioSeconds) : params.feels, params.looks), ...(line ? { frames: line.frames, at: 0 } : {}) } } : {}),
       };
       // Refused here, before Blender is started and a work folder made.
       const settings = shotSettings({ ...request, outputDir: "" });
@@ -104,17 +118,25 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
         const shot = { ...request, outputDir: join(work, "shot") };
         const { report, mediaPath, machine } = await runBlenderAt(where, "rig-shot", shot, () => rigShot(shot, signal ? { signal } : {}), {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
+          // on a rented machine, what its estimate counts: the shot's own length
+          ...(where.kind === "rented" ? { frames: rigShotFrames({ ...settings, clip: played ? filmed : null }) } : {}),
         });
         mkdirSync(videoDir, { recursive: true });
         copyFileSync(mediaPath, videoFull);
         const bytes = readFileSync(videoFull);
         const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
+        // The take, as long as the shot, beside it; and how the mouth followed it.
+        const speech = line ? `${params.shotId}.speech.wav` : null;
+        if (line) await speechTrack([{ audio: line.built.audio, at: 0 }], report.seconds, join(videoDir, speech!), signal);
+        const sync = line && report.face ? syncOf(line, report.face.areas, report.fps, 0) : null;
         writeFileSync(provenancePath, `${JSON.stringify({
           version: 1, tool: RIG_SHOT_TOOL, file: `${params.shotId}.mp4`, sha256: sha256(bytes), bytes: bytes.length,
           ...(cast ? { cast } : {}),
           rig: rigShown, rigSha256: sha256(readFileSync(rigFull)),
           ...(params.clip !== undefined ? { clip: params.clip, clipFile: filmedShown, clipSha256: sha256(readFileSync(filmed)) } : {}),
-          settings, ...report, ...(machine ? { machine } : {}), madeAt: new Date().toISOString(),
+          settings, ...report,
+          ...(face ? { face: { dir: face.shown, ...(line ? { says: line.take, timeline: line.timeline, timelineSha256: line.timelineSha256, speech, sync } : {}) } } : {}),
+          ...(machine ? { machine } : {}), madeAt: new Date().toISOString(),
         }, null, 2)}\n`);
         const moved = report.travel < 0.1 ? "on the spot" : `travelling ${report.travel} of its height${report.follow ? ", the camera with it" : ", past a camera that stays"}`;
         return {
@@ -122,6 +144,10 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
             type: "text" as const,
             text: [
               `✅ assets/video/${params.shotId}.mp4 — ${report.seconds}s, ${report.width}×${report.height} at ${report.fps} fps, ${(bytes.length / 1024 / 1024).toFixed(1)}MB, no sound`,
+              ...(line ? [`   its sound: assets/video/${speech} — the take "${line.take}" from 0 s, as long as the shot: lay it with the clip`] : []),
+              ...(line && sync ? [syncWords(line.take, sync)] : []),
+              ...(line && face ? turnedWords(cast ? cast.role : "it", line.take, report.face?.turned, report.fps, 0, line.built.audioSeconds, face.holdsTo) : []),
+              ...(face && !line ? [`   it wears its face (${face.shown}) at rest`] : []),
               ...(cast ? [`   the role ${cast.role}: ${cast.character} as "${cast.form}" ${cast.release}, as released`] : []),
               `   ${report.camera}, ${report.framing}; ` + (report.action ? `the clip ${params.clip} (${report.clipSeconds}s) played ${moved}` : "the character at rest: name a `clip` to see it move"),
               ...(report.action && report.seconds > report.clipSeconds * 1.05 && report.travel >= 0.1 ? ["   ⚠️ the clip travels and is played more than once: the body jumps back each time it repeats"] : []),

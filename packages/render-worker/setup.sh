@@ -8,7 +8,7 @@
 # sudo is needed only for apt (not as root). With passwordless sudo nothing else is required;
 # otherwise start with SETUP_SUDO_STDIN=1 and give the password on stdin's first line.
 #
-# SETUP_ROLE=blender sets up an engine for Blender jobs only (a rented GPU, ADR-0057): the libraries
+# SETUP_ROLE=blender sets up an engine for Blender jobs only (a rented GPU, ADR-0060): the libraries
 # Blender needs instead of Chrome's, the official Blender pinned in engine.env (sha256 checked) under
 # .engine/blender, NVIDIA's shader cache sized for Eevee, the dependencies (engine.sh needs tsx) and no browser.
 set -euo pipefail

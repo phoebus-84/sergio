@@ -1,0 +1,20 @@
+{
+  "name": "sergio",
+  "interface": {
+    "displayName": "Sergio"
+  },
+  "plugins": [
+    {
+      "name": "sergio",
+      "source": {
+        "source": "local",
+        "path": "./plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

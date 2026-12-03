@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Batched Qwen3-TTS on a rented GPU (ADR-0057): the pod's side of pva_synthesize_speech provider "qwen".
+"""Batched Qwen3-TTS on a rented GPU (ADR-0060): the pod's side of pva_synthesize_speech provider "qwen".
 
 The studio installs this file on the machine and runs it once per batch:
 

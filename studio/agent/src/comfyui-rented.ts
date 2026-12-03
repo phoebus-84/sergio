@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// ComfyUI workflows on a rented GPU (ADR-0055, ADR-0057)
+// ComfyUI workflows on a rented GPU (ADR-0055, ADR-0060)
 // ---------------------------------------------------------------------------
 // pva_comfyui_run with `machine` naming a rented machine (or a unit whose
 // executors.comfyui names one) sends its whole batch to ONE machine:

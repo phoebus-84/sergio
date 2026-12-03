@@ -23,7 +23,7 @@
 // A field the loader does not know is an error, so a secret pasted in by
 // mistake is reported rather than kept. Keys starting with "$" are comments.
 //
-// A machine with `provision` is rented (ADR-0057): it has no address until a
+// A machine with `provision` is rented (ADR-0060): it has no address until a
 // provider starts it, so it has no `ssh`, and it is never routed to by
 // `prefer` or by a service search. It is used only when a tool names it.
 
@@ -99,7 +99,7 @@ export interface Machine {
   name: string;
   /** What ssh connects to: an alias of ~/.ssh/config or [user@]host. Empty for a rented machine: its address comes from its lease. */
   ssh: string;
-  /** How to rent it, when it is rented (ADR-0057). */
+  /** How to rent it, when it is rented (ADR-0060). */
   provision?: Provision;
   note?: string;
   roles: { [R in Role]?: RoleSettings[R] };

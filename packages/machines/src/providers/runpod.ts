@@ -7,11 +7,11 @@
 // and only ever sent in the Authorization header.
 
 import { MachineError } from "../errors.js";
-import { environment, flag, matching, oneOf, positiveInteger, text, texts, url } from "../fields.js";
+import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
   instanceName, NAME_PREFIX, realSleep, said,
-  type Created, type HttpClient, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started,
+  type Created, type HttpClient, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StopTarget,
 } from "../provision.js";
 
 export const RUNPOD_API = "https://api.runpod.io/v2";
@@ -45,7 +45,7 @@ export interface RunPodProvision extends Provision {
   graphics?: boolean;
   /** The SSH user. Default root. */
   user?: string;
-  /** The API's base URL. */
+  /** The API's base URL (https: the key is sent to it). Recorded in each lease, which is stopped through it. */
   api?: string;
 }
 
@@ -67,13 +67,18 @@ function credential(env: Record<string, string | undefined>): string {
   return key;
 }
 
+/** The API base a block names, without a trailing slash. */
+const baseOf = (spec: RunPodProvision) => (spec.api ?? RUNPOD_API).replace(/\/$/, "");
+
 function client(deps: ProvisionerDeps) {
   const fetch: HttpClient = deps.fetch ?? (globalThis.fetch as unknown as HttpClient);
   const env = deps.env ?? process.env;
-  return async (spec: RunPodProvision, method: string, path: string, body?: unknown, signal?: AbortSignal) => {
+  return async (base: string, method: string, path: string, body?: unknown, signal?: AbortSignal) => {
+    // the key goes only over https, whatever a file or a lease says
+    if (!/^https:\/\//i.test(base)) throw new MachineError("provider-failed", `RunPod's API must be an https URL (the key is sent to it), not ${said(base, 80)}`);
     const headers: Record<string, string> = { Authorization: `Bearer ${credential(env)}` };
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const response = await fetch(`${(spec.api ?? RUNPOD_API).replace(/\/$/, "")}${path}`, {
+    const response = await fetch(`${base}${path}`, {
       method,
       headers,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -95,6 +100,12 @@ function client(deps: ProvisionerDeps) {
 }
 
 const priceOf = (pod: Pod) => Number(pod.cost ?? pod.costPerHr);
+const ended = (pod: Pod | null | undefined) => /^(TERMINATED|DELETED)$/i.test(String(pod?.desiredStatus ?? ""));
+const podsOf = (json: unknown): Pod[] => {
+  const raw = json as Pod[] | { pods?: Pod[]; items?: Pod[]; data?: Pod[] } | null;
+  return Array.isArray(raw) ? raw : (raw?.pods ?? raw?.items ?? raw?.data ?? []);
+};
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The place a RunPod image is recorded for: images are pulled from a registry, the same in every data centre. */
 export const RUNPOD_IMAGE_PLACE = "runpod";
@@ -123,18 +134,38 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const sleep = deps.sleep ?? realSleep;
   const log = deps.log ?? (() => undefined);
 
-  const stop = async (instance: { id: string }, block: Provision): Promise<void> => {
+  /**
+   * Whether the account's list of pods at `base` still shows `id`. A 404 on
+   * one pod means gone only when the list, read at the same address, agrees:
+   * a wrong address answers 404 to everything.
+   */
+  const stillListed = async (base: string, id: string): Promise<boolean> => {
+    const listed = await api(base, "GET", "/pods");
+    if (listed.status !== 200) {
+      throw new MachineError("stop-unverified", `RunPod answered 404 for pod ${id} at ${base}, and the list of pods could not be read there (${listed.status}): check it in RunPod`);
+    }
+    return podsOf(listed.json).some((p) => p.id === id && !ended(p));
+  };
+
+  const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
     const spec = block as RunPodProvision;
-    const deleted = await api(spec, "DELETE", `/pods/${encodeURIComponent(instance.id)}`);
-    if (![200, 202, 204, 404].includes(deleted.status)) {
+    // the address it was created through, as its lease recorded it; the file's only for a lease from before
+    const base = (instance.endpoint ?? baseOf(spec)).replace(/\/$/, "");
+    const path = `/pods/${encodeURIComponent(instance.id)}`;
+    const deleted = await api(base, "DELETE", path);
+    if (deleted.status === 404) {
+      if (!(await stillListed(base, instance.id))) return;
+      throw new MachineError("stop-unverified", `RunPod answered 404 to deleting pod ${instance.id} at ${base} but still lists it: check it in RunPod`);
+    }
+    if (![200, 202, 204].includes(deleted.status)) {
       throw new MachineError("provider-failed", `RunPod did not delete pod ${instance.id} (${deleted.status}${deleted.detail ? `: ${deleted.detail}` : ""})`);
     }
     let last = 0;
     for (let i = 0; i < GONE_TRIES; i++) {
-      const pod = await api(spec, "GET", `/pods/${encodeURIComponent(instance.id)}`);
+      const pod = await api(base, "GET", path);
       last = pod.status;
-      if (pod.status === 404) return;
-      if (pod.status === 200 && /^(TERMINATED|DELETED)$/i.test(String((pod.json as Pod | null)?.desiredStatus ?? ""))) return;
+      if (pod.status === 404 && !(await stillListed(base, instance.id))) return;
+      if (pod.status === 200 && ended(pod.json as Pod | null)) return;
       await sleep(POLL_MS);
     }
     throw new MachineError("stop-unverified", `RunPod pod ${instance.id} still answers (${last}) after it was deleted: check it in RunPod`);
@@ -145,6 +176,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     async start(block, options): Promise<Started> {
       const spec = block as RunPodProvision;
       if (!options.publicKey) throw new MachineError("provider-failed", "a RunPod pod needs the SSH public key to let in (none was given)");
+      const base = baseOf(spec);
       const recorded = asksForRecordedImage(spec.image) ? options.imageFor?.(RUNPOD_IMAGE_PLACE) : undefined;
       const image: ChosenImage = !asksForRecordedImage(spec.image)
         ? { id: spec.image!, source: "declared" }
@@ -155,7 +187,8 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       let priceOnly = true;
       for (const type of spec.gpuTypes) {
         options.signal?.throwIfAborted();
-        const made = await api(spec, "POST", "/pods", podRequest(spec, image.id, type, options.machine, options.publicKey), options.signal);
+        // never aborted: a create RunPod accepted names its pod only in the answer; an abort is honoured once it is recorded
+        const made = await api(base, "POST", "/pods", podRequest(spec, image.id, type, options.machine, options.publicKey));
         if (made.status !== 200 && made.status !== 201) {
           priceOnly = false;
           skipped.push({ what: type, reason: `no stock (${made.status}${made.detail ? `: ${made.detail}` : ""})` });
@@ -164,7 +197,8 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
         }
         const pod = (made.json ?? {}) as Pod;
         if (!pod.id) throw new MachineError("provider-failed", `RunPod created a pod but did not say its id (${made.status})`);
-        const created: Created = { id: pod.id, type, pricePerHour: priceOf(pod), ...(pod.dataCenterId ? { region: pod.dataCenterId } : {}) };
+        const created: Created = { id: pod.id, type, pricePerHour: priceOf(pod), ...(pod.dataCenterId ? { region: pod.dataCenterId } : {}), endpoint: base };
+        // RunPod says a pod's price only once it exists: a refused one lives a few seconds
         const refuse = !(created.pricePerHour > 0)
           ? "RunPod did not say its price"
           : created.pricePerHour > spec.maxPerHour
@@ -175,16 +209,31 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
         if (refuse) {
           if (!refuse.startsWith("costs")) priceOnly = false;
           log(`runpod: ${type}: ${refuse}; deleting pod ${pod.id}`);
-          await stop(created, spec);
+          try {
+            await stop(created, spec);
+          } catch (stopError) {
+            // never lose it: a lease names it (the start's caller tries the delete again, leftovers() finds it)
+            let kept = "";
+            if (options.onCreated) {
+              try {
+                await options.onCreated(created);
+                kept = "; a lease was written for it";
+              } catch (writeError) {
+                kept = `; and no lease could be written for it (${message(writeError)})`;
+              }
+            }
+            throw new MachineError("lease-left", `RunPod pod ${pod.id} (${type}) was refused (${refuse}) and could not be deleted (${message(stopError)})${kept}: check it in RunPod`);
+          }
           skipped.push({ what: type, reason: refuse });
           continue;
         }
-        await options.onCreated?.(created);
-        log(`runpod: pod ${pod.id}: ${type}, ${pod.gpu?.vcpuCount ?? "?"} vCPU, ${pod.dataCenterId ?? "?"}, ${created.pricePerHour} $/h; waiting for its SSH address`);
         try {
+          // inside the try: a lease that cannot be written still deletes the pod
+          await options.onCreated?.(created);
+          log(`runpod: pod ${pod.id}: ${type}, ${pod.gpu?.vcpuCount ?? "?"} vCPU, ${pod.dataCenterId ?? "?"}, ${created.pricePerHour} $/h; waiting for its SSH address`);
           for (let i = 0; i < ADDRESS_TRIES; i++) {
             options.signal?.throwIfAborted();
-            const now = await api(spec, "GET", `/pods/${encodeURIComponent(pod.id)}`, undefined, options.signal);
+            const now = await api(base, "GET", `/pods/${encodeURIComponent(pod.id)}`, undefined, options.signal);
             const direct = (now.json as Pod | null)?.ssh?.direct;
             if (direct?.host && direct.port) {
               return { ...created, address: { host: direct.host, port: Number(direct.port), user: spec.user ?? "root" }, image, skipped };
@@ -204,12 +253,10 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     stop,
     async list(block): Promise<RentedInstance[]> {
       const spec = block as RunPodProvision;
-      const listed = await api(spec, "GET", "/pods");
+      const listed = await api(baseOf(spec), "GET", "/pods");
       if (listed.status !== 200) throw new MachineError("provider-failed", `RunPod did not list the pods (${listed.status}${listed.detail ? `: ${listed.detail}` : ""})`);
-      const raw = listed.json as Pod[] | { pods?: Pod[]; items?: Pod[]; data?: Pod[] } | null;
-      const pods = Array.isArray(raw) ? raw : (raw?.pods ?? raw?.items ?? raw?.data ?? []);
-      return pods
-        .filter((p) => p.id && (p.name ?? "").startsWith(NAME_PREFIX) && !/^(TERMINATED|DELETED)$/i.test(p.desiredStatus ?? ""))
+      return podsOf(listed.json)
+        .filter((p) => p.id && (p.name ?? "").startsWith(NAME_PREFIX) && !ended(p))
         .map((p) => ({
           id: p.id!,
           machine: p.name!.slice(NAME_PREFIX.length),
@@ -238,7 +285,7 @@ export const runpod: ProviderDefinition = {
     minCudaVersion: matching(/^\d+\.\d+$/, "a CUDA version (12.8)"),
     graphics: flag,
     user: text,
-    api: url,
+    api: secureUrl,
   },
   required: ["gpuTypes", "diskGb"],
   check(block) {

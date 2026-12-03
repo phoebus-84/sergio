@@ -143,11 +143,11 @@ export async function fakeRender(o: RenderTimelineOptions): Promise<RenderResult
   return { path: o.outputPath, durationSeconds: 2, sizeBytes: video.length, hash: sha256(video), kits: [], profile: "test", loudness: null };
 }
 
-/** Draws "segment <i> by <name>" files, one per segment asked for. */
+/** Draws "segment <i> by <name>" files, one per segment asked for; segments are as long as the composer's. */
 export function fakeDraw(name: string) {
   return async (o: DrawSegmentsOptions): Promise<DrawSegmentsResult> => {
     const timeline = o.timeline as { durationInFrames: number; fps: number };
-    const totalSegments = Math.ceil(timeline.durationInFrames / timeline.fps);
+    const totalSegments = Math.ceil(timeline.durationInFrames / (o.segmentFrames ?? timeline.fps));
     mkdirSync(o.dir, { recursive: true });
     const segments = o.segments.map((index) => {
       const bytes = Buffer.from(`[segment ${index} by ${name}${o.audio ? " +audio" : ""}]`);

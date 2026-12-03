@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Qwen3-TTS on a rented GPU, many lines in one machine run (ADR-0057)
+// Qwen3-TTS on a rented GPU, many lines in one machine run (ADR-0060)
 // ---------------------------------------------------------------------------
 // pva_synthesize_speech with provider "qwen" and a rented machine (named by the
 // call, or the unit's executors.speech) speaks a whole list of lines on ONE
@@ -97,7 +97,7 @@ export function qwenInstallScript(repos: readonly string[], qwenTts: string): st
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
   return [
     "#!/usr/bin/env bash",
-    "# Qwen3-TTS for a batch of lines (ADR-0057): written by studio/agent/src/qwen-rented.ts.",
+    "# Qwen3-TTS for a batch of lines (ADR-0060): written by studio/agent/src/qwen-rented.ts.",
     "set -u",
     "exec 1>&2",
     "T0=$(date +%s); say() { echo \"[qwen-tts +$(( $(date +%s) - T0 ))s] $*\"; }",
