@@ -52,7 +52,8 @@ export interface SkillCatalog {
  */
 export async function discoverSkills(options: { libraryRoot?: string; builtInPath?: string } = {}): Promise<SkillCatalog> {
   const libraryRoot = options.libraryRoot ?? (await resolveConfig()).libraryRoot;
-  const builtInPath = options.builtInPath ?? fileURLToPath(new URL("../../../.pi/skills/", import.meta.url));
+  // The producer's skills as compose bundles them for the plugin (tools/plugin.mjs).
+  const builtInPath = options.builtInPath ?? fileURLToPath(new URL("../../../plugin/skills/", import.meta.url));
 
   const allSkills: SkillDescriptor[] = [];
 

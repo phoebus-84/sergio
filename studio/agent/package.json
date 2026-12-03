@@ -22,7 +22,7 @@
       "./extensions"
     ],
     "skills": [
-      "./skills"
+      "../../plugin/skills"
     ]
   },
   "files": [
@@ -59,6 +59,7 @@
   },
   "dependencies": {
     "@av/blender": "workspace:*",
+    "@av/face": "workspace:*",
     "@av/terminal-recorder": "workspace:*",
     "@av/archive-media": "workspace:*",
     "@av/audio-edit": "workspace:*",
@@ -74,6 +75,7 @@
     "@av/machines": "workspace:*",
     "@av/elevenlabs": "workspace:*",
     "@av/fal-media": "workspace:*",
+    "@av/worldlabs-atlas": "workspace:*",
     "@studio/contracts": "workspace:*",
     "@studio/episode": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.1",

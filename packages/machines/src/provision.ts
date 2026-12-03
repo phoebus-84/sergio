@@ -1,4 +1,4 @@
-// Rented machines (ADR-0057): a machine of the file with a `provision` block
+// Rented machines (ADR-0060): a machine of the file with a `provision` block
 // has no address until a provider starts it, costs money every second it
 // lives, and is deleted when its work is done. A provider is one module behind
 // the `Provisioner` interface, registered by name in providers.ts; the file's

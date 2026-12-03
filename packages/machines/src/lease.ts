@@ -377,7 +377,8 @@ export async function withRentedMachine<T>(
     if (rented) stopOnce().catch(() => undefined);
     onTimeout(timedOut);
   }, maxSeconds * 1000);
-  timer?.unref?.();
+  // not unref'd: while a machine is rented the limit must fire, even when nothing else keeps the process alive
+  // (work waiting on a remote answer has no handle of its own); the finally below clears it
   const inTime = <R>(step: Promise<R>): Promise<R> => (timer ? Promise.race([step, late]) : step);
 
   let failure: unknown = null;

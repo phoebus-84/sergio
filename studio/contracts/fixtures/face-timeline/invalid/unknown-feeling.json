@@ -1,0 +1,11 @@
+{
+  "expect": "expression-name",
+  "base": "greeting.json",
+  "patch": [
+    {
+      "op": "replace",
+      "path": "/expressions/0/name",
+      "value": "puzzled"
+    }
+  ]
+}

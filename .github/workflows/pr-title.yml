@@ -1,0 +1,30 @@
+name: PR title
+
+# A pull request's title is its squash commit on main and its line in the
+# changelog: it must be conventional (docs/contributing.md#releases). The ruleset
+# on main requires this check.
+#
+# pull_request, not pull_request_target: GitHub does not run the latter on a
+# public repository unless an Actions policy allows it. A pull request could
+# therefore change this check, and that change shows in its diff.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    name: PR title
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/check-pr-title.mjs
+          sparse-checkout-cone-mode: false
+      # The title reaches the script as data only, never as shell text.
+      - run: node tools/check-pr-title.mjs
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
