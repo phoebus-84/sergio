@@ -39,9 +39,8 @@ They cost money every second they live.
 ## Which machine for which job
 
 The measured table — job, machine, time with the machine up, cost, the fixed workstation's
-time, fal's price — is [docs/notes/cloud-machines.md](../../docs/notes/cloud-machines.md)
-Read it before choosing. In
-short: GPU models (ACE music, LivePortrait, Wan, Animate, Qwen3-TTS, Blender Cycles) go to
+time, fal's price — is [docs/notes/cloud-machines.md](../../docs/notes/cloud-machines.md).
+Read it before choosing. In short: GPU models (ACE music, LivePortrait, Wan, Animate, Qwen3-TTS, Blender Cycles) go to
 a RunPod pod, the cheapest GPU that holds the model; long CPU renders, and Remotion batches too big for the fixed
 workstation, go to an AWS c8a spot instance (fast cores, not a GPU); MiniMax H3 only through fal.
 
@@ -116,7 +115,8 @@ run still needs the operator's approval with its estimate and cap, as above.
 Speech, ComfyUI workflows, Wan/Animate, LivePortrait and ACE do not run on a rented machine
 through the tools yet. Tell the operator, and run them where the tools can (this machine,
 a fixed workstation, fal).
-- At the end, check nothing of yours is left running and say what it cost.
+
+At the end, check nothing of yours is left running and say what it cost.
 
 ## Looking for better machines
 
