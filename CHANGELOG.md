@@ -5,6 +5,13 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.4.1](https://github.com/phoebus-84/sergio/compare/v0.4.0...v0.4.1) (2026-12-03)
+
+
+### Added
+
+* one line installs Sergio at its newest release, and sergio update keeps it there ([#158](https://github.com/phoebus-84/sergio/issues/158)) ([1338e66](https://github.com/phoebus-84/sergio/commit/1338e66397b66725c319016410beaa785446510a))
+
 ## [0.4.0](https://github.com/phoebus-84/sergio/compare/v0.3.0...v0.4.0) (2026-12-03)
 
 Sergio leaves its own repository: it installs into a studio folder of yours,
