@@ -51,11 +51,15 @@ not work on anyone's library.
 ## Issues from Sergio
 
 Sergio, in alpha users' studios, drafts issues with `pva_report_issue`; they
-end "Drafted by Sergio". Reproduce one in a test first, then fix it, add a
-line to `CHANGELOG.md`, and name the issue in the commit.
+end "Drafted by Sergio". Reproduce one in a test first, then fix it, and
+name the issue in the commit and in the pull request.
 
 ## Commits
 
 `type(scope): what changed`, one concern per commit; the body says what was
-wrong and what holds now. Anything a person notices goes under *Unreleased* in
-`CHANGELOG.md`. Releases: [contributing](docs/contributing.md#releases).
+wrong and what holds now. A pull request's title is a conventional commit
+subject too (the *PR title* check holds it): it becomes the squash commit on
+`main` and the changelog's line, so write it for a reader who does not know
+the code, with `!` for a change that needs action. Pull requests do not edit
+`CHANGELOG.md`; releases are cut by merging the release pull request.
+[contributing](docs/contributing.md#releases).
