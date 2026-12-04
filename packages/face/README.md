@@ -28,8 +28,8 @@ const prop = kitFace(track, 30, 1.5);  // { fps, from, frames }: a vector kit's 
 ```
 
 Who draws the frames is not this package's business: `@av/blender` draws them
-on a rigged head, the kit `interprete@1.2.0` of `@av/remotion-composer` on its
-SVG figure.
+on a rigged head; a vector figure is a channel's own kit, which takes them as
+its `face` prop.
 
 ## What it holds
 
