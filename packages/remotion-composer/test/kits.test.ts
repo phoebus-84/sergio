@@ -22,6 +22,16 @@ const LOCK_BASE = process.env.KITS_LOCK_BASE ?? 'origin/main';
  * the same code, sealed there. Only these may go from the lock.
  */
 const MOVED_OUT = new Set(['brand-mark@1.0.0', 'interprete@1.0.0', 'lower-third@1.0.0', 'museum-hall@1.0.0', 'room-effect@1.0.0', 'title-chip@1.0.0', 'verse-plate@1.0.0']);
+/**
+ * Released versions of one format's kits, retired from the application with the format (ADR-0061):
+ * the application keeps only generic kits. Only these, and those moved out, may go from the lock.
+ */
+const RETIRED = new Set([
+  'block-title@1.0.0', 'cards@1.0.0', 'chapter-opener@1.0.0', 'cover@1.0.0', 'figure-title@1.0.0', 'interlinear@1.0.0',
+  'interprete@1.1.0', 'interprete@1.2.0', 'merge@1.0.0', 'monitor-wall@1.0.0', 'oxymoron@1.0.0', 'panel@1.0.0', 'panel@1.1.0',
+  'progress@1.0.0', 'rhymes@1.0.0', 'room@1.0.0', 'simile@1.0.0', 'stack@1.0.0', 'story-fx@1.0.0', 'summary@1.0.0',
+  'syllables@1.0.0', 'text-stack@1.0.0', 'timeline@1.0.0', 'verse-bar@1.0.0', 'warp@1.0.0', 'word-tracks@1.0.0',
+]);
 
 describe('kit versions', () => {
   for (const kit of KIT_VERSIONS) {
@@ -83,7 +93,7 @@ describe('kit versions', () => {
     if (base.status !== 0) return t.skip(`no kits.lock.json on ${LOCK_BASE}`);
     const released = JSON.parse(base.stdout) as Record<string, string>;
     for (const [id, hash] of Object.entries(released)) {
-      if (MOVED_OUT.has(id) && lock[id] === undefined) continue;
+      if ((MOVED_OUT.has(id) || RETIRED.has(id)) && lock[id] === undefined) continue;
       assert.equal(lock[id], hash, `${id} was released on ${LOCK_BASE}: its lock entry and file must not change or go away`);
     }
   });
