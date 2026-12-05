@@ -100,16 +100,13 @@ test("goes on when the machine check finds something missing, and says so", (t) 
   assert.match(run.stdout + run.stderr, /bun run doctor/);
 });
 
-test("runs on Windows in Git Bash, says Linux is experimental, and refuses other systems", (t) => {
-  const f = fixture(t);
-  const windows = install(f, [`--dir=${join(f.dir, "sergio")}`, "--no-studio"], { STUB_UNAME: "MINGW64_NT-10.0-26100" });
-  assert.equal(windows.status, 0, windows.stderr);
-  assert.doesNotMatch(windows.stderr, /not supported|experimental/i);
-
-  const l = fixture(t);
-  const linux = install(l, [`--dir=${join(l.dir, "sergio")}`, "--no-studio"], { STUB_UNAME: "Linux" });
-  assert.equal(linux.status, 0, linux.stderr);
-  assert.match(linux.stdout + linux.stderr, /experimental/i);
+test("runs on macOS, Linux and Windows in Git Bash without a warning about the system, and refuses others", (t) => {
+  for (const system of ["Darwin", "Linux", "MINGW64_NT-10.0-26100"]) {
+    const f = fixture(t);
+    const run = install(f, [`--dir=${join(f.dir, "sergio")}`, "--no-studio"], { STUB_UNAME: system });
+    assert.equal(run.status, 0, `${system}: ${run.stderr}`);
+    assert.doesNotMatch(run.stderr, /not supported|experimental|not been tried/i, system);
+  }
 
   const g = fixture(t);
   const other = install(g, [`--dir=${join(g.dir, "sergio")}`], { STUB_UNAME: "SunOS" });

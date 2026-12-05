@@ -13,8 +13,8 @@
 #                 [--ref=vX.Y.Z] [--no-studio]
 #
 # What it does, and nothing else:
-#   1. checks the system (macOS, Windows in Git Bash; Linux is experimental)
-#      and the runtimes (mise, or Node 22+ and Bun);
+#   1. checks the system (macOS, Linux, Windows in Git Bash) and the
+#      runtimes (mise, or Node 22+ and Bun);
 #   2. clones Sergio into --dir at the newest release tag (or --ref), or, when
 #      --dir is a checkout it made before, runs `sergio update` there;
 #   3. installs the runtimes (mise install) and the dependencies (bun install);
@@ -58,17 +58,8 @@ case "$LIBRARY" in "~"/*) LIBRARY="$HOME/${LIBRARY#"~/"}" ;; esac
 
 os="$(uname -s)"
 case "$os" in
-  Darwin)
-    [ "$(uname -m)" = "arm64" ] || warn "macOS on Intel should work, but only Apple Silicon has been tried."
-    ;;
-  Linux)
-    warn "Linux is experimental: the tests run there, a whole production has not been made there yet."
-    ;;
-  MINGW*|MSYS*|CYGWIN*)
-    ;;
-  *)
-    die "$os is not supported. Sergio runs on macOS, on Windows (in Git Bash) and on Linux (experimental)."
-    ;;
+  Darwin|Linux|MINGW*) ;;  # MINGW: Git Bash, the Windows shell CI measures
+  *) die "$os is not supported. Sergio installs on macOS, on Linux and on Windows in Git Bash." ;;
 esac
 
 command -v git >/dev/null 2>&1 || die "git is needed: install it, then run this again."
