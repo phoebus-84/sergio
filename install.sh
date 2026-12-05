@@ -86,6 +86,7 @@ fi
 
 # Run a tool with the checkout's runtimes. Its stdin is /dev/null: under
 # `curl … | sh` this script is stdin, and a tool reading it would eat the rest.
+# bin/sergio goes through node, not its #! line, which mise on Windows cannot run.
 in_checkout() {
   if [ "$MISE" = 1 ]; then (cd "$DIR" && mise exec -- "$@") </dev/null; else (cd "$DIR" && "$@") </dev/null; fi
 }
@@ -97,7 +98,7 @@ if [ -e "$DIR" ]; then
   [ -x "$DIR/bin/sergio" ] && [ -d "$DIR/.git" ] || die "$DIR is there and is not a Sergio checkout: choose another --dir."
   say "Sergio is already in $DIR: updating it."
   [ "$MISE" = 1 ] && mise trust --quiet "$DIR/mise.toml" </dev/null >/dev/null 2>&1 || true
-  in_checkout "$DIR/bin/sergio" update
+  in_checkout node "$DIR/bin/sergio" update
 else
   say "Getting Sergio into $DIR …"
   git clone --quiet "$REPO" "$DIR" </dev/null
@@ -133,9 +134,9 @@ fi
 say ""
 if [ "$MAKE_STUDIO" = 1 ]; then
   if [ -n "$LIBRARY" ]; then
-    in_checkout "$DIR/bin/sergio" init "$STUDIO" "--library=$LIBRARY"
+    in_checkout node "$DIR/bin/sergio" init "$STUDIO" "--library=$LIBRARY"
   else
-    in_checkout "$DIR/bin/sergio" init "$STUDIO"
+    in_checkout node "$DIR/bin/sergio" init "$STUDIO"
   fi
   say ""
   say "Put your keys (FAL_KEY, …) in $STUDIO/.env, then start Sergio:"

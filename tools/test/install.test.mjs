@@ -44,6 +44,8 @@ function fixture(t) {
   mkdirSync(stubs);
   script(join(stubs, "uname"), `if [ "$1" = "-m" ]; then echo arm64; else echo "\${STUB_UNAME:-Darwin}"; fi`);
   script(join(stubs, "mise"), `echo "mise $*" >> "${log}"\nif [ "$1" = "exec" ]; then shift; [ "$1" = "--" ] && shift; exec "$@"; fi\nexit 0`);
+  // bin/sergio runs through node: the stand-in node records it, and runs anything else.
+  script(join(stubs, "node"), `if [ "\${1##*/}" = sergio ]; then shift; echo "sergio $*" >> "${log}"; exit 0; fi\nexec "${process.execPath}" "$@"`);
   script(join(stubs, "bun"), `echo "bun $*" >> "${log}"\nif [ "$1 $2" = "run doctor" ]; then exit \${STUB_DOCTOR_STATUS:-0}; fi`);
   return { dir, log, remote, stubs };
 }
