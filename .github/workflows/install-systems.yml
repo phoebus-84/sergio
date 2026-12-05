@@ -1,0 +1,98 @@
+name: Install on each system
+
+# The one-line installer and the first render, on each system the install
+# guide names, measured rather than assumed: the job summary records how long
+# each step took, and the render and its audit are kept as artifacts.
+# It installs the newest release, as a user's `curl … | sh` does, with this
+# branch's install.sh. FFmpeg comes from each system's package manager, as
+# the quick start tells a user to get it.
+
+on:
+  pull_request:
+    paths:
+      - install.sh
+      - .github/workflows/install-systems.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x64", os: ubuntu-latest, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
+          - { name: "Linux arm64", os: ubuntu-24.04-arm, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
+          - { name: "macOS Apple Silicon", os: macos-latest, ffmpeg: "brew install ffmpeg" }
+          - { name: "macOS Intel", os: macos-15-intel, ffmpeg: "brew install ffmpeg" }
+          - { name: "Windows x64 (Git Bash)", os: windows-latest, ffmpeg: "choco install ffmpeg -y --no-progress" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: FFmpeg
+        run: |
+          ${{ matrix.ffmpeg }}
+          ffmpeg -hide_banner -version | head -1
+
+      - name: Install (install.sh)
+        run: |
+          base="$(cd "$RUNNER_TEMP" && pwd)"
+          echo "BASE=$base" >> "$GITHUB_ENV"
+          start=$(date +%s)
+          sh ./install.sh --dir="$base/sergio" --studio="$base/sergio-studio"
+          echo "INSTALL_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: First render (bun run demo:render)
+        run: |
+          cd "$BASE/sergio"
+          start=$(date +%s)
+          bun run demo:render
+          echo "RENDER_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Second render, browser already downloaded
+        run: |
+          cd "$BASE/sergio"
+          start=$(date +%s)
+          bun run demo:render
+          echo "RERENDER_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+
+      - name: Summary
+        if: always()
+        run: |
+          release="$(git -C "$BASE/sergio" describe --tags 2>/dev/null || echo '?')"
+          {
+            echo "### ${{ matrix.name }} ($(uname -sm))"
+            echo
+            echo "| Step | Seconds |"
+            echo "|---|---|"
+            echo "| install.sh ($release) | ${INSTALL_SECONDS:-failed} |"
+            echo "| first render, with the browser download | ${RENDER_SECONDS:-failed} |"
+            echo "| second render | ${RERENDER_SECONDS:-failed} |"
+            echo
+            echo "$(ffmpeg -hide_banner -version 2>/dev/null | head -1) · node $(node --version) · bun $(bun --version) · $(getconf _NPROCESSORS_ONLN 2>/dev/null || echo "$NUMBER_OF_PROCESSORS") CPUs"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: first-render-${{ matrix.os }}
+          path: |
+            ${{ env.BASE }}/sergio/library/_demos/*/hello.mp4
+            ${{ env.BASE }}/sergio/library/_demos/*/audit.json
+          if-no-files-found: warn
+          retention-days: 14

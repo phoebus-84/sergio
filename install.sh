@@ -13,8 +13,8 @@
 #                 [--ref=vX.Y.Z] [--no-studio]
 #
 # What it does, and nothing else:
-#   1. checks the system (macOS, Windows in Git Bash, WSL2; Linux is
-#      experimental) and the runtimes (mise, or Node 22+ and Bun);
+#   1. checks the system (macOS, Windows in Git Bash; Linux is experimental)
+#      and the runtimes (mise, or Node 22+ and Bun);
 #   2. clones Sergio into --dir at the newest release tag (or --ref), or, when
 #      --dir is a checkout it made before, runs `sergio update` there;
 #   3. installs the runtimes (mise install) and the dependencies (bun install);
@@ -62,15 +62,12 @@ case "$os" in
     [ "$(uname -m)" = "arm64" ] || warn "macOS on Intel should work, but only Apple Silicon has been tried."
     ;;
   Linux)
-    case "$(uname -r)" in
-      *[Mm]icrosoft*) warn "WSL2 works, but Sergio runs faster on Windows itself: run this in Git Bash there." ;;
-      *) warn "Linux is experimental: the tests run there, a whole production has not been made there yet." ;;
-    esac
+    warn "Linux is experimental: the tests run there, a whole production has not been made there yet."
     ;;
   MINGW*|MSYS*|CYGWIN*)
     ;;
   *)
-    die "$os is not supported. Sergio runs on macOS, on Windows (in Git Bash, or WSL2) and on Linux (experimental)."
+    die "$os is not supported. Sergio runs on macOS, on Windows (in Git Bash) and on Linux (experimental)."
     ;;
 esac
 

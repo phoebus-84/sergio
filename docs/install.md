@@ -14,12 +14,10 @@ folder is Sergio, with its tools and skills; a session in the checkout is not.
 |---|---|
 | macOS on Apple Silicon | tried: where Sergio is made and used |
 | macOS on Intel | should work, not tried |
-| Windows | tried: runs best natively, with the installer in Git Bash |
-| Windows with WSL2 | tried: works, but slower than native Windows |
 | Linux (x86_64, arm64) | experimental: the tests run there, a whole production has not been made there yet |
+| Windows | not supported (WSL2 not tried) |
 
-One line installs it (on Windows, in Git Bash, which comes with
-[Git for Windows](https://git-scm.com/downloads/win)):
+One line installs it:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh | sh

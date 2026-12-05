@@ -42,7 +42,7 @@ function fixture(t) {
 
   const stubs = join(dir, "stubs");
   mkdirSync(stubs);
-  script(join(stubs, "uname"), `case "$1" in -m) echo arm64 ;; -r) echo "\${STUB_UNAME_R:-25.0.0}" ;; *) echo "\${STUB_UNAME:-Darwin}" ;; esac`);
+  script(join(stubs, "uname"), `if [ "$1" = "-m" ]; then echo arm64; else echo "\${STUB_UNAME:-Darwin}"; fi`);
   script(join(stubs, "mise"), `echo "mise $*" >> "${log}"\nif [ "$1" = "exec" ]; then shift; [ "$1" = "--" ] && shift; exec "$@"; fi\nexit 0`);
   script(join(stubs, "bun"), `echo "bun $*" >> "${log}"\nif [ "$1 $2" = "run doctor" ]; then exit \${STUB_DOCTOR_STATUS:-0}; fi`);
   return { dir, log, remote, stubs };
@@ -98,20 +98,14 @@ test("goes on when the machine check finds something missing, and says so", (t) 
   assert.match(run.stdout + run.stderr, /bun run doctor/);
 });
 
-test("runs on Windows in Git Bash, says WSL2 is slower and Linux experimental, and refuses other systems", (t) => {
+test("runs on Windows in Git Bash, says Linux is experimental, and refuses other systems", (t) => {
   const f = fixture(t);
   const windows = install(f, [`--dir=${join(f.dir, "sergio")}`, "--no-studio"], { STUB_UNAME: "MINGW64_NT-10.0-26100" });
   assert.equal(windows.status, 0, windows.stderr);
   assert.doesNotMatch(windows.stderr, /not supported|experimental/i);
 
-  const w = fixture(t);
-  const wsl = install(w, [`--dir=${join(w.dir, "sergio")}`, "--no-studio"], { STUB_UNAME: "Linux", STUB_UNAME_R: "6.6.87.2-microsoft-standard-WSL2" });
-  assert.equal(wsl.status, 0, wsl.stderr);
-  assert.match(wsl.stderr, /WSL2 works/);
-  assert.doesNotMatch(wsl.stderr, /experimental/i);
-
   const l = fixture(t);
-  const linux = install(l, [`--dir=${join(l.dir, "sergio")}`, "--no-studio"], { STUB_UNAME: "Linux", STUB_UNAME_R: "6.8.0-generic" });
+  const linux = install(l, [`--dir=${join(l.dir, "sergio")}`, "--no-studio"], { STUB_UNAME: "Linux" });
   assert.equal(linux.status, 0, linux.stderr);
   assert.match(linux.stdout + linux.stderr, /experimental/i);
 
