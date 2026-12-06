@@ -233,6 +233,41 @@ describe("POST /stages/:stage/execute", () => {
   });
 });
 
+// ── GET /staleness ──────────────────────────────────────────────────────────
+
+describe("GET /staleness", () => {
+  it("names the stale stages, why, and the stages they hold", async () => {
+    const { app, dir } = await appWithEpisode();
+    await seedUpTo(dir, "brief", "script", "art-direction");
+    await appendJournalEvent(dir, {
+      type: "staleness-marked", actor: "runtime", episode: REF,
+      data: { stageId: "brief", trigger: "brief", affected: [{ stageId: "script", path: ["brief", "script"] }] },
+    });
+
+    const res = await app.inject({ method: "GET", url: `${BASE}/staleness` });
+    const status = await app.inject({ method: "GET", url: `${BASE}/status` });
+    await app.close();
+
+    const body = res.json();
+    expect(body.ok).toBe(true);
+    expect(body.stale).toEqual(["script"]);
+    expect(body.staleCount).toBe(1);
+    expect(body.reasons.script).toMatch(/"script" is stale: an upstream stage changed after it ran/);
+    // Every stage that reads the script waits for it; the pipeline view says the same.
+    expect(body.affected).toContain("art-direction");
+    expect(body.holds.script).toEqual(body.affected);
+    const stages = status.json().data.stages as { stageId: string; state: string }[];
+    expect(stages.filter((s) => s.state === "stale").map((s) => s.stageId)).toEqual(body.stale);
+  });
+
+  it("is empty for an episode nothing happened to", async () => {
+    const { app } = await appWithEpisode();
+    const res = await app.inject({ method: "GET", url: `${BASE}/staleness` });
+    await app.close();
+    expect(res.json()).toMatchObject({ ok: true, stale: [], affected: [], staleCount: 0, affectedCount: 0 });
+  });
+});
+
 // ── GET /status ─────────────────────────────────────────────────────────────
 
 describe("GET /status", () => {

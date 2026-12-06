@@ -59,11 +59,14 @@ describe("pipeline tools", () => {
     expect(literals).not.toContain("rerun-affected");
   });
 
-  it("pva_check_staleness says staleness is unimplemented, not that the result is authoritative", () => {
+  it("pva_check_staleness says what a stale stage costs: its dependents cannot run", () => {
+    // It used to say "not implemented" — the route behind it answered [] to
+    // everyone. It reads the status projection now, and the description has
+    // to carry the consequence, because that is what the producer acts on.
     const byName = register();
     const tool = byName.get("pva_check_staleness");
-    expect(tool.description).toMatch(/not implemented/i);
-    expect(tool.description).toMatch(/avg-33r/);
+    expect(tool.description).not.toMatch(/not implemented/i);
+    expect(tool.description).toMatch(/cannot run until that stage has run again/);
   });
 
   it("pva_run_stage and pva_run_pipeline no longer claim they run every stage", () => {

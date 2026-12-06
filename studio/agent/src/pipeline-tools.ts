@@ -279,11 +279,9 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     name: "pva_check_staleness",
     label: "Check Staleness",
     description:
-      "Not implemented yet: this endpoint always returns an empty result rather than a computed " +
-      "one. Staleness propagation itself is no longer unbuilt (avg-33r's third landed with " +
-      "avg-qr4.3 — status() and pva_gather_context report state: \"stale\" per stage), but this " +
-      "route was never wired to it. Do not treat an empty result here as evidence that nothing " +
-      "is stale; check pva_gather_context instead.",
+      "Which stages are stale and why, and which stages each one holds: a stage that depends on " +
+      "a stale stage cannot run until that stage has run again (or, for a reviewed stage, been " +
+      "approved as it stands). Read from the same status pva_gather_context reports.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
