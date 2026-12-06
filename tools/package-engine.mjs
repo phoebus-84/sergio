@@ -7,7 +7,8 @@
 // the runtimes, `bun install` — done once here, for one system, and packed:
 //
 //   sergio-engine-<version>-<platform>-<arch>/
-//     engine.json     what this is: release, commit, contracts, system, how to start it
+//     engine.json     what this is: release, commit, contracts, system, how to start it,
+//                     and on Windows the links sergio makes at its first start
 //     runtime/        the Node this was built with, and its licence
 //     app/            the repository at that commit, installed and built
 //
@@ -19,6 +20,7 @@
 //
 //   node tools/package-engine.mjs [--out=<folder>] [--ref=<commit>]
 //                                 [--no-archive] [--no-verify] [--render] [--keep]
+//                                 [--without-links]
 //
 // It packs the system it runs on: the native parts of the dependencies are
 // that system's, so each system's package is built on that system
@@ -46,8 +48,10 @@ import {
   readdirSync,
   readlinkSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeFileSync,
   appendFileSync,
 } from "node:fs";
@@ -168,12 +172,12 @@ export function workspaceLinks(app) {
         const target = readlinkSync(path);
         let leads = null;
         try {
-          leads = realpathSync(path);
+          leads = realpathSync.native(path);
         } catch {
           // A link whose target is not there.
         }
         if (leads === null) is = `a link to ${target}, which is not there`;
-        else is = leads === realpathSync(join(app, workspace)) ? "the workspace" : `a link to ${target}`;
+        else is = leads === realpathSync.native(join(app, workspace)) ? "the workspace" : `a link to ${target}`;
       }
     } catch (error) {
       is = error?.code === "ENOENT" ? "missing" : `unreadable (${error?.code ?? error})`;
@@ -188,6 +192,28 @@ function assertWorkspacesLinked(app, where) {
   const wrong = links.filter((link) => link.is !== "the workspace");
   if (wrong.length === 0) return links.length;
   throw new Error(`${where}, ${wrong.length} of ${links.length} workspaces are not what node_modules reaches under their name:\n${wrong.map((link) => `  node_modules/${link.name} (${link.workspace}): ${link.is}`).join("\n")}`);
+}
+
+/**
+ * Take the workspaces' links out of `<dir>/app/node_modules` and say what they
+ * were, relative to the package's folder: what a Windows package lists in its
+ * manifest instead of carrying. There a workspace is linked with a junction,
+ * which holds an absolute path, so the archive would carry the path of the
+ * folder it was packed from. `sergio` makes them again where the package is
+ * unpacked (studio/agent/cli/engine.mjs, ensurePackageLinks).
+ */
+export function unlinkWorkspaces(dir) {
+  const app = join(dir, "app");
+  return workspaceLinks(app).map(({ name, workspace }) => {
+    const path = join(app, "node_modules", ...name.split("/"));
+    // The link, never what it leads to.
+    try {
+      unlinkSync(path);
+    } catch {
+      rmdirSync(path);
+    }
+    return { path: `app/node_modules/${name}`, target: `app/${workspace.replaceAll("\\", "/")}` };
+  });
 }
 
 /**
@@ -225,7 +251,7 @@ export function pathForCheck(scratch, platform = process.platform, pathValue = p
 }
 
 /** The manifest a package carries: what something that embeds it reads first. */
-export function engineManifest({ version, commit, contracts, target, node }) {
+export function engineManifest({ version, commit, contracts, target, node, links = [] }) {
   return {
     manifest: 1,
     name: "sergio-engine",
@@ -241,6 +267,9 @@ export function engineManifest({ version, commit, contracts, target, node }) {
     commands: {
       sergio: [target.platform === "win32" ? "runtime/node.exe" : "runtime/node", "app/bin/sergio"],
     },
+    // Links the archive does not carry (a Windows package's workspaces in
+    // node_modules): `sergio` makes them at its first start.
+    ...(links.length > 0 ? { links } : {}),
   };
 }
 
@@ -319,7 +348,7 @@ function nodeLicence(execPath) {
   return [join(bin, "LICENSE"), join(bin, "..", "LICENSE"), join(bin, "..", "share", "doc", "node", "LICENSE")].find((file) => existsSync(file)) ?? null;
 }
 
-function stage({ out, ref, target }) {
+function stage({ out, ref, target, withoutLinks }) {
   const commit = capture("git", ["-C", ROOT, "rev-parse", "--short=12", `${ref}^{commit}`]);
   const version = JSON.parse(capture("git", ["-C", ROOT, "show", `${ref}:package.json`])).version;
   const contracts = JSON.parse(capture("git", ["-C", ROOT, "show", `${ref}:studio/contracts/package.json`])).version;
@@ -370,7 +399,11 @@ function stage({ out, ref, target }) {
   if (!licence) throw new Error(`Node's LICENSE was not found beside ${process.execPath}: a package that carries Node carries its licence. Build with a Node from nodejs.org (actions/setup-node, mise).`);
   copyFileSync(licence, join(runtime, "LICENSE"));
 
-  const manifest = engineManifest({ version, commit, contracts, target, node: process.versions.node });
+  // Last, when nothing more is installed or built through them.
+  const links = withoutLinks ? unlinkWorkspaces(dir) : [];
+  if (links.length > 0) say(`Left out the links of ${links.length} workspaces in node_modules: engine.json lists them, and sergio makes them where the package is unpacked.`);
+
+  const manifest = engineManifest({ version, commit, contracts, target, node: process.versions.node, links });
   writeFileSync(join(dir, "engine.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   return { name, dir, manifest };
 }
@@ -557,7 +590,7 @@ export async function verify(dir, { render = false } = {}) {
 // ── The command ────────────────────────────────────────────────────────────
 
 function parse(argv) {
-  const options = { out: join(tmpdir(), "sergio-engine"), ref: "HEAD", archive: true, verify: true, render: false, keep: false };
+  const options = { out: join(tmpdir(), "sergio-engine"), ref: "HEAD", archive: true, verify: true, render: false, keep: false, withoutLinks: process.platform === "win32" };
   for (const arg of argv) {
     if (arg.startsWith("--out=")) options.out = resolve(arg.slice("--out=".length));
     else if (arg.startsWith("--ref=")) options.ref = arg.slice("--ref=".length);
@@ -565,6 +598,7 @@ function parse(argv) {
     else if (arg === "--no-verify") options.verify = false;
     else if (arg === "--render") options.render = true;
     else if (arg === "--keep") options.keep = true;
+    else if (arg === "--without-links") options.withoutLinks = true;
     else if (arg === "--help" || arg === "-h") options.help = true;
     else throw new Error(`unknown option ${arg} (see --help)`);
   }
@@ -574,17 +608,19 @@ function parse(argv) {
 async function main(argv) {
   const options = parse(argv);
   if (options.help) {
-    say("Usage: node tools/package-engine.mjs [--out=<folder>] [--ref=<commit>] [--no-archive] [--no-verify] [--render] [--keep]");
+    say("Usage: node tools/package-engine.mjs [--out=<folder>] [--ref=<commit>] [--no-archive] [--no-verify] [--render] [--keep] [--without-links]");
     say("  Packs Sergio at a commit (HEAD), installed, with the Node it runs on, for this system,");
     say("  and checks the package starts on a PATH without Node or Bun.");
     say("  --render also makes the first render from it (FFmpeg on PATH, a browser downloaded).");
     say("  --no-archive leaves the folder and makes no .tar.gz; --keep leaves the folder beside the .tar.gz.");
+    say("  --without-links packs as on Windows, where it is the rule: the workspaces' links in node_modules");
+    say("  are listed in engine.json and sergio makes them at its first start.");
     return;
   }
   const target = currentTarget();
   mkdirSync(options.out, { recursive: true });
   const started = Date.now();
-  const { name, dir, manifest } = stage({ out: options.out, ref: options.ref, target });
+  const { name, dir, manifest } = stage({ out: options.out, ref: options.ref, target, withoutLinks: options.withoutLinks });
   const unpacked = megabytes(dir);
   const report = [`| ${name} | |`, "|---|---|", `| unpacked | ${unpacked} MB |`];
 

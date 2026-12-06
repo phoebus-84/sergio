@@ -9,3 +9,9 @@ export declare function engineVersion(root?: string): { version: string; commit:
 
 /** The manifest of the engine package this code is in (`engine.json` beside it), or null in a checkout. */
 export declare function enginePackage(root?: string): { name: "sergio-engine"; version: string; commit?: string; contracts?: string } | null;
+
+/**
+ * Make the links a package's manifest lists and its archive does not carry
+ * (a Windows package's workspaces in node_modules). Returns how many were made.
+ */
+export declare function ensurePackageLinks(root?: string): number;

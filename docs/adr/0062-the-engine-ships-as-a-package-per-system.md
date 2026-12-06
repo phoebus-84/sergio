@@ -50,14 +50,25 @@ is.**
   keeps the native parts of several systems side by side (Bun installs glibc and musl
   builds together). Dependencies whose own manifest (`os`, `cpu`, `libc`) names another
   system are left out. Nothing else is: see the first consequence.
+- **A Windows package carries no links, and lists them.** A package manager links
+  each workspace into `node_modules` under its name, and the code counts on the link:
+  a module imported as `@studio/agent/…` finds the engine's root from its real path.
+  Elsewhere the link is relative and the archive carries it. On Windows it is a
+  junction, which holds an absolute path: the archive carried the path of the folder
+  it was packed from, and the package started only on the machine that built it. So
+  there the links are left out, `engine.json` lists them (`links`: `path` and
+  `target`, relative to the folder), and `sergio` makes them at its first start, and
+  again if the folder was moved. Nothing that unpacks a package has to know.
 - **It is built on the system it is for**, by `tools/package-engine.mjs`: Linux x64 and
   arm64, macOS Apple Silicon and Intel, Windows x64. The native parts of the
   dependencies are that system's, and so is the Node.
-- **It is checked before it is a package.** The tool unpacks the archive somewhere else
-  and, on a PATH where `node`, `bun`, `npm` and `npx` are missing, asks the engine for
-  its version, makes a studio folder, lists the tools over MCP, starts the gateway and
-  compares what it says with the manifest, and runs the Claude Code binary the agent
-  uses. It fails if the engine tried to start a runtime the machine would not have.
+- **It is checked before it is a package.** The tool removes the folder it packed,
+  unpacks the archive somewhere else and, on a PATH where `node`, `bun`, `npm` and
+  `npx` are missing, asks the engine for its version, sees that each workspace is
+  reached through `node_modules` as itself, makes a studio folder, lists the tools
+  over MCP, starts the gateway and compares what it says with the manifest, and runs
+  the Claude Code binary the agent uses. It fails if the engine tried to start a
+  runtime the machine would not have.
   With `--render` it also makes the first render, as the installer is measured.
 - **The release workflow attaches them.** When release-please publishes `vX.Y.Z`,
   `.github/workflows/engine-package.yml` builds the five packages and
@@ -94,7 +105,8 @@ is.**
   repository, [ADR-0045](0045-a-channel-is-its-own-repository.md)), FFmpeg, Blender,
   the voice's Python, a ComfyUI server. `doctor` reports them; none is new.
 - **The folder has to be writable.** Remotion downloads its browser into
-  `app/node_modules` at the first render. An application whose own bundle is signed or
+  `app/node_modules` at the first render, and on Windows `sergio` makes the
+  workspaces' links there at its first start. An application whose own bundle is signed or
   read-only unpacks the engine outside it.
 - **From a package, the gateway's agent is Claude.** `AVG_AGENT_BACKEND=claude` starts
   the Claude Code binary the Agent SDK brings, with the package's Node. The default

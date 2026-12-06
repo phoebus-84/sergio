@@ -19,6 +19,7 @@ import {
   pathWithoutRuntimes,
   runsOn,
   sha256,
+  unlinkWorkspaces,
   workspaceLinks,
 } from "../package-engine.mjs";
 
@@ -108,6 +109,30 @@ test("a workspace in node_modules is the workspace, and anything else is said", 
   assert.match(is["@studio/astray"], /^a link to .*copied$/);
   assert.match(is["@studio/dangling"], /^a link to .*gone, which is not there$/);
   assert.equal(is["@av/absent"], "missing");
+});
+
+test("a Windows package lists its workspaces' links and carries none", () => {
+  const dir = join(scratch, "unlinked");
+  const app = join(dir, "app");
+  for (const [workspace, name] of [["studio/agent", "@studio/agent"], ["packages/graphics", "@av/graphics"]]) {
+    mkdirSync(join(app, workspace), { recursive: true });
+    writeFileSync(join(app, workspace, "package.json"), JSON.stringify({ name }));
+    mkdirSync(join(app, "node_modules", name.split("/")[0]), { recursive: true });
+    symlinkSync(join(app, workspace), join(app, "node_modules", ...name.split("/")), "junction");
+  }
+  writeFileSync(join(app, "package.json"), JSON.stringify({ workspaces: ["studio/agent", "packages/graphics"] }));
+
+  const links = unlinkWorkspaces(dir);
+  assert.deepEqual(links, [
+    { path: "app/node_modules/@studio/agent", target: "app/studio/agent" },
+    { path: "app/node_modules/@av/graphics", target: "app/packages/graphics" },
+  ]);
+  assert.deepEqual(workspaceLinks(app).map((link) => link.is), ["missing", "missing"]);
+  // The link went, not the workspace it led to.
+  assert.equal(JSON.parse(readFileSync(join(app, "studio", "agent", "package.json"), "utf-8")).name, "@studio/agent");
+
+  const manifest = engineManifest({ version: "0.4.2", commit: "8cb232de225a", contracts: "0.9.0", target: WINDOWS, node: "22.11.0", links });
+  assert.deepEqual(manifest.links, links);
 });
 
 test("the manifest says what the package is and how to start it", () => {

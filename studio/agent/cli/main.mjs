@@ -21,7 +21,7 @@
 import { existsSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { engineRoot, engineVersion } from "./engine.mjs";
+import { engineRoot, engineVersion, ensurePackageLinks } from "./engine.mjs";
 import { init } from "./init.mjs";
 import { update } from "./update.mjs";
 
@@ -130,6 +130,15 @@ function version() {
   const root = engineRoot();
   const { version: v, commit } = engineVersion(root);
   process.stdout.write(`sergio ${v}${commit ? ` (${commit})` : ""}\n${root}\n`);
+}
+
+// In a Windows engine package the workspaces are linked into node_modules
+// here, not in the archive (ADR-0062); everything below imports through them.
+try {
+  ensurePackageLinks();
+} catch (error) {
+  process.stderr.write(`sergio: ${error instanceof Error ? error.message : String(error)}\n`);
+  process.exit(1);
 }
 
 const [command, ...rest] = process.argv.slice(2);

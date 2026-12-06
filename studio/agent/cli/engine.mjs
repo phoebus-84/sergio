@@ -9,8 +9,8 @@
 // ---------------------------------------------------------------------------
 
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The repository root this file belongs to, with symbolic links resolved. */
@@ -35,6 +35,71 @@ export function enginePackage(root = engineRoot()) {
   } catch {
     return null;
   }
+}
+
+/** A path the manifest names, when it stays inside the package's folder. */
+function inPackage(dir, path) {
+  if (typeof path !== "string" || !path) return null;
+  const full = resolve(dir, path);
+  return full.startsWith(dir + sep) ? full : null;
+}
+
+function leadsTo(path, target) {
+  try {
+    return realpathSync.native(path) === realpathSync.native(target);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Make the links a package's manifest lists and its archive does not carry.
+ *
+ * On Windows a package manager links a workspace into node_modules with a
+ * junction, which holds an absolute path: an archive would carry the path of
+ * the machine that built it. So a Windows package is packed without them,
+ * `engine.json` lists them (`links`: `path` and `target`, relative to the
+ * package's folder), and they are made here, where the folder is: at the first
+ * start, and again when the folder was moved and they lead to where it was.
+ * Elsewhere the archive carries its links and the manifest lists none.
+ *
+ * Returns how many were made. Nothing is done in a checkout.
+ */
+export function ensurePackageLinks(root = engineRoot()) {
+  const manifest = enginePackage(root);
+  if (!manifest || !Array.isArray(manifest.links)) return 0;
+  const dir = resolve(root, "..");
+  let made = 0;
+  for (const link of manifest.links) {
+    const path = inPackage(dir, link?.path);
+    const target = inPackage(dir, link?.target);
+    if (!path || !target || leadsTo(path, target)) continue;
+    try {
+      // A link that leads elsewhere is replaced; a folder of files is not ours to remove.
+      let info = null;
+      try {
+        info = lstatSync(path);
+      } catch {
+        // Nothing there yet.
+      }
+      if (info && !info.isSymbolicLink()) continue;
+      if (info) {
+        try {
+          unlinkSync(path);
+        } catch {
+          rmdirSync(path);
+        }
+      }
+      mkdirSync(dirname(path), { recursive: true });
+      symlinkSync(target, path, "junction");
+      made += 1;
+    } catch (error) {
+      // Another `sergio` starting at the same moment may have made it.
+      if (leadsTo(path, target)) continue;
+      throw new Error(`${path} could not be linked to ${target} (${error instanceof Error ? error.message : String(error)}). The engine's folder has to be writable.`);
+    }
+  }
+  return made;
 }
 
 /** The commit a package was built from; null when its manifest is of another release than the code. */

@@ -235,6 +235,12 @@ archive. It needs git, bun and tar, and a Node from nodejs.org (its licence
 goes into the package with it). A pull request that changes the tool or
 `.github/workflows/engine-package.yml` builds and measures all five systems.
 
+A Windows package carries no links: the workspaces' links in `node_modules`
+are listed in `engine.json`, and `sergio` makes them at its first start
+([ADR-0062](adr/0062-the-engine-ships-as-a-package-per-system.md)).
+`--without-links` packs that way on any system, to try it without a Windows
+machine.
+
 A change that makes the engine start `node`, `npm`, `npx` or `bun` by name
 fails that check: the machine a package is for has none. Start
 `process.execPath` instead.
