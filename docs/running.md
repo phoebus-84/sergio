@@ -1569,6 +1569,39 @@ lease and its output paths. An expired lease needs a new operator claim.
 Completing the work does not approve it: any human review gate still applies.
 Signing in does not turn the agent's own requests into operator requests.
 
+## The agent's mode
+
+Sergio's tools sit beside whatever else your agent can do: its shell, its
+editor, its own skills. You choose what the studio does about work done
+outside its tools, per channel, series or film, in `settings.yaml`
+([ADR-0062](adr/0062-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md)):
+
+```yaml
+# library/<channel>/settings.yaml, a series' settings.yaml, or a film's
+agent:
+  mode: free        # guarded (the default) | free
+```
+
+| | `guarded` | `free` |
+|---|---|---|
+| A film's cut changed outside the tools, nothing locked touched | recorded, accepted | recorded, accepted |
+| The same, against a lock | the cut is held until you keep it or it is put back | recorded with what it touched, accepted |
+| An episode's archive media no longer match their records | the render is refused | the render goes ahead and reports them |
+
+- **Guarded** holds what a person decided: the studio stops and asks you.
+- **Free** lets the agent use the studio's tools together with its own and
+  write the studio's files directly; the studio records what it finds and
+  refuses nothing for it.
+- Either way the tools themselves behave the same (an operation on a locked
+  clip is refused), and so do gates, approvals, the operator's take,
+  staleness and the budget.
+- A series' setting wins over its channel's. An episode's, a scene's or a
+  shot's own `settings.yaml` cannot set the mode. Settings that cannot be read,
+  or another word, are `guarded`.
+- This is not a sandbox: the agent runs as your user. Guarded mode makes
+  outside work visible and stops the studio building on it. To contain an
+  agent, use your harness's permissions.
+
 ## The operator key
 
 A human decision only counts when it is signed, and only the **operator** can
