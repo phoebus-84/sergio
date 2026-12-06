@@ -27,6 +27,7 @@ import {
 } from "./edit-timeline-builder.js";
 import { checkEpisode, compileEpisode, isSpecDriven, libraryKitsOf, sharedRootsOf, type SeriesFinding } from "./series-compile.js";
 import { requireSheetReview } from "./sheet-review.js";
+import { provenanceBeforeRender } from "./render-provenance.js";
 
 const LABEL = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -386,7 +387,10 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   }
   // A spec-driven episode renders only the timeline whose sheet a person approved.
   requireSheetReview(episodeDir, options, decision, options.operatorKey ?? null, options.sheetApproval ?? "review");
-  const current = applyDecision(episodeDir, decision);
+  // Archive media that no longer match their records: refused, or reported, by the operator's mode.
+  const provenance = provenanceBeforeRender(episodeDir);
+  const applied = applyDecision(episodeDir, decision);
+  const current = provenance.length > 0 ? { ...applied, warnings: [...applied.warnings, ...provenance] } : applied;
 
   const outputDir = join(episodeDir, "output");
   mkdirSync(outputDir, { recursive: true });

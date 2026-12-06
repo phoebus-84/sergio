@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentMode, agentModeFromSettings } from "../src/agent-mode.mjs";
+import { agentMode, agentModeFromSettings, agentModeOfEpisode } from "../src/agent-mode.mjs";
 
 // The tests need a YAML parser only for these shapes; JSON is YAML.
 const parse = (text) => JSON.parse(text);
@@ -68,6 +68,14 @@ describe("agentMode", () => {
   it("is guarded when the mode is not one of the two", () => {
     write(channelSettings(), { agent: { mode: "anything-goes" } });
     assert.deepEqual(agentMode(root, REF, parse), { mode: "guarded", from: channelSettings() });
+  });
+
+  it("reads the same from an episode's directory", () => {
+    const dir = join(root, "chan", "series", "ser", "episodes", "ep");
+    assert.deepEqual(agentModeOfEpisode(dir, parse), { mode: "guarded", from: null });
+    write(channelSettings(), { agent: { mode: "free" } });
+    assert.deepEqual(agentModeOfEpisode(dir, parse), agentMode(root, REF, parse));
+    assert.equal(agentModeOfEpisode(dir, parse).mode, "free");
   });
 
   it("reads a film's mode from the film, not from a scene or a shot", () => {

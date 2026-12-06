@@ -73,7 +73,22 @@ export function agentModeSettingsFiles(root, ref) {
  * turns YAML into an object (contracts carries no parser). Reads only.
  */
 export function agentMode(root, ref, parse) {
-  for (const file of agentModeSettingsFiles(root, ref)) {
+  return modeFrom(agentModeSettingsFiles(root, ref), parse);
+}
+
+/**
+ * The same for a series' episode known by its directory
+ * (library/<channel>/series/<series>/episodes/<episode>): the series'
+ * settings.yaml, else the channel's.
+ */
+export function agentModeOfEpisode(episodeDir, parse) {
+  const seriesDir = path.dirname(path.dirname(episodeDir));
+  const channelDir = path.dirname(path.dirname(seriesDir));
+  return modeFrom([path.join(seriesDir, "settings.yaml"), path.join(channelDir, "settings.yaml")], parse);
+}
+
+function modeFrom(files, parse) {
+  for (const file of files) {
     const guarded = { mode: "guarded", from: file };
     let text;
     try {

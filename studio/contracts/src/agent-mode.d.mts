@@ -24,3 +24,6 @@ export declare function agentMode(
   ref: { channel: string; series: string; episode: string },
   parse: (text: string) => unknown,
 ): AgentModeSetting;
+
+/** The mode governing a series' episode, from its directory: the series' settings.yaml, else the channel's. */
+export declare function agentModeOfEpisode(episodeDir: string, parse: (text: string) => unknown): AgentModeSetting;
