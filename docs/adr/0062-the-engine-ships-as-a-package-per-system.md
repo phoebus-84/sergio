@@ -1,0 +1,124 @@
+# ADR-0062: The engine ships as a package per system, and says which contracts it carries
+
+## Status
+
+Accepted. Implemented with this record: `tools/package-engine.mjs`,
+`.github/workflows/engine-package.yml` (called by the release workflow),
+`sergio gateway`, and the versions the gateway returns at `/`. The package was built
+and started on Linux x64 when this was written; the other four systems are built by
+the workflow, which records what each one weighs and how long it takes. Supersedes
+nothing: the checkout of [ADR-0058](0058-sergio-works-in-a-studio-folder.md) stays the
+way a person installs Sergio.
+
+## Context
+
+Sergio reaches a machine as a checkout: `install.sh` clones the repository at a release,
+gets the runtimes (Node, Bun, Python for the voice) and runs `bun install`
+([ADR-0058](0058-sergio-works-in-a-studio-folder.md)). That suits a person with a
+terminal. It does not suit an application that embeds Sergio for people who make video
+and install nothing: it cannot ask them for git, a version manager and a package
+manager, and it cannot depend on what a registry serves on the day they first open it.
+
+Such an application is released on its own, and each of its releases is made for one
+release of Sergio. Two things were missing for that:
+
+- **Nothing to pin.** A release was a tag and its notes. What runs is the tag plus an
+  install, done on each machine.
+- **Nothing to check.** The gateway answered `/` with `"version": "0.1.0"`, which has
+  never changed. `@studio/contracts`, the schemas of everything the gateway serves and a
+  library holds, has a version and a compatibility policy, but it is private to the
+  workspace: a client outside the repository could neither be built against it nor ask
+  an engine which one it carries.
+
+## Decision
+
+**Each release carries the engine as one package per system and the contracts as a
+tarball, with checksums; a running gateway says which release and which contracts it
+is.**
+
+- **The package** is a folder, `sergio-engine-<version>-<platform>-<arch>`, packed as
+  `.tar.gz`:
+  - `app/` is the repository at the release's commit after the install a person's
+    machine does (`bun install --frozen-lockfile`, its postinstall included): the
+    code, `node_modules`, the workspaces others import built, the plugin composed.
+  - `runtime/` is the Node the package was built with, and Node's licence.
+  - `engine.json` says what the package is: `version`, `commit`, `contracts`,
+    `platform`, `arch` (and `libc` on Linux), `node`, and `commands.sergio`, the
+    argument list that starts `sergio`, relative to the folder. What embeds the package
+    reads the manifest and starts that; it knows no other path inside it.
+- **It is the developer's install, minus what cannot run there.** A package manager
+  keeps the native parts of several systems side by side (Bun installs glibc and musl
+  builds together). Dependencies whose own manifest (`os`, `cpu`, `libc`) names another
+  system are left out. Nothing else is: see the first consequence.
+- **It is built on the system it is for**, by `tools/package-engine.mjs`: Linux x64 and
+  arm64, macOS Apple Silicon and Intel, Windows x64. The native parts of the
+  dependencies are that system's, and so is the Node.
+- **It is checked before it is a package.** The tool unpacks the archive somewhere else
+  and, on a PATH where `node`, `bun`, `npm` and `npx` are missing, asks the engine for
+  its version, makes a studio folder, lists the tools over MCP, starts the gateway and
+  compares what it says with the manifest, and runs the Claude Code binary the agent
+  uses. It fails if the engine tried to start a runtime the machine would not have.
+  With `--render` it also makes the first render, as the installer is measured.
+- **The release workflow attaches them.** When release-please publishes `vX.Y.Z`,
+  `.github/workflows/engine-package.yml` builds the five packages and
+  `studio-contracts-<version>.tgz` (what `npm pack` makes of `studio/contracts`), each
+  with a `.sha256`, and uploads them to that release. All of them or none: a system
+  that fails is run again, and nothing is attached until every one passed. On a pull
+  request that changes the packaging the same jobs run, with the first render, and
+  publish nothing.
+- **`sergio gateway <config.json>`** starts the gateway with the Node that runs
+  `sergio`, from any directory. The configuration is required: it says where the token
+  and the operator key are kept, and a default would put them in the directory the
+  command was started in, a studio folder, where the agent reads.
+- **The gateway says what it is.** `GET /` returns `engine` (`version`, and `commit`
+  when known: from the manifest in a package, from git in a checkout) and `contracts`
+  (the version of `@studio/contracts` it runs with). A client compares `contracts`
+  with the one it was built against, by that package's
+  [policy](https://github.com/phoebus-84/sergio/blob/main/studio/contracts/docs/compatibility-policy.md):
+  a breaking change is a new major, an addition a new minor.
+- **The contracts are published on the release, not on a registry.** A client depends
+  on the tarball's address. A registry needs a name the project owns and settled terms
+  for what is built against the contracts; neither is decided, and the tarball needs
+  neither.
+
+## Consequences
+
+- **It is large, because the dependencies do not say what running needs.** Linux x64:
+  299 MB packed, 1,082 MB unpacked. `node_modules` is 897 MB of it (the Claude Code
+  binary 262 MB, Remotion and its bundler 109 MB), the Node 118 MB. It also carries
+  the documentation site's tools, the test runners and the type checker: `tsx`, which
+  `sergio mcp` loads at every start, is declared a development dependency, as is Pi,
+  so an install without development dependencies does not run. Making the package
+  smaller starts with declaring what running needs.
+- **Not in it, found or fetched on the machine as today:** git (a channel is a
+  repository, [ADR-0045](0045-a-channel-is-its-own-repository.md)), FFmpeg, Blender,
+  the voice's Python, a ComfyUI server. `doctor` reports them; none is new.
+- **The folder has to be writable.** Remotion downloads its browser into
+  `app/node_modules` at the first render. An application whose own bundle is signed or
+  read-only unpacks the engine outside it.
+- **From a package, the gateway's agent is Claude.** `AVG_AGENT_BACKEND=claude` starts
+  the Claude Code binary the Agent SDK brings, with the package's Node. The default
+  backend looks for a `pi` installed on the machine: the Pi in `node_modules` is not
+  the one it starts, and Pi's own launcher asks PATH for `node`.
+- **A package is replaced, not updated.** `sergio update` moves a checkout to the next
+  release; in a package it says so and stops. What installed the package installs the
+  next one, and checks the `.sha256` first.
+- **Signing is the embedder's.** Node and the Claude Code binary are signed by their
+  makers; the package is not signed as a whole, and an application that ships it on
+  macOS or Windows signs what it ships.
+- **The manifest's shape lives in the tool** (`manifest: 1`). If a second reader
+  appears beside the desktop application, it becomes a schema in `@studio/contracts`
+  like the rest.
+- **A release takes longer to be complete.** The tag and the notes are there at once;
+  the packages follow when the five systems have built and passed.
+
+## Not chosen
+
+- **One bundled file.** The tools are TypeScript loaded at run time, the skills and the
+  plugin are files a harness reads, Remotion bundles compositions at render time, and
+  the Agent SDK starts a binary: a bundler would have to be taught each of them.
+- **An install without development dependencies.** Smaller, and it does not start (the
+  first consequence). It becomes possible when the manifests say what running needs.
+- **Downloading Node from nodejs.org at build time**, rather than copying the one the
+  build runs on. It would pin the exact version, and add a host and an unpacking step
+  per system; the workflow's Node already comes from there.

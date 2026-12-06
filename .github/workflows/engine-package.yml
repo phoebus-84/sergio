@@ -1,0 +1,140 @@
+name: Engine package
+
+# Sergio as one folder per system, for whatever embeds it: the repository at a
+# commit, installed and built, with the Node it runs on (ADR-0062,
+# tools/package-engine.mjs). The native parts of the dependencies are a
+# system's own, so each system's package is built on that system.
+#
+# Called by the release workflow with the tag just published: the packages,
+# the contracts and their checksums are attached to that release. On a pull
+# request that changes the packaging, and when started by hand, nothing is
+# published: the packages are built, started on a PATH without Node, made to
+# render once, and kept as artifacts; each job's summary records what it
+# weighs and how long each step took.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release to attach the packages to (vX.Y.Z).
+        type: string
+        required: true
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - tools/package-engine.mjs
+      - .github/workflows/engine-package.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-package-${{ inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  engine:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x64", os: ubuntu-latest, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
+          - { name: "Linux arm64", os: ubuntu-24.04-arm, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
+          - { name: "macOS Apple Silicon", os: macos-latest, ffmpeg: "brew install ffmpeg" }
+          - { name: "macOS Intel", os: macos-15-intel, ffmpeg: "brew install ffmpeg" }
+          - { name: "Windows x64", os: windows-latest, ffmpeg: "choco install ffmpeg -y --no-progress" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # A release is checked by starting the engine. A pull request also makes
+      # the first render, as the install is measured: that needs FFmpeg.
+      - name: FFmpeg
+        if: inputs.tag == ''
+        run: ${{ matrix.ffmpeg }}
+
+      - name: Package, and start it without Node on PATH
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$TAG" ]; then
+            node tools/package-engine.mjs --out="$RUNNER_TEMP/engine"
+          else
+            node tools/package-engine.mjs --out="$RUNNER_TEMP/engine" --render
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/engine/*.tar.gz
+            ${{ runner.temp }}/engine/*.tar.gz.sha256
+          if-no-files-found: error
+          # Already compressed.
+          compression-level: 0
+          retention-days: 7
+
+  # The schemas, types and fixtures of everything the engine reads and
+  # serves, as the tarball `npm pack` makes: what a client is built against.
+  contracts:
+    name: Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/contracts"
+          (cd studio/contracts && npm pack --pack-destination "$RUNNER_TEMP/contracts")
+          cd "$RUNNER_TEMP/contracts"
+          for file in *.tgz; do sha256sum "$file" > "$file.sha256"; done
+          ls -l
+      - name: Install it somewhere empty and load it
+        run: |
+          mkdir "$RUNNER_TEMP/client" && cd "$RUNNER_TEMP/client"
+          npm init -y > /dev/null
+          npm install "$RUNNER_TEMP"/contracts/*.tgz
+          node --input-type=module -e 'const contracts = await import("@studio/contracts"); if (Object.keys(contracts).length === 0) throw new Error("the package exports nothing");'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: contracts
+          path: ${{ runner.temp }}/contracts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Attach to the release
+    if: inputs.tag != ''
+    needs: [engine, contracts]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          ls -l assets
+          gh release upload "$TAG" assets/* --clobber --repo "$GITHUB_REPOSITORY"

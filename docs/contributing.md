@@ -218,6 +218,26 @@ under *Documentation*; `chore`,
    ruleset, as only an administrator can.
 3. The workflow tags the merge `vX.Y.Z` and makes the GitHub release from the
    pull request's description.
+4. It then builds what the release carries for whatever embeds Sergio
+   ([ADR-0062](adr/0062-the-engine-ships-as-a-package-per-system.md)) and
+   attaches it to the release, some minutes later: the engine as a package for
+   each system (`sergio-engine-X.Y.Z-<platform>-<arch>.tar.gz`), the contracts
+   (`studio-contracts-<version>.tgz`), and a `.sha256` for each. Every package
+   is started on its system, without Node on PATH, before any is attached; if
+   one system fails, run its job again from the workflow's page.
+
+### The engine package
+
+`node tools/package-engine.mjs` packs the commit you are on for the system
+you are on, as the release does, and checks that it starts; `--render` also
+makes the first render from it, and `--keep` leaves the folder beside the
+archive. It needs git, bun and tar, and a Node from nodejs.org (its licence
+goes into the package with it). A pull request that changes the tool or
+`.github/workflows/engine-package.yml` builds and measures all five systems.
+
+A change that makes the engine start `node`, `npm`, `npx` or `bun` by name
+fails that check: the machine a package is for has none. Start
+`process.execPath` instead.
 
 A tag is never moved (a ruleset refuses moving or deleting a `v*` tag). A
 mistake in a release is fixed by the next one.
