@@ -73,6 +73,12 @@ async function setup(opts: { operatorKey?: string | null; frames?: () => number;
   const dir = join(root, REF.channel, "series", REF.series, "episodes", REF.episode);
   await mkdir(join(dir, "artifacts"), { recursive: true });
   const pipelines = await reviewChainPipeline(roots);
+  if (opts.frames) {
+    // A stage is held to what it declares: one that makes frames declares a
+    // directory, as the real `illustrations` stage does.
+    const manifest = join(pipelines, "review-chain.yaml");
+    await writeFile(manifest, (await readFile(manifest, "utf-8")).replaceAll("upstream.md", "frames/"));
+  }
   const operatorKey = opts.operatorKey === undefined ? KEY : opts.operatorKey;
   const make = (key: string | null) => new ExecutionService({
     libraryRoot: root, builtinPipelines: pipelines,

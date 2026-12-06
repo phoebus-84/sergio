@@ -1125,7 +1125,13 @@ node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
   --library "$PWD/library" --failed --error "the model refused"
 ```
 
-Outputs must exist and must live inside the episode directory. A stage whose
+Outputs must exist and must live inside the episode directory, and together
+they must be what the stage's manifest declares: a file of the declared kind
+for each declared file (a `.json` for `cut.json`, a video for `output.mp4`,
+wherever the performer keeps it) and a file kept in a directory for each
+declared directory. A `.json` output must parse, and `cut.json`,
+`edit-timeline.json` and `takes.json` must meet their contracts. A completion
+that does not is recorded as a failed attempt, with the reason. A stage whose
 pipeline declares a review gate completes as `awaiting_review`, and exits 0 —
 completion is what happened, acceptance is a separate decision.
 

@@ -183,7 +183,10 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "— pass the leaseId that pva_claim_stage's response returned. The gateway refuses a call " +
       "without it: completing with no lease id closes whatever open claim it finds, which could " +
       "close a different holder's live claim if yours had already lapsed. Name the files you " +
-      "wrote — the runtime checks they exist and are non-empty, and records them; outputs is " +
+      "wrote — the runtime checks they exist and are non-empty, that they are what the stage " +
+      "declares (a file of the declared kind for each declared file; a .json must parse, and a " +
+      "cut, an edit timeline and narration takes must meet their contracts), and records them; a " +
+      "completion that does not hold fails the attempt with the reason. outputs is " +
       "required unless failed is set. Pass failed with an error instead if the work did not " +
       "succeed. A claim that has already expired is refused: take the stage again with " +
       "pva_claim_stage before redoing the work.",

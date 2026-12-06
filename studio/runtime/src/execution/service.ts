@@ -37,6 +37,7 @@ import { StageStateMachine, LeaseError, attemptsSinceLastSuccess } from "../engi
 import { DEFAULT_ENGINE_CONFIG, type StageInstance as EngineStageInstance } from "../engine/types.js";
 import { FileLock } from "../ports/file-lock.js";
 import { currentRetryGrant, retryBinding } from "./retry-grant.js";
+import { declaredOutputsProblem } from "./declared-outputs.js";
 import { planRerun } from "../rerun/index.js";
 import type { RerunMode, RerunPlan } from "../rerun/index.js";
 import { propagate } from "../staleness/index.js";
@@ -472,7 +473,8 @@ export class ExecutionService {
 
   /**
    * Every declared output exists, has bytes in it, and stays inside the
-   * episode. Returns why not, or null.
+   * episode; together they are what the stage's manifest says it makes, and a
+   * document among them reads as one. Returns why not, or null.
    *
    * A dispatcher's returned path is trusted enough to `stat`, not enough to
    * record blind: `path.join`/`path.resolve` silently collapse a leading
@@ -483,8 +485,9 @@ export class ExecutionService {
    * this checks the resolved path rather than the string, since dispatchers
    * are allowed to return absolute paths where hashArtifacts's callers are not.
    */
-  private async validateOutputs(episodeDir: string, outputs: string[]): Promise<string | null> {
+  private async validateOutputs(episodeDir: string, stage: ResolvedStage, outputs: string[]): Promise<string | null> {
     if (outputs.length === 0) return "the stage produced no outputs";
+    const relative: string[] = [];
     for (const file of outputs) {
       const absolute = path.isAbsolute(file) ? path.resolve(file) : path.resolve(episodeDir, file);
       const rel = path.relative(episodeDir, absolute);
@@ -500,8 +503,18 @@ export class ExecutionService {
       if (info.size === 0) {
         return `declared output "${path.relative(episodeDir, absolute)}" is empty`;
       }
+      relative.push(rel);
     }
-    return null;
+    // And they are what the manifest says this stage makes (declared-outputs.ts).
+    // Asked of the files: a performer may name a directory, and a directory
+    // answers nothing by itself.
+    let files: string[];
+    try {
+      files = await expandOutputs(episodeDir, relative);
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+    return declaredOutputsProblem(episodeDir, stage.definition.id, stage.definition.produces ?? [], files);
   }
 
   /**
@@ -1209,7 +1222,7 @@ export class ExecutionService {
     }
 
     const outputs = input.outputs ?? [];
-    const invalid = await this.validateOutputs(episodeDir, outputs);
+    const invalid = await this.validateOutputs(episodeDir, stage, outputs);
     if (invalid) {
       if (!held()) return lapsed(open);
       const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, invalid);
