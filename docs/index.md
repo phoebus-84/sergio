@@ -51,6 +51,7 @@ Reusable outside this project. They know nothing about episodes or pipelines.
 | [terminal-recorder](./packages/terminal-recorder) | `terminal.record` |
 | [blender](./packages/blender) | `scene.create`, `scene.render` |
 | [video-composer](./packages/video-composer) | `video.compose` (multitrack), `media.probe` |
+| [media-measure](./packages/media-measure) | measures of a delivered file: what was promised, defects, what a correction changed, consistency with references |
 
 Three more packages are used by the studio's tools but not yet listed in
 `compose.config.json`: `archive-media` (licensed archive and stock media),

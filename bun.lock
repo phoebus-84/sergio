@@ -147,6 +147,15 @@
         "typescript": "^5.9.0",
       },
     },
+    "packages/media-measure": {
+      "name": "@av/media-measure",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@types/node": "^20.11.0",
+        "typescript": "^5.3.3",
+        "vitest": "^1.2.0",
+      },
+    },
     "packages/remotion-composer": {
       "name": "@av/remotion-composer",
       "version": "0.3.0",
@@ -550,6 +559,8 @@
     "@av/infographics": ["@av/infographics@workspace:packages/infographics"],
 
     "@av/machines": ["@av/machines@workspace:packages/machines"],
+
+    "@av/media-measure": ["@av/media-measure@workspace:packages/media-measure"],
 
     "@av/remotion-composer": ["@av/remotion-composer@workspace:packages/remotion-composer"],
 
