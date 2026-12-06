@@ -178,6 +178,11 @@ episode/
 - `current.json` moves only after the video and its report are complete; a
   failed render changes nothing in `output/`.
 - Never look for `final.mp4`: read `output/current.json`.
+- The report's `defects` lists what measuring the file found, each with its
+  time: black, a picture that does not change while the sound goes on, a hole
+  in the sound, samples at full scale. They never stop a render. Read them
+  after one: a still the script holds or a second of black it asks for is not
+  a fault; one it does not ask for goes back to the timeline.
 
 ## Quality Checks
 
