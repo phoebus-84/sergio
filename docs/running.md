@@ -985,6 +985,12 @@ cd studio/gateway
 npx tsx src/index.ts config.json      # or: bun run dev
 ```
 
+From anywhere else, and where there is no `npx` (an engine package,
+ADR-0062), `sergio gateway <config.json>` starts the same gateway. It takes
+the configuration's path and nothing by default: relative paths in the file
+(the library, the token, the operator key) start at the directory you run it
+in, so name a place for the two credentials that is not a studio folder.
+
 Verify:
 
 ```bash
