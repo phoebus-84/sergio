@@ -371,6 +371,12 @@ export interface StageTakesReport {
    * or are missing. Selecting the same attempt again restores them.
    */
   drifted: string[];
+  /**
+   * Journal records that would have replaced the operator's take and were
+   * not written by this service: lines appended to the journal by hand. The
+   * operator's take stands; these say that someone tried.
+   */
+  refused: { type: string; attemptNumber: number; at: string; reason: string }[];
 }
 
 export interface EpisodeTakes {

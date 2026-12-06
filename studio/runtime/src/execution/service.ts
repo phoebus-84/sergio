@@ -1731,6 +1731,7 @@ export class ExecutionService {
           selected: selected?.attemptNumber === c.attemptNumber,
         })),
         drifted: selected?.outputs ? await driftOf(episodeDir, selected.outputs) : [],
+        refused: entry.refused,
       });
     }
     return ok({ ref, pipeline, stages });

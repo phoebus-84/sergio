@@ -11,7 +11,8 @@ import type { StageDispatcher } from "../../../src/execution/types.js";
 import { JournalReviewGate } from "../../../src/execution/journal-review-gate.js";
 import { ok } from "../../../src/result.js";
 import { reviewChainPipeline } from "./helpers/review-chain.js";
-import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import { verifyReceipt } from "@studio/contracts/src/receipt.mjs";
 
 const REF = { channel: "childrens", series: "fairy-tales", episode: "ep" };
@@ -277,6 +278,30 @@ describe("an operator's selection is a lock", () => {
     const out = await svc.select(REF, "review-chain", "upstream", { attemptNumber: 2, principal: "agent" });
     expect(out.ok && out.value.reason).toMatch(/the operator selected attempt 1 of "upstream"; only the operator can change it/);
     expect(await read(dir, "artifacts/upstream.md")).toBe("take 1");
+  });
+
+  it("is not displaced by a selection appended to the journal by hand", async () => {
+    const { svc, dir } = await locked();
+    const candidate = (await journal(dir)).filter((e) => e.type === "stage-completed").at(-1)!;
+    const forged = buildTakeSelection({
+      stageId: "upstream", origin: "agent", actor: "pi", attemptNumber: 2, leaseId: "forged",
+      outputs: data(candidate).digests!, episode: `${REF.channel}/${REF.series}/${REF.episode}`,
+    });
+    expect(await appendJournalEvent(dir, { type: "take-selected", actor: "pi", episode: REF, data: { ...forged } })).toBeTruthy();
+
+    const status = await svc.status(REF, "review-chain");
+    const upstream = status.ok && status.value.stages.find((s) => s.stageId === "upstream");
+    expect(upstream && upstream.take).toEqual({ attemptNumber: 1, origin: "human", locked: true });
+
+    const takes = await svc.takes(REF, "review-chain");
+    const report = takes.ok && takes.value.stages.find((s) => s.stageId === "upstream");
+    expect(report && report.selected?.attemptNumber).toBe(1);
+    expect(report && report.refused).toHaveLength(1);
+    expect(report && report.refused[0]!.reason).toMatch(/only the operator can change it/);
+
+    // And the agent still cannot select over it through the service.
+    const out = await svc.select(REF, "review-chain", "upstream", { attemptNumber: 2, principal: "agent" });
+    expect(out.ok && out.value.status).toBe("blocked");
   });
 
   it("keeps a later attempt as a candidate and puts the locked take back", async () => {
