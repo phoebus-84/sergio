@@ -39,7 +39,7 @@ import {
   H3_PRICES_PER_SECOND_USD,
   H3_MAX_TURBO_PRICES_PER_SECOND_USD,
 } from "@av/fal-media";
-import { paidCall, providerCost, type SpendCall } from "./spend.js";
+import { includedCall, paidCall, providerCost, type SpendCall } from "./spend.js";
 import { COMFYUI_PROVIDER, comfyUiSpeechStatus, comfyUiSpeechTerms, comfyUiVoices, synthesizeWithComfyUi } from "./comfyui-speech.js";
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechTerms, synthesizeWithElevenLabs } from "./elevenlabs-speech.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
@@ -611,7 +611,17 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     // every image as .jpg whatever the bytes actually were.
     const result =
       provider.kind === "codex"
-        ? await generateImageViaCodex(params.prompt, provider.model, ctx.modelRegistry, referenceImages, signal)
+        ? await (async () => {
+            const draw = () => generateImageViaCodex(params.prompt, provider.model, ctx.modelRegistry, referenceImages, signal);
+            // The operator's plan covers it: on the episode's ledger at no
+            // cost, held to no budget (spend.ts). A source has no ledger.
+            if (workspace.kind !== "episode") return draw();
+            return includedCall(
+              { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation") },
+              { capability: "image.generate", provider: CODEX_PROVIDER, model: provider.model, purpose: `image ${params.sceneId}` },
+              draw,
+            );
+          })()
         : await (async () => {
             // Through the episode's spend ledger (avg-91o): reserved
             // before the request, settled after, refused over budget.

@@ -1536,6 +1536,10 @@ budget:
 - **No `budget:` means no cap, not no record.** Every call is still recorded.
 - **A model with no known price** is refused under a budget, because there is
   nothing to check it against. Without a budget it is recorded as unpriced.
+- **A call your subscription covers is recorded at no cost.** Pictures through
+  `openai-codex` draw on your ChatGPT plan, which charges nothing per picture:
+  each is on the ledger at $0, named `(subscription)`, and is never held to
+  the budget. What the plan itself allows is the plan's limit, not Sergio's.
 - **An open reservation counts.** A process that died mid-call may still have
   been billed. `vpr budget` lists what is open. Check the provider's dashboard,
   then release the call yourself:
