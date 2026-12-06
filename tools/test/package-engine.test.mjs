@@ -19,6 +19,7 @@ import {
   pathWithoutRuntimes,
   runsOn,
   sha256,
+  workspaceLinks,
 } from "../package-engine.mjs";
 
 const scratch = mkdtempSync(join(tmpdir(), "package-engine-test-"));
@@ -80,6 +81,33 @@ test("packages built for another system are found; linked workspaces are left al
   assert.deepEqual(relative(LINUX), ["@native/tool-darwin-arm64", "@native/tool-linux-x64-musl", "plain/node_modules/deep-win"]);
   assert.deepEqual(relative(MAC), ["@native/tool-linux-x64-gnu", "@native/tool-linux-x64-musl", "plain/node_modules/deep-win"]);
   assert.deepEqual(foreignPackages(join(scratch, "nowhere"), LINUX), []);
+});
+
+test("a workspace in node_modules is the workspace, and anything else is said", () => {
+  const app = join(scratch, "linked");
+  const workspace = (dir, name) => {
+    mkdirSync(join(app, dir), { recursive: true });
+    writeFileSync(join(app, dir, "package.json"), JSON.stringify({ name }));
+  };
+  for (const [dir, name] of [["studio/agent", "@studio/agent"], ["studio/copied", "@studio/copied"], ["studio/astray", "@studio/astray"], ["studio/dangling", "@studio/dangling"], ["packages/absent", "@av/absent"]]) workspace(dir, name);
+  mkdirSync(join(app, "studio", "unnamed"));
+  writeFileSync(join(app, "package.json"), JSON.stringify({ workspaces: ["studio/agent", "studio/copied", "studio/astray", "studio/dangling", "packages/absent", "studio/unnamed"] }));
+  const modules = join(app, "node_modules", "@studio");
+  mkdirSync(modules, { recursive: true });
+  symlinkSync(join(app, "studio", "agent"), join(modules, "agent"), "junction");
+  // What an archive unpacked without links leaves: the files, a second time.
+  mkdirSync(join(modules, "copied"));
+  writeFileSync(join(modules, "copied", "package.json"), JSON.stringify({ name: "@studio/copied" }));
+  symlinkSync(join(app, "studio", "copied"), join(modules, "astray"), "junction");
+  symlinkSync(join(app, "studio", "gone"), join(modules, "dangling"), "junction");
+
+  const is = Object.fromEntries(workspaceLinks(app).map((link) => [link.name, link.is]));
+  assert.deepEqual(Object.keys(is), ["@studio/agent", "@studio/copied", "@studio/astray", "@studio/dangling", "@av/absent"]);
+  assert.equal(is["@studio/agent"], "the workspace");
+  assert.equal(is["@studio/copied"], "a copy, not a link");
+  assert.match(is["@studio/astray"], /^a link to .*copied$/);
+  assert.match(is["@studio/dangling"], /^a link to .*gone, which is not there$/);
+  assert.equal(is["@av/absent"], "missing");
 });
 
 test("the manifest says what the package is and how to start it", () => {

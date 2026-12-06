@@ -39,10 +39,12 @@ import {
   copyFileSync,
   createReadStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   statSync,
@@ -143,6 +145,49 @@ export function foreignPackages(nodeModules, target) {
   };
   visitModules(nodeModules);
   return found.sort();
+}
+
+/**
+ * Each workspace as `app/node_modules` reaches it. A package manager links a
+ * workspace into node_modules under its name, and the code counts on the link:
+ * a module imported as `@studio/agent/…` finds the engine's root from its own
+ * real path. `is` says what is there: "the workspace" (a link that leads to
+ * it), or what was found instead (a copy, a link that leads elsewhere,
+ * nothing), which an archive can make of a link on its way to another machine.
+ */
+export function workspaceLinks(app) {
+  const workspaces = readJson(join(app, "package.json"))?.workspaces ?? [];
+  return workspaces.flatMap((workspace) => {
+    const name = readJson(join(app, workspace, "package.json"))?.name;
+    if (!name) return [];
+    const path = join(app, "node_modules", ...name.split("/"));
+    let is;
+    try {
+      if (!lstatSync(path).isSymbolicLink()) is = "a copy, not a link";
+      else {
+        const target = readlinkSync(path);
+        let leads = null;
+        try {
+          leads = realpathSync(path);
+        } catch {
+          // A link whose target is not there.
+        }
+        if (leads === null) is = `a link to ${target}, which is not there`;
+        else is = leads === realpathSync(join(app, workspace)) ? "the workspace" : `a link to ${target}`;
+      }
+    } catch (error) {
+      is = error?.code === "ENOENT" ? "missing" : `unreadable (${error?.code ?? error})`;
+    }
+    return [{ name, workspace, is }];
+  });
+}
+
+/** Fail with what each workspace is in node_modules when one is not the workspace itself. */
+function assertWorkspacesLinked(app, where) {
+  const links = workspaceLinks(app);
+  const wrong = links.filter((link) => link.is !== "the workspace");
+  if (wrong.length === 0) return links.length;
+  throw new Error(`${where}, ${wrong.length} of ${links.length} workspaces are not what node_modules reaches under their name:\n${wrong.map((link) => `  node_modules/${link.name} (${link.workspace}): ${link.is}`).join("\n")}`);
 }
 
 /**
@@ -314,6 +359,8 @@ function stage({ out, ref, target }) {
     say(`Left out ${foreign.length} package(s) built for another system (${freed} MB): ${foreign.map((path) => relative(join(app, "node_modules"), path).replaceAll("\\", "/")).join(", ")}`);
   }
 
+  assertWorkspacesLinked(app, "after the install");
+
   const runtime = join(dir, "runtime");
   mkdirSync(runtime);
   const node = join(runtime, target.platform === "win32" ? "node.exe" : "node");
@@ -428,7 +475,7 @@ async function gatewayRoot(command, options, scratch, library) {
     }
     const token = readFileSync(tokenFile, "utf-8").trim();
     const root = await fetch(`http://127.0.0.1:${port}/`, { headers: { authorization: `Bearer ${token}` } });
-    if (!root.ok) throw new Error(`the gateway answered ${root.status} at /`);
+    if (!root.ok) throw new Error(`the gateway answered ${root.status} at /: ${(await root.text()).slice(0, 1000)}\nIt wrote:\n${output.slice(-2000)}`);
     return await root.json();
   } finally {
     await stop(child);
@@ -472,6 +519,8 @@ export async function verify(dir, { render = false } = {}) {
     const version = await timed("sergio version", () => capture(command[0], [...command.slice(1), "version"], options));
     const expected = `sergio ${manifest.version} (${manifest.commit})`;
     if (!version.startsWith(expected)) throw new Error(`sergio version said "${version.split("\n")[0]}", not "${expected}"`);
+
+    assertWorkspacesLinked(join(dir, "app"), "in the package as unpacked");
 
     await timed("sergio init", () => capture(command[0], [...command.slice(1), "init", studio, "--only=claude-code"], options));
     if (!existsSync(join(studio, "library"))) throw new Error("sergio init made no library in the studio folder");
@@ -550,6 +599,10 @@ async function main(argv) {
   }
   report.push(`| built in | ${Math.round((Date.now() - started) / 1000)} s |`);
 
+  // Before the check, not after: a link in the archive that led back into the
+  // folder it was packed from would pass here and nowhere else.
+  if (archive && !options.keep) discard(dir);
+
   if (options.verify) {
     // The archive, unpacked somewhere else: what an application will have.
     let checked = dir;
@@ -568,8 +621,6 @@ async function main(argv) {
       if (unpackedAt) discard(unpackedAt);
     }
   }
-
-  if (archive && !options.keep) discard(dir);
 
   say("");
   say(report.join("\n"));
