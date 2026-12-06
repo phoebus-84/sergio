@@ -349,6 +349,7 @@
       "name": "@studio/film",
       "version": "0.1.0",
       "dependencies": {
+        "@av/media-measure": "workspace:*",
         "@av/video-composer": "workspace:*",
         "@studio/contracts": "workspace:*",
         "yaml": "^2.9.0",
