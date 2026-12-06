@@ -1373,6 +1373,11 @@ node studio/runtime/dist/src/cli.js select my-channel/my-series/ep001 illustrati
 - **A different take means downstream stages are out of date.** Selecting one
   marks the stages that depend on it stale. On a stage with a review gate it
   also records a new review request, because nobody has approved those bytes.
+  A stage that runs again with other bytes does the same.
+- **A stale stage holds the stages after it.** A stage that depends on a stale
+  one cannot be claimed until the stale one has run again (or, when it has a
+  review gate and was marked stale by a new take, been approved as it stands).
+  `pva_check_staleness` lists each stale stage with why, and what it holds.
 - **Candidates are never pruned.** An episode that runs a stage many times
   keeps every result.
 

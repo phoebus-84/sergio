@@ -119,6 +119,22 @@ describe("a changed source", () => {
     expect((await states(svc)).upstream!.state).toBe("stale");
   });
 
+  it("holds the dependents of a reader until the pin is renewed and the reader has run again", async () => {
+    const { source, svc } = await setup();
+    await svc.addPin(REF, "review-chain", { id: "poesia", source: channelSource, usedBy: ["upstream"] });
+    await runChain(svc);
+    await writeFile(join(source, "takes.json"), '{"takes":[]}');
+
+    const held = await svc.run(REF, "review-chain", { stage: "gated" });
+    expect(held.ok && held.value.status).toBe("blocked");
+    expect(held.ok && held.value.reason).toMatch(/"gated" cannot run: "upstream" is stale: .*renew the pin to accept the new version; run "upstream" again first/);
+
+    await svc.renewPin(REF, "review-chain", "poesia", "human");
+    await svc.run(REF, "review-chain", { stage: "upstream" });
+    const freed = await svc.run(REF, "review-chain", { stage: "gated" });
+    expect(freed.ok && freed.value.status).not.toBe("blocked");
+  });
+
   it("writes nothing while reporting it", async () => {
     const { dir, source, svc } = await setup();
     await svc.addPin(REF, "review-chain", { id: "poesia", source: channelSource, usedBy: ["upstream"] });

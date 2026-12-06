@@ -46,6 +46,76 @@ import type {
   OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport,
 } from "./types.js";
 
+/** Why a completed stage is stale. `marked`: the journal says so, rather than a pinned source's hashes. */
+interface Staleness { reason: string; marked: boolean }
+
+/**
+ * The completed stages that no longer describe what they depend on, and why.
+ *
+ * One answer for `status`, which reports it of the stage, and for a claim,
+ * which refuses the stage's dependents for it: the two disagreeing is how
+ * "stale" came to be a word on a report that nothing acted on.
+ *
+ * A stage is stale when a `staleness-marked` event names it after it both
+ * last ran AND last won an approval — the gate answers "did this get
+ * accepted", not "does that acceptance still describe what it depends on" —
+ * or when a source it reads has changed since it was pinned (`pinned`,
+ * avg-7zp.5). A stage that never completed has nothing to be stale about.
+ */
+function staleStages(
+  events: JournalEvent[],
+  stages: ResolvedStage[],
+  derived: Map<string, { status: string }>,
+  pinned: Map<string, string>,
+): Map<string, Staleness> {
+  // Reverse loops rather than `Array.prototype.findLastIndex`: that needs
+  // `lib: es2023`, which this tsconfig does not declare, and widening the
+  // lib for one call site is a bigger change than a ten-line loop.
+  const lastIndexOfType = (type: string, id: string): number => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!;
+      if (e.type === type && (e.data as { stageId?: string })?.stageId === id) return i;
+    }
+    return -1;
+  };
+  const staleSince = (id: string): number => {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const e = events[i]!;
+      if (e.type === "staleness-marked" &&
+        ((e.data as { affected?: { stageId: string }[] })?.affected ?? []).some((a) => a.stageId === id)) {
+        return i;
+      }
+    }
+    return -1;
+  };
+
+  const stale = new Map<string, Staleness>();
+  for (const stage of stages) {
+    const id = stage.definition.id;
+    if (derived.get(id)?.status !== "completed") continue;
+    const marked = staleSince(id);
+    if (marked > lastIndexOfType("stage-completed", id) && marked > lastIndexOfType("approval-granted", id)) {
+      const trigger = (events[marked]!.data as { trigger?: string } | undefined)?.trigger;
+      stale.set(id, {
+        marked: true,
+        reason: trigger?.startsWith("pin:")
+          ? `"${id}" is stale: source pin "${trigger.slice(4)}" was renewed after it ran`
+          : `"${id}" is stale: an upstream stage changed after it ran`,
+      });
+    } else if (pinned.has(id)) {
+      stale.set(id, { marked: false, reason: `"${id}" is stale: ${pinned.get(id)}` });
+    }
+  }
+  return stale;
+}
+
+/** Whether two takes are the same files with the same bytes. */
+function sameFiles(a: ArtifactHash[], b: ArtifactHash[]): boolean {
+  if (a.length !== b.length) return false;
+  const hashes = new Map(a.map((d) => [d.path, d.sha256]));
+  return b.every((d) => hashes.get(d.path) === d.sha256);
+}
+
 /** What `claimInternal` hands back: the outcome, plus what a caller needs to perform the stage. */
 interface ClaimInternal {
   outcome: StageOutcome;
@@ -218,28 +288,6 @@ export class ExecutionService {
     // Which episode a human receipt must be signed for (avg-qr4.3 final review).
     const reviewCtx: ReviewContext = { episode: episodeSlug(ref) };
 
-    // Index of the newest event of each kind per stage, for staleness. A
-    // reverse loop rather than `Array.prototype.findLastIndex`: that needs
-    // `lib: es2023`, which this tsconfig does not declare, and widening the
-    // lib for one call site is a bigger change than a ten-line loop.
-    const lastIndexOfType = (type: string, id: string): number => {
-      for (let i = events.value.length - 1; i >= 0; i--) {
-        const e = events.value[i]!;
-        if (e.type === type && (e.data as { stageId?: string })?.stageId === id) return i;
-      }
-      return -1;
-    };
-    const staleSince = (id: string): number => {
-      for (let i = events.value.length - 1; i >= 0; i--) {
-        const e = events.value[i]!;
-        if (e.type === "staleness-marked" &&
-          ((e.data as { affected?: { stageId: string }[] })?.affected ?? []).some((a) => a.stageId === id)) {
-          return i;
-        }
-      }
-      return -1;
-    };
-
     // Which take each stage stands on (avg-qr4.6). No hashing: this is polled.
     const takes = deriveTakes(events.value, stageIds, {
       key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
@@ -249,6 +297,9 @@ export class ExecutionService {
     // the stages that read it, and their downstream, stale. Read-only — stat
     // first, hash only what moved.
     const pinned = await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value);
+    // Which completed stages are stale, computed once: the report below says
+    // so of the stage itself, and `whyBlocked` refuses its dependents for it.
+    const stale = staleStages(events.value, stages, derived, pinned);
 
     const reports: StageStatusReport[] = [];
     for (const stage of stages) {
@@ -260,7 +311,7 @@ export class ExecutionService {
       let stateReason: string | null = null;
       if (instance.status === "pending") {
         try {
-          stateReason = await this.whyBlocked(stage, stages, derived, episodeDir, reviewCtx, verdicts);
+          stateReason = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, verdicts);
         } catch (e) {
           // An injected gate that throws instead of returning a verdict used
           // to escape `status` as an unhandled rejection. Every other failure
@@ -298,17 +349,10 @@ export class ExecutionService {
         // won an approval is stale regardless of what the review gate would
         // say about it — the gate answers "did this get accepted", not
         // "does that acceptance still describe what it depends on".
-        const marked = staleSince(stage.definition.id);
-        if (marked > lastIndexOfType("stage-completed", stage.definition.id) &&
-            marked > lastIndexOfType("approval-granted", stage.definition.id)) {
+        const staleness = stale.get(stage.definition.id);
+        if (staleness) {
           state = "stale";
-          const trigger = (events.value[marked]!.data as { trigger?: string } | undefined)?.trigger;
-          stateReason = trigger?.startsWith("pin:")
-            ? `"${stage.definition.id}" is stale: source pin "${trigger.slice(4)}" was renewed after it ran`
-            : `"${stage.definition.id}" is stale: an upstream stage changed after it ran`;
-        } else if (pinned.has(stage.definition.id)) {
-          state = "stale";
-          stateReason = `"${stage.definition.id}" is stale: ${pinned.get(stage.definition.id)}`;
+          stateReason = staleness.reason;
         } else if (stage.definition.gates.review === "none") {
           state = "completed";
         } else {
@@ -482,6 +526,7 @@ export class ExecutionService {
     stage: ResolvedStage,
     stages: ResolvedStage[],
     derived: Map<string, { status: string }>,
+    stale: Map<string, Staleness>,
     episodeDir: string,
     reviewCtx: ReviewContext,
     verdicts?: Map<string, ReviewVerdict>,
@@ -498,6 +543,27 @@ export class ExecutionService {
     if (unmet.length > 0) {
       return `"${stageId}" depends on ${unmet.map((m) => `"${m}"`).join(", ")}, ` +
         `which ${unmet.length === 1 ? "has" : "have"} not completed`;
+    }
+
+    // ── A dependency that no longer describes what it depends on ───────────
+    // A stale stage completed, and may even be accepted, against inputs that
+    // have changed since: building on it carries the old inputs one stage
+    // further. `status` has said "stale" since avg-qr4.3 and nothing acted on
+    // it — a claim went through, so the word described a problem the service
+    // then helped make worse. It is a refusal now, on the same footing as an
+    // unmet dependency, and for the operator too: who is asking does not
+    // change what the dependency was made from.
+    //
+    // The stale stage itself is not refused here (its own dependencies are
+    // what this asks about), so the way out is always open: run it again. A
+    // reviewed stage has a second one, because `staleStages` reads a grant
+    // that lands after the mark as the operator accepting it as it stands.
+    for (const depId of stage.definition.dependsOn ?? []) {
+      const staleness = stale.get(depId);
+      if (!staleness) continue;
+      const reviewed = stages.find((s) => s.definition.id === depId)?.definition.gates.review !== "none";
+      return `"${stageId}" cannot run: ${staleness.reason}; run "${depId}" again first` +
+        (staleness.marked && reviewed ? `, or have it approved as it stands` : "");
     }
 
     // ── Attendance ────────────────────────────────────────────────────────
@@ -651,7 +717,11 @@ export class ExecutionService {
     // Dependencies, attendance and review, answered by the same code `status`
     // uses, so the two cannot report different things about one stage.
     const principal = opts.principal ?? "agent";
-    const refusal = await this.whyBlocked(stage, stages, derived, episodeDir, { episode: episodeSlug(ref) }, undefined, principal);
+    const stale = staleStages(
+      events.value, stages, derived,
+      await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value),
+    );
+    const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, { episode: episodeSlug(ref) }, undefined, principal);
     if (refusal) return blocked(refusal);
 
     const ctx: DispatchContext = {
@@ -1279,7 +1349,16 @@ export class ExecutionService {
     const hadApproval = events.value.some(
       (e) => e.type === "approval-granted" && (e.data as { stageId?: string })?.stageId === stageId,
     );
-    if (hadApproval) {
+    // Or of a stage that ran again and came out different. An approval was
+    // the only thing this looked for, so a `review: none` stage — which no
+    // grant ever names — could be rerun into other bytes under everything
+    // built on it and the journal recorded nothing: its dependents kept
+    // reading `completed`. `current` is the take this attempt displaced, read
+    // before anything here wrote; the same bytes again change nothing for
+    // anyone downstream, and a take from before candidates were kept has no
+    // hashes to compare, so it counts as changed.
+    const replacedTake = current !== null && (current.outputs === null || !sameFiles(current.outputs, digests));
+    if (hadApproval || replacedTake) {
       await this.markStale(episodeDir, ref, resolved.value, stageId);
     }
 
