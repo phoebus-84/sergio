@@ -4,9 +4,9 @@
 
 Accepted. Implemented with this record: `tools/package-engine.mjs`,
 `.github/workflows/engine-package.yml` (called by the release workflow),
-`sergio gateway`, and the versions the gateway returns at `/`. The package was built
-and started on Linux x64 when this was written; the other four systems are built by
-the workflow, which records what each one weighs and how long it takes. Supersedes
+`sergio gateway`, and the versions the gateway returns at `/`. The package was built,
+started and made its first render on each of the five systems, on GitHub's runners
+(the first consequence has what each weighs). Supersedes
 nothing: the checkout of [ADR-0058](0058-sergio-works-in-a-studio-folder.md) stays the
 way a person installs Sergio.
 
@@ -100,7 +100,16 @@ is.**
   the documentation site's tools, the test runners and the type checker: `tsx`, which
   `sergio mcp` loads at every start, is declared a development dependency, as is Pi,
   so an install without development dependencies does not run. Making the package
-  smaller starts with declaring what running needs.
+  smaller starts with declaring what running needs. The other systems are within a
+  tenth of it:
+
+  | System | Packed | Unpacked | First render from it |
+  |---|---|---|---|
+  | Linux x64 | 300 MB | 1,084 MB | 18 s |
+  | Linux arm64 | 293 MB | 1,053 MB | 18 s |
+  | macOS Apple Silicon | 320 MB | 1,038 MB | 20 s |
+  | macOS Intel | 332 MB | 1,069 MB | 58 s |
+  | Windows x64 | 341 MB | 1,073 MB | 22 s |
 - **Not in it, found or fetched on the machine as today:** git (a channel is a
   repository, [ADR-0045](0045-a-channel-is-its-own-repository.md)), FFmpeg, Blender,
   the voice's Python, a ComfyUI server. `doctor` reports them; none is new.
