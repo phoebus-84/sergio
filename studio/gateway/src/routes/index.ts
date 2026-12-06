@@ -5,6 +5,7 @@ import type { RuntimeClient } from "../runtime/client.js";
 import { collectHealth, gatewayHealth } from "../health/index.js";
 import { ErrorCode, GatewayError } from "../errors/index.js";
 import { canonicalizeRoots } from "../lib/roots.js";
+import { engineVersions } from "../lib/versions.js";
 import { registerWorkspaceRoutes } from "./workspace.js";
 import { registerProductionRoutes } from "./production.js";
 import { registerSeriesEpisodeRoutes } from "./series-episode.js";
@@ -112,6 +113,10 @@ export function registerRoutes(
     return {
       service: "sergio-gateway",
       version: "0.1.0",
+      // The release of Sergio this gateway runs from, and the contracts it was
+      // built against: what a client compares with its own before it trusts
+      // what it reads here (ADR-0062).
+      ...engineVersions(),
       docs: "/docs",
       health: "/health",
       openapi: "/openapi.json",

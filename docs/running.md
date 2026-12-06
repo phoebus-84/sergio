@@ -1033,6 +1033,9 @@ operator review activity starts one. What the agent does is published on the
 agent's event channel (`pi`): `agent_start`, `tool_execution_start`,
 `message_end`, `agent_end` (with its cost), each with `backend: "claude"`.
 `GET /` names the backend, and the agent bar says who it is talking to.
+`GET /` also says which Sergio the gateway is (`engine`: the release and the
+commit) and which `contracts` it carries, for a client built against one
+version of them.
 
 Nobody is there to approve a tool call, so the session runs in Claude Code's
 `dontAsk` mode: the studio's tools, file reading and editing, the shell and

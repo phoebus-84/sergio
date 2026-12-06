@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import * as fs from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken, generateToken } from "../src/auth/index.js";
@@ -160,6 +160,19 @@ describe("Gateway Integration", () => {
       expect(body.health).toBe("/health");
       expect(body.openapi).toBe("/openapi.json");
       expect(body.ws).toBe("/ws");
+    });
+
+    it("says which release of Sergio it is and which contracts it was built against", async () => {
+      const response = await fetch(`${baseUrl}/`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      const body = await response.json();
+      const repo = resolve(__dirname, "..", "..", "..");
+      const release = JSON.parse(fs.readFileSync(join(repo, "package.json"), "utf-8")).version;
+      const contracts = JSON.parse(fs.readFileSync(join(repo, "studio", "contracts", "package.json"), "utf-8")).version;
+      expect(body.engine.version).toBe(release);
+      expect(body.engine).toHaveProperty("commit");
+      expect(body.contracts).toBe(contracts);
     });
   });
 
