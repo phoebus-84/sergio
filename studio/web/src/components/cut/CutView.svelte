@@ -116,6 +116,10 @@
     if (await cut.save()) await film.refresh();
   }
 
+  async function keep() {
+    if (await cut.keep()) await film.refresh();
+  }
+
   async function assemble() {
     if (await cut.assemble(level === "shot" && cut.frames > 0 ? { replace: true } : {})) await film.refresh();
   }
@@ -220,7 +224,12 @@
         <button onclick={() => (film.lastRender = null)} aria-label="Dismiss">×</button>
       </p>
     {:else if cut.status && !cut.dirty && (cut.status.state === "blocked" || cut.status.state === "invalid-cut" || cut.status.state === "stale")}
-      <p class="cv-notice" class:error={cut.status.state !== "stale"} role="status">{cut.status.reason}</p>
+      <p class="cv-notice" class:error={cut.status.state !== "stale"} role="status">
+        {cut.status.reason}
+        {#if cut.status.outside?.held}
+          <button onclick={keep} title="Keep the cut as it is on disk. The change stays in the cut's record.">Keep it as it is</button>
+        {/if}
+      </p>
     {/if}
 
     {#if cut.loading && !cut.draft}

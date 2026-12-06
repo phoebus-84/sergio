@@ -192,6 +192,17 @@ test("assembling is refused while the draft has unsaved changes", async () => {
   expect(requests.length).toBe(before);
 });
 
+test("keeping a cut changed outside the tools asks the gateway to accept it, and takes what it answers", async () => {
+  const before = requests.length;
+  expect(await cut.keep()).toBe(true);
+  expect(requests.slice(before)).toEqual([{ method: "POST", path: "/api/films/the-long-shift/units/010-car-park/_/cut/accept" }]);
+  expect(cut.notice?.tone).toBe("info");
+
+  refuseNext = { status: 409, error: "cut-busy", message: "the cut is being written" };
+  expect(await cut.keep()).toBe(false);
+  expect(cut.notice).toEqual({ tone: "error", text: "the cut is being written" });
+});
+
 test("an edge snaps to the nearest clip edge within reach, and stays put otherwise", () => {
   cut.zoom = 4;
   expect(cut.snap(73)).toBe(72);

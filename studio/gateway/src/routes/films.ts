@@ -22,7 +22,7 @@ import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { FILM_FORMATS } from "@studio/contracts/src/film.mjs";
 import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import {
-  FilmError, assembleCut, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
+  FilmError, acceptOutsideCut, assembleCut, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
   nextSteps, readCut, readFootage, readManifest, readRenderLease, renderUnit, renderUnitFrame, setOrder, unitKey, unitLabel, unitOf, updateManifest, writeCut,
   annotateFootage, ingestFootage, filmUnit,
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
@@ -47,7 +47,7 @@ const STATUS_OF: Record<string, number> = {
   "bad-slug": 400, "bad-input": 400, "bad-unit": 400, "bad-format": 400, "bad-edit": 400, "bad-manifest": 422, "invalid-cut": 422,
   "no-unit": 404, "not-a-film": 404, "no-footage": 404, "missing-file": 404, "no-cut": 409, "revision-conflict": 409, "cut-exists": 409,
   "name-taken": 409, locked: 409, blocked: 409, "no-media": 409, "no-units": 409, cancelled: 499,
-  "cut-busy": 409, "render-in-progress": 409,
+  "cut-busy": 409, "render-in-progress": 409, "outside-change": 409,
 };
 
 function sendError(reply: FastifyReply, error: unknown): FastifyReply {
@@ -327,7 +327,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   const cutView = (ref: UnitRef) => {
     const stored = readCut(root, ref);
-    return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, status: cutStatus(root, ref) };
+    return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, outside: stored.outside, status: cutStatus(root, ref) };
   };
 
   app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand.", tags: ["films"] } as any }, async (request, reply) => {
@@ -342,6 +342,18 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       const quality = (request.query as { quality?: string }).quality === "preview" ? "preview" : "final";
       return { problems: await checkUnitCut(root, unitFrom(request), quality) };
+    } catch (error) {
+      return sendError(reply, error);
+    }
+  });
+
+  app.post(`${UNIT}/cut/accept`, {
+    schema: { description: "A person keeps the cut as it is on disk after it was changed outside the studio's tools: what was held for a lock is released, and the change is recorded.", tags: ["films"] } as any,
+  }, async (request, reply) => {
+    try {
+      const ref = unitFrom(request);
+      acceptOutsideCut(root, ref, "person");
+      return cutView(ref);
     } catch (error) {
       return sendError(reply, error);
     }

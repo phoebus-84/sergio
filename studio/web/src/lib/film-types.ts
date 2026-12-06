@@ -39,6 +39,8 @@ export interface CutStatus {
   final: RenderPointer | null;
   preview: RenderPointer | null;
   children: { unit: UnitRef; slug: string; renderId: string | null; quality: "final" | "preview" | null; fresh: boolean }[];
+  /** The cut was changed outside the studio's tools since it was last stored; `held` while that goes against a person's lock. */
+  outside?: { touched: string[]; held: boolean; mode: "guarded" | "free"; recorded: { revision: number; by: string; at: string } };
 }
 
 export interface UnitNode<M> {

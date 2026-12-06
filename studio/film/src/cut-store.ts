@@ -11,6 +11,9 @@
 // An edit is a list of small operations, applied together or not at all. A
 // clip or a track a person locked is left as it is by the agent: that is how
 // one shot of an automatic film stays hand-made.
+//
+// Every write leaves a record of what was stored (cut-record.ts), so a cut
+// changed without going through here is noticed the next time it is read.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
@@ -23,6 +26,10 @@ import {
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock, type CutLockOptions } from "./cut-lock.js";
+import {
+  describeDrift, driftOf, modeOf, readCutRecord, recordPath,
+  type CutDrift, type CutRecord, type CutWriter, type OutsideChange,
+} from "./cut-record.js";
 import { FilmError, existingUnitDir, filmUnit, readManifest, unitDir, unitLabel, type UnitRef } from "./units.js";
 
 export type { CutTimeline, CutClip, CutTrack, CutProblem };
@@ -39,23 +46,55 @@ export interface StoredCut {
   /** sha256 of the file's bytes; null when there is none. */
   hash: string | null;
   problems: CutProblem[];
+  /** How the file differs from what the studio last stored, when it was changed outside its tools; null otherwise. */
+  outside: CutDrift | null;
 }
 
 /** A unit's cut as it is on disk, with what is wrong with it. Never throws for a bad file. */
 export function readCut(root: string, ref: UnitRef): StoredCut {
   const path = cutPath(root, ref);
-  if (!existsSync(path)) return { cut: null, exists: false, hash: null, problems: [] };
+  if (!existsSync(path)) return { cut: null, exists: false, hash: null, problems: [], outside: null };
   const text = readFileSync(path, "utf-8");
   const hash = sha256(text);
+  const drift = (cut: CutTimeline | null): CutDrift | null => driftOf(readCutRecord(root, ref), hash, cut, () => modeOf(root, ref));
   let doc: unknown;
   try {
     doc = JSON.parse(text);
   } catch (error) {
-    return { cut: null, exists: true, hash, problems: [{ code: "json", path: "$", message: `${CUT_TIMELINE_PATH} is not JSON: ${error instanceof Error ? error.message : String(error)}`, severity: "error" }] };
+    return { cut: null, exists: true, hash, problems: [{ code: "json", path: "$", message: `${CUT_TIMELINE_PATH} is not JSON: ${error instanceof Error ? error.message : String(error)}`, severity: "error" }], outside: drift(null) };
   }
   const problems = validateCutTimeline(doc);
   const usable = doc !== null && typeof doc === "object" && !Array.isArray(doc) && Array.isArray((doc as CutTimeline).tracks);
-  return { cut: usable ? (doc as CutTimeline) : null, exists: true, hash, problems };
+  const cut = usable ? (doc as CutTimeline) : null;
+  return { cut, exists: true, hash, problems, outside: drift(cut) };
+}
+
+/**
+ * Refuse to build on a cut that was changed outside the tools against a
+ * person's lock, unless a person is the one going on.
+ */
+function refuseHeld(ref: UnitRef, stored: StoredCut, by: CutWriter | "render"): void {
+  if (stored.outside?.held && by !== "person") {
+    throw new FilmError(describeDrift(unitLabel(ref), stored.outside), "outside-change");
+  }
+}
+
+/** The entry the record keeps of a drift that is being accepted. */
+function accepted(drift: CutDrift, by: CutWriter | "render"): OutsideChange {
+  return {
+    at: new Date().toISOString(), hash: drift.hash, revision: drift.revision, fromRevision: drift.recorded.revision,
+    touched: drift.touched,
+    accepted: drift.touched.length === 0 ? "nothing-locked" : by === "person" && drift.mode !== "free" ? "person" : "free",
+  };
+}
+
+/** Write the record of a cut whose bytes are `text`. The caller holds the cut's lock. */
+function record(root: string, ref: UnitRef, cut: CutTimeline, text: string, by: CutRecord["by"], outside: OutsideChange[]): void {
+  const next: CutRecord = {
+    revision: cut.revision, hash: sha256(text), by, at: new Date().toISOString(), cut,
+    ...(outside.length > 0 ? { outside: outside.slice(-20) } : {}),
+  };
+  writeAtomically(recordPath(root, ref), serialize(next));
 }
 
 /** The format a film's cuts are made in: its manifest's. */
@@ -71,11 +110,16 @@ export function formatOf(root: string, ref: UnitRef): CutFormat {
 export interface WriteCutOptions extends CutLockOptions {
   /** The revision the writer read. A cut that moved on since is not overwritten. */
   expectedRevision?: number;
+  /** Who writes: a person (the default), the agent, or an assembly. */
+  by?: CutWriter;
 }
 
-/** Check and write a cut. The caller holds the cut's lock. */
-function storeCut(root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void): CutTimeline {
+/** Check and write a cut, and record what was written. The caller holds the cut's lock. */
+function storeCut(
+  root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void, by: CutWriter,
+): CutTimeline {
   const stored = readCut(root, ref);
+  refuseHeld(ref, stored, by);
   const current = stored.cut?.revision ?? 0;
   if (expectedRevision !== undefined && expectedRevision !== current) {
     throw new FilmError(
@@ -90,8 +134,40 @@ function storeCut(root: string, ref: UnitRef, cut: CutTimeline, expectedRevision
     throw new FilmError(`the cut of ${unitLabel(ref)} was not written: ${errors.map((p) => `${p.path} ${p.message}`).slice(0, 5).join("; ")}`, "invalid-cut", problems);
   }
   stillHeld();
-  writeAtomically(cutPath(root, ref), serialize(next));
+  const text = serialize(next);
+  writeAtomically(cutPath(root, ref), text);
+  const earlier = readCutRecord(root, ref)?.outside ?? [];
+  record(root, ref, next, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
   return next;
+}
+
+/**
+ * Take note of a cut changed outside the tools before building on it.
+ *
+ * A change the operator's mode accepts is written into the record, so it is
+ * accepted once and stays in the cut's history; one that is held is refused
+ * here unless `by` is a person, whose word is what it waits for. A cut older
+ * than the record gets its first one. Returns the change that was accepted,
+ * or null when the cut is the one the studio stored.
+ */
+export function acceptOutsideCut(root: string, ref: UnitRef, by: "person" | "render", options: CutLockOptions = {}): CutDrift | null {
+  existingUnitDir(root, ref);
+  const before = readCut(root, ref);
+  if (!before.exists || !before.cut || before.hash === null) return null;
+  if (!before.outside && readCutRecord(root, ref)) return null;
+  return withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => {
+    const stored = readCut(root, ref);
+    if (!stored.cut || stored.hash === null) return null;
+    const known = readCutRecord(root, ref);
+    if (known && !stored.outside) return null;
+    refuseHeld(ref, stored, by);
+    stillHeld();
+    const text = readFileSync(cutPath(root, ref), "utf-8");
+    if (sha256(text) !== stored.hash) return null; // it moved again: the next read takes note
+    const earlier = known?.outside ?? [];
+    record(root, ref, stored.cut, text, known ? "outside" : "unknown", stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
+    return stored.outside;
+  }, options);
 }
 
 /**
@@ -102,7 +178,7 @@ function storeCut(root: string, ref: UnitRef, cut: CutTimeline, expectedRevision
  */
 export function writeCut(root: string, ref: UnitRef, cut: CutTimeline, options: WriteCutOptions = {}): CutTimeline {
   existingUnitDir(root, ref);
-  return withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => storeCut(root, ref, cut, options.expectedRevision, stillHeld), options);
+  return withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => storeCut(root, ref, cut, options.expectedRevision, stillHeld, options.by ?? "person"), options);
 }
 
 /** The unit's cut, or an empty one in the film's format when it has none yet. */
@@ -322,7 +398,11 @@ export function editCut(
   root: string, ref: UnitRef, ops: readonly CutOp[], options: WriteCutOptions & { editor?: Editor } = {},
 ): EditCutResult {
   existingUnitDir(root, ref);
+  const editor = options.editor ?? "person";
   const written = withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => {
+    // Before the operations are applied: on a cut that is held, what they
+    // would be refused for is beside the point.
+    refuseHeld(ref, readCut(root, ref), editor);
     const current = cutOrEmpty(root, ref);
     if (options.expectedRevision !== undefined && options.expectedRevision !== current.revision) {
       throw new FilmError(
@@ -330,8 +410,8 @@ export function editCut(
         "revision-conflict",
       );
     }
-    const edited = applyCutOps(current, ops, options.editor ?? "person");
-    return storeCut(root, ref, edited, current.revision, stillHeld);
+    const edited = applyCutOps(current, ops, editor);
+    return storeCut(root, ref, edited, current.revision, stillHeld, editor);
   }, options);
   return { cut: written, problems: validateCutTimeline(written), frames: cutDuration(written) };
 }

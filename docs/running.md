@@ -667,6 +667,18 @@ do by hand at any point:
   that is right on any revision. An edit that names neither is refused. The
   read, the check and the write are held together by a lock, so the agent
   and the browser cannot both write the next revision.
+- **A cut changed outside the tools is noticed.** Every write leaves
+  `artifacts/cut-record.json`: the cut as stored and the hash of its bytes.
+  A `cut.json` that is not those bytes was written some other way — by hand,
+  or by the agent with its own tools. A change that touches nothing a person
+  locked is recorded and accepted. One that goes against a lock (a locked
+  clip or track changed, moved, removed or unlocked, or a lock set) holds
+  the cut: the agent's edits, assembly and rendering are refused, the unit
+  reads `blocked`, until a person keeps it as it is (**Keep it as it is** in
+  the editor, or any save there; `POST …/cut/accept`) or what was locked is
+  put back. With `agent: {mode: free}` in the film's `settings.yaml`
+  ([the two modes](#the-agent-s-mode)) nothing is held: every change is
+  recorded with what it touched.
 - **Rendering:** `pva_render_cut` renders a unit with FFmpeg, first
   rendering whatever under it is out of date and nothing that is not: a
   change to one shot costs that shot and the joins above it. `preview` is
