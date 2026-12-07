@@ -128,12 +128,21 @@ export function syncWords(take: string, sync: SyncReport): string {
     (sync.silencesShut !== null ? `; silences shut ${Math.round(sync.silencesShut * 100)}%` : "");
 }
 
-/** The takes laid on one track as long as the shot, each at its moment: a WAV. */
+/** Under this share of full scale, lines said over each other are held, so their sum is not cut flat. */
+export const SPEECH_CEILING = 0.98;
+
+/**
+ * The takes laid on one track as long as the shot, each at its moment: a WAV. Each keeps its own
+ * level; where two are said over each other and their sum would pass full scale, a limiter holds it
+ * under SPEECH_CEILING. Lines that do not meet, and peak under it, come out as they went in.
+ */
 export async function speechTrack(lines: { audio: string; at: number }[], seconds: number, out: string, signal?: AbortSignal): Promise<void> {
   const ffmpeg = process.env.FFMPEG_BIN ?? "ffmpeg";
   const inputs = lines.flatMap((line) => ["-i", line.audio]);
   const delayed = lines.map((line, i) => `[${i}:a]adelay=${Math.round(line.at * 1000)}:all=1[a${i}]`);
-  const mix = lines.length > 1 ? `${lines.map((_, i) => `[a${i}]`).join("")}amix=inputs=${lines.length}:normalize=0,apad[out]` : "[a0]apad[out]";
+  const mix = lines.length > 1
+    ? `${lines.map((_, i) => `[a${i}]`).join("")}amix=inputs=${lines.length}:normalize=0,alimiter=limit=${SPEECH_CEILING}:level=0:latency=1,apad[out]`
+    : "[a0]apad[out]";
   const args = ["-y", "-loglevel", "error", ...inputs, "-filter_complex", [...delayed, mix].join(";"), "-map", "[out]", "-t", seconds.toFixed(3), "-c:a", "pcm_s16le", out];
   await new Promise<void>((resolve, reject) => {
     const child = spawn(ffmpeg, args, { stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });
