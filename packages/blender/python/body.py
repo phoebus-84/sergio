@@ -155,6 +155,71 @@ def shortest(action):
     return turned
 
 
+def _strip(track, name, frame, action):
+    strip = track.strips.new(name, frame, action)
+    if getattr(strip, "action_slot", "none") is None and getattr(action, "slots", None):
+        strip.action_slot = action.slots[0]
+    strip.blend_type = "REPLACE"
+    strip.use_auto_blend = False
+    return strip
+
+
+def lay(arm, clips, stance, fps, first_frame, seconds, blend_seconds, name):
+    """A body's clips on its NLA, over the body standing.
+
+    `clips`, in the order they are played: each its action, the frames it is read from (`first`,
+    `last`), how long one playing is (`seconds`), and when it starts in the shot and how long it
+    lasts there (`start`, `lasts`, in seconds). `stance`: the bones turned for the body to stand,
+    as (name, rotation mode, value). Each clip goes on a track of its own, above the one before.
+    A clip comes in over the pose the last one left, or out of standing; when nothing follows it,
+    it gives way to standing again, unless it lasts to the end of the shot."""
+    clips = [clip for clip in clips if clip["lasts"] > 0]
+    if not clips and not stance:
+        return
+    data = arm.animation_data_create()
+    frames = round(seconds * fps)
+    # Every bone, where it is when the body stands: laid over clips, it hides all of them.
+    standing = bpy.data.actions.new(f"standing.{name}")
+    data.action = standing
+    rest(arm)
+    for bone_name, mode, value in stance:
+        setattr(arm.pose.bones[bone_name], "rotation_quaternion" if mode == "QUATERNION" else "rotation_euler", value)
+    for bone in arm.pose.bones:
+        turns = {"QUATERNION": "rotation_quaternion", "AXIS_ANGLE": "rotation_axis_angle"}.get(bone.rotation_mode, "rotation_euler")
+        for path in ("location", turns, "scale"):
+            for frame in (first_frame, first_frame + frames):
+                bone.keyframe_insert(path, frame=frame)
+    data.action = None
+    rest(arm)
+    track = data.nla_tracks.new()
+    track.name = "standing"
+    _strip(track, "standing", first_frame, standing).extrapolation = "HOLD"
+    for index, clip in enumerate(clips):
+        ends = clip["start"] + clip["lasts"]
+        follows = index > 0 and abs(clips[index - 1]["start"] + clips[index - 1]["lasts"] - clip["start"]) < 0.5 / fps
+        followed = index + 1 < len(clips) and abs(clips[index + 1]["start"] - ends) < 0.5 / fps
+        to_the_end = ends >= seconds - 1.0 / fps
+        blend = min(blend_seconds, clip["lasts"] / 3) * fps
+        track = data.nla_tracks.new()
+        track.name = f"act {index + 1}"
+        strip = _strip(track, f"act {index + 1}", int(round(first_frame + clip["start"] * fps)), clip["action"])
+        strip.action_frame_start, strip.action_frame_end = clip["first"], clip["last"]
+        strip.repeat = max(clip["lasts"] / max(clip["seconds"], 1e-6), 0.01)
+        strip.blend_in = blend if (follows or clip["start"] > 0.5 / fps) else 0
+        # Held while the next clip comes in over it, or to the end of the shot.
+        strip.extrapolation = "HOLD_FORWARD" if (followed or to_the_end) else "NOTHING"
+        if followed or to_the_end:
+            continue
+        # Nothing follows: standing comes in over its last moments, on a track above it. Under the
+        # clips it would not do: a clip held for the next to come in over is held for ever, and
+        # would show again once the last let go, leaving the body frozen in a stride (#171).
+        track = data.nla_tracks.new()
+        track.name = f"standing after act {index + 1}"
+        after = _strip(track, track.name, int(round(first_frame + ends * fps - blend)), standing)
+        after.blend_in = blend
+        after.extrapolation = "HOLD_FORWARD"
+
+
 def rest(arm):
     for bone in arm.pose.bones:
         bone.matrix_basis = mathutils.Matrix.Identity(4)
