@@ -51,6 +51,13 @@ export function noFace(who: string): Error {
   return new Error(`${who} has no face to say it with: make one (pva_make_face), then release it with the rig (pva_release_model, face) or give its folder as \`face\``);
 }
 
+/** A direction the eyes look in, by its name: one the faces know, or a refusal that names them. */
+export function directionOf(looks: string): readonly [number, number] {
+  const direction = Object.hasOwn(DIRECTIONS, looks) ? DIRECTIONS[looks] : undefined;
+  if (!direction) throw new Error(`looks is one of: ${Object.keys(DIRECTIONS).join(", ")}: ${JSON.stringify(looks)} is none of them`);
+  return direction;
+}
+
 /** A face at rest: a feeling ("happy" or "happy:0.8") and a look in a direction. */
 export function restOf(feels?: string, looks?: string): FaceFrame {
   // "happy", "happy:0.8" or "happy@0:0.8": one feeling, at rest.
@@ -58,7 +65,7 @@ export function restOf(feels?: string, looks?: string): FaceFrame {
   if (feels && !said) throw new Error(`a face at rest shows one feeling, as "happy" or "happy:0.8": ${JSON.stringify(feels)}`);
   const feeling = said ? parseFeels(`${said[1]}@0${said[2] ? `:${said[2]}` : ""}`, 1)[0] : undefined;
   const rest = restFrame(feeling ? { name: feeling.name, intensity: feeling.intensity } : undefined);
-  const direction = looks !== undefined ? DIRECTIONS[looks] : undefined;
+  const direction = looks !== undefined ? directionOf(looks) : undefined;
   if (direction) rest.gaze = { x: direction[0], y: direction[1] };
   return rest;
 }
