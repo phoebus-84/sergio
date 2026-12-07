@@ -237,7 +237,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       "Copies it into characters/<id>/forms/<form>/<release>/ with its clips, its pose sheets, the records of what made each and a form.json that says what was done; " +
       "gives the character the form (rig-3d for a body with a skeleton, model-3d for one without) with what it can do, and records the release with the hash of every file. " +
       "A rig is refused when its exam fails, and when it was not posed: run pva_rig_sheet first and look at the sheet. " +
-      "A clip is released as an action only when it was played on that sheet; the others are left out and named. " +
+      "A clip is released as an action only when a sheet of that rig played it (a sheet plays eight: play the others on another); the others are left out and named. " +
       "A model with no skeleton must be told which way it `faces` (look at its preview); a rig from pva_rig_model faces +z. " +
       "The character is found as a cast finds one: in the episode's series, then in its channel, or another owner's as owner/id. " +
       "Then cast it (pva_cast) and film it by its role (pva_rig_shot { role }).",
@@ -252,7 +252,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       release: Type.Optional(Type.String({ description: "The release's id. Default: the next of v1, v2, …" })),
       faces: Type.Optional(StringEnum(FACINGS as unknown as [Facing, ...Facing[]], { description: "Which way the figure faces in its file. Default +z for a rig; required for a model with no skeleton" })),
       height: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 1000, description: "How tall the character stands, in metres: the figure is sized to it. Default: as tall as it is in its file (a generated model is one unit)" })),
-      clips: Type.Optional(Type.Array(Type.String(), { description: "The rig's clips to release, by name. Default: every clip beside the rig that was played on its sheet; [] for none" })),
+      clips: Type.Optional(Type.Array(Type.String(), { description: "The rig's clips to release, by name. Default: every clip beside the rig that a sheet of it played; [] for none" })),
       licence: Type.Optional(Type.Object({
         id: Type.String({ description: "SPDX id where there is one: CC0-1.0, CC-BY-4.0; or the channel's own terms" }),
         holder: Type.Optional(Type.String()), url: Type.Optional(Type.String()),

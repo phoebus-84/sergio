@@ -136,6 +136,40 @@ describe("pva_rig_sheet", () => {
     expect(existsSync(join(models, "figure.clip.walking.sheet.png"))).toBe(false);
   });
 
+  it("plays eight clips a sheet and names the others, and what each sheet of the same rig played is kept for its release (#114)", async () => {
+    writeFileSync(join(models, "figure.glb"), "RIG");
+    const names = Array.from({ length: 10 }, (_, i) => `c${String(i + 1).padStart(2, "0")}`);
+    for (const name of names) writeFileSync(join(models, `figure.clip.${name}.glb`), "clip");
+    const played = () => JSON.parse(readFileSync(join(models, "figure.sheet.json"), "utf8")).clips.map((clip: { name: string }) => clip.name).sort();
+    const sheets = () => readdirSync(models).filter((file) => file.endsWith(".sheet.png")).length;
+
+    // The first eight by name; the two left over are named, with how to play them.
+    const first = (await run({ rigPath: "assets/models/figure.glb" })).content[0]!.text.split("\n");
+    expect(first).toContain("   clips beside the rig not played: c09, c10 — play them on another sheet of this rig, in `clips` (8 a sheet): a release keeps what every sheet of it played");
+    expect(played()).toEqual(names.slice(0, 8));
+
+    // A second sheet plays those two, and keeps the eight the first played: all ten can be released.
+    const second = (await run({ rigPath: "assets/models/figure.glb", clips: ["assets/models/figure.clip.c09.glb", "assets/models/figure.clip.c10.glb"] })).content[0]!.text.split("\n");
+    expect(second.filter((line) => line.startsWith("   clip "))).toHaveLength(2);
+    expect(second).toContain("   played on earlier sheets of this rig, and kept: c01, c02, c03, c04, c05, c06, c07, c08");
+    expect(second.some((line) => line.includes("not played"))).toBe(false);
+    expect(played()).toEqual(names);
+    expect(sheets()).toBe(10);
+
+    // A clip played again is the new sheet's; a sheet that faces the body another way, or a rig that
+    // changed, keeps nothing of the sheets before it.
+    await run({ rigPath: "assets/models/figure.glb", clips: ["assets/models/figure.clip.c01.glb"] });
+    expect(played()).toEqual(names);
+    await run({ rigPath: "assets/models/figure.glb", faces: "+x", clips: ["assets/models/figure.clip.c02.glb"] });
+    expect(played()).toEqual(["c02"]);
+    await run({ rigPath: "assets/models/figure.glb", faces: "+x", clips: ["assets/models/figure.clip.c09.glb"] });
+    expect(played()).toEqual(["c02", "c09"]);
+    writeFileSync(join(models, "figure.glb"), "RIG, made again");
+    await run({ rigPath: "assets/models/figure.glb", clips: ["assets/models/figure.clip.c10.glb"] });
+    expect(played()).toEqual(["c10"]);
+    expect(sheets()).toBe(1);
+  });
+
   it("lists the bones of a body it could not read, so poses can be written for it", async () => {
     writeFileSync(join(models, "beast.glb"), "CREATURE");
     const lines = (await run({ rigPath: "assets/models/beast.glb" })).content[0]!.text.split("\n");

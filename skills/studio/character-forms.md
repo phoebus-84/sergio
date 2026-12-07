@@ -333,7 +333,9 @@ one face timeline (ADR-0059).
      at its own height.
    - **What it will not release.** A rig that failed its exam. A rig with no
      sheet, or one posed before its file last changed: run `pva_rig_sheet`
-     and look at the sheet first. A clip that was not played on that sheet
+     and look at the sheet first. A sheet plays eight clips: play the
+     others on another sheet of the same rig (`clips`), and the release
+     takes what every sheet of it played. A clip no sheet of the rig played
      is left out and named; asked for in `clips`, it is refused. So is a
      clip whose skeleton is not the rig's: carry it with
      `pva_retarget_clip`.
