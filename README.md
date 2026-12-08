@@ -22,6 +22,7 @@ each with its receipt: what it was made from, what it cost where a cost was
 recorded, and whose work is in it.
 
 **[Website](https://phoebus-84.github.io/video-studio-site/)** ·
+**[The studio in 95 seconds](https://phoebus-84.github.io/video-studio-site/the-studio)** ·
 **[Install](https://phoebus-84.github.io/video-studio-site/install)** ·
 **[Recipes](https://phoebus-84.github.io/video-studio-site/recipes/)** ·
 **[Documentation](docs/index.md)** ·
