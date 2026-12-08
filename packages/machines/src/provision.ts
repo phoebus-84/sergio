@@ -43,6 +43,15 @@ export interface Created {
    * `api` in the file never makes a stop "succeed" on a 404 from elsewhere.
    */
   endpoint?: string;
+  /**
+   * The account it was created in, as the provider can tell it again: an AWS
+   * account id, a fingerprint of the RunPod key. Never a secret. Recorded in
+   * the lease: a stop under another account is refused (`wrong-account`),
+   * since that account's "not found" says nothing about this machine.
+   */
+  account?: string;
+  /** The name of the credential it was created with (an AWS profile; the variable that held the RunPod key): it is stopped with the same one. */
+  credential?: string;
 }
 
 /** What a stop needs: the provider's id and what the lease recorded about it. */
@@ -52,6 +61,9 @@ export interface StopTarget {
   endpoint?: string;
   /** When it was created (ISO time), when known: a provider may not see an instance it just created (AWS). */
   started?: string;
+  /** The account and credential it was created with (`Created`), when the lease recorded them. */
+  account?: string;
+  credential?: string;
 }
 
 export interface Started extends Created {
@@ -123,6 +135,12 @@ export interface Provisioner {
   list(spec: Provision): Promise<RentedInstance[]>;
   /** Today's prices for the block's types, where the provider can say without starting anything. */
   prices?(spec: Provision): Promise<PriceQuote[]>;
+  /**
+   * The account the environment points at now, as `Created.account` says it,
+   * through the named credential when given (a lease's); undefined when it
+   * cannot be read.
+   */
+  account?(spec: Provision, credential?: string): Promise<string | undefined>;
 }
 
 /** A subset of fetch: what the providers call. */

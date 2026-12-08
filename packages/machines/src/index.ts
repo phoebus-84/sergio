@@ -18,7 +18,7 @@ export {
   type Provisioner, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StartOptions, type StopTarget,
 } from "./provision.js";
 export { BUILT_IN_PROVIDERS, provisionerFor, registeredProviders, registerProvider } from "./providers.js";
-export { backstopCommand, RUNPOD_API, RUNPOD_IMAGE_PLACE, RUNPOD_START, runpod, runpodProvisioner, type RunPodProvision } from "./providers/runpod.js";
+export { backstopCommand, RUNPOD_API, RUNPOD_IMAGE_PLACE, RUNPOD_START, runpod, runpodKeyFingerprint, runpodProvisioner, type RunPodProvision } from "./providers/runpod.js";
 export { aws, AWS_BASE_IMAGE, awsProvisioner, type AwsProvision } from "./providers/aws.js";
 export {
   defaultPublicKey, knownHostsFile, leftovers, readLeases, rentedMachine, startRented, stopRented, withRentedMachine,

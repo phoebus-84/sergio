@@ -6,6 +6,7 @@
 // The key is read from the environment (Runpod_Api_Key, else RUNPOD_API_KEY)
 // and only ever sent in the Authorization header.
 
+import { createHash } from "node:crypto";
 import { leftRunning, MachineError } from "../errors.js";
 import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
@@ -74,10 +75,21 @@ interface Pod {
   ssh?: { direct?: { host?: string; port?: number | string } };
 }
 
-function credential(env: Record<string, string | undefined>): string {
-  const key = env.Runpod_Api_Key || env.RUNPOD_API_KEY;
-  if (!key) throw new MachineError("no-credentials", "no RunPod key in the environment (Runpod_Api_Key or RUNPOD_API_KEY)");
-  return key;
+/** Where the key is read, in this order. */
+const KEY_NAMES = ["Runpod_Api_Key", "RUNPOD_API_KEY"];
+
+/** The key and the variable it came from: `preferred` first (the one a lease recorded), then the usual order. */
+function credential(env: Record<string, string | undefined>, preferred?: string): { key: string; name: string } {
+  for (const name of preferred && KEY_NAMES.includes(preferred) ? [preferred, ...KEY_NAMES] : KEY_NAMES) {
+    const key = env[name];
+    if (key) return { key, name };
+  }
+  throw new MachineError("no-credentials", "no RunPod key in the environment (Runpod_Api_Key or RUNPOD_API_KEY)");
+}
+
+/** What a lease records of a RunPod key: a short fingerprint, never the key. */
+export function runpodKeyFingerprint(key: string): string {
+  return `key:${createHash("sha256").update(key, "utf-8").digest("hex").slice(0, 12)}`;
 }
 
 /** The API base a block names, without a trailing slash. */
@@ -86,10 +98,12 @@ const baseOf = (spec: RunPodProvision) => (spec.api ?? RUNPOD_API).replace(/\/$/
 function client(deps: ProvisionerDeps) {
   const fetch: HttpClient = deps.fetch ?? (globalThis.fetch as unknown as HttpClient);
   const env = deps.env ?? process.env;
-  return async (base: string, method: string, path: string, body?: unknown, signal?: AbortSignal) => {
+  /** One request; `using` names the variable whose key to send first (the one the pod was created with). */
+  return async (base: string, method: string, path: string, request: { body?: unknown; signal?: AbortSignal; using?: string | undefined } = {}) => {
+    const { body, signal } = request;
     // the key goes only over https, whatever a file or a lease says
     if (!/^https:\/\//i.test(base)) throw new MachineError("provider-failed", `RunPod's API must be an https URL (the key is sent to it), not ${said(base, 80)}`);
-    const headers: Record<string, string> = { Authorization: `Bearer ${credential(env)}` };
+    const headers: Record<string, string> = { Authorization: `Bearer ${credential(env, request.using).key}` };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const response = await fetch(`${base}${path}`, {
       method,
@@ -174,15 +188,16 @@ function podRequest(spec: RunPodProvision, image: string, type: string, machine:
 
 export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const api = client(deps);
+  const env = deps.env ?? process.env;
   const sleep = deps.sleep ?? realSleep;
   const log = deps.log ?? (() => undefined);
 
   /** Every pod the account lists at `base`, every page of it; or the answer of the page that could not be read. */
-  const allPods = async (base: string): Promise<{ pods: Pod[] } | { status: number; detail: string }> => {
+  const allPods = async (base: string, using?: string): Promise<{ pods: Pod[] } | { status: number; detail: string }> => {
     const pods: Pod[] = [];
     let cursor: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
-      const listed = await api(base, "GET", `/pods${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+      const listed = await api(base, "GET", `/pods${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`, { using });
       if (listed.status !== 200) return { status: listed.status, detail: listed.detail };
       pods.push(...podsOf(listed.json));
       cursor = nextCursor(listed.json);
@@ -196,8 +211,8 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
    * one pod means gone only when the list, read at the same address, agrees:
    * a wrong address answers 404 to everything.
    */
-  const stillListed = async (base: string, id: string): Promise<boolean> => {
-    const listed = await allPods(base);
+  const stillListed = async (base: string, id: string, using?: string): Promise<boolean> => {
+    const listed = await allPods(base, using);
     if (!("pods" in listed)) {
       throw new MachineError("stop-unverified", `RunPod answered 404 for pod ${id} at ${base}, and the list of pods could not be read there (${listed.status}${listed.detail ? `: ${listed.detail}` : ""}): check it in RunPod`);
     }
@@ -234,9 +249,27 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     // the address it was created through, as its lease recorded it; the file's only for a lease from before
     const base = (instance.endpoint ?? baseOf(spec)).replace(/\/$/, "");
     const path = `/pods/${encodeURIComponent(instance.id)}`;
-    const deleted = await api(base, "DELETE", path);
+    // the key it was created with: its variable first, and refused when the key now is another account's
+    const using = instance.credential;
+    if (instance.account !== undefined) {
+      const now = credential(env, using);
+      if (runpodKeyFingerprint(now.key) !== instance.account) {
+        // another key: a pod it sees is this account's to delete; one it does not see says nothing (a 404 from another account)
+        const seen = await api(base, "GET", path, { using });
+        if (!(seen.status === 200 && !ended(seen.json as Pod | null))) {
+          throw new MachineError(
+            "wrong-account",
+            `RunPod pod ${instance.id} was created with another key (${instance.account}${instance.credential ? `, from ${instance.credential}` : ""}); ` +
+              `the key in the environment now (${runpodKeyFingerprint(now.key)}, from ${now.name}) does not see it, which says nothing about whether it still runs: ` +
+              `set ${instance.credential ?? "the key variable"} to the key it was created with, and stop it again`,
+          );
+        }
+        log(`runpod: pod ${instance.id} was created with another key of this account; stopping it with ${now.name}`);
+      }
+    }
+    const deleted = await api(base, "DELETE", path, { using });
     if (deleted.status === 404) {
-      if (!(await stillListed(base, instance.id))) return;
+      if (!(await stillListed(base, instance.id, using))) return;
       throw new MachineError("stop-unverified", `RunPod answered 404 to deleting pod ${instance.id} at ${base} but still lists it: check it in RunPod`);
     }
     if (![200, 202, 204].includes(deleted.status)) {
@@ -244,9 +277,9 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     }
     let last = 0;
     for (let i = 0; i < GONE_TRIES; i++) {
-      const pod = await api(base, "GET", path);
+      const pod = await api(base, "GET", path, { using });
       last = pod.status;
-      if (pod.status === 404 && !(await stillListed(base, instance.id))) return;
+      if (pod.status === 404 && !(await stillListed(base, instance.id, using))) return;
       if (pod.status === 200 && ended(pod.json as Pod | null)) return;
       await sleep(POLL_MS);
     }
@@ -259,6 +292,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       const spec = block as RunPodProvision;
       if (!options.publicKey) throw new MachineError("provider-failed", "a RunPod pod needs the SSH public key to let in (none was given)");
       const base = baseOf(spec);
+      const key = credential(env);
       const listed = await listPrices(base, spec);
       const recorded = asksForRecordedImage(spec.image) ? options.imageFor?.(RUNPOD_IMAGE_PLACE) : undefined;
       const image: ChosenImage = !asksForRecordedImage(spec.image)
@@ -278,7 +312,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
           continue;
         }
         // never aborted: a create RunPod accepted names its pod only in the answer; an abort is honoured once it is recorded
-        const made = await api(base, "POST", "/pods", podRequest(spec, image.id, type, options.machine, options.publicKey, options.maxSeconds ?? DEFAULT_MAX_SECONDS));
+        const made = await api(base, "POST", "/pods", { body: podRequest(spec, image.id, type, options.machine, options.publicKey, options.maxSeconds ?? DEFAULT_MAX_SECONDS) });
         if (made.status !== 200 && made.status !== 201) {
           priceOnly = false;
           skipped.push({ what: type, reason: `no stock (${made.status}${made.detail ? `: ${made.detail}` : ""})` });
@@ -287,7 +321,10 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
         }
         const pod = (made.json ?? {}) as Pod;
         if (!pod.id) throw new MachineError("provider-failed", `RunPod created a pod but did not say its id (${made.status})`);
-        const created: Created = { id: pod.id, type, pricePerHour: priceOf(pod), ...(pod.dataCenterId ? { region: pod.dataCenterId } : {}), endpoint: base };
+        const created: Created = {
+          id: pod.id, type, pricePerHour: priceOf(pod), ...(pod.dataCenterId ? { region: pod.dataCenterId } : {}), endpoint: base,
+          account: runpodKeyFingerprint(key.key), credential: key.name,
+        };
         // the price billed is the pod's own (the catalog's is a list price): a refused one lives a few seconds
         const refuse = !(created.pricePerHour > 0)
           ? "RunPod did not say its price"
@@ -330,7 +367,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
           log(`runpod: pod ${pod.id}: ${type}, ${pod.gpu?.vcpuCount ?? "?"} vCPU, ${pod.dataCenterId ?? "?"}, ${created.pricePerHour} $/h; waiting for its SSH address`);
           for (let i = 0; i < ADDRESS_TRIES; i++) {
             options.signal?.throwIfAborted();
-            const now = await api(base, "GET", `/pods/${encodeURIComponent(pod.id)}`, undefined, options.signal);
+            const now = await api(base, "GET", `/pods/${encodeURIComponent(pod.id)}`, options.signal ? { signal: options.signal } : {});
             const direct = (now.json as Pod | null)?.ssh?.direct;
             if (direct?.host && direct.port) {
               return { ...created, address: { host: direct.host, port: Number(direct.port), user: spec.user ?? "root" }, image, skipped };
@@ -352,6 +389,9 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       throw new MachineError("no-capacity", `no GPU type of the list has stock now: ${tried}`);
     },
     stop,
+    async account(_block, using) {
+      return runpodKeyFingerprint(credential(env, using).key);
+    },
     async list(block): Promise<RentedInstance[]> {
       const spec = block as RunPodProvision;
       const listed = await allPods(baseOf(spec));

@@ -166,6 +166,7 @@ test("runpod: an image \"auto\" or absent is this installation's, else baseImage
 test("aws: on-demand uses the declared price and lets AWS pick the zone; stop terminates and waits; list finds ours", async () => {
   const ec2 = fakeAws();
   const spec: AwsProvision = { provider: "aws", type: "g6.xlarge", market: "on-demand", pricePerHour: 0.8, image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", keyName: "studio", securityGroups: ["sg-0abc"], maxPerHour: 1, profile: "studio" };
+  ec2.profiles.set("studio", ec2.account);
   const p = awsProvisioner({ run: ec2.run, sleep: noSleep });
   const started = await p.start(spec, { machine: "gpu-od" });
   assert.equal(started.pricePerHour, 0.8);

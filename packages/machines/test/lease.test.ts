@@ -322,3 +322,45 @@ test("a time limit over a day is refused before anything starts (a longer timer 
   assert.equal(t.rp.pods.size, 0);
   assert.equal(t.rp.requests.length, 0);
 });
+
+test("a lease records the account it was made in (never the secret): stopping under another account is refused, the machine and its lease kept", async () => {
+  const t = setup();
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  const body = readFileSync(pod.lease.file, "utf-8");
+  assert.ok(!body.includes(RUNPOD_KEY));
+  assert.match(pod.lease.account!, /^key:[0-9a-f]{12}$/);
+  assert.equal(pod.lease.credential, "Runpod_Api_Key");
+  // the environment now holds another account's key: its 404 says nothing about this pod
+  t.rp.accounts.set("rp_OTHER_ACCOUNT", "user_two");
+  const other = { ...t.options, deps: { ...t.options.deps, env: { Runpod_Api_Key: "rp_OTHER_ACCOUNT" } } };
+  await assert.rejects(stopRented(MACHINES, pod.lease, other), (e: Error & { code?: string }) =>
+    e.code === "wrong-account" && /created with another key/.test(e.message) && e.message.includes(pod.lease.file) && !e.message.includes("rp_OTHER_ACCOUNT"));
+  assert.equal(t.rp.pods.get(pod.lease.id)!.deleted, false);
+  assert.equal(leaseFiles(t.stateDir).length, 1);
+  // leftovers says why the pod is not in the provider's list
+  const found = await leftovers(MACHINES, other);
+  assert.match(found.problems.join("\n"), new RegExp(`${pod.lease.id}.*another account`));
+  // a new key of the same account sees the pod: it is stopped
+  t.rp.accounts.set("rp_ROTATED", "user_one");
+  await stopRented(MACHINES, pod.lease, { ...t.options, deps: { ...t.options.deps, env: { RUNPOD_API_KEY: "rp_ROTATED" } } });
+  assert.equal(t.rp.pods.get(pod.lease.id)!.deleted, true);
+  assert.deepEqual(leaseFiles(t.stateDir), []);
+});
+
+test("an AWS lease records the account and profile: it is stopped with that profile, and refused under another account", async () => {
+  const t = setup();
+  t.ec2.profiles.set("studio", "111122223333").set("personal", "444455556666");
+  const machines = (profile: string) => parseMachines({ machines: { "cloud-cpu": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", securityGroups: ["sg-0abc"], maxPerHour: 1, profile } } } });
+  const vm = await startRented(machines("studio"), "cloud-cpu", t.options);
+  assert.deepEqual([vm.lease.account, vm.lease.credential], ["111122223333", "studio"]);
+  // the file's profile changed since: the lease's own profile stops it
+  await stopRented(machines("personal"), vm.lease, t.options);
+  assert.equal(t.ec2.instances.get(vm.lease.id)!.state, "terminated");
+  // the profile now names another account: its NotFound would say nothing
+  const second = await startRented(machines("studio"), "cloud-cpu", t.options);
+  t.ec2.profiles.set("studio", "444455556666");
+  await assert.rejects(stopRented(machines("studio"), second.lease, t.options), (e: Error & { code?: string }) =>
+    e.code === "wrong-account" && /111122223333/.test(e.message) && /444455556666/.test(e.message));
+  assert.equal(t.ec2.instances.get(second.lease.id)!.state, "running");
+  assert.equal(leaseFiles(t.stateDir).length, 1);
+});

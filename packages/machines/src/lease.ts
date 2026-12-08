@@ -26,6 +26,10 @@ export interface Lease {
   region?: string;
   /** The API base it was created through (RunPod): it is stopped through the same one. */
   endpoint?: string;
+  /** The account it was created in (an AWS account id; a fingerprint of the RunPod key, never the key): a stop under another is refused. */
+  account?: string;
+  /** The credential's name it was created with (an AWS profile; the variable that held the RunPod key): it is stopped with the same one. */
+  credential?: string;
   pricePerHour: number;
   /** When the provider said it exists (ISO time): billing runs from about then. */
   started: string;
@@ -176,6 +180,8 @@ export async function startRented(machines: Machines, name: string, options: Ren
       type: created.type,
       ...(created.region ? { region: created.region } : {}),
       ...(created.endpoint ? { endpoint: created.endpoint } : {}),
+      ...(created.account ? { account: created.account } : {}),
+      ...(created.credential ? { credential: created.credential } : {}),
       pricePerHour: created.pricePerHour,
       started: new Date(now()).toISOString(),
       ...(options.owner ? { owner: options.owner } : {}),
@@ -229,7 +235,14 @@ export async function startRented(machines: Machines, name: string, options: Ren
 export async function stopRented(machines: Machines, lease: Lease, options: LeaseOptions): Promise<StopReport> {
   const machine = rentedMachine(machines, lease.machine);
   const provisioner = provisionerFor(machine.provision!, options.deps, options.providers);
-  await provisioner.stop(stopTarget(lease), machine.provision!);
+  try {
+    await provisioner.stop(stopTarget(lease), machine.provision!);
+  } catch (e) {
+    if (e instanceof MachineError && e.code === "wrong-account") {
+      throw new MachineError(e.code, `${e.message}; its lease stays in ${lease.file} (should the machine be gone already, delete that file)`, { cause: e });
+    }
+    throw e;
+  }
   rmSync(lease.file, { force: true });
   rmSync(knownHostsFile(lease), { force: true });
   const seconds = Math.max(0, ((options.now ?? Date.now)() - Date.parse(lease.started)) / 1000);
@@ -243,6 +256,8 @@ function stopTarget(lease: Lease): StopTarget {
     ...(lease.region ? { region: lease.region } : {}),
     ...(lease.endpoint ? { endpoint: lease.endpoint } : {}),
     ...(lease.started ? { started: lease.started } : {}),
+    ...(lease.account ? { account: lease.account } : {}),
+    ...(lease.credential ? { credential: lease.credential } : {}),
   };
 }
 
@@ -288,6 +303,23 @@ export async function leftovers(machines: Machines, options: LeaseOptions & { im
       }
     } catch (e) {
       problems.push(`${machine.name} (${machine.provision.provider}): ${message(e)}`);
+    }
+  }
+  // a lease of another account than the environment's now: its machine is in no list above, and cannot be stopped from here
+  const accounts = new Map<string, Promise<string | undefined>>();
+  for (const lease of leases) {
+    if (!lease.account || instances.some((i) => i.provider === lease.provider && i.id === lease.id)) continue;
+    const machine = findMachine(machines, lease.machine);
+    if (!machine?.provision || machine.provision.provider !== lease.provider) continue;
+    const key = JSON.stringify([machine.provision.provider, machine.provision.profile ?? null, lease.credential ?? null]);
+    if (!accounts.has(key)) {
+      const provisioner = provisionerFor(machine.provision, options.deps, options.providers);
+      accounts.set(key, provisioner.account ? provisioner.account(machine.provision, lease.credential).catch(() => undefined) : Promise.resolve(undefined));
+    }
+    const now = await accounts.get(key)!;
+    if (now !== undefined && now !== lease.account) {
+      problems.push(`${lease.machine} (${lease.provider} ${lease.id}): made in another account (${lease.account}) than the one the environment points at now (${now}): ` +
+        `it is in no list above; point the environment at its account to see or stop it`);
     }
   }
   return { leases, instances, images, problems };

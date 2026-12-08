@@ -146,6 +146,16 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     }
     return result;
   };
+  /** The account the block's profile (or the CLI's default credentials) is in; undefined when it cannot be read. */
+  const callerAccount = async (spec: AwsProvision, region: string): Promise<string | undefined> => {
+    const result = await aws(spec, region, ["sts", "get-caller-identity"]).catch(() => null);
+    if (!result || result.code !== 0) return undefined;
+    try {
+      return parse<{ Account?: string }>(result.stdout).Account || undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const must = async <T>(spec: AwsProvision, region: string, args: string[], signal?: AbortSignal): Promise<T> => {
     const result = await aws(spec, region, args, signal);
     if (result.code !== 0) throw new MachineError("provider-failed", `aws ${args.slice(0, 2).join(" ")} failed in ${region}: ${said(result.stderr)}`);
@@ -224,12 +234,28 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   };
 
   const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
-    const spec = block as AwsProvision;
-    const region = instance.region ?? regionsOf(spec)[0]!;
+    const region = instance.region ?? regionsOf(block as AwsProvision)[0]!;
+    // a lease that recorded its account is stopped with its own profile (none when it had none), not the file's of today
+    const { profile: _today, ...rest } = block as AwsProvision;
+    const spec: AwsProvision = instance.account === undefined ? (block as AwsProvision) : { ...rest, ...(instance.credential ? { profile: instance.credential } : {}) };
+    /** A NotFound is believed only from the account the lease recorded: another account's says nothing about this instance. */
+    let checked: Promise<void> | null = null;
+    const sameAccount = () => (checked ??= (async () => {
+      if (instance.account === undefined) return;
+      const now = await callerAccount(spec, region);
+      if (now === instance.account) return;
+      throw new MachineError(
+        now === undefined ? "stop-unverified" : "wrong-account",
+        `AWS instance ${instance.id} was created in account ${instance.account}${instance.credential ? ` (profile ${instance.credential})` : ""}; ` +
+          `the credentials now ${now === undefined ? "cannot say their account (aws sts get-caller-identity failed)" : `are account ${now}`}, whose "not found" says nothing about it: ` +
+          `point ${instance.credential ? `profile ${instance.credential}` : "the aws CLI"} at account ${instance.account} again, and stop it again`,
+      );
+    })());
     const started = instance.started ? Date.parse(instance.started) : NaN;
     let unseen = 0;
     /** After one more NotFound: whether to believe it gone (else it has waited a poll and asks again). */
     const gone = async () => {
+      await sameAccount();
       unseen++;
       const young = !(clock() - started >= NOT_FOUND_GRACE_MS); // unknown age counts as young
       if (!young || unseen * NOT_FOUND_POLL_MS >= NOT_FOUND_GRACE_MS) return true;
@@ -265,6 +291,8 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       const userData = awsUserData(options.publicKey, options.maxSeconds, spec.user);
       const skipped: Started["skipped"] = [];
       let priceOnly = true;
+      // the account it is made in, read once before the first launch: the lease records it, a stop checks it
+      let account: string | undefined | null = null;
       const tags = JSON.stringify(["instance", "volume"].map((ResourceType) => ({
         ResourceType,
         Tags: [{ Key: "Name", Value: instanceName(options.machine) }, { Key: MACHINE_TAG, Value: options.machine }],
@@ -319,6 +347,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
                 : []),
               "--tag-specifications", tags,
             ];
+            if (account === null) account = await callerAccount(spec, region);
             log(`aws: launching ${where} (${market}${price !== undefined ? `, ${price} $/h` : ""})`);
             // never aborted: a launch AWS accepted names its instance only in the answer; an abort is honoured once it is recorded
             const launched = await aws(spec, region, args);
@@ -338,7 +367,10 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             if (market === "spot" && landed && (cost === undefined || landed !== zone)) {
               cost = (await spotPrices(spec, region, type).catch(() => new Map<string, number>())).get(landed) ?? spec.maxPerHour;
             }
-            const created: Created = { id, type, pricePerHour: cost ?? spec.maxPerHour, region };
+            const created: Created = {
+              id, type, pricePerHour: cost ?? spec.maxPerHour, region,
+              ...(account ? { account } : {}), ...(spec.profile ? { credential: spec.profile } : {}),
+            };
             let leased = false;
             try {
               await options.onCreated?.(created);
@@ -366,6 +398,11 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       throw new MachineError("no-capacity", `no type has capacity in the allowed zones now: ${tried || "nothing to try"}`);
     },
     stop,
+    async account(block, profile) {
+      const { profile: _file, ...rest } = block as AwsProvision;
+      const spec: AwsProvision = profile === undefined ? (block as AwsProvision) : { ...rest, profile };
+      return callerAccount(spec, regionsOf(spec)[0]!);
+    },
     async list(block): Promise<RentedInstance[]> {
       const spec = block as AwsProvision;
       const found: RentedInstance[] = [];

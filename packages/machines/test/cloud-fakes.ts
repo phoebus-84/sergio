@@ -13,7 +13,9 @@ export const RUNPOD_BASE = "https://api.runpod.io/v2";
 export interface FakeRunPod {
   fetch: HttpClient;
   requests: { method: string; path: string; body?: unknown; auth?: string; base: string; signal: boolean }[];
-  pods: Map<string, { name: string; type: string; cost: number; dc: string; polls: number; deleted: boolean }>;
+  pods: Map<string, { name: string; type: string; cost: number; dc: string; polls: number; deleted: boolean; account: string }>;
+  /** The keys RunPod knows, each with its account: a key sees only its account's pods. */
+  accounts: Map<string, string>;
   /** GPU types that have stock, with their price and data centre. */
   stock: Map<string, { cost: number; dc: string }>;
   /** Polls before a pod gets its direct SSH address. */
@@ -53,6 +55,7 @@ export function fakeRunPod(): FakeRunPod {
     notFoundOnDelete: new Set(),
     listPrice: new Map(),
     catalogDown: false,
+    accounts: new Map([[RUNPOD_KEY, "user_one"]]),
     fetch: async (url, init) => {
       const parsed = new URL(url);
       const path = parsed.pathname.replace(/^\/v2/, "");
@@ -61,7 +64,8 @@ export function fakeRunPod(): FakeRunPod {
       fake.requests.push({ method: init.method, path, base, signal: !!init.signal, ...(body ? { body } : {}), ...(init.headers.Authorization ? { auth: init.headers.Authorization } : {}) });
       const reply = (status: number, json?: unknown) => ({ status, text: async () => (json === undefined ? "" : JSON.stringify(json)) });
       if (base !== RUNPOD_BASE) return reply(404, { error: "no such route" });
-      if (init.headers.Authorization !== `Bearer ${RUNPOD_KEY}`) return reply(401, { error: "unauthorized" });
+      const account = fake.accounts.get((init.headers.Authorization ?? "").replace(/^Bearer /, ""));
+      if (!account) return reply(401, { error: "unauthorized" });
       const id = decodeURIComponent(path.split("/")[2] ?? "");
       if (init.method === "GET" && path === "/catalog/gpus") {
         if (fake.catalogDown) return reply(500, { error: "internal error" });
@@ -79,7 +83,7 @@ export function fakeRunPod(): FakeRunPod {
         const type = body.gpu.id as string;
         const s = fake.stock.get(type);
         if (!s) return reply(500, { detail: `There are no instances currently available for ${type}` });
-        const pod = { name: body.name, type, cost: s.cost, dc: s.dc, polls: 0, deleted: false };
+        const pod = { name: body.name, type, cost: s.cost, dc: s.dc, polls: 0, deleted: false, account };
         const podId = `pod${next++}`;
         fake.pods.set(podId, pod);
         return reply(201, { id: podId, name: pod.name, cost: pod.cost, dataCenterId: pod.dc, gpu: { id: type, vcpuCount: 16 } });
@@ -87,14 +91,16 @@ export function fakeRunPod(): FakeRunPod {
       // v2: the pod's state is `status`; the list is paginated
       const statusOf = (podId: string, p: { deleted: boolean }) => (p.deleted && fake.terminatedVisible.has(podId) ? "TERMINATED" : "RUNNING");
       if (init.method === "GET" && path === "/pods") {
-        const all = [...fake.pods].filter(([podId, p]) => !p.deleted || fake.terminatedVisible.has(podId))
+        const all = [...fake.pods].filter(([podId, p]) => p.account === account && (!p.deleted || fake.terminatedVisible.has(podId)))
           .map(([podId, p]) => ({ id: podId, name: p.name, cost: p.cost, dataCenterId: p.dc, status: statusOf(podId, p), gpu: { id: p.type } }));
         const from = Number(parsed.searchParams.get("cursor") ?? 0);
         const page = all.slice(from, from + fake.pageSize);
         const next = from + page.length < all.length ? String(from + page.length) : null;
         return reply(200, { pods: page, pagination: { nextCursor: next, hasNextPage: next !== null } });
       }
-      const pod = fake.pods.get(id);
+      const found = fake.pods.get(id);
+      // another account's pod is not there
+      const pod = found?.account === account ? found : undefined;
       if (init.method === "GET") {
         if (!pod || (pod.deleted && !fake.undying.has(id) && !fake.terminatedVisible.has(id))) return reply(404, { error: "not found" });
         pod.polls++;
@@ -127,7 +133,7 @@ export interface FakeAws {
   spot: Map<string, Record<string, number>>;
   /** Type@zone pairs with no capacity. */
   full: Set<string>;
-  instances: Map<string, { state: string; zone: string; type: string; machine: string }>;
+  instances: Map<string, { state: string; zone: string; type: string; machine: string; account?: string }>;
   /** Fail every call as the CLI does without credentials. */
   noCredentials: boolean;
   /** Images (AMIs) the account owns, with their snapshots and tags. */
@@ -142,6 +148,8 @@ export interface FakeAws {
   imageEnds: "available" | "failed";
   /** The account sts names. */
   account: string;
+  /** Profiles of the aws CLI, each with its account; no --profile is `account`. */
+  profiles: Map<string, string>;
 }
 
 export function fakeAws(): FakeAws {
@@ -156,6 +164,7 @@ export function fakeAws(): FakeAws {
     snapshots: new Set(),
     imageEnds: "available",
     account: "111122223333",
+    profiles: new Map(),
     stsFails: false,
     signalled: [],
     sshOpen: true,
@@ -168,6 +177,14 @@ export function fakeAws(): FakeAws {
       if (fake.noCredentials) return fail("Unable to locate credentials. You can configure credentials by running \"aws configure\".");
       const arg = (name: string) => args[args.indexOf(name) + 1];
       const region = arg("--region")!;
+      const profile = args.includes("--profile") ? arg("--profile")! : undefined;
+      const caller = profile === undefined ? fake.account : fake.profiles.get(profile);
+      if (!caller) return fail(`The config profile (${profile}) could not be found`);
+      // an instance of another account is not there
+      const seen = (id: string | undefined) => {
+        const i = id === undefined ? undefined : fake.instances.get(id);
+        return i && (i.account ?? fake.account) === caller ? i : undefined;
+      };
       const [, verb, waiter] = args;
       if (verb === "describe-spot-price-history") {
         const prices = fake.spot.get(arg("--instance-types")!) ?? {};
@@ -177,7 +194,7 @@ export function fakeAws(): FakeAws {
         const arch = /noble-24\.04-(\w+)-server/.exec(arg("--filters")!)?.[1];
         return ok({ Images: [{ ImageId: `ami-0${arch}old000000`, CreationDate: "2026-01-01T00:00:00Z" }, { ImageId: `ami-0${arch}new000000`, CreationDate: "2026-11-01T00:00:00Z" }] });
       }
-      if (args[0] === "sts" && verb === "get-caller-identity") return fake.stsFails ? fail("An error occurred (ExpiredToken) when calling the GetCallerIdentity operation") : ok({ Account: fake.account });
+      if (args[0] === "sts" && verb === "get-caller-identity") return fake.stsFails ? fail("An error occurred (ExpiredToken) when calling the GetCallerIdentity operation") : ok({ Account: caller });
       if (verb === "describe-images") {
         const id = arg("--image-ids")!;
         const image = fake.images.get(id);
@@ -226,11 +243,11 @@ export function fakeAws(): FakeAws {
         if (fake.full.has(`${type}@${zone}`)) return fail(`An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation: We currently do not have sufficient ${type} capacity in the Availability Zone you requested (${zone}).`);
         const tags = JSON.parse(arg("--tag-specifications")!) as { Tags: { Key: string; Value: string }[] }[];
         const id = `i-0${next++}`;
-        fake.instances.set(id, { state: "pending", zone, type, machine: tags[0]!.Tags.find((t) => t.Key === "av-machine")!.Value });
+        fake.instances.set(id, { state: "pending", zone, type, machine: tags[0]!.Tags.find((t) => t.Key === "av-machine")!.Value, account: caller });
         return ok({ Instances: [{ InstanceId: id, Placement: { AvailabilityZone: zone } }] });
       }
       if (verb === "wait") {
-        const i = fake.instances.get(arg("--instance-ids")!);
+        const i = seen(arg("--instance-ids"));
         if (waiter === "image-available") {
           const image = fake.images.get(arg("--image-ids")!);
           if (image && image.state === "pending") image.state = fake.imageEnds;
@@ -241,15 +258,15 @@ export function fakeAws(): FakeAws {
       }
       if (verb === "describe-instances") {
         if (args.includes("--filters")) {
-          return ok({ Reservations: [{ Instances: [...fake.instances].filter(([, i]) => i.state !== "terminated").map(([InstanceId, i]) => ({ InstanceId, InstanceType: i.type, State: { Name: i.state }, Tags: [{ Key: "av-machine", Value: i.machine }] })) }] });
+          return ok({ Reservations: [{ Instances: [...fake.instances].filter(([, i]) => i.state !== "terminated" && (i.account ?? fake.account) === caller).map(([InstanceId, i]) => ({ InstanceId, InstanceType: i.type, State: { Name: i.state }, Tags: [{ Key: "av-machine", Value: i.machine }] })) }] });
         }
         const id = arg("--instance-ids")!;
-        const i = fake.instances.get(id);
+        const i = seen(id);
         if (!i) return fail(`An error occurred (InvalidInstanceID.NotFound) when calling the DescribeInstances operation: The instance ID '${id}' does not exist`);
         return ok({ Reservations: [{ Instances: [{ InstanceId: id, State: { Name: i.state }, PublicIpAddress: "198.51.100.7", Placement: { AvailabilityZone: i.zone } }] }] });
       }
       if (verb === "terminate-instances") {
-        const i = fake.instances.get(arg("--instance-ids")!);
+        const i = seen(arg("--instance-ids"));
         if (!i) return fail(`An error occurred (InvalidInstanceID.NotFound) when calling the TerminateInstances operation: The instance ID '${arg("--instance-ids")}' does not exist`);
         i.state = "terminated";
         return ok({});
