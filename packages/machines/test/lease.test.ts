@@ -192,7 +192,9 @@ test("a RunPod lease records the API it was created at, and is stopped through i
 
 test("a refused pod the provider could not delete is deleted through its lease on a second try", async () => {
   const t = setup();
+  // listed under the cap, billed over it
   t.rp.stock.set("GPU-A", { cost: 5, dc: "EU-RO-1" });
+  t.rp.listPrice.set("GPU-A", 0.5);
   let deletes = 0;
   const fetch = t.rp.fetch;
   const flaky = { ...t.options, deps: { ...t.options.deps, fetch: (async (url, init) => (init.method === "DELETE" && deletes++ === 0 ? { status: 500, text: async () => "" } : fetch(url, init))) as typeof fetch } };

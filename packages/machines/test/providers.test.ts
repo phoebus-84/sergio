@@ -34,9 +34,11 @@ test("runpod: out of stock goes to the next GPU type; the pod gets the key, a na
   assert.ok(!logs.join("\n").includes(RUNPOD_KEY));
 });
 
-test("runpod: a pod over maxPerHour or outside the allowed regions is deleted at once and the next type tried", async () => {
+test("runpod: a pod billed over maxPerHour or outside the allowed regions is deleted at once and the next type tried", async () => {
   const rp = fakeRunPod();
   rp.stock.set("GPU-A", { cost: 2.5, dc: "EU-RO-1" });
+  // listed under the cap, billed over it: only the pod's own cost tells
+  rp.listPrice.set("GPU-A", 1);
   rp.stock.set("GPU-B", { cost: 0.6, dc: "XX-1" });
   rp.stock.set("GPU-C", { cost: 0.9, dc: "EU-SE-1" });
   const started = await runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).start({ ...GPU, excludeRegions: ["XX-1"] }, { machine: "g", publicKey: "k" });
@@ -196,6 +198,7 @@ test("runpod: a lease that cannot be written still deletes the pod", async () =>
 test("runpod: a refused pod that cannot be deleted is never lost: a lease is written and the error is lease-left", async () => {
   const rp = fakeRunPod();
   rp.stock.set("GPU-A", { cost: 5, dc: "EU-RO-1" });
+  rp.listPrice.set("GPU-A", 0.5);
   rp.undeletable.add("pod1");
   const created: Created[] = [];
   await assert.rejects(
@@ -357,4 +360,27 @@ test("runpod: the list of pods is read to its last page, for stop and for list",
   rp.notFoundOnDelete.add(b.id);
   await assert.rejects(p.stop(b, GPU), (e: Error) => code("stop-unverified")(e) && /still lists it/.test(e.message));
   assert.equal(rp.pods.get(b.id)!.deleted, false);
+});
+
+test("runpod: a type whose catalog price is over maxPerHour is skipped before anything is created", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 2.5, dc: "EU-RO-1" });
+  rp.stock.set("GPU-B", { cost: 0.6, dc: "EU-RO-1" });
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  const started = await p.start(GPU, { machine: "g", publicKey: "k" });
+  assert.equal(started.type, "GPU-B");
+  assert.deepEqual(started.skipped, [{ what: "GPU-A", reason: "lists at 2.5 $/h, over maxPerHour 1.2" }]);
+  assert.deepEqual(rp.requests.filter((r) => r.method === "POST").map((r) => (r.body as { gpu: { id: string } }).gpu.id), ["GPU-B"], "GPU-A was never created");
+  // the price is per GPU, times the count, in the block's cloud
+  rp.listPrice.set("GPU-B", { secure: 0.7, community: 0.4 });
+  const two = await p.start({ ...GPU, gpuTypes: ["GPU-B"], gpuCount: 2, cloud: "COMMUNITY", maxPerHour: 1 }, { machine: "g", publicKey: "k" });
+  assert.equal(two.type, "GPU-B");
+  await assert.rejects(p.start({ ...GPU, gpuTypes: ["GPU-B"], gpuCount: 2, maxPerHour: 1 }, { machine: "g", publicKey: "k" }),
+    (e: Error) => code("over-price")(e) && /GPU-B: lists at 1.4 \$\/h/.test(e.message));
+  assert.equal(rp.requests.filter((r) => r.method === "POST").length, 2, "nothing created for a type over the cap");
+  // no catalog: the pod's own price is still checked once it exists
+  rp.catalogDown = true;
+  rp.listPrice.clear();
+  await assert.rejects(p.start({ ...GPU, gpuTypes: ["GPU-A"] }, { machine: "g", publicKey: "k" }), code("over-price"));
+  assert.ok([...rp.pods.values()].every((pod) => pod.type !== "GPU-A" || pod.deleted));
 });

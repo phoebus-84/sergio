@@ -49,6 +49,12 @@ export interface RunPodProvision extends Provision {
   api?: string;
 }
 
+/** A GPU type in RunPod's catalog: its list price per GPU and hour, per cloud. */
+interface GpuType {
+  id?: string;
+  price?: { secure?: number; community?: number };
+}
+
 interface Pod {
   id?: string;
   name?: string;
@@ -171,6 +177,31 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     return listed.pods.some((p) => p.id === id && !ended(p));
   };
 
+  /**
+   * The catalog's list price of each GPU type, per pod of the block (per GPU
+   * in its cloud × its GPU count), read before anything is created. Empty
+   * when the catalog cannot be read: the pod's own price is checked anyway.
+   */
+  const listPrices = async (base: string, spec: RunPodProvision): Promise<Map<string, number>> => {
+    const prices = new Map<string, number>();
+    try {
+      const catalog = await api(base, "GET", "/catalog/gpus");
+      if (catalog.status !== 200) {
+        log(`runpod: the GPU catalog could not be read (${catalog.status}); prices are checked once a pod exists`);
+        return prices;
+      }
+      const cloud = (spec.cloud ?? "SECURE") === "COMMUNITY" ? "community" : "secure";
+      for (const gpu of ((catalog.json as { gpus?: GpuType[] } | null)?.gpus ?? [])) {
+        const each = Number(gpu.price?.[cloud]);
+        if (gpu.id && each > 0) prices.set(gpu.id, Math.round(each * (spec.gpuCount ?? 1) * 10000) / 10000);
+      }
+    } catch (e) {
+      if (e instanceof MachineError && e.code === "no-credentials") throw e;
+      log(`runpod: the GPU catalog could not be read (${message(e)}); prices are checked once a pod exists`);
+    }
+    return prices;
+  };
+
   const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
     const spec = block as RunPodProvision;
     // the address it was created through, as its lease recorded it; the file's only for a lease from before
@@ -201,6 +232,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       const spec = block as RunPodProvision;
       if (!options.publicKey) throw new MachineError("provider-failed", "a RunPod pod needs the SSH public key to let in (none was given)");
       const base = baseOf(spec);
+      const listed = await listPrices(base, spec);
       const recorded = asksForRecordedImage(spec.image) ? options.imageFor?.(RUNPOD_IMAGE_PLACE) : undefined;
       const image: ChosenImage = !asksForRecordedImage(spec.image)
         ? { id: spec.image!, source: "declared" }
@@ -211,6 +243,13 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       let priceOnly = true;
       for (const type of spec.gpuTypes) {
         options.signal?.throwIfAborted();
+        // the catalog's list price first: a type over the cap is never created (the pod's own price is still checked)
+        const list = listed.get(type);
+        if (list !== undefined && list > spec.maxPerHour) {
+          skipped.push({ what: type, reason: `lists at ${list} $/h, over maxPerHour ${spec.maxPerHour}` });
+          log(`runpod: ${type}: lists at ${list} $/h, over maxPerHour ${spec.maxPerHour}; not created`);
+          continue;
+        }
         // never aborted: a create RunPod accepted names its pod only in the answer; an abort is honoured once it is recorded
         const made = await api(base, "POST", "/pods", podRequest(spec, image.id, type, options.machine, options.publicKey));
         if (made.status !== 200 && made.status !== 201) {
@@ -222,7 +261,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
         const pod = (made.json ?? {}) as Pod;
         if (!pod.id) throw new MachineError("provider-failed", `RunPod created a pod but did not say its id (${made.status})`);
         const created: Created = { id: pod.id, type, pricePerHour: priceOf(pod), ...(pod.dataCenterId ? { region: pod.dataCenterId } : {}), endpoint: base };
-        // RunPod says a pod's price only once it exists: a refused one lives a few seconds
+        // the price billed is the pod's own (the catalog's is a list price): a refused one lives a few seconds
         const refuse = !(created.pricePerHour > 0)
           ? "RunPod did not say its price"
           : created.pricePerHour > spec.maxPerHour

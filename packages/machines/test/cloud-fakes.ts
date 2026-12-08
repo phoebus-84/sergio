@@ -30,6 +30,13 @@ export interface FakeRunPod {
   terminatedVisible: Set<string>;
   /** Pods whose DELETE answers 404 although they exist (a glitch, or another account). */
   notFoundOnDelete: Set<string>;
+  /**
+   * GET /catalog/gpus: every type in stock at its cost per GPU, both clouds;
+   * a list price here replaces it (a pod may be billed otherwise than listed).
+   */
+  listPrice: Map<string, { secure: number; community: number } | number>;
+  /** GET /catalog/gpus answers 500. */
+  catalogDown: boolean;
 }
 
 export function fakeRunPod(): FakeRunPod {
@@ -44,6 +51,8 @@ export function fakeRunPod(): FakeRunPod {
     pageSize: Infinity,
     terminatedVisible: new Set(),
     notFoundOnDelete: new Set(),
+    listPrice: new Map(),
+    catalogDown: false,
     fetch: async (url, init) => {
       const parsed = new URL(url);
       const path = parsed.pathname.replace(/^\/v2/, "");
@@ -54,6 +63,17 @@ export function fakeRunPod(): FakeRunPod {
       if (base !== RUNPOD_BASE) return reply(404, { error: "no such route" });
       if (init.headers.Authorization !== `Bearer ${RUNPOD_KEY}`) return reply(401, { error: "unauthorized" });
       const id = decodeURIComponent(path.split("/")[2] ?? "");
+      if (init.method === "GET" && path === "/catalog/gpus") {
+        if (fake.catalogDown) return reply(500, { error: "internal error" });
+        const types = new Set([...fake.stock.keys(), ...fake.listPrice.keys()]);
+        return reply(200, {
+          gpus: [...types].map((type) => {
+            const listed = fake.listPrice.get(type) ?? fake.stock.get(type)!.cost;
+            const price = typeof listed === "number" ? { secure: listed, community: listed } : listed;
+            return { id: type, name: type, memory: 24, secure: true, community: true, price, maxCount: { secure: 8, community: 8 } };
+          }),
+        });
+      }
       if (init.method === "POST" && path === "/pods") {
         fake.onCreate?.();
         const type = body.gpu.id as string;
