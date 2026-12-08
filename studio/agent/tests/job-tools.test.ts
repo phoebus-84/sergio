@@ -251,6 +251,24 @@ describe.skipIf(!usable)("where a batch runs", () => {
     expect(runsLeft("local")).toEqual([]);
   });
 
+  it("the final step runs here as a unit's command would: a hostile title and a folder named like shell stay text", async () => {
+    const marks = join(root, "marks");
+    mkdirSync(marks);
+    write("chan/kits/talk/jobs/titled.job.yaml", JOB.replace("name: shout", "name: titled").replace("  lines: { type: integer, default: 1, min: 1 }", "  lines: { type: integer, default: 1, min: 1 }\n  title: { required: true }")
+      .replace('command: "cat part.bin {{output}}/{{id}}.txt > {{final}}"', "command: |\n    echo {{title}} > {{final}}\n    echo {{output}} >> {{final}}"));
+    const title = `$(touch ${marks}/a) \`touch ${marks}/b\`; touch ${marks}/c\ntouch ${marks}/d 'q' "q"`;
+    const outputDir = `chan/ser/episodes/ep1/out $(touch ${marks}/e) 'q'`;
+    const answer = await tools().execute("1", {
+      job: "titled", executor: "local", wait: true, approvedLocalShell: true,
+      units: [{ id: "u1", dir: "chan/ser/episodes/ep1", outputDir, params: { text: "in1.txt", title } }],
+    });
+    expect(answer.details.state).toBe("done");
+    const file = answer.details.outcome.units[0].final.file;
+    expect(file).toBe(join(root, outputDir, "u1-final.txt"));
+    expect(readFileSync(file, "utf-8")).toBe(`${title}\n${join(root, outputDir).split("\\").join("/")}\n`);
+    expect(readdirSync(marks)).toEqual([]);
+  });
+
   it("a fixed workstation over ssh: its GPU lock held for a GPU job, the run's folder removed there, nothing installed on its system", async () => {
     write("chan/kits/talk/jobs/glow.job.yaml", JOB.replace("name: shout", "name: glow").replace("role: heavy-cpu", "role: heavy-gpu"));
     const answer = await tools().execute("1", { job: "glow", units: units(2), executor: "desk", wait: true });

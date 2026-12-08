@@ -46,8 +46,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load as loadYaml } from "js-yaml";
 import {
-  checkRented, defaultKitBoundary, fill, findMachine, holdLock, installFingerprint, LOCAL, localShellExec, paramShell, parseJob, planBatch, prepareBatch, profilesFor,
-  readEstimates, readLeases, readMeasurements, recordMeasurement, runJobOn, shellQuote, uniquePath,
+  checkRented, defaultKitBoundary, fill, finalCommand, findMachine, holdLock, installFingerprint, LOCAL, localShellExec, parseJob, planBatch, prepareBatch, profilesFor,
+  readEstimates, readLeases, readMeasurements, recordMeasurement, runJobOn, uniquePath,
   type BatchPlan, type BatchUnit, type Exec, type ExecutorProfile, type JobDeclaration, type JobRunResult, type JobTarget, type Lease, type Machine, type PreparedBatch,
   type UnitResult,
 } from "@av/machines";
@@ -340,18 +340,22 @@ export async function checkBudget(libraryRoot: string, unit: RentedUnit | undefi
 
 const posix = (p: string) => p.split(sep).join("/");
 
-/** Runs the job's final step here for one unit: in its staging folder, its results' folder and the final file named. */
+/**
+ * Runs the job's final step here for one unit: in its staging folder, its
+ * results' folder and the final file named. Its script is made as a unit's
+ * command is (finalCommand): parseJob checked it the same way, the unit's
+ * values were checked against their types before anything started, and the
+ * paths and values are variables of their own, never pasted as shell.
+ */
 async function finalStep(job: JobDeclaration, unit: PreparedBatch["units"][number], staging: string, signal?: AbortSignal): Promise<FinalResult> {
   const final = job.final!;
   mkdirSync(unit.outputDir, { recursive: true });
   const wanted = final.output ? fill(final.output, { id: unit.id }) : `${unit.id}-${job.name}`;
   const file = uniquePath(join(unit.outputDir, ...wanted.split("/")));
   mkdirSync(dirname(file), { recursive: true });
-  // the params as variables of their own, as on the machine: a value is never run
-  const { assignments, values: params } = paramShell(unit.params);
-  const values: Record<string, string> = { ...params, staging: shellQuote(posix(staging)), output: shellQuote(posix(unit.outputDir)), final: shellQuote(posix(file)), id: shellQuote(unit.id) };
   mkdirSync(staging, { recursive: true });
-  const r = await localExec()("local", `cd ${shellQuote(posix(staging))} && set -e\n${assignments}${fill(final.command, values)}`, signal ? { signal } : {});
+  const script = finalCommand(job, unit.params, { staging: posix(staging), output: posix(unit.outputDir), final: posix(file), id: unit.id });
+  const r = await localExec()("local", script, signal ? { signal } : {});
   if (r.code !== 0) return { ok: false, error: `the final step failed (exit ${r.code}): ${r.stderr.split("\n").filter((l) => l.trim()).slice(-5).join(" | ")}` };
   return existsSync(file) ? { ok: true, file } : { ok: true };
 }

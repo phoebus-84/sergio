@@ -11,7 +11,7 @@ import { pipeline } from "node:stream/promises";
 import { test } from "node:test";
 import {
   checkRented, doubleQuoted, fileSink, globBase, paramValueProblem, placeholderContexts, placeholdersInQuotes, relativeFolder, rentedProblems, lanesFor, MachineError, memorySink, parseFacts, parseJob, pullScript, realCores, runScript, selectedBy, selectFiles, splitStreams,
-  tarStream, TarReader, uniquePath, unitAmount, unitCommand, unitInputs, unitParams, installScript,
+  finalCommand, tarStream, TarReader, uniquePath, unitAmount, unitCommand, unitInputs, unitParams, installScript,
 } from "../src/index.js";
 
 const tmp = () => mkdtempSync(path.join(tmpdir(), "machines-jobs-"));
@@ -87,6 +87,19 @@ test("a unit's command: paths are the machine's variables, params their own vari
   const script = unitCommand(job, { config: "it's a.json", seconds: "180" });
   assert.equal(script, `set -e\nSJ_P_config='it'\\''s a.json'\nSJ_P_seconds=180\necho "\${SJ_P_config}" > "$SJ_OUT"/x; awk '{print $1}' "$SJ_IN"/f\n`);
   assert.equal(doubleQuoted('--threads {{threads}} "$HOME"'), '"--threads ${SJ_THREADS} \\"\\$HOME\\""');
+});
+
+test("the final step's script is made like a unit's: its paths and the params as variables of their own, assigned once", () => {
+  const job = parseJob({ ...BASE, params: { ...BASE.params, title: {} }, final: { command: "cat {{staging}}/x {{output}}/{{id}}.txt > {{final}}; echo {{title}} >> {{final}}" } });
+  const script = finalCommand(job, { config: "a.json", seconds: "1", title: "$(touch pwned) 'x'" }, { staging: "/l/run's/staging", output: "/l/out $(x)", final: "/l/out $(x)/u.mp4", id: "u" });
+  assert.equal(script, [
+    "set -e",
+    String.raw`SJ_STAGING='/l/run'\''s/staging'`, "SJ_OUTPUT='/l/out $(x)'", "SJ_FINAL='/l/out $(x)/u.mp4'", "SJ_UNIT=u",
+    "SJ_P_config=a.json", "SJ_P_seconds=1", String.raw`SJ_P_title='$(touch pwned) '\''x'\'''`,
+    'cd "$SJ_STAGING"',
+    'cat "$SJ_STAGING"/x "$SJ_OUTPUT"/"$SJ_UNIT".txt > "$SJ_FINAL"; echo "${SJ_P_title}" >> "$SJ_FINAL"',
+    "",
+  ].join("\n"));
 });
 
 test("a placeholder inside quotes is refused: a value with $(…) is never run", () => {

@@ -872,6 +872,28 @@ export function unitCommand(job: JobDeclaration, params: Record<string, string>)
   return `set -e\n${assignments}${fill(job.command, { ...values, ...SHELL_VARIABLES })}\n`;
 }
 
+/** Where a unit's final step runs here: its staging folder, its output folder, the final file, its id. */
+export interface FinalPaths {
+  staging: string;
+  output: string;
+  final: string;
+  id: string;
+}
+
+/**
+ * A unit's final step as a shell script, made as its command is: the paths
+ * and the unit's id assigned once to variables of their own, the params to
+ * theirs, each placeholder the variable's double-quoted expansion; it runs
+ * in the staging folder and stops at the first failing line.
+ */
+export function finalCommand(job: JobDeclaration, params: Record<string, string>, paths: FinalPaths): string {
+  if (!job.final) throw new MachineError("bad-job", `${job.name} has no final step`);
+  const { assignments, values } = paramShell(params);
+  const fixed = `SJ_STAGING=${shellQuote(paths.staging)}\nSJ_OUTPUT=${shellQuote(paths.output)}\nSJ_FINAL=${shellQuote(paths.final)}\nSJ_UNIT=${shellQuote(paths.id)}\n`;
+  const filled = fill(job.final.command, { ...values, staging: '"$SJ_STAGING"', output: '"$SJ_OUTPUT"', final: '"$SJ_FINAL"', id: '"$SJ_UNIT"' });
+  return `set -e\n${fixed}${assignments}cd "$SJ_STAGING"\n${filled}\n`;
+}
+
 /** A unit's input globs, its params filled. */
 export function unitInputs(job: JobDeclaration, params: Record<string, string>): string[] {
   return job.inputs.map((g) => fill(g, params));
