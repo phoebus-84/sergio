@@ -69,8 +69,8 @@ the pieces that changed.
 
 ## Try it
 
-One line installs the newest release and a studio folder of yours (macOS;
-Linux is experimental; [what it does](docs/install.md#alpha-install-sergio)):
+One line installs the newest release and a studio folder of yours (macOS,
+Linux, Windows in Git Bash: [what is measured, and what it does](docs/install.md#alpha-install-sergio)):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh | sh
