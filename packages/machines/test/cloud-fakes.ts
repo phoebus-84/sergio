@@ -24,6 +24,12 @@ export interface FakeRunPod {
   undeletable: Set<string>;
   /** Called on each POST /pods before it is answered (to abort mid-request). */
   onCreate?: () => void;
+  /** Pods per page of GET /pods (v2 paginates with a cursor). */
+  pageSize: number;
+  /** Pods that, once deleted, still answer 200 with status TERMINATED (and are listed so) for a while. */
+  terminatedVisible: Set<string>;
+  /** Pods whose DELETE answers 404 although they exist (a glitch, or another account). */
+  notFoundOnDelete: Set<string>;
 }
 
 export function fakeRunPod(): FakeRunPod {
@@ -35,9 +41,13 @@ export function fakeRunPod(): FakeRunPod {
     addressAfter: 2,
     undying: new Set(),
     undeletable: new Set(),
+    pageSize: Infinity,
+    terminatedVisible: new Set(),
+    notFoundOnDelete: new Set(),
     fetch: async (url, init) => {
-      const path = new URL(url).pathname.replace(/^\/v2/, "");
-      const base = url.slice(0, url.length - path.length);
+      const parsed = new URL(url);
+      const path = parsed.pathname.replace(/^\/v2/, "");
+      const base = url.slice(0, url.length - path.length - parsed.search.length);
       const body = init.body ? JSON.parse(init.body) : undefined;
       fake.requests.push({ method: init.method, path, base, signal: !!init.signal, ...(body ? { body } : {}), ...(init.headers.Authorization ? { auth: init.headers.Authorization } : {}) });
       const reply = (status: number, json?: unknown) => ({ status, text: async () => (json === undefined ? "" : JSON.stringify(json)) });
@@ -54,17 +64,24 @@ export function fakeRunPod(): FakeRunPod {
         fake.pods.set(podId, pod);
         return reply(201, { id: podId, name: pod.name, cost: pod.cost, dataCenterId: pod.dc, gpu: { id: type, vcpuCount: 16 } });
       }
+      // v2: the pod's state is `status`; the list is paginated
+      const statusOf = (podId: string, p: { deleted: boolean }) => (p.deleted && fake.terminatedVisible.has(podId) ? "TERMINATED" : "RUNNING");
       if (init.method === "GET" && path === "/pods") {
-        return reply(200, [...fake.pods].filter(([, p]) => !p.deleted).map(([podId, p]) => ({ id: podId, name: p.name, cost: p.cost, dataCenterId: p.dc, desiredStatus: "RUNNING", gpu: { id: p.type } })));
+        const all = [...fake.pods].filter(([podId, p]) => !p.deleted || fake.terminatedVisible.has(podId))
+          .map(([podId, p]) => ({ id: podId, name: p.name, cost: p.cost, dataCenterId: p.dc, status: statusOf(podId, p), gpu: { id: p.type } }));
+        const from = Number(parsed.searchParams.get("cursor") ?? 0);
+        const page = all.slice(from, from + fake.pageSize);
+        const next = from + page.length < all.length ? String(from + page.length) : null;
+        return reply(200, { pods: page, pagination: { nextCursor: next, hasNextPage: next !== null } });
       }
       const pod = fake.pods.get(id);
       if (init.method === "GET") {
-        if (!pod || (pod.deleted && !fake.undying.has(id))) return reply(404, { error: "not found" });
+        if (!pod || (pod.deleted && !fake.undying.has(id) && !fake.terminatedVisible.has(id))) return reply(404, { error: "not found" });
         pod.polls++;
-        return reply(200, { id, desiredStatus: "RUNNING", ...(pod.polls >= fake.addressAfter ? { ssh: { direct: { host: "203.0.113.9", port: 40022 } } } : {}) });
+        return reply(200, { id, status: statusOf(id, pod), ...(pod.polls >= fake.addressAfter ? { ssh: { direct: { host: "203.0.113.9", port: 40022 } } } : {}) });
       }
       if (init.method === "DELETE") {
-        if (!pod) return reply(404);
+        if (!pod || fake.notFoundOnDelete.has(id)) return reply(404);
         if (fake.undeletable.has(id)) return reply(500, { error: "internal error" });
         pod.deleted = true;
         return reply(204);

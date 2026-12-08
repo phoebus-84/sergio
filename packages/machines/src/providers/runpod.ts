@@ -100,11 +100,21 @@ function client(deps: ProvisionerDeps) {
 }
 
 const priceOf = (pod: Pod) => Number(pod.cost ?? pod.costPerHr);
-const ended = (pod: Pod | null | undefined) => /^(TERMINATED|DELETED)$/i.test(String(pod?.desiredStatus ?? ""));
+/** A pod's state: v2's `status` (PROVISIONING, STARTING, RUNNING, EXITED, ERROR, TERMINATED); v1's `desiredStatus` only when there is none. */
+const stateOf = (pod: Pod | null | undefined) => pod?.status ?? pod?.desiredStatus;
+/** Gone: deleted for good. An EXITED pod still exists (and bills its disk) until it is deleted. */
+const ended = (pod: Pod | null | undefined) => /^(TERMINATED|DELETED)$/i.test(String(stateOf(pod) ?? ""));
 const podsOf = (json: unknown): Pod[] => {
   const raw = json as Pod[] | { pods?: Pod[]; items?: Pod[]; data?: Pod[] } | null;
   return Array.isArray(raw) ? raw : (raw?.pods ?? raw?.items ?? raw?.data ?? []);
 };
+/** The cursor of the list's next page, if there is one (v2 paginates GET /pods). */
+const nextCursor = (json: unknown): string | undefined => {
+  const next = (json as { pagination?: { nextCursor?: unknown } } | null)?.pagination?.nextCursor;
+  return typeof next === "string" && next ? next : undefined;
+};
+/** Pages read at most: 1000 pods each. */
+const MAX_PAGES = 50;
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The place a RunPod image is recorded for: images are pulled from a registry, the same in every data centre. */
@@ -134,17 +144,31 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const sleep = deps.sleep ?? realSleep;
   const log = deps.log ?? (() => undefined);
 
+  /** Every pod the account lists at `base`, every page of it; or the answer of the page that could not be read. */
+  const allPods = async (base: string): Promise<{ pods: Pod[] } | { status: number; detail: string }> => {
+    const pods: Pod[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const listed = await api(base, "GET", `/pods${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+      if (listed.status !== 200) return { status: listed.status, detail: listed.detail };
+      pods.push(...podsOf(listed.json));
+      cursor = nextCursor(listed.json);
+      if (!cursor) return { pods };
+    }
+    return { status: 0, detail: `more than ${MAX_PAGES} pages of pods` };
+  };
+
   /**
    * Whether the account's list of pods at `base` still shows `id`. A 404 on
    * one pod means gone only when the list, read at the same address, agrees:
    * a wrong address answers 404 to everything.
    */
   const stillListed = async (base: string, id: string): Promise<boolean> => {
-    const listed = await api(base, "GET", "/pods");
-    if (listed.status !== 200) {
-      throw new MachineError("stop-unverified", `RunPod answered 404 for pod ${id} at ${base}, and the list of pods could not be read there (${listed.status}): check it in RunPod`);
+    const listed = await allPods(base);
+    if (!("pods" in listed)) {
+      throw new MachineError("stop-unverified", `RunPod answered 404 for pod ${id} at ${base}, and the list of pods could not be read there (${listed.status}${listed.detail ? `: ${listed.detail}` : ""}): check it in RunPod`);
     }
-    return podsOf(listed.json).some((p) => p.id === id && !ended(p));
+    return listed.pods.some((p) => p.id === id && !ended(p));
   };
 
   const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
@@ -253,14 +277,14 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
     stop,
     async list(block): Promise<RentedInstance[]> {
       const spec = block as RunPodProvision;
-      const listed = await api(baseOf(spec), "GET", "/pods");
-      if (listed.status !== 200) throw new MachineError("provider-failed", `RunPod did not list the pods (${listed.status}${listed.detail ? `: ${listed.detail}` : ""})`);
-      return podsOf(listed.json)
+      const listed = await allPods(baseOf(spec));
+      if (!("pods" in listed)) throw new MachineError("provider-failed", `RunPod did not list the pods (${listed.status}${listed.detail ? `: ${listed.detail}` : ""})`);
+      return listed.pods
         .filter((p) => p.id && (p.name ?? "").startsWith(NAME_PREFIX) && !ended(p))
         .map((p) => ({
           id: p.id!,
           machine: p.name!.slice(NAME_PREFIX.length),
-          state: p.desiredStatus ?? p.status ?? "unknown",
+          state: stateOf(p) ?? "unknown",
           ...(p.gpu?.id ? { type: p.gpu.id } : {}),
           ...(p.dataCenterId ? { region: p.dataCenterId } : {}),
           ...(priceOf(p) > 0 ? { pricePerHour: priceOf(p) } : {}),

@@ -333,3 +333,28 @@ test("aws: on-demand prices are per type: each type is held to maxPerHour at its
   const { types: _types, ...single } = spec;
   assert.deepEqual(checkProvision({ ...single, type: "c8a.12xlarge", pricePerHour: 0.9 }, "m", { aws }), [], "one type may keep one number");
 });
+
+test("runpod: v2 says a pod's state in status: a TERMINATED pod is gone for stop and never listed", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  const a = await p.start(GPU, { machine: "gpu-one", publicKey: "k" });
+  rp.terminatedVisible.add(a.id);
+  await p.stop(a, GPU);
+  assert.equal(rp.requests.filter((r) => r.method === "GET" && r.path === `/pods/${a.id}`).length, 3, "the first poll after the delete saw it TERMINATED");
+  assert.deepEqual(await p.list(GPU), []);
+});
+
+test("runpod: the list of pods is read to its last page, for stop and for list", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  rp.pageSize = 1;
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  const a = await p.start(GPU, { machine: "gpu-one", publicKey: "k" });
+  const b = await p.start(GPU, { machine: "gpu-two", publicKey: "k" });
+  assert.deepEqual((await p.list(GPU)).map((i) => i.id), [a.id, b.id]);
+  // a 404 to the delete is believed only when no page of the list shows the pod
+  rp.notFoundOnDelete.add(b.id);
+  await assert.rejects(p.stop(b, GPU), (e: Error) => code("stop-unverified")(e) && /still lists it/.test(e.message));
+  assert.equal(rp.pods.get(b.id)!.deleted, false);
+});
