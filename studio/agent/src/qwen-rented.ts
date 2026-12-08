@@ -196,6 +196,8 @@ export interface QwenBatchOptions {
   onLog?: (line: string) => void;
   /** Replace narration already in artifacts/narration for these scene ids. Default false: the batch is refused, before any spend, when a take exists. */
   replace?: boolean;
+  /** The cap the operator approved (runRented): without it, or under the estimate, nothing starts (RentedApprovalNeeded). */
+  approvedUsd?: number;
 }
 
 export interface QwenTake {
@@ -270,7 +272,8 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
 
   const outcome = await runRented({
     libraryRoot: o.libraryRoot, machine: machine.name, job: QWEN_TTS_JOB, units: estimate.units, unitName: "s of speech",
-    ...(o.unit ? { unit: o.unit } : {}), estimate, recipe: "qwen-tts", fingerprint: fingerprint([...repos, pins.qwenTts]),
+    ...(o.unit ? { unit: o.unit } : {}), estimate, ...(o.approvedUsd !== undefined ? { approvedUsd: o.approvedUsd } : {}),
+    recipe: "qwen-tts", fingerprint: fingerprint([...repos, pins.qwenTts]),
     ...(o.owner ? { owner: o.owner } : {}), ...(o.signal ? { signal: o.signal } : {}), onLog: log,
     work: async (session) => {
       log(`${machine.name} is up (${session.lease.type}, $${session.lease.pricePerHour}/h): installing qwen-tts ${pins.qwenTts} and ${repos.join(", ")}`);

@@ -167,7 +167,8 @@ name, and the listing says so.
 - For a rented machine (installed from nothing): each model's `url` (an
   https link to the exact file, e.g. Hugging Face's `resolve/main/...`) and
   its `sha256`; each pack as `{ "name", "repo", "ref" }` (a git https
-  repository and a tag or commit); extra Python packages in `pip`; and
+  repository and its full 40-hex commit, never a tag or branch: `git
+  ls-remote <repo>` gives it); extra Python packages in `pip`; and
   `rented: { "job"?, "secondsPerRun"?, "gpuMemoryGb"?, "notes"? }`, a first
   guess for the estimate and what a machine needs to know (for Wan Animate:
   DWPose with its torchscript models, which need no onnxruntime-gpu).

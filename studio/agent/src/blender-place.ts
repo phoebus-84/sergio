@@ -13,8 +13,10 @@
 // and GPU lock, the output brought back whole and checked.
 //
 // On a rented machine (a provision block) the same path runs on a machine
-// started for this call: runRented reserves the estimate in the unit's
-// budget, starts it, bootstrapEngine installs the engine and the Blender
+// started for this call, only with the cap the operator approved
+// (`approvedUsd`; without it the tool answers with the estimate and the cap
+// to ask for, blenderApprovalAnswer): runRented reserves it in the unit's
+// budget, starts the machine, bootstrapEngine installs the engine and the Blender
 // engine.env pins (sha256 checked), the batch's jobs run side by side (Eevee
 // processes per GPU, default 3; Cycles 1), each result comes back checked,
 // the machine is deleted whatever happens, and its cost is settled in the
@@ -26,6 +28,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { blenderVersionSupport } from "@av/blender";
+import { RIG_SHEET_LIMITS } from "@av/blender/rig-sheet";
 import { findMachine, fingerprint, knownHostsFile, LOCAL, place, probeMachine, type Machine } from "@av/machines";
 import {
   bootstrapEngine, DEFAULT_REPO, probeEngine, runBlenderRemote,
@@ -33,7 +36,9 @@ import {
 } from "@av/render-worker";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
 import { machineDeps, studioMachines } from "./machines.js";
-import { estimateLine, estimateRented, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
+import {
+  approvalAnswer, estimateLine, estimateRented, rentedApproval, RentedApprovalNeeded, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit,
+} from "./rented.js";
 
 /** How long a Blender job waits for a machine's GPU lock: as long as a long staged shot may hold it. */
 export const BLENDER_LOCK_WAIT_SECONDS = 3600;
@@ -53,13 +58,23 @@ export const DEFAULT_CYCLES_PROCESSES = 1;
 export const ASSUMED_RENTED_BLENDER = {
   startSeconds: 180,
   secondsPerFrame: { eevee: 1.5, cycles: 8 } as Record<BlenderEngine, number>,
+  /**
+   * Each Blender process's own start, the scene loaded and its first frame's
+   * shaders compiled, before frames come at the per-frame pace: stated, not
+   * yet measured apart (in the 48-frame run above it is inside the 73 s).
+   * Counted once per round of processes side by side.
+   */
+  overheadSecondsPerJob: 30,
 };
 
 export type BlenderEngine = "eevee" | "cycles";
 
+/** A rig's sheet on a rented machine is counted as its most renders: every pose, and every clip's frames. */
+export const RIG_SHEET_FRAMES = RIG_SHEET_LIMITS.poses + RIG_SHEET_LIMITS.clips * RIG_SHEET_LIMITS.clipFrames;
+
 export const MACHINE_PARAM = Type.Optional(Type.String({
   description: "Where Blender runs: \"local\" (this machine), a machine of the library's machines file with the blender role, " +
-    "or a rented machine of that file (started for this call, its estimate reserved in the budget, deleted after). " +
+    "or a rented machine of that file (started for this call with approvedUsd, the operator's cap reserved in the budget, deleted after). " +
     "Omitted, the series', channel's or library's executors.blender decides, then the file's prefer.blender (here when nothing says). " +
     "Name a rented machine only when the operator asks for one",
 }));
@@ -217,7 +232,25 @@ export function rentedBlenderEstimate(libraryRoot: string, machine: Machine, job
   const job = engines.size === 1 ? `blender-${[...engines][0]}` : "blender-mixed";
   const frames = jobs.reduce((n, j) => n + j.frames, 0);
   const weighted = jobs.reduce((n, j) => n + j.frames * ASSUMED_RENTED_BLENDER.secondsPerFrame[j.engine], 0) / Math.max(1, frames);
-  return estimateRented(libraryRoot, machine, job, frames, { startSeconds: ASSUMED_RENTED_BLENDER.startSeconds, secondsPerUnit: weighted });
+  // one Blender start per round of processes side by side (Eevee, then Cycles)
+  const role = machine.roles.blender ?? {};
+  const rounds = ([["eevee", role.eeveeProcesses ?? DEFAULT_EEVEE_PROCESSES], ["cycles", role.cyclesProcesses ?? DEFAULT_CYCLES_PROCESSES]] as const)
+    .reduce((n, [engine, width]) => n + Math.ceil(jobs.filter((j) => j.engine === engine).length / Math.max(1, width)), 0);
+  return estimateRented(libraryRoot, machine, job, frames, {
+    startSeconds: ASSUMED_RENTED_BLENDER.startSeconds, secondsPerUnit: weighted, overheadSeconds: rounds * ASSUMED_RENTED_BLENDER.overheadSecondsPerJob,
+  });
+}
+
+/**
+ * On a rented machine, a call without the cap the operator approved (or one
+ * under the estimate) is answered with the estimate and the cap to ask for,
+ * before the tool makes anything; null when it may go on (here, a fixed
+ * workstation, or approved).
+ */
+export function blenderApprovalAnswer(where: BlenderPlace, libraryRoot: string, jobs: { frames: number; engine: BlenderEngine }[], approvedUsd: number | undefined) {
+  if (where.kind !== "rented") return null;
+  const asked = rentedApproval([rentedBlenderEstimate(libraryRoot, where.machine, jobs)], approvedUsd, `Blender (${jobs.reduce((n, j) => n + j.frames, 0)} frames)`);
+  return asked ? approvalAnswer(new RentedApprovalNeeded(asked)) : null;
 }
 
 /**
@@ -229,7 +262,7 @@ export function rentedBlenderEstimate(libraryRoot: string, machine: Machine, job
 export async function runBlenderBatch<T extends object>(
   where: BlenderPlace,
   jobs: BlenderJobSpec<T>[],
-  options: { libraryRoot: string; unit?: RentedUnit; owner?: string; signal?: AbortSignal; onLog?: (line: string) => void },
+  options: { libraryRoot: string; unit?: RentedUnit; owner?: string; signal?: AbortSignal; onLog?: (line: string) => void; approvedUsd?: number },
 ): Promise<BlenderBatchResult<T>> {
   const log = options.onLog ?? (() => undefined);
   if (where.kind !== "rented") {
@@ -254,7 +287,8 @@ export async function runBlenderBatch<T extends object>(
   const recipe = blenderRecipeFingerprint();
   const outcome = await runRented({
     libraryRoot: options.libraryRoot, machine: machine.name, job: estimate.job, units: estimate.units, unitName: "frames",
-    ...(options.unit ? { unit: options.unit } : {}), estimate, recipe: "blender", ...(recipe ? { fingerprint: recipe } : {}),
+    ...(options.unit ? { unit: options.unit } : {}), estimate, ...(options.approvedUsd !== undefined ? { approvedUsd: options.approvedUsd } : {}),
+    recipe: "blender", ...(recipe ? { fingerprint: recipe } : {}),
     ...(options.owner ? { owner: options.owner } : {}), ...(options.signal ? { signal: options.signal } : {}), onLog: log,
     work: async (session) => {
       const target: EngineTarget = {
@@ -302,7 +336,11 @@ export async function runBlenderAt<T extends object>(
   kind: BlenderKind,
   request: object & { outputDir: string },
   local: () => Promise<T>,
-  options: { key: string; allowedRoots: string[]; signal?: AbortSignal; onLog?: (line: string) => void; timeoutMs?: number | undefined; libraryRoot?: string; unit?: RentedUnit; frames?: number; engine?: BlenderEngine },
+  options: {
+    key: string; allowedRoots: string[]; signal?: AbortSignal; onLog?: (line: string) => void; timeoutMs?: number | undefined;
+    /** On a rented machine: where its cost is recorded, who pays, the frames its estimate counts, and the cap the operator approved. */
+    libraryRoot?: string; unit?: RentedUnit; frames?: number; engine?: BlenderEngine; approvedUsd?: number | undefined;
+  },
 ): Promise<T & { machine?: BlenderMachine; rented?: RentedSummary }> {
   if (where.kind === "local") return local();
   if (where.kind === "rented") {
@@ -312,6 +350,7 @@ export async function runBlenderAt<T extends object>(
     }], {
       libraryRoot: options.libraryRoot, ...(options.unit ? { unit: options.unit } : {}),
       ...(options.signal ? { signal: options.signal } : {}), ...(options.onLog ? { onLog: options.onLog } : {}),
+      ...(options.approvedUsd !== undefined ? { approvedUsd: options.approvedUsd } : {}),
     });
     const only = batch.results[0]!;
     if (!only.ok) throw new Error(`${only.error.message} (on the rented ${rentedLine(batch.rented!)})`, { cause: only.error });

@@ -144,7 +144,7 @@ const LINES = [
 
 describe("many lines of Qwen speech on one rented machine", () => {
   it("speaks every line in one machine run, writes takes and receipts as today's, records the cost and deletes the machine", async () => {
-    const r = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES });
+    const r = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES });
     expect(r.error, r.text).toBe(false);
     expect(r.text).toMatch(/^✅ 3 take\(s\), 7\.5 s of speech, Qwen3-TTS on the rented cloud-gpu \(runpod GPU-A, Rented GPU, \$0\.24\/h\)/);
     expect(posts()).toHaveLength(1);
@@ -184,7 +184,7 @@ describe("many lines of Qwen speech on one rented machine", () => {
     const ref = Buffer.from("RIFF a reference");
     writeFileSync(join(dir, "assets", "audio", "nonna.wav"), ref);
     const clone = { sceneId: "c1", text: "Vieni, che è pronto.", referenceAudioPath: "assets/audio/nonna.wav", referenceText: "Ciao, sono la nonna.", language: "italian" };
-    const noConsent = await speak({ provider: "qwen", machine: "cloud-gpu", lines: [clone] });
+    const noConsent = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: [clone] });
     expect(noConsent.error).toBe(true);
     expect(noConsent.text).toMatch(/line 1 \(c1\): a clone needs voiceConsentPath/);
     expect(posts()).toHaveLength(0);
@@ -193,7 +193,7 @@ describe("many lines of Qwen speech on one rented machine", () => {
       confirmed: true, source: "self_recorded", statement: "I agree that my voice is cloned for this film.", license_or_terms: "family",
       recorded_at: "2026-11-01T10:00:00Z", reference_audio_sha256: sha(ref),
     }));
-    const r = await speak({ provider: "qwen", machine: "cloud-gpu", lines: [{ ...clone, voiceConsentPath: "assets/audio/nonna.consent.json" }, LINES[0]] });
+    const r = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: [{ ...clone, voiceConsentPath: "assets/audio/nonna.consent.json" }, LINES[0]] });
     expect(r.error, r.text).toBe(false);
     expect(scripts[0]).toContain("1.7B-Base@");
     expect(scripts[0]).toContain("1.7B-CustomVoice@");
@@ -203,14 +203,14 @@ describe("many lines of Qwen speech on one rented machine", () => {
   });
 
   it("refuses before anything is rented: a bad line, a machine without a GPU role, the budget", async () => {
-    const bad = await speak({ provider: "qwen", machine: "cloud-gpu", lines: [...LINES, { sceneId: "n1", text: "again", voice: "serena" }, { sceneId: "n9", text: "x", voice: "nobody" }] });
+    const bad = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: [...LINES, { sceneId: "n1", text: "again", voice: "serena" }, { sceneId: "n9", text: "x", voice: "nobody" }] });
     expect(bad.error).toBe(true);
     expect(bad.text).toMatch(/the batch was not started: line 4 \(n1\): n1 is twice in the batch; line 5 \(n9\): voice must be a Qwen speaker/);
     const noRole = await speak({ provider: "qwen", machine: "cloud-cpu", lines: LINES });
     expect(noRole.text).toMatch(/cloud-cpu has neither the heavy-gpu nor the comfyui role/);
     mkdirSync(seriesPath(root, "chan", "ser"), { recursive: true });
     writeFileSync(join(seriesPath(root, "chan", "ser"), "settings.yaml"), "budget:\n  currency: USD\n  limitMicros: 1000\n");
-    const poor = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES });
+    const poor = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES });
     expect(poor.text).toMatch(/past its \$0\.001 budget/);
     expect(posts()).toHaveLength(0);
   });
@@ -218,33 +218,33 @@ describe("many lines of Qwen speech on one rented machine", () => {
   it("never overwrites narration: refuses before renting when a take exists, and a failed fetch changes nothing", async () => {
     mkdirSync(narration(""), { recursive: true });
     writeFileSync(narration("n2.wav"), "APPROVED");
-    const refused = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES });
+    const refused = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES });
     expect(refused.error).toBe(true);
     expect(refused.text).toMatch(/artifacts\/narration already has n2\.wav; narration is never overwritten/);
     expect(posts()).toHaveLength(0);
     expect(readFileSync(narration("n2.wav"), "utf-8")).toBe("APPROVED");
     // Replacing is explicit; the last line fails to fetch: the first lines are not moved into place, the approved one stays.
     failFetch = "n3";
-    const failed = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES, replace: true });
+    const failed = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES, replace: true });
     expect(failed.error).toBe(true);
     expect(failed.text).toMatch(/n3\.wav could not be fetched/);
     expect(readFileSync(narration("n2.wav"), "utf-8")).toBe("APPROVED");
     expect(existsSync(narration("n1.wav"))).toBe(false);
     expect(readdirSync(narration("")).filter((f) => f.includes(".part"))).toEqual([]);
     failFetch = "";
-    const ok = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES, replace: true });
+    const ok = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES, replace: true });
     expect(ok.error, ok.text).toBe(false);
     expect(readFileSync(narration("n2.wav"), "utf-8")).toContain("RIFF");
   });
 
   it("deletes the machine when the install or the runner fails, and records what it cost", async () => {
     installFails = true;
-    const r = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES });
+    const r = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES });
     expect(r.error).toBe(true);
     expect(r.text).toMatch(/qwen-tts did not install on cloud-gpu \(exit 1\): \[qwen-tts \+80s\] WEIGHTS FAILED.*cloud-gpu was deleted after 120 s/);
     installFails = false;
     runnerFails = true;
-    const r2 = await speak({ provider: "qwen", machine: "cloud-gpu", lines: LINES });
+    const r2 = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES });
     expect(r2.text).toMatch(/the speech runner failed on cloud-gpu \(exit 1\): SystemExit: speaker 'nobody'/);
     expect(posts()).toHaveLength(2);
     expect(deletes()).toHaveLength(2);
@@ -258,7 +258,12 @@ describe("many lines of Qwen speech on one rented machine", () => {
 describe("which speech runs where", () => {
   it("executors.speech sends provider qwen to the rented machine; without one, qwen is the local worker; lines need a rented machine", async () => {
     writeFileSync(join(root, ".render", "executors.json"), JSON.stringify({ executors: { speech: "cloud-gpu" } }));
-    expect((await speak({ provider: "qwen", sceneId: "n1", text: "Una riga sola.", voice: "serena" })).error).toBe(false);
+    // the setting chooses the rented machine, it does not approve it: the estimate and the cap to ask for, nothing started
+    const asked = await speak({ provider: "qwen", sceneId: "n1", text: "Una riga sola.", voice: "serena" });
+    expect(asked.error, asked.text).toBe(false);
+    expect(asked.details).toMatchObject({ started: false, approval: "needed", machine: "cloud-gpu" });
+    expect(posts()).toHaveLength(0);
+    expect((await speak({ provider: "qwen", sceneId: "n1", text: "Una riga sola.", voice: "serena", approvedUsd: asked.details.cap.usd })).error).toBe(false);
     expect(posts()).toHaveLength(1);
     expect(existsSync(narration("n1.synthesis.json"))).toBe(true);
 

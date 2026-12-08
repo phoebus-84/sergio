@@ -156,6 +156,8 @@ export interface RentedComfyUiOptions {
   owner?: string;
   signal?: AbortSignal;
   onLog?: (line: string) => void;
+  /** The cap the operator approved (runRented): without it, or under the estimate, nothing starts (RentedApprovalNeeded). */
+  approvedUsd?: number;
 }
 
 /**
@@ -181,7 +183,8 @@ export async function runComfyUiBatchRented(o: RentedComfyUiOptions): Promise<Re
 
   const outcome = await runRented({
     libraryRoot: o.libraryRoot, machine: machine.name, job: estimate.job, units: estimate.units, unitName: "runs",
-    ...(o.unit ? { unit: o.unit } : {}), estimate, recipe: "comfyui", fingerprint: comfyUiRecipeFingerprint(machine),
+    ...(o.unit ? { unit: o.unit } : {}), estimate, ...(o.approvedUsd !== undefined ? { approvedUsd: o.approvedUsd } : {}),
+    recipe: "comfyui", fingerprint: comfyUiRecipeFingerprint(machine),
     ...(o.owner ? { owner: o.owner } : {}), ...(o.signal ? { signal: o.signal } : {}), onLog: log,
     work: async (session) => {
       log(`${machine.name} is up (${session.lease.type}${session.lease.region ? `, ${session.lease.region}` : ""}, $${session.lease.pricePerHour}/h): installing ComfyUI ${role.comfyRef} and the batch's models`);

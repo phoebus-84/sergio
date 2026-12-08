@@ -17,9 +17,10 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { makeFace, type MakeFaceReport } from "@av/blender/face-make";
+import { faceSheetCells, makeFace, type MakeFaceReport } from "@av/blender/face-make";
 import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
-import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
+import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
+import { APPROVED_USD_PARAM } from "./rented.js";
 import { resolveRig } from "./rig-source.js";
 import { faceTrack, parseFeels, parseLooks, type FaceTrack } from "@av/face";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -191,7 +192,7 @@ export function registerFaceTools(pi: ExtensionAPI): void {
     name: MAKE_FACE_TOOL,
     label: "Make a Character's Face",
     description:
-      "Give a rigged 3D character a face that speaks: find the eyes, brows and mouth painted on its head (or place them by a toy's proportions, or where `landmarks` says), and write them as a layer its shots draw on — eyes as beads, brows, a mouth that makes every sound. Local (Blender), free. " +
+      "Give a rigged 3D character a face that speaks: find the eyes, brows and mouth painted on its head (or place them by a toy's proportions, or where `landmarks` says), and write them as a layer its shots draw on — eyes as beads, brows, a mouth that makes every sound. Blender here (free), or where `machine` says. " +
       "Keeps artifacts/face/<rig or role>/ (face.json, its images, sheet.png, sheet.json) and renders the sheet: every mouth from the front and three quarters, every feeling, nine looks, four views, and the front picture with what was found marked. " +
       "Read the sheet before the face is released with the rig (pva_release_model, face): the numbers say where to look — whether the face was found or placed, the brows, the skin's mask, how far the head can turn, how far the painted eyes stand out. " +
       "A face placed wrong is made again with `landmarks`: the eyes (and the mouth) as shares of the front picture from its top left, read off the sheet's last tile. " +
@@ -208,14 +209,19 @@ export function registerFaceTools(pi: ExtensionAPI): void {
         mouth: Type.Optional(Type.Array(Type.Number({ minimum: 0, maximum: 1 }), { minItems: 2, maxItems: 2 })),
       }, { description: "Where the eyes and the mouth are, as [x, y] shares of the front picture from its top left" })),
       machine: MACHINE_PARAM,
+      approvedUsd: APPROVED_USD_PARAM,
     }),
     async execute(_id, params, signal, onUpdate) {
       const ref = { channel: params.channel, series: params.series, episode: params.episode };
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
       const rig = await resolveRig(LIBRARY_ROOT, ref, { ...(params.role !== undefined ? { role: params.role } : {}), ...(params.rigPath !== undefined ? { rigPath: params.rigPath } : {}) });
-      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal);
+      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal, { channel: params.channel, series: params.series });
+      // on a rented machine: the sheet's renders and the front picture, and nothing starts without the operator's cap
+      const frames = faceSheetCells().length + 1;
+      const waiting = blenderApprovalAnswer(where, LIBRARY_ROOT, [{ frames, engine: "eevee" }], params.approvedUsd);
+      if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: {} });
-      say(`Finding the face on ${rig.rigShown} in Blender${where.kind === "machine" ? ` on ${where.machine.name}` : ""}…`);
+      say(`Finding the face on ${rig.rigShown} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
       const work = mkdtempSync(join(tmpdir(), "make-face-"));
       try {
         const request = {
@@ -225,6 +231,7 @@ export function registerFaceTools(pi: ExtensionAPI): void {
         };
         const made = await runBlenderAt(where, "face-make", request, () => makeFace(request, signal ? { signal } : {}), {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], ...(signal ? { signal } : {}), onLog: say,
+          libraryRoot: LIBRARY_ROOT, unit: ref, frames, approvedUsd: params.approvedUsd,
         });
         const root = join(dir, "artifacts", "face");
         const name = freeName(root, params.role ?? basename(rig.rigFull).replace(/\.glb$/i, ""));

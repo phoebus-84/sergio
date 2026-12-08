@@ -245,14 +245,28 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
 ```
 
 - **Naming it.** The Blender tools take it as `machine` (`pva_blender_render`
-  with `batch` renders several scenes on one machine). The tool states the
-  estimate (start + work, from this library's measured runs in
-  `.render/rented-speeds.json`, else a conservative first guess) at the
-  machine's `maxPerHour`, reserves it in the unit's budget and refuses when it
-  does not fit; then it starts the machine, installs the engine, runs the
-  batch (Eevee scenes side by side, `eeveeProcesses`, default 3; Cycles one at a
-  time), brings every result back checked, deletes the machine also on an
-  error or Ctrl-C, and settles what it really cost.
+  with `batch` renders several scenes on one machine). The tool works out the
+  estimate (start + a fixed overhead per job + work, from this library's
+  measured runs in `.render/rented-speeds.json`, else a conservative first
+  guess) at the machine's `maxPerHour`; then, once approved (below), it starts
+  the machine, installs the engine, runs the batch (Eevee scenes side by side,
+  `eeveeProcesses`, default 3; Cycles one at a time), brings every result back
+  checked, deletes the machine also on an error or Ctrl-C, and settles what it
+  really cost.
+- **Approval.** Every tool that can run on a rented machine (`pva_blender_render`,
+  `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet`, `pva_make_face`,
+  `pva_comfyui_run`, `pva_synthesize_speech` with `qwen`, `pva_compose_video`,
+  `pva_compose_videos`, `pva_run_job`, `pva_rented_machines` `build-image`)
+  takes `approvedUsd`: the cap in USD the operator approved for this run, after
+  being told the estimate and the cap. Without it, or under the estimate,
+  nothing is reserved or started: the answer (not an error) gives the machine,
+  its price per hour, the estimate and the cap to ask for (the estimate and a
+  quarter, at least the start, the overhead and five minutes). The approved cap
+  is the run's ceiling: it is reserved in the unit's budget (lowered to what the
+  budget has left, refused when even the estimate does not fit), and the
+  machine's time limit is what it buys at the machine's `maxPerHour`, at most a
+  day: past it the work is stopped and the machine deleted. Fixed workstations
+  and `local` need no approval.
 - **Remotion.** An AWS CPU instance with the `remotion` role renders episodes:
 
   ```json
@@ -279,9 +293,9 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   exists in one account and region, so it is never shared or committed); without
   one, or with one built from another `setup.sh`/`engine.env`, the engine
   installs (or updates) at start, 3–4 minutes more. `pva_rented_machines` action
-  `image` (with `machine`) says whether the record matches and what building
-  takes and costs; `build-image` with `confirm: true` builds it after the
-  operator agreed: a clean machine, the engine installed and checked, the image
+  `image` (with `machine`) says whether the record matches, what building
+  takes and costs, and the cap to ask for; `build-image` with `approvedUsd`
+  builds it, within that cap and its time limit: a clean machine, the engine installed and checked, the image
   taken with a reboot, the replaced image deleted, the builder deleted, its cost
   in the library's ledger. Nothing builds an image on its own.
 - **The budget.** Every rented run, whatever the job, is a `machine.rent`
@@ -290,8 +304,8 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   `rentedMachines`. A run tied to no unit goes to the library's own ledger
   (`.render/spend`, budget from `budget:` in `.render/settings.yaml`), which
   `pva_budget_status` reports when called without channel, series and episode.
-  The reservation is also the run's time limit: past what it buys at the
-  machine's cap (plus a tenth) the work is stopped and the machine deleted.
+  The reservation is the approved cap, and the detail records the estimate,
+  the approved cap and the time limit.
 - **Leftovers.** A start writes a lease in `.render/leases` and a verified
   stop removes it. `pva_capability_status` lists leases and every instance the
   providers list as ours, with age and cost so far; `pva_rented_machines`
@@ -314,8 +328,9 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
 
   The call's own `machine` (`host`/`hosts` for a render) wins; with no setting the tool keeps its routing
   (`prefer.<role>`, else here). Nothing in code names a default machine. A
-  setting that names a rented machine starts it on every such call, so set one
-  only when the operator wants that work rented.
+  setting that names a rented machine only chooses it: each call still answers
+  with the estimate and the cap and starts nothing until it carries the
+  operator's `approvedUsd`.
 
 ### Declared jobs on any executor
 

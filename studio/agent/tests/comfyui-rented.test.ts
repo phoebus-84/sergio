@@ -41,7 +41,7 @@ const MACHINES = {
   machines: {
     "cloud-gpu": {
       provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 80, maxPerHour: 1, graphics: true },
-      roles: { comfyui: { port: 8188, comfyRef: "v0.3.75" }, "heavy-gpu": {} },
+      roles: { comfyui: { port: 8188, comfyRef: "0b8a3c1d2e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b" }, "heavy-gpu": {} },
     },
     "gpu-box": { ssh: "gpu-box", roles: { comfyui: { url: URL_BASE } } },
   },
@@ -181,7 +181,7 @@ afterEach(async () => {
 });
 
 const BATCH = {
-  machine: "cloud-gpu", workflow: "z-image-turbo",
+  machine: "cloud-gpu", workflow: "z-image-turbo", approvedUsd: 5,
   batch: [
     { name: "s1", inputs: { prompt: "a lighthouse at dusk", seed: 1 } },
     { name: "s2", inputs: { prompt: "the same lighthouse at dawn", seed: 2 } },
@@ -205,7 +205,7 @@ describe("a batch of workflows on one rented machine", () => {
       "diffusion_models/flux-2-klein-4b.safetensors", "diffusion_models/z_image_turbo_bf16.safetensors",
       "text_encoders/qwen_3_4b.safetensors", "vae/flux2-vae.safetensors", "vae/z_image_ae.safetensors",
     ]);
-    expect(scripts[0]).toContain("checkout -q 'v0.3.75'");
+    expect(scripts[0]).toContain("checkout -q '0b8a3c1d2e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b'");
     expect(scripts[0]).not.toMatch(/wan2\.2|ace_step/);
     // Reached through the lease's address and port, with the lease's own known-hosts file.
     expect(spawned).toHaveLength(1);
@@ -279,7 +279,13 @@ describe("a batch of workflows on one rented machine", () => {
 describe("where a run goes", () => {
   it("the library's executors.comfyui sends a call that names no machine to the rented one; the call's machine wins", async () => {
     writeFileSync(join(root, ".render", "executors.json"), JSON.stringify({ executors: { comfyui: "cloud-gpu" } }));
-    expect((await run({ workflow: "z-image-turbo", name: "s1", inputs: { prompt: "x" } })).error).toBe(false);
+    // the setting chooses the rented machine, it does not approve it: the estimate and the cap to ask for, nothing started
+    const asked = await run({ workflow: "z-image-turbo", name: "s1", inputs: { prompt: "x" } });
+    expect(asked.error, asked.text).toBe(false);
+    expect(asked.details).toMatchObject({ started: false, approval: "needed", machine: "cloud-gpu" });
+    expect(posts()).toHaveLength(0);
+    expect((await ledger()).rentedMachines).toHaveLength(0);
+    expect((await run({ workflow: "z-image-turbo", name: "s1", inputs: { prompt: "x" }, approvedUsd: asked.details.cap.usd })).error).toBe(false);
     expect(posts()).toHaveLength(1);
     // A fixed workstation named by the call: its server, $0, no machine rented.
     const fixed = await run({ machine: "gpu-box", workflow: "z-image-turbo", batch: [{ name: "s2", inputs: { prompt: "y" } }, { name: "s3", inputs: { prompt: "z" } }] });

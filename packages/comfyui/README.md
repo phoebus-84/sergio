@@ -114,9 +114,11 @@ stops the batch: a model without a url, a pack named without a repository, a
 run whose model value is another file than the declared one.
 `installScript(plan, { comfyRef, port, launchArgs, sageAttention })` writes
 the bash script (run with `bash -s`, idempotent, its output on stderr):
-ComfyUI cloned at `comfyRef` into a venv over the image's torch, the models
-downloaded in parallel while ComfyUI and the packs install, each checked
-against its sha256, the server started on `127.0.0.1:<port>` with `--fast`
+ComfyUI cloned at `comfyRef` (a full commit, as each pack's `ref` must be)
+into a venv over the image's torch, every clone and pip install under a
+timeout of its own, the models downloaded in parallel while ComfyUI and the
+packs install, each checked against its sha256, the server started on
+`127.0.0.1:<port>` with `--fast`
 (and `--use-sage-attention` only when SageAttention imports), and polled
 until `/system_stats` answers. The studio reaches it through an ssh tunnel.
 

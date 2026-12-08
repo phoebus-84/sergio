@@ -45,4 +45,26 @@ describe("a shot's frames", () => {
     // a set gives its own frame rate: counted on the long side
     expect(stageShotFrames({ set: "/x/set.blend", seconds: 10, players: [{}] }, lengthOf)).toBe(10 * SET_FPS_GUESS);
   });
+
+  it("a line said lasts as long as its frames: an act with only `says` is not a one-second turn", () => {
+    // one face per video frame: an 8 s line at 24 fps is 192 frames, as stage-shot.py plays it
+    const line = { frames: new Array(192).fill({}) };
+    expect(stageShotFrames({ fps: 24, players: [{ does: [{ says: line }] }] }, lengthOf)).toBe(192);
+    // a clip shorter than its line is played again: the line decides
+    expect(stageShotFrames({ fps: 24, players: [{ does: [{ clip: "wave.glb", says: line }, { turn: 90 }] }] }, lengthOf)).toBe(192 + 24);
+    // a line longer than the act's own seconds does not lengthen it (Blender keeps the seconds asked)
+    expect(stageShotFrames({ fps: 24, players: [{ does: [{ seconds: 2, says: line }] }] }, lengthOf)).toBe(48);
+    // a reach with a line: the line's length, not a turn's second
+    expect(stageShotFrames({ fps: 24, players: [{ does: [{ reach: {}, says: { frames: new Array(72).fill({}) } }] }] }, lengthOf)).toBe(72);
+  });
+
+  it("a reach, a take or a put alone lasts what stage-shot.py gives it, not a turn's second", () => {
+    expect(stageShotFrames({ fps: 10, players: [{ does: [{ reach: { after: 1, seconds: 3 } }] }] }, lengthOf)).toBe(40);
+    expect(stageShotFrames({ fps: 10, players: [{ does: [{ reach: {} }] }] }, lengthOf)).toBe(15);
+    expect(stageShotFrames({ fps: 10, players: [{ does: [{ take: { after: 0.5 } }] }] }, lengthOf)).toBe(13);
+  });
+
+  it("loops 0 plays its clip once in the plan, as stage-shot.py counts it", () => {
+    expect(stageShotFrames({ fps: 24, players: [{ does: [{ clip: "wave.glb", loops: 0 }] }] }, lengthOf)).toBe(72);
+  });
 });

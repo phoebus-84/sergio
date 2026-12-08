@@ -71,7 +71,7 @@ import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, t
 import { channelPath, episodePath } from "@studio/contracts/src/layout.mjs";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
-import { estimateLine, estimateRented, RENTED_TIME_MARGIN, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
+import { estimateLine, estimateRented, rentedApproval, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
 
 export const RUN_JOB_TOOL = "pva_run_job";
 export const JOB_RUNS_RELATIVE = join(".render", "job-runs");
@@ -370,22 +370,6 @@ export function rentedJobEstimate(libraryRoot: string, machine: Machine, job: Jo
     ? { startSeconds: seed.startSeconds, secondsPerUnit: seed.unitSeconds }
     : job.estimate ? { startSeconds: job.estimate.startSeconds, secondsPerUnit: job.estimate.unitSeconds } : ASSUMED_RENTED_JOB;
   return estimateRented(libraryRoot, machine, job.name, amount, assumed);
-}
-
-/** The cap to ask the operator for: the estimate at the machine's cap price, plus RENTED_TIME_MARGIN, up to the cent. */
-export function suggestedCap(estimate: RentedEstimate): number {
-  return Math.max(0.01, Math.ceil(Math.round(estimate.usd * (1 + RENTED_TIME_MARGIN) * 1e6) / 1e4) / 100);
-}
-
-/** What the operator is asked to approve before a rented machine starts, or undefined when the call carries an approved cap that covers the estimate. */
-export function rentedApproval(estimate: RentedEstimate, unitName: string, approvedUsd: number | undefined) {
-  if (approvedUsd !== undefined && approvedUsd >= estimate.usd) return undefined;
-  return {
-    machine: estimate.machine, pricePerHour: estimate.pricePerHour,
-    estimate: { usd: Number(estimate.usd.toFixed(4)), seconds: Math.round(estimate.seconds), basis: estimate.basis, line: estimateLine(estimate, unitName) },
-    capUsd: suggestedCap(estimate),
-    ...(approvedUsd !== undefined ? { approvedUsd } : {}),
-  };
 }
 
 /** Refuses before anything starts when the estimate does not fit the unit's (or the library's) budget. runRented checks again under the ledger's lock. */
@@ -773,7 +757,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         ? { declaration: declared.declaration, runsHere: here }
         : undefined;
       // A rented machine starts only with the cap the operator approved; a setting may choose it, never approve it.
-      const rented = estimate ? rentedApproval(estimate, found.job.planner.unit, params.approvedUsd) : undefined;
+      const rented = estimate ? rentedApproval([estimate], params.approvedUsd, `${found.job.name} ×${batch.units.length}`) ?? undefined : undefined;
       if (localShell || rented) {
         const asks: string[] = [];
         if (localShell) {
@@ -783,7 +767,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         if (rented) {
           asks.push(`${rented.approvedUsd !== undefined ? `approvedUsd $${rented.approvedUsd} is under this run's estimate. ` : ""}` +
             `Tell the operator the estimate (about $${estimate!.usd.toFixed(3)}, ${rented.estimate.seconds} s on ${rented.machine} at up to $${rented.pricePerHour}/h) ` +
-            `and the cap ($${rented.capUsd.toFixed(2)}, the most this run may cost): ask them to approve it, then call again with approvedUsd set to the cap they approved.`);
+            `and the cap ($${rented.cap.usd.toFixed(2)}, the most this run may cost): ask them to approve it, then call again with approvedUsd set to the cap they approved.`);
         }
         const answer = {
           ran: false, job: found.job.name, ...declared, executor: executor.name, kind: executor.kind, units: batch.units.length,

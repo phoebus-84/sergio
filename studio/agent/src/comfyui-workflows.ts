@@ -49,7 +49,7 @@ import { findMachine, LOCAL } from "@av/machines";
 import { runComfyUiBatchRented, rentedSummaryLine } from "./comfyui-rented.js";
 import { chooseExecutor } from "./executors.js";
 import { studioMachines } from "./machines.js";
-import { estimateLine } from "./rented.js";
+import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 
 export const COMFYUI_WORKFLOW_PROVIDER = "comfyui";
 /** Under the library's .render/: the operator's workflows. */
@@ -537,7 +537,7 @@ export function registerComfyUiWorkflowTools(pi: ExtensionAPI): void {
       "Seeds not given are picked and recorded: give the same seed to make the same take again. " +
       "`batch` sends several runs at once ({ name, inputs, workflow?, folder? } each; the top-level workflow and folder are their defaults): every run is " +
       "checked before any starts. `machine` says where: a fixed workstation of the machines file with the comfyui role, or a rented machine with that role " +
-      "(only when the operator asks): then ONE machine is started for the whole batch, its estimate reserved in the unit's budget first, ComfyUI installed " +
+      "(only when the operator asks, and with approvedUsd, the cap they approved: without it the answer is the estimate and the cap to ask for): then ONE machine is started for the whole batch, that cap reserved in the unit's budget first, ComfyUI installed " +
       "with only the models the batch's workflows declare (each needs a url), the runs queued so the GPU stays full, each result written with its receipt " +
       "as it comes back, and the machine deleted after, its cost in the ledger. Without machine, the unit's executors.comfyui decides, then the usual server.",
     parameters: Type.Object({
@@ -556,6 +556,7 @@ export function registerComfyUiWorkflowTools(pi: ExtensionAPI): void {
         description: "Where: a fixed workstation with the comfyui role, or a rented machine with it (started for this batch, estimate reserved, deleted after; " +
           "only when the operator asks). Omitted: the series', channel's or library's executors.comfyui, else the usual server",
       })),
+      approvedUsd: APPROVED_USD_PARAM,
     }),
     async execute(_id, params, signal, onUpdate) {
       const root = libraryRoot();
@@ -575,10 +576,18 @@ export function registerComfyUiWorkflowTools(pi: ExtensionAPI): void {
       const progress = (line: string) => onUpdate?.({ content: [{ type: "text" as const, text: line }], details: {} });
 
       if (named?.provision) {
-        const batch = await runComfyUiBatchRented({
-          libraryRoot: root, machine: named, runs, ...(ws.kind === "episode" ? { unit: { channel: ws.channel, series: ws.series, episode: ws.episode } } : {}),
-          ...(signal ? { signal } : {}), onLog: progress,
-        });
+        let batch: Awaited<ReturnType<typeof runComfyUiBatchRented>>;
+        try {
+          batch = await runComfyUiBatchRented({
+            libraryRoot: root, machine: named, runs, ...(ws.kind === "episode" ? { unit: { channel: ws.channel, series: ws.series, episode: ws.episode } } : {}),
+            ...(signal ? { signal } : {}), onLog: progress, ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
+          });
+        } catch (e) {
+          // no approved cap, or one under the estimate: the estimate and the cap to ask for, nothing started
+          const waiting = approvalAnswer(e);
+          if (waiting) return waiting;
+          throw e;
+        }
         const ok = batch.results.filter((r): r is Extract<typeof r, { ok: true }> => r.ok);
         const failed = batch.results.filter((r): r is Extract<typeof r, { ok: false }> => !r.ok);
         const lines = [

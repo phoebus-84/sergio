@@ -27,8 +27,13 @@ They cost money every second they live.
   Never on your own initiative: the default is this machine and the operator's fixed
   workstations.
 - Every run is approved by the operator with its estimate and cap: start-up + work, from
-  the table below, and the machine's price per hour. Check `pva_budget_status`, then ask
-  with `pva_request_approval`. No standing rule replaces this.
+  the table below, and the machine's price per hour. The tools enforce it: called with a
+  rented `machine` (or one a setting chooses) and no `approvedUsd`, they start nothing and
+  answer with the machine, its price, the estimate and the cap. Check `pva_budget_status`,
+  ask with `pva_request_approval`, then call again with the same arguments and `approvedUsd`
+  set to the cap the operator approved. The approved cap is the run's ceiling: reserved,
+  and the machine is stopped and deleted when it has lived what the cap buys. No standing
+  rule replaces this; never set `approvedUsd` the operator did not approve.
 - **Always say what is cheapest for this job right now**, and how long each option takes:
   this machine and the fixed workstations (free when they answer, see `pva_capability_status`),
   the rented machine the table gives (with today's price and stock from the scan below
@@ -84,10 +89,11 @@ and the `blender` role) when you pass its name as `machine`:
 
 - `pva_blender_render` with `batch: [{ sceneId, blendPath, mode?, settings? }, …]` renders
   every scene of the episode on **one** machine: gather them first.
-- The tool works out the estimate (start + frames, from this library's measured runs,
-  else a slow first guess) at the machine's `maxPerHour`, reserves it in the unit's budget
-  and refuses when it does not fit. The reservation is also the run's time limit: the
-  machine is stopped and deleted when the reserved money runs out. Then it starts the
+- The tool works out the estimate (start + 30 s per round of jobs + frames, from this
+  library's measured runs, else a slow first guess) at the machine's `maxPerHour`; without
+  `approvedUsd` it stops there and answers with it. With it, it reserves the approved cap
+  in the unit's budget (refused when even the estimate does not fit), which is also the
+  run's time limit: the machine is stopped and deleted when the cap runs out. Then it starts the
   machine, installs the engine and the pinned Blender (sha256 checked), renders the Eevee
   scenes side by side (3 per GPU unless the machine's `eeveeProcesses` says otherwise;
   Cycles one at a time), brings each result back checked, and **deletes the machine**,
@@ -116,8 +122,8 @@ A rented machine with a `provision` block and the `comfyui` role (optionally `co
   `pva_comfyui_workflows` with a workflow name says whether it is ready for a rented
   machine.
 - The estimate comes first (start ~5 min + runs, from measured runs, else the workflow's
-  `rented.secondsPerRun`, else its job type's estimate): the operator approves it, then it
-  is reserved in the unit's budget. Two prompts are on the server at a time, so the GPU never waits; each result is
+  `rented.secondsPerRun`, else its job type's estimate): the operator approves a cap, the
+  call carries it as `approvedUsd`, then it is reserved in the unit's budget. Two prompts are on the server at a time, so the GPU never waits; each result is
   written with its receipt (naming the machine and lease) as it comes back; a run that
   fails does not stop the others. The machine is deleted after, its cost in the ledger.
 
@@ -151,16 +157,17 @@ A rented machine of the machines file with a `provision` block (an AWS CPU insta
 - **Estimate first**: call with `estimateOnly: true`, say the plan (machines, episodes on
   each, time, cost at the cap) and whether the machine starts from this installation's
   prepared image (about a minute) or installs the engine at start (3–4 minutes more), ask
-  the operator to approve it, then run. Every episode is checked before anything starts (series rules, layout sheet): one
+  the operator to approve it, then run with `approvedUsd` (the batch's cap, shared between
+  its machines). Every episode is checked before anything starts (series rules, layout sheet): one
   that would be refused never pays.
 - Each episode renders exactly as here (its own `output/`, audit, `current.json`) and pays
   its share of its machine's real cost by its seconds of video, in its own ledger. The
   machine is **always deleted**; a machine that fails fails only its own episodes.
 - **The prepared image** belongs to the installation. `pva_rented_machines` action
   `image` with `machine` says whether it still matches render-worker's `setup.sh` and
-  `engine.env` and what building it takes and costs (about 15 min and $0.50 once, plus
-  ~$0.40 a month); `build-image` with `confirm: true` builds it, **only after the operator
-  agreed** to that cost (a clean machine, the engine installed and checked, the image taken
+  `engine.env`, what building it takes and costs (about 15 min and $0.50 once, plus
+  ~$0.40 a month) and the cap to ask for; `build-image` with `approvedUsd` builds it, **only
+  after the operator approved** that cap (a clean machine, the engine installed and checked, the image taken
   with a reboot, the builder deleted, its cost in the library's ledger). Never build on your
   own; without an image every start installs the engine, which works, only slower.
 - The engine's tabs are sized on the machine's real CPUs (48 tabs, 48 browsers on 96
@@ -171,12 +178,11 @@ A rented machine of the machines file with a `provision` block (an AWS CPU insta
 Where a job runs when the call does not say comes from settings, never from code:
 `executors:` in the series' `settings.yaml` (a film's scene), then the channel's, then
 `library/.render/executors.json` (`{ "executors": { "blender": "cloud-gpu" } }`). The job
-types the tools read: `blender`, `comfyui`, `speech` (provider `qwen` only). The
-call's `machine` wins. A default that names a rented machine only chooses the machine: each
-`library/.render/executors.json` (`{ "executors": { "blender": "cloud-gpu", "render": "cloud-render" } }`).
-The keys are job types: `blender`, `render` (Remotion), … The call's `machine` (or
+types the tools read: `blender`, `comfyui`, `speech` (provider `qwen` only), `render`
+(Remotion: `{ "executors": { "render": "cloud-render" } }`). The call's `machine` (or
 `host`/`hosts`) wins. A default that names a rented machine only chooses the machine: each
-run still needs the operator's approval with its estimate and cap, as above.
+run still needs the operator's approval with its estimate and cap, and the tool starts
+nothing until the call carries `approvedUsd`, as above.
 
 ### Declared jobs: `pva_run_job`
 

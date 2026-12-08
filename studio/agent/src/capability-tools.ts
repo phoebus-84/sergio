@@ -44,7 +44,7 @@ import { COMFYUI_PROVIDER, comfyUiSpeechStatus, comfyUiSpeechTerms, comfyUiVoice
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechTerms, synthesizeWithElevenLabs } from "./elevenlabs-speech.js";
 import { QWEN_RENTED_PROVIDER, QWEN_SIZES, runQwenBatchRented, type QwenLine } from "./qwen-rented.js";
 import { chooseExecutor } from "./executors.js";
-import { estimateLine } from "./rented.js";
+import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
 import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import {
@@ -1045,7 +1045,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       sceneId: Type.Optional(Type.String({ description: "Scene ID (e.g. n1, n2); not with lines" })),
       text: Type.Optional(Type.String({ description: "Text to synthesize as speech; not with lines" })),
       provider: Type.Optional(StringEnum(SPEECH_PROVIDERS, { default: SPEECH_PROVIDERS[0], description: "qwen-local: the worker (default). comfyui-qwen: the operator's ComfyUI server (or machine's), needs voice or referenceAudioPath. elevenlabs: paid, needs voiceId and ELEVENLABS_API_KEY. qwen: Qwen3-TTS batched on a rented GPU (machine or executors.speech), else the local worker" })),
-      machine: Type.Optional(Type.String({ description: "qwen: a rented machine of the machines file (heavy-gpu or comfyui role), started for this batch and deleted after, only when the operator asks. comfyui-qwen: a fixed workstation with the comfyui role" })),
+      machine: Type.Optional(Type.String({ description: "qwen: a rented machine of the machines file (heavy-gpu or comfyui role), started for this batch and deleted after, only when the operator asks, with approvedUsd. comfyui-qwen: a fixed workstation with the comfyui role" })),
+      approvedUsd: APPROVED_USD_PARAM,
       lines: Type.Optional(Type.Array(Type.Object({
         sceneId: Type.String(),
         text: Type.String(),
@@ -1137,6 +1138,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
               libraryRoot: LIBRARY_ROOT, dir: ws.dir, machine: named, lines, speakers: QWEN_SPEAKERS, languages: QWEN_LANGUAGES,
               ...(params.modelSize ? { size: params.modelSize } : {}),
               ...(params.replace ? { replace: true } : {}),
+              ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
               ...(ws.kind === "episode" ? { unit: { channel: ws.channel, series: ws.series, episode: ws.episode } } : {}),
               ...(signal ? { signal } : {}),
               onLog: (line) => onUpdate?.({ content: [{ type: "text" as const, text: line }], details: {} }),
@@ -1319,6 +1321,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           details: { audioPath: destPath, durationSec: result.durationSec, receiptPath, receipt },
         };
       } catch (err) {
+        // a rented machine without the operator's cap: the estimate and the cap to ask for, nothing started
+        const waiting = approvalAnswer(err);
+        if (waiting) return waiting;
         return {
           content: [{ type: "text" as const, text: `❌ Failed: ${err instanceof Error ? err.message : String(err)}` }],
           details: {},
@@ -1667,6 +1672,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       hosts: Type.Optional(Type.Array(Type.String(), { description: "A shared render, only when the operator asks for one: the video's one-second segments split among these machines in order, the faster ones (as measured by earlier shared renders) drawing more (\"local\" is this one, the others as for host), then joined on one machine. Instead of host." })),
       assembleOn: Type.Optional(Type.String({ description: "With hosts: the machine that joins the segments, adds the audio and writes the mp4; \"local\" by default, and it need not draw a share." })),
       estimateOnly: Type.Optional(Type.Boolean({ description: "With a rented machine (named in host, hosts or assembleOn, or the executors.render default): check the episode, say what the machine would take and cost (its prepared image or an install at start), and start nothing." })),
+      approvedUsd: APPROVED_USD_PARAM,
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       const dir = episodeDir(params.channel, params.series, params.episode);
@@ -1743,6 +1749,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             libraryRoot: LIBRARY_ROOT, machine: rented, episodes: [{ ref: episodeRef, dir }],
             ...(params.profile ? { profile: params.profile } : {}), ...(params.label ? { label: params.label } : {}),
             hosts: hosts!, assembleOn: assembleOn ?? LOCAL_MACHINE, ...(params.estimateOnly ? { estimateOnly: true } : {}),
+            ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
             remote: { configFile: hostsFile, machines }, speedsFile,
             queue: (episodeFolder, task) => withFileMutationQueue(join(episodeFolder, "output", "current.json"), task),
             ...(signal ? { signal } : {}), onLog: remote.onLog,
@@ -1814,6 +1821,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           return { content: [{ type: "text" as const, text: lines.join("\n") }], details: render as unknown as Record<string, unknown> };
         });
       } catch (err) {
+        // a rented machine without the operator's cap: the estimate and the cap to ask for, nothing started
+        const waiting = approvalAnswer(err);
+        if (waiting) return waiting;
         const e = err as { message?: string; code?: string; problems?: Array<{ code: string; message: string; path?: string }> };
         const problems = (e.problems ?? []).map((p) => `  - ${p.code}${p.path ? ` at ${p.path}` : ""}: ${p.message}`);
         return {

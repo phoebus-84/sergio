@@ -45,7 +45,8 @@ import {
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import { machineDeps } from "./machines.js";
 import {
-  estimateLine, estimateRented, IMAGES_RELATIVE, LEASES_RELATIVE, ledgerRelative, RENTED_STOP_HINT, runRented, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
+  centsUp, estimateLine, estimateRented, IMAGES_RELATIVE, LEASES_RELATIVE, ledgerRelative, suggestedCap, rentedCeiling, RENTED_STOP_HINT, rentedTimeLimit, requireApproval,
+  runRented, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
 } from "./rented.js";
 
 /** The executors key and the job type of a Remotion render, as settings and measurements name it. */
@@ -162,6 +163,19 @@ export function remotionImageState(libraryRoot: string, machines: Machines, name
   });
 }
 
+/** The job a build of the Remotion image is, in the ledger and its estimate. */
+export const REMOTION_IMAGE_JOB = "image:remotion";
+
+/** A build's estimate as every rented run states it: the builder's time at the machine's cap, from what remotionImageState said. */
+export function remotionImageEstimate(machine: Machine, state: Extract<EnsureResult, { action: "build" | "install-at-start" }>): RentedEstimate {
+  const pricePerHour = machine.provision!.maxPerHour;
+  const seconds = state.estimate.seconds;
+  return {
+    machine: machine.name, job: REMOTION_IMAGE_JOB, units: 1, startSeconds: 0, overheadSeconds: 0, workSeconds: seconds, seconds, pricePerHour,
+    usd: (seconds * pricePerHour) / 3600, basis: "assumed",
+  };
+}
+
 /** What building the image left: the record, the builder's time and cost, the image it replaced. */
 export interface BuiltImage {
   machine: string;
@@ -174,24 +188,32 @@ export interface BuiltImage {
   cost: number;
   /** What keeping the image costs each month (its snapshot), in dollars; recorded in the settlement's detail too. */
   monthly: number;
+  /** What the build was allowed to cost (the approved cap, within the library's budget), and so the builder's time limit. */
+  ceiling: { usd: number; seconds: number };
   replaced?: { image: string; deleted: boolean; problem?: string };
   ledger: "library";
 }
 
 /**
  * Builds (or refreshes) the installation's Remotion image on the rented
- * machine: only on the operator's word, after remotionImageState gave the
- * cost. The builder's cost goes to the library's ledger (no episode pays for
+ * machine: only with the cap the operator approved (`approvedUsd`, after
+ * remotionImageState gave the estimate), else RentedApprovalNeeded. The
+ * approved cap, within the library's budget, is reserved and is the
+ * builder's time limit at the machine's cap per hour, as for every rented
+ * run. The builder's cost goes to the library's ledger (no episode pays for
  * the installation's image); the builder is always deleted.
  */
 export async function buildRemotionImage(
-  libraryRoot: string, machines: Machines, name: string, estimateUsd: number,
+  libraryRoot: string, machines: Machines, name: string, estimate: RentedEstimate, approvedUsd: number | undefined,
   options: { signal?: AbortSignal; onLog?: (line: string) => void } = {},
 ): Promise<BuiltImage> {
   const machine = rentedRemotionMachine(machines, name);
+  requireApproval([estimate], approvedUsd, "building the Remotion image");
   const role = machine.roles.remotion ?? {};
   const provider = machine.provision!.provider;
   const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => loadYaml(t));
+  const ceiling = await rentedCeiling([{ envelope, ledgerDir, share: 1 }], estimate.usd, approvedUsd!);
+  const limitSeconds = rentedTimeLimit(estimate, ceiling.usd);
   const rent = machineDeps().rent ?? {};
   const head = await localGit(DEFAULT_REPO_ROOT)(["rev-parse", "--short", "HEAD"]);
   const commit = head.code === 0 ? head.stdout.trim() : undefined;
@@ -201,10 +223,15 @@ export async function buildRemotionImage(
   /** The builder's real run, from the lease: what a failed build settles at instead of the estimate. */
   let stopped: (StopReport & { lease: Lease }) | null = null;
   type Built = { ok: true; value: BuiltImage } | { ok: false; error: unknown; report: StopReport & { lease: Lease } };
+  log(`building the Remotion image on ${name}: about ${Math.round(estimate.seconds)} s, $${estimate.usd.toFixed(3)} at its cap of $${estimate.pricePerHour}/h; ` +
+    `$${ceiling.usd.toFixed(3)} reserved (approved $${approvedUsd}${ceiling.budgetBound ? ", within the library's budget" : ""}), the builder stopped after ${limitSeconds} s if not done`);
   const outcome = await withSpend<Built>(ledgerDir, {
     episode: LIBRARY_LEDGER_REF, actor: "pi", capability: RENTED_MACHINE_CAPABILITY, provider, profile: name,
-    purpose: `the Remotion image built on ${name}`, estimate: { currency: "USD", micros: toMicros(estimateUsd) }, priced: true, envelope,
-    detail: { kind: "rented-machine", provider, machine: name, job: "image:remotion", units: 1, unit: "library", maxPerHour: machine.provision!.maxPerHour },
+    purpose: `the Remotion image built on ${name}`, estimate: { currency: "USD", micros: toMicros(ceiling.usd) }, priced: true, envelope,
+    detail: {
+      kind: "rented-machine", provider, machine: name, job: REMOTION_IMAGE_JOB, units: 1, unit: "library", maxPerHour: machine.provision!.maxPerHour,
+      estimateSeconds: Math.round(estimate.seconds), estimateUsd: estimate.usd, approvedUsd, ceilingUsd: ceiling.usd, limitSeconds,
+    },
   }, async (spend) => {
     spend.sending();
     // Kept in the lease: a builder left running is settled there when it is stopped (pva_rented_machines stop).
@@ -216,6 +243,8 @@ export async function buildRemotionImage(
       recipe: deps.imageRecipe({ ...(role.repo ? { repo: role.repo } : {}), fixed: { ...(role.concurrency ? { concurrency: role.concurrency } : {}), ...(role.browsers ? { browsers: role.browsers } : {}) } }),
       record: join(libraryRoot, IMAGES_RELATIVE), root: DEFAULT_REPO_ROOT, stateDir: join(libraryRoot, LEASES_RELATIVE), owner: "image:remotion",
       ...(commit ? { commit } : {}), ...(options.signal ? { signal: options.signal } : {}),
+      // a hung install or a wait for the image bills no longer than the approved cap buys (and on AWS the builder powers itself off)
+      maxSeconds: limitSeconds,
       deps: { ...(rent.deps ?? {}), log: rent.deps?.log ?? log },
       meta: { spend: paidBy },
       onStopped: (report) => void (stopped = report),
@@ -227,7 +256,7 @@ export async function buildRemotionImage(
         // Not shown deleted: it may still be billing. The reservation stays open until it is stopped, which settles its real cost.
         if (e instanceof MachineError && e.code === "lease-left") {
           spend.keepOpen();
-          e.message = `${e.message}. The builder may still be running: its reservation of $${estimateUsd.toFixed(2)} stays open in the library ledger until it is stopped (${RENTED_STOP_HINT}), which settles what it really cost`;
+          e.message = `${e.message}. The builder may still be running: its reservation of $${ceiling.usd.toFixed(2)} stays open in the library ledger until it is stopped (${RENTED_STOP_HINT}), which settles what it really cost`;
         }
         throw e;
       }
@@ -244,7 +273,7 @@ export async function buildRemotionImage(
       machine: name, image: built.record.image, place: built.record.place, fingerprint: built.record.fingerprint,
       ...(built.record.commit ? { commit: built.record.commit } : {}), ...(built.record.sizeGb ? { sizeGb: built.record.sizeGb } : {}),
       seconds: Math.round(built.seconds), cost: built.cost,
-      monthly: round((built.record.sizeGb ?? 0) * pricePerGbMonth),
+      monthly: round((built.record.sizeGb ?? 0) * pricePerGbMonth), ceiling: { usd: ceiling.usd, seconds: limitSeconds },
       ...(built.replaced ? { replaced: { image: built.replaced.image, deleted: built.replaced.deleted, ...(built.replaced.problem ? { problem: built.replaced.problem } : {}) } } : {}),
       ledger: "library",
     };
@@ -366,7 +395,8 @@ export function planLines(plan: RenderPlan): string[] {
   return [
     `${plan.groups.length} rented ${plan.machine} started together (cap ${plan.maxMachines}); ${imageLine(plan.image)}`,
     ...plan.groups.map((g, i) => `  machine ${i + 1}: ${g.episodes.map((e) => `${e.ref.episode} (${e.seconds} s)`).join(", ")} — ${estimateLine(g.estimate, "s of video")}`),
-    `at most $${plan.usd.toFixed(3)} in all, about ${Math.round(plan.seconds)} s; each episode pays its share by its seconds of video`,
+    `about $${plan.usd.toFixed(3)} in all, about ${Math.round(plan.seconds)} s; the cap to approve: $${centsUp(plan.groups.reduce((n, g) => n + suggestedCap(g.estimate), 0)).toFixed(2)} in all; ` +
+      "each episode pays its share by its seconds of video",
   ];
 }
 
@@ -419,6 +449,12 @@ export interface RentedRenderRequest {
   episodesAtOnce?: number;
   /** Plan and state the estimate, start nothing. */
   estimateOnly?: boolean;
+  /**
+   * The cap the operator approved for the whole batch, after being told the
+   * estimate and the cap. Without it, or under the estimate, nothing starts
+   * (RentedApprovalNeeded); each machine gets its share, by its estimate.
+   */
+  approvedUsd?: number;
   /** The render-worker settings for the other machines (render-hosts.json, the machines file, ssh). */
   remote: Omit<SharedRendererOptions, "hosts" | "assembleOn" | "key" | "engines" | "onLog" | "signal" | "speedsFile">;
   speedsFile?: string;
@@ -464,6 +500,9 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
   if (ready.length === 0) return { plan, episodes: refusedOutcomes, machines: [], failed: [] };
   for (const line of planLines(plan)) log(line);
   if (request.estimateOnly) return { plan, episodes: refusedOutcomes, machines: [], failed: [], estimateOnly: true };
+  // Nothing starts without the operator's cap for the whole batch.
+  requireApproval(plan.groups.map((g) => g.estimate), request.approvedUsd, ready.length > 1 ? `rendering ${ready.length} episodes` : "this render");
+  const approved = request.approvedUsd!;
 
   const hosts = request.hosts?.length ? request.hosts : [request.machine];
   const assembleOn = request.assembleOn ?? request.machine;
@@ -479,6 +518,8 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
       const outcome = await runRented({
         libraryRoot: request.libraryRoot, machine: request.machine, job: group.estimate.job, units: group.seconds, unitName: "s of video",
         split: group.episodes.map((e) => ({ unit: e.ref, weight: e.seconds })), estimate: group.estimate,
+        // each machine its share of the approved cap, by its estimate: at least its estimate when the whole is
+        approvedUsd: plan.usd > 0 ? (approved * group.estimate.usd) / plan.usd : approved,
         recipe: "remotion", ...("fingerprint" in plan.image ? { fingerprint: plan.image.fingerprint } : {}),
         owner: request.owner ?? `render:${names.length === 1 ? names[0] : `${names.length} episodes`}`,
         ...(request.signal ? { signal: request.signal } : {}), onLog: log,
