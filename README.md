@@ -22,6 +22,7 @@ each with its receipt: what it was made from, what it cost where a cost was
 recorded, and whose work is in it.
 
 **[Website](https://phoebus-84.github.io/video-studio-site/)** ·
+**[The studio in 95 seconds](https://phoebus-84.github.io/video-studio-site/the-studio)** ·
 **[Install](https://phoebus-84.github.io/video-studio-site/install)** ·
 **[Recipes](https://phoebus-84.github.io/video-studio-site/recipes/)** ·
 **[Documentation](docs/index.md)** ·
@@ -68,8 +69,8 @@ the pieces that changed.
 
 ## Try it
 
-One line installs the newest release and a studio folder of yours (macOS;
-Linux is experimental; [what it does](docs/install.md#alpha-install-sergio)):
+One line installs the newest release and a studio folder of yours (macOS,
+Linux, Windows in Git Bash: [what is measured, and what it does](docs/install.md#alpha-install-sergio)):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh | sh
