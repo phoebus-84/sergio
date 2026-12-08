@@ -27,6 +27,7 @@ import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock } from "./cut-lock.js";
 import { readCut, serialize, sha256 } from "./cut-store.js";
+import { auditCutRender } from "./render-audit.js";
 import { withRenderLease } from "./render-lease.js";
 import {
   FilmError, childUnit, existingUnitDir, filmUnit, levelOf, libraryRelative, readManifest, unitDir, unitLabel, type UnitRef,
@@ -439,6 +440,9 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   // A still of the render's middle, to stand for it wherever the unit is listed. Missing one is no failure.
   await extractStill(output, result.durationSeconds / 2, join(outputDir, `${renderId}.jpg`), { width: 640 }).catch(() => undefined);
 
+  // The file is read back before it can become the unit's render: is it what the renderer says it made?
+  const audited = await auditCutRender(output, result, levelOf(ref));
+
   const createdAt = new Date().toISOString();
   const reportPath = join(outputDir, `${renderId}.report.json`);
   writeAtomically(join(outputDir, `${renderId}.cut.json`), serialize(timeline));
@@ -459,10 +463,21 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
       mix: result.mix ? `${renderId}.mix.wav` : null,
       inputs: result.inputs.map((input) => ({ ...input, file: libraryRelative(root, input.file) })),
     },
+    audit: audited.audit,
+    defects: audited.defects,
   }));
+  // A render that failed its audit is kept, with its report, to be looked at. It moves no pointer and nothing is rendered from it.
+  if (audited.blocking.length > 0) {
+    const count = `${audited.blocking.length} finding${audited.blocking.length === 1 ? "" : "s"}`;
+    throw new FilmError(
+      `the render ${renderId} of ${unitLabel(ref)} failed its audit (${count}) and is not the unit's render: ${audited.blocking.map((f) => f.message).slice(0, 3).join("; ")}`,
+      "render-audit",
+      audited.blocking.map((f) => ({ code: f.code, path: `output/${renderId}.mp4`, message: f.message })),
+    );
+  }
 
   // A range is a look at part of the cut: the unit's render stays what it was.
-  const warnings: CutProblem[] = [...resolved.problems, ...(result.warnings as CutProblem[])];
+  const warnings: CutProblem[] = [...resolved.problems, ...(result.warnings as CutProblem[]), ...audited.warnings];
   let current = !options.range;
   if (current) {
     const pointer: RenderPointer = {

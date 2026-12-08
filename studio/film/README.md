@@ -34,6 +34,7 @@ film's.
 | `cut-store` | `readCut`, `writeCut` (revision counted, a stale writer refused), `editCut` with a list of operations applied together or not at all; a clip or track a person locked is left alone by the agent |
 | `cut-assemble` | `assembleCut`: a shot from its media, a scene from its shots, the film from its scenes — touching only the picture track's unit clips |
 | `cut-render` | `resolveCut` (sources to files, units to their renders), `cutStatus`, `checkUnitCut`, `renderUnit` (cascading to the units below that are not fresh), `renderUnitFrame` |
+| `render-audit` | `auditCutRender`: the file a render made, read back and held to what its cut promised before it becomes the unit's; its defects, reported |
 | `footage` | `ingestFootage` into `footage/` (named by content, probed, with a contact sheet, its cuts, a proxy and its loudness), `searchFootage`, `inspectMedia` |
 | `tree` | `filmTree`: every scene and shot in order with where each stands; `nextSteps` |
 
@@ -51,5 +52,22 @@ rendered again; `renderUnit` with `cascade` (the default) does exactly that
 work and nothing else. A final render reads final renders only; a preview
 reads whatever is fresh.
 
+A render is **audited** before a pointer moves to it. The file is read back
+and held to what its cut promised: it decodes without an error, it is H.264
+`yuv420p` at the cut's size and frame rate, it lasts the cut's frames (± 1),
+and when the cut has sound it carries AAC at 48 kHz as long as the picture.
+The film, which alone is brought to a delivery loudness, is also held to that
+level (± 1 LU); a shot and a scene keep the levels they were mixed at and may
+be silent. A render that fails is kept with its report, `renderUnit` throws
+`FilmError` `render-audit` with the findings, no pointer moves and nothing
+above is rendered from it. An audit that cannot run fails the same way.
+
+What else is measured is in the report (`audit.reported`, `defects`) and in
+the render's `warnings`, and stops nothing: a true peak over its ceiling
+with the level on target, and the file's defects with their times (black, a
+picture that does not change while the sound goes on, a hole in the sound,
+samples at full scale).
+
 The rendering itself — effects, transitions, mixing, loudness — is
-`@av/video-composer`'s cut renderer, which knows nothing of films.
+`@av/video-composer`'s cut renderer, which knows nothing of films; the
+measures are `@av/media-measure`'s, which knows nothing of them either.

@@ -212,6 +212,19 @@ new revisions. Always read before you write.
 - **`from` / `to`** (seconds) — part of the timeline, to look at one edit.
 - **Blocked** means something under the unit has no current final render
   and could not be rendered: `pva_film` says what and why.
+- **Audited.** Every render is read back before it becomes the unit's: it
+  must decode, hold the streams, size, frame rate and length the cut
+  promised and, for the film, sit on its delivery loudness. A render that
+  fails (`render-audit`) is kept in `output/` with its report, moves no
+  pointer, and nothing above is rendered from it: fix what the finding
+  names and render again. A level the limiter pulled down is fixed in the
+  mix (tame the peaks) or by lowering the film's loudness.
+- **Defects** measured in the file come back as warnings and are listed
+  with their times under `defects` in the report: black, a picture that
+  does not change while the sound goes on, a hole in the sound, samples at
+  full scale, and a true peak over its ceiling. They stop nothing. A held
+  still or a second of black the script asks for is not a fault; one it
+  does not ask for is, at the timecode given.
 
 `pva_check_cut` before a final render tells you what it would refuse — a
 missing file, an unknown effect, a parameter out of range — without

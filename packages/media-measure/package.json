@@ -1,0 +1,33 @@
+{
+  "name": "@av/media-measure",
+  "version": "0.1.0",
+  "description": "What can be said of a delivered video or sound file by measuring it: whether it is what was promised (streams, size, length, loudness), its defects with their timecodes (black, frozen picture, silence, clipping), how much of it changed between two versions outside a window, word error rate and caption timing over a transcript the caller supplies, and how close pictures stay to the references they were made from, as a calibrated index",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/**"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "typescript": "^5.3.3",
+    "vitest": "^1.2.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "Apache-2.0",
+  "private": true
+}

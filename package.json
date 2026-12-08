@@ -33,6 +33,7 @@
     "packages/video-composer",
     "packages/remotion-composer",
     "packages/machines",
+    "packages/media-measure",
     "packages/render-worker",
     "packages/strudel",
     "packages/worldlabs-atlas",
