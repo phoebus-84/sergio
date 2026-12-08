@@ -270,7 +270,9 @@ export interface ProfileOverrides {
  * The profiles of `job`: for an executor with measured runs, the median time
  * per unit and start (one odd run moves nothing) and the latest price; for
  * one without, its estimate. Then the caller's `set`. Executors with neither
- * runs nor an estimate are not listed.
+ * runs nor an estimate are not listed. A measured executor's
+ * availability is its estimate's; one that no estimate names is not
+ * available until `set` says it is.
  */
 export function profilesFor(job: string, data: MeasurementsFile, overrides: ProfileOverrides = {}): ExecutorProfile[] {
   const estimates = new Map<string, ExecutorProfile>();
@@ -302,10 +304,14 @@ export function profilesFor(job: string, data: MeasurementsFile, overrides: Prof
         ...(pricePerHour !== undefined ? { pricePerHour } : {}),
         ...(pricePerUnit !== undefined ? { pricePerUnit } : {}),
         ...(estimate?.maxMachines !== undefined ? { maxMachines: estimate.maxMachines } : {}),
-        available: estimate?.available ?? true,
+        // measured once is not there now (a machine taken out of the file, a service whose key is gone):
+        // only an estimate, or the caller's `set`, says it is available
+        available: estimate?.available ?? false,
         source: "measured",
         runs: runs.length,
-        ...(estimate?.note !== undefined ? { note: estimate.note } : {}),
+        ...(estimate?.note !== undefined
+          ? { note: estimate.note }
+          : !estimate ? { note: "measured, but no estimate names it now: not planned until the caller says it is there" } : {}),
       };
     }
     const patch = overrides.set?.[executor];

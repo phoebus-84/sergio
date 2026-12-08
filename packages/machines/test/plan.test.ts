@@ -4,7 +4,7 @@ import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ESTIMATES_FILE, KEPT_RUNS, MachineError, median, parseEstimates, planBatch, profilesFor, readEstimates, readMeasurements, readRetiredImages, recordMeasurement, shareUnits, withFileLock,
+  ESTIMATES_FILE, KEPT_RUNS, MachineError, median, parseEstimates, planBatch, profileProblems, profilesFor, readEstimates, readMeasurements, readRetiredImages, recordMeasurement, shareUnits, withFileLock,
   type ExecutorProfile, type Measurement,
 } from "../src/index.js";
 
@@ -228,4 +228,19 @@ test("a file lock held by a live process is waited for, then refused; one left b
   writeFileSync(`${file}.lock`, JSON.stringify({ pid: 2 ** 22 + 12345, host: hostname(), at: Date.now() }));
   assert.equal(withFileLock(file, () => "done", { waitMs: 100 }), "done");
   assert.ok(!existsSync(`${file}.lock`));
+});
+
+test("an executor measured once but named by no estimate now is not planned as available: nothing says it is still there", () => {
+  const file = path.join(tmp(), "m.json");
+  recordMeasurement(file, run({ executor: "gone-gpu", at: "2026-11-01T00:00:00Z" }));
+  const [gone] = profilesFor("song", readMeasurements(file));
+  assert.equal(gone!.available, false);
+  assert.match(gone!.note ?? "", /measured, but no estimate names it/);
+  assert.deepEqual(planBatch("song", 4, [gone!]).skipped, [{ executor: "gone-gpu", reason: "not available" }]);
+  // the caller that knows it is there says so
+  const [known] = profilesFor("song", readMeasurements(file), { set: { "gone-gpu": { available: true } } });
+  assert.equal(known!.available, true);
+  // with an estimate, its word holds
+  const [estimated] = profilesFor("song", readMeasurements(file), { estimates: [{ ...GPU, executor: "gone-gpu" }] });
+  assert.equal(estimated!.available, true);
 });

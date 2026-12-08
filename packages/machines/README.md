@@ -344,6 +344,11 @@ const profiles = profilesFor("ace-song", readMeasurements(file), {
 });
 ```
 
+A measured executor takes its availability from its estimate;
+one that no estimate names any more (a machine taken out of the file, a
+service whose key is gone) is listed but not available until the caller's
+`set` says it is.
+
 - The file belongs to the installation, the caller names it. It keeps the last
   `KEPT_RUNS` (7) runs per executor and job type, and is written whole (a
   temporary file renamed over it).
