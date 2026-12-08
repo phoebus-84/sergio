@@ -28,12 +28,24 @@
 // and where to look for its machine, never "failed" while it may still run.
 //
 // Where a declaration is found, by name:
+//   studio/agent/jobs/<name>.job.yaml                 (the studio's: its name is its own)
 //   <library>/<channel>/jobs/<name>.job.yaml          (a channel's own)
 //   <library>/<channel>/kits/<kit>/jobs/<name>.job.yaml (a kit's, next to its tools)
-//   studio/agent/jobs/<name>.job.yaml                 (the studio's)
-// or by its path inside the library. A declaration's kitRoot stays inside
-// the kit or channel holding its jobs/ folder (the studio's: its jobs
-// folder); a unit's folders stay inside the library.
+// or by its path inside the library. A library declaration named like a
+// studio one never replaces it: a bare name runs the studio's, the answer
+// names the other, and the other runs by its path. A declaration's kitRoot
+// stays inside the kit or channel holding its jobs/ folder (the studio's:
+// its jobs folder); a unit's folders stay inside the library.
+//
+// What runs on THIS machine: everything with executor "local" (install
+// lines, check, services, the command), and a job's final step whatever the
+// executor. For a library declaration (a kit's or a channel's, not the
+// studio's reviewed ones) that is bash with the operator's rights and no
+// sandbox, so it runs only when the call says the operator approved it
+// (`approvedLocalShell`); a settings default may choose local, never
+// approve it. A rented machine starts only with the cap the operator
+// approved (`approvedUsd`, at least the estimate); without it the answer is
+// the estimate and the cap to ask for, and nothing is reserved or started.
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -95,7 +107,11 @@ export interface FoundJob {
   from: "path" | "channel" | "studio";
   /** The folder its kitRoot may reach: the kit or channel holding its jobs/ folder, the studio's jobs folder. */
   boundary: string;
+  /** Library declarations of the same name that the studio's one wins over (relative to the library): each runs only by its path. */
+  shadowed?: string[];
 }
+
+const posix = (p: string) => p.split(sep).join("/");
 
 function inside(root: string, file: string): boolean {
   const rel = relative(resolve(root), resolve(file));
@@ -126,10 +142,11 @@ function channelsOf(libraryRoot: string): string[] {
 }
 
 /**
- * The declaration a call names: a path inside the library, or a name looked
- * for in the channel's jobs and kits (every channel's, when the call names
- * none), then the studio's. Two declarations of one name at the same level
- * are an error that lists both.
+ * The declaration a call names: a path inside the library, or a name: the
+ * studio's declaration of that name first (a library one of the same name
+ * is listed in `shadowed`, never run in its place), else the one in the
+ * channel's jobs and kits (every channel's, when the call names none). Two
+ * library declarations of one name are an error that lists both.
  */
 export function findJob(libraryRoot: string, name: string, channel?: string): FoundJob {
   const wanted = name.trim();
@@ -142,6 +159,8 @@ export function findJob(libraryRoot: string, name: string, channel?: string): Fo
     return { job: readJobFile(file), file, dir: dirname(file), from: "path", boundary: inside(libraryRoot, boundary) ? boundary : resolve(libraryRoot) };
   }
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(wanted)) throw new Error(`"${wanted}" is not a job name`);
+  const studioDir = jobDeps.studioJobsDir ?? STUDIO_JOBS_DIR;
+  const studio = declarationsIn(studioDir, wanted);
   const channels = channel ? [channel] : channelsOf(libraryRoot);
   const found: string[] = [];
   for (const c of channels) {
@@ -150,12 +169,29 @@ export function findJob(libraryRoot: string, name: string, channel?: string): Fo
     const kits = join(root, "kits");
     if (existsSync(kits)) for (const kit of readdirSync(kits, { withFileTypes: true }).filter((d) => d.isDirectory())) found.push(...declarationsIn(join(kits, kit.name, "jobs"), wanted));
   }
+  if (studio.length > 0) {
+    const shadowed = found.map((f) => posix(relative(libraryRoot, f)));
+    return { job: readJobFile(studio[0]!), file: studio[0]!, dir: dirname(studio[0]!), from: "studio", boundary: resolve(studioDir), ...(shadowed.length > 0 ? { shadowed } : {}) };
+  }
   if (found.length > 1) throw new Error(`${found.length} jobs are called ${wanted}: ${found.map((f) => relative(libraryRoot, f)).join(", ")}; name one by its path`);
   if (found.length === 1) return { job: readJobFile(found[0]!), file: found[0]!, dir: dirname(found[0]!), from: "channel", boundary: defaultKitBoundary(dirname(found[0]!)) };
-  const studioDir = jobDeps.studioJobsDir ?? STUDIO_JOBS_DIR;
-  const studio = declarationsIn(studioDir, wanted);
-  if (studio.length > 0) return { job: readJobFile(studio[0]!), file: studio[0]!, dir: dirname(studio[0]!), from: "studio", boundary: resolve(studioDir) };
   throw new Error(`no job called ${wanted}${channel ? ` in ${channel}'s jobs or kits` : " in the library's channels"} nor among the studio's (${jobDeps.studioJobsDir ?? STUDIO_JOBS_DIR})`);
+}
+
+/** How an answer names a declaration: the studio's by its file name, a library one by its path in the library. */
+export function declarationOf(libraryRoot: string, found: FoundJob): { declaration: string; declaredBy: "studio" | "library"; shadowed?: string[] } {
+  if (found.from === "studio") {
+    return { declaration: `studio:${posix(relative(jobDeps.studioJobsDir ?? STUDIO_JOBS_DIR, found.file))}`, declaredBy: "studio", ...(found.shadowed ? { shadowed: found.shadowed } : {}) };
+  }
+  return { declaration: posix(relative(libraryRoot, found.file)), declaredBy: "library" };
+}
+
+/** What of a job runs on this machine with this executor: everything when it is "local", and the final step whatever the executor. */
+export function runsHere(job: JobDeclaration, executor: JobExecutor): string[] {
+  const here: string[] = [];
+  if (executor.kind === "here") here.push("its install (run lines, check, services) and its command, for every unit");
+  if (job.final) here.push("its final step, for every unit that succeeds");
+  return here;
 }
 
 // ── Units ────────────────────────────────────────────────────────────────────
@@ -340,8 +376,6 @@ export async function checkBudget(libraryRoot: string, unit: RentedUnit | undefi
   }
 }
 
-const posix = (p: string) => p.split(sep).join("/");
-
 /**
  * Runs the job's final step here for one unit: in its staging folder, its
  * results' folder and the final file named. Its script is made as a unit's
@@ -463,6 +497,13 @@ export async function runJobBatch(options: {
 export interface JobRunRecord {
   runId: string;
   job: string;
+  /** Which declaration ran: the studio's (studio:<file>) or the library's (its path there). */
+  declaration?: string;
+  declaredBy?: "studio" | "library";
+  /** Library declarations of its name the studio's won over. */
+  shadowed?: string[];
+  /** What of it ran on this machine (with the operator's rights): see runsHere. */
+  ranHere?: string[];
   executor: string;
   kind?: JobExecutor["kind"];
   /**
@@ -602,7 +643,7 @@ function planSummary(p: JobPlan) {
 export function registerJobTools(pi: ExtensionAPI): void {
   pi.registerTool({
     name: RUN_JOB_TOOL, label: "Run a declared job",
-    description: "Run a declared job (a channel kit's or the studio's <name>.job.yaml: install recipe, inputs, command per unit, outputs, lanes, final step) " +
+    description: "Run a declared job (the studio's or a channel kit's <name>.job.yaml: install recipe, inputs, command per unit, outputs, lanes, final step) " +
       "on a BATCH of units, where `executor` says: \"local\", a fixed workstation of the machines file (ssh), or a rented machine of that file " +
       "(started for this batch, its estimate reserved in the budget first and refused when it does not fit, installed while the inputs stream, " +
       "units side by side to fill it, results back as they finish, always deleted, its real cost recorded). Without executor the series', channel's " +
@@ -611,10 +652,13 @@ export function registerJobTools(pi: ExtensionAPI): void {
       "A rented or long run goes on in the background: it returns a runId at once; `action: \"status\"` with that runId says how it is going and what it made, " +
       "`action: \"cancel\"` stops it (a rented machine is deleted and what it lived is recorded). A status of \"unknown\" means the studio process running it stopped: " +
       "its machine may still run, and the status says how to find and stop it with pva_rented_machines. " +
-      "Name a rented machine only when the operator asked for one.",
+      "A job's final step always runs HERE, on this machine, after the units; with executor \"local\" all of it does. For a library job (a kit's or a channel's, " +
+      "not the studio's) that is its own bash with the operator's rights and no sandbox: the first call answers what would run here instead of running, " +
+      "show the operator the declaration and call again with approvedLocalShell once they agree. A bare name runs the studio's job of that name; " +
+      "a library job named like one runs only by its path. Name a rented machine only when the operator asked for one.",
     parameters: Type.Object({
       action: Type.Optional(StringEnum(["run", "plan", "status", "cancel"] as const, { description: "run (default), plan (only the options, nothing runs), status or cancel (of a runId)" })),
-      job: Type.Optional(Type.String({ description: "The job's name (found in the channel's jobs/ or kits/*/jobs/, then the studio's), or the path of its .job.yaml inside the library" })),
+      job: Type.Optional(Type.String({ description: "The job's name (the studio's first, else found in the channel's jobs/ or kits/*/jobs/), or the path of its .job.yaml inside the library" })),
       units: Type.Optional(Type.Array(Type.Object({
         id: Type.String({ description: "The unit's name in the batch: letters, digits, '.', '_', '-'" }),
         dir: Type.Optional(Type.String({ description: "The folder its inputs are read from, inside the library (default: the episode's folder)" })),
@@ -627,6 +671,9 @@ export function registerJobTools(pi: ExtensionAPI): void {
       episode: Type.Optional(Type.String({ description: "With channel and series: the unit whose budget pays for a rented machine (else the library's ledger), and the default folder of the units" })),
       wait: Type.Optional(Type.Boolean({ description: "Return only when the batch is done (default: a rented machine runs in the background and the call returns a runId)" })),
       runId: Type.Optional(Type.String({ description: "For status and cancel: the run's id" })),
+      approvedLocalShell: Type.Optional(Type.Boolean({
+        description: "true once the operator approved that this library job's shell runs on this machine (its final step; all of it with executor \"local\"), after you showed them its declaration",
+      })),
     }),
     async execute(_id, params, signal, onUpdate) {
       const libraryRoot = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
@@ -650,13 +697,14 @@ export function registerJobTools(pi: ExtensionAPI): void {
       if (!chosen.executor) {
         const plan = planSummary(jobPlan(libraryRoot, found.job, batch.amount));
         const answer = {
-          ran: false, job: found.job.name, declaration: relative(libraryRoot, found.file).startsWith("..") ? found.file : relative(libraryRoot, found.file),
+          ran: false, job: found.job.name, ...declarationOf(libraryRoot, found),
           units: batch.units.length, sendBytes: batch.bytes, plan,
           next: "Say these options to the operator (time, cost), recommend one, and call again with `executor`. A rented machine only when the operator asked for one.",
         };
         return { content: text(answer), details: answer as Record<string, unknown> };
       }
       const executor = chosen.executor;
+      const declared = declarationOf(libraryRoot, found);
       const unit: RentedUnit | undefined = ref.channel && ref.series && ref.episode ? { channel: ref.channel, series: ref.series, episode: ref.episode } : undefined;
       let estimate: RentedEstimate | undefined;
       if (executor.kind === "rented") {
@@ -664,9 +712,26 @@ export function registerJobTools(pi: ExtensionAPI): void {
         estimate = rentedJobEstimate(libraryRoot, executor.machine, found.job, batch.amount);
         await checkBudget(libraryRoot, unit, estimate.usd);
       }
+      // What would run here; a library job's shell only once the operator approved it (a default may choose local, never approve it).
+      const here = runsHere(found.job, executor);
+      const localShell = declared.declaredBy === "library" && here.length > 0 && params.approvedLocalShell !== true
+        ? { declaration: declared.declaration, runsHere: here }
+        : undefined;
+      if (localShell) {
+        const answer = {
+          ran: false, job: found.job.name, ...declared, executor: executor.name, kind: executor.kind, units: batch.units.length,
+          approval: { localShell },
+          next: `${declared.declaration} is the library's, not the studio's: ${here.join("; ")} would run as bash on this machine, with the operator's rights and no sandbox. ` +
+            `Show the operator ${declared.declaration} (what its ${executor.kind === "here" ? "install, command and final step" : "final step"} run${executor.kind === "here" ? "" : "s"}), ` +
+            "and call again with approvedLocalShell: true once they agree. Nothing was started.",
+        };
+        return { content: text(answer), details: answer as Record<string, unknown> };
+      }
       const runId = newRunId(found.job.name);
       const record: JobRunRecord = {
-        runId, job: found.job.name, executor: executor.name, kind: executor.kind, state: "running", started: new Date().toISOString(),
+        runId, job: found.job.name, declaration: declared.declaration, declaredBy: declared.declaredBy, ...(declared.shadowed ? { shadowed: declared.shadowed } : {}),
+        ...(here.length > 0 ? { ranHere: here } : {}),
+        executor: executor.name, kind: executor.kind, state: "running", started: new Date().toISOString(),
         process: { pid: process.pid, host: hostname() }, log: [],
         ...(estimate ? { estimate: estimateLine(estimate, found.job.planner.unit) } : {}),
       };
@@ -708,7 +773,8 @@ export function registerJobTools(pi: ExtensionAPI): void {
       active.set(runId, { record, done, cancel: () => cancel.abort(new Error(`${runId} cancelled`)) });
       if (background) {
         const answer = {
-          started: true, runId, job: found.job.name, executor: executor.name, kind: executor.kind, units: batch.units.length,
+          started: true, runId, job: found.job.name, ...declared, executor: executor.name, kind: executor.kind, units: batch.units.length,
+          ...(here.length > 0 ? { runsHere: here } : {}),
           ...(estimate ? { estimate: record.estimate } : {}),
           next: `It runs in the background; carry on, and ask pva_run_job with action "status" and runId "${runId}" for its progress and results (action "cancel" stops it).`,
         };

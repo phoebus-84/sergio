@@ -30,6 +30,8 @@ import { batchUnits, findJob, jobPlan, jobRunStatus, registerJobTools, resolveJo
 const shell = defaultJobShell();
 const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && shopt -s globstar"], { encoding: "utf-8" }).status === 0;
 const UNIT = { channel: "chan", series: "ser", episode: "ep1" };
+/** The operator approved that the test kit's job (a library one) runs its shell here: its final step, or all of it with executor "local". */
+const HERE = { approvedLocalShell: true };
 // Real shells and tar streams: a few seconds each here, more when the whole suite runs at once.
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -174,6 +176,17 @@ describe("declarations: found by name, checked", () => {
     expect(() => findJob(root, "nothing")).toThrow(/no job called nothing/);
   });
 
+  it("a studio job's name is the studio's: a library job of the same name runs only by its path, and the answer names both", async () => {
+    write("studio-jobs/shout.job.yaml", "name: shout\nrole: heavy-cpu\ninputs: []\ncommand: echo studio > {{out}}/studio.txt\noutputs: ['*.txt']\n");
+    expect(findJob(root, "shout")).toMatchObject({ from: "studio", file: join(root, "studio-jobs", "shout.job.yaml"), shadowed: ["chan/kits/talk/jobs/shout.job.yaml"] });
+    expect(findJob(root, "shout", "chan")).toMatchObject({ from: "studio", shadowed: ["chan/kits/talk/jobs/shout.job.yaml"] });
+    expect(findJob(root, "chan/kits/talk/jobs/shout.job.yaml")).toMatchObject({ from: "path", job: { planner: { unit: "shout-line" } } });
+    // the studio's runs here without asking; the answer says which declaration ran and which a bare name does not reach
+    const answer = await tools().execute("1", { job: "shout", units: [{ id: "u1", dir: "chan/ser/episodes/ep1" }], executor: "local", wait: true });
+    expect(answer.details).toMatchObject({ state: "done", declaration: "studio:shout.job.yaml", declaredBy: "studio", shadowed: ["chan/kits/talk/jobs/shout.job.yaml"] });
+    expect(readFileSync(join(root, "chan", "ser", "episodes", "ep1", "output", "studio.txt"), "utf-8").trim()).toBe("studio");
+  });
+
   it("the reference declarations shipped with the studio are valid jobs", () => {
     const read = (f: string) => parseJob(loadYaml(readFileSync(join(STUDIO_JOBS_DIR, f), "utf-8")), f);
     const lp = read("liveportrait-video.job.yaml");
@@ -217,9 +230,31 @@ describe.skipIf(!usable)("where a batch runs", () => {
     expect(rp.pods.size).toBe(0);
 
     // after one run here, this machine is measured, free, and cheapest
-    await tools().execute("2", { job: "shout", units: units(2), executor: "local", wait: true });
+    await tools().execute("2", { job: "shout", units: units(2), executor: "local", wait: true, ...HERE });
     const after = jobPlan(root, findJob(root, "shout").job, 40);
     expect(after.plan.cheapest).toMatchObject({ executor: "local", kind: "here", cost: 0, source: "measured" });
+  });
+
+  it("a library job's shell runs here only once the operator approved it (run here, or a final step); a default that picks local does not approve it", async () => {
+    const runsHere = [expect.stringMatching(/install.*command/), expect.stringMatching(/final step/)];
+    const asked = await tools().execute("1", { job: "shout", units: units(1), executor: "local", wait: true });
+    expect(asked.details).toMatchObject({ ran: false, declaration: "chan/kits/talk/jobs/shout.job.yaml", declaredBy: "library", approval: { localShell: { runsHere } } });
+    expect(asked.details.next).toMatch(/bash on this machine.*Show the operator chan\/kits\/talk\/jobs\/shout\.job\.yaml.*approvedLocalShell: true/s);
+    expect(calls).toEqual([]);
+    expect(existsSync(join(root, ".render", "job-runs"))).toBe(false);
+    // the executors setting may choose local, never approve it
+    write(".render/executors.json", JSON.stringify({ executors: { shout: "local" } }));
+    expect((await tools().execute("2", { job: "shout", units: units(1), wait: true })).details).toMatchObject({ ran: false, approval: { localShell: { runsHere } } });
+    // on a fixed workstation only the final step runs here
+    const desk = await tools().execute("3", { job: "shout", units: units(1), executor: "desk", wait: true });
+    expect(desk.details.approval.localShell.runsHere).toEqual([expect.stringMatching(/final step/)]);
+    expect(calls).toEqual([]);
+    // nothing of it here: nothing to approve
+    write("chan/kits/talk/jobs/plain.job.yaml", JOB.replace("name: shout", "name: plain").replace(/final:[\s\S]*$/, ""));
+    expect((await tools().execute("4", { job: "plain", units: units(1), executor: "desk", wait: true })).details).toMatchObject({ state: "done" });
+    // approved: it runs, and the answer says what ran here
+    const ran = await tools().execute("5", { job: "shout", units: units(1), executor: "local", wait: true, approvedLocalShell: true });
+    expect(ran.details).toMatchObject({ state: "done", declaration: "chan/kits/talk/jobs/shout.job.yaml", declaredBy: "library", ranHere: runsHere });
   });
 
   it("the default executor: the job's name in the series' settings, then its role; a machine without the role is refused", () => {
@@ -237,7 +272,7 @@ describe.skipIf(!usable)("where a batch runs", () => {
 
   it("here: the batch runs side by side, results land without overwriting, the final step runs here, intermediates go", async () => {
     write("chan/ser/episodes/ep1/output/u1.txt", "already here");
-    const answer = await tools().execute("1", { job: "shout", units: units(3), executor: "local", wait: true });
+    const answer = await tools().execute("1", { job: "shout", units: units(3), executor: "local", wait: true, ...HERE });
     const outcome = answer.details.outcome;
     expect(answer.details.state).toBe("done");
     expect(outcome).toMatchObject({ executor: "local", kind: "here", ok: 3, failed: 0, lanes: { processes: 2 } });
@@ -288,7 +323,7 @@ describe.skipIf(!usable)("where a batch runs", () => {
 
   it("a fixed workstation over ssh: its GPU lock held for a GPU job, the run's folder removed there, nothing installed on its system", async () => {
     write("chan/kits/talk/jobs/glow.job.yaml", JOB.replace("name: shout", "name: glow").replace("role: heavy-cpu", "role: heavy-gpu"));
-    const answer = await tools().execute("1", { job: "glow", units: units(2), executor: "desk", wait: true });
+    const answer = await tools().execute("1", { job: "glow", units: units(2), executor: "desk", wait: true, ...HERE });
     expect(answer.details.outcome).toMatchObject({ executor: "desk", kind: "fixed", ok: 2 });
     expect(locks).toEqual({ taken: 1, released: 1 });
     expect(calls.filter((c) => !c.command.includes("flock")).every((c) => c.destination === "desk" || c.destination === "local")).toBe(true);
@@ -301,7 +336,7 @@ describe.skipIf(!usable)("where a batch runs", () => {
 
 describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted", () => {
   it("runs the batch, deletes the machine, and settles its real cost in the episode's ledger", async () => {
-    const answer = await tools().execute("1", { job: "shout", units: units(4), executor: "cloud-box", ...UNIT, wait: true });
+    const answer = await tools().execute("1", { job: "shout", units: units(4), executor: "cloud-box", ...UNIT, wait: true, ...HERE });
     const outcome = answer.details.outcome;
     expect(outcome).toMatchObject({ executor: "cloud-box", kind: "rented", ok: 4, rented: { machine: "cloud-box", provider: "runpod", type: "GPU-A", ledger: "chan/ser/ep1" } });
     expect(answer.details.estimate).toMatch(/^cloud-box: about 144 s \(start 120 s \+ 4 shout-line 24 s, assumed\), at most \$0\.040/);
@@ -322,7 +357,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
 
   it("in the background by default: a runId at once, its status when it is done", async () => {
     const tool = tools();
-    const started = await tool.execute("1", { job: "shout", units: units(2), executor: "cloud-box", ...UNIT });
+    const started = await tool.execute("1", { job: "shout", units: units(2), executor: "cloud-box", ...UNIT, ...HERE });
     expect(started.details).toMatchObject({ started: true, runId: "run-1", executor: "cloud-box", kind: "rented" });
     await waitForJobRun("run-1");
     const status = await tool.execute("2", { action: "status", runId: "run-1" });
@@ -334,7 +369,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
 
   it("an install that fails: the machine is deleted, what it cost is recorded, and the run says so", async () => {
     write("chan/kits/talk/jobs/broken.job.yaml", JOB.replace("name: shout", "name: broken").replace('check: "test -f {{env}}/made.txt"', 'check: "false"'));
-    await expect(tools().execute("1", { job: "broken", units: units(1), executor: "cloud-box", ...UNIT, wait: true }))
+    await expect(tools().execute("1", { job: "broken", units: units(1), executor: "cloud-box", ...UNIT, wait: true, ...HERE }))
       .rejects.toThrow(/the install failed.*check failed.*\(cloud-box was deleted after \d+ s; it cost/s);
     expect([...rp.pods.values()].every((p) => p.deleted)).toBe(true);
     expect(leaseFiles()).toEqual([]);
@@ -358,7 +393,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
   it("cancel stops a background run: the machine is deleted, what it lived is settled, the run says cancelled", async () => {
     write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", "sleep 4\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt"));
     const tool = tools();
-    const started = await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT });
+    const started = await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT, ...HERE });
     expect(started.details).toMatchObject({ started: true, runId: "run-1" });
     expect(started.details.next).toMatch(/action "cancel" stops it/);
     // the run names its reservation, then its machine's lease, in run.json as it goes
@@ -384,7 +419,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
   it("cancel on a machine that cannot be shown deleted keeps the run's reservation open, named in its lease; stopping the machine settles it there", async () => {
     write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", "sleep 4\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt"));
     const tool = tools();
-    await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT });
+    await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT, ...HERE });
     for (let i = 0; i < 400 && !jobRunStatus(root, "run-1").lease; i++) await new Promise((r) => setTimeout(r, 25));
     const pod = jobRunStatus(root, "run-1").lease!.id;
     rp.undying.add(pod);
