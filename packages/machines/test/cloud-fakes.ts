@@ -161,6 +161,12 @@ export interface FakeAws {
   account: string;
   /** Profiles of the aws CLI, each with its account; no --profile is `account`. */
   profiles: Map<string, string>;
+  /** Images deregistered: AWS no longer knows them. */
+  deregistered: Set<string>;
+  /** Snapshots whose delete fails (throttled) for now. */
+  snapshotFails: Set<string>;
+  /** Snapshots still in use for so many more deletes (right after their image is deregistered). */
+  snapshotInUse: Map<string, number>;
   /** Launches that start the instance and then time out (the CLI's answer is lost); a retry with the same client token gets the same instance. */
   launchTimeouts: number;
   /** The timeouts the provider asked for, by verb. */
@@ -180,6 +186,9 @@ export function fakeAws(): FakeAws {
     imageEnds: "available",
     account: "111122223333",
     profiles: new Map(),
+    deregistered: new Set(),
+    snapshotFails: new Set(),
+    snapshotInUse: new Map(),
     launchTimeouts: 0,
     timeouts: new Map(),
     stsFails: false,
@@ -219,7 +228,7 @@ export function fakeAws(): FakeAws {
         if (image) {
           return ok({ Images: [{ ImageId: id, State: image.state, OwnerId: image.owner ?? fake.account, Name: image.name, Tags: Object.entries(image.tags).map(([Key, Value]) => ({ Key, Value })), RootDeviceName: "/dev/sda1", BlockDeviceMappings: image.snapshots.map((SnapshotId) => ({ DeviceName: "/dev/sda1", Ebs: { SnapshotId, VolumeSize: image.sizeGb } })) }] });
         }
-        if (/^ami-0(img|gone)/.test(id)) return fail(`An error occurred (InvalidAMIID.NotFound) when calling the DescribeImages operation: The image id '[${id}]' does not exist`);
+        if (/^ami-0(img|gone)/.test(id) || fake.deregistered.has(id)) return fail(`An error occurred (InvalidAMIID.NotFound) when calling the DescribeImages operation: The image id '[${id}]' does not exist`);
         return ok({ Images: [{ RootDeviceName: "/dev/sda1" }] });
       }
       if (verb === "create-image") {
@@ -236,10 +245,16 @@ export function fakeAws(): FakeAws {
       if (verb === "deregister-image") {
         const id = arg("--image-id")!;
         if (!fake.images.delete(id)) return fail(`An error occurred (InvalidAMIID.NotFound) when calling the DeregisterImage operation: ${id}`);
+        fake.deregistered.add(id);
         return ok({ Return: true });
       }
       if (verb === "delete-snapshot") {
         const id = arg("--snapshot-id")!;
+        if (fake.snapshotFails.has(id)) return fail("An error occurred (RequestLimitExceeded) when calling the DeleteSnapshot operation: Request limit exceeded.");
+        if ((fake.snapshotInUse.get(id) ?? 0) > 0) {
+          fake.snapshotInUse.set(id, fake.snapshotInUse.get(id)! - 1);
+          return fail(`An error occurred (InvalidSnapshot.InUse) when calling the DeleteSnapshot operation: The snapshot ${id} is currently in use by ami-0old0000001`);
+        }
         if (!fake.snapshots.delete(id)) return fail(`An error occurred (InvalidSnapshot.NotFound) when calling the DeleteSnapshot operation: ${id}`);
         return { code: 0, stdout: "", stderr: "" };
       }

@@ -351,3 +351,32 @@ test("warm-up reads the listed directories in parallel after a boot, skips a mis
   };
   assert.equal((await warmUp({ exec: failing, destination: "fresh" }, { warmUp: ["/x"] })).ok, false);
 });
+
+test("a snapshot whose delete fails stays recorded with the retired image and is deleted on a later pass, even once the image is gone", async () => {
+  const t = setup();
+  withOld(t);
+  recordImage(t.record, { provider: "aws", place: "eu-north-1", recipe: "remotion", image: "ami-0new0000001", fingerprint: "sha256:new", built: "2026-12-01T00:00:00Z", account: "111122223333" });
+  t.ec2.snapshotFails.add("snap-0old1");
+  const first = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: t.record, deps: t.options.deps });
+  assert.deepEqual(first.deleted, []);
+  assert.ok(!t.ec2.images.has("ami-0old0000001"), "the image is deregistered");
+  const [kept] = readRetiredImages(t.record);
+  assert.deepEqual([kept?.image, kept?.snapshots], ["ami-0old0000001", ["snap-0old1"]], "its snapshots recorded before the image went");
+  assert.match(kept!.problem!, /snap-0old1.*RequestLimitExceeded/);
+  // later: the image is gone, its recorded snapshot is deleted, and only then is it forgotten
+  t.ec2.snapshotFails.clear();
+  const second = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: t.record, deps: t.options.deps });
+  assert.deepEqual(second.deleted, [{ image: "ami-0old0000001", place: "eu-north-1", snapshots: ["snap-0old1"] }]);
+  assert.ok(!t.ec2.snapshots.has("snap-0old1"));
+  assert.deepEqual(readRetiredImages(t.record), []);
+});
+
+test("a snapshot still in use right after its image is deregistered is asked again, for a minute", async () => {
+  const t = setup();
+  withOld(t);
+  t.ec2.snapshotInUse.set("snap-0old1", 2);
+  const built = await buildImage(t.options);
+  assert.deepEqual(built.status === "built" && built.replaced, { image: "ami-0old0000001", deleted: true, snapshots: ["snap-0old1"] });
+  assert.ok(!t.ec2.snapshots.has("snap-0old1"));
+  assert.equal(t.awsCalls("delete-snapshot").filter((c) => c.includes("snap-0old1")).length, 3);
+});

@@ -38,6 +38,12 @@ export interface ImageRecord {
   commit?: string;
   /** Its disk in GB, as the provider reports it: the most its snapshot bills each month. */
   sizeGb?: number;
+  /**
+   * Its snapshots (AWS), recorded before the image is deregistered: a snapshot
+   * whose delete failed still bills, and is found and deleted on a later
+   * pass even once the image is gone.
+   */
+  snapshots?: string[];
   note?: string;
 }
 
@@ -161,8 +167,11 @@ export function retireImage(file: string, record: ImageRecord, why: RetiredImage
     const body = readImagesFile(file);
     const before = (body.retired ?? []).find((r) => sameImage(r, record));
     const { retired: _r, why: _w, problem: _p, ...plain } = record as RetiredImage;
+    // snapshots once recorded are never dropped: they may still bill
+    const snapshots = [...new Set([...(before?.snapshots ?? []), ...(plain.snapshots ?? [])])];
     const entry: RetiredImage = {
       ...plain,
+      ...(snapshots.length > 0 ? { snapshots } : {}),
       retired: before?.retired ?? new Date((options.now ?? Date.now)()).toISOString(),
       why: before?.why ?? why,
       ...(options.problem ? { problem: options.problem } : {}),
