@@ -191,6 +191,15 @@ describe("declarations: found by name, checked", () => {
     expect(readFileSync(join(root, "chan", "ser", "episodes", "ep1", "output", "studio.txt"), "utf-8").trim()).toBe("studio");
   });
 
+  it("status and cancel take only a runId as runs are named: never a path", async () => {
+    write(".render/elsewhere/run.json", JSON.stringify({ runId: "x", job: "shout", executor: "local", state: "done", started: "2026-11-29T10:00:00.000Z", log: [] }));
+    for (const runId of ["../elsewhere", "../../x", "/etc/passwd", "a/b", ".hidden", ""]) {
+      await expect(tools().execute("1", { action: "status", runId })).rejects.toThrow(/runId|status needs/);
+      await expect(tools().execute("2", { action: "cancel", runId })).rejects.toThrow(/runId|cancel needs/);
+    }
+    expect(() => jobRunStatus(root, "../elsewhere")).toThrow(/runId "\.\.\/elsewhere" is not a run's id/);
+  });
+
   it("the reference declarations shipped with the studio are valid jobs", () => {
     const read = (f: string) => parseJob(loadYaml(readFileSync(join(STUDIO_JOBS_DIR, f), "utf-8")), f);
     const lp = read("liveportrait-video.job.yaml");

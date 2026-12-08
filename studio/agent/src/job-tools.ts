@@ -564,7 +564,11 @@ export interface JobRunRecord {
 
 const active = new Map<string, { record: JobRunRecord; done: Promise<JobRunRecord>; cancel: () => void }>();
 
+/** A run's id as newRunId makes it: a job name, its time and a few hex digits; one folder name, never a path. */
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 function recordFile(libraryRoot: string, runId: string): string {
+  if (!RUN_ID.test(runId)) throw new Error(`runId "${runId}" is not a run's id (letters, digits, '.', '_' and '-', as a run returned it)`);
   return join(libraryRoot, JOB_RUNS_RELATIVE, runId, "run.json");
 }
 
@@ -600,9 +604,9 @@ function alive(pid: number): boolean {
  * and stop its machine.
  */
 export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
+  const file = recordFile(libraryRoot, runId);
   const live = active.get(runId);
   if (live) return live.record;
-  const file = recordFile(libraryRoot, runId);
   if (!existsSync(file)) throw new Error(`no job run ${runId} in ${join(libraryRoot, JOB_RUNS_RELATIVE)}`);
   const record = JSON.parse(readFileSync(file, "utf-8")) as JobRunRecord;
   if (record.state !== "running") return record;
@@ -643,6 +647,7 @@ export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
  * stop: the error says where its machine is and how to stop it.
  */
 export async function cancelJobRun(libraryRoot: string, runId: string): Promise<JobRunRecord> {
+  recordFile(libraryRoot, runId);
   const live = active.get(runId);
   if (live) {
     live.cancel();
