@@ -178,15 +178,16 @@ describe("declarations: found by name, checked", () => {
     const read = (f: string) => parseJob(loadYaml(readFileSync(join(STUDIO_JOBS_DIR, f), "utf-8")), f);
     const lp = read("liveportrait-video.job.yaml");
     expect(lp).toMatchObject({ role: "heavy-gpu", planner: { unit: "liveportrait-video-second", amount: "seconds" }, inputs: ["{{source}}", "{{driving}}"] });
-    const ace = read("examples/ace-songs.job.yaml");
-    expect(ace).toMatchObject({ role: "heavy-gpu", planner: { unit: "ace-song" }, parallelism: { processes: 2 } });
-    expect(ace.install.services[0]).toMatchObject({ name: "comfyui", timeoutSeconds: 300 });
-    const long = read("examples/vape-long.job.yaml");
+    // a kit tool on the CPU, not a studio engine again (those run through their own tools, with `machine`)
+    const stills = read("examples/stills.job.yaml");
+    expect(stills).toMatchObject({ role: "heavy-cpu", planner: { unit: "stills-video" }, kitRoot: "..", parallelism: { cpusPerProcess: 2 } });
+    expect(stills.install).toMatchObject({ apt: ["python3-opencv"], kit: ["tools/stills.py"], services: [], git: [] });
+    const long = read("examples/cpu-long.job.yaml");
     expect(long).toMatchObject({ role: "heavy-cpu", planner: { unit: "cpu-long-video-minute", amount: "minutes" }, parallelism: { processes: 1 } });
-    expect(long.outputs[0]).toMatchObject({ stream: "listed", list: "parts/muto_done.txt", keep: false, remove: true });
-    expect(long.final?.output).toBe("{{id}}-lungo.mp4");
+    expect(long.outputs[0]).toMatchObject({ stream: "listed", list: "parts/done.txt", keep: false, remove: true });
+    expect(long.final?.output).toBe("{{id}}-long.mp4");
     // each installs the same bytes every run: commits, a revision, sha256s; so each may run on a rented machine
-    for (const job of [lp, ace, long]) expect(rentedProblems(job)).toEqual([]);
+    for (const job of [lp, stills, long]) expect(rentedProblems(job)).toEqual([]);
     expect(lp.install.run[0]).toMatch(/revision='[0-9a-f]{40}'/);
     expect(long.install.downloads[0]!.url).not.toMatch(/latest/);
   });

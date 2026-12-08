@@ -5,8 +5,8 @@
 # 3.4 min with the machine up (docs/notes/cloud-machines.md).
 #
 #   pva_run_job job=liveportrait-video executor=<a heavy-gpu machine, or local on a machine with an NVIDIA GPU>
-#     units=[{ id: "nina-01", dir: "<channel>/<series>/episodes/<ep>/assets", outputDir: "…/assets/video",
-#              params: { source: "images/nina.png", driving: "guides/d6.mp4", seconds: 12 } }, …]
+#     units=[{ id: "close-01", dir: "<channel>/<series>/episodes/<ep>/assets", outputDir: "…/assets/video",
+#              params: { source: "images/portrait.png", driving: "guides/d6.mp4", seconds: 12 } }, …]
 #
 # The driving video: a face in close-up, already framed; for a small face in a wide shot pass
 # crop: yes. Its fps and sound are kept.

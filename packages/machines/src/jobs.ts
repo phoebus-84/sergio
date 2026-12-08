@@ -11,7 +11,7 @@
 // the caller), matches globs, fills placeholders and writes the shell scripts
 // a machine runs. job-run.ts runs them.
 //
-//   name: vape-long
+//   name: cpu-long
 //   role: heavy-cpu                      # heavy-cpu | heavy-gpu
 //   planner: { unit: cpu-long-video-minute, amount: minutes }
 //   params: { minutes: { default: 90 }, cycles: { required: true } }
@@ -26,7 +26,7 @@
 //     threadsPerProcess: auto            # auto | n | off: OMP/BLAS/OpenCV threads per process
 //     check: "python3 -c 'import cv2'"
 //     services: [{ name, command, ready, timeoutSeconds? }]
-//   inputs: ["artifacts/**", "!assets/images/figure-long/**", "{{config}}"]
+//   inputs: ["artifacts/**", "!assets/images/unused/**", "{{config}}"]
 //   command: "python3 {{kit}}/tools/render.py . {{out}}/x.mp4 --jobs {{threads}}"
 //   outputs: ["*.mp4", { glob: "parts/*.mp4", keep: false, stream: listed, list: parts/done.txt, remove: true }]
 //   parallelism: { processes: auto, cpusPerProcess: 4, gpuMemoryGbPerProcess: 6, maxProcesses: 8 }

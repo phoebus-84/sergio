@@ -136,11 +136,11 @@ test("kitRoot is a relative folder; a rented machine needs a sha256 for each dow
 });
 
 test("globs: ** across folders, * within one, {a,b}, and a later !glob excludes", () => {
-  const globs = ["artifacts/**", "assets/images/**", "!assets/images/figure-long/**", "assets/music/*.{wav,flac}"];
+  const globs = ["artifacts/**", "assets/images/**", "!assets/images/unused/**", "assets/music/*.{wav,flac}"];
   assert.ok(selectedBy(globs, "artifacts/a.json"));
   assert.ok(selectedBy(globs, "artifacts/deep/b/c.json"));
   assert.ok(selectedBy(globs, "assets/images/p.png"));
-  assert.ok(!selectedBy(globs, "assets/images/figure-long/f.png"));
+  assert.ok(!selectedBy(globs, "assets/images/unused/f.png"));
   assert.ok(selectedBy(globs, "assets/music/m.flac"));
   assert.ok(!selectedBy(globs, "assets/music/sub/m.wav"));
   assert.ok(!selectedBy(globs, "output/final.mp4"));
@@ -149,7 +149,7 @@ test("globs: ** across folders, * within one, {a,b}, and a later !glob excludes"
   assert.equal(globBase("*.json"), "");
 
   const dir = tmp();
-  for (const f of ["artifacts/a.json", "assets/images/p.png", "assets/images/figure-long/f.png", "assets/music/m.wav", "output/x.mp4"]) {
+  for (const f of ["artifacts/a.json", "assets/images/p.png", "assets/images/unused/f.png", "assets/music/m.wav", "output/x.mp4"]) {
     mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     writeFileSync(path.join(dir, f), f);
   }
