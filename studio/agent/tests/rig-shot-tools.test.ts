@@ -222,6 +222,16 @@ describe("pva_rig_shot", () => {
     await expect(film({ says: "line", face })).rejects.toThrow(/artifacts\/face\/other was made on another rig: make the face on this one \(pva_make_face\)/);
   });
 
+  it("refuses a look that is no direction, and names the ones there are, before Blender is started", async () => {
+    writeTake(dir);
+    const face = writeFace(dir, "guide", "the rig, at rest");
+    const directions = /looks is one of: camera, left, right, up, down, up-left, up-right, down-left, down-right: "camrea" is none of them/;
+    await expect(film({ face, looks: "camrea" })).rejects.toThrow(directions);
+    await expect(film({ says: "line", face, looks: "camrea" })).rejects.toThrow(directions);
+    expect(existsSync(join(dir, "assets", "video"))).toBe(false);
+    expect(existsSync(join(dir, "artifacts", "face", "guide-walks.line.face.json"))).toBe(false);
+  });
+
   it("refuses a line for a rig with no face, and says how to give it one", async () => {
     writeTake(dir);
     await expect(film({ says: "line" })).rejects.toThrow(/has no face to say it with: make one \(pva_make_face\)/);

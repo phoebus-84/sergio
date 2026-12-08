@@ -763,8 +763,12 @@ The mouth takes the shape of each sound of the take (Italian by rule,
 English from CMUdict, other languages from the voice's loudness), the takes
 come back laid on `<shot>.speech.wav`, as long as the shot, and the tool says
 how the mouth followed each voice. `pva_face_timeline` makes the same face
-timeline alone, for a vector figure: the kit `interprete@1.2.0` draws it.
-Motion from a video is not built, nor mouths for sprites and cut-out
+timeline alone, for a vector figure: a channel's own kit (the application
+ships no character kit, ADR-0061) would take it as its `face` prop, sampled
+one frame per video frame by `kitFace` of `@av/face`. `kitFace` runs in
+Node: a kit, drawn in a browser, cannot import `@av/face`, and a sealed
+series compiler cannot either, so nothing makes those frames for a timeline
+yet. Motion from a video is not built, nor mouths for sprites and cut-out
 puppets. The browser studio has no view of a cast.
 
 ### A location's 3D set

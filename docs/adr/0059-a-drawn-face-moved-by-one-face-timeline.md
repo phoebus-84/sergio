@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Implemented in the same change, after a trial on two released rigs
+Accepted; amended by [ADR-0061](0061-the-application-keeps-only-generic-kits) (the application ships no vector figure). Implemented in the same change, after a trial on two released rigs
 on 2026-12-02 (frontal, three quarters and 60°: the mouth followed the voice
 with a correlation of 0.55–0.57, every m b p shut, every silence shut). What
 was implemented:
@@ -20,7 +20,9 @@ was implemented:
 - the tools `pva_face_timeline` and `pva_make_face`; `face` on
   `pva_release_model`; `says`, `feels`, `looks` and `face` on `pva_rig_shot`
   and `pva_stage_shot`, with `<shot>.speech.wav` and the sync said in words;
-- the kit `interprete@1.2.0`, whose SVG figure draws a face's frames;
+- the kit `interprete@1.2.0`, whose SVG figure drew a face's frames (retired
+  from the application by [ADR-0061](0061-the-application-keeps-only-generic-kits):
+  a vector figure is a channel's own kit, and takes `kitFace`'s frames as its `face`);
 - the face in the skills `character-forms`, `shot-production`, `film-sound`
   and `film-breakdown`.
 

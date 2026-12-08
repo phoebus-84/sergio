@@ -10,14 +10,25 @@ a **studio folder** of yours somewhere else: the checkout is where Sergio is
 developed, the studio folder is where it makes films. The agent in the studio
 folder is Sergio, with its tools and skills; a session in the checkout is not.
 
-| System | Status |
+| System | Install and first render |
 |---|---|
-| macOS on Apple Silicon | tried: where Sergio is made and used |
-| macOS on Intel | should work, not tried |
-| Linux (x86_64, arm64) | experimental: the tests run there, a whole production has not been made there yet |
-| Windows | not supported (WSL2 not tried) |
+| macOS, Apple Silicon | pass |
+| macOS, Intel | pass |
+| Windows x64, in Git Bash | pass |
+| Linux x64 and arm64 | pass |
+| Windows, in WSL2 | not measured |
 
-One line installs it:
+What the table measures: the *Install on each system* workflow
+([.github/workflows/install-systems.yml](https://github.com/phoebus-84/sergio/blob/main/.github/workflows/install-systems.yml))
+runs the one-line installer on GitHub's machines, then renders the first
+six-second title twice and checks it (`bun run demo:render`). On macOS,
+Linux x64 and Windows it does so both with Node and Bun already installed
+and with mise (on Windows, mise and FFmpeg from winget). It does not make a
+whole production: Blender, local speech and the generation services are not
+part of it.
+
+One line installs it (on Windows, in Git Bash, which comes with
+[Git for Windows](https://git-scm.com/downloads/win)):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh | sh

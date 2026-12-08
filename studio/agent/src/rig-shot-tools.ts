@@ -19,6 +19,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
+import { DIRECTIONS } from "@av/face";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -29,7 +30,7 @@ import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
 import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { CLIP_NAME, resolveRig } from "./rig-source.js";
-import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
+import { directionOf, faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
 
 export const RIG_SHOT_TOOL = "pva_rig_shot";
 
@@ -72,7 +73,7 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       faces: Type.Optional(StringEnum(RIG_FACINGS as unknown as [RigFacing, ...RigFacing[]], { default: "+z", description: "Which way the body faces in its file" })),
       says: Type.Optional(Type.String({ description: "A take it says (its id in takes.json, aligned): its face moves with it, the shot lasts as long unless `seconds` says, and the take is kept beside the clip as <shotId>.speech.wav. Needs a face" })),
       feels: Type.Optional(Type.String({ description: "Its feeling: \"happy\" or \"happy:0.8\"; with `says`, feelings over the line, \"happy@0,asking@1.6\". The faces know neutral, happy, sad, angry, surprised, asking. Needs a face" })),
-      looks: Type.Optional(Type.String({ description: "Where its eyes look: camera, left, right, up, down, up-left, up-right, down-left, down-right. Needs a face" })),
+      looks: Type.Optional(StringEnum(Object.keys(DIRECTIONS) as [string, ...string[]], { description: "Where its eyes look. Needs a face" })),
       face: Type.Optional(Type.String({ description: "For a rig of the episode: the face made on it with pva_make_face, artifacts/face/<name>. A role wears the face released with its rig" })),
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace an existing clip of video of this shotId" })),
       machine: MACHINE_PARAM,
@@ -87,6 +88,7 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       // Its face, when it has one: worn at rest in every shot, and moving with what it says.
       const face = await faceOf(LIBRARY_ROOT, params, dir, rig, params.face);
       if (!face && (params.says !== undefined || params.feels !== undefined || params.looks !== undefined)) throw noFace(cast ? `the role ${cast.role}` : rigShown);
+      if (params.looks !== undefined) directionOf(params.looks);
       const fps = params.fps ?? RIG_SHOT_DEFAULTS.fps;
       const line = face && params.says !== undefined ? lineOf(dir, params.says, { ...(cast ? { role: cast.role } : {}), ...(params.feels ? { feels: params.feels } : {}), ...(params.looks ? { looks: `${params.looks}@0` } : {}), fps, name: `${params.shotId}.${params.says}` }) : null;
       const played = params.clip !== undefined ? rig.clip(params.clip) : null;
