@@ -966,7 +966,7 @@ export function pullScript(job: JobDeclaration, paths: RunPaths, options: { poll
     } else if (o.stream === "stable") {
       streaming.push(
         `      (cd "out/$u" 2>/dev/null && for f in ${o.glob}; do [ -f "$f" ] && echo "$f"; done) | while read -r f; do`,
-        `        s=$(stat -c '%s %Y' "out/$u/$f" 2>/dev/null) || continue; key=".stable/$u/$f"; mkdir -p "$(dirname "$key")"`,
+        `        s=$(sizetime "out/$u/$f") || continue; key=".stable/$u/$f"; mkdir -p "$(dirname "$key")"`,
         `        if [ "$(cat "$key" 2>/dev/null)" = "$s" ] && [ $(( $(date +%s) - \${s#* } )) -ge ${o.settleSeconds ?? 10} ]; then ship "$u" "$f" ${o.remove ? "rm" : "keep"}; else echo "$s" > "$key"; fi`,
         "      done",
       );
@@ -977,7 +977,11 @@ export function pullScript(job: JobDeclaration, paths: RunPaths, options: { poll
     `SJ_RUN=${remotePath(paths.run)}`,
     'cd "$SJ_RUN" || exit 1',
     "shopt -s globstar nullglob extglob",
+    // bsdtar (macOS) would add an AppleDouble ._file next to each result that has extended attributes
+    "export COPYFILE_DISABLE=1",
     'touch .sent; mkdir -p .sergio .stable',
+    // a file's size and time: GNU stat, else BSD's (macOS)
+    `sizetime() { stat -c '%s %Y' "$1" 2>/dev/null || stat -f '%z %m' "$1" 2>/dev/null; }`,
     // a path made plain: "a/./b" → "a/b"
     'rel() { local p=$1; p=${p#./}; while [[ $p == *"/./"* ]]; do p=${p//\\/.\\//\\/}; done; echo "${p#./}"; }',
     'matches() { local p=$1 g=$2; [[ $p == $g ]]; }',

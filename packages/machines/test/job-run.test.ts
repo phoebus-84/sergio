@@ -1,7 +1,8 @@
 // A batch of a declared job, run for real through a local POSIX shell that
 // stands in for ssh (the scripts, tar, the lanes and the pull are the ones a
 // machine runs; HOME is a temporary folder, so ~/.sergio-jobs is too).
-// Skipped where no bash with GNU tar is found.
+// GNU or BSD (macOS) tar and stat both do; skipped only where no bash 4 or
+// later (globstar) with a tar is found.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -12,8 +13,8 @@ import { test } from "node:test";
 import { defaultJobShell, localShellExec, MachineError, parseJob, prepareBatch, runJobOn, selectFiles, type Exec, type JobTarget } from "../src/index.js";
 
 const shell = defaultJobShell();
-const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && stat -c %s /dev/null"], { encoding: "utf-8" }).status === 0;
-const skip = usable ? false : `no bash with GNU tar (${shell})`;
+const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && shopt -s globstar"], { encoding: "utf-8" }).status === 0;
+const skip = usable ? false : `no bash 4 or later with tar (${shell})`;
 
 const tmp = () => mkdtempSync(path.join(tmpdir(), "machines-jobrun-"));
 
@@ -121,6 +122,35 @@ test("results stream back while a unit still runs (a list the tool keeps), inter
   assert.equal(result.units[0]!.ok, true, result.units[0]!.log);
   assert.deepEqual(result.units[0]!.staged.map((s) => path.relative(staging, s).split(path.sep).join("/")).sort(), ["ep/mix.m4a", "ep/parts/p1.bin", "ep/parts/p2.bin"]);
   assert.deepEqual(result.units[0]!.outputs, []);
+});
+
+test("a result whose size has settled comes back while its unit still runs (GNU or BSD stat)", { skip }, async () => {
+  const job = parseJob({
+    name: "settle", role: "heavy-cpu", install: {}, inputs: [],
+    command: [
+      "echo a > {{out}}/a.bin",
+      "for i in $(seq 1 150); do [ -e {{run}}/go ] && break; sleep 0.1; done",
+      "if [ -e {{run}}/go ]; then echo yes > {{out}}/seen.txt; else echo no > {{out}}/seen.txt; fi",
+    ].join("\n"),
+    outputs: [{ glob: "a.bin", keep: false, stream: "stable", settleSeconds: 1 }, "seen.txt"],
+  });
+  const m = machine();
+  const staging = tmp();
+  const outputDir = tmp();
+  const wait = setInterval(() => {
+    if (existsSync(path.join(staging, "ep", "a.bin"))) {
+      clearInterval(wait);
+      void m.exec("local", `touch "$HOME"/.sergio-jobs/runs/r1/go`);
+    }
+  }, 50);
+  try {
+    const result = await runJobOn({ name: "box", kind: "here", exec: m.exec, destination: "local", system: false },
+      prepareBatch(job, tmp(), [{ id: "ep", dir: tmp(), outputDir }]), { runId: "r1", staging, pollSeconds: 0.1 });
+    assert.equal(result.units[0]!.ok, true, result.units[0]!.log);
+  } finally {
+    clearInterval(wait);
+  }
+  assert.equal(readFileSync(path.join(outputDir, "seen.txt"), "utf-8").trim(), "yes", "a.bin came back only after its unit ended");
 });
 
 test("a unit that fails is a result; a failed install is an error, and the run's folder goes either way", { skip }, async () => {

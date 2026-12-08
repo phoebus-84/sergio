@@ -6,7 +6,8 @@
 // fixed workstation is reached through a fake ssh, and the rented one is
 // started and deleted by @av/machines' fake RunPod. The scripts, tar
 // streams, lanes and pull are the real ones. Machine names are made up.
-// Skipped where no bash with GNU tar is found.
+// GNU or BSD (macOS) tar and stat both do; skipped only where no bash 4 or
+// later (globstar) with a tar is found.
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,7 +28,7 @@ import { registerRentedMachineTools } from "../src/rented-tools.js";
 import { batchUnits, findJob, jobPlan, jobRunStatus, registerJobTools, resolveJobExecutor, setJobDeps, waitForJobRun, STUDIO_JOBS_DIR } from "../src/job-tools.js";
 
 const shell = defaultJobShell();
-const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && stat -c %s /dev/null"], { encoding: "utf-8" }).status === 0;
+const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && shopt -s globstar"], { encoding: "utf-8" }).status === 0;
 const UNIT = { channel: "chan", series: "ser", episode: "ep1" };
 // Real shells and tar streams: a few seconds each here, more when the whole suite runs at once.
 vi.setConfig({ testTimeout: 60_000 });
