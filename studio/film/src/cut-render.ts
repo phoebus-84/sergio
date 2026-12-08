@@ -26,7 +26,8 @@ import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProbl
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock } from "./cut-lock.js";
-import { readCut, serialize, sha256 } from "./cut-store.js";
+import { acceptOutsideCut, readCut, serialize, sha256 } from "./cut-store.js";
+import { describeDrift, type CutDrift } from "./cut-record.js";
 import { withRenderLease } from "./render-lease.js";
 import {
   FilmError, childUnit, existingUnitDir, filmUnit, levelOf, libraryRelative, readManifest, unitDir, unitLabel, type UnitRef,
@@ -273,6 +274,8 @@ export interface CutStatus {
   final: (RenderPointer & { fresh: boolean }) | null;
   preview: (RenderPointer & { fresh: boolean }) | null;
   children: ResolvedCut["children"];
+  /** How the cut differs from what the studio last stored, when it was changed outside its tools. */
+  outside?: CutDrift;
 }
 
 /**
@@ -301,8 +304,11 @@ export function cutStatus(root: string, ref: UnitRef): CutStatus {
   const final = pointers.final ? { ...pointers.final, fresh: !hasCutErrors(forFinal.problems) && rendersTheSame(forFinal, pointers.final) } : null;
   const preview = pointers.preview ? { ...pointers.preview, fresh: !hasCutErrors(forPreview.problems) && rendersTheSame(forPreview, pointers.preview) } : null;
   const problems = [...stored.problems, ...forFinal.problems];
-  const base = { cut, problems, final, preview, children: forFinal.children };
+  const base = { cut, problems, final, preview, children: forFinal.children, ...(stored.outside ? { outside: stored.outside } : {}) };
 
+  // Before anything else is said of it: a cut changed against a person's lock
+  // is not built on, whatever its renders are.
+  if (stored.outside?.held) return { ...base, state: "blocked", reason: describeDrift(unitLabel(ref), stored.outside) };
   if (frames === 0) return { ...base, state: "no-cut", reason: "the cut has no clip yet" };
   if (final?.fresh) return { ...base, state: "current", reason: `rendered: ${final.renderId}` };
   const blocking = forFinal.problems.find((p) => p.severity === "error");
@@ -320,10 +326,15 @@ export async function checkUnitCut(root: string, ref: UnitRef, quality: RenderQu
   const stored = readCut(root, ref);
   if (!stored.exists) return [{ code: "no-cut", path: "$", message: `${unitLabel(ref)} has no cut yet`, severity: "error" }];
   if (!stored.cut || hasCutErrors(stored.problems)) return stored.problems;
+  // A change made outside the tools: an error while it is held, a warning
+  // until the next write or render takes note of it.
+  const outside: CutProblem[] = stored.outside
+    ? [{ code: "outside-change", path: "$", message: describeDrift(unitLabel(ref), stored.outside), severity: stored.outside.held ? "error" : "warning" }]
+    : [];
   const resolved = resolveCut(root, ref, stored.cut, { quality });
-  if (hasCutErrors(resolved.problems)) return [...stored.problems, ...resolved.problems];
+  if (hasCutErrors(resolved.problems)) return [...outside, ...stored.problems, ...resolved.problems];
   const deep = await checkCut(resolved.cut);
-  return [...stored.problems, ...resolved.problems, ...deep.map((p: RenderProblem) => ({ ...p }))];
+  return [...outside, ...stored.problems, ...resolved.problems, ...deep.map((p: RenderProblem) => ({ ...p }))];
 }
 
 export interface RenderUnitOptions {
@@ -387,6 +398,9 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   const dir = existingUnitDir(root, ref);
   const quality = options.quality ?? "final";
   await settleRenderJournal(dir);
+  // A cut changed outside the tools is taken note of before it is rendered,
+  // and refused when it goes against a person's lock (cut-record.ts).
+  acceptOutsideCut(root, ref, "render");
   const stored = readCut(root, ref);
   if (!stored.exists || !stored.cut) throw new FilmError(`${unitLabel(ref)} has no cut to render: assemble or write ${CUT_TIMELINE_PATH} first`, "no-cut", stored.problems);
   if (hasCutErrors(stored.problems)) {

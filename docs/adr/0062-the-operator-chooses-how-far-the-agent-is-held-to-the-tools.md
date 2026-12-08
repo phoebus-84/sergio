@@ -1,0 +1,96 @@
+# ADR-0062: The operator chooses how far the studio holds the agent to its tools
+
+## Status
+
+Accepted. Implemented by the pull request that adds this record: `agent.mode` in
+`settings.yaml` (`studio/contracts/src/agent-mode.mjs`), a film cut's record
+(`studio/film/src/cut-record.ts`) and the render's check of archive media
+(`studio/episode/src/render-provenance.ts`). Numbered 0062 because 0060 and 0061 are
+taken by pull requests that were open when it was written.
+
+## Context
+
+Sergio is a set of tools given to an agent the operator already runs: Claude Code, Codex
+or Pi, with a shell, an editor and skills of its own
+([ADR-0048](0048-tools-written-once-served-to-any-harness.md),
+[ADR-0058](0058-sergio-works-in-a-studio-folder.md)). The studio's guarantees were
+written as if the tools were the only way in. They are not:
+
+- a person's lock on a clip was held by the edit operations alone, and `cut.json` is a
+  file an agent can write without an operation;
+- archive media carry a record of their licence, and a file could be swapped under its
+  record without the render noticing.
+
+Two operators want opposite things from this. One wants the studio to hold: nothing a
+person decided is undone without a person. The other wants the studio's tools as one
+more capability of an agent that is otherwise free, and finds a refusal in the way.
+Neither is wrong, and guessing one for everybody is.
+
+There is also a limit to say plainly. The agent runs as the operator's user. Anything
+the studio writes to disk to check on the agent, the agent can write too. Only what is
+signed with the operator key, which the agent's process does not hold, is beyond it:
+approvals and the operator's take ([the operator key](../running.md#the-operator-key)).
+
+## Decision
+
+**The operator chooses a mode, per channel, series or film, in `settings.yaml`.**
+
+```yaml
+agent:
+  mode: free        # guarded (the default) | free
+```
+
+- **guarded**: work done outside the tools is noticed, and where it goes against
+  something a person decided the studio stops and says so, until a person answers.
+- **free**: the agent uses the studio's tools together with its own, and may write the
+  studio's files directly. Work done outside the tools is noticed and recorded, never
+  refused.
+
+What the mode governs today:
+
+| | guarded | free |
+|---|---|---|
+| A film's cut changed outside the tools, touching nothing locked | recorded, accepted | recorded, accepted |
+| The same, against a lock (a locked clip or track changed, moved, removed, unlocked; a lock set) | the cut is held: no agent edit, no assembly, no render, until a person keeps it or it is put back | recorded with what it touched, accepted |
+| An episode's archive media no longer match their records | the render is refused | the render goes ahead; the problems are in its warnings and report |
+
+What the mode does not change:
+
+- **The tools themselves.** `pva_edit_cut` refuses an operation on a locked clip in
+  either mode. The mode is about work the studio did not do.
+- **The runtime.** Gates, approvals, leases, the operator's take, staleness, the
+  budget, and what a stage must deliver to complete are the same in both. They are the
+  journal's honesty, not a restriction on the agent.
+
+Rules that follow:
+
+- The mode is read from the series' `settings.yaml` and then the channel's, or from the
+  film's. Never from an episode's, a scene's or a shot's own settings, which the agent
+  writes as part of its work.
+- Only an absent declaration inherits. Settings that cannot be read or parsed, or a mode
+  that is neither word, are guarded: a setting that cannot be read never loosens
+  anything.
+- A new guarantee that depends on the agent going through a tool says, in its own
+  record, what each mode does about work done outside it. "Refuse in guarded, record in
+  free" is the default answer.
+- Noticing needs something to compare with. A film cut's is `artifacts/cut-record.json`,
+  written by every write through the store: the cut as stored and the hash of its bytes.
+
+## Consequences
+
+- An operator who changes nothing gets guarded. A cut with locks that is edited by hand
+  now waits for a person once: **Keep it as it is** in the editor, any save there, or
+  `POST …/cut/accept`. From the file nobody can tell a person's edit from an agent's, so
+  the rule is about what changed and not about who.
+- A cut written before the record existed is not held: it gets its first record the next
+  time it is written or rendered.
+- This is not a sandbox. In guarded mode an agent that rewrites both a cut and its
+  record, or the settings file, leaves nothing to compare. Guarded mode makes outside
+  work visible and stops the studio from building on it; containing an agent is the
+  harness's job (permissions, a container). What must hold against the agent is signed
+  with the operator key, and the list of what is signed is short on purpose.
+- The table above grows. The measures of a take against its references, and hand edits
+  to a compiled timeline, are the next rows; each arrives with its own record.
+- A film's archive media are not checked at render yet: `@studio/film` does not depend
+  on `@studio/episode`, where the check lives. `pva_check_provenance` covers a film's
+  units as before.

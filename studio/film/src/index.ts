@@ -4,6 +4,7 @@
 export * from "./units.js";
 export * from "./authoring.js";
 export * from "./cut-store.js";
+export * from "./cut-record.js";
 export { withCutLock, type CutLockOptions } from "./cut-lock.js";
 export * from "./cut-render.js";
 export { readRenderLease, withRenderLease, type RenderLease } from "./render-lease.js";

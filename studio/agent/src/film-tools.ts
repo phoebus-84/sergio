@@ -517,6 +517,8 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       "set-clip { clip, set } · remove-clip { clip, ripple? } · move-clip { clip, at?, track?, after?, ripple? } · split-clip { clip, at, newId } · " +
       "set-master { set: { video?, audio?, loudness? } } · set-marker { marker: { id, at, label?, note? } } · remove-marker { marker }. In `set`, null removes a field. " +
       "An effect is { type, params } from pva_cut_effects. A clip or track a person locked is theirs: an operation on it is refused. " +
+      "Change a cut through this tool, not by writing artifacts/cut.json: a cut written directly is noticed, and when it changes what a person locked " +
+      "the cut is not edited, assembled or rendered until a person keeps it (unless the operator's settings.yaml says agent.mode: free, where it is recorded and accepted). " +
       "Say which cut you are editing: expectedRevision, the `cut revision N` that pva_check_cut and every edit print (0 for a unit with no cut yet). " +
       "The edit is refused if a person changed the cut since. Load the film-editing skill.",
     parameters: Type.Object({

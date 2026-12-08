@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -168,6 +168,33 @@ describe("film routes", () => {
     expect(assembled.json().notes).toEqual(["010-sky: added, 48 frames (its cut)", "020-wave: added, 48 frames (a placeholder: it has no cut yet)"]);
     const check = (await app.inject({ method: "GET", url: "/api/films/tide/units/010-shore/_/cut/check" })).json();
     expect(check.problems.map((p: { code: string }) => p.code)).toEqual(["unit-not-rendered", "unit-not-rendered"]);
+    await app.close();
+  });
+
+  it("holds a cut changed outside the tools against a lock, until a person keeps it", async () => {
+    const { app, root } = await film();
+    const shot = shotUnit("tide", "010-shore", "010-sky");
+    const url = "/api/films/tide/units/010-shore/010-sky/cut";
+    editCut(root, shot, [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#101820" }, duration: 24, locked: true } }], { editor: "person" });
+
+    // Written straight to the file, as an agent with a shell would.
+    const file = join(root, "tide", "scenes", "010-shore", "shots", "010-sky", "artifacts", "cut.json");
+    const cut = JSON.parse(readFileSync(file, "utf-8"));
+    cut.tracks[0].clips[0].duration = 12;
+    writeFileSync(file, JSON.stringify(cut));
+
+    const view = (await app.inject({ method: "GET", url })).json();
+    expect(view.outside).toMatchObject({ held: true, touched: ['clip "c"'], mode: "guarded" });
+    expect(view.status).toMatchObject({ state: "blocked", outside: { held: true } });
+    expect(view.status.reason).toMatch(/changed outside the studio's tools/);
+    const check = (await app.inject({ method: "GET", url: `${url}/check` })).json();
+    expect(check.problems[0]).toMatchObject({ code: "outside-change", severity: "error" });
+
+    const kept = await app.inject({ method: "POST", url: `${url}/accept` });
+    expect(kept.statusCode).toBe(200);
+    expect(kept.json()).toMatchObject({ outside: null, cut: { revision: 1 } });
+    expect(kept.json().cut.tracks[0].clips[0].duration).toBe(12);
+    expect(kept.json().status.reason).not.toMatch(/outside/);
     await app.close();
   });
 

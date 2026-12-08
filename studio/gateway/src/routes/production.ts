@@ -10,6 +10,7 @@ import type { WorkspaceService } from "../workspace/service.js";
 import { ErrorCode, GatewayError } from "../errors/index.js";
 import type { StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
+import { stalenessOf } from "@studio/runtime";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 
 /** A single execute call advances at most this many stages before returning. */
@@ -458,7 +459,7 @@ export function registerProductionRoutes(
   // ── Staleness ─────────────────────────────────────────────────────────────
   app.get("/api/channels/:channel/series/:series/episodes/:episode/staleness", {
     schema: {
-      description: "Check which artifacts are stale.",
+      description: "Which stages are stale, why, and which stages each of them holds.",
       tags: ["production"],
       params: {
         type: "object",
@@ -470,15 +471,16 @@ export function registerProductionRoutes(
         },
       },
     },
-  }, async () => {
-    // Staleness is derived from the status projection
-    // For MVP, return a basic structure
-    return {
-      stale: [] as string[],
-      affected: [] as string[],
-      staleCount: 0,
-      affectedCount: 0,
-    };
+  }, async (request) => {
+    // Read off the same `status()` every other route reports, so this cannot
+    // say something the pipeline view does not. It answered `[]` to everyone
+    // until the service refused the dependents of a stale stage: the studio's
+    // stale counts and `pva_check_staleness` were reading a constant.
+    const ref = parseEpisode(request.params as Record<string, string>);
+    const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
+    const status = await serviceFor(request).status(ref, pipeline);
+    if (!status.ok) return { ok: false, error: status.error };
+    return { ok: true, ...stalenessOf(status.value.stages) };
   });
 
   // ── Rerun plan ────────────────────────────────────────────────────────────

@@ -204,6 +204,26 @@ class CutStore {
     }
   }
 
+  /**
+   * Keep the cut as it is on disk after it was changed outside the studio's
+   * tools: a person's word releases what was held for a lock.
+   */
+  async keep(): Promise<boolean> {
+    const unit = this.unit;
+    if (!unit) return false;
+    try {
+      const view = await filmApi<CutView>(`${unitPath(unit)}/cut/accept`, { method: "POST" });
+      this.saved = view.cut;
+      this.status = view.status;
+      if (!this.dirty || !this.draft) this.draft = view.cut ? structuredClone(view.cut) : null;
+      this.notice = { tone: "info", text: "Kept as it is. The change is in the cut's record." };
+      return true;
+    } catch (error) {
+      this.notice = { tone: "error", text: error instanceof Error ? error.message : String(error) };
+      return false;
+    }
+  }
+
   /** Ask the gateway what a render would refuse or warn about: the files and effects the browser cannot check. */
   async check(): Promise<void> {
     const unit = this.unit;

@@ -183,7 +183,10 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "— pass the leaseId that pva_claim_stage's response returned. The gateway refuses a call " +
       "without it: completing with no lease id closes whatever open claim it finds, which could " +
       "close a different holder's live claim if yours had already lapsed. Name the files you " +
-      "wrote — the runtime checks they exist and are non-empty, and records them; outputs is " +
+      "wrote — the runtime checks they exist and are non-empty, that they are what the stage " +
+      "declares (a file of the declared kind for each declared file; a .json must parse, and a " +
+      "cut, an edit timeline and narration takes must meet their contracts), and records them; a " +
+      "completion that does not hold fails the attempt with the reason. outputs is " +
       "required unless failed is set. Pass failed with an error instead if the work did not " +
       "succeed. A claim that has already expired is refused: take the stage again with " +
       "pva_claim_stage before redoing the work.",
@@ -279,11 +282,9 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     name: "pva_check_staleness",
     label: "Check Staleness",
     description:
-      "Not implemented yet: this endpoint always returns an empty result rather than a computed " +
-      "one. Staleness propagation itself is no longer unbuilt (avg-33r's third landed with " +
-      "avg-qr4.3 — status() and pva_gather_context report state: \"stale\" per stage), but this " +
-      "route was never wired to it. Do not treat an empty result here as evidence that nothing " +
-      "is stale; check pva_gather_context instead.",
+      "Which stages are stale and why, and which stages each one holds: a stage that depends on " +
+      "a stale stage cannot run until that stage has run again (or, for a reviewed stage, been " +
+      "approved as it stands). Read from the same status pva_gather_context reports.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),

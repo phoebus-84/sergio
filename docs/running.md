@@ -667,6 +667,18 @@ do by hand at any point:
   that is right on any revision. An edit that names neither is refused. The
   read, the check and the write are held together by a lock, so the agent
   and the browser cannot both write the next revision.
+- **A cut changed outside the tools is noticed.** Every write leaves
+  `artifacts/cut-record.json`: the cut as stored and the hash of its bytes.
+  A `cut.json` that is not those bytes was written some other way — by hand,
+  or by the agent with its own tools. A change that touches nothing a person
+  locked is recorded and accepted. One that goes against a lock (a locked
+  clip or track changed, moved, removed or unlocked, or a lock set) holds
+  the cut: the agent's edits, assembly and rendering are refused, the unit
+  reads `blocked`, until a person keeps it as it is (**Keep it as it is** in
+  the editor, or any save there; `POST …/cut/accept`) or what was locked is
+  put back. With `agent: {mode: free}` in the film's `settings.yaml`
+  ([the two modes](#the-agent-s-mode)) nothing is held: every change is
+  recorded with what it touched.
 - **Rendering:** `pva_render_cut` renders a unit with FFmpeg, first
   rendering whatever under it is out of date and nothing that is not: a
   change to one shot costs that shot and the joins above it. `preview` is
@@ -1125,7 +1137,13 @@ node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
   --library "$PWD/library" --failed --error "the model refused"
 ```
 
-Outputs must exist and must live inside the episode directory. A stage whose
+Outputs must exist and must live inside the episode directory, and together
+they must be what the stage's manifest declares: a file of the declared kind
+for each declared file (a `.json` for `cut.json`, a video for `output.mp4`,
+wherever the performer keeps it) and a file kept in a directory for each
+declared directory. A `.json` output must parse, and `cut.json`,
+`edit-timeline.json` and `takes.json` must meet their contracts. A completion
+that does not is recorded as a failed attempt, with the reason. A stage whose
 pipeline declares a review gate completes as `awaiting_review`, and exits 0 —
 completion is what happened, acceptance is a separate decision.
 
@@ -1373,6 +1391,11 @@ node studio/runtime/dist/src/cli.js select my-channel/my-series/ep001 illustrati
 - **A different take means downstream stages are out of date.** Selecting one
   marks the stages that depend on it stale. On a stage with a review gate it
   also records a new review request, because nobody has approved those bytes.
+  A stage that runs again with other bytes does the same.
+- **A stale stage holds the stages after it.** A stage that depends on a stale
+  one cannot be claimed until the stale one has run again (or, when it has a
+  review gate and was marked stale by a new take, been approved as it stands).
+  `pva_check_staleness` lists each stale stage with why, and what it holds.
 - **Candidates are never pruned.** An episode that runs a stage many times
   keeps every result.
 
@@ -1513,6 +1536,10 @@ budget:
 - **No `budget:` means no cap, not no record.** Every call is still recorded.
 - **A model with no known price** is refused under a budget, because there is
   nothing to check it against. Without a budget it is recorded as unpriced.
+- **A call your subscription covers is recorded at no cost.** Pictures through
+  `openai-codex` draw on your ChatGPT plan, which charges nothing per picture:
+  each is on the ledger at $0, named `(subscription)`, and is never held to
+  the budget. What the plan itself allows is the plan's limit, not Sergio's.
 - **An open reservation counts.** A process that died mid-call may still have
   been billed. `vpr budget` lists what is open. Check the provider's dashboard,
   then release the call yourself:
@@ -1545,6 +1572,39 @@ The agent performs the work and calls `pva_complete_stage` with that exact
 lease and its output paths. An expired lease needs a new operator claim.
 Completing the work does not approve it: any human review gate still applies.
 Signing in does not turn the agent's own requests into operator requests.
+
+## The agent's mode
+
+Sergio's tools sit beside whatever else your agent can do: its shell, its
+editor, its own skills. You choose what the studio does about work done
+outside its tools, per channel, series or film, in `settings.yaml`
+([ADR-0062](adr/0062-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md)):
+
+```yaml
+# library/<channel>/settings.yaml, a series' settings.yaml, or a film's
+agent:
+  mode: free        # guarded (the default) | free
+```
+
+| | `guarded` | `free` |
+|---|---|---|
+| A film's cut changed outside the tools, nothing locked touched | recorded, accepted | recorded, accepted |
+| The same, against a lock | the cut is held until you keep it or it is put back | recorded with what it touched, accepted |
+| An episode's archive media no longer match their records | the render is refused | the render goes ahead and reports them |
+
+- **Guarded** holds what a person decided: the studio stops and asks you.
+- **Free** lets the agent use the studio's tools together with its own and
+  write the studio's files directly; the studio records what it finds and
+  refuses nothing for it.
+- Either way the tools themselves behave the same (an operation on a locked
+  clip is refused), and so do gates, approvals, the operator's take,
+  staleness and the budget.
+- A series' setting wins over its channel's. An episode's, a scene's or a
+  shot's own `settings.yaml` cannot set the mode. Settings that cannot be read,
+  or another word, are `guarded`.
+- This is not a sandbox: the agent runs as your user. Guarded mode makes
+  outside work visible and stops the studio building on it. To contain an
+  agent, use your harness's permissions.
 
 ## The operator key
 
