@@ -776,8 +776,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         const asks: string[] = [];
         if (localShell) {
           asks.push(`${declared.declaration} is the library's, not the studio's: ${here.join("; ")} would run as bash on this machine, with the operator's rights and no sandbox. ` +
-            `Show the operator ${declared.declaration} (what its ${executor.kind === "here" ? "install, command and final step" : "final step"} run${executor.kind === "here" ? "" : "s"}), ` +
-            "and call again with approvedLocalShell: true once they agree.");
+            `Show the operator ${declared.declaration} and what of it runs here, and call again with approvedLocalShell: true once they agree.`);
         }
         if (rented) {
           asks.push(`${rented.approvedUsd !== undefined ? `approvedUsd $${rented.approvedUsd} is under this run's estimate. ` : ""}` +
