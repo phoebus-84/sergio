@@ -12,8 +12,10 @@
 // the file's `retired` list until its deletion is confirmed, so an image that
 // may still bill is never out of the record.
 
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import { MachineError } from "./errors.js";
 import { withFileLock, writeWhole } from "./file-lock.js";
 
@@ -212,4 +214,33 @@ export function forgetRetiredImage(file: string, image: Pick<ImageRecord, "provi
 /** Whether a block's `image` names an image itself, or asks for this installation's ("auto", absent). */
 export function asksForRecordedImage(image: unknown): boolean {
   return image === undefined || image === "auto";
+}
+
+/**
+ * This computer's installation id: made once and kept in the user's state
+ * directory ($XDG_STATE_HOME/sergio/installation, else
+ * ~/.local/state/sergio/installation), outside any library, since a library
+ * may be synced between computers. Every image a build makes is tagged with
+ * it, and only an image with this computer's tag is ever deleted here: two
+ * installations on one cloud account never delete each other's images.
+ */
+export function installationId(options: { env?: NodeJS.ProcessEnv; home?: string } = {}): string {
+  const env = options.env ?? process.env;
+  const state = env.XDG_STATE_HOME || path.join(options.home ?? homedir(), ".local", "state");
+  const file = path.join(state, "sergio", "installation");
+  const read = () => (existsSync(file) ? readFileSync(file, "utf-8").trim() : "");
+  const known = read();
+  if (known) return known;
+  mkdirSync(path.dirname(file), { recursive: true });
+  // written whole, then linked in place: a reader never sees it half made, and of two processes the first one's id holds
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${randomUUID()}\n`);
+  try {
+    linkSync(temp, file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  return read();
 }

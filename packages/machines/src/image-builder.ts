@@ -23,7 +23,7 @@ import path from "node:path";
 import { MachineError } from "./errors.js";
 import type { Machines } from "./file.js";
 import {
-  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, readImagesFile, readRetiredImages, recordImage, retireImage,
+  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, installationId, readImagesFile, readRetiredImages, recordImage, retireImage,
   type ImageRecord, type RetiredImage,
 } from "./images.js";
 import { rentedMachine, withRentedMachine, type Lease, type RentedSession, type WithRentedOptions } from "./lease.js";
@@ -88,14 +88,14 @@ export interface ImageMaker {
    * Deletes the image and its own snapshots; returns the snapshots deleted.
    * Refuses (`image-not-ours`) an image it cannot show this installation
    * built: of this account, tagged by the builder with the recipe (and the
-   * fingerprint) given. `onSnapshots` is told every snapshot before the image
+   * fingerprint, and the installation) given. `onSnapshots` is told every snapshot before the image
    * is deregistered, to record them; the snapshots given (recorded on an
    * earlier pass) are deleted too, also when the image is already gone. A
    * snapshot that cannot be deleted fails the call (`image-left`).
    */
   remove(
     spec: Provision,
-    image: { id: string; place: string; recipe?: string; fingerprint?: string; snapshots?: string[] },
+    image: { id: string; place: string; recipe?: string; fingerprint?: string; installation?: string; snapshots?: string[] },
     onSnapshots?: (snapshots: string[]) => void,
   ): Promise<{ snapshots: string[] }>;
 }
@@ -109,7 +109,14 @@ const CREATE_IMAGE_TIMEOUT_MS = 120_000;
 const SNAPSHOT_IN_USE_TRIES = 12;
 
 /** The tags an image this package built carries. */
-export const IMAGE_TAGS = { recipe: "av-recipe", fingerprint: "av-fingerprint", commit: "av-commit", machine: "av-built-on" } as const;
+export const IMAGE_TAGS = {
+  recipe: "av-recipe",
+  fingerprint: "av-fingerprint",
+  commit: "av-commit",
+  machine: "av-built-on",
+  /** The computer whose build made it (`installationId`): only that one deletes it. */
+  installation: "av-installation",
+} as const;
 
 /** The recipe's fingerprint: its files' contents (relative to `root`) and its words. */
 export function recipeFingerprint(recipe: Pick<ImageRecipe, "fingerprint">, root = process.cwd()): string {
@@ -218,7 +225,7 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
   };
   /** Deregisters an image shown ours (refused otherwise); returns its snapshots, told to `onSnapshots` first. */
   const deregister = async (
-    spec: Provision, image: { id: string; place: string; recipe?: string; fingerprint?: string }, found: NonNullable<Awaited<ReturnType<typeof describe>>>,
+    spec: Provision, image: { id: string; place: string; recipe?: string; fingerprint?: string; installation?: string }, found: NonNullable<Awaited<ReturnType<typeof describe>>>,
     recorded: string[], onSnapshots?: (snapshots: string[]) => void,
   ): Promise<string[]> => {
     // only an image this installation built: of this account, with the builder's tags
@@ -232,6 +239,12 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
     else if (image.recipe !== undefined && recipe !== image.recipe) problems.push(`its ${IMAGE_TAGS.recipe} is ${recipe}, not ${image.recipe}`);
     if (image.fingerprint !== undefined && tags[IMAGE_TAGS.fingerprint] !== image.fingerprint) {
       problems.push(`its ${IMAGE_TAGS.fingerprint} is ${tags[IMAGE_TAGS.fingerprint] ?? "(none)"}, not the recorded ${image.fingerprint}`);
+    }
+    // the same account may hold another computer's images (a library synced between two): never delete those
+    if (image.installation !== undefined) {
+      const by = tags[IMAGE_TAGS.installation];
+      if (!by) problems.push(`it has no ${IMAGE_TAGS.installation} tag, so no installation can be shown to have built it: delete it in AWS's console if it is not in use`);
+      else if (by !== image.installation) problems.push(`its ${IMAGE_TAGS.installation} is ${by}, not this installation's ${image.installation}: the computer that built it deletes it`);
     }
     if (problems.length > 0) throw new MachineError("image-not-ours", `image ${image.id} in ${image.place} was not deleted: ${problems.join("; ")}`);
     const all = [...new Set([...recorded, ...(found.BlockDeviceMappings ?? []).map((m) => m.Ebs?.SnapshotId).filter((s): s is string => Boolean(s))])];
@@ -325,6 +338,8 @@ export interface BuildImageOptions extends Omit<WithRentedOptions, "images"> {
   root?: string;
   /** The commit of the code installed: tagged and recorded. */
   commit?: string;
+  /** This computer's installation id, tagged on the image; default `installationId()`. */
+  installation?: string;
   /**
    * Delete the image this one replaces (and its snapshots) once the new one is
    * available. Default true. Until it is shown deleted it stays in the
@@ -393,6 +408,8 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
   }
   const fp = recipeFingerprint(recipe, options.root);
   const maker = makerOf(options.deps ?? {});
+  // read (or made) before anything is rented: a build whose images no one could delete is not started
+  const installation = options.installation ?? installationId();
   const log = options.deps?.log ?? (() => undefined);
   const now = options.now ?? Date.now;
   let recorded: ImageRecord | undefined;
@@ -423,6 +440,7 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
           [IMAGE_TAGS.fingerprint]: fp,
           ...(options.commit ? { [IMAGE_TAGS.commit]: options.commit } : {}),
           [IMAGE_TAGS.machine]: machine.name,
+          [IMAGE_TAGS.installation]: installation,
         },
       });
       // said at once: should the record below fail, the id is still in the log
@@ -463,7 +481,7 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
         }
       };
       try {
-        await maker.remove(spec, { id, place, recipe: recipe.name, fingerprint: fp }, (snapshots) => void record(undefined, snapshots));
+        await maker.remove(spec, { id, place, recipe: recipe.name, fingerprint: fp, installation }, (snapshots) => void record(undefined, snapshots));
       } catch (removeError) {
         const kept = record(message(removeError));
         throw new MachineError("image-left", `${message(e)}; and image ${id} in ${place} could not be deleted: ${message(removeError)}; ${kept ? `it stays in ${options.record} under "retired"` : `no record names it (${options.record} cannot be written): delete it in AWS's console`}`);
@@ -509,7 +527,7 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
       try {
         const removed = await maker.remove(
           spec,
-          { id: old.image, place: old.place, recipe: old.recipe, fingerprint: old.fingerprint, ...(old.snapshots ? { snapshots: old.snapshots } : {}) },
+          { id: old.image, place: old.place, recipe: old.recipe, fingerprint: old.fingerprint, installation, ...(old.snapshots ? { snapshots: old.snapshots } : {}) },
           (snapshots) => retireImage(options.record, { ...old, snapshots }, "replaced", { now }),
         );
         forgetRetiredImage(options.record, old);
@@ -533,6 +551,8 @@ export interface DeleteRetiredOptions {
   now?: () => number;
   /** Delete also the images a build was told to keep (`deleteReplaced: false`); default false. */
   includeKept?: boolean;
+  /** This computer's installation id: only images tagged with it are deleted; default `installationId()`. */
+  installation?: string;
 }
 
 /**
@@ -550,6 +570,7 @@ export async function deleteRetiredImages(options: DeleteRetiredOptions): Promis
   const retired = readRetiredImages(options.record).filter((r) => r.provider === spec.provider);
   if (!makerOf) return { deleted, kept: retired };
   const maker = makerOf(options.deps ?? {});
+  const installation = options.installation ?? installationId();
   for (const r of retired) {
     if (r.kept && !options.includeKept) {
       kept.push(r);
@@ -563,7 +584,7 @@ export async function deleteRetiredImages(options: DeleteRetiredOptions): Promis
     try {
       const removed = await maker.remove(
         spec,
-        { id: r.image, place: r.place, recipe: r.recipe, fingerprint: r.fingerprint, ...(r.snapshots ? { snapshots: r.snapshots } : {}) },
+        { id: r.image, place: r.place, recipe: r.recipe, fingerprint: r.fingerprint, installation, ...(r.snapshots ? { snapshots: r.snapshots } : {}) },
         (snapshots) => retireImage(options.record, { ...r, snapshots }, r.why, options.now ? { now: options.now } : {}),
       );
       forgetRetiredImage(options.record, r);

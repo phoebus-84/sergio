@@ -31,7 +31,7 @@ export {
   type ProfileOverrides, type ProfilePatch,
 } from "./plan.js";
 export {
-  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, readImages, readImagesFile, readRetiredImages, recordImage, retireImage,
+  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, installationId, readImages, readImagesFile, readRetiredImages, recordImage, retireImage,
   type ChosenImage, type ImageRecord, type ImagesFile, type ImageSource, type RetiredImage,
 } from "./images.js";
 export {
