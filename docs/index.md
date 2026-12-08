@@ -13,7 +13,7 @@ repository.
 | [Running the agent](./running) | How do I actually run it? |
 | [Repository layout](./repository-layout) | Why is the tree split into `packages/` and `studio/`, and where does my code go? |
 | [Contributing](./contributing) | How do I add a package, capability, skill or pipeline? |
-| [Cloud machines](./notes/cloud-machines) | Which machine (RunPod, AWS, the home render machine, fal) for which job, with times and prices? |
+| [Cloud machines](./notes/cloud-machines) | Which machine (RunPod, AWS, the fixed workstations, fal) for which job, with times and prices? |
 
 ## The project
 

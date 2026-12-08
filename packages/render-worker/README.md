@@ -66,7 +66,7 @@ A rented machine (ADR-0060) exists only while it works, so its engine comes from
 - **A machine just started.** `prepareRentedEngine({ exec, target, image })`: from a matching image it starts the disk warm-up in the background (a disk born from a snapshot fetches each block on first read: the first render took 35–45 s instead of 24) and probes the engine; from the base image, a stale image, or when the engine does not answer or differs from `engine.env`, it runs `bootstrapEngine` (install or update in place). Then the tuning. The render syncs the commit as on any engine.
 - **Reaching it.** `rentedTarget(name, { destination, port, lease })` is its `EngineTarget`; a renderer's `engines: { <name>: { target, exec } }` reaches that host its own way (its address, port and known-hosts file) instead of looking it up, so a shared render can mix it with fixed workstations.
 
-The studio's tools (`pva_compose_video` with a rented machine, `pva_compose_videos` for a batch, `pva_rented_machines` `image`/`build-image`) drive this through `runRented`, the one budgeted door: [docs/running.md](../../docs/running.md#rented-machines-and-default-executors).
+The studio's tools (`pva_compose_video` with a rented machine, `pva_compose_videos` for a batch, and the operator's `sergio machines image`/`build-image`) drive this through `runRented`, the one budgeted door: [docs/running.md](../../docs/running.md#rented-machines-and-default-executors).
 
 ## Sharing a render between machines
 

@@ -1,6 +1,6 @@
 ---
 name: rented-machines
-version: "0.3.0"
+version: "0.4.0"
 description: Run heavy work on rented, disposable machines (RunPod GPU pods, AWS spot CPU instances) when the operator asks — which machine for which job with measured times and prices, sending whole batches to one machine, several runs at once on different machines, the budget, and always deleting the machine afterwards
 inputs:
   - name: need
@@ -30,8 +30,8 @@ They cost money every second they live.
   the table below, and the machine's price per hour. The tools enforce it: called with a
   rented `machine` (or one a setting chooses) and no `approvedUsd`, they start nothing and
   answer with the machine, its price, the estimate and the cap. Check `pva_budget_status`,
-  ask with `pva_request_approval`, then call again with the same arguments and `approvedUsd`
-  set to the cap the operator approved. The approved cap is the run's ceiling: reserved,
+  tell the operator the estimate and the cap and ask them to approve it, then call again
+  with the same arguments and `approvedUsd` set to the cap the operator approved. The approved cap is the run's ceiling: reserved,
   and the machine is stopped and deleted when it has lived what the cap buys. No standing
   rule replaces this; never set `approvedUsd` the operator did not approve.
 - **Always say what is cheapest for this job right now**, and how long each option takes:
@@ -46,8 +46,9 @@ They cost money every second they live.
 The measured table — job, machine, time with the machine up, cost, the fixed workstation's
 time, fal's price — is [docs/notes/cloud-machines.md](../../docs/notes/cloud-machines.md).
 Read it before choosing. In short: GPU models (ACE music, LivePortrait, Wan, Animate, Qwen3-TTS, Blender Cycles) go to
-a RunPod pod, the cheapest GPU that holds the model; long CPU renders, and Remotion batches too big for the fixed
-workstation, go to an AWS c8a spot instance (fast cores, not a GPU); MiniMax H3 only through fal.
+a RunPod pod, the cheapest GPU that holds the model; long CPU renders go to an AWS c8a spot instance (fast cores,
+not a GPU); a single Remotion render stays on a fixed workstation, and a batch of them too big for it goes to a
+rented CPU machine (the table's Remotion section); MiniMax H3 only through fal.
 
 ## Batches, never one item per machine
 
@@ -57,7 +58,7 @@ Every start pays 1–5 minutes before any work. So:
   the songs (80–100 at once is normal), all the shots — and send it to **one** machine
   run. Split over several machines only when one would take too long; start them in
   parallel.
-- Keep the machine full: the scripts run items in parallel up to what it holds (GPU
+- Keep the machine full: the tools run items in parallel up to what it holds (GPU
   memory, real cores). Qwen3-TTS must run batched: one sentence at a time is slower than
   real time; `pva_synthesize_speech` provider `qwen` with `lines` batches them.
 
@@ -105,8 +106,10 @@ and the `blender` role) when you pass its name as `machine`:
 - If the machine could not be shown deleted, the reservation stays open ("machine may be
   running") and the lease is kept. `pva_capability_status` lists rented machines as
   "started on request" and any leftovers (leases, instances the providers list as ours)
-  with age and cost so far; `pva_rented_machines` lists them and stops a lease the studio
-  started, settling its real cost against the open reservation.
+  with age and cost so far, and `pva_budget_status` warns about them. Stopping one is the
+  operator's: tell them, with the lease's id, to run `sergio machines stop <lease>`, which
+  deletes the machine and settles its real cost against the open reservation
+  (`sergio machines` alone lists everything left).
 
 ### ComfyUI workflows: through `pva_comfyui_run`
 
@@ -163,13 +166,15 @@ A rented machine of the machines file with a `provision` block (an AWS CPU insta
 - Each episode renders exactly as here (its own `output/`, audit, `current.json`) and pays
   its share of its machine's real cost by its seconds of video, in its own ledger. The
   machine is **always deleted**; a machine that fails fails only its own episodes.
-- **The prepared image** belongs to the installation. `pva_rented_machines` action
-  `image` with `machine` says whether it still matches render-worker's `setup.sh` and
-  `engine.env`, what building it takes and costs (about 15 min and $0.50 once, plus
-  ~$0.40 a month) and the cap to ask for; `build-image` with `approvedUsd` builds it, **only
-  after the operator approved** that cap (a clean machine, the engine installed and checked, the image taken
-  with a reboot, the builder deleted, its cost in the library's ledger). Never build on your
-  own; without an image every start installs the engine, which works, only slower.
+- **The prepared image** belongs to the installation, and it is the operator's to build:
+  `sergio machines image <machine>` says whether it still matches render-worker's
+  `setup.sh` and `engine.env`, what building it takes and costs (about 15 min and $0.50
+  once, plus ~$0.40 a month) and the cap to give; `sergio machines build-image <machine>
+  --approved-usd=<cap>` builds it (a clean machine, the engine installed and checked, the
+  image taken with a reboot, the builder deleted, its cost in the library's ledger). When a
+  batch would start from no image or a stale one, say so with the estimate's two numbers
+  (with and without the image) and name the command; never build it yourself. Without an
+  image every start installs the engine, which works, only slower.
 - The engine's tabs are sized on the machine's real CPUs (48 tabs, 48 browsers on 96
   vCPU, measured best); the role's `concurrency`/`browsers` override it.
 
@@ -192,8 +197,10 @@ a channel's `jobs/`, or the studio's (`liveportrait-video`). The declaration say
 to install, which files of a unit to send, the command per unit, the results to bring
 back (and when: at the unit's end, once settled, or as the tool lists them done), how many
 processes a machine holds (from its real cores and GPU memory) and an optional last step
-here (a join). References: `studio/agent/jobs/examples/` (the vapor-skeleton long, ACE
-songs).
+here (a join). References: `studio/agent/jobs/examples/` (a CPU-only long, a kit's
+stills tool). Declared jobs are for tools that have no tool of their own: a kit's tools, and
+the studio's LivePortrait. A studio engine (Blender, ComfyUI, speech, Remotion) runs through
+its own tool with `machine`, never through a job.
 
 - **Gather the batch**: `units: [{ id, dir?, outputDir?, params }]`, all of them in one
   call (80–100 songs, every close-up, every long to draw). `dir` defaults to the episode's
@@ -202,41 +209,49 @@ songs).
   held for a GPU job; system packages are only checked there, never installed), or a
   rented machine with the job's role (`heavy-cpu`/`heavy-gpu`). Without it, the series',
   channel's or library's `executors` setting for the job's name, then its role.
+- **A job's name** runs the studio's job when the studio has one: a library job of the
+  same name is listed as `shadowed` and runs only by its path. A library job's shell that
+  would run on this machine (all of it with `local`, its final step with any executor)
+  runs only when the call carries `approvedLocalShell: true`: without it the answer says
+  what would run here; show it to the operator and ask. A setting may choose `local`,
+  never approve it.
 - **No executor and no setting**: nothing runs; the answer is `plan` — every executor with
   time and cost (this installation's measured runs, else the shipped estimates, a rented
   machine at its cap), cheapest and fastest, plus fixed workstations not measured yet.
   Say it to the operator as the short table, recommend one, call again with `executor`.
   `action: "plan"` asks for it on purpose.
-- **Rented**: say the estimate and cap and have the operator approve the run; the estimate
-  is checked against the budget first (refused, nothing started), then the same door as
-  Blender (`runRented`): reserved, started, installed while the
+- **Rented**: called without `approvedUsd`, it starts nothing and answers with the
+  estimate and the cap; tell the operator, and call again with `approvedUsd` once they
+  approve. The estimate is checked against the budget first (refused, nothing started),
+  then the same door as Blender (`runRented`): reserved, started, installed while the
   inputs stream, units side by side, results streamed back, always deleted, real cost
   settled. It runs **in the background**: the call returns a `runId`; ask
   `action: "status"` with it. `wait: true` holds the call until it is done.
   `action: "cancel"` with the `runId` stops it: the machine is deleted and what it lived is
   settled (a machine that cannot be shown deleted keeps its reservation open, as above). A
   status of `unknown` means the studio process running it stopped (a restart): its machine
-  **may still be running** — the status names its lease; `pva_rented_machines` `list` says
-  whether it runs, `stop` with that lease deletes it and settles its real cost against the
-  reservation the lease names, open until then. A status still `running` with a note about another process is Pi's or the MCP
+  **may still be running** — the status names its lease; tell the operator to run
+  `sergio machines` (whether it runs) and `sergio machines stop <lease>` (deletes it and
+  settles its real cost against the reservation the lease names, open until then). A status still `running` with a note about another process is Pi's or the MCP
   server's run: cancel it there.
 - **Pinned bytes on a rented machine**: a declaration runs there only when every download
   has its `sha256` and every `git` clone a full commit as `ref`; otherwise it is refused
   before anything starts. Pin model weights to a revision too (Hugging Face: the repo's
   `sha`; a file's sha256 is its LFS oid). A param placeholder goes outside quotes
   (`--title {{title}}`, never `"{{title}}"`); `kitRoot` stays inside the kit.
+- **Typed params**: every param is `string` (the default), `integer`, `number` or `enum`,
+  and every unit's values are checked before anything starts. A param used in arithmetic
+  (or as the planner's `amount`) must be `integer` or `number`; a string never holds
+  `name[`. A declaration that breaks this is refused with the reason.
 - Every run is measured (`.render/executor-measurements.json`), so the next plan is from
   this installation's numbers.
 
-### Other jobs
+### What has no tool yet
 
-Speech, ComfyUI workflows, Wan/Animate and Remotion on a rented machine do not go through
-`pva_run_job`, and a job nobody has declared yet does not run on one until it is declared.
-Tell the operator, and run them where the tools can (this machine, a fixed workstation,
-fal), or declare the job.
-Wan/Animate outside a ComfyUI workflow, LivePortrait and ACE do not run on a rented machine
-through the tools yet. Tell the operator, and run them where the tools can (this machine,
-a fixed workstation, fal).
+Wan turbo and Wan Animate (outside the `wan22-ti2v-5b` workflow) and a kit's tool nobody
+has declared as a job do not run on a rented machine through the tools. Tell the operator,
+and run them where the tools can (this machine, a fixed workstation, fal), or declare the
+kit's tool as a job.
 
 At the end, check nothing of yours is left running and say what it cost.
 
@@ -249,8 +264,8 @@ When the operator asks to check for better or cheaper machines:
    unit of work (a song, a second of video, a frame), not price per hour; say which
    candidates could beat the current choice for which job, and why.
 2. **Test** (paid, after the operator's go and a stated cap): run that job type's
-   reference benchmark — the same small input every time, from the production tests the
-   table cites — on each candidate.
+   reference benchmark — the same small input every time, kept with the operator's
+   measurements — on each candidate.
    New providers, new models, new regions or countries are candidates like any other:
    include them in the scan when the operator names them, and respect the regions a
    machine entry allows (a model's licence or the operator's data may exclude some).

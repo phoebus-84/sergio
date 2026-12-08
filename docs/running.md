@@ -256,8 +256,8 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
 - **Approval.** Every tool that can run on a rented machine (`pva_blender_render`,
   `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet`, `pva_make_face`,
   `pva_comfyui_run`, `pva_synthesize_speech` with `qwen`, `pva_compose_video`,
-  `pva_compose_videos`, `pva_run_job`, `pva_rented_machines` `build-image`)
-  takes `approvedUsd`: the cap in USD the operator approved for this run, after
+  `pva_compose_videos`, `pva_run_job`) takes `approvedUsd`, and the operator's
+  `sergio machines build-image` takes `--approved-usd`: the cap in USD the operator approved for this run, after
   being told the estimate and the cap. Without it, or under the estimate,
   nothing is reserved or started: the answer (not an error) gives the machine,
   its price per hour, the estimate and the cap to ask for (the estimate and a
@@ -292,12 +292,18 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   from this installation's image recorded in `.render/images.json` (an AWS AMI
   exists in one account and region, so it is never shared or committed); without
   one, or with one built from another `setup.sh`/`engine.env`, the engine
-  installs (or updates) at start, 3–4 minutes more. `pva_rented_machines` action
-  `image` (with `machine`) says whether the record matches, what building
-  takes and costs, and the cap to ask for; `build-image` with `approvedUsd`
-  builds it, within that cap and its time limit: a clean machine, the engine installed and checked, the image
-  taken with a reboot, the replaced image deleted, the builder deleted, its cost
-  in the library's ledger. Nothing builds an image on its own.
+  installs (or updates) at start, 3–4 minutes more. Images are the operator's:
+  `sergio machines image <machine>` says whether the record matches, what
+  building takes and costs (once, and a month while it is kept), and the cap to
+  give; `sergio machines build-image <machine> --approved-usd=<cap>` builds it
+  within that cap and its time limit: a clean machine, the engine installed and
+  checked, the image taken with a reboot, the replaced image and its snapshots
+  deleted, the builder deleted, its cost in the library's ledger. Every image is
+  tagged with the computer that built it, and only that computer deletes it; a
+  replaced image that could not be deleted (another account, a snapshot still
+  in use) is kept as retired, and `sergio machines delete-retired <machine>`
+  deletes the retired ones that still bill.
+  Nothing builds or deletes an image on its own.
 - **The budget.** Every rented run, whatever the job, is a `machine.rent`
   spend in the unit's ledger, with its provider, machine, type, region,
   seconds, price per hour, job and units: `pva_budget_status` lists them under
@@ -306,12 +312,22 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   `pva_budget_status` reports when called without channel, series and episode.
   The reservation is the approved cap, and the detail records the estimate,
   the approved cap and the time limit.
-- **Leftovers.** A start writes a lease in `.render/leases` and a verified
-  stop removes it. `pva_capability_status` lists leases and every instance the
-  providers list as ours, with age and cost so far; `pva_rented_machines`
-  lists them and stops a lease the studio started. A machine a run could not
-  show deleted keeps its reservation open (counted against the budget), named
-  in its lease; stopping it settles its real cost there.
+- **Leftovers.** A start writes a lease in `.render/leases` (with the account
+  that made the machine) and a verified stop removes it. Every rented machine
+  also stops itself: its time limit (from the approved cap; 6 h when a caller
+  gives none, at most a day) is kept by the provider too (an AWS instance powers
+  off and terminates, a RunPod pod's start command ends), so a studio process
+  that dies does not leave it billing for ever. When the MCP server closes or Pi
+  quits, the machines that process rented are stopped and settled first. A
+  machine a run could not show deleted keeps its reservation open (counted
+  against the budget), named in its lease. `pva_capability_status` lists leases
+  and every instance the providers list as ours, with age and cost so far, and
+  `pva_budget_status` warns about a lease left, a stop not yet settled, or a
+  retired image that still bills. The rest is the operator's command: `sergio
+  machines` lists them all (retired images included), and `sergio machines stop
+  <lease>` deletes a lease's machine and settles its real cost against the
+  reservations the lease names; a stop whose ledger could not be written is kept
+  in `.render/unsettled` until `stop` settles it.
 - **Default executors.** Where a job runs when the call does not say, by job
   type: `executors:` in the series' `settings.yaml` (a film's scene), then the
   channel's (a film), then `library/.render/executors.json`:
