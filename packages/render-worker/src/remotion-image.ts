@@ -80,9 +80,11 @@ export function tuneCommand(repo: string, tuning: EngineTuning): string {
     `export AVG_RENDER_BROWSERS=${tuning.browsers}`,
     `export AVG_ENGINE_TMPDIR=${tuning.tmpdir}`,
   ];
+  // grep and mv, not `sed -i`: BSD sed (a Mac engine) reads the next word of `sed -i` as a backup suffix
   return [
-    `sed -i '/^export AVG_RENDER_CONCURRENCY=/d; /^export AVG_RENDER_BROWSERS=/d; /^export AVG_ENGINE_TMPDIR=/d' ${env}`,
-    `printf '%s\\n' ${lines.map(shellQuote).join(" ")} >> ${env}`,
+    `{ grep -v -e '^export AVG_RENDER_CONCURRENCY=' -e '^export AVG_RENDER_BROWSERS=' -e '^export AVG_ENGINE_TMPDIR=' ${env} || true; } > ${env}.tuning`,
+    `printf '%s\\n' ${lines.map(shellQuote).join(" ")} >> ${env}.tuning`,
+    `mv ${env}.tuning ${env}`,
   ].join(" && ");
 }
 
