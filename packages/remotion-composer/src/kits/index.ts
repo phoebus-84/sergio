@@ -16,8 +16,24 @@ export const KIT_VERSIONS: readonly KitVersion[] = Object.freeze([
   still100, clip100, captions100, captions110, brandMark200,
 ]);
 
+/**
+ * Released versions of one format's kits, retired from the application with the format (ADR-0061),
+ * each with the last release that carries it. The application keeps only generic kits; a channel that
+ * still needs one seals its own copy in its library (ADR-0042). None is registered again: a timeline
+ * archived with one would draw with other code.
+ */
+export const RETIRED_KITS: ReadonlyMap<string, string> = new Map([
+  'block-title@1.0.0', 'cards@1.0.0', 'chapter-opener@1.0.0', 'cover@1.0.0', 'figure-title@1.0.0', 'interlinear@1.0.0',
+  'interprete@1.1.0', 'interprete@1.2.0', 'merge@1.0.0', 'monitor-wall@1.0.0', 'oxymoron@1.0.0', 'panel@1.0.0', 'panel@1.1.0',
+  'progress@1.0.0', 'rhymes@1.0.0', 'room@1.0.0', 'simile@1.0.0', 'stack@1.0.0', 'story-fx@1.0.0', 'summary@1.0.0',
+  'syllables@1.0.0', 'text-stack@1.0.0', 'timeline@1.0.0', 'verse-bar@1.0.0', 'warp@1.0.0', 'word-tracks@1.0.0',
+].map((id): [string, string] => [id, 'v0.4.2']));
+
 const key = (name: string, version: string) => `${name}@${version}`;
 const byKey = new Map(KIT_VERSIONS.map((k) => [key(k.name, k.version), k]));
+
+/** The last release that carries a retired kit version (ADR-0061), or undefined for one never retired. */
+export const retiredKit = (name: string, version: string): string | undefined => RETIRED_KITS.get(key(name, version));
 
 /** The exact version a timeline names, or undefined. */
 /**

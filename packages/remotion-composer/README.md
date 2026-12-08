@@ -41,6 +41,11 @@ modules in `src/kits/lib/` — `stage-math`, `stage-props`, `fonts`,
 `@av/remotion-composer/kits/lib/<name>/<version>` (ADR-0043). The fonts load
 Anton, Fraunces and Inter from `@fontsource` 5.3.0 before the first frame.
 
+The 16:9 lesson format's kits were retired (ADR-0061). `RETIRED_KITS` in
+`src/kits/index.ts` lists each version with the last release that carries
+it (v0.4.2); a timeline that names one is refused as `unknown-kit` with that
+release in the message, and none may be registered again.
+
 A channel-neutral kit takes `look` — colour roles, font roles by family,
 shared measures (`lib/look/1.0.0.ts`) — from the channel theme the compiler
 passes through (ADR-0040); its examples use a demo look with no channel in
@@ -80,7 +85,8 @@ was. A change — even a fix — is a new version next to the old one.
    360×640). Commit both.
 5. `npm test` checks the metadata, the self-contained imports and the lock
    — including that every version locked on `origin/main` (or
-   `$KITS_LOCK_BASE`) is still there, unchanged — and renders one real frame
+   `$KITS_LOCK_BASE`) is still there, unchanged, but for those moved out to
+   a library (ADR-0044) and those retired (ADR-0061) — and renders one real frame
    of every example in every output profile it is drawn for. An overlay kit is drawn on a
    transparent background, and the box of what it drew must lie inside the
    profile's safe zone; the failure says by how many pixels and on which side.

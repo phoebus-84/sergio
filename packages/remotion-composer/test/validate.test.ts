@@ -47,8 +47,8 @@ describe('validateTimeline', () => {
 
   it('refuses kits it does not have, by name or by version', () => {
     // The lesson excerpt (a contracts sketch) uses sala, interprete@1.0.0 and verse-bar@1.0.0: none is the
-    // application's (sala never was; interprete and verse-bar were a format's, which lives in its channel's
-    // library, ADR-0044 and ADR-0061).
+    // application's (sala never was; interprete@1.0.0 moved to its channel's library, ADR-0042;
+    // verse-bar@1.0.0 was retired with its format, ADR-0061).
     const codes = new Set(problems(fixture('lesson-excerpt.json')).map(([code]) => code));
     assert.deepEqual([...codes].sort(), ['unknown-kit']);
     const doc = clone(fixture('explainer.json'));
@@ -56,6 +56,17 @@ describe('validateTimeline', () => {
     assert.deepEqual(problems(doc), [['unknown-kit', '$.tracks[0].items[0].kit']]);
     const result = validateTimeline(doc);
     assert.match(result.ok ? '' : result.problems[0]!.message, /still@2\.0\.0: available still@1\.0\.0/);
+  });
+
+  it('tells a timeline naming a retired kit that it was retired, where it last shipped, and what a channel does', () => {
+    const doc = clone(fixture('explainer.json'));
+    doc.tracks[0].items[0].kit = {name: 'room', version: '1.0.0'};
+    const result = validateTimeline(doc);
+    assert.deepEqual(result.ok ? [] : result.problems, [{
+      code: 'unknown-kit',
+      message: 'room@1.0.0: retired from the application (ADR-0061); v0.4.2 is the last release that carries it, and a channel that still needs it seals its own copy in its library (ADR-0042)',
+      path: '$.tracks[0].items[0].kit',
+    }]);
   });
 
   it('refuses a kit drawn for another output profile', () => {
