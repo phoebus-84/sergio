@@ -150,10 +150,12 @@ export interface CommandResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** It ran past the runner's `timeoutMs` and was stopped: its answer, if any, is lost. */
+  timedOut?: boolean;
 }
 
-/** Runs a program with arguments (no shell). */
-export type CommandRunner = (program: string, args: string[], options?: { signal?: AbortSignal }) => Promise<CommandResult>;
+/** Runs a program with arguments (no shell); `timeoutMs` stops it past that time (the result says `timedOut`). */
+export type CommandRunner = (program: string, args: string[], options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<CommandResult>;
 
 export interface ProvisionerDeps {
   fetch?: HttpClient;
@@ -165,7 +167,17 @@ export interface ProvisionerDeps {
   now?: () => number;
   /** Progress lines. Never given a credential. */
   log?: (line: string) => void;
+  /**
+   * How long one request to a provider may take before it is given up;
+   * default REQUEST_TIMEOUT_MS. A create that runs out of time is looked for
+   * (RunPod: by a mark it carries; AWS: asked again with its client token),
+   * never sent twice blind.
+   */
+  requestTimeoutMs?: number;
 }
+
+/** How long one request to a provider may take: a minute (the AWS CLI's own retries make two). */
+export const REQUEST_TIMEOUT_MS = 60_000;
 
 export interface ProviderDefinition {
   name: string;
@@ -224,15 +236,32 @@ export function checkProvision(raw: unknown, at: string, providers: Providers): 
   return problems;
 }
 
-/** A CommandRunner that spawns the program, without a shell. */
+/**
+ * A CommandRunner that spawns the program, without a shell, in a process
+ * group of its own: a terminal's Ctrl-C goes to the foreground group, and a
+ * create in flight (run-instances, create-image) must finish and be recorded,
+ * not die with its answer. Only the signal given, or `timeoutMs`, stops it.
+ */
 export const runCommand: CommandRunner = (program, args, options = {}) => new Promise((resolve, reject) => {
-  const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...(options.signal ? { signal: options.signal } : {}) });
+  const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: true, ...(options.signal ? { signal: options.signal } : {}) });
   let stdout = "";
   let stderr = "";
+  let timedOut = false;
+  const timer = options.timeoutMs === undefined ? null : setTimeout(() => {
+    timedOut = true;
+    child.kill("SIGTERM");
+    setTimeout(() => child.exitCode === null && child.kill("SIGKILL"), 2000).unref();
+  }, options.timeoutMs);
   child.stdout.setEncoding("utf-8").on("data", (s: string) => (stdout += s));
   child.stderr.setEncoding("utf-8").on("data", (s: string) => (stderr += s));
-  child.on("error", (e) => reject(new MachineError("provider-failed", `${program} could not run: ${e.message}`)));
-  child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+  child.on("error", (e) => {
+    if (timer) clearTimeout(timer);
+    reject(new MachineError("provider-failed", `${program} could not run: ${e.message}`));
+  });
+  child.on("close", (code) => {
+    if (timer) clearTimeout(timer);
+    resolve({ code: code ?? 1, stdout, stderr, ...(timedOut ? { timedOut } : {}) });
+  });
 });
 
 export const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

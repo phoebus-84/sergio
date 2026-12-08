@@ -13,7 +13,7 @@ export { DEFAULT_LOCK_WAIT_SECONDS, holdLock, lockCommand, withLock, type HeldLo
 export { shellPath, shellQuote, SSH_FAILED, sshArgs, sshExec, type Exec, type ExecInput, type ExecResult, type SshOptions } from "./ssh.js";
 export * as fields from "./fields.js";
 export {
-  BACKSTOP_MARGIN_SECONDS, checkProvision, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, MAX_LEASE_SECONDS, NAME_PREFIX, runCommand,
+  BACKSTOP_MARGIN_SECONDS, checkProvision, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, MAX_LEASE_SECONDS, NAME_PREFIX, REQUEST_TIMEOUT_MS, runCommand,
   type CommandResult, type CommandRunner, type Created, type HttpClient, type PriceQuote, type ProviderDefinition, type Providers, type Provision,
   type Provisioner, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StartOptions, type StopTarget,
 } from "./provision.js";

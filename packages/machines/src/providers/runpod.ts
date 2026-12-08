@@ -6,12 +6,12 @@
 // The key is read from the environment (Runpod_Api_Key, else RUNPOD_API_KEY)
 // and only ever sent in the Authorization header.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { leftRunning, MachineError } from "../errors.js";
 import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, NAME_PREFIX, realSleep, said,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, NAME_PREFIX, realSleep, REQUEST_TIMEOUT_MS, said,
   type Created, type HttpClient, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StopTarget,
 } from "../provision.js";
 
@@ -66,6 +66,7 @@ interface GpuType {
 interface Pod {
   id?: string;
   name?: string;
+  env?: Record<string, string>;
   cost?: number;
   costPerHr?: number;
   dataCenterId?: string;
@@ -95,9 +96,16 @@ export function runpodKeyFingerprint(key: string): string {
 /** The API base a block names, without a trailing slash. */
 const baseOf = (spec: RunPodProvision) => (spec.api ?? RUNPOD_API).replace(/\/$/, "");
 
+/** A request RunPod did not answer in time: a create's pod may exist all the same. */
+class RequestTimedOut extends MachineError {}
+
+/** The variable a pod's create carries, so a create whose answer was lost can be found again. */
+const CREATE_MARK = "AV_CREATE";
+
 function client(deps: ProvisionerDeps) {
   const fetch: HttpClient = deps.fetch ?? (globalThis.fetch as unknown as HttpClient);
   const env = deps.env ?? process.env;
+  const timeoutMs = deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   /** One request; `using` names the variable whose key to send first (the one the pod was created with). */
   return async (base: string, method: string, path: string, request: { body?: unknown; signal?: AbortSignal; using?: string | undefined } = {}) => {
     const { body, signal } = request;
@@ -105,13 +113,30 @@ function client(deps: ProvisionerDeps) {
     if (!/^https:\/\//i.test(base)) throw new MachineError("provider-failed", `RunPod's API must be an https URL (the key is sent to it), not ${said(base, 80)}`);
     const headers: Record<string, string> = { Authorization: `Bearer ${credential(env, request.using).key}` };
     if (body !== undefined) headers["Content-Type"] = "application/json";
-    const response = await fetch(`${base}${path}`, {
-      method,
-      headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      ...(signal ? { signal } : {}),
-    });
-    const raw = await response.text();
+    // every request has a time of its own (a timer that keeps the process alive while it waits); the caller's signal, when given, cuts it short too
+    const timer = new AbortController();
+    const timeout = timer.signal;
+    const clock = setTimeout(() => timer.abort(new Error(`no answer in ${timeoutMs / 1000} s`)), timeoutMs);
+    let status: number;
+    let raw: string;
+    try {
+      const response = await fetch(`${base}${path}`, {
+        method,
+        headers,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      status = response.status;
+      raw = await response.text();
+    } catch (e) {
+      if (timeout.aborted && !signal?.aborted) {
+        throw new RequestTimedOut("provider-failed", `RunPod did not answer ${method} ${path.split("?")[0]} in ${timeoutMs / 1000} s`, { cause: e });
+      }
+      throw e;
+    } finally {
+      clearTimeout(clock);
+    }
+    const response = { status };
     let json: unknown = null;
     try {
       json = raw ? JSON.parse(raw) : null;
@@ -165,7 +190,7 @@ export function backstopCommand(start: string, maxSeconds: number): string {
   ].join("\n");
 }
 
-function podRequest(spec: RunPodProvision, image: string, type: string, machine: string, publicKey: string, maxSeconds: number) {
+function podRequest(spec: RunPodProvision, image: string, type: string, machine: string, publicKey: string, maxSeconds: number, mark: string) {
   return {
     name: instanceName(machine),
     image,
@@ -182,7 +207,7 @@ function podRequest(spec: RunPodProvision, image: string, type: string, machine:
       ...(spec.minVcpu ? { minVcpuCountPerGpu: spec.minVcpu } : {}),
     },
     ...(spec.regions ? { dataCenterIds: spec.regions } : {}),
-    env: { ...(spec.env ?? {}), ...(spec.graphics ? { NVIDIA_DRIVER_CAPABILITIES: "all" } : {}), PUBLIC_KEY: publicKey },
+    env: { ...(spec.env ?? {}), ...(spec.graphics ? { NVIDIA_DRIVER_CAPABILITIES: "all" } : {}), PUBLIC_KEY: publicKey, [CREATE_MARK]: mark },
   };
 }
 
@@ -217,6 +242,19 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       throw new MachineError("stop-unverified", `RunPod answered 404 for pod ${id} at ${base}, and the list of pods could not be read there (${listed.status}${listed.detail ? `: ${listed.detail}` : ""}): check it in RunPod`);
     }
     return listed.pods.some((p) => p.id === id && !ended(p));
+  };
+
+  /** The pod a create whose answer was lost made after all: named for the machine, carrying the create's mark. Looked for a few times. */
+  const madeAnyway = async (base: string, machine: string, mark: string): Promise<Pod | undefined> => {
+    for (let i = 0; i < 3; i++) {
+      if (i > 0) await sleep(POLL_MS);
+      const listed = await allPods(base).catch(() => null);
+      const found = listed && "pods" in listed
+        ? listed.pods.find((p) => p.id && p.name === instanceName(machine) && p.env?.[CREATE_MARK] === mark && !ended(p))
+        : undefined;
+      if (found) return found;
+    }
+    return undefined;
   };
 
   /**
@@ -311,8 +349,20 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
           log(`runpod: ${type}: lists at ${list} $/h, over maxPerHour ${spec.maxPerHour}; not created`);
           continue;
         }
-        // never aborted: a create RunPod accepted names its pod only in the answer; an abort is honoured once it is recorded
-        const made = await api(base, "POST", "/pods", { body: podRequest(spec, image.id, type, options.machine, options.publicKey, options.maxSeconds ?? DEFAULT_MAX_SECONDS) });
+        // never aborted: a create RunPod accepted names its pod only in the answer; an abort is honoured once it is recorded.
+        // Its own timeout only: then the pod it may have made is looked for by the mark it carries
+        const mark = randomUUID();
+        const made = await api(base, "POST", "/pods", { body: podRequest(spec, image.id, type, options.machine, options.publicKey, options.maxSeconds ?? DEFAULT_MAX_SECONDS, mark) })
+          .catch(async (e: unknown) => {
+            if (!(e instanceof RequestTimedOut)) throw e;
+            log(`runpod: ${type}: ${e.message}; looking for the pod it may have made`);
+            const found = await madeAnyway(base, options.machine, mark);
+            if (!found) {
+              throw new MachineError("provider-failed", `RunPod did not answer the create of a ${type} pod in ${(deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS) / 1000} s, and no pod it made is listed: ` +
+                `check RunPod for a pod named ${instanceName(options.machine)} (leftovers lists one)`, { cause: e });
+            }
+            return { status: 201, json: found as unknown, detail: "" };
+          });
         if (made.status !== 200 && made.status !== 201) {
           priceOnly = false;
           skipped.push({ what: type, reason: `no stock (${made.status}${made.detail ? `: ${made.detail}` : ""})` });

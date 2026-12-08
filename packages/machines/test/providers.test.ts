@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aws, awsProvisioner, BUILT_IN_PROVIDERS, checkProvision, MachineError, runpodProvisioner, type AwsProvision, type Created, type RunPodProvision } from "../src/index.js";
+import { execFileSync } from "node:child_process";
+import { aws, awsProvisioner, BUILT_IN_PROVIDERS, checkProvision, MachineError, runCommand, runpodProvisioner, type AwsProvision, type Created, type RunPodProvision } from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_BASE, RUNPOD_KEY } from "./cloud-fakes.js";
 
 const GPU: RunPodProvision = {
@@ -27,7 +28,8 @@ test("runpod: out of stock goes to the next GPU type; the pod gets the key, a na
   assert.deepEqual(posts.map((r) => (r.body as { gpu: { id: string } }).gpu.id), ["GPU-A", "GPU-B"]);
   const body = posts[1]!.body as Record<string, any>;
   assert.equal(body.name, "av-cloud-gpu");
-  assert.deepEqual(body.env, { HF_HUB_ENABLE_HF_TRANSFER: "1", NVIDIA_DRIVER_CAPABILITIES: "all", PUBLIC_KEY: "ssh-ed25519 AAAA test" });
+  assert.match(body.env.AV_CREATE, /^[0-9a-f-]{36}$/, "a mark of this create, to find its pod should the answer be lost");
+  assert.deepEqual(body.env, { HF_HUB_ENABLE_HF_TRANSFER: "1", NVIDIA_DRIVER_CAPABILITIES: "all", PUBLIC_KEY: "ssh-ed25519 AAAA test", AV_CREATE: body.env.AV_CREATE });
   assert.deepEqual([body.disk, body.gpu.minVcpuCountPerGpu, body.startSsh, body.cloud], [40, 12, true, "SECURE"]);
   // the key travels only in the header
   assert.ok(rp.requests.every((r) => r.auth === `Bearer ${RUNPOD_KEY}` && !JSON.stringify(r.body ?? {}).includes(RUNPOD_KEY)));
@@ -222,7 +224,7 @@ test("runpod: the create request is never aborted; an abort during it records th
     runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).start(GPU, { machine: "g", publicKey: "k", signal: controller.signal, onCreated: (c) => void created.push(c) }),
     /Ctrl-C/,
   );
-  assert.equal(rp.requests.find((r) => r.method === "POST")!.signal, false, "the POST carries no signal");
+  assert.equal(rp.requests.find((r) => r.method === "POST")!.signalObject?.aborted, false, "the caller's abort never reached the POST");
   assert.deepEqual(created.map((c) => c.id), ["pod1"]);
   assert.equal(rp.pods.get("pod1")!.deleted, true);
 });
@@ -448,4 +450,67 @@ test("aws: the key is let in for the block's user too, not only the image's defa
   const launch = ec2.calls.find((c) => c[2] === "run-instances")!;
   const data = launch[launch.indexOf("--user-data") + 1]!;
   assert.match(data, /\nusers:\n  - default\n  - name: "admin"\n    ssh_authorized_keys: \["ssh-ed25519 AAAA op@desk"\]\n/);
+});
+
+test("runpod: a create that does not answer in time is found by the mark it carries, recorded, and goes on", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  rp.hangCreates = 1;
+  const created: Created[] = [];
+  const started = Date.now();
+  const pod = await runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep, requestTimeoutMs: 50 }).start(GPU, { machine: "g", publicKey: "k", onCreated: (c) => void created.push(c) });
+  assert.ok(Date.now() - started < 2000);
+  assert.equal(pod.id, "pod1");
+  assert.deepEqual(created.map((c) => c.id), ["pod1"]);
+  assert.equal(rp.requests.filter((r) => r.method === "POST").length, 1, "never created twice");
+  // nothing found: the error says where to look, and nothing else is created
+  const lost = fakeRunPod();
+  lost.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  lost.hangCreates = 1;
+  const forget: typeof lost.fetch = (url, init) => {
+    const answer = lost.fetch(url, init);
+    if (init.method === "POST") lost.pods.clear(); // the create never took
+    return answer;
+  };
+  await assert.rejects(runpodProvisioner({ fetch: forget, env, sleep: noSleep, requestTimeoutMs: 50 }).start(GPU, { machine: "g", publicKey: "k" }),
+    (e: Error) => code("provider-failed")(e) && /did not answer the create .* in 0.05 s/.test(e.message) && /av-g/.test(e.message));
+  assert.equal(lost.requests.filter((r) => r.method === "POST").length, 1);
+});
+
+test("runpod: every request has a timeout of its own", async () => {
+  const rp = fakeRunPod();
+  const hang: typeof rp.fetch = (_url, init) => new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true }));
+  await assert.rejects(runpodProvisioner({ fetch: hang, env, sleep: noSleep, requestTimeoutMs: 30 }).stop({ id: "pod1", endpoint: RUNPOD_BASE }, GPU),
+    (e: Error) => code("provider-failed")(e) && /RunPod did not answer DELETE \/pods\/pod1 in 0.03 s/.test(e.message));
+});
+
+test("aws: run-instances carries a client token and a timeout; one that times out is asked again with the same token, never launching twice", async () => {
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  ec2.launchTimeouts = 1;
+  const created: Created[] = [];
+  const started = await awsProvisioner({ run: ec2.run, sleep: noSleep }).start(CPU, { machine: "c", onCreated: (c) => void created.push(c) });
+  const launches = ec2.calls.filter((c) => c[2] === "run-instances");
+  assert.equal(launches.length, 2);
+  const tokens = launches.map((c) => c[c.indexOf("--client-token") + 1]);
+  assert.ok(tokens[0] && tokens[0] === tokens[1], "the same client token");
+  assert.equal(ec2.instances.size, 1, "one instance");
+  assert.deepEqual(created.map((c) => c.id), [started.id]);
+  assert.ok((ec2.timeouts.get("run-instances") ?? 0) > 0);
+  // every answer lost: the error names the token, so the instance can be found
+  ec2.launchTimeouts = 3;
+  await assert.rejects(awsProvisioner({ run: ec2.run, sleep: noSleep }).start(CPU, { machine: "c" }), (e: Error) => code("provider-failed")(e) && /client token/.test(e.message));
+  assert.equal(ec2.instances.size, 2, "still one instance for that start");
+});
+
+test("the aws CLI runs in a process group of its own (a terminal's Ctrl-C does not cut a create short), and is stopped at its timeout", { skip: process.platform === "win32" }, async () => {
+  const mine = execFileSync("ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf-8" }).trim();
+  const child = await runCommand("sh", ["-c", "ps -o pgid= -p $$"]);
+  assert.equal(child.code, 0);
+  assert.notEqual(child.stdout.trim(), mine);
+  const started = Date.now();
+  const slow = await runCommand("sleep", ["5"], { timeoutMs: 100 });
+  assert.equal(slow.timedOut, true);
+  assert.notEqual(slow.code, 0);
+  assert.ok(Date.now() - started < 3000);
 });

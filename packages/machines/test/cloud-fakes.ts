@@ -12,10 +12,12 @@ export const RUNPOD_BASE = "https://api.runpod.io/v2";
 
 export interface FakeRunPod {
   fetch: HttpClient;
-  requests: { method: string; path: string; body?: unknown; auth?: string; base: string; signal: boolean }[];
-  pods: Map<string, { name: string; type: string; cost: number; dc: string; polls: number; deleted: boolean; account: string }>;
+  requests: { method: string; path: string; body?: unknown; auth?: string; base: string; signal: boolean; signalObject?: AbortSignal }[];
+  pods: Map<string, { name: string; type: string; cost: number; dc: string; polls: number; deleted: boolean; account: string; env?: Record<string, string> }>;
   /** The keys RunPod knows, each with its account: a key sees only its account's pods. */
   accounts: Map<string, string>;
+  /** Creates that make the pod and then never answer (until the request's signal aborts it). */
+  hangCreates: number;
   /** GPU types that have stock, with their price and data centre. */
   stock: Map<string, { cost: number; dc: string }>;
   /** Polls before a pod gets its direct SSH address. */
@@ -56,12 +58,16 @@ export function fakeRunPod(): FakeRunPod {
     listPrice: new Map(),
     catalogDown: false,
     accounts: new Map([[RUNPOD_KEY, "user_one"]]),
+    hangCreates: 0,
     fetch: async (url, init) => {
       const parsed = new URL(url);
       const path = parsed.pathname.replace(/^\/v2/, "");
       const base = url.slice(0, url.length - path.length - parsed.search.length);
       const body = init.body ? JSON.parse(init.body) : undefined;
-      fake.requests.push({ method: init.method, path, base, signal: !!init.signal, ...(body ? { body } : {}), ...(init.headers.Authorization ? { auth: init.headers.Authorization } : {}) });
+      fake.requests.push({
+        method: init.method, path, base, signal: !!init.signal, ...(init.signal ? { signalObject: init.signal } : {}),
+        ...(body ? { body } : {}), ...(init.headers.Authorization ? { auth: init.headers.Authorization } : {}),
+      });
       const reply = (status: number, json?: unknown) => ({ status, text: async () => (json === undefined ? "" : JSON.stringify(json)) });
       if (base !== RUNPOD_BASE) return reply(404, { error: "no such route" });
       const account = fake.accounts.get((init.headers.Authorization ?? "").replace(/^Bearer /, ""));
@@ -83,16 +89,21 @@ export function fakeRunPod(): FakeRunPod {
         const type = body.gpu.id as string;
         const s = fake.stock.get(type);
         if (!s) return reply(500, { detail: `There are no instances currently available for ${type}` });
-        const pod = { name: body.name, type, cost: s.cost, dc: s.dc, polls: 0, deleted: false, account };
+        const pod = { name: body.name, type, cost: s.cost, dc: s.dc, polls: 0, deleted: false, account, env: body.env as Record<string, string> };
         const podId = `pod${next++}`;
         fake.pods.set(podId, pod);
+        if (fake.hangCreates > 0) {
+          fake.hangCreates--;
+          // made, but the answer never comes
+          return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true }));
+        }
         return reply(201, { id: podId, name: pod.name, cost: pod.cost, dataCenterId: pod.dc, gpu: { id: type, vcpuCount: 16 } });
       }
       // v2: the pod's state is `status`; the list is paginated
       const statusOf = (podId: string, p: { deleted: boolean }) => (p.deleted && fake.terminatedVisible.has(podId) ? "TERMINATED" : "RUNNING");
       if (init.method === "GET" && path === "/pods") {
         const all = [...fake.pods].filter(([podId, p]) => p.account === account && (!p.deleted || fake.terminatedVisible.has(podId)))
-          .map(([podId, p]) => ({ id: podId, name: p.name, cost: p.cost, dataCenterId: p.dc, status: statusOf(podId, p), gpu: { id: p.type } }));
+          .map(([podId, p]) => ({ id: podId, name: p.name, cost: p.cost, dataCenterId: p.dc, status: statusOf(podId, p), gpu: { id: p.type }, env: p.env ?? {} }));
         const from = Number(parsed.searchParams.get("cursor") ?? 0);
         const page = all.slice(from, from + fake.pageSize);
         const next = from + page.length < all.length ? String(from + page.length) : null;
@@ -133,7 +144,7 @@ export interface FakeAws {
   spot: Map<string, Record<string, number>>;
   /** Type@zone pairs with no capacity. */
   full: Set<string>;
-  instances: Map<string, { state: string; zone: string; type: string; machine: string; account?: string }>;
+  instances: Map<string, { state: string; zone: string; type: string; machine: string; account?: string; token?: string }>;
   /** Fail every call as the CLI does without credentials. */
   noCredentials: boolean;
   /** Images (AMIs) the account owns, with their snapshots and tags. */
@@ -150,6 +161,10 @@ export interface FakeAws {
   account: string;
   /** Profiles of the aws CLI, each with its account; no --profile is `account`. */
   profiles: Map<string, string>;
+  /** Launches that start the instance and then time out (the CLI's answer is lost); a retry with the same client token gets the same instance. */
+  launchTimeouts: number;
+  /** The timeouts the provider asked for, by verb. */
+  timeouts: Map<string, number>;
 }
 
 export function fakeAws(): FakeAws {
@@ -165,6 +180,8 @@ export function fakeAws(): FakeAws {
     imageEnds: "available",
     account: "111122223333",
     profiles: new Map(),
+    launchTimeouts: 0,
+    timeouts: new Map(),
     stsFails: false,
     signalled: [],
     sshOpen: true,
@@ -172,6 +189,7 @@ export function fakeAws(): FakeAws {
     run: async (program, args, options) => {
       fake.calls.push([program, ...args]);
       if (options?.signal) fake.signalled.push(args[1]!);
+      if (options?.timeoutMs !== undefined) fake.timeouts.set(args[1]!, options.timeoutMs);
       const ok = (json: unknown) => ({ code: 0, stdout: `${JSON.stringify(json)}\r\n`, stderr: "" });
       const fail = (stderr: string) => ({ code: 254, stdout: "", stderr });
       if (fake.noCredentials) return fail("Unable to locate credentials. You can configure credentials by running \"aws configure\".");
@@ -242,9 +260,16 @@ export function fakeAws(): FakeAws {
         const zone = args.includes("--placement") ? arg("--placement")!.split("=")[1]! : `${region}a`;
         if (fake.full.has(`${type}@${zone}`)) return fail(`An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation: We currently do not have sufficient ${type} capacity in the Availability Zone you requested (${zone}).`);
         const tags = JSON.parse(arg("--tag-specifications")!) as { Tags: { Key: string; Value: string }[] }[];
-        const id = `i-0${next++}`;
-        fake.instances.set(id, { state: "pending", zone, type, machine: tags[0]!.Tags.find((t) => t.Key === "av-machine")!.Value, account: caller });
-        return ok({ Instances: [{ InstanceId: id, Placement: { AvailabilityZone: zone } }] });
+        // idempotent: the same client token gets the instance it already made
+        const token = args.includes("--client-token") ? arg("--client-token")! : undefined;
+        const made = token ? [...fake.instances].find(([, i]) => i.token === token)?.[0] : undefined;
+        const id = made ?? `i-0${next++}`;
+        if (!made) fake.instances.set(id, { state: "pending", zone, type, machine: tags[0]!.Tags.find((t) => t.Key === "av-machine")!.Value, account: caller, ...(token ? { token } : {}) });
+        if (fake.launchTimeouts > 0) {
+          fake.launchTimeouts--;
+          return { code: 124, stdout: "", stderr: "", timedOut: true };
+        }
+        return ok({ Instances: [{ InstanceId: id, Placement: { AvailabilityZone: fake.instances.get(id)!.zone } }] });
       }
       if (verb === "wait") {
         const i = seen(arg("--instance-ids"));

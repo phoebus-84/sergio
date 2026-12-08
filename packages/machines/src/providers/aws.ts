@@ -13,11 +13,12 @@
 // port 22 in (checked before anything is launched) and a key: the EC2 key
 // pair `keyName`, or the caller's public key, given through cloud-init.
 
+import { randomUUID } from "node:crypto";
 import { leftRunning, MachineError } from "../errors.js";
 import { either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, realSleep, runCommand, said,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, realSleep, REQUEST_TIMEOUT_MS, runCommand, said,
   type CommandRunner, type Created, type PriceQuote, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StartOptions,
   type StopTarget,
 } from "../provision.js";
@@ -73,6 +74,8 @@ const NOT_FOUND = /InvalidInstanceID\.NotFound/;
  */
 const NOT_FOUND_GRACE_MS = 120_000;
 const NOT_FOUND_POLL_MS = 10_000;
+/** Times a run-instances whose answer was lost is asked (with its client token). */
+const LAUNCH_TRIES = 3;
 
 /** Errors after which another zone, type or region may still work. */
 const NO_ROOM = /InsufficientInstanceCapacity|InsufficientCapacity|MaxSpotInstanceCountExceeded|SpotMaxPriceTooLow|InstanceLimitExceeded|VcpuLimitExceeded|Unsupported|capacity-not-available/;
@@ -137,10 +140,11 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const log = deps.log ?? (() => undefined);
   const sleep = deps.sleep ?? realSleep;
   const clock = deps.now ?? Date.now;
+  const launchTimeout = deps.requestTimeoutMs ?? 2 * REQUEST_TIMEOUT_MS;
 
-  const aws = async (spec: AwsProvision, region: string, args: string[], signal?: AbortSignal) => {
+  const aws = async (spec: AwsProvision, region: string, args: string[], signal?: AbortSignal, timeoutMs?: number) => {
     const full = [...args, "--region", region, "--output", "json", ...(spec.profile ? ["--profile", spec.profile] : [])];
-    const result = await run("aws", full, signal ? { signal } : {});
+    const result = await run("aws", full, { ...(signal ? { signal } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
     if (result.code !== 0 && NO_CREDENTIALS.test(result.stderr)) {
       throw new MachineError("no-credentials", `the aws CLI has no usable credentials for ${region}: ${said(result.stderr)}`);
     }
@@ -331,8 +335,10 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               skipped.push({ what: where, reason: `costs ${price} $/h, over maxPerHour ${spec.maxPerHour}` });
               continue;
             }
+            // idempotent: asked again with the same token, EC2 answers with the instance it already made
+            const token = randomUUID();
             const args = [
-              "ec2", "run-instances", "--image-id", ami, "--instance-type", type, "--count", "1",
+              "ec2", "run-instances", "--image-id", ami, "--instance-type", type, "--count", "1", "--client-token", token,
               ...(spec.keyName ? ["--key-name", spec.keyName] : []),
               "--security-group-ids", ...spec.securityGroups,
               // powered off from inside (its own timer, or a shutdown), it is deleted, never kept stopped
@@ -349,8 +355,17 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             ];
             if (account === null) account = await callerAccount(spec, region);
             log(`aws: launching ${where} (${market}${price !== undefined ? `, ${price} $/h` : ""})`);
-            // never aborted: a launch AWS accepted names its instance only in the answer; an abort is honoured once it is recorded
-            const launched = await aws(spec, region, args);
+            // never aborted: a launch AWS accepted names its instance only in the answer; an abort is honoured once it is recorded.
+            // Its own timeout only: then it is asked again with the same client token, which never launches a second one
+            let launched = await aws(spec, region, args, undefined, launchTimeout);
+            for (let again = 1; launched.timedOut && again < LAUNCH_TRIES; again++) {
+              log(`aws: run-instances for ${where} did not answer in ${launchTimeout / 1000} s; asking again with its client token`);
+              launched = await aws(spec, region, args, undefined, launchTimeout);
+            }
+            if (launched.timedOut) {
+              throw new MachineError("provider-failed", `aws ec2 run-instances for ${where} did not answer in ${launchTimeout / 1000} s, ${LAUNCH_TRIES} times: ` +
+                `an instance it may have made carries the client token ${token} (describe-instances --filters Name=client-token,Values=${token}), and the ${MACHINE_TAG} tag leftovers lists`);
+            }
             if (launched.code !== 0) {
               const why = NO_ROOM.exec(launched.stderr)?.[0];
               if (!why) throw new MachineError("provider-failed", `aws ec2 run-instances failed for ${where}: ${said(launched.stderr)}`);
