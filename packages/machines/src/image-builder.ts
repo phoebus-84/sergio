@@ -18,7 +18,7 @@
 // recipe belongs to @av/render-worker (which depends on this package, never
 // the other way round): fingerprint = its setup.sh and engine.env.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { MachineError } from "./errors.js";
 import type { Machines } from "./file.js";
@@ -440,7 +440,7 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
       // recorded at once, as unfinished: should the process end before it is available, it is still known, to delete
       let unrecorded: unknown = null;
       try {
-        retireImage(options.record, made, "unfinished", { now });
+        retireImage(options.record, made, "unfinished", { now, building: session.lease.file });
       } catch (e) {
         unrecorded = e;
       }
@@ -553,6 +553,11 @@ export async function deleteRetiredImages(options: DeleteRetiredOptions): Promis
   for (const r of retired) {
     if (r.kept && !options.includeKept) {
       kept.push(r);
+      continue;
+    }
+    // another process's build, waiting for this image: deleting it would fail that build
+    if (r.why === "unfinished" && r.building && existsSync(r.building)) {
+      kept.push({ ...r, problem: `its build may still be running: its builder's lease ${r.building} exists (it goes once that builder is stopped)` });
       continue;
     }
     try {

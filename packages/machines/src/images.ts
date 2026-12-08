@@ -61,6 +61,12 @@ export interface RetiredImage extends ImageRecord {
   problem?: string;
   /** Kept on purpose (a build told `deleteReplaced: false`): `deleteRetiredImages` leaves it unless told `includeKept`. */
   kept?: true;
+  /**
+   * For an unfinished image: the lease file of the builder making it. While
+   * that file exists its build may still be running, and the image is left
+   * alone; it goes once the builder is stopped.
+   */
+  building?: string;
 }
 
 export interface ImagesFile {
@@ -168,12 +174,13 @@ export function retireImage(
   file: string,
   record: ImageRecord,
   why: RetiredImage["why"],
-  options: { problem?: string; now?: () => number; kept?: boolean } = {},
+  options: { problem?: string; now?: () => number; kept?: boolean; building?: string } = {},
 ): RetiredImage {
   return withFileLock(file, () => {
     const body = readImagesFile(file);
     const before = (body.retired ?? []).find((r) => sameImage(r, record));
-    const { retired: _r, why: _w, problem: _p, kept: _k, ...plain } = record as RetiredImage;
+    const { retired: _r, why: _w, problem: _p, kept: _k, building: _b, ...plain } = record as RetiredImage;
+    const building = options.building ?? before?.building;
     // kept once, kept until told otherwise
     const kept = options.kept ?? before?.kept === true;
     // snapshots once recorded are never dropped: they may still bill
@@ -185,6 +192,7 @@ export function retireImage(
       why: before?.why ?? why,
       ...(options.problem ? { problem: options.problem } : {}),
       ...(kept ? { kept: true as const } : {}),
+      ...(building ? { building } : {}),
     };
     writeImagesFile(file, { version: 1, images: body.images, retired: [...(body.retired ?? []).filter((r) => !sameImage(r, record)), entry] });
     return entry;

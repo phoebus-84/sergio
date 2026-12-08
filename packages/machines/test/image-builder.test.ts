@@ -436,3 +436,24 @@ test("a create-image whose answer is lost is found by its name", async () => {
   assert.equal(t.awsCalls("create-image").length, 1, "never made twice");
   assert.equal(built.status === "built" && built.record.image, [...t.ec2.images.keys()][0]);
 });
+
+test("the clean-up leaves alone an unfinished image whose build is still running (its builder's lease exists)", async () => {
+  const t = setup();
+  let cleanedDuring: Awaited<ReturnType<typeof deleteRetiredImages>> | undefined;
+  // another process cleans up while this build waits for its image
+  t.ec2.onCreateImage = () => undefined;
+  const run: CommandRunner = async (program, args, options) => {
+    if (args[1] === "wait" && args[2] === "image-available" && !cleanedDuring) {
+      cleanedDuring = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: t.record, deps: t.options.deps });
+    }
+    return t.ec2.run(program, args, options);
+  };
+  const built = await buildImage({ ...t.options, deps: { ...t.options.deps, run } });
+  assert.equal(built.status, "built");
+  assert.deepEqual(cleanedDuring!.deleted, []);
+  assert.match(cleanedDuring!.kept[0]?.problem ?? "", /build may still be running.*lease/);
+  assert.equal(t.awsCalls("deregister-image").length, 0);
+  // once the builder is gone, an unfinished image left behind is deleted
+  const [entry] = readRetiredImages(t.record);
+  assert.equal(entry, undefined, "the finished image left the retired list");
+});
