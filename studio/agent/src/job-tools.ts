@@ -307,6 +307,8 @@ export interface JobOutcome {
   workSeconds: number;
   /** When it ran on a rented machine: what it was, how long it lived, what it cost, where that was recorded. */
   rented?: Omit<RentedOutcome<unknown>, "result">;
+  /** Cancelled after the executor's work was done, during or before a final step. */
+  cancelled?: true;
 }
 
 /** A rented machine's estimate for a batch: this installation's runs of the job, else the shipped estimate for its planner unit, else the job's guess. */
@@ -426,6 +428,10 @@ export async function runJobBatch(options: {
       units.push(r);
       continue;
     }
+    if (options.signal?.aborted) {
+      units.push({ ...r, final: { ok: false, error: "cancelled before its final step" } });
+      continue;
+    }
     log(`final step of ${r.id} here`);
     const final: FinalResult = await finalStep(job, unit, join(staging, r.id), options.signal).catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
     units.push({ ...r, final, ...(final.file ? { outputs: [...r.outputs, final.file] } : {}) });
@@ -448,6 +454,7 @@ export async function runJobBatch(options: {
   return {
     runId, job: job.name, executor: executor.name, kind: executor.kind, units, ok, failed: units.length - ok, lanes: result.lanes,
     startSeconds: Math.round(result.startSeconds), workSeconds: Math.round(result.workSeconds), ...(rented ? { rented } : {}),
+    ...(options.signal?.aborted ? { cancelled: true as const } : {}),
   };
 }
 
@@ -686,11 +693,13 @@ export function registerJobTools(pi: ExtensionAPI): void {
           save(libraryRoot, record);
         },
       }).then((outcome) => {
-        Object.assign(record, { state: outcome.failed === 0 ? "done" : outcome.ok === 0 ? "failed" : "done", finished: new Date().toISOString(), outcome });
+        // a cancel after the executor's work (in a final step) still ends the run cancelled
+        const state = outcome.cancelled || runSignal.aborted ? "cancelled" : outcome.failed === 0 ? "done" : outcome.ok === 0 ? "failed" : "done";
+        Object.assign(record, { state, finished: new Date().toISOString(), outcome });
         return record;
       }, (e: unknown) => {
         const said = e instanceof Error ? e.message : String(e);
-        Object.assign(record, { state: cancel.signal.aborted ? "cancelled" : "failed", finished: new Date().toISOString(), error: said });
+        Object.assign(record, { state: runSignal.aborted ? "cancelled" : "failed", finished: new Date().toISOString(), error: said });
         return record;
       }).finally(() => {
         save(libraryRoot, record);

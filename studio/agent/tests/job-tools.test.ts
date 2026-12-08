@@ -269,6 +269,23 @@ describe.skipIf(!usable)("where a batch runs", () => {
     expect(readdirSync(marks)).toEqual([]);
   });
 
+  it("a cancel during the final step is reported as cancelled, not done", async () => {
+    write("chan/kits/talk/jobs/finale.job.yaml", JOB.replace("name: shout", "name: finale")
+      .replace('command: "cat part.bin {{output}}/{{id}}.txt > {{final}}"', 'command: "touch ../final-started; sleep 5; cat part.bin > {{final}}"'));
+    const call = new AbortController();
+    const started = join(root, ".render", "job-runs", "run-1", "staging", "final-started");
+    const watch = setInterval(() => existsSync(started) && call.abort(), 25);
+    try {
+      const answer = await tools().execute("1", { job: "finale", units: units(1), executor: "local", wait: true, approvedLocalShell: true }, call.signal);
+      expect(answer.details.state).toBe("cancelled");
+      expect(answer.details.outcome.units[0].final).toMatchObject({ ok: false });
+    } finally {
+      clearInterval(watch);
+    }
+    expect(existsSync(started)).toBe(true);
+    expect(JSON.parse(readFileSync(join(root, ".render", "job-runs", "run-1", "run.json"), "utf-8")).state).toBe("cancelled");
+  });
+
   it("a fixed workstation over ssh: its GPU lock held for a GPU job, the run's folder removed there, nothing installed on its system", async () => {
     write("chan/kits/talk/jobs/glow.job.yaml", JOB.replace("name: shout", "name: glow").replace("role: heavy-cpu", "role: heavy-gpu"));
     const answer = await tools().execute("1", { job: "glow", units: units(2), executor: "desk", wait: true });
