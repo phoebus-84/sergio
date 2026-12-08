@@ -39,6 +39,7 @@ import { CLIP_NAME, resolveRig } from "./rig-source.js";
 import { THROUGH_MARK, throughText } from "./rig-sheet-tools.js";
 import { guardEpisodePath, guardPath } from "./trust-guards.js";
 import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
+import { stageShotFrames } from "./shot-frames.js";
 import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords, type Line } from "./face-shots.js";
 import { restFrame } from "@av/face";
 
@@ -397,14 +398,16 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       // Refused here, before Blender is started and a work folder made.
       stageSettings({ ...request, outputDir: "" });
 
-      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal);
+      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal, { channel: params.channel, series: params.series });
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { shotId: params.shotId } });
-      say(`Staging ${players.map((player) => player.name).join(", ")}${setShown ? ` on ${setShown}` : ""} in Blender${where.kind === "machine" ? ` on ${where.machine.name}` : ""}…`);
+      say(`Staging ${players.map((player) => player.name).join(", ")}${setShown ? ` on ${setShown}` : ""} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
       const work = mkdtempSync(join(tmpdir(), "stage-shot-"));
       try {
         const shot = { ...request, outputDir: join(work, "shot") };
         const { report, mediaPath, machine } = await runBlenderAt(where, "stage-shot", shot, () => stageShot(shot, signal ? { signal } : {}), {
-          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], ...(signal ? { signal } : {}), onLog: say,
+          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
+          // on a rented machine, what its estimate counts: the shot's own length
+          ...(where.kind === "rented" ? { frames: stageShotFrames(request) } : {}),
         });
         mkdirSync(videoDir, { recursive: true });
         copyFileSync(mediaPath, videoFull);

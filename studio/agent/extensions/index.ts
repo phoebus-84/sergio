@@ -18,6 +18,8 @@ import { registerWanTools } from "../src/wan-tools.js";
 import { registerFlux3MaxTools } from "../src/flux3-max-tools.js";
 import { registerAvatarTools } from "../src/avatar-tools.js";
 import { registerBlenderTools } from "../src/blender-tools.js";
+import { registerRentedMachineTools } from "../src/rented-tools.js";
+import { registerJobTools } from "../src/job-tools.js";
 import { registerArchiveTools } from "../src/archive-tools.js";
 import { registerMapillaryTools } from "../src/mapillary-tools.js";
 import { registerSourceTools } from "../src/source-tools.js";
@@ -322,6 +324,8 @@ export default function (pi: ExtensionAPI): void {
   registerWanTools(pi);
   registerAvatarTools(pi);
   registerBlenderTools(pi);
+  registerRentedMachineTools(pi);
+  registerJobTools(pi);
   registerArchiveTools(pi);
   registerMapillaryTools(pi);
   registerSourceTools(pi);

@@ -163,9 +163,9 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
             .map((file) => ({ name: file.slice(clipPrefix.length).replace(/\.glb$/i, ""), path: join(home, file) }))
             .slice(0, Math.max(0, RIG_SHEET_LIMITS.clips - (params.actions?.length ?? 0)));
 
-      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal);
+      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal, { channel: params.channel, series: params.series });
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { rigPath: params.rigPath } });
-      say(`Posing ${params.rigPath} in Blender${where.kind === "machine" ? ` on ${where.machine.name}` : ""}…`);
+      say(`Posing ${params.rigPath} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
       const work = mkdtempSync(join(tmpdir(), "rig-sheet-"));
       try {
         const sheet = {
@@ -173,7 +173,7 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
           ...(params.faces ? { faces: params.faces } : {}), ...(params.poses ? { poses: params.poses } : {}), ...(params.actions ? { actions: params.actions } : {}),
         };
         const { report, outputDir, machine } = await runBlenderAt(where, "rig-sheet", sheet, () => rigSheet(sheet, { signal }), {
-          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], ...(signal ? { signal } : {}), onLog: say,
+          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
         });
 
         // The sheets are views of the rig, remade whenever asked: the last ones are replaced.

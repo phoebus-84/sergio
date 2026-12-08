@@ -1,0 +1,438 @@
+// A rented machine's lease: a file written the moment the provider says the
+// machine exists and removed only once the provider says it is gone, so a
+// machine left running (a crash, a lost network) is always found again by
+// `leftovers`, which also asks each provider for the instances it tagged as
+// ours. `withRentedMachine` starts one, runs the work, and always deletes it,
+// also on an error or Ctrl-C, reporting what it cost (seconds × price).
+//
+// The caller names the state directory (the library's .render/leases); this
+// package reads no environment for it.
+
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { MachineError } from "./errors.js";
+import { findMachine, type Machine, type Machines } from "./file.js";
+import { findImage, readImages, readRetiredImages, type ChosenImage, type RetiredImage } from "./images.js";
+import { realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
+import { provisionerFor } from "./providers.js";
+import { sshExec, type Exec } from "./ssh.js";
+
+export interface Lease {
+  machine: string;
+  provider: string;
+  id: string;
+  type: string;
+  region?: string;
+  /** The API base it was created through (RunPod): it is stopped through the same one. */
+  endpoint?: string;
+  pricePerHour: number;
+  /** When the provider said it exists (ISO time): billing runs from about then. */
+  started: string;
+  /** Who started it: a run, a job id. */
+  owner?: string;
+  /**
+   * What the caller keeps with the machine, as it gave it (`RentOptions.meta`):
+   * the studio keeps the budget reservation that pays for it, so whoever stops
+   * a machine left running settles its real cost there.
+   */
+  meta?: Record<string, unknown>;
+  /** Set once the provider gave it. */
+  address?: RentedAddress;
+  /** The image it started from; `stale` when a recorded image's fingerprint is not the one asked for. */
+  image?: ChosenImage & { stale?: boolean };
+  /** The lease file. */
+  file: string;
+}
+
+export interface LeaseOptions {
+  /** Where leases are kept (the library's .render/leases). */
+  stateDir: string;
+  deps?: ProvisionerDeps;
+  providers?: Providers;
+  now?: () => number;
+}
+
+export interface RentOptions extends LeaseOptions {
+  owner?: string;
+  /** Written into the lease as it is (JSON), from the moment the provider says the machine exists. No secrets. */
+  meta?: Record<string, unknown>;
+  /** The SSH public key the machine lets in; default ~/.ssh/id_ed25519.pub, else id_rsa.pub. */
+  publicKey?: string;
+  signal?: AbortSignal;
+  /**
+   * This installation's prepared images (the library's .render/images.json),
+   * used when the block's image is "auto" or absent: the record for the
+   * provider, the place and `recipe` (default the machine's name). With
+   * `fingerprint`, a recorded image built from something else is reported
+   * stale (it is still used: rebuilding or updating it is the caller's call).
+   */
+  images?: { file: string; recipe?: string; fingerprint?: string };
+  /**
+   * The most seconds the machine may live. `startRented` gives it to the
+   * provider as a backstop (on AWS the instance powers itself off, and so is
+   * deleted, a little after it); `withRentedMachine` enforces it: past it the
+   * work's signal is aborted with `time-limit`, the machine deleted, and the
+   * call rejects with `time-limit`.
+   */
+  maxSeconds?: number;
+}
+
+export interface Rented {
+  machine: Machine;
+  lease: Lease;
+  address: RentedAddress;
+  started: Started;
+}
+
+export interface StopReport {
+  seconds: number;
+  /** Dollars: seconds × the price per hour the provider charged. */
+  cost: number;
+}
+
+const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]/g, "_");
+
+/** The public key this machine's ssh offers, as RunPod wants it. */
+export function defaultPublicKey(home = homedir()): string | undefined {
+  for (const name of ["id_ed25519.pub", "id_rsa.pub"]) {
+    const file = path.join(home, ".ssh", name);
+    if (existsSync(file)) return readFileSync(file, "utf-8").trim();
+  }
+  return undefined;
+}
+
+/** The rented machine `name`, or why it cannot be rented. */
+export function rentedMachine(machines: Machines, name: string): Machine {
+  const machine = findMachine(machines, name);
+  if (!machine) throw new MachineError("no-machine", `there is no machine "${name}"${machines.file ? ` in ${machines.file}` : ""}`);
+  if (!machine.provision) throw new MachineError("not-rented", `${machine.name} is not rented (it has no provision block)`);
+  return machine;
+}
+
+function writeLease(dir: string, lease: Omit<Lease, "file">): Lease {
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${safe(lease.machine)}-${safe(lease.id)}.json`);
+  const temp = `${file}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(lease, null, 2)}\n`);
+  renameSync(temp, file);
+  return { ...lease, file };
+}
+
+/** The leases in `stateDir`: machines started and not yet seen gone. */
+export function readLeases(stateDir: string): Lease[] {
+  if (!existsSync(stateDir)) return [];
+  const leases: Lease[] = [];
+  for (const name of readdirSync(stateDir).filter((n) => n.endsWith(".json")).sort()) {
+    const file = path.join(stateDir, name);
+    try {
+      const body = JSON.parse(readFileSync(file, "utf-8")) as Omit<Lease, "file">;
+      if (body && typeof body.id === "string" && typeof body.provider === "string") leases.push({ ...body, file });
+    } catch {
+      // a lease that does not parse is still a machine that may be running: report it by its name
+      leases.push({ machine: name.replace(/-[^-]*\.json$/, ""), provider: "unknown", id: name.replace(/\.json$/, ""), type: "unknown", pricePerHour: 0, started: "", file });
+    }
+  }
+  return leases;
+}
+
+/**
+ * Starts the rented machine `name`: the lease is written as soon as the
+ * provider says it exists, and the address added once it has one. A start
+ * that fails after that deletes the machine before the error is thrown.
+ */
+export async function startRented(machines: Machines, name: string, options: RentOptions): Promise<Rented> {
+  const machine = rentedMachine(machines, name);
+  const spec = machine.provision!;
+  const provisioner = provisionerFor(spec, options.deps, options.providers);
+  const now = options.now ?? Date.now;
+  const publicKey = options.publicKey ?? defaultPublicKey();
+  const records = options.images ? readImages(options.images.file) : [];
+  const recipe = options.images?.recipe ?? machine.name;
+  const imageFor = (place: string) => {
+    const found = findImage(records, { provider: spec.provider, place, recipe });
+    return found ? { id: found.image, fingerprint: found.fingerprint } : undefined;
+  };
+  let lease: Lease | null = null;
+  const record = (created: Created) => {
+    lease = writeLease(options.stateDir, {
+      machine: machine.name,
+      provider: spec.provider,
+      id: created.id,
+      type: created.type,
+      ...(created.region ? { region: created.region } : {}),
+      ...(created.endpoint ? { endpoint: created.endpoint } : {}),
+      pricePerHour: created.pricePerHour,
+      started: new Date(now()).toISOString(),
+      ...(options.owner ? { owner: options.owner } : {}),
+      ...(options.meta ? { meta: options.meta } : {}),
+    });
+  };
+  let started: Started;
+  try {
+    started = await provisioner.start(spec, {
+      machine: machine.name,
+      ...(publicKey ? { publicKey } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.maxSeconds !== undefined ? { maxSeconds: options.maxSeconds } : {}),
+      onCreated: record,
+      imageFor,
+    });
+  } catch (e) {
+    const left = lease as Lease | null;
+    if (left) {
+      try {
+        await provisioner.stop(stopTarget(left), spec);
+        rmSync(left.file, { force: true });
+      } catch (stopError) {
+        throw new MachineError("lease-left", `${machine.name} did not start (${message(e)}) and could not be deleted (${message(stopError)}); its lease stays in ${left.file}`);
+      }
+      // the provider could not delete it, this second try did: nothing is left
+      if (e instanceof MachineError && e.code === "lease-left") throw new MachineError("provider-failed", `${e.message}; it was deleted on a second try`);
+    }
+    throw e;
+  }
+  if (!lease) record(started);
+  const { file: _file, ...body } = lease as unknown as Lease;
+  const stale = started.image.source === "recorded" && options.images?.fingerprint !== undefined && started.image.fingerprint !== options.images.fingerprint;
+  const full = writeLease(options.stateDir, {
+    ...body,
+    pricePerHour: started.pricePerHour,
+    address: started.address,
+    image: { ...started.image, ...(stale ? { stale } : {}) },
+  });
+  return { machine, lease: full, address: started.address, started };
+}
+
+/** Deletes a leased machine, waits until the provider says it is gone, removes its lease, and says what it cost. */
+export async function stopRented(machines: Machines, lease: Lease, options: LeaseOptions): Promise<StopReport> {
+  const machine = rentedMachine(machines, lease.machine);
+  const provisioner = provisionerFor(machine.provision!, options.deps, options.providers);
+  await provisioner.stop(stopTarget(lease), machine.provision!);
+  rmSync(lease.file, { force: true });
+  rmSync(knownHostsFile(lease), { force: true });
+  const seconds = Math.max(0, ((options.now ?? Date.now)() - Date.parse(lease.started)) / 1000);
+  return { seconds, cost: (seconds * lease.pricePerHour) / 3600 };
+}
+
+/** What a provider needs to stop a leased machine. */
+function stopTarget(lease: Lease): StopTarget {
+  return {
+    id: lease.id,
+    ...(lease.region ? { region: lease.region } : {}),
+    ...(lease.endpoint ? { endpoint: lease.endpoint } : {}),
+    ...(lease.started ? { started: lease.started } : {}),
+  };
+}
+
+/** The known-hosts file a lease's ssh uses: a new machine, a new file. */
+export function knownHostsFile(lease: Lease): string {
+  return lease.file.replace(/\.json$/, ".known_hosts");
+}
+
+export interface Leftovers {
+  /** Leases still on disk: machines started and not seen gone. */
+  leases: Lease[];
+  /** What the providers list as ours and still alive; `leased` when a lease names it. */
+  instances: (RentedInstance & { provider: string; leased: boolean })[];
+  /** Prepared images retired and not yet shown deleted (they still bill): with `images`, the record's retired list. */
+  images: RetiredImage[];
+  /** Providers that could not be asked, and why. */
+  problems: string[];
+}
+
+/** Every rented machine that may still be running: by lease, and by what each provider lists as ours; with `images`, the prepared images retired and not yet deleted. */
+export async function leftovers(machines: Machines, options: LeaseOptions & { images?: string }): Promise<Leftovers> {
+  const leases = readLeases(options.stateDir);
+  let images: RetiredImage[] = [];
+  const problems: string[] = [];
+  try {
+    images = options.images ? readRetiredImages(options.images) : [];
+  } catch (e) {
+    problems.push(`${options.images}: ${message(e)}`);
+  }
+  const instances: Leftovers["instances"] = [];
+  const asked = new Set<string>();
+  for (const machine of machines.machines) {
+    if (!machine.provision) continue;
+    // one listing per provider and place: two machines of one account in one region list the same instances
+    const key = JSON.stringify([machine.provision.provider, machine.provision.region ?? null, machine.provision.regions ?? null, machine.provision.profile ?? null]);
+    if (asked.has(key)) continue;
+    asked.add(key);
+    try {
+      const provisioner = provisionerFor(machine.provision, options.deps, options.providers);
+      for (const i of await provisioner.list(machine.provision)) {
+        if (instances.some((x) => x.provider === machine.provision!.provider && x.id === i.id)) continue;
+        instances.push({ ...i, provider: machine.provision.provider, leased: leases.some((l) => l.provider === machine.provision!.provider && l.id === i.id) });
+      }
+    } catch (e) {
+      problems.push(`${machine.name} (${machine.provision.provider}): ${message(e)}`);
+    }
+  }
+  return { leases, instances, images, problems };
+}
+
+/** What the work gets: the machine, its address, an Exec that reaches it, and a signal aborted on Ctrl-C. */
+export interface RentedSession extends Rented {
+  /** `user@host`, for `exec`. */
+  destination: string;
+  exec: Exec;
+  signal: AbortSignal;
+}
+
+export interface SignalSource {
+  on(signal: NodeJS.Signals, listener: (signal: NodeJS.Signals) => void): unknown;
+  off(signal: NodeJS.Signals, listener: (signal: NodeJS.Signals) => void): unknown;
+  listenerCount(signal: NodeJS.Signals): number;
+}
+
+export interface WithRentedOptions extends RentOptions {
+  /** The Exec for the machine's address; default ssh with the lease's port and its own known-hosts file. */
+  ssh?: (address: RentedAddress, lease: Lease) => Exec;
+  /**
+   * Wait until `true` runs over SSH before the work: up to `sshTries` tries,
+   * `sshIntervalMs` apart, and no longer than `sshWaitSeconds` in all.
+   * Default 100 tries, 3 s, 600 s; 0 tries skips it.
+   */
+  sshTries?: number;
+  sshIntervalMs?: number;
+  sshWaitSeconds?: number;
+  /** Where Ctrl-C and termination come from; default the process. */
+  signals?: SignalSource;
+  /** Called after the machine is deleted on a signal nobody else listens to; default process.exit. */
+  exit?: (code: number) => void;
+  /**
+   * Told, before the process exits on a signal, that a machine could not be
+   * shown deleted (its lease stays): the error would otherwise die with the
+   * process. Default: a line on stderr.
+   */
+  report?: (line: string) => void;
+  /** Told the cost once the machine is gone. */
+  onStopped?: (report: StopReport & { lease: Lease }) => void;
+}
+
+const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+/**
+ * Starts the rented machine `name`, runs `work` on it, and deletes it
+ * whatever happens: on success, on a throw, on Ctrl-C or termination (the
+ * work's signal is aborted and the machine deleted at once; then, if nothing
+ * else listens to that signal, the process exits as it would have), and past
+ * `maxSeconds` (the work's signal is aborted, the machine deleted at once, and
+ * the call rejects with `time-limit` without waiting for work that ignores its
+ * signal). A machine that cannot be shown gone is an error naming its lease,
+ * never silence: also when the process is about to exit on a signal.
+ */
+export async function withRentedMachine<T>(
+  machines: Machines,
+  name: string,
+  work: (session: RentedSession) => Promise<T>,
+  options: WithRentedOptions,
+): Promise<{ result: T } & StopReport & { lease: Lease }> {
+  const maxSeconds = options.maxSeconds;
+  if (maxSeconds !== undefined && !(Number.isFinite(maxSeconds) && maxSeconds > 0)) {
+    throw new MachineError("time-limit", `maxSeconds must be a positive number of seconds, not ${String(maxSeconds)}`);
+  }
+  const signals = options.signals ?? process;
+  const exit = options.exit ?? ((code: number) => process.exit(code));
+  const report = options.report ?? ((line: string) => void process.stderr.write(`${line}\n`));
+  const now = options.now ?? Date.now;
+  const controller = new AbortController();
+  const outer = options.signal;
+  const onOuter = () => controller.abort(outer?.reason);
+  outer?.addEventListener("abort", onOuter, { once: true });
+  if (outer?.aborted) controller.abort(outer.reason);
+
+  let rented: Rented | null = null;
+  let stopping: Promise<StopReport> | null = null;
+  const stopOnce = () => (stopping ??= stopRented(machines, rented!.lease, options).then((stopped) => {
+    options.onStopped?.({ ...stopped, lease: rented!.lease });
+    return stopped;
+  }));
+  const leaseLeft = (cause: unknown, stopError: unknown) => new MachineError(
+    "lease-left",
+    `${cause === null ? "" : `${message(cause)}; and `}${name} (${(rented as Rented).lease.id}) could not be shown deleted: ${message(stopError)}; its lease stays in ${(rented as Rented).lease.file}`,
+  );
+  let caught: NodeJS.Signals | null = null;
+  let exited = false;
+  /** On a signal: unhook, say what was left running, and exit as the process would have (unless someone else listens). */
+  const leave = (failure?: unknown) => {
+    if (!caught || exited) return;
+    exited = true;
+    for (const s of SIGNALS) signals.off(s, onSignal);
+    if (signals.listenerCount(caught) === 0) {
+      if (failure instanceof MachineError && failure.code === "lease-left") report(`${caught}: ${failure.message}`);
+      exit(caught === "SIGINT" ? 130 : caught === "SIGHUP" ? 129 : 143);
+    }
+  };
+  function onSignal(signal: NodeJS.Signals) {
+    if (caught) return;
+    caught = signal;
+    controller.abort(new MachineError("interrupted", `${signal}: deleting ${name}`));
+    // the work may not listen to its signal: the machine goes now, not when the work returns
+    if (rented) stopOnce().then(() => leave(), (stopError) => leave(leaseLeft(null, stopError)));
+  }
+  for (const s of SIGNALS) signals.on(s, onSignal);
+
+  // the time limit: aborts the work and deletes the machine at once, like a signal, but the call rejects
+  let timedOut: MachineError | null = null;
+  let onTimeout: (e: MachineError) => void = () => undefined;
+  const late = new Promise<never>((_, reject) => (onTimeout = reject));
+  late.catch(() => undefined);
+  const timer = maxSeconds === undefined ? null : setTimeout(() => {
+    timedOut = new MachineError("time-limit", `${name} ran past maxSeconds (${maxSeconds} s): its work was stopped and the machine deleted`);
+    controller.abort(timedOut);
+    if (rented) stopOnce().catch(() => undefined);
+    onTimeout(timedOut);
+  }, maxSeconds * 1000);
+  // not unref'd: while a machine is rented the limit must fire, even when nothing else keeps the process alive
+  // (work waiting on a remote answer has no handle of its own); the finally below clears it
+  const inTime = <R>(step: Promise<R>): Promise<R> => (timer ? Promise.race([step, late]) : step);
+
+  let failure: unknown = null;
+  try {
+    // not raced: a start the limit (or a signal) aborts deletes what it made before it throws
+    rented = await startRented(machines, name, { ...options, signal: controller.signal });
+    const destination = `${rented.address.user}@${rented.address.host}`;
+    const exec = options.ssh
+      ? options.ssh(rented.address, rented.lease)
+      : sshExec({ port: rented.address.port, knownHostsFile: knownHostsFile(rented.lease), connectTimeoutSeconds: 20 });
+    const tries = options.sshTries ?? 100;
+    const until = now() + (options.sshWaitSeconds ?? 600) * 1000;
+    for (let i = 0; i < tries; i++) {
+      controller.signal.throwIfAborted();
+      const answer = await exec(destination, "true", { signal: controller.signal }).catch(() => ({ code: 255 }));
+      if (answer.code === 0) break;
+      if (i === tries - 1 || now() >= until) {
+        throw new MachineError("provider-failed", `${name} (${rented.lease.id}) did not answer over SSH at ${destination}:${rented.address.port}${now() >= until ? ` in ${options.sshWaitSeconds ?? 600} s` : ""}`);
+      }
+      await (options.deps?.sleep ?? realSleep)(options.sshIntervalMs ?? 3000);
+    }
+    const result = await inTime(work({ ...rented, destination, exec, signal: controller.signal }));
+    if (timedOut) throw timedOut;
+    const stopped = await stopOnce();
+    return { result, ...stopped, lease: rented.lease };
+  } catch (e) {
+    // past the limit, whatever the work threw on its aborted signal, the reason is the limit (a machine left running says more)
+    const cause = timedOut && !(e instanceof MachineError && e.code === "lease-left") ? timedOut : e;
+    failure = cause;
+    if (rented) {
+      try {
+        await stopOnce();
+      } catch (stopError) {
+        failure = leaseLeft(cause, stopError);
+        throw failure;
+      }
+    }
+    throw cause;
+  } finally {
+    if (timer) clearTimeout(timer);
+    outer?.removeEventListener("abort", onOuter);
+    if (caught) leave(failure);
+    else for (const s of SIGNALS) signals.off(s, onSignal);
+  }
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

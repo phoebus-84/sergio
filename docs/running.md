@@ -225,6 +225,113 @@ answers over SSH (with ssh's reason when it does not), its system, cores and
 Blender, and where each role goes. A file that does not validate is an error,
 with the field's path, in every tool that reads it.
 
+### Rented machines and default executors
+
+A machine with a `provision` block is rented: a RunPod pod or an AWS instance
+started for one call and deleted after it
+([ADR-0060](adr/0060-disposable-machines-run-batches-on-request.md),
+`packages/machines/README.md` for the block). It has no `ssh`, is never chosen
+by `prefer`, and its `blender` role needs no `bin` (its engine installs the
+Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
+`"graphics": true`.
+
+```json
+"cloud-gpu": {
+  "provision": { "provider": "runpod", "gpuTypes": ["NVIDIA GeForce RTX 4090", "NVIDIA RTX PRO 4000 Blackwell"],
+                 "baseImage": "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404", "diskGb": 40, "minVcpu": 8,
+                 "graphics": true, "maxPerHour": 1.0 },
+  "roles": { "blender": { "eeveeProcesses": 3, "cyclesProcesses": 1 } }
+}
+```
+
+- **Naming it.** The Blender tools take it as `machine` (`pva_blender_render`
+  with `batch` renders several scenes on one machine). The tool states the
+  estimate (start + work, from this library's measured runs in
+  `.render/rented-speeds.json`, else a conservative first guess) at the
+  machine's `maxPerHour`, reserves it in the unit's budget and refuses when it
+  does not fit; then it starts the machine, installs the engine, runs the
+  batch (Eevee scenes side by side, `eeveeProcesses`, default 3; Cycles one at a
+  time), brings every result back checked, deletes the machine also on an
+  error or Ctrl-C, and settles what it really cost.
+- **The budget.** Every rented run, whatever the job, is a `machine.rent`
+  spend in the unit's ledger, with its provider, machine, type, region,
+  seconds, price per hour, job and units: `pva_budget_status` lists them under
+  `rentedMachines`. A run tied to no unit goes to the library's own ledger
+  (`.render/spend`, budget from `budget:` in `.render/settings.yaml`), which
+  `pva_budget_status` reports when called without channel, series and episode.
+  The reservation is also the run's time limit: past what it buys at the
+  machine's cap (plus a tenth) the work is stopped and the machine deleted.
+- **Leftovers.** A start writes a lease in `.render/leases` and a verified
+  stop removes it. `pva_capability_status` lists leases and every instance the
+  providers list as ours, with age and cost so far; `pva_rented_machines`
+  lists them and stops a lease the studio started. A machine a run could not
+  show deleted keeps its reservation open (counted against the budget), named
+  in its lease; stopping it settles its real cost there.
+- **Default executors.** Where a job runs when the call does not say, by job
+  type: `executors:` in the series' `settings.yaml` (a film's scene), then the
+  channel's (a film), then `library/.render/executors.json`:
+
+  ```yaml
+  # series settings.yaml
+  executors:
+    blender: cloud-gpu      # a machine of the machines file, or local
+  ```
+
+  ```json
+  { "executors": { "blender": "local", "speech": "local", "render": "local" } }
+  ```
+
+  The call's own `machine` wins; with no setting the tool keeps its routing
+  (`prefer.<role>`, else here). Nothing in code names a default machine. A
+  setting that names a rented machine starts it on every such call, so set one
+  only when the operator wants that work rented.
+
+### Declared jobs on any executor
+
+A job a channel kit or the studio declares once in a `<name>.job.yaml` runs a
+batch of units here, on a fixed workstation or on a rented machine with
+`pva_run_job` ([ADR-0060](adr/0060-disposable-machines-run-batches-on-request.md),
+phase 2b-3; the format is `parseJob` in `packages/machines/src/jobs.ts`).
+
+```yaml
+name: ace-songs
+role: heavy-gpu                       # the machine needs this role
+planner: { unit: ace-song }           # the job type of the planner's estimates
+params: { config: { required: true } }
+kitRoot: ".."                         # the kit, from this file's folder
+install:                              # nothing about a machine in it
+  apt: [ffmpeg]                       # installed only on a rented machine; checked elsewhere
+  git: [{ repo: "https://github.com/comfyanonymous/ComfyUI.git", ref: master, dir: ComfyUI }]
+  kit: [tools/ace_gen.py]
+  services: [{ name: comfyui, command: "…", ready: "curl -sf …/system_stats" }]
+inputs: ["{{config}}"]                # globs in the unit's folder; "!glob" excludes
+command: "{{python}} {{kit}}/tools/ace_gen.py {{config}} && …"
+outputs: ["**/*.flac"]                # or { glob, keep, stream: end|stable|listed, list, remove }
+parallelism: { processes: 2 }         # or auto from cpusPerProcess / gpuMemoryGbPerProcess
+final: { command: "…{{final}}", output: "{{id}}.mp4" }   # here, after the unit
+```
+
+- **Where they are found.** By name: `<channel>/jobs/`, `<channel>/kits/<kit>/jobs/`,
+  then `studio/agent/jobs/` (`liveportrait-video`); or by path in the library.
+  References for a CPU long render and an ACE batch: `studio/agent/jobs/examples/`.
+- **The run.** The machine is probed (cores, a container's CPU quota, GPU memory)
+  for its lanes and threads per process (OMP/BLAS/OpenCV capped, so processes do
+  not fight); the install runs while the inputs go in up to four tar streams;
+  the units run side by side; each result comes back as soon as it is ready and
+  never overwrites a file; the final step runs here. On a fixed workstation the
+  job's environment (`~/.sergio-jobs/env/<job>-<hash>`) stays for the next run
+  and the run's folder is removed; on a rented machine `runRented` deletes it.
+  Commands are POSIX shell: `local` needs bash (Git's on Windows, or
+  `AVG_JOB_SHELL`).
+- **The choice.** `executor`, else `executors.<job name>`, then
+  `executors.<role>` in the settings. With none the tool runs nothing and
+  returns the plan: time and cost per executor from
+  `.render/executor-measurements.json` (written by every run), the shipped
+  estimates and the job's own `estimate`.
+- **Money.** A rented run is checked against the budget before it starts, goes
+  through the same reservation and settlement as the Blender tools, and runs in
+  the background (`action: "status"` with its `runId`).
+
 ### Render memory
 
 A render opens one Chrome tab per worker, each holding the frame's pictures

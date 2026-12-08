@@ -42,6 +42,9 @@ export function parseProbe(stdout: string): Pick<MachineProbe, "system" | "cores
 /** Asks `machine` what it is. Never throws: an unreachable machine is a result. */
 export async function probeMachine(exec: Exec, machine: Machine, options: { signal?: AbortSignal } = {}): Promise<MachineProbe> {
   const base = { name: machine.name, ssh: machine.ssh };
+  if (machine.provision) {
+    return { ...base, reachable: false, reason: `rented (${machine.provision.provider}): it exists only while a tool that names it runs` };
+  }
   try {
     const run = await exec(machine.ssh, probeCommand(machine), options.signal ? { signal: options.signal } : {});
     if (run.code === SSH_FAILED) {
