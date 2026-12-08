@@ -38,6 +38,13 @@ function readJson(path: string): Record<string, unknown> | null {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; }
 }
 
+function sha256Of(path: string): string | null {
+  try { return createHash("sha256").update(readFileSync(path)).digest("hex"); } catch { return null; }
+}
+
+/** A clip as the sheet keeps it: a clip file played is named, beside the rig, with the bytes it was. */
+type SheetClip = RigSheetReport["clips"][number] & { file?: string; sha256?: string };
+
 /** A pose that pulled the surface further than a sound rig does. Not said of a body too coarse to tell. */
 export function pulled(strain: RigStrain, edges: number): boolean {
   if (edges < RIG_STRAIN_MARKS.fromEdges) return false;
@@ -127,7 +134,7 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
       "Puts the body in known poses — for a two-legged body: arms up, arms down, reach, step, wide, head turn, bow; for any other, each of its largest limbs swung, or poses of your own — " +
       "and renders every pose from the front, three-quarter and the side on one sheet beside the rig (<rig>.poses.png). " +
       "Plays clips over six moments each (<rig>.clip.<name>.sheet.png), eight a sheet: the clip files pva_rig_model left beside the rig, unless you name others, and clips inside the rig named in `actions`. " +
-      "A clip played on an earlier sheet of the same rig file keeps its sheet, so the others can be played on another and a release takes them all. " +
+      "A clip played on an earlier sheet of the same rig file keeps its sheet while the clip is the file it played, so the others can be played on another and a release takes them all. " +
       "Measures how far each pose pulled the surface out of shape (edges strained, edges torn) and marks the poses that went further than a sound rig does; " +
       "for a two-legged body it also finds, in each pose and through each clip, a part that goes into another it is not joined to — a hand into the head, the body or the other hand, a leg through the other — and says how deep and when: a motion made for other proportions does that. Writes it all to <rig>.sheet.json. " +
       "Open the sheet and read it: the numbers say where to look, not whether the character still looks right. " +
@@ -175,6 +182,8 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
           }))
         : beside.slice(0, Math.max(0, RIG_SHEET_LIMITS.clips - (params.actions?.length ?? 0)));
       const rigSha256 = createHash("sha256").update(readFileSync(rigFull)).digest("hex");
+      // The bytes of each clip file as Blender is given them: what its sheet shows.
+      const played = new Map(clips.map((clip) => [clip.name, { file: relative(home, clip.path), sha256: sha256Of(clip.path) }]));
 
       const where = await placeBlender(LIBRARY_ROOT, params.machine, signal);
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { rigPath: params.rigPath } });
@@ -191,10 +200,13 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
 
         // The sheets are views of the rig, remade whenever asked: the last ones are replaced. A clip
         // an earlier sheet of the same file, facing the same way, played, and this one did not, keeps
-        // its sheet: a sheet plays eight clips, and a release takes what every sheet of its rig played.
+        // its sheet while the clip is still the bytes it played: a sheet plays eight clips, and a
+        // release takes what every sheet of its rig played.
         const before = readJson(join(home, `${base}.sheet.json`));
         const earlier = before?.rigSha256 === rigSha256 && before.faces === (params.faces ?? "+z") && Array.isArray(before.clips)
-          ? (before.clips as RigSheetReport["clips"]).filter((clip) => !report.clips.some((now) => now.name === clip.name) && typeof clip.sheet === "string" && existsSync(join(home, clip.sheet)))
+          ? (before.clips as SheetClip[]).filter((clip) => !report.clips.some((now) => now.name === clip.name)
+            && typeof clip.sheet === "string" && existsSync(join(home, clip.sheet))
+            && typeof clip.file === "string" && typeof clip.sha256 === "string" && sha256Of(join(home, clip.file)) === clip.sha256)
           : [];
         for (const file of readdirSync(home)) {
           if (earlier.some((clip) => clip.sheet === file)) continue;
@@ -211,7 +223,10 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
         const kept: RigSheetReport = {
           ...report,
           poses: { ...report.poses, sheet: posesFile },
-          clips: report.clips.map((clip) => ({ ...clip, sheet: clipFiles[clip.name]! })),
+          clips: report.clips.map((clip): SheetClip => {
+            const file = clip.from === "file" ? played.get(clip.name) : undefined;
+            return { ...clip, sheet: clipFiles[clip.name]!, ...(file?.sha256 ? { file: file.file, sha256: file.sha256 } : {}) };
+          }),
         };
         const sheetPath = join(home, `${base}.sheet.json`);
         writeFileSync(sheetPath, `${JSON.stringify({

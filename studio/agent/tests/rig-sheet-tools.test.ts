@@ -9,6 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RigSheetReport } from "@av/blender/rig-sheet";
@@ -168,6 +169,25 @@ describe("pva_rig_sheet", () => {
     await run({ rigPath: "assets/models/figure.glb", clips: ["assets/models/figure.clip.c10.glb"] });
     expect(played()).toEqual(["c10"]);
     expect(sheets()).toBe(1);
+  });
+
+  it("keeps an earlier sheet of a clip only while the clip is the file it played", async () => {
+    writeFileSync(join(models, "figure.glb"), "RIG");
+    const names = Array.from({ length: 10 }, (_, i) => `c${String(i + 1).padStart(2, "0")}`);
+    for (const name of names) writeFileSync(join(models, `figure.clip.${name}.glb`), `clip ${name}`);
+    const sheet = () => JSON.parse(readFileSync(join(models, "figure.sheet.json"), "utf8")) as { clips: { name: string; file?: string; sha256?: string }[] };
+
+    await run({ rigPath: "assets/models/figure.glb" });
+    // Each clip file played is named in the sheet with the bytes it was.
+    expect(sheet().clips.find((clip) => clip.name === "c01")).toMatchObject({ file: "figure.clip.c01.glb", sha256: createHash("sha256").update("clip c01").digest("hex") });
+
+    // c01 is carried to the rig again: the sheet of it was of other bytes, and is not kept.
+    writeFileSync(join(models, "figure.clip.c01.glb"), "clip c01, carried again");
+    const lines = (await run({ rigPath: "assets/models/figure.glb", clips: ["assets/models/figure.clip.c09.glb"] })).content[0]!.text.split("\n");
+    expect(lines).toContain("   played on earlier sheets of this rig, and kept: c02, c03, c04, c05, c06, c07, c08");
+    expect(lines).toContain("   clips beside the rig not played: c01, c10 — play them on another sheet of this rig, in `clips` (8 a sheet): a release keeps what every sheet of it played");
+    expect(sheet().clips.map((clip) => clip.name).sort()).toEqual(["c02", "c03", "c04", "c05", "c06", "c07", "c08", "c09"]);
+    expect(existsSync(join(models, "figure.clip.c01.sheet.png"))).toBe(false);
   });
 
   it("lists the bones of a body it could not read, so poses can be written for it", async () => {

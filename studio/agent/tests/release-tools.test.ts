@@ -237,6 +237,18 @@ describe("pva_release_model", () => {
     expect(lines).toContain("   left out: running (not played on the rig's sheet), walking (its skeleton is not this rig's)");
   });
 
+  it("releases a clip only as the bytes its sheet played, when the sheet says which they were", async () => {
+    const record = JSON.parse(readFileSync(join(models, "guide.sheet.json"), "utf8"));
+    for (const clip of record.clips) Object.assign(clip, { file: `guide.clip.${clip.name}.glb`, sha256: sha256(readFileSync(join(models, `guide.clip.${clip.name}.glb`))) });
+    put("guide.sheet.json", JSON.stringify(record));
+    // The walk is carried to the rig again after its sheet: nobody has seen this one.
+    put("guide.clip.walking.glb", clipOf("walk, carried again"));
+    await expect(release({ clips: ["walking"] })).rejects.toThrow("the clip walking is not the file its sheet played: it changed since, or the sheet played another file of that name. Run pva_rig_sheet with it, look at guide.clip.walking.sheet.png, then release it");
+    const lines = (await release()).content[0]!.text.split("\n");
+    expect(lines).toContain("   actions: wave");
+    expect(lines).toContain("   left out: running (not played on the rig's sheet), walking (changed since it was played on the rig's sheet)");
+  });
+
   it("refuses what it cannot place: no such file, no such character, a form of another medium", async () => {
     await expect(release({ modelPath: "assets/models/none.glb" })).rejects.toThrow("Model not found: assets/models/none.glb");
     await expect(release({ modelPath: "../../../../../outside.glb" })).rejects.toThrow();

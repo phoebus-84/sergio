@@ -126,7 +126,8 @@ interface SheetRecord {
   rigSha256?: string;
   rig?: { edges?: number; skeleton?: "biped" | "unknown" };
   poses?: { sheet?: string; list?: { name: string; strained: number; torn: number }[] };
-  clips?: { name: string; from?: string; sheet?: string; seconds?: number; travel?: number }[];
+  /** `sha256`: the bytes of the clip file the sheet played, when the sheet says (sheets made before it was recorded do not). */
+  clips?: { name: string; from?: string; sheet?: string; seconds?: number; travel?: number; sha256?: string }[];
 }
 
 const readJson = <T,>(path: string): T | null => {
@@ -237,7 +238,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       "Copies it into characters/<id>/forms/<form>/<release>/ with its clips, its pose sheets, the records of what made each and a form.json that says what was done; " +
       "gives the character the form (rig-3d for a body with a skeleton, model-3d for one without) with what it can do, and records the release with the hash of every file. " +
       "A rig is refused when its exam fails, and when it was not posed: run pva_rig_sheet first and look at the sheet. " +
-      "A clip is released as an action only when a sheet of that rig played it (a sheet plays eight: play the others on another); the others are left out and named. " +
+      "A clip is released as an action only when a sheet of that rig played it, as the file it played (a sheet plays eight: play the others on another); the others are left out and named. " +
       "A model with no skeleton must be told which way it `faces` (look at its preview); a rig from pva_rig_model faces +z. " +
       "The character is found as a cast finds one: in the episode's series, then in its channel, or another owner's as owner/id. " +
       "Then cast it (pva_cast) and film it by its role (pva_rig_shot { role }).",
@@ -339,13 +340,25 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         : [];
       const played = new Map((sheet?.clips ?? []).filter((clip) => clip.from !== "rig").map((clip) => [clip.name, clip]));
       const wasPlayed = (name: string) => played.has(name) && Boolean(played.get(name)!.sheet) && existsSync(join(home, played.get(name)!.sheet!));
-      const asked = params.clips ?? beside.filter(wasPlayed);
+      // A clip whose sheet says which bytes it played is released only as those bytes: one carried
+      // to the rig again since, or another file of that name played, was never seen as it is now.
+      const changed = (name: string) => {
+        const was = played.get(name)?.sha256;
+        return typeof was === "string" && was !== sha256(readFileSync(join(home, `${clipPrefix}${name}.glb`)));
+      };
+      const asked = params.clips ?? beside.filter((name) => wasPlayed(name) && !changed(name));
       const leftOut: { name: string; why: string }[] = [];
       for (const name of new Set(asked)) {
         if (!beside.includes(name)) throw new Error(`the rig has no clip named ${name}: ${shown(join(home, `${clipPrefix}${name}.glb`))} is not there` + (beside.length ? `. It has: ${beside.join(", ")}` : ""));
         if (!wasPlayed(name)) throw new Error(`the clip ${name} was not played on the rig's sheet: run pva_rig_sheet, look at ${clipPrefix}${name}.sheet.png, then release it`);
+        if (changed(name)) throw new Error(`the clip ${name} is not the file its sheet played: it changed since, or the sheet played another file of that name. Run pva_rig_sheet with it, look at ${clipPrefix}${name}.sheet.png, then release it`);
       }
-      if (params.clips === undefined) for (const name of beside) if (!wasPlayed(name)) leftOut.push({ name, why: "not played on the rig's sheet" });
+      if (params.clips === undefined) {
+        for (const name of beside) {
+          if (!wasPlayed(name)) leftOut.push({ name, why: "not played on the rig's sheet" });
+          else if (changed(name)) leftOut.push({ name, why: "changed since it was played on the rig's sheet" });
+        }
+      }
       const rigJoints = rigged ? jointNames(bytes).join("\n") : "";
       const rigRecord = readJson<{ modelPath?: string; engine?: string; skinning?: string; provider?: string; model?: string; clips?: { name: string }[] }>(join(home, `${base}.provenance.json`));
       const cameWithRig = new Set((rigRecord?.clips ?? []).map((clip) => clip.name));
