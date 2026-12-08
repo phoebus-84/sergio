@@ -138,6 +138,31 @@ test("LIVE: on a stage, two faces speak in turn, each mouth measured apart, and 
   assert.ok(Math.max(...b.face!.turned) > Math.max(...a.face!.turned) + 20, `a ${a.face!.turned.join(",")}; b ${b.face!.turned.join(",")}`);
 });
 
+test("LIVE: a head turned to look is turned in the picture, also on a body whose clips key the head", live, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "face-stage-look-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = faceHead(root, true);
+  const { faceDir } = await makeFace({ path, outputDir: join(root, "face"), tile: 128 });
+  const { moves: _m, ...mouth } = MOUTHS.D;
+  const line = Array.from({ length: 12 }, (): FaceFrame => ({ ...restFrame(), v: "D", mouth }));
+  // b nods (its clip keys its head), then says its line: looking at a beside it, or ahead.
+  const shot = async (looks: boolean) => (await stageShot({
+    outputDir: join(root, looks ? "looks" : "ahead"), width: 192, height: 108, fps: 12, samples: 1, camera: { view: "front", framing: "full", follow: false },
+    players: [
+      { name: "a", path, at: [-0.5, 0], does: [{ seconds: 2 }] },
+      { name: "b", path, at: [0.5, 0], face: { files: faceFiles(faceDir), rest: restFrame() }, does: [{ clip: path }, { says: { frames: line }, ...(looks ? { looks: "a" } : {}) }] },
+    ],
+  })).report.players[1]!.face!;
+  const ahead = await shot(false);
+  const looking = await shot(true);
+  assert.ok(looking.head.yaw < -40, `b's head turned ${looking.head.yaw}°`);
+  // The mouth is measured in a render: turned 40° and more away from the camera, it is seen smaller.
+  // A turn made after the clips were played, and played again by the render, would leave it as big.
+  const mean = (areas: number[]) => areas.slice(18).reduce((sum, x) => sum + x, 0) / areas.slice(18).length;
+  assert.ok(mean(ahead.areas) > 0, `b's mouth unseen ahead: ${ahead.areas.join(",")}`);
+  assert.ok(mean(looking.areas) < 0.85 * mean(ahead.areas), `b's open mouth looking ${looking.areas.slice(18).join(",")}; ahead ${ahead.areas.slice(18).join(",")}`);
+});
+
 test("LIVE: a face turned away is not seen saying its line, and a line longer than its clip makes the act as long", live, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "face-stage-away-"));
   t.after(() => rm(root, { recursive: true, force: true }));

@@ -1278,6 +1278,9 @@ def main():
             put(plan, moment)
             for limb, found in plan["limbs"].items():
                 plan["arm"].pose.bones[TIP + limb].constraints["reach"].influence = reaching(plan, limb, moment)[1]
+        for plan in faced:
+            # The last frame's head turn is let go: the turn is made again from where the clips put the head.
+            anatomy.free(plan["arm"])
         scene.frame_set(first_frame + index)
         now["graph"] = bpy.context.evaluated_depsgraph_get()
         skins.cache_clear()
@@ -1330,6 +1333,8 @@ def main():
                 turn = turn_of(plan, moment)
                 anatomy.turn(plan["arm"], bone, UP, yaw)
                 anatomy.turn(plan["arm"], bone, spin(turn) @ SIDE, -pitch)
+                # Keyed above the clips, or the render, which plays them again, would undo it.
+                anatomy.hold(plan["arm"], bone, first_frame + index, plan["player"]["name"])
             face["turned"] = tuple(n if abs(n) > abs(o) else o for n, o in zip((yaw, pitch), face["turned"]))
         scene.render.filepath = str(OUT / "frames" / f"{index + 1:06d}.png")
         bpy.ops.render.render(write_still=True)
@@ -1364,6 +1369,8 @@ def main():
             render.resolution_x, render.resolution_y, scene.eevee.taa_render_samples, scene.view_settings.view_transform = keep[:4]
             for plan in faced:
                 plan["face"]["head"].matrix_basis = plan["face"]["base"]
+    for plan in faced:
+        anatomy.free(plan["arm"])
 
     if place is not None and pulled["to"] is not None:
         moved = f"the camera was brought in front of the set's wall, from {pulled['from']:.2f} m to {pulled['to']:.2f} m of what it films"

@@ -111,6 +111,31 @@ def turn(arm, bone, axis, degrees):
     bpy.context.view_layer.update()
 
 
+def hold(arm, bone, frame, name):
+    """Keep a bone as it is now at this frame, in the render too: keyed in an action that plays above
+    the body's clips. A render plays the clips again, and gives every bone a clip or standing keys
+    the clip's pose back: a turn made from here after the frame was set would not be in the picture.
+    `free` lets go of it before the next frame is set."""
+    data = arm.animation_data_create()
+    action = bpy.data.actions.get(f"held.{name}") or bpy.data.actions.new(f"held.{name}")
+    keep = bone.matrix_basis.copy()
+    data.action = action
+    if getattr(data, "action_slot", "none") is None and getattr(action, "slots", None):
+        data.action_slot = action.slots[0]
+    data.action_blend_type = "REPLACE"
+    data.action_influence = 1.0
+    bone.matrix_basis = keep
+    turns = {"QUATERNION": "rotation_quaternion", "AXIS_ANGLE": "rotation_axis_angle"}.get(bone.rotation_mode, "rotation_euler")
+    for path in ("location", turns, "scale"):
+        bone.keyframe_insert(path, frame=frame, group=bone.name)
+
+
+def free(arm):
+    """Let go of what `hold` kept: the body's clips alone pose it at the next frame."""
+    if arm.animation_data:
+        arm.animation_data.action = None
+
+
 def elevation(arm, roles, side, name, sign):
     """How far above the horizontal an upper arm points, in degrees: -90 hangs, 0 is out to the side."""
     upper = roles[f"upperArm.{name}"]
