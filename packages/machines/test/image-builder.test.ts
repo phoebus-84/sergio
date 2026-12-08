@@ -265,8 +265,14 @@ test("deleteReplaced: false keeps the replaced image; one of another account is 
   assert.deepEqual(a.status === "built" && a.replaced, { image: "ami-0old0000001", deleted: false, snapshots: [] });
   assert.ok(kept.ec2.images.has("ami-0old0000001"));
   assert.equal(kept.awsCalls("deregister-image").length, 0);
-  // kept, so still recorded: retired, to delete later
-  assert.deepEqual(readRetiredImages(kept.record).map((r) => [r.image, r.why]), [["ami-0old0000001", "replaced"]]);
+  // kept, so still recorded: retired and marked kept, which the later clean-up leaves alone unless told
+  assert.deepEqual(readRetiredImages(kept.record).map((r) => [r.image, r.why, r.kept]), [["ami-0old0000001", "replaced", true]]);
+  const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: kept.record, deps: kept.options.deps });
+  assert.deepEqual([cleaned.deleted, cleaned.kept.map((r) => r.image)], [[], ["ami-0old0000001"]]);
+  assert.ok(kept.ec2.images.has("ami-0old0000001"), "the clean-up keeps the image the build was told to keep");
+  const asked = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: kept.record, deps: kept.options.deps, includeKept: true });
+  assert.deepEqual(asked.deleted.map((d) => d.image), ["ami-0old0000001"]);
+  assert.ok(!kept.ec2.images.has("ami-0old0000001"));
 
   const other = setup();
   withOld(other, "999988887777");

@@ -59,6 +59,8 @@ export interface RetiredImage extends ImageRecord {
   why: "replaced" | "unfinished";
   /** Why it is not deleted yet, when a deletion was tried. */
   problem?: string;
+  /** Kept on purpose (a build told `deleteReplaced: false`): `deleteRetiredImages` leaves it unless told `includeKept`. */
+  kept?: true;
 }
 
 export interface ImagesFile {
@@ -162,11 +164,18 @@ export function recordImage(file: string, record: ImageRecord, now = Date.now): 
 }
 
 /** Adds an image to the retired list (or updates its entry, e.g. with why it is not deleted yet). */
-export function retireImage(file: string, record: ImageRecord, why: RetiredImage["why"], options: { problem?: string; now?: () => number } = {}): RetiredImage {
+export function retireImage(
+  file: string,
+  record: ImageRecord,
+  why: RetiredImage["why"],
+  options: { problem?: string; now?: () => number; kept?: boolean } = {},
+): RetiredImage {
   return withFileLock(file, () => {
     const body = readImagesFile(file);
     const before = (body.retired ?? []).find((r) => sameImage(r, record));
-    const { retired: _r, why: _w, problem: _p, ...plain } = record as RetiredImage;
+    const { retired: _r, why: _w, problem: _p, kept: _k, ...plain } = record as RetiredImage;
+    // kept once, kept until told otherwise
+    const kept = options.kept ?? before?.kept === true;
     // snapshots once recorded are never dropped: they may still bill
     const snapshots = [...new Set([...(before?.snapshots ?? []), ...(plain.snapshots ?? [])])];
     const entry: RetiredImage = {
@@ -175,6 +184,7 @@ export function retireImage(file: string, record: ImageRecord, why: RetiredImage
       retired: before?.retired ?? new Date((options.now ?? Date.now)()).toISOString(),
       why: before?.why ?? why,
       ...(options.problem ? { problem: options.problem } : {}),
+      ...(kept ? { kept: true as const } : {}),
     };
     writeImagesFile(file, { version: 1, images: body.images, retired: [...(body.retired ?? []).filter((r) => !sameImage(r, record)), entry] });
     return entry;

@@ -328,7 +328,9 @@ export interface BuildImageOptions extends Omit<WithRentedOptions, "images"> {
   /**
    * Delete the image this one replaces (and its snapshots) once the new one is
    * available. Default true. Until it is shown deleted it stays in the
-   * record's retired list (`deleteRetiredImages` deletes it later).
+   * record's retired list (`deleteRetiredImages` deletes it later). False
+   * keeps it: retired and marked `kept`, which `deleteRetiredImages` leaves
+   * alone unless told `includeKept`.
    */
   deleteReplaced?: boolean;
   imageMakers?: ImageMakers;
@@ -493,7 +495,11 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
       result.replaced = { image: old.image, deleted: false, snapshots: [], ...(problem ? { problem } : {}) };
       if (problem) retireImage(options.record, old, "replaced", { problem, now });
     };
-    if (options.deleteReplaced === false) keep();
+    if (options.deleteReplaced === false) {
+      // kept on purpose: recorded, so it is still known, and marked, so no clean-up deletes it unasked
+      retireImage(options.record, old, "replaced", { kept: true, now });
+      result.replaced = { image: old.image, deleted: false, snapshots: [] };
+    }
     else if (!sameAccount) {
       keep(!old.account || !record.account
         ? `its account or this one is unknown (${old.account ?? "not recorded"} / ${record.account ?? "not read"}): not deleted`
@@ -525,6 +531,8 @@ export interface DeleteRetiredOptions {
   deps?: ProvisionerDeps;
   imageMakers?: ImageMakers;
   now?: () => number;
+  /** Delete also the images a build was told to keep (`deleteReplaced: false`); default false. */
+  includeKept?: boolean;
 }
 
 /**
@@ -543,6 +551,10 @@ export async function deleteRetiredImages(options: DeleteRetiredOptions): Promis
   if (!makerOf) return { deleted, kept: retired };
   const maker = makerOf(options.deps ?? {});
   for (const r of retired) {
+    if (r.kept && !options.includeKept) {
+      kept.push(r);
+      continue;
+    }
     try {
       const removed = await maker.remove(
         spec,
