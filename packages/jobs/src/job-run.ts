@@ -18,14 +18,12 @@ import { spawn } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { Readable, type Writable } from "node:stream";
-import { MachineError } from "./errors.js";
+import { MachineError, SSH_FAILED, type Exec, type ExecResult, type ExecutorKind } from "@av/machines";
 import {
   envName, globBase, globToRegExp, installScript, lanesFor, parseFacts, PROBE_COMMAND, pullScript, relativeFolder, remotePath, runScript, selectedBy, unitAmount,
   unitCommand, unitInputs, unitParams, placeholdersIn,
   type JobDeclaration, type JobOutput, type Lanes, type MachineFacts, type RunPaths,
 } from "./jobs.js";
-import type { ExecutorKind } from "./plan.js";
-import { SSH_FAILED, type Exec, type ExecResult } from "./ssh.js";
 import { fileSink, memorySink, tarStream, TarReader, type TarSink, type TarSource } from "./tar.js";
 
 /** One unit of a batch, as the caller gives it: where its inputs are here and where its results go. */

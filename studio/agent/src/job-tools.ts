@@ -3,7 +3,7 @@
 // phase 2b-3)
 // ---------------------------------------------------------------------------
 // A channel kit (or the studio) declares a job once, in a `<name>.job.yaml`
-// (@av/machines' parseJob says what it holds): install recipe, inputs,
+// (@av/jobs' parseJob says what it holds): install recipe, inputs,
 // command per unit, outputs, lanes, planner unit, final step. This tool runs
 // a batch of its units where the call (or a default) says:
 //
@@ -60,10 +60,12 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load as loadYaml } from "js-yaml";
 import {
-  checkRented, defaultKitBoundary, fill, finalCommand, findMachine, holdLock, installFingerprint, LOCAL, localShellExec, parseJob, planBatch, prepareBatch, profilesFor,
-  readEstimates, readLeases, readMeasurements, recordMeasurement, runJobOn, uniquePath,
-  type BatchPlan, type BatchUnit, type Exec, type ExecutorProfile, type JobDeclaration, type JobRunResult, type JobTarget, type Lease, type Machine, type PreparedBatch,
-  type UnitResult,
+  checkRented, defaultKitBoundary, fill, finalCommand, installFingerprint, localShellExec, parseJob, prepareBatch, runJobOn, uniquePath,
+  type BatchUnit, type JobDeclaration, type JobRunResult, type JobTarget, type PreparedBatch, type UnitResult,
+} from "@av/jobs";
+import {
+  findMachine, holdLock, LOCAL, planBatch, profilesFor, readEstimates, readLeases, readMeasurements, recordMeasurement,
+  type BatchPlan, type Exec, type ExecutorProfile, type Lease, type Machine,
 } from "@av/machines";
 import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, toMicros } from "@studio/contracts/src/budget.mjs";
 import { channelPath, episodePath } from "@studio/contracts/src/layout.mjs";

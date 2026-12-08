@@ -10,9 +10,10 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { test } from "node:test";
 import {
-  checkRented, doubleQuoted, fileSink, globBase, paramValueProblem, placeholderContexts, placeholdersInQuotes, relativeFolder, rentedProblems, lanesFor, MachineError, memorySink, parseFacts, parseJob, pullScript, realCores, runScript, selectedBy, selectFiles, splitStreams,
+  checkRented, doubleQuoted, fileSink, globBase, paramValueProblem, placeholderContexts, placeholdersInQuotes, relativeFolder, rentedProblems, lanesFor, memorySink, parseFacts, parseJob, pullScript, runScript, selectedBy, selectFiles, splitStreams,
   finalCommand, tarStream, TarReader, uniquePath, unitAmount, unitCommand, unitInputs, unitParams, installScript,
 } from "../src/index.js";
+import { MachineError, realCores } from "@av/machines";
 
 const tmp = () => mkdtempSync(path.join(tmpdir(), "machines-jobs-"));
 

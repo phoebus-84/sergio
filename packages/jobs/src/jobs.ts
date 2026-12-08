@@ -56,9 +56,7 @@
 // kit or channel holding its jobs/ folder): job-run.ts checks it.
 
 import { createHash } from "node:crypto";
-import { MachineError } from "./errors.js";
-import { shellQuote } from "./ssh.js";
-import { parseCpuFacts, REAL_CPUS_COMMAND, realCores } from "./cpus.js";
+import { MachineError, parseCpuFacts, REAL_CPUS_COMMAND, realCores, shellQuote } from "@av/machines";
 
 export const JOB_ROLES = ["heavy-cpu", "heavy-gpu"] as const;
 export type JobRole = (typeof JOB_ROLES)[number];
@@ -1134,8 +1132,6 @@ export function parseFacts(stdout: string): MachineFacts {
   }
   return { ...parseCpuFacts(stdout), gpuMemoryGb };
 }
-
-export { realCores };
 
 const THREAD_VARIABLES = ["OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS", "OPENCV_FOR_THREADS_NUM", "VECLIB_MAXIMUM_THREADS"];
 

@@ -79,6 +79,7 @@ jobs:
           - packages/video-composer
           - packages/remotion-composer
           - packages/machines
+          - packages/jobs
           - packages/render-worker
           - packages/strudel
           - studio/contracts

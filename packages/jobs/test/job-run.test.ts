@@ -10,7 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkS
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { defaultJobShell, localShellExec, MachineError, parseJob, prepareBatch, runJobOn, selectFiles, type Exec, type JobTarget } from "../src/index.js";
+import { MachineError, type Exec } from "@av/machines";
+import { defaultJobShell, localShellExec, parseJob, prepareBatch, runJobOn, selectFiles, type JobTarget } from "../src/index.js";
 
 const shell = defaultJobShell();
 const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && shopt -s globstar"], { encoding: "utf-8" }).status === 0;

@@ -322,7 +322,7 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
 A job a channel kit or the studio declares once in a `<name>.job.yaml` runs a
 batch of units here, on a fixed workstation or on a rented machine with
 `pva_run_job` ([ADR-0060](adr/0060-disposable-machines-run-batches-on-request.md),
-phase 2b-3; the format is `parseJob` in `packages/machines/src/jobs.ts`).
+phase 2b-3; the format is `parseJob` in `packages/jobs/src/jobs.ts`, whose README says it in prose).
 Declared jobs are for a kit's own tools: the studio's engines (ComfyUI,
 Blender, Remotion, speech) run through their own tools, which take `machine`.
 

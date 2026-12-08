@@ -10,7 +10,7 @@
 
 import { closeSync, createReadStream, openSync, rmSync, statSync, writeSync } from "node:fs";
 import { Writable } from "node:stream";
-import { MachineError } from "./errors.js";
+import { MachineError } from "@av/machines";
 
 const BLOCK = 512;
 const ZERO = Buffer.alloc(BLOCK);
