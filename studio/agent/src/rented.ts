@@ -30,6 +30,9 @@
 //      units, unit, lease;
 //   6. records the run's start and per-unit times, for the next estimate.
 //
+// Ctrl-C deletes the machine (withRentedMachine) and the process exits only
+// once the run has settled what the machine lived.
+//
 // A machine that could not be shown deleted may still be billing: its
 // reservation (each payer's, for a batch) is not settled at the estimate but
 // left open (counted against the budget), and the lease keeps where it is
@@ -477,6 +480,11 @@ export async function settleLeftover(libraryRoot: string, lease: Lease, report: 
 /** Errors that mean no machine was ever created: nothing was billed. */
 const NEVER_STARTED = new Set(["no-capacity", "over-price", "no-credentials", "unknown-provider", "not-rented", "no-machine", "bad-machines-file"]);
 
+/** How long an exit waits for a run whose machine is gone to settle its cost (a local write). */
+export const RENTED_SETTLE_WAIT_MS = 30_000;
+/** How long an exit waits when the machine is not shown gone yet (a second Ctrl-C while it is deleted): the run's reservation stays open. */
+const RENTED_LEAVE_WAIT_MS = 2_000;
+
 /** The rent options the tools use; tests replace the provider and SSH through setMachineDeps({ rent }). */
 function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> {
   return { stateDir: join(libraryRoot, LEASES_RELATIVE), ...(machineDeps().rent ?? {}) };
@@ -558,6 +566,23 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
     }, { onLedgerError });
   };
 
+  // On a signal nobody else listens to, withRentedMachine exits the process once the machine is deleted:
+  // not before this run has settled what it lived. A second exit (a second signal) is at once.
+  const exitNow = options.exit ?? ((code: number) => process.exit(code));
+  let pendingExit: { code: number; timer: NodeJS.Timeout } | null = null;
+  let exited = false;
+  const exitOnce = (code: number) => {
+    if (exited) return;
+    exited = true;
+    if (pendingExit) clearTimeout(pendingExit.timer);
+    exitNow(code);
+  };
+  const exitAfterSettling = (code: number) => {
+    if (pendingExit) return exitOnce(code);
+    // the machine shown gone: settling is a local write; else it may still be deleting, and the reservation stays open
+    pendingExit = { code, timer: setTimeout(() => exitOnce(code), stopped ? RENTED_SETTLE_WAIT_MS : RENTED_LEAVE_WAIT_MS) };
+  };
+
   const perform = async (spends: SpendCall[]): Promise<Whole> => {
     for (const s of spends) s.sending();
     spends.forEach((s, i) => run.onReserved?.(s.reserveId, payers[i]!.unitName));
@@ -580,6 +605,7 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
         meta: { spend: shared ? paidBy : paidBy[0] },
         images: { file: join(run.libraryRoot, IMAGES_RELATIVE), recipe: run.recipe ?? run.job, ...(run.fingerprint ? { fingerprint: run.fingerprint } : {}) },
         onStopped: (report) => void (stopped = report),
+        exit: exitAfterSettling,
       });
       return { value: { ok: true as const, done }, usd: done.cost, providerRequestId: done.lease.id, detail: settleDetail(done.lease, done, { ok: true }) };
     } catch (e) {
@@ -604,7 +630,13 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
     }
   };
 
-  const outcome = (await nest(0, [])).value;
+  let outcome: Outcome;
+  try {
+    outcome = (await nest(0, [])).value;
+  } finally {
+    // settled (or left open, said): the process may exit now, as the signal asked
+    if (pendingExit) exitOnce((pendingExit as { code: number }).code);
+  }
 
   if (!outcome.ok) {
     const e = outcome.error;
