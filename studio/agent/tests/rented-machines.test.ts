@@ -223,7 +223,9 @@ describe("every rented run goes through one door: budget before, real cost after
     await expect(runRented({
       libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate, approvedUsd: 0.0003,
       work: (s) => new Promise((_, reject) => {
-        clock += 2_000;
+        clock += 500;
+        s.ready();
+        clock += 1_500;
         s.signal.addEventListener("abort", () => { aborted = true; reject(s.signal.reason); });
       }),
     })).rejects.toThrow(/ran past maxSeconds .*it ran past what its ceiling of \$0\.0003 buys \(1 s\): cloud-gpu was deleted after 2 s/);
@@ -233,6 +235,23 @@ describe("every rented run goes through one door: budget before, real cost after
     const budget = await ledger();
     expect(budget.rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider" });
     expect(budget.counts.open).toBe(0);
+    // a killed run teaches the next estimate: its unit took more than the 1.5 s it was given after the start
+    const next = estimateRented(root, machine(), "speech", 1, { startSeconds: 0.5, secondsPerUnit: 0.22 });
+    expect(next).toMatchObject({ basis: "measured", startSeconds: 0.5 });
+    expect(next.workSeconds).toBeGreaterThanOrEqual(1.5);
+  });
+
+  it("one fast start does not shorten the next estimate: a high percentile of the runs, starts kept by the image they started from", () => {
+    const assumed = { startSeconds: 999, secondsPerUnit: 99 };
+    recordSpeed(root, "cloud-gpu", "speech", { startSeconds: 240, secondsPerUnit: 6, image: "base" });
+    recordSpeed(root, "cloud-gpu", "speech", { startSeconds: 40, secondsPerUnit: 5, image: "recorded" });
+    // the next start's image is not known: the slow start holds, not the mean of the two
+    expect(estimateRented(root, machine(), "speech", 10, assumed)).toMatchObject({ basis: "measured", startSeconds: 240, workSeconds: 60 });
+    // told it starts from this installation's image: that image's starts
+    expect(estimateRented(root, machine(), "speech", 10, assumed, { image: "recorded" })).toMatchObject({ startSeconds: 40, workSeconds: 60 });
+    // the record stays readable as before: its figures are the percentile's
+    const record = JSON.parse(readFileSync(join(root, ".render", "rented-speeds.json"), "utf-8")).machines["cloud-gpu"].speech;
+    expect(record).toMatchObject({ startSeconds: 240, secondsPerUnit: 6, runs: 2 });
   });
 
   it("a machine that could not be shown deleted keeps its reservation open, named in its lease, until it is stopped", async () => {

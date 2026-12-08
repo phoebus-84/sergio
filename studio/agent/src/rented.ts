@@ -95,10 +95,40 @@ export interface RentedEstimate {
   basis: "measured" | "assumed";
 }
 
+/** One run's times: `image` is what it started from; `atLeast` marks a run its time limit cut, whose unit took more. */
+interface SpeedSample {
+  startSeconds: number;
+  secondsPerUnit: number;
+  image?: string;
+  atLeast?: true;
+}
+
 interface Speed {
+  /** SPEED_PERCENTILE of the samples' starts and per-unit times (what an older reader takes as the speed). */
   startSeconds: number;
   secondsPerUnit: number;
   runs: number;
+  /** The last SPEED_SAMPLES runs, the newest last. A record written before them is its own one sample. */
+  samples?: SpeedSample[];
+}
+
+/** Runs kept per machine and job; the estimate is a high percentile of them, so one fast run does not cut the next limit short. */
+const SPEED_SAMPLES = 20;
+const SPEED_PERCENTILE = 0.9;
+
+/** The nearest-rank percentile: with fewer than ten runs, the slowest. */
+function percentile(values: number[], p = SPEED_PERCENTILE): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)]!;
+}
+
+const samplesOf = (speed: Speed): SpeedSample[] => (speed.samples?.length ? speed.samples : [{ startSeconds: speed.startSeconds, secondsPerUnit: speed.secondsPerUnit }]);
+
+/** A record's speed for the next run: starts from the same image when it is known and was measured, else from all. */
+function speedOf(speed: Speed, image: string | undefined): { startSeconds: number; secondsPerUnit: number } {
+  const samples = samplesOf(speed);
+  const same = image ? samples.filter((x) => x.image === image) : [];
+  return { startSeconds: percentile((same.length > 0 ? same : samples).map((x) => x.startSeconds)), secondsPerUnit: percentile(samples.map((x) => x.secondsPerUnit)) };
 }
 
 type Speeds = Record<string, Record<string, Speed>>;
@@ -115,21 +145,26 @@ function readSpeeds(file: string): Speeds {
 
 /**
  * What a run of `units` of `job` on `machine` should take and cost, at its
- * cap: the start and the per-unit time measured here, else `assumed`; plus the
- * job's fixed overhead, which the tool states (`assumed.overheadSeconds`).
+ * cap: the start and the per-unit time measured here (a high percentile of
+ * the last runs; the starts from `expected.image` when the tool knows what
+ * the machine will start from), else `assumed`; plus the job's fixed
+ * overhead, which the tool states (`assumed.overheadSeconds`).
  */
 export function estimateRented(
   libraryRoot: string, machine: Machine, job: string, units: number,
   assumed: { startSeconds: number; secondsPerUnit: number; overheadSeconds?: number },
+  expected: { image?: string } = {},
 ): RentedEstimate {
   if (!machine.provision) throw new MachineError("not-rented", `${machine.name} is not rented`);
   const speeds = readSpeeds(join(libraryRoot, RENTED_SPEEDS_RELATIVE));
   // This machine's own runs first; else the slowest measured run of a type it may get (another
   // machine entry, same provider and type: a renamed or new entry starts from what was measured).
-  const byType = candidateTypes(machine).map((t) => speeds[typeKey(machine.provision!.provider, t)]?.[job]).filter((x): x is Speed => !!x);
-  const measured = speeds[machine.name]?.[job]
-    ?? (byType.length ? byType.reduce((a, b) => (a.startSeconds + a.secondsPerUnit * units >= b.startSeconds + b.secondsPerUnit * units ? a : b)) : undefined);
-  const speed = measured ?? { ...assumed, runs: 0 };
+  const byType = candidateTypes(machine).map((t) => speeds[typeKey(machine.provision!.provider, t)]?.[job]).filter((x): x is Speed => !!x).map((x) => speedOf(x, expected.image));
+  const own = speeds[machine.name]?.[job];
+  const measured = own
+    ? speedOf(own, expected.image)
+    : (byType.length ? byType.reduce((a, b) => (a.startSeconds + a.secondsPerUnit * units >= b.startSeconds + b.secondsPerUnit * units ? a : b)) : undefined);
+  const speed = measured ?? assumed;
   const overheadSeconds = Math.max(0, assumed.overheadSeconds ?? 0);
   const workSeconds = units * speed.secondsPerUnit;
   const seconds = speed.startSeconds + overheadSeconds + workSeconds;
@@ -301,20 +336,29 @@ function candidateTypes(machine: Machine): string[] {
 }
 
 /**
- * Folds a run's measured times into the installation's record, half old, half
- * new: under the machine's name and, when `type` is given (provider and the
- * type it got), under that type too, so another entry of the same type starts
- * from it.
+ * Adds a run's measured times to the installation's record (its last
+ * SPEED_SAMPLES runs; the figures are their high percentile): under the
+ * machine's name and, when `type` is given (provider and the type it got),
+ * under that type too, so another entry of the same type starts from it.
+ * `image` is what the machine started from; `atLeast` marks a run its time
+ * limit cut, whose per-unit time is a floor.
  */
-export function recordSpeed(libraryRoot: string, machine: string, job: string, measured: { startSeconds: number; secondsPerUnit: number }, type?: { provider: string; type: string }): void {
+export function recordSpeed(
+  libraryRoot: string, machine: string, job: string,
+  measured: { startSeconds: number; secondsPerUnit: number; image?: string; atLeast?: boolean },
+  type?: { provider: string; type: string },
+): void {
   const file = join(libraryRoot, RENTED_SPEEDS_RELATIVE);
   const speeds = readSpeeds(file);
+  const sample: SpeedSample = {
+    startSeconds: measured.startSeconds, secondsPerUnit: measured.secondsPerUnit,
+    ...(measured.image ? { image: measured.image } : {}), ...(measured.atLeast ? { atLeast: true as const } : {}),
+  };
   const fold = (key: string) => {
     const old = speeds[key]?.[job];
-    const next: Speed = old
-      ? { startSeconds: (old.startSeconds + measured.startSeconds) / 2, secondsPerUnit: (old.secondsPerUnit + measured.secondsPerUnit) / 2, runs: old.runs + 1 }
-      : { ...measured, runs: 1 };
-    speeds[key] = { ...(speeds[key] ?? {}), [job]: next };
+    const samples = [...(old ? samplesOf(old) : []), sample].slice(-SPEED_SAMPLES);
+    const figures = speedOf({ startSeconds: 0, secondsPerUnit: 0, runs: 0, samples }, undefined);
+    speeds[key] = { ...(speeds[key] ?? {}), [job]: { ...figures, runs: (old?.runs ?? 0) + 1, samples } };
   };
   fold(machine);
   if (type) fold(typeKey(type.provider, type.type));
@@ -834,7 +878,25 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: Run
 
   if (!outcome.ok) {
     const e = outcome.error;
-    const limit = e instanceof MachineError && e.code === "time-limit" ? `it ran past what its ceiling of ${ceilingSaid} buys (${limitSeconds} s): ` : "";
+    const cut = e instanceof MachineError && e.code === "time-limit";
+    if (cut && run.units > 0) {
+      // A run its limit cut teaches the next estimate that its work took more than it was given: a floor, so the
+      // next cap (a quarter more) gives it longer, never the same limit again.
+      const lease = outcome.report.lease;
+      const ready = readyAt as number | null;
+      const startSeconds = ready !== null ? (ready - Date.parse(lease.started)) / 1000 : outcome.report.seconds;
+      const workSeconds = ready !== null ? Math.max(0, outcome.report.seconds - startSeconds - run.estimate.overheadSeconds) : run.estimate.workSeconds;
+      try {
+        recordSpeed(
+          run.libraryRoot, run.machine, run.job,
+          { startSeconds, secondsPerUnit: Math.max(workSeconds, run.estimate.workSeconds) / run.units, ...(lease.image ? { image: lease.image.source } : {}), atLeast: true },
+          { provider, type: lease.type },
+        );
+      } catch (err) {
+        console.warn(`rented speeds: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    const limit = cut ? `it ran past what its ceiling of ${ceilingSaid} buys (${limitSeconds} s): ` : "";
     const said = `${limit}${run.machine} was deleted after ${Math.round(outcome.report.seconds)} s; it cost ${formatMoney(toMicros(outcome.report.cost), "USD")}, recorded in the ${unitName} ledger${shared ? "s by share" : ""}`;
     if (e instanceof Error) {
       e.message = `${e.message} (${said})`;
@@ -849,7 +911,11 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: Run
     // the job's stated overhead is not a unit's: a run of 1 frame and one of 48 pay it once each
     const workSeconds = Math.max(0, done.seconds - startSeconds - run.estimate.overheadSeconds);
     try {
-      recordSpeed(run.libraryRoot, run.machine, run.job, { startSeconds, secondsPerUnit: workSeconds / run.units }, { provider, type: done.lease.type });
+      recordSpeed(
+        run.libraryRoot, run.machine, run.job,
+        { startSeconds, secondsPerUnit: workSeconds / run.units, ...(done.lease.image ? { image: done.lease.image.source } : {}) },
+        { provider, type: done.lease.type },
+      );
     } catch (e) {
       console.warn(`rented speeds: ${e instanceof Error ? e.message : String(e)}`);
     }
