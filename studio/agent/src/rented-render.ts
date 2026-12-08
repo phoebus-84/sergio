@@ -56,7 +56,7 @@ export const RENDER_INSTALL_JOB = "render-install";
 
 /**
  * A rented machine's first estimate, before this installation has measured
- * one (library/production-tests/lab/remotion-gpu-runpod-01, 2026-11-29, AWS
+ * one (the operator's lab, 2026-11-29, AWS
  * c8a.24xlarge spot): from a prepared image the engine answered after 80 s,
  * from the base image setup.sh added 3–4 minutes; the 38 s reference short
  * then took ~125 s (media sent, drawn on a cold disk in 45 s, assembled,
