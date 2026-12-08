@@ -3,7 +3,7 @@
 // cores and GPU memory; the tar both ways. Pure: no shell, no machine.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -338,6 +338,35 @@ test("tar both ways: long names, an empty file, archives one after the other", a
   await assert.rejects(async () => {
     for await (const _ of tarStream([{ name: "../escape", data: "x" }])) void _;
   }, /not a relative path/);
+});
+
+test("a result's partial file is removed when the stream breaks in the middle of it", async () => {
+  const chunks: Buffer[] = [];
+  for await (const c of tarStream([{ name: "a.bin", data: Buffer.alloc(5000, 1) }])) chunks.push(c);
+  const cut = Buffer.concat(chunks).subarray(0, 512 + 2000);
+  const dir = tmp();
+  // the machine's stream ends in the middle of the entry (the connection closed, the run was cancelled)
+  const ended = path.join(dir, "a.bin.part-1");
+  await assert.rejects(pipeline(Readable.from([cut]), new TarReader(() => fileSink(ended))), /ended in the middle of an entry/);
+  assert.ok(!existsSync(ended), "the partial file stayed");
+  // the stream fails
+  const failed = path.join(dir, "a.bin.part-2");
+  const source = new Readable({ read() {} });
+  const reading = pipeline(source, new TarReader(() => fileSink(failed)));
+  source.push(cut);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(existsSync(failed));
+  source.destroy(new Error("connection lost"));
+  await assert.rejects(reading, /connection lost/);
+  assert.ok(!existsSync(failed), "the partial file stayed");
+  // a reader its owner destroys drops the entry it was writing
+  const dropped = path.join(dir, "a.bin.part-3");
+  const reader = new TarReader(() => fileSink(dropped));
+  reader.write(cut);
+  assert.ok(existsSync(dropped));
+  reader.destroy();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(!existsSync(dropped), "the partial file stayed");
 });
 
 test("inputs split over streams by size; a result never overwrites a file", () => {
