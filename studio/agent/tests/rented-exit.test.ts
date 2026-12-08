@@ -2,7 +2,10 @@
 // A studio process that ends while it rents a machine (ADR-0060)
 // ---------------------------------------------------------------------------
 // Against @av/machines' fake RunPod and a fake signal source: Ctrl-C settles
-// what the machine lived before the process exits.
+// what the machine lived before the process exits; the MCP server closing
+// and Pi quitting stop every machine this process rented, settle each one's
+// cost, and say which lease is left when one cannot be shown deleted; once
+// the process is closing, no new run starts.
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -15,8 +18,11 @@ import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
+import { createToolHost } from "../mcp/host.js";
 import { setMachineDeps } from "../src/machines.js";
-import { estimateRented, runRented } from "../src/rented.js";
+import { closeRentedOnShutdown, estimateRented, runRented } from "../src/rented.js";
+
+const EXTENSION = new URL("../extensions/index.ts", import.meta.url).href;
 
 let root: string;
 let rp: ReturnType<typeof fakeRunPod>;
@@ -98,5 +104,40 @@ describe("Ctrl-C while a rented run works", () => {
     // the exit came once the real cost was in the ledger: nothing left open for a process that is gone
     expect(exits[0]!.journal).toContain("spend-settled");
     expect((await readBudget(unitDir())).rentedMachines[0]).toMatchObject({ status: "settled" });
+  });
+});
+
+describe("the process ends: the MCP server closes, Pi quits", () => {
+  it("Pi switching session leaves a run alone; the MCP server closing (no reason) stops it, settles it, and says nothing is left", async () => {
+    const { run, working } = longRun();
+    await working;
+    // a session switch is not the process ending: the run goes on
+    expect(await closeRentedOnShutdown("new")).toBeNull();
+    expect([...rp.pods.values()].some((p) => !p.deleted)).toBe(true);
+
+    // the extension's session_shutdown, as the MCP server emits it when it closes (no reason), before it exits
+    const said: string[] = [];
+    const host = createToolHost({
+      mode: "test", cwd: root, modelRegistry: { getApiKeyForProvider: async () => undefined },
+      notify: (line) => void said.push(line), setStatus: () => undefined, message: () => undefined,
+    });
+    ((await import(EXTENSION)).default as (api: unknown) => void)(host.api);
+    await host.emit("session_shutdown");
+
+    // when the handler returns, the machine is gone and its real cost settled: the process may exit now
+    expect([...rp.pods.values()].every((p) => p.deleted)).toBe(true);
+    expect(leaseFiles()).toEqual([]);
+    expect(journal()).toContain("spend-settled");
+    await expect(run).rejects.toThrow(/interrupted|closing|quit/i);
+    expect((await readBudget(unitDir())).rentedMachines[0]).toMatchObject({ status: "settled" });
+    expect(said.join("\n")).toMatch(/stopped 1 rented machine/);
+    expect(exits).toEqual([]);
+
+    // closing: a run asked for now starts nothing and reserves nothing
+    const before = journal();
+    const late = longRun();
+    await expect(late.run).rejects.toThrow(/closing/);
+    expect(journal()).toBe(before);
+    expect(rp.pods.size).toBe(1);
   });
 });

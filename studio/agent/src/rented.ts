@@ -31,7 +31,11 @@
 //   6. records the run's start and per-unit times, for the next estimate.
 //
 // Ctrl-C deletes the machine (withRentedMachine) and the process exits only
-// once the run has settled what the machine lived.
+// once the run has settled what the machine lived. A process that ends
+// otherwise (the MCP server closing, Pi quitting) calls stopRentedOnExit
+// first: every machine it rented is stopped (@av/machines' stopOpenLeases)
+// and its run settled, or the lease left is named; from then on no run
+// starts.
 //
 // A machine that could not be shown deleted may still be billing: its
 // reservation (each payer's, for a batch) is not settled at the estimate but
@@ -49,8 +53,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { Type } from "typebox";
 import {
-  MachineError, readLeases, rentedMachine, withRentedMachine,
-  type Lease, type Machine, type RentedSession, type StopReport, type WithRentedOptions,
+  MachineError, readLeases, rentedMachine, stopOpenLeases, withRentedMachine,
+  type ClosedLease, type Lease, type Machine, type RentedSession, type StopReport, type WithRentedOptions,
 } from "@av/machines";
 import {
   formatMoney, LIBRARY_LEDGER_REF, readBudget, RENTED_MACHINE_CAPABILITY, resolveBudgetEnvelope, resolveLibraryBudget, settleSpend, toMicros, withSpend,
@@ -480,10 +484,77 @@ export async function settleLeftover(libraryRoot: string, lease: Lease, report: 
 /** Errors that mean no machine was ever created: nothing was billed. */
 const NEVER_STARTED = new Set(["no-capacity", "over-price", "no-credentials", "unknown-provider", "not-rented", "no-machine", "bad-machines-file"]);
 
+// --- When the process ends ------------------------------------------------
+
+/** A rented run of this process not yet settled: what stopRentedOnExit waits for, and names if it cannot. */
+interface RunInFlight {
+  machine: string;
+  lease: Lease | null;
+  /** Its reservations, "<ledger> <reserveId>", once made. */
+  reserved: string[];
+  done: Promise<void>;
+}
+const IN_FLIGHT = new Set<RunInFlight>();
+/** Why this process is closing, once it is: no run starts after it. */
+let closing: string | null = null;
+
 /** How long an exit waits for a run whose machine is gone to settle its cost (a local write). */
 export const RENTED_SETTLE_WAIT_MS = 30_000;
 /** How long an exit waits when the machine is not shown gone yet (a second Ctrl-C while it is deleted): the run's reservation stays open. */
 const RENTED_LEAVE_WAIT_MS = 2_000;
+
+export interface RentedClose {
+  /** Every machine this process rented that was still running: stopped, or not and why. */
+  closed: ClosedLease[];
+  /** What may still be running or unsettled, one line each, naming its lease or reservation: to say on the way out. */
+  left: string[];
+}
+
+/**
+ * For a process about to end (the MCP server closing, Pi quitting): stops
+ * every machine this process rented, through @av/machines' stopOpenLeases
+ * (each run's work aborted, the machine deleted and its lease removed, the
+ * run rejecting with `interrupted`), then waits (settleWaitMs at most) until
+ * those runs have settled what each machine lived in its ledger. From the
+ * first call on, no new run starts. A machine that cannot be shown deleted
+ * keeps its lease and its reservation open: `left` names it, and how to stop
+ * it. It never exits the process: await it, then exit.
+ */
+export async function stopRentedOnExit(reason: string, options: { settleWaitMs?: number } = {}): Promise<RentedClose> {
+  closing ??= reason;
+  const closed = await stopOpenLeases(reason);
+  const waiting = [...IN_FLIGHT];
+  if (waiting.length > 0) {
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.all(waiting.map((r) => r.done)), new Promise<void>((r) => (timer = setTimeout(r, options.settleWaitMs ?? RENTED_SETTLE_WAIT_MS)))]);
+    clearTimeout(timer);
+  }
+  const left = [
+    ...closed.filter((c) => !c.stopped).map((c) => `${c.machine}${c.id ? ` (${c.provider ?? "its provider"} ${c.id})` : ""} may still be running: ${c.problem ?? "it could not be shown deleted"}; ` +
+      (c.file ? `its lease stays in ${c.file} and its reservation open until it is stopped (${RENTED_STOP_HINT} ${c.id})` : `look for it in its provider's console`)),
+    ...[...IN_FLIGHT].map((r) => `the run on ${r.machine}${r.lease ? ` (lease ${r.lease.id})` : ""} had not settled its cost when the process ended` +
+      (r.reserved.length > 0 ? `: its reservation stays open (${r.reserved.join("; ")})` : "")),
+  ];
+  return { closed, left };
+}
+
+/**
+ * Pi's session_shutdown and the MCP server's close (which emits it with no
+ * reason): the process ends on "quit" or no reason, and every rented machine
+ * is stopped (stopRentedOnExit); `say` gets what was stopped and what is
+ * left. A session switch ("new", "resume", "fork") or a reload keeps the
+ * process and its runs: null.
+ */
+export async function closeRentedOnShutdown(
+  reason: string | undefined, say: (line: string, level: "info" | "error") => void = (line) => void process.stderr.write(`${line}\n`),
+): Promise<RentedClose | null> {
+  if (reason !== undefined && reason !== "quit") return null;
+  const out = await stopRentedOnExit(reason === "quit" ? "Pi is quitting" : "the studio is closing");
+  const stopped = out.closed.filter((c) => c.stopped).length;
+  if (stopped > 0) say(`stopped ${stopped} rented machine${stopped > 1 ? "s" : ""} this process had started, each run's real cost settled in its ledger`, "info");
+  for (const line of out.left) say(line, "error");
+  return out;
+}
 
 /** The rent options the tools use; tests replace the provider and SSH through setMachineDeps({ rent }). */
 function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> {
@@ -498,11 +569,24 @@ function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> 
  * starts when the estimate does not fit the budget.
  */
 export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>> {
+  rentedMachine(studioMachines(run.libraryRoot), run.machine);
+  requireApproval([run.estimate], run.approvedUsd);
+  if (closing) throw new MachineError("interrupted", `${closing}: no rented machine starts now (${run.machine} was not started, nothing reserved)`);
+  let finish: () => void = () => undefined;
+  const entry: RunInFlight = { machine: run.machine, lease: null, reserved: [], done: new Promise<void>((r) => (finish = r)) };
+  IN_FLIGHT.add(entry);
+  try {
+    return await runApproved(run, run.approvedUsd!, entry);
+  } finally {
+    IN_FLIGHT.delete(entry);
+    finish();
+  }
+}
+
+async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: RunInFlight): Promise<RentedOutcome<T>> {
   const machines = studioMachines(run.libraryRoot);
   const machine = rentedMachine(machines, run.machine);
   const provider = machine.provision!.provider;
-  requireApproval([run.estimate], run.approvedUsd);
-  const approvedUsd = run.approvedUsd!;
   const nameOf = (u: RentedUnit) => `${u.channel}/${u.series}/${u.episode}`;
   // Who pays, and how much of it: one unit (or the library), or a batch's units by weight.
   const split = (run.split ?? []).filter((s) => s.weight > 0);
@@ -584,7 +668,10 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
   };
 
   const perform = async (spends: SpendCall[]): Promise<Whole> => {
+    // the process began closing while this run reserved: released, nothing started
+    if (closing) throw new MachineError("interrupted", `${closing}: no rented machine starts now (${run.machine} was not started)`);
     for (const s of spends) s.sending();
+    entry.reserved = spends.map((s, i) => `${payers[i]!.unitName} ${s.reserveId}`);
     spends.forEach((s, i) => run.onReserved?.(s.reserveId, payers[i]!.unitName));
     // Kept in the lease: whoever stops a machine left running settles its real cost there, each payer its share.
     const paidBy: LeaseSpend[] = spends.map((s, i) => ({
@@ -593,6 +680,7 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
     }));
     try {
       const done = await withRentedMachine(machines, run.machine, (session) => {
+        entry.lease = session.lease;
         run.onLease?.(session.lease);
         return run.work({ ...session, ready: () => void (readyAt ??= clock()) });
       }, {
