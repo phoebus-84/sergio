@@ -42,6 +42,9 @@ export const DEFAULT_LAUNCH_ARGS: readonly string[] = ["--fast"];
 export const DEFAULT_INSTALL_PORT = 8188;
 /** A full git commit: what a rented machine installs ComfyUI and a pack at (a tag or a branch is whatever it is that day). */
 const COMMIT = /^[0-9a-f]{40}$/;
+/** Seconds a clone or fetch may take, and a pip install: a stalled network bills a GPU until the run's own limit otherwise. */
+export const CLONE_TIMEOUT_SECONDS = 600;
+export const PIP_TIMEOUT_SECONDS = 1800;
 /** The file the script writes when the server answers; its last line names the commit and the arguments. */
 export const INSTALL_DONE = "comfyui-ready";
 
@@ -176,6 +179,8 @@ export function installScript(plan: InstallPlan, options: InstallOptions = {}): 
     `say() { echo "[comfyui +$(( $(date +%s)-T0 ))s] $*"; }`,
     "fail() { say \"FAILED: $*\"; exit 1; }",
     "SUDO=$(command -v sudo || true)",
+    // a git transfer under 1 kB/s for a minute fails; pip gives up on a socket after a minute; each clone, fetch and pip has its own timeout
+    "export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 PIP_DEFAULT_TIMEOUT=60",
     'ROOT="$HOME/ComfyUI"',
     'PY=$(ls -d /opt/pytorch/bin/python3 2>/dev/null || command -v python3)',
     '[ -x "$HOME/comfy-venv/bin/python" ] || "$PY" -m venv --system-site-packages "$HOME/comfy-venv" || fail "no Python venv"',
@@ -183,7 +188,7 @@ export function installScript(plan: InstallPlan, options: InstallOptions = {}): 
     // FFmpeg for video outputs, beside the rest.
     '( command -v ffmpeg >/dev/null || { $SUDO apt-get -o DPkg::Lock::Timeout=300 update -qq && DEBIAN_FRONTEND=noninteractive $SUDO apt-get -o DPkg::Lock::Timeout=300 install -y -qq ffmpeg; } ) > "$HOME/comfyui-apt.log" 2>&1 &',
     "APT=$!",
-    `if [ ! -d "$ROOT/.git" ]; then git clone -q ${quote(COMFYUI_REPO)} "$ROOT" || fail "ComfyUI did not clone"; else git -C "$ROOT" fetch -q origin || true; fi`,
+    `if [ ! -d "$ROOT/.git" ]; then timeout ${CLONE_TIMEOUT_SECONDS} git clone -q ${quote(COMFYUI_REPO)} "$ROOT" || fail "ComfyUI did not clone"; else timeout ${CLONE_TIMEOUT_SECONDS} git -C "$ROOT" fetch -q origin || true; fi`,
     `git -C "$ROOT" checkout -q ${quote(ref)} || fail "ComfyUI has no ref ${ref.replace(/"/g, "")}"`,
     'say "ComfyUI $(git -C "$ROOT" rev-parse --short HEAD)"',
     // Models: one download each, all at once, while ComfyUI and the packs install.
@@ -202,16 +207,16 @@ export function installScript(plan: InstallPlan, options: InstallOptions = {}): 
     "}",
     'DOWNLOADS=""',
     ...plan.models.map((m) => `dl ${quote(m.folder)} ${quote(m.file)} ${quote(m.url)} ${quote(m.sha256 ?? "")} & DOWNLOADS="$DOWNLOADS $!"`),
-    '"$VPY" -m pip install -q -r "$ROOT/requirements.txt" || fail "ComfyUI\'s requirements did not install"',
-    ...(sage ? [`"$VPY" -m pip install -q sageattention==${SAGEATTENTION_VERSION} >/dev/null 2>&1 || say "no SageAttention wheel here: running without it"`] : []),
+    `timeout ${PIP_TIMEOUT_SECONDS} "$VPY" -m pip install -q -r "$ROOT/requirements.txt" || fail "ComfyUI's requirements did not install"`,
+    ...(sage ? [`timeout ${PIP_TIMEOUT_SECONDS} "$VPY" -m pip install -q sageattention==${SAGEATTENTION_VERSION} >/dev/null 2>&1 || say "no SageAttention wheel here: running without it"`] : []),
     ...plan.packs.flatMap((p) => [
       `D="$ROOT/custom_nodes/"${quote(p.dir)}`,
-      `[ -d "$D/.git" ] || git clone -q ${quote(p.repo)} "$D" || fail ${quote(`pack ${p.dir} did not clone`)}`,
-      ...(p.ref ? [`git -C "$D" checkout -q ${quote(p.ref)} 2>/dev/null || { git -C "$D" fetch -q origin && git -C "$D" checkout -q ${quote(p.ref)}; } || fail ${quote(`pack ${p.dir} has no ref ${p.ref}`)}`] : []),
-      `[ ! -f "$D/requirements.txt" ] || "$VPY" -m pip install -q -r "$D/requirements.txt" || fail ${quote(`pack ${p.dir}'s requirements did not install`)}`,
+      `[ -d "$D/.git" ] || timeout ${CLONE_TIMEOUT_SECONDS} git clone -q ${quote(p.repo)} "$D" || fail ${quote(`pack ${p.dir} did not clone`)}`,
+      ...(p.ref ? [`git -C "$D" checkout -q ${quote(p.ref)} 2>/dev/null || { timeout ${CLONE_TIMEOUT_SECONDS} git -C "$D" fetch -q origin && git -C "$D" checkout -q ${quote(p.ref)}; } || fail ${quote(`pack ${p.dir} has no ref ${p.ref}`)}`] : []),
+      `[ ! -f "$D/requirements.txt" ] || timeout ${PIP_TIMEOUT_SECONDS} "$VPY" -m pip install -q -r "$D/requirements.txt" || fail ${quote(`pack ${p.dir}'s requirements did not install`)}`,
       `say ${quote(`pack ${p.dir} ready`)}`,
     ]),
-    ...(plan.pip.length > 0 ? [`"$VPY" -m pip install -q ${plan.pip.map(quote).join(" ")} || fail "Python packages did not install"`] : []),
+    ...(plan.pip.length > 0 ? [`timeout ${PIP_TIMEOUT_SECONDS} "$VPY" -m pip install -q ${plan.pip.map(quote).join(" ")} || fail "Python packages did not install"`] : []),
     "MISSING=0",
     "for p in $DOWNLOADS; do wait \"$p\" || MISSING=1; done",
     '[ "$MISSING" = 0 ] || fail "a model did not download"',

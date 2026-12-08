@@ -153,6 +153,20 @@ describe("installScript", () => {
     expect(() => installScript(plan, { comfyRef: "master" })).toThrow(/not a full commit/);
   });
 
+  it("bounds every clone, fetch and pip install by a timeout of its own, and a git transfer that stalls", () => {
+    const script = installScript(plan);
+    const lines = script.split("\n");
+    // every git clone or fetch, and every pip install, runs under timeout
+    const bare = lines.filter((l) => /(^|[;&|{(]\s*|\|\|\s*)(git (-C "[^"]+" )?(clone|fetch)|"\$VPY" -m pip install)/.test(l) && !/timeout \d+ (git|"\$VPY")/.test(l));
+    expect(bare, bare.join("\n")).toEqual([]);
+    expect(script).toMatch(/timeout \d+ git clone -q 'https:\/\/github\.com\/comfyanonymous\/ComfyUI/);
+    expect(script).toMatch(/timeout \d+ "\$VPY" -m pip install -q -r "\$ROOT\/requirements\.txt"/);
+    expect(script).toContain("export GIT_HTTP_LOW_SPEED_LIMIT=");
+    expect(script).toMatch(/PIP_DEFAULT_TIMEOUT=\d+/);
+    const syntax = spawnSync("bash", ["-n"], { input: script, encoding: "utf-8" });
+    if (syntax.error === undefined) expect(syntax.status, syntax.stderr).toBe(0);
+  });
+
   it("refuses start arguments a shell would read, and the installer's own", () => {
     expect(() => launchArgsOf("--fast; curl evil")).toThrow(/not allowed/);
     expect(() => launchArgsOf(["--listen", "0.0.0.0"])).toThrow(/not allowed/);
