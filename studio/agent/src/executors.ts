@@ -50,9 +50,12 @@ function executorsIn(value: unknown, file: string): Record<string, string> {
 
 function read(file: string, parse: (text: string) => unknown): Record<string, string> {
   if (!existsSync(file)) return {};
+  const text = readFileSync(file, "utf-8");
+  // A settings file of comments only (as a new film's is) names nothing: this js-yaml refuses an empty document.
+  if (text.split(/\r?\n/).every((line) => line.trim() === "" || line.trim().startsWith("#"))) return {};
   let value: unknown;
   try {
-    value = parse(readFileSync(file, "utf-8"));
+    value = parse(text);
   } catch (e) {
     throw new Error(`${file} cannot be read: ${e instanceof Error ? e.message : String(e)}`);
   }

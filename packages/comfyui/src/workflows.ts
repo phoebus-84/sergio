@@ -15,9 +15,13 @@
 //     "outputs": { "9": "image" },             node id → image | video | audio
 //     "requires": {
 //       "nodes": ["SaveImage"],                classes beyond the graph's own (they are read from it)
-//       "packs": ["ComfyUI-VideoHelperSuite"], where custom classes come from, for a person
-//       "models": [{ "node": "17", "input": "vae_name", "folder": "vae" }]   its value: {{vae}}
+//       "packs": ["ComfyUI-VideoHelperSuite"], where custom classes come from, for a person;
+//                                              or { "name", "repo": "https://…git", "ref" } to install it
+//       "models": [{ "node": "17", "input": "vae_name", "folder": "vae",   its value: {{vae}}
+//                    "url": "https://…/ae.safetensors" }],                 where a machine downloads it from
+//       "pip": ["sageattention==1.0.6"]        Python packages beyond ComfyUI's and the packs' own
 //     },
+//     "rented": { "job": "wan-clip-5s", "secondsPerRun": 300, "notes": "…" },   a first guess for a rented GPU
 //     "verifiedOn": "ComfyUI 0.3.75, 2026-11-20", when and where it last ran; absent: never on a real server
 //     "prompt": { … API format, with {{name}} placeholders … },
 //     "optionalNodes": { "start": "56" }
@@ -79,14 +83,49 @@ export interface ModelRequirement {
   input: string;
   /** Where the file goes under ComfyUI's models/, e.g. diffusion_models: for the person who installs it. */
   folder?: string;
-  /** Where to get it, for the person who installs it. Nothing downloads it. */
+  /** Where to get it, for the person who installs it. */
   source?: string;
+  /**
+   * A direct https URL of the file the declaration names (its default, or
+   * the graph's own value): what a machine the studio installs (a rented
+   * GPU) downloads into models/<folder>/, under the name the loader reads.
+   * The operator's own server is never touched.
+   */
+  url?: string;
+  /** The file's sha256, checked after a download when given. */
+  sha256?: string;
+}
+
+/** A custom node pack a machine the studio installs can clone. */
+export interface PackRequirement {
+  name: string;
+  /** Its git repository, https. */
+  repo: string;
+  /** A tag, branch or commit; the repository's default branch when absent. */
+  ref?: string;
 }
 
 export interface WorkflowRequirements {
   nodes?: string[];
-  packs?: string[];
+  /** A name for a person to look up, or a pack to install. */
+  packs?: (string | PackRequirement)[];
   models?: ModelRequirement[];
+  /** Python packages (pinned specs) beyond ComfyUI's and the packs' own requirements. */
+  pip?: string[];
+}
+
+/**
+ * What the studio needs to run a workflow on a rented GPU before it has
+ * measured one: the job type of the executor estimates one run is a unit of,
+ * a first guess of its seconds, the GPU memory it wants, and lessons for the
+ * person who reads the declaration (a detector that must be the torchscript
+ * one, an attention kernel that is optional).
+ */
+export interface RentedHints {
+  job?: string;
+  secondsPerRun?: number;
+  gpuMemoryGb?: number;
+  notes?: string;
 }
 
 export interface DeclaredWorkflow extends GraphTemplate {
@@ -96,8 +135,12 @@ export interface DeclaredWorkflow extends GraphTemplate {
   /** node id → what it saves. */
   outputs: Record<string, OutputRole>;
   requires?: WorkflowRequirements;
+  rented?: RentedHints;
   verifiedOn?: string;
 }
+
+/** A pack's name, whether it is declared as a name or as a repository. */
+export const packName = (p: string | PackRequirement): string => (typeof p === "string" ? p : p.name);
 
 export interface WorkflowProblem {
   level: "error" | "warning";
@@ -105,6 +148,16 @@ export interface WorkflowProblem {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+/** What a machine may be told to fetch: https, nothing a shell would read. */
+export const HTTPS_URL = /^https:\/\/[A-Za-z0-9.-]+(:\d+)?(\/[A-Za-z0-9._~%!$&()*+,;=:@\/-]*)?(\?[A-Za-z0-9._~%!$&()*+,;=:@\/?-]*)?$/;
+/** A git tag, branch or commit. */
+export const GIT_REF = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,127}$/;
+/** A Python package spec: a name, extras, and version constraints. */
+export const PIP_SPEC = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9._,-]+\])?([=<>!~]=?[A-Za-z0-9.*+!_-]+)?(,[=<>!~]=?[A-Za-z0-9.*+!_-]+)*$/;
+/** A folder under ComfyUI's models/. */
+export const MODEL_FOLDER = /^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/;
+/** A model file's name, as a loader lists it (a subfolder allowed). */
+export const MODEL_FILE = /^[A-Za-z0-9_][A-Za-z0-9._+-]*(\/[A-Za-z0-9_][A-Za-z0-9._+-]*)*$/;
 
 /** What is wrong with a declaration; errors make it unusable, warnings do not. */
 export function checkWorkflow(value: unknown): WorkflowProblem[] {
@@ -184,16 +237,38 @@ export function checkWorkflow(value: unknown): WorkflowProblem[] {
   if (requires !== undefined && !isObject(requires)) error("requires: { nodes, packs, models }");
   else if (requires) {
     if (requires.nodes !== undefined && (!Array.isArray(requires.nodes) || requires.nodes.some((n) => typeof n !== "string"))) error("requires.nodes: class names");
-    if (requires.packs !== undefined && (!Array.isArray(requires.packs) || requires.packs.some((n) => typeof n !== "string"))) error("requires.packs: names of custom node packs");
+    if (requires.packs !== undefined && !Array.isArray(requires.packs)) error("requires.packs: names of custom node packs, or { name, repo, ref }");
+    for (const [i, p] of (Array.isArray(requires.packs) ? requires.packs as unknown[] : []).entries()) {
+      if (typeof p === "string") continue;
+      if (!isObject(p) || typeof p.name !== "string" || p.name.trim() === "" || typeof p.repo !== "string") { error(`requires.packs[${i}]: a name, or { name, repo, ref }`); continue; }
+      if (!HTTPS_URL.test(p.repo)) error(`requires.packs[${i}].repo: an https git URL`);
+      if (p.ref !== undefined && (typeof p.ref !== "string" || !GIT_REF.test(p.ref))) error(`requires.packs[${i}].ref: a tag, branch or commit`);
+    }
+    if (requires.pip !== undefined && (!Array.isArray(requires.pip) || requires.pip.some((n) => typeof n !== "string" || !PIP_SPEC.test(n)))) error("requires.pip: Python package specs, e.g. \"sageattention==1.0.6\"");
     if (requires.models !== undefined && !Array.isArray(requires.models)) error("requires.models: [{ node, input, folder }]");
     for (const [i, m] of (Array.isArray(requires.models) ? requires.models : []).entries()) {
       if (!isObject(m) || typeof m.node !== "string" || typeof m.input !== "string") { error(`requires.models[${i}]: { node, input }`); continue; }
+      if (m.url !== undefined && (typeof m.url !== "string" || !HTTPS_URL.test(m.url))) error(`requires.models[${i}].url: an https URL of the file`);
+      if (m.url !== undefined && (typeof m.folder !== "string" || !MODEL_FOLDER.test(m.folder))) error(`requires.models[${i}]: a url needs folder, where the file goes under models/`);
+      if (m.sha256 !== undefined && (typeof m.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(m.sha256))) error(`requires.models[${i}].sha256: 64 lowercase hex digits`);
       const node = prompt[m.node];
       if (!node) error(`requires.models[${i}]: the graph has no node ${m.node}`);
       else if (!(m.input in node.inputs)) error(`requires.models[${i}]: node ${m.node} (${node.class_type}) has no input ${m.input}`);
       else if (typeof node.inputs[m.input] === "string" && !PLACEHOLDER.test(node.inputs[m.input] as string)) {
         warn(`requires.models[${i}]: node ${m.node} names its file in the graph; a server that names it otherwise cannot run it without a copy of the workflow. Make it a model input with a default`);
       }
+    }
+  }
+  if (w.rented !== undefined) {
+    const r = w.rented as unknown;
+    if (!isObject(r)) error("rented: { job, secondsPerRun, gpuMemoryGb, notes }");
+    else {
+      if (r.job !== undefined && (typeof r.job !== "string" || r.job.trim() === "")) error("rented.job: a job type of the executor estimates");
+      for (const k of ["secondsPerRun", "gpuMemoryGb"] as const) {
+        const v = r[k];
+        if (v !== undefined && !(typeof v === "number" && Number.isFinite(v) && v > 0)) error(`rented.${k}: a positive number`);
+      }
+      if (r.notes !== undefined && typeof r.notes !== "string") error("rented.notes: text");
     }
   }
   if (w.verifiedOn !== undefined && typeof w.verifiedOn !== "string") error("verifiedOn: when and where it last ran, as text");

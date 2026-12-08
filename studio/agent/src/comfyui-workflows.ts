@@ -42,9 +42,14 @@ import {
 } from "@av/comfyui";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import {
-  comfyUiConfig, comfyUiEndpoint, COMFYUI_CONFIG_RELATIVE, COMFYUI_NOT_CONFIGURED, describeEndpoint, onServer, serverOf, type ComfyUiEndpoint,
+  comfyUiConfig, comfyUiEndpoint, comfyUiEndpointOn, COMFYUI_CONFIG_RELATIVE, COMFYUI_NOT_CONFIGURED, describeEndpoint, onServer, serverOf, type ComfyUiEndpoint,
 } from "./comfyui-speech.js";
 import { guardWorkspacePath, workspaceOf, WORKSPACE_PARAMS, type Workspace } from "./workspace-target.js";
+import { findMachine, LOCAL } from "@av/machines";
+import { runComfyUiBatchRented, rentedSummaryLine } from "./comfyui-rented.js";
+import { chooseExecutor } from "./executors.js";
+import { studioMachines } from "./machines.js";
+import { estimateLine } from "./rented.js";
 
 export const COMFYUI_WORKFLOW_PROVIDER = "comfyui";
 /** Under the library's .render/: the operator's workflows. */
@@ -114,7 +119,7 @@ function whereFrom(libraryRoot: string, entry: WorkflowEntry): string {
   return entry.origin === BUILT_IN ? `${BUILT_IN}:${entry.name}` : posix(relative(libraryRoot, entry.path));
 }
 
-interface WorkflowServer {
+export interface WorkflowServer {
   endpoint: ComfyUiEndpoint;
   timeoutSeconds: number;
   outputPrefix?: string;
@@ -122,8 +127,8 @@ interface WorkflowServer {
 }
 
 /** The server and the library's settings for running workflows on it; a machine's tunnel is opened here when needed. */
-async function workflowServer(libraryRoot: string): Promise<WorkflowServer> {
-  const endpoint = await comfyUiEndpoint(libraryRoot);
+export async function workflowServer(libraryRoot: string, machine?: string): Promise<WorkflowServer> {
+  const endpoint = machine ? await comfyUiEndpointOn(libraryRoot, machine) : await comfyUiEndpoint(libraryRoot);
   if (!endpoint) throw new Error(COMFYUI_NOT_CONFIGURED);
   const config = endpoint.config as typeof endpoint.config & { workflowTimeoutSeconds?: unknown; workflowOutputPrefix?: unknown; workflowInputSubfolder?: unknown };
   const t = config.workflowTimeoutSeconds;
@@ -179,7 +184,11 @@ export function describeWorkflow(entry: WorkflowEntry, probe?: WorkflowProbe | s
     `  outputs: ${Object.entries(w.outputs).map(([node, role]) => `node ${node} → ${role}`).join(", ")}`,
     "  models:", ...(models.length > 0 ? models.map((m) => `    - ${m}`) : ["    none declared"]),
     ...(defaulted ? [`  defaults from the library's ${posix(COMFYUI_CONFIG_RELATIVE)}: ${defaulted.join(", ")}`] : []),
-    ...(w.requires?.packs?.length ? [`  custom node packs: ${w.requires.packs.join(", ")}`] : []),
+    ...(w.requires?.packs?.length ? [`  custom node packs: ${w.requires.packs.map((p) => (typeof p === "string" ? p : `${p.name} (${p.repo}${p.ref ? ` @ ${p.ref}` : ""})`)).join(", ")}`] : []),
+    ...(w.rented ? [`  on a rented GPU: ${[
+      w.rented.job ? `job type ${w.rented.job}` : "", w.rented.secondsPerRun ? `about ${w.rented.secondsPerRun} s a run (a first guess)` : "",
+      w.rented.gpuMemoryGb ? `${w.rented.gpuMemoryGb} GB of GPU memory` : "", w.rented.notes ?? "",
+    ].filter(Boolean).join("; ")}${requiredModels(w).every((m) => m.url) ? "; every model has a url to download it from" : "; a model has no url: it cannot run on a rented machine"}`] : []),
     ...(w.verifiedOn ? [`  last run on: ${w.verifiedOn}`] : []),
     ...entry.problems.filter((p) => p.level === "warning").map((p) => `  ⚠️ ${p.message}`),
     `  file: ${entry.path}`,
@@ -269,6 +278,8 @@ export interface RunRequest {
   inputs: Record<string, unknown>;
   name: string;
   folder?: string;
+  /** A fixed workstation of the machines file with the comfyui role: its server rather than the first that answers. */
+  machine?: string;
   signal?: AbortSignal;
   /** Tests: what names this request's files on the server. */
   requestId?: string;
@@ -281,7 +292,48 @@ export interface RunResult {
   receipt: Record<string, unknown>;
 }
 
+/** A run checked and its outputs placed, before any server is asked: what a batch checks for every run first. */
+export interface PreparedRun {
+  request: RunRequest;
+  entry: WorkflowEntry;
+  workflow: DeclaredWorkflow;
+  /** What runWorkflow is given: values, and file inputs as bytes. */
+  values: Record<string, WorkflowFile | string | number | boolean>;
+  /** The workspace files given, by input, with their hash. */
+  files: Record<string, { path: string; sha256: string }>;
+  /** Output node → its folder in the workspace. */
+  folders: Map<string, string>;
+}
+
+/** Where a run ran, for its receipt and the money it cost. */
+export interface RanOn {
+  /** The fixed workstation, as serverOf says it. */
+  machine?: Record<string, unknown>;
+  /** A rented machine: provider, type, lease, price per hour; its batch's cost is in the ledger. */
+  rented?: Record<string, unknown>;
+}
+
 export async function runComfyUiWorkflow(r: RunRequest): Promise<RunResult> {
+  const prepared = await prepareComfyUiRun(r);
+  const server = await workflowServer(r.libraryRoot, r.machine);
+  // The machine's GPU lock is held for the whole run, and waited for as long as a run may take.
+  const run: WorkflowRun = await onServer(server.endpoint, () => runWorkflow({
+      client: createComfyUiClient({ baseUrl: server.endpoint.url }),
+      workflow: prepared.workflow,
+      values: prepared.values,
+      timeoutMs: server.timeoutSeconds * 1000,
+      ...(server.outputPrefix ? { outputPrefix: server.outputPrefix } : {}),
+      ...(server.inputSubfolder ? { inputSubfolder: server.inputSubfolder } : {}),
+      ...(r.signal ? { signal: r.signal } : {}),
+      ...(r.requestId ? { requestId: r.requestId } : {}),
+    }), r.signal, server.timeoutSeconds);
+  r.signal?.throwIfAborted();
+  const machine = serverOf(server.endpoint).server as Record<string, unknown> | undefined;
+  return writeComfyUiRun(prepared, run, machine ? { machine } : {});
+}
+
+/** Every check a run can fail before a server is asked, and where its outputs go. */
+export async function prepareComfyUiRun(r: RunRequest): Promise<PreparedRun> {
   if (!NAME.test(r.name)) throw new Error(`name "${r.name}": letters, digits, _ and -, as a scene id or a take's name`);
   const entry = comfyUiWorkflows(r.libraryRoot, r.ws.channel).find((e) => e.name === r.workflow);
   if (!entry) throw new Error(`there is no workflow "${r.workflow}": pva_comfyui_workflows lists them`);
@@ -322,21 +374,12 @@ export async function runComfyUiWorkflow(r: RunRequest): Promise<RunResult> {
     const taken = present.find((f) => !f.endsWith(".tmp"));
     if (taken) throw new Error(`${folder}/${taken} already exists: generated media are not overwritten, pick another name`);
   }
+  return { request: r, entry, workflow, values, files, folders };
+}
 
-  const server = await workflowServer(r.libraryRoot);
-  // The machine's GPU lock is held for the whole run, and waited for as long as a run may take.
-  const run: WorkflowRun = await onServer(server.endpoint, () => runWorkflow({
-      client: createComfyUiClient({ baseUrl: server.endpoint.url }),
-      workflow,
-      values,
-      timeoutMs: server.timeoutSeconds * 1000,
-      ...(server.outputPrefix ? { outputPrefix: server.outputPrefix } : {}),
-      ...(server.inputSubfolder ? { inputSubfolder: server.inputSubfolder } : {}),
-      ...(r.signal ? { signal: r.signal } : {}),
-      ...(r.requestId ? { requestId: r.requestId } : {}),
-    }), r.signal, server.timeoutSeconds);
-  r.signal?.throwIfAborted();
-
+/** Writes what a run made into the workspace, each file with its receipt, and the GPU time in an episode's journal. */
+export async function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, on: RanOn): Promise<RunResult> {
+  const { request: r, entry, workflow, files, folders } = prepared;
   const written: RunResult["files"] = [];
   const planned = run.outputs.map((output, index) => {
     const extension = extname(output.file.filename).toLowerCase() || (output.role === "image" ? ".png" : output.role === "video" ? ".mp4" : ".flac");
@@ -353,8 +396,9 @@ export async function runComfyUiWorkflow(r: RunRequest): Promise<RunResult> {
     promptId: run.promptId,
     // The server's version and devices; its address is configuration, never recorded.
     server: run.server,
-    // The machine of the machines file it ran on, when that file chose it.
-    ...(serverOf(server.endpoint).server ? { machine: serverOf(server.endpoint).server } : {}),
+    // The machine of the machines file it ran on, when that file chose it; a rented one with its lease.
+    ...(on.machine ? { machine: on.machine } : {}),
+    ...(on.rented ? { rented: on.rented } : {}),
     inputs: Object.fromEntries(Object.entries(run.values).filter(([k]) => !(k in files))),
     ...((entry as WorkflowEntry & { defaulted?: string[] }).defaulted ? { libraryDefaults: (entry as WorkflowEntry & { defaulted?: string[] }).defaulted } : {}),
     files: Object.fromEntries(Object.entries(files).map(([k, f]) => [k, { ...f, uploadedAs: run.uploads[k]?.inputName }])),
@@ -362,7 +406,8 @@ export async function runComfyUiWorkflow(r: RunRequest): Promise<RunResult> {
     models: run.probe.models.map((m) => ({ node: m.node, classType: m.classType, input: m.input, file: m.file, ...(m.folder ? { folder: m.folder } : {}) })),
     // ComfyUI does not report checkpoint hashes or resolved node versions: the models are the names the loaders were given.
     runtimeVerified: false,
-    cost: { amount: 0, currency: "USD" },
+    // A rented machine is paid by the hour for its whole batch: the cost is the ledger's entry for its lease, not split per file.
+    cost: on.rented ? { amount: null, currency: "USD", paidBy: `rented machine ${String(on.rented.machine)}, lease ${String(on.rented.lease)}: the batch's cost is in the ${String(on.rented.ledger)} ledger` } : { amount: 0, currency: "USD" },
     gpu: { executionSeconds: run.executionSeconds, elapsedSeconds: Math.round(run.elapsedSeconds * 100) / 100 },
     outputs: planned.map((p) => p.path),
     createdAt,
@@ -394,7 +439,8 @@ export async function runComfyUiWorkflow(r: RunRequest): Promise<RunResult> {
       episode: { channel: r.ws.channel, series: r.ws.series, episode: r.ws.episode },
       data: {
         provider: COMFYUI_WORKFLOW_PROVIDER, workflow: entry.name, paths: written.map((f) => f.path), promptId: run.promptId,
-        gpuSeconds: run.executionSeconds, elapsedSeconds: common.gpu.elapsedSeconds, cost: { amount: 0, currency: "USD" },
+        gpuSeconds: run.executionSeconds, elapsedSeconds: common.gpu.elapsedSeconds, cost: common.cost,
+        ...(on.rented ? { rented: { machine: on.rented.machine, lease: on.rented.lease } } : {}),
       },
     }).catch(() => null);
   }
@@ -488,21 +534,91 @@ export function registerComfyUiWorkflowTools(pi: ExtensionAPI): void {
       `an existing file. Beside each, <file>${RECEIPT_SUFFIX}: the workflow and graph by hash, every value, the input files by hash, the seeds, ` +
       "the models named, the server's version, and the GPU time (also in an episode's or film unit's journal). Model files are inputs too, defaulted " +
       "by the workflow or the library's comfyui.json (workflowDefaults): pva_comfyui_workflows shows the files the server has. " +
-      "Seeds not given are picked and recorded: give the same seed to make the same take again.",
+      "Seeds not given are picked and recorded: give the same seed to make the same take again. " +
+      "`batch` sends several runs at once ({ name, inputs, workflow?, folder? } each; the top-level workflow and folder are their defaults): every run is " +
+      "checked before any starts. `machine` says where: a fixed workstation of the machines file with the comfyui role, or a rented machine with that role " +
+      "(only when the operator asks): then ONE machine is started for the whole batch, its estimate reserved in the unit's budget first, ComfyUI installed " +
+      "with only the models the batch's workflows declare (each needs a url), the runs queued so the GPU stays full, each result written with its receipt " +
+      "as it comes back, and the machine deleted after, its cost in the ledger. Without machine, the unit's executors.comfyui decides, then the usual server.",
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
-      workflow: Type.String({ description: "The workflow's name" }),
-      name: Type.String({ description: "The output's base name: a scene id for an episode's picture, a take's name for a shot (letters, digits, _ -)" }),
-      inputs: Type.Optional(Type.Record(Type.String(), Type.Union([Type.String(), Type.Number(), Type.Boolean()]), { description: "The workflow's inputs by name; files as workspace-relative paths" })),
+      workflow: Type.String({ description: "The workflow's name (with batch: the default of its runs)" }),
+      name: Type.Optional(Type.String({ description: "The output's base name: a scene id for an episode's picture, a take's name for a shot (letters, digits, _ -); not with batch" })),
+      inputs: Type.Optional(Type.Record(Type.String(), Type.Union([Type.String(), Type.Number(), Type.Boolean()]), { description: "The workflow's inputs by name; files as workspace-relative paths; not with batch" })),
       folder: Type.Optional(Type.String({ description: "Workspace-relative folder for the outputs, instead of the default for their kind" })),
+      batch: Type.Optional(Type.Array(Type.Object({
+        name: Type.String({ description: "This run's output base name" }),
+        inputs: Type.Optional(Type.Record(Type.String(), Type.Union([Type.String(), Type.Number(), Type.Boolean()]))),
+        workflow: Type.Optional(Type.String({ description: "Another workflow than the top-level one" })),
+        folder: Type.Optional(Type.String()),
+      }), { minItems: 1, description: "Several runs in one call: on a rented machine, one machine for all of them" })),
+      machine: Type.Optional(Type.String({
+        description: "Where: a fixed workstation with the comfyui role, or a rented machine with it (started for this batch, estimate reserved, deleted after; " +
+          "only when the operator asks). Omitted: the series', channel's or library's executors.comfyui, else the usual server",
+      })),
     }),
-    async execute(_id, params, signal) {
+    async execute(_id, params, signal, onUpdate) {
       const root = libraryRoot();
       const ws = workspaceOf(root, params);
-      const made = await runComfyUiWorkflow({
-        libraryRoot: root, ws, workflow: params.workflow, inputs: params.inputs ?? {}, name: params.name,
-        ...(params.folder !== undefined ? { folder: params.folder } : {}), ...(signal ? { signal } : {}),
+      if (params.batch && (params.name !== undefined || params.inputs !== undefined)) throw new Error("with batch, each run carries its own name and inputs: drop the top-level name and inputs");
+      if (!params.batch && params.name === undefined) throw new Error("name: the output's base name (or batch, for several runs)");
+      const runs: RunRequest[] = (params.batch ?? [{ name: params.name!, ...(params.inputs ? { inputs: params.inputs } : {}) }]).map((b) => {
+        const folder = (b as { folder?: string }).folder ?? params.folder;
+        return {
+          libraryRoot: root, ws, workflow: (b as { workflow?: string }).workflow ?? params.workflow, inputs: b.inputs ?? {}, name: b.name,
+          ...(folder !== undefined ? { folder } : {}), ...(signal ? { signal } : {}),
+        };
       });
+      const choice = chooseExecutor(root, "comfyui", params.machine, ws.kind === "episode" ? { channel: ws.channel, series: ws.series } : { channel: ws.channel });
+      const named = choice.executor && choice.executor !== LOCAL ? findMachine(studioMachines(root), choice.executor) : undefined;
+      if (choice.executor && choice.executor !== LOCAL && !named) throw new Error(`there is no machine "${choice.executor}"${choice.from === "call" ? "" : ` (the ${choice.from}'s executors.comfyui)`} in the library's machines file`);
+      const progress = (line: string) => onUpdate?.({ content: [{ type: "text" as const, text: line }], details: {} });
+
+      if (named?.provision) {
+        const batch = await runComfyUiBatchRented({
+          libraryRoot: root, machine: named, runs, ...(ws.kind === "episode" ? { unit: { channel: ws.channel, series: ws.series, episode: ws.episode } } : {}),
+          ...(signal ? { signal } : {}), onLog: progress,
+        });
+        const ok = batch.results.filter((r): r is Extract<typeof r, { ok: true }> => r.ok);
+        const failed = batch.results.filter((r): r is Extract<typeof r, { ok: false }> => !r.ok);
+        const lines = [
+          `${failed.length === 0 ? "✅" : ok.length === 0 ? "❌" : "⚠️"} ${ok.length} of ${batch.results.length} run(s) on the rented ${rentedSummaryLine(batch.rented)}`,
+          `   estimate was ${estimateLine(batch.estimate, "runs")}; installed ${batch.installed.models.length} model(s)${batch.installed.packs.length ? ` and packs ${batch.installed.packs.join(", ")}` : ""}`,
+          ...ok.flatMap((r) => r.value.files.map((f) => `  - ${f.path} (${r.value.entry.name}, ${f.role}, ${(f.bytes / 1024).toFixed(0)} KB${f.durationSeconds !== null ? `, ${f.durationSeconds} s` : ""}) + ${basename(f.receiptPath)}`)),
+          ...failed.map((r) => `  ❌ ${r.name} (${r.workflow}): ${r.error.message}`),
+          ...(ok[0] ? [`next: ${nextStep(ok[0].value.entry.workflow!.kind, ws, ok.flatMap((r) => r.value.files))}`] : []),
+          ...(ok.some((r) => !r.value.entry.workflow!.verifiedOn) ? ["⚠️ a workflow here had never run on a real server before: look at what it made before using it"] : []),
+        ];
+        if (ok.length === 0) throw new Error(lines.join("\n"));
+        return {
+          content: [{ type: "text" as const, text: lines.join("\n") }],
+          details: { files: ok.flatMap((r) => r.value.files), failed: failed.map((r) => ({ name: r.name, workflow: r.workflow, error: r.error.message })), rented: batch.rented, estimate: batch.estimate } as Record<string, unknown>,
+        };
+      }
+
+      if (params.batch) {
+        // A fixed workstation or the usual server: one run after the other, every run checked before the first.
+        await Promise.all(runs.map((r) => prepareComfyUiRun(r)));
+        const lines: string[] = [];
+        const files: RunResult["files"] = [];
+        const failed: { name: string; error: string }[] = [];
+        for (const r of runs) {
+          try {
+            const made = await runComfyUiWorkflow({ ...r, ...(named ? { machine: named.name } : {}) });
+            files.push(...made.files);
+            lines.push(...made.files.map((f) => `  - ${f.path} (${made.entry.name}, ${f.role}, ${(f.bytes / 1024).toFixed(0)} KB) + ${basename(f.receiptPath)}`));
+            progress(`${r.name}: ${made.files.map((f) => f.path).join(", ")}`);
+          } catch (e) {
+            failed.push({ name: r.name, error: e instanceof Error ? e.message : String(e) });
+            lines.push(`  ❌ ${r.name} (${r.workflow}): ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        const head = `${failed.length === 0 ? "✅" : "⚠️"} ${runs.length - failed.length} of ${runs.length} run(s)${named ? ` on ${named.name}` : ""}, $0:`;
+        if (failed.length === runs.length) throw new Error([head, ...lines].join("\n"));
+        return { content: [{ type: "text" as const, text: [head, ...lines].join("\n") }], details: { files, failed } as Record<string, unknown> };
+      }
+
+      const made = await runComfyUiWorkflow({ ...runs[0]!, ...(named ? { machine: named.name } : {}) });
       const seeds = Object.entries(made.run.seeds).map(([k, v]) => `${k} ${v}`).join(", ");
       const time = made.run.executionSeconds !== null ? `${made.run.executionSeconds.toFixed(1)} s on the server` : `${made.run.elapsedSeconds.toFixed(1)} s`;
       const lines = [

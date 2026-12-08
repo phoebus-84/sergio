@@ -23,6 +23,12 @@ test("the tunnel forwards a free loopback port and never asks for a password", (
     "-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30",
     "-L", "127.0.0.1:40123:127.0.0.1:8188", "--", "gpu-box",
   ]);
+  // A rented machine: its lease's port and a known-hosts file of its own, with forward slashes.
+  assert.deepEqual(tunnelArgs({ destination: "root@203.0.113.9", remoteHost: "127.0.0.1", remotePort: 8188, port: 40022, knownHostsFile: "C:\\lib\\.render\\leases\\gpu-pod1.known_hosts" }, 40124), [
+    "-N", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30",
+    "-p", "40022", "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=C:/lib/.render/leases/gpu-pod1.known_hosts",
+    "-L", "127.0.0.1:40124:127.0.0.1:8188", "--", "root@203.0.113.9",
+  ]);
 });
 
 test("a service on a machine's loopback is reached through a tunnel that answers, reused, and closed", async () => {

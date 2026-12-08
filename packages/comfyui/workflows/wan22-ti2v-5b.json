@@ -21,11 +21,12 @@
   "optionalNodes": { "image": "56" },
   "requires": {
     "models": [
-      { "node": "37", "input": "unet_name", "folder": "diffusion_models", "source": "Hugging Face Comfy-Org/Wan_2.2_ComfyUI_Repackaged" },
-      { "node": "38", "input": "clip_name", "folder": "text_encoders", "source": "Hugging Face Comfy-Org/Wan_2.1_ComfyUI_repackaged" },
-      { "node": "39", "input": "vae_name", "folder": "vae", "source": "Hugging Face Comfy-Org/Wan_2.2_ComfyUI_Repackaged" }
+      { "node": "37", "input": "unet_name", "folder": "diffusion_models", "source": "Hugging Face Comfy-Org/Wan-2.2", "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors", "sha256": "456f901338bd9eadbded3828b819109a9b68e8a525ca5cf8d0049a69fcfeca1e" },
+      { "node": "38", "input": "clip_name", "folder": "text_encoders", "source": "Hugging Face Comfy-Org/Wan-2.1", "url": "https://huggingface.co/Comfy-Org/Wan-2.1/resolve/main/split_files/text_encoders/umt5_xxl_fp16.safetensors", "sha256": "7b8850f1961e1cf8a77cca4c964a358d303f490833c6c087d0cff4b2f99db2af" },
+      { "node": "39", "input": "vae_name", "folder": "vae", "source": "Hugging Face Comfy-Org/Wan-2.2", "url": "https://huggingface.co/Comfy-Org/Wan-2.2/resolve/main/split_files/vae/wan2.2_vae.safetensors", "sha256": "e40321bd36b9709991dae2530eb4ac303dd168276980d3e9bc4b6e2b75fed156" }
     ]
   },
+  "rented": { "secondsPerRun": 420, "gpuMemoryGb": 24, "notes": "A first guess (not measured on a rented GPU): 121 frames at 1280x704 and the default steps; the fp16 text encoder wants a 24 GB card or offloads." },
   "prompt": {
     "37": { "class_type": "UNETLoader", "inputs": { "unet_name": "{{unetModel}}", "weight_dtype": "default" } },
     "38": { "class_type": "CLIPLoader", "inputs": { "clip_name": "{{textEncoder}}", "type": "wan", "device": "default" } },
