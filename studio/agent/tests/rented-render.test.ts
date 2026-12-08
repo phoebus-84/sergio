@@ -113,7 +113,9 @@ const fakePrepare: RentedRenderDeps["prepare"] = async (o) => {
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "pva-rented-render-"));
-  for (const name of ["AVG_MACHINES", "AVG_LIBRARY_ROOT", "AVG_RENDER_SPEEDS", "AVG_RENDER_HOSTS"]) saved[name] = process.env[name];
+  for (const name of ["AVG_MACHINES", "AVG_LIBRARY_ROOT", "AVG_RENDER_SPEEDS", "AVG_RENDER_HOSTS", "XDG_STATE_HOME"]) saved[name] = process.env[name];
+  // a build tags its image with this computer's installation id: the test's own, never the user's
+  process.env.XDG_STATE_HOME = join(root, "state");
   delete process.env.AVG_MACHINES;
   delete process.env.AVG_RENDER_SPEEDS;
   delete process.env.AVG_RENDER_HOSTS;
@@ -399,6 +401,27 @@ describe("the installation's Remotion image: asked first, built only on the oper
     const start = runs().at(-1)!;
     expect(start[start.indexOf("--image-id") + 1]).toBe((built.details as { image: string }).image);
     expect((await ledger("ep-a")).rentedMachines[0]!.detail).toMatchObject({ job: "render" });
+  });
+
+  it("a build interrupted before it reserves, or refused by the provider, starts nothing and charges nothing", async () => {
+    const { buildRemotionImage, remotionImageEstimate, remotionImageState } = await import("../src/rented-render.js");
+    const { studioMachines } = await import("../src/machines.js");
+    const machines = studioMachines(root);
+    const state = remotionImageState(root, machines, "cloud-render");
+    if (state.action !== "build") throw new Error("expected a build");
+    const estimate = remotionImageEstimate(machines.machines.find((m) => m.name === "cloud-render")!, state);
+    // Ctrl-C before the call
+    const before = new AbortController();
+    before.abort(new Error("interrupted before the build"));
+    await expect(buildRemotionImage(root, machines, "cloud-render", estimate, 1, { signal: before.signal })).rejects.toThrow(/interrupted before the build/);
+    expect(existsSync(join(root, ".render", "spend"))).toBe(false);
+    // no capacity anywhere: the provider made nothing, so the reservation is released, not settled at the cap
+    for (const zone of ["us-east-1a", "us-east-1b"]) aws.full.add(`c8a.24xlarge@${zone}`);
+    await expect(buildRemotionImage(root, machines, "cloud-render", estimate, 1)).rejects.toThrow(/capacity/);
+    expect(aws.instances.size).toBe(0);
+    const library = await readBudget(join(root, ".render", "spend"));
+    expect(library.counts).toMatchObject({ open: 0, settled: 0, released: 1 });
+    expect(library.spentMicros).toBe(0);
   });
 
   it("a build that fails after the builder started settles the builder's real seconds in the library ledger, not the estimate, and says so", async () => {

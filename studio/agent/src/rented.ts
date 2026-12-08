@@ -624,6 +624,16 @@ export async function settleUnsettled(libraryRoot: string, record: UnsettledStop
 /** Errors that mean no machine was ever created: nothing was billed. */
 const NEVER_STARTED = new Set(["no-capacity", "over-price", "no-credentials", "unknown-provider", "not-rented", "no-machine", "bad-machines-file"]);
 
+/**
+ * Whether a rented start's error means nothing was made, so nothing billed
+ * and its reservation is released: a start the provider refused, or a time
+ * limit or a signal before any lease was written (both wait for a create in
+ * flight, so with no lease nothing was made).
+ */
+export function nothingMade(e: unknown, made: boolean): boolean {
+  return e instanceof MachineError && (NEVER_STARTED.has(e.code) || (!made && (e.code === "time-limit" || e.code === "interrupted")));
+}
+
 // --- When the process ends ------------------------------------------------
 
 /** A rented run of this process not yet settled: what stopRentedOnExit waits for, and names if it cannot. */
@@ -711,19 +721,40 @@ function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> 
 export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>> {
   rentedMachine(studioMachines(run.libraryRoot), run.machine);
   requireApproval([run.estimate], run.approvedUsd);
-  if (closing) throw new MachineError("interrupted", `${closing}: no rented machine starts now (${run.machine} was not started, nothing reserved)`);
+  return inFlight(run.machine, (entry) => runApproved(run, run.approvedUsd!, entry));
+}
+
+/** What a run in flight tells stopRentedOnExit: its lease once made, its reservations once made. */
+export interface InFlightRun {
+  lease: Lease | null;
+  /** "<ledger> <reserveId>", one per payer. */
+  reserved: string[];
+}
+
+/**
+ * Runs `run` as one of this process's rented runs (runRented's, and a
+ * prepared image's build): refused once the process is closing; while it
+ * runs, stopRentedOnExit waits for it to settle, or names what it left.
+ */
+export async function inFlight<T>(machine: string, run: (entry: InFlightRun) => Promise<T>): Promise<T> {
+  if (closing) throw new MachineError("interrupted", `${closing}: no rented machine starts now (${machine} was not started, nothing reserved)`);
   let finish: () => void = () => undefined;
-  const entry: RunInFlight = { machine: run.machine, lease: null, reserved: [], done: new Promise<void>((r) => (finish = r)) };
+  const entry: RunInFlight = { machine, lease: null, reserved: [], done: new Promise<void>((r) => (finish = r)) };
   IN_FLIGHT.add(entry);
   try {
-    return await runApproved(run, run.approvedUsd!, entry);
+    return await run(entry);
   } finally {
     IN_FLIGHT.delete(entry);
     finish();
   }
 }
 
-async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: RunInFlight): Promise<RentedOutcome<T>> {
+/** Why this process is closing (stopRentedOnExit was called), or null: a run that has reserved and not started yet starts nothing then. */
+export function rentedClosing(): string | null {
+  return closing;
+}
+
+async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InFlightRun): Promise<RentedOutcome<T>> {
   const machines = studioMachines(run.libraryRoot);
   const machine = rentedMachine(machines, run.machine);
   const provider = machine.provision!.provider;
@@ -850,7 +881,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: Run
       if (!left) {
         // Never created, nothing billed: released. A time limit or a signal waits for a create in flight, so with
         // no lease written nothing was made.
-        if (e instanceof MachineError && (NEVER_STARTED.has(e.code) || (!made && (e.code === "time-limit" || e.code === "interrupted")))) for (const s of spends) s.refused();
+        if (nothingMade(e, made !== null)) for (const s of spends) s.refused();
         // Created and not shown gone: it may still be billing. Every payer's reservation stays open, the lease names them.
         else if (e instanceof MachineError && e.code === "lease-left") {
           for (const s of spends) s.keepOpen();

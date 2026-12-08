@@ -45,8 +45,8 @@ import {
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import { machineDeps } from "./machines.js";
 import {
-  centsUp, estimateLine, estimateRented, IMAGES_RELATIVE, LEASES_RELATIVE, ledgerRelative, suggestedCap, rentedCeiling, RENTED_STOP_HINT, rentedTimeLimit, requireApproval,
-  runRented, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
+  centsUp, estimateLine, estimateRented, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, ledgerRelative, nothingMade, suggestedCap, rentedCeiling, rentedClosing, RENTED_STOP_HINT,
+  rentedTimeLimit, requireApproval, runRented, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
 } from "./rented.js";
 
 /** The executors key and the job type of a Remotion render, as settings and measurements name it. */
@@ -201,18 +201,30 @@ export interface BuiltImage {
  * approved cap, within the library's budget, is reserved and is the
  * builder's time limit at the machine's cap per hour, as for every rented
  * run. The builder's cost goes to the library's ledger (no episode pays for
- * the installation's image); the builder is always deleted.
+ * the installation's image); the builder is always deleted. It is one of
+ * the process's rented runs (inFlight): once the process is closing it
+ * starts nothing, and stopRentedOnExit waits for it to settle; `signal`
+ * aborted before the builder is made releases the reservation.
  */
 export async function buildRemotionImage(
   libraryRoot: string, machines: Machines, name: string, estimate: RentedEstimate, approvedUsd: number | undefined,
   options: { signal?: AbortSignal; onLog?: (line: string) => void } = {},
 ): Promise<BuiltImage> {
-  const machine = rentedRemotionMachine(machines, name);
+  rentedRemotionMachine(machines, name);
   requireApproval([estimate], approvedUsd, "building the Remotion image");
+  options.signal?.throwIfAborted();
+  return inFlight(name, (entry) => buildApproved(libraryRoot, machines, name, estimate, approvedUsd!, options, entry));
+}
+
+async function buildApproved(
+  libraryRoot: string, machines: Machines, name: string, estimate: RentedEstimate, approvedUsd: number,
+  options: { signal?: AbortSignal; onLog?: (line: string) => void }, entry: InFlightRun,
+): Promise<BuiltImage> {
+  const machine = rentedRemotionMachine(machines, name);
   const role = machine.roles.remotion ?? {};
   const provider = machine.provision!.provider;
   const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => loadYaml(t));
-  const ceiling = await rentedCeiling([{ envelope, ledgerDir, share: 1 }], estimate.usd, approvedUsd!);
+  const ceiling = await rentedCeiling([{ envelope, ledgerDir, share: 1 }], estimate.usd, approvedUsd);
   const limitSeconds = rentedTimeLimit(estimate, ceiling.usd);
   const rent = machineDeps().rent ?? {};
   const head = await localGit(DEFAULT_REPO_ROOT)(["rev-parse", "--short", "HEAD"]);
@@ -233,7 +245,12 @@ export async function buildRemotionImage(
       estimateSeconds: Math.round(estimate.seconds), estimateUsd: estimate.usd, approvedUsd, ceilingUsd: ceiling.usd, limitSeconds,
     },
   }, async (spend) => {
+    // the process began closing, or the operator interrupted, while this build reserved: released, nothing started
+    const closing = rentedClosing();
+    if (closing) throw new MachineError("interrupted", `${closing}: no rented machine starts now (${name}'s builder was not started)`);
+    options.signal?.throwIfAborted();
     spend.sending();
+    entry.reserved = [`library ${spend.reserveId}`];
     // Kept in the lease: a builder left running is settled there when it is stopped (pva_rented_machines stop).
     const paidBy: LeaseSpend = { ledger: ledgerRelative(libraryRoot, ledgerDir), episode: { ...LIBRARY_LEDGER_REF }, reserveId: spend.reserveId, unit: "library" };
     let built;
@@ -247,12 +264,15 @@ export async function buildRemotionImage(
       maxSeconds: limitSeconds,
       deps: { ...(rent.deps ?? {}), log: rent.deps?.log ?? log },
       meta: { spend: paidBy },
+      onLease: (lease) => void (entry.lease = lease),
       onStopped: (report) => void (stopped = report),
       });
     } catch (e) {
       // The builder ran and was deleted (an install failure, image-left): the ledger gets its real seconds, not the estimate.
       const left = stopped as (StopReport & { lease: Lease }) | null;
       if (!left) {
+        // never made (refused, or interrupted before any lease): nothing billed, the reservation released
+        if (nothingMade(e, entry.lease !== null)) spend.refused();
         // Not shown deleted: it may still be billing. The reservation stays open until it is stopped, which settles its real cost.
         if (e instanceof MachineError && e.code === "lease-left") {
           spend.keepOpen();
