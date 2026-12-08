@@ -20,6 +20,7 @@ import { episodePath, episodesContainerPath } from "@studio/contracts/src/layout
 import { chooseExecutor } from "./executors.js";
 import { studioMachines } from "./machines.js";
 import { machineLines, planLines, RENDER_JOB, renderedLines, renderOnRented, type EpisodeJob } from "./rented-render.js";
+import { approvalAnswer, APPROVED_USD_PARAM } from "./rented.js";
 
 export const COMPOSE_BATCH_TOOL = "pva_compose_videos";
 
@@ -64,7 +65,7 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
       "on ONE machine start, or split over several started together when maxMachines allows it (the planner decides how many). Each episode is checked first " +
       "(series rules, layout sheet) and renders exactly as pva_compose_video renders it, to its own output/ with its audit and current.json; each pays its share " +
       "of the machine's real cost in its own budget by its seconds of video. The machines are always deleted. Use only when the operator asks for a rented " +
-      "machine (or the settings' executors.render names one); say the estimate first (estimateOnly), then run.",
+      "machine (or the settings' executors.render names one); say the estimate and the cap first (estimateOnly), then run with approvedUsd, the cap the operator approved.",
     parameters: Type.Object({
       channel: Type.Optional(Type.String({ description: "Channel slug: with series, the series whose episodes to render" })),
       series: Type.Optional(Type.String({ description: "Series slug" })),
@@ -75,6 +76,7 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
       profile: Type.Optional(Type.String({ description: "An output profile id, for every episode" })),
       label: Type.Optional(Type.String({ description: "Lowercase kebab-case render label, for every episode" })),
       estimateOnly: Type.Optional(Type.Boolean({ description: "Check the episodes and say what the machines would take and cost; start nothing" })),
+      approvedUsd: APPROVED_USD_PARAM,
     }),
     async execute(_id, params, signal, onUpdate) {
       const libraryRoot = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
@@ -91,7 +93,7 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
           libraryRoot, machine, episodes,
           ...(params.profile ? { profile: params.profile } : {}), ...(params.label ? { label: params.label } : {}),
           ...(params.maxMachines ? { maxMachines: params.maxMachines } : {}), ...(params.episodesAtOnce ? { episodesAtOnce: params.episodesAtOnce } : {}),
-          ...(params.estimateOnly ? { estimateOnly: true } : {}),
+          ...(params.estimateOnly ? { estimateOnly: true } : {}), ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
           remote: { configFile: hostsFile, machines },
           speedsFile: process.env.AVG_RENDER_SPEEDS || join(libraryRoot, ".render", "render-speeds.json"),
           queue: (dir, task) => withFileMutationQueue(join(dir, "output", "current.json"), task),
@@ -116,6 +118,9 @@ export function registerRentedRenderTools(pi: ExtensionAPI): void {
         const failedAll = !result.estimateOnly && done === 0;
         return { content: [{ type: "text" as const, text: lines.join("\n") }], details: result as unknown as Record<string, unknown>, ...(failedAll ? { isError: true as unknown as boolean } : {}) };
       } catch (err) {
+        // no approved cap, or one under the estimate: the estimate and the cap to ask for, nothing started
+        const waiting = approvalAnswer(err);
+        if (waiting) return waiting;
         const code = (err as { code?: string }).code;
         return {
           content: [{ type: "text" as const, text: `❌ ${code ? `${code}: ` : ""}${err instanceof Error ? err.message : String(err)}` }],

@@ -181,7 +181,7 @@ afterEach(async () => {
 });
 
 const BATCH = {
-  machine: "cloud-gpu", workflow: "z-image-turbo",
+  machine: "cloud-gpu", workflow: "z-image-turbo", approvedUsd: 5,
   batch: [
     { name: "s1", inputs: { prompt: "a lighthouse at dusk", seed: 1 } },
     { name: "s2", inputs: { prompt: "the same lighthouse at dawn", seed: 2 } },
@@ -279,7 +279,13 @@ describe("a batch of workflows on one rented machine", () => {
 describe("where a run goes", () => {
   it("the library's executors.comfyui sends a call that names no machine to the rented one; the call's machine wins", async () => {
     writeFileSync(join(root, ".render", "executors.json"), JSON.stringify({ executors: { comfyui: "cloud-gpu" } }));
-    expect((await run({ workflow: "z-image-turbo", name: "s1", inputs: { prompt: "x" } })).error).toBe(false);
+    // the setting chooses the rented machine, it does not approve it: the estimate and the cap to ask for, nothing started
+    const asked = await run({ workflow: "z-image-turbo", name: "s1", inputs: { prompt: "x" } });
+    expect(asked.error, asked.text).toBe(false);
+    expect(asked.details).toMatchObject({ started: false, approval: "needed", machine: "cloud-gpu" });
+    expect(posts()).toHaveLength(0);
+    expect((await ledger()).rentedMachines).toHaveLength(0);
+    expect((await run({ workflow: "z-image-turbo", name: "s1", inputs: { prompt: "x" }, approvedUsd: asked.details.cap.usd })).error).toBe(false);
     expect(posts()).toHaveLength(1);
     // A fixed workstation named by the call: its server, $0, no machine rented.
     const fixed = await run({ machine: "gpu-box", workflow: "z-image-turbo", batch: [{ name: "s2", inputs: { prompt: "y" } }, { name: "s3", inputs: { prompt: "z" } }] });

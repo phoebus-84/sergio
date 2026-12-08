@@ -5,20 +5,30 @@
 // Blender batch, speech, a render, a workflow on a rented GPU, LivePortrait,
 // ACE), a tool runs it with `runRented`, which:
 //
-//   1. states the estimate (start + work, from this installation's measured
-//      runs, else the tool's conservative assumption) at the machine's cap;
-//   2. reserves it in the unit's spend ledger, the one pva_budget_status
-//      reads (a run tied to no unit: the library's own ledger; a batch of
-//      units sharing one machine: each unit its part, by weight), and refuses
-//      before anything starts when it does not fit the budget;
-//   3. starts the machine with withRentedMachine (lease, SSH, always deleted,
+//   1. states the estimate (start + the job's fixed overhead + work, from
+//      this installation's measured runs, else the tool's conservative
+//      assumption) at the machine's cap, and the cap to approve (the estimate
+//      with a margin, never less than the start plus RENTED_FLOOR_SECONDS);
+//   2. starts nothing without the operator's approval: the call carries
+//      `approvedUsd`, the cap the operator approved after being told the
+//      estimate and the cap. Without it, or under the estimate, nothing is
+//      reserved or started and the tool answers RentedApprovalNeeded's
+//      answer (rentedApproval, approvalAnswer). A settings default may
+//      choose a rented machine, never approve it;
+//   3. reserves the run's ceiling, the approved cap (never more than the
+//      budget has left), in the unit's spend ledger, the one
+//      pva_budget_status reads (a run tied to no unit: the library's own
+//      ledger; a batch of units sharing one machine: each unit its part, by
+//      weight), and refuses before anything starts when even the estimate
+//      does not fit the budget;
+//   4. starts the machine with withRentedMachine (lease, SSH, always deleted,
 //      also on an error or Ctrl-C), runs the work, and stops it when the
-//      reserved money runs out (maxSeconds: the reservation at the cap, plus
-//      RENTED_TIME_MARGIN);
-//   4. settles what it really cost (seconds × the provider's price) with its
+//      ceiling runs out (maxSeconds: the ceiling at the machine's cap per
+//      hour, so the run can never cost more than was approved and reserved);
+//   5. settles what it really cost (seconds × the provider's price) with its
 //      detail: provider, machine, type, region, seconds, price per hour, job,
 //      units, unit, lease;
-//   5. records the run's start and per-unit times, for the next estimate.
+//   6. records the run's start and per-unit times, for the next estimate.
 //
 // A machine that could not be shown deleted may still be billing: its
 // reservation (each payer's, for a batch) is not settled at the estimate but
@@ -34,13 +44,14 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { load as loadYaml } from "js-yaml";
+import { Type } from "typebox";
 import {
   MachineError, readLeases, rentedMachine, withRentedMachine,
   type Lease, type Machine, type RentedSession, type StopReport, type WithRentedOptions,
 } from "@av/machines";
 import {
-  formatMoney, LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveBudgetEnvelope, resolveLibraryBudget, settleSpend, toMicros, withSpend,
-  type EpisodeRef, type SpendCall,
+  formatMoney, LIBRARY_LEDGER_REF, readBudget, RENTED_MACHINE_CAPABILITY, resolveBudgetEnvelope, resolveLibraryBudget, settleSpend, toMicros, withSpend,
+  type BudgetEnvelope, type EpisodeRef, type SpendCall,
 } from "@studio/contracts/src/budget.mjs";
 import { machineDeps, studioMachines } from "./machines.js";
 
@@ -61,7 +72,9 @@ export interface RentedEstimate {
   units: number;
   /** Seconds from the request to the machine being ready for work. */
   startSeconds: number;
-  /** Seconds of work for all the units. */
+  /** Seconds the job takes once whatever its units (a program's start, a first frame's shaders), stated by the tool. */
+  overheadSeconds: number;
+  /** Seconds of work for all the units, the overhead not included. */
   workSeconds: number;
   seconds: number;
   /** The machine's cap: the most an hour can cost. */
@@ -90,8 +103,15 @@ function readSpeeds(file: string): Speeds {
   }
 }
 
-/** What a run of `units` of `job` on `machine` should take and cost, at its cap. */
-export function estimateRented(libraryRoot: string, machine: Machine, job: string, units: number, assumed: { startSeconds: number; secondsPerUnit: number }): RentedEstimate {
+/**
+ * What a run of `units` of `job` on `machine` should take and cost, at its
+ * cap: the start and the per-unit time measured here, else `assumed`; plus the
+ * job's fixed overhead, which the tool states (`assumed.overheadSeconds`).
+ */
+export function estimateRented(
+  libraryRoot: string, machine: Machine, job: string, units: number,
+  assumed: { startSeconds: number; secondsPerUnit: number; overheadSeconds?: number },
+): RentedEstimate {
   if (!machine.provision) throw new MachineError("not-rented", `${machine.name} is not rented`);
   const speeds = readSpeeds(join(libraryRoot, RENTED_SPEEDS_RELATIVE));
   // This machine's own runs first; else the slowest measured run of a type it may get (another
@@ -100,34 +120,162 @@ export function estimateRented(libraryRoot: string, machine: Machine, job: strin
   const measured = speeds[machine.name]?.[job]
     ?? (byType.length ? byType.reduce((a, b) => (a.startSeconds + a.secondsPerUnit * units >= b.startSeconds + b.secondsPerUnit * units ? a : b)) : undefined);
   const speed = measured ?? { ...assumed, runs: 0 };
+  const overheadSeconds = Math.max(0, assumed.overheadSeconds ?? 0);
   const workSeconds = units * speed.secondsPerUnit;
-  const seconds = speed.startSeconds + workSeconds;
+  const seconds = speed.startSeconds + overheadSeconds + workSeconds;
   const pricePerHour = machine.provision.maxPerHour;
   return {
-    machine: machine.name, job, units, startSeconds: speed.startSeconds, workSeconds, seconds, pricePerHour,
+    machine: machine.name, job, units, startSeconds: speed.startSeconds, overheadSeconds, workSeconds, seconds, pricePerHour,
     usd: (seconds * pricePerHour) / 3600, basis: measured ? "measured" : "assumed",
   };
 }
 
-/** How far past its reservation a run may go before it is stopped: a tenth (the real price is often under the cap). */
-export const RENTED_TIME_MARGIN = 0.1;
+/** The cap to approve is the estimate and this share more: a slower machine of the same type, a slower image pull. */
+export const RENTED_CAP_MARGIN = 0.25;
+/** …and never less than the start plus this: a short job (a one-frame preview) is not killed while its program starts. */
+export const RENTED_FLOOR_SECONDS = 300;
+
+/** The longest a rented machine may live (@av/machines' MAX_LEASE_SECONDS, a day): a longer limit is refused at the start. */
+export const RENTED_MAX_SECONDS = 86_400;
+
+/** Dollars as an approval names them: rounded up to the cent, so the amount said is never under the amount meant. */
+export const centsUp = (usd: number): number => Math.ceil(Math.round(usd * 1e6) / 1e4) / 100;
+
+/** How long the machine may live at the cap to ask for: the estimate and a quarter, never under its start, overhead and RENTED_FLOOR_SECONDS. */
+export function suggestedCapSeconds(e: RentedEstimate): number {
+  return Math.min(RENTED_MAX_SECONDS, Math.ceil(Math.max(e.seconds * (1 + RENTED_CAP_MARGIN), e.startSeconds + e.overheadSeconds + RENTED_FLOOR_SECONDS)));
+}
+
+/** The cap to ask the operator for, in dollars up to the cent: what the machine costs at its cap per hour for suggestedCapSeconds. */
+export function suggestedCap(e: RentedEstimate): number {
+  return Math.max(0.01, centsUp((suggestedCapSeconds(e) * e.pricePerHour) / 3600));
+}
 
 /**
- * The most seconds a run may last: what the reservation buys at the machine's
- * cap (reservation ÷ price per second), plus RENTED_TIME_MARGIN. Past it the
- * work is stopped and the machine deleted (withRentedMachine's maxSeconds).
+ * The most seconds a run may last: what its ceiling (the approved cap, never
+ * more than the budget allows; default: suggestedCap) buys at the machine's
+ * cap per hour, and never more than RENTED_MAX_SECONDS. Past it the work is
+ * stopped and the machine deleted (withRentedMachine's maxSeconds): at any
+ * price up to the cap, the run costs no more than its ceiling.
  */
-export function rentedTimeLimit(e: RentedEstimate): number {
+export function rentedTimeLimit(e: RentedEstimate, ceilingUsd = suggestedCap(e)): number {
   const perSecond = e.pricePerHour / 3600;
-  const reserved = perSecond > 0 ? e.usd / perSecond : e.seconds;
-  // rounded to the millisecond first: 180 × 1.1 is 198.00000000000003 in floating point
-  return Math.max(1, Math.ceil(Math.round(reserved * (1 + RENTED_TIME_MARGIN) * 1000) / 1000));
+  if (!(perSecond > 0)) return Math.min(RENTED_MAX_SECONDS, Math.max(1, Math.ceil(e.seconds)));
+  // rounded to the millisecond first: floating point would give 179.99999999999997 for 180
+  return Math.min(RENTED_MAX_SECONDS, Math.max(1, Math.floor(Math.round((ceilingUsd / perSecond) * 1000) / 1000)));
 }
 
 /** One line for a tool's progress and answer. */
 export function estimateLine(e: RentedEstimate, unitName = "units"): string {
-  return `${e.machine}: about ${Math.round(e.seconds)} s (start ${Math.round(e.startSeconds)} s + ${e.units} ${unitName} ${Math.round(e.workSeconds)} s, ${e.basis}), ` +
-    `at most $${e.usd.toFixed(3)} at its cap of $${e.pricePerHour}/h; stopped after ${rentedTimeLimit(e)} s if not done, and the machine is deleted when the batch is done`;
+  return `${e.machine}: about ${Math.round(e.seconds)} s (start ${Math.round(e.startSeconds)} s${e.overheadSeconds > 0 ? ` + overhead ${Math.round(e.overheadSeconds)} s` : ""} + ` +
+    `${e.units} ${unitName} ${Math.round(e.workSeconds)} s, ${e.basis}), about $${e.usd.toFixed(3)} at its cap of $${e.pricePerHour}/h; ` +
+    `the cap to approve: $${suggestedCap(e).toFixed(2)} (the machine is stopped after ${rentedTimeLimit(e)} s at that cap), and it is deleted when the batch is done`;
+}
+
+// ---------------------------------------------------------------------------
+// The operator's approval (ADR-0060): checked here, for every tool
+// ---------------------------------------------------------------------------
+
+/** What every tool that can start a rented machine says of `approvedUsd` (pva_run_job too): one name, one meaning. */
+export const APPROVED_USD_DESCRIPTION = "the cap in USD the operator approved for this run, after you told them the estimate and the cap";
+
+/** The `approvedUsd` parameter of every tool that can start a rented machine. */
+export const APPROVED_USD_PARAM = Type.Optional(Type.Number({
+  exclusiveMinimum: 0,
+  description: `${APPROVED_USD_DESCRIPTION[0]!.toUpperCase()}${APPROVED_USD_DESCRIPTION.slice(1)}. Only a rented machine needs it (a fixed workstation or local costs nothing per run); ` +
+    "without it, or under the estimate, nothing is started and the answer gives the estimate and the cap to ask for. A settings default may choose a rented machine, never approve it",
+}));
+
+/** Why a rented run did not start, and what to ask the operator: the tool's answer, not an error. */
+export interface RentedApproval {
+  started: false;
+  approval: "needed" | "under-the-estimate";
+  machine: string;
+  /** The machine's cap per hour: the most an hour can cost. */
+  pricePerHour: number;
+  /** Machines started together, when more than one. */
+  machines?: number;
+  /** What the run should cost and take (rounded up to the cent). */
+  estimate: { usd: number; seconds: number; basis: RentedEstimate["basis"] };
+  /** The cap to ask for: the most it may cost (rounded up to the cent), and how long each machine may then live. */
+  cap: { usd: number; seconds: number };
+  /** What the call carried, when it carried something under the estimate. */
+  approvedUsd?: number;
+  next: string;
+}
+
+/** Thrown by runRented (and the tools' own early checks) when the call carries no approval, or one under the estimate. Nothing was reserved or started. */
+export class RentedApprovalNeeded extends Error {
+  readonly code = "approval-needed";
+  constructor(readonly answer: RentedApproval) {
+    super(answer.next);
+    this.name = "RentedApprovalNeeded";
+  }
+}
+
+/**
+ * Whether `approvedUsd` approves a run of these estimates (one per machine
+ * started together): null when it does, else what to ask the operator. A
+ * number under the estimate, or none, never starts anything.
+ */
+export function rentedApproval(estimates: readonly RentedEstimate[], approvedUsd: number | undefined, what = "this run"): RentedApproval | null {
+  if (estimates.length === 0) return null;
+  const usd = estimates.reduce((n, e) => n + e.usd, 0);
+  const given = typeof approvedUsd === "number" && Number.isFinite(approvedUsd) && approvedUsd > 0 ? approvedUsd : undefined;
+  // a cent's millionth of slack: an amount said to the cent is not refused for floating point
+  if (given !== undefined && given + 1e-9 >= usd) return null;
+  const first = estimates[0]!;
+  const machine = [...new Set(estimates.map((e) => e.machine))].join(", ");
+  const estimate = { usd: centsUp(usd), seconds: Math.round(Math.max(...estimates.map((e) => e.seconds))), basis: estimates.every((e) => e.basis === "measured") ? "measured" as const : "assumed" as const };
+  const cap = { usd: centsUp(estimates.reduce((n, e) => n + suggestedCap(e), 0)), seconds: Math.max(...estimates.map((e) => rentedTimeLimit(e))) };
+  const several = estimates.length > 1 ? `${estimates.length} rented ${machine} started together` : `the rented ${machine}`;
+  const said = `${what} would start ${several} at up to $${first.pricePerHour}/h: about ${estimate.seconds} s and $${estimate.usd.toFixed(2)} (${estimate.basis}); ` +
+    `the cap to ask for is $${cap.usd.toFixed(2)} (the machine is stopped once that is spent, after ${cap.seconds} s at most)`;
+  const next = given === undefined
+    ? `Nothing was reserved or started: ${said}. Tell the operator the estimate and the cap; once they approve, call again with the same arguments and approvedUsd set to the cap they approved (at least $${estimate.usd.toFixed(2)}).`
+    : `Nothing was reserved or started: approvedUsd $${given} is under the estimate. ${said[0]!.toUpperCase()}${said.slice(1)}. Ask the operator for a cap of at least $${estimate.usd.toFixed(2)}, then call again with approvedUsd set to it.`;
+  return {
+    started: false, approval: given === undefined ? "needed" : "under-the-estimate", machine, pricePerHour: first.pricePerHour,
+    ...(estimates.length > 1 ? { machines: estimates.length } : {}), estimate, cap, ...(given !== undefined ? { approvedUsd: given } : {}), next,
+  };
+}
+
+/** Throws RentedApprovalNeeded unless `approvedUsd` approves these estimates. */
+export function requireApproval(estimates: readonly RentedEstimate[], approvedUsd: number | undefined, what?: string): void {
+  const asked = rentedApproval(estimates, approvedUsd, what);
+  if (asked) throw new RentedApprovalNeeded(asked);
+}
+
+/** A tool's answer for a run that waits for the operator's approval (not an error); null for any other throw. */
+export function approvalAnswer(e: unknown): { content: { type: "text"; text: string }[]; details: Record<string, unknown> } | null {
+  if (!(e instanceof RentedApprovalNeeded)) return null;
+  return { content: [{ type: "text", text: JSON.stringify(e.answer, null, 2) }], details: e.answer as unknown as Record<string, unknown> };
+}
+
+/** Who pays for a run, as runRented resolves it: the budget, the ledger and the share of the run. */
+interface Payer {
+  envelope: BudgetEnvelope | null;
+  ledgerDir: string;
+  share: number;
+}
+
+/**
+ * A run's ceiling: what it may cost at most, so what is reserved and what
+ * sets its time limit. The approved cap, but never more than any payer's
+ * budget has left for its share; never under the estimate (a budget that
+ * cannot take even that refuses the reservation, as before).
+ */
+export async function rentedCeiling(payers: readonly Payer[], estimateUsd: number, approvedUsd: number): Promise<{ usd: number; budgetBound: boolean }> {
+  let room = Infinity;
+  for (const p of payers) {
+    // a budget in another currency refuses a USD reservation itself
+    if (!p.envelope || p.envelope.currency !== "USD") continue;
+    const budget = await readBudget(p.ledgerDir, { envelope: p.envelope });
+    const remaining = Math.max(0, p.envelope.limitMicros - budget.committedMicros) / 1e6;
+    room = Math.min(room, p.share > 0 ? remaining / p.share : Infinity);
+  }
+  const usd = Math.max(estimateUsd, Math.min(approvedUsd, room));
+  return { usd, budgetBound: room < approvedUsd };
 }
 
 /** The record's key for a provider's machine type (a GPU type, an instance type). */
@@ -189,6 +337,13 @@ export interface RentedRun<T> {
    */
   split?: { unit: RentedUnit; weight: number }[];
   estimate: RentedEstimate;
+  /**
+   * The cap in USD the operator approved for this run, after being told the
+   * estimate and the cap. Without it, or under the estimate, nothing is
+   * reserved or started: RentedApprovalNeeded is thrown. It is the run's
+   * ceiling: reserved, and the machine's time limit at its cap per hour.
+   */
+  approvedUsd?: number;
   /** The role or recipe the machine's prepared image would have (images.json). */
   recipe?: string;
   fingerprint?: string;
@@ -196,7 +351,11 @@ export interface RentedRun<T> {
   /** Aborting it stops the work and deletes the machine; what it lived is still settled. */
   signal?: AbortSignal;
   onLog?: (line: string) => void;
-  /** Told the reservation's id and the ledger it is in, once the estimate is reserved. */
+  /**
+   * Told each reservation's id and the ledger it is in (the unit's name:
+   * channel/series/episode, or "library"), once the ceiling is reserved:
+   * once per payer, for a batch.
+   */
   onReserved?: (reserveId: string, ledger: string) => void;
   /** Told the machine's lease once it answers, before the work starts. */
   onLease?: (lease: Lease) => void;
@@ -219,6 +378,8 @@ export interface RentedOutcome<T> {
   startSeconds?: number;
   /** Where the cost was recorded. */
   ledger: string;
+  /** What the run was allowed to cost (the approved cap, or less when the budget had less left), and so its time limit. */
+  ceiling: { usd: number; seconds: number };
 }
 
 /** Where a lease's run is paid: the ledger (relative to the library), the unit and the open reservation. */
@@ -322,14 +483,18 @@ function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> 
 }
 
 /**
- * Runs `work` on the rented machine, its cost reserved before and settled
- * after in the unit's ledger (or the library's). Throws `SpendRefused` before
- * anything starts when the estimate does not fit the budget.
+ * Runs `work` on the rented machine, its ceiling reserved before and its real
+ * cost settled after in the unit's ledger (or the library's). Throws
+ * `RentedApprovalNeeded` before anything is reserved when the call carries no
+ * approved cap (or one under the estimate), and `SpendRefused` before anything
+ * starts when the estimate does not fit the budget.
  */
 export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>> {
   const machines = studioMachines(run.libraryRoot);
   const machine = rentedMachine(machines, run.machine);
   const provider = machine.provision!.provider;
+  requireApproval([run.estimate], run.approvedUsd);
+  const approvedUsd = run.approvedUsd!;
   const nameOf = (u: RentedUnit) => `${u.channel}/${u.series}/${u.episode}`;
   // Who pays, and how much of it: one unit (or the library), or a batch's units by weight.
   const split = (run.split ?? []).filter((s) => s.weight > 0);
@@ -341,7 +506,13 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
       : { ...(await resolveLibraryBudget(run.libraryRoot, (t) => loadYaml(t))), ref: LIBRARY_LEDGER_REF, unitName: "library", share: 1 }];
   const shared = payers.length > 1;
   const unitName = shared ? payers.map((p) => p.unitName).join(", ") : payers[0]!.unitName;
+  // The run's ceiling: the approved cap, within what the budget has left. Reserved, and its time limit at the machine's cap.
+  const ceiling = await rentedCeiling(payers, run.estimate.usd, approvedUsd);
+  const limitSeconds = rentedTimeLimit(run.estimate, ceiling.usd);
   run.onLog?.(`estimate: ${estimateLine(run.estimate, run.unitName)}${shared ? `; shared by ${payers.length} units by ${run.unitName ?? "units"}` : ""}`);
+  const ceilingSaid = formatMoney(toMicros(ceiling.usd), "USD");
+  run.onLog?.(`approved: $${approvedUsd}${ceiling.budgetBound ? `, of which the budget has ${ceilingSaid} left` : ""}; ` +
+    `${ceilingSaid} reserved, and ${run.machine} is stopped after ${limitSeconds} s if not done`);
 
   // cancelled before anything was reserved: nothing to start, nothing to settle
   run.signal?.throwIfAborted();
@@ -371,10 +542,11 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
     return withSpend<Whole>(p.ledgerDir, {
       episode: p.ref, actor: "pi", capability: RENTED_MACHINE_CAPABILITY, provider, profile: run.machine,
       purpose: `${run.job} ×${run.units} ${run.unitName ?? "units"} on ${run.machine}${shared ? ` (${Math.round(p.share * 100)}% of a batch of ${payers.length})` : ""}`,
-      estimate: { currency: "USD", micros: toMicros(run.estimate.usd * p.share) }, priced: true, envelope: p.envelope,
+      estimate: { currency: "USD", micros: toMicros(ceiling.usd * p.share) }, priced: true, envelope: p.envelope,
       detail: {
         kind: "rented-machine", provider, machine: run.machine, job: run.job, units: run.units, ...(run.unitName ? { unitName: run.unitName } : {}),
-        unit: p.unitName, estimateSeconds: Math.round(run.estimate.seconds), maxPerHour: run.estimate.pricePerHour, estimateBasis: run.estimate.basis,
+        unit: p.unitName, estimateSeconds: Math.round(run.estimate.seconds), estimateUsd: round6(run.estimate.usd * p.share), maxPerHour: run.estimate.pricePerHour, estimateBasis: run.estimate.basis,
+        approvedUsd, ceilingUsd: round6(ceiling.usd), limitSeconds,
         ...(shared ? { share: round6(p.share), batch: payers.map((q) => q.unitName) } : {}),
       },
     }, async (spend) => {
@@ -404,7 +576,7 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
         ...(run.onLog ? { deps: { ...(options.deps ?? {}), log: options.deps?.log ?? run.onLog } } : {}),
         ...(run.owner ? { owner: run.owner } : {}),
         ...(run.signal ? { signal: run.signal } : {}),
-        maxSeconds: rentedTimeLimit(run.estimate),
+        maxSeconds: limitSeconds,
         meta: { spend: shared ? paidBy : paidBy[0] },
         images: { file: join(run.libraryRoot, IMAGES_RELATIVE), recipe: run.recipe ?? run.job, ...(run.fingerprint ? { fingerprint: run.fingerprint } : {}) },
         onStopped: (report) => void (stopped = report),
@@ -419,7 +591,7 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
         else if (e instanceof MachineError && e.code === "lease-left") {
           for (const s of spends) s.keepOpen();
           const lease = readLeases(options.stateDir).find((l) => leaseSpends(l).some((x) => x.reserveId === spends[0]?.reserveId));
-          e.message = `${e.message}. The machine may still be running: its reservation of ${formatMoney(toMicros(run.estimate.usd), "USD")} stays open in the ${unitName} ledger${shared ? "s by share" : ""} ` +
+          e.message = `${e.message}. The machine may still be running: its reservation of ${formatMoney(toMicros(ceiling.usd), "USD")} stays open in the ${unitName} ledger${shared ? "s by share" : ""} ` +
             `until it is stopped (${RENTED_STOP_HINT}${lease ? ` ${lease.id}` : ""}), which settles what it really cost`;
         }
         // Else created and deleted, its cost unknown: settled at the estimate.
@@ -436,7 +608,7 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
 
   if (!outcome.ok) {
     const e = outcome.error;
-    const limit = e instanceof MachineError && e.code === "time-limit" ? `it ran past what its reservation buys (${rentedTimeLimit(run.estimate)} s): ` : "";
+    const limit = e instanceof MachineError && e.code === "time-limit" ? `it ran past what its ceiling of ${ceilingSaid} buys (${limitSeconds} s): ` : "";
     const said = `${limit}${run.machine} was deleted after ${Math.round(outcome.report.seconds)} s; it cost ${formatMoney(toMicros(outcome.report.cost), "USD")}, recorded in the ${unitName} ledger${shared ? "s by share" : ""}`;
     if (e instanceof Error) {
       e.message = `${e.message} (${said})`;
@@ -448,7 +620,8 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
   const ready = readyAt as number | null;
   if (ready !== null && run.units > 0) {
     const startSeconds = (ready - Date.parse(done.lease.started)) / 1000;
-    const workSeconds = Math.max(0, done.seconds - startSeconds);
+    // the job's stated overhead is not a unit's: a run of 1 frame and one of 48 pay it once each
+    const workSeconds = Math.max(0, done.seconds - startSeconds - run.estimate.overheadSeconds);
     try {
       recordSpeed(run.libraryRoot, run.machine, run.job, { startSeconds, secondsPerUnit: workSeconds / run.units }, { provider, type: done.lease.type });
     } catch (e) {
@@ -459,6 +632,6 @@ export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>>
     result: done.result, machine: run.machine, provider, type: done.lease.type, ...(done.lease.region ? { region: done.lease.region } : {}),
     lease: done.lease.id, seconds: done.seconds, pricePerHour: done.lease.pricePerHour, cost: done.cost, estimate: run.estimate,
     ...(ready !== null ? { startSeconds: (ready - Date.parse(done.lease.started)) / 1000 } : {}),
-    ledger: unitName,
+    ledger: unitName, ceiling: { usd: ceiling.usd, seconds: limitSeconds },
   };
 }

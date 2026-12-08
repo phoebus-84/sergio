@@ -10,7 +10,8 @@ import { searchAssets, assetFiles, downloadAsset } from "@av/blender/poly-haven"
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath } from "./trust-guards.js";
-import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, renderFrames, runBlenderBatch, type BlenderJobSpec } from "./blender-place.js";
+import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, renderFrames, runBlenderBatch, type BlenderJobSpec } from "./blender-place.js";
+import { APPROVED_USD_PARAM } from "./rented.js";
 
 const identity = {
   channel: Type.String(), series: Type.String(), episode: Type.String(),
@@ -122,7 +123,8 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
     name: "pva_blender_render", label: "Render Blender scene",
     description: "Render a saved .blend to one PNG preview or PNG sequence + silent H.264 MP4 using Eevee or Cycles. Accepts artist-edited scenes. New attempt, cancellable, no automatic promotion. Composite audio/captions with video composer. Defaults are cheap preview settings; final settings must be explicit. " +
       "Runs where `machine` says, else the series', channel's or library's executors.blender, else the machines file's prefer.blender, else here; the files the .blend names travel with it when they are in the channel or film, named relative to the .blend. " +
-      "`batch` renders several scenes of the episode in one call: on a rented machine one machine serves them all (started, its estimate reserved in the budget first, Eevee scenes side by side on its GPU, deleted after, its cost recorded); here or on a fixed workstation one after the other.",
+      "`batch` renders several scenes of the episode in one call: on a rented machine one machine serves them all (started, the operator's approved cap reserved in the budget first, Eevee scenes side by side on its GPU, deleted after, its cost recorded); here or on a fixed workstation one after the other. " +
+      "A rented machine starts only with approvedUsd: without it the answer is the estimate and the cap to ask the operator for.",
     parameters: Type.Object({ ...identity,
       sceneId: Type.Optional(Type.String({ description: "The scene to render (one); or give batch" })),
       blendPath: Type.Optional(Type.String({ description: "Saved .blend path relative to episode (one); or give batch" })),
@@ -135,6 +137,7 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
       }), { minItems: 1, maxItems: 64, description: "Several scenes in one call, each with its own blend and, over the call's, its own mode and settings. Instead of sceneId and blendPath" })),
       timeoutMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 86400000 })),
       machine: MACHINE_PARAM,
+      approvedUsd: APPROVED_USD_PARAM,
     }),
     async execute(_id, params, signal, onUpdate) {
       await requireComposition("scene.render");
@@ -142,29 +145,36 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
       const items = params.batch ?? (params.sceneId && params.blendPath ? [{ sceneId: params.sceneId, blendPath: params.blendPath }] : null);
       if (!items) throw new Error("sceneId and blendPath are required (or batch)");
       const { libraryRoot } = await resolveConfig();
+      const asked = items.map((item) => {
+        const mode = ("mode" in item && item.mode) || params.mode;
+        const merged = { ...(params.settings ?? {}), ...(("settings" in item && item.settings) || {}) };
+        return { item, mode, merged, frames: renderFrames(mode, merged), engine: merged.engine ?? "eevee" };
+      });
+      // A rented machine starts only with the operator's cap: without it, the estimate and the cap to ask for, before any attempt is made.
+      const where = await placeBlender(libraryRoot, params.machine, signal, { channel: params.channel, series: params.series });
+      const waiting = blenderApprovalAnswer(where, libraryRoot, asked, params.approvedUsd);
+      if (waiting) return waiting;
       const prepared: { sceneId: string; outputDir: string; spec: BlenderJobSpec<Awaited<ReturnType<typeof runBlender>>> }[] = [];
-      for (const item of items) {
+      for (const { item, mode, merged, frames, engine } of asked) {
         const { outputDir } = await attempt(params, item.sceneId);
         const blendPath = await blenderEpisodePath(libraryRoot, params, item.blendPath);
         if (!(await stat(blendPath)).isFile()) throw new Error(`Save ${item.blendPath} before rendering`);
-        const mode = ("mode" in item && item.mode) || params.mode;
-        const merged = { ...(params.settings ?? {}), ...(("settings" in item && item.settings) || {}) };
         const request = { mode, outputDir, blendPath, trustedInput: params.trustedInput, ...(Object.keys(merged).length > 0 ? { settings: merged } : {}) };
         prepared.push({
           sceneId: item.sceneId, outputDir,
           spec: {
             kind: "render", request, local: () => runBlender(request, { signal, timeoutMs: params.timeoutMs }),
             key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [resolve(libraryRoot, params.channel)],
-            frames: renderFrames(mode, merged), engine: merged.engine ?? "eevee", timeoutMs: params.timeoutMs,
+            frames, engine, timeoutMs: params.timeoutMs,
           },
         });
       }
-      const where = await placeBlender(libraryRoot, params.machine, signal, { channel: params.channel, series: params.series });
       const say = (status: Record<string, unknown>) => onUpdate?.({ content: text(status), details: {} });
       say({ status: "rendering", scenes: prepared.map((p) => p.sceneId), machine: where.kind === "local" ? "local" : where.machine.name, ...(where.kind === "rented" ? { rented: true } : {}) });
       const batch = await runBlenderBatch(where, prepared.map((p) => p.spec), {
         libraryRoot, unit: { channel: params.channel, series: params.series, episode: params.episode },
         ...(signal ? { signal } : {}), onLog: (line) => say({ status: "rendering", log: line }),
+        ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
       });
       const episodeDir = episodePath(libraryRoot, params.channel, params.series, params.episode);
       const ranOn = (machine?: Parameters<typeof placeLines>[1]) => placeLines(where, machine, batch.rented)[0]?.trim() ?? "this machine";

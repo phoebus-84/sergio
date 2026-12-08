@@ -45,7 +45,8 @@ import {
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import { machineDeps } from "./machines.js";
 import {
-  estimateLine, estimateRented, IMAGES_RELATIVE, LEASES_RELATIVE, ledgerRelative, RENTED_STOP_HINT, runRented, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
+  centsUp, estimateLine, estimateRented, IMAGES_RELATIVE, LEASES_RELATIVE, ledgerRelative, suggestedCap, RENTED_STOP_HINT, requireApproval, runRented,
+  type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
 } from "./rented.js";
 
 /** The executors key and the job type of a Remotion render, as settings and measurements name it. */
@@ -366,7 +367,8 @@ export function planLines(plan: RenderPlan): string[] {
   return [
     `${plan.groups.length} rented ${plan.machine} started together (cap ${plan.maxMachines}); ${imageLine(plan.image)}`,
     ...plan.groups.map((g, i) => `  machine ${i + 1}: ${g.episodes.map((e) => `${e.ref.episode} (${e.seconds} s)`).join(", ")} — ${estimateLine(g.estimate, "s of video")}`),
-    `at most $${plan.usd.toFixed(3)} in all, about ${Math.round(plan.seconds)} s; each episode pays its share by its seconds of video`,
+    `about $${plan.usd.toFixed(3)} in all, about ${Math.round(plan.seconds)} s; the cap to approve: $${centsUp(plan.groups.reduce((n, g) => n + suggestedCap(g.estimate), 0)).toFixed(2)} in all; ` +
+      "each episode pays its share by its seconds of video",
   ];
 }
 
@@ -419,6 +421,12 @@ export interface RentedRenderRequest {
   episodesAtOnce?: number;
   /** Plan and state the estimate, start nothing. */
   estimateOnly?: boolean;
+  /**
+   * The cap the operator approved for the whole batch, after being told the
+   * estimate and the cap. Without it, or under the estimate, nothing starts
+   * (RentedApprovalNeeded); each machine gets its share, by its estimate.
+   */
+  approvedUsd?: number;
   /** The render-worker settings for the other machines (render-hosts.json, the machines file, ssh). */
   remote: Omit<SharedRendererOptions, "hosts" | "assembleOn" | "key" | "engines" | "onLog" | "signal" | "speedsFile">;
   speedsFile?: string;
@@ -464,6 +472,9 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
   if (ready.length === 0) return { plan, episodes: refusedOutcomes, machines: [], failed: [] };
   for (const line of planLines(plan)) log(line);
   if (request.estimateOnly) return { plan, episodes: refusedOutcomes, machines: [], failed: [], estimateOnly: true };
+  // Nothing starts without the operator's cap for the whole batch.
+  requireApproval(plan.groups.map((g) => g.estimate), request.approvedUsd, ready.length > 1 ? `rendering ${ready.length} episodes` : "this render");
+  const approved = request.approvedUsd!;
 
   const hosts = request.hosts?.length ? request.hosts : [request.machine];
   const assembleOn = request.assembleOn ?? request.machine;
@@ -479,6 +490,8 @@ export async function renderOnRented(request: RentedRenderRequest, machines: Mac
       const outcome = await runRented({
         libraryRoot: request.libraryRoot, machine: request.machine, job: group.estimate.job, units: group.seconds, unitName: "s of video",
         split: group.episodes.map((e) => ({ unit: e.ref, weight: e.seconds })), estimate: group.estimate,
+        // each machine its share of the approved cap, by its estimate: at least its estimate when the whole is
+        approvedUsd: plan.usd > 0 ? (approved * group.estimate.usd) / plan.usd : approved,
         recipe: "remotion", ...("fingerprint" in plan.image ? { fingerprint: plan.image.fingerprint } : {}),
         owner: request.owner ?? `render:${names.length === 1 ? names[0] : `${names.length} episodes`}`,
         ...(request.signal ? { signal: request.signal } : {}), onLog: log,
