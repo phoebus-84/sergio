@@ -91,6 +91,14 @@ the file that defines it, and list the states as `actions`.
 expressions and poses as inputs, nothing random inside. Rigged SVG can be
 rendered with `pva_render_vector_animation`. Release the component with a
 picture of every pose and expression side by side (a *sheet*), and look at it.
+It is the channel's own kit, never the application's. To speak, it takes a
+face as its `face` prop, `{fps, from, frames}`: the `FaceTimeline` of
+`pva_face_timeline`, sampled one frame per video frame by `kitFace` of
+`@av/face`. `kitFace` runs in Node, never in the kit: `@av/face` reads files,
+and a kit is drawn in a browser. Nothing makes those frames for a timeline
+yet (a sealed series compiler cannot import `@av/face` either), so a vector
+figure cannot speak with a face timeline yet: say so before the person plans
+one that does.
 
 **Sprites.**
 1. Generate or draw one **pose sheet** on a plain ground: every pose of every
