@@ -15,10 +15,10 @@
 // repository ships one from the 2026-11-29 measurements). Pure: no cloud
 // call, no studio import, no environment read.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { MachineError } from "./errors.js";
+import { withFileLock, writeWhole } from "./file-lock.js";
 
 export const EXECUTOR_KINDS = ["here", "fixed", "rented", "service"] as const;
 export type ExecutorKind = (typeof EXECUTOR_KINDS)[number];
@@ -86,9 +86,11 @@ export function profileProblems(p: Partial<ExecutorProfile>): string[] {
   if (!finite(p.startSeconds) || p.startSeconds < 0) problems.push("startSeconds: not a number ≥ 0");
   if (p.pricePerHour !== undefined && (!finite(p.pricePerHour) || p.pricePerHour < 0)) problems.push("pricePerHour: not a number ≥ 0");
   if (p.pricePerUnit !== undefined && (!finite(p.pricePerUnit) || p.pricePerUnit < 0)) problems.push("pricePerUnit: not a number ≥ 0");
-  // A kind that bills must say its price: a missing one would plan the run at $0 and make it the cheapest.
+  // A kind that bills must say its price: a missing one, or 0, would plan the run at $0 and make it the cheapest.
   if (p.kind === "rented" && p.pricePerHour === undefined) problems.push("pricePerHour: required for a rented machine");
+  else if (p.kind === "rented" && p.pricePerHour === 0) problems.push("pricePerHour: above 0 for a rented machine");
   if (p.kind === "service" && p.pricePerUnit === undefined) problems.push("pricePerUnit: required for a service");
+  else if (p.kind === "service" && p.pricePerUnit === 0) problems.push("pricePerUnit: above 0 for a service");
   if (p.maxMachines !== undefined && !(Number.isInteger(p.maxMachines) && p.maxMachines > 0)) problems.push("maxMachines: not a positive whole number");
   if (typeof p.available !== "boolean") problems.push("available: not true or false");
   return problems;
@@ -230,23 +232,24 @@ export function readMeasurements(file: string): MeasurementsFile {
 /**
  * Adds a run to the file, keeps the last `KEPT_RUNS` of its executor and job
  * type, and writes the file whole (a temporary file renamed over it, so a
- * reader never sees half of it). Returns what it wrote.
+ * reader never sees half of it), holding the file's lock from the read to
+ * the rename (two runs ending together each keep theirs). Returns what it
+ * wrote.
  */
 export function recordMeasurement(file: string, run: Omit<Measurement, "at"> & { at?: string }, now = new Date()): MeasurementsFile {
   const m: Measurement = { ...run, at: run.at ?? now.toISOString() };
   const problems = measurementProblems(m, "run");
   if (problems.length > 0) throw new MachineError("bad-measurement", problems.join("; "));
-  const data = readMeasurements(file);
-  const runs = [...data.runs, m];
-  const same = (r: Measurement) => r.executor === m.executor && r.job === m.job;
-  let drop = runs.filter(same).length - KEPT_RUNS;
-  const kept = runs.filter((r) => !(same(r) && drop-- > 0));
-  const next: MeasurementsFile = { version: 1, runs: kept };
-  mkdirSync(path.dirname(file), { recursive: true });
-  const partial = `${file}.${process.pid}.partial`;
-  writeFileSync(partial, `${JSON.stringify(next, null, 2)}\n`);
-  renameSync(partial, file);
-  return next;
+  return withFileLock(file, () => {
+    const data = readMeasurements(file);
+    const runs = [...data.runs, m];
+    const same = (r: Measurement) => r.executor === m.executor && r.job === m.job;
+    let drop = runs.filter(same).length - KEPT_RUNS;
+    const kept = runs.filter((r) => !(same(r) && drop-- > 0));
+    const next: MeasurementsFile = { version: 1, runs: kept };
+    writeWhole(file, `${JSON.stringify(next, null, 2)}\n`);
+    return next;
+  });
 }
 
 export function median(values: readonly number[]): number {
@@ -269,7 +272,9 @@ export interface ProfileOverrides {
  * The profiles of `job`: for an executor with measured runs, the median time
  * per unit and start (one odd run moves nothing) and the latest price; for
  * one without, its estimate. Then the caller's `set`. Executors with neither
- * runs nor an estimate are not listed.
+ * runs nor an estimate are not listed. A measured executor's kind and
+ * availability are its estimate's; one that no estimate names is not
+ * available until `set` says it is.
  */
 export function profilesFor(job: string, data: MeasurementsFile, overrides: ProfileOverrides = {}): ExecutorProfile[] {
   const estimates = new Map<string, ExecutorProfile>();
@@ -295,16 +300,21 @@ export function profilesFor(job: string, data: MeasurementsFile, overrides: Prof
       profile = {
         executor,
         job,
-        kind: latest.kind,
+        // the estimate says what the executor is; a run recorded with another kind does not make a rented machine free
+        kind: estimate?.kind ?? latest.kind,
         unitSeconds: round(median(runs.map((r) => r.workSeconds / r.units)), 4),
         startSeconds: round(median(runs.map((r) => r.startSeconds)), 3),
         ...(pricePerHour !== undefined ? { pricePerHour } : {}),
         ...(pricePerUnit !== undefined ? { pricePerUnit } : {}),
         ...(estimate?.maxMachines !== undefined ? { maxMachines: estimate.maxMachines } : {}),
-        available: estimate?.available ?? true,
+        // measured once is not there now (a machine taken out of the file, a service whose key is gone):
+        // only an estimate, or the caller's `set`, says it is available
+        available: estimate?.available ?? false,
         source: "measured",
         runs: runs.length,
-        ...(estimate?.note !== undefined ? { note: estimate.note } : {}),
+        ...(estimate?.note !== undefined
+          ? { note: estimate.note }
+          : !estimate ? { note: "measured, but no estimate names it now: not planned until the caller says it is there" } : {}),
       };
     }
     const patch = overrides.set?.[executor];

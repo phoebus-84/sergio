@@ -10,19 +10,20 @@ export {
   type Reached, type SpawnTunnel, type Tunnel, type TunnelOptions, type TunnelProcess, type TunnelSpec,
 } from "./tunnel.js";
 export { DEFAULT_LOCK_WAIT_SECONDS, holdLock, lockCommand, withLock, type HeldLock } from "./lock.js";
+export { withFileLock, writeWhole } from "./file-lock.js";
 export { shellPath, shellQuote, SSH_FAILED, sshArgs, sshExec, type Exec, type ExecInput, type ExecResult, type SshOptions } from "./ssh.js";
 export * as fields from "./fields.js";
 export {
-  checkProvision, instanceName, MACHINE_TAG, NAME_PREFIX, runCommand,
+  BACKSTOP_MARGIN_SECONDS, checkProvision, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, MAX_LEASE_SECONDS, NAME_PREFIX, REQUEST_TIMEOUT_MS, runCommand,
   type CommandResult, type CommandRunner, type Created, type HttpClient, type PriceQuote, type ProviderDefinition, type Providers, type Provision,
   type Provisioner, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StartOptions, type StopTarget,
 } from "./provision.js";
 export { BUILT_IN_PROVIDERS, provisionerFor, registeredProviders, registerProvider } from "./providers.js";
-export { RUNPOD_API, RUNPOD_IMAGE_PLACE, runpod, runpodProvisioner, type RunPodProvision } from "./providers/runpod.js";
+export { backstopCommand, RUNPOD_API, RUNPOD_IMAGE_PLACE, RUNPOD_START, runpod, runpodKeyFingerprint, runpodProvisioner, type RunPodProvision } from "./providers/runpod.js";
 export { aws, AWS_BASE_IMAGE, awsProvisioner, type AwsProvision } from "./providers/aws.js";
 export {
-  defaultPublicKey, knownHostsFile, leftovers, readLeases, rentedMachine, startRented, stopRented, withRentedMachine,
-  type Lease, type LeaseOptions, type Leftovers, type Rented, type RentedSession, type RentOptions, type SignalSource, type StopReport, type WithRentedOptions,
+  defaultPublicKey, knownHostsFile, leftovers, readLeases, rentedMachine, startRented, stopOpenLeases, stopRented, withRentedMachine,
+  type ClosedLease, type Lease, type LeaseOptions, type Leftovers, type Rented, type RentedSession, type RentOptions, type SignalSource, type StopReport, type WithRentedOptions,
 } from "./lease.js";
 export {
   ESTIMATES_FILE, EXECUTOR_KINDS, KEPT_RUNS, median, parseEstimates, planBatch, profileProblems, profilesFor, readEstimates, readMeasurements, recordMeasurement, shareUnits,
@@ -30,7 +31,7 @@ export {
   type ProfileOverrides, type ProfilePatch,
 } from "./plan.js";
 export {
-  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, readImages, readImagesFile, readRetiredImages, recordImage, retireImage,
+  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, installationId, readImages, readImagesFile, readRetiredImages, recordImage, retireImage,
   type ChosenImage, type ImageRecord, type ImagesFile, type ImageSource, type RetiredImage,
 } from "./images.js";
 export {

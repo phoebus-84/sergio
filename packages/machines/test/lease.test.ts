@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  fingerprint, leftovers, parseMachines, readImages, readLeases, recordImage, startRented, stopRented, withRentedMachine, type Exec, type SignalSource,
+  fingerprint, leftovers, parseMachines, readImages, readLeases, recordImage, startRented, stopOpenLeases, stopRented, withRentedMachine, type Exec, type SignalSource,
 } from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_BASE, RUNPOD_KEY } from "./cloud-fakes.js";
 
@@ -190,13 +190,28 @@ test("a RunPod lease records the API it was created at, and is stopped through i
   assert.deepEqual(leaseFiles(t.stateDir), []);
 });
 
-test("a refused pod the provider could not delete is deleted through its lease on a second try", async () => {
+test("a refused pod the provider could not delete is deleted through its lease on a later try", async () => {
   const t = setup();
+  // listed under the cap, billed over it
   t.rp.stock.set("GPU-A", { cost: 5, dc: "EU-RO-1" });
+  t.rp.listPrice.set("GPU-A", 0.5);
+  let deletes = 0;
+  const fetch = t.rp.fetch;
+  // the provider's own two deletes fail; the lease's succeeds
+  const flaky = { ...t.options, deps: { ...t.options.deps, fetch: (async (url, init) => (init.method === "DELETE" && deletes++ < 2 ? { status: 500, text: async () => "" } : fetch(url, init))) as typeof fetch } };
+  await assert.rejects(startRented(MACHINES, "cloud-gpu", flaky), (e: Error & { code?: string }) => e.code === "provider-failed" && /was refused .* deleted on a second try/.test(e.message));
+  assert.ok([...t.rp.pods.values()].every((p) => p.deleted));
+  assert.deepEqual(leaseFiles(t.stateDir), []);
+});
+
+test("a start whose clean-up failed and whose lease's delete worked says the start's own error, and that the machine is gone", async () => {
+  const t = setup();
+  t.rp.addressAfter = Infinity;
   let deletes = 0;
   const fetch = t.rp.fetch;
   const flaky = { ...t.options, deps: { ...t.options.deps, fetch: (async (url, init) => (init.method === "DELETE" && deletes++ === 0 ? { status: 500, text: async () => "" } : fetch(url, init))) as typeof fetch } };
-  await assert.rejects(startRented(MACHINES, "cloud-gpu", flaky), (e: Error & { code?: string }) => e.code === "provider-failed" && /was refused .* deleted on a second try/.test(e.message));
+  await assert.rejects(startRented(MACHINES, "cloud-gpu", flaky), (e: Error & { code?: string }) =>
+    e.code === "provider-failed" && /no direct SSH address/.test(e.message) && /deleted on a second try/.test(e.message) && !/did not delete/.test(e.message));
   assert.ok([...t.rp.pods.values()].every((p) => p.deleted));
   assert.deepEqual(leaseFiles(t.stateDir), []);
 });
@@ -282,4 +297,162 @@ test("the wait for SSH is bounded in time, not only in tries", async () => {
   );
   assert.equal(tries, 3);
   assert.ok([...t.rp.pods.values()].every((p) => p.deleted));
+});
+
+test("every lease has a time limit: without maxSeconds the machine gets the default (6 h) as its own backstop, and the lease records it", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  await withRentedMachine(MACHINES, "cloud-cpu", async () => "ok", { ...t.options, signals });
+  const launch = t.ec2.calls.find((c) => c[2] === "run-instances")!;
+  assert.match(launch[launch.indexOf("--user-data") + 1]!, /shutdown, -h, "\+375"/, "6 h and the 15 min margin");
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  assert.equal(JSON.parse(readFileSync(pod.lease.file, "utf-8")).maxSeconds, 21600);
+  const body = t.rp.requests.find((r) => r.method === "POST")!.body as { entrypoint?: string[]; cmd?: string[] };
+  assert.deepEqual(body.entrypoint, ["/bin/sh", "-c"]);
+  assert.match(body.cmd![0]!, /sleep 22500/);
+  await stopRented(MACHINES, pod.lease, t.options);
+});
+
+test("a time limit over a day is refused before anything starts (a longer timer would fire at once)", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  await assert.rejects(withRentedMachine(MACHINES, "cloud-gpu", async () => "x", { ...t.options, signals, maxSeconds: 30 * 86400 }),
+    (e: Error & { code?: string }) => e.code === "time-limit" && /at most 86400/.test(e.message));
+  await assert.rejects(startRented(MACHINES, "cloud-gpu", { ...t.options, maxSeconds: 2 * 86400 }), { code: "time-limit" });
+  assert.equal(t.rp.pods.size, 0);
+  assert.equal(t.rp.requests.length, 0);
+});
+
+test("a lease records the account it was made in (never the secret): stopping under another account is refused, the machine and its lease kept", async () => {
+  const t = setup();
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  const body = readFileSync(pod.lease.file, "utf-8");
+  assert.ok(!body.includes(RUNPOD_KEY));
+  assert.match(pod.lease.account!, /^key:[0-9a-f]{12}$/);
+  assert.equal(pod.lease.credential, "Runpod_Api_Key");
+  // the environment now holds another account's key: its 404 says nothing about this pod
+  t.rp.accounts.set("rp_OTHER_ACCOUNT", "user_two");
+  const other = { ...t.options, deps: { ...t.options.deps, env: { Runpod_Api_Key: "rp_OTHER_ACCOUNT" } } };
+  await assert.rejects(stopRented(MACHINES, pod.lease, other), (e: Error & { code?: string }) =>
+    e.code === "wrong-account" && /created with another key/.test(e.message) && e.message.includes(pod.lease.file) && !e.message.includes("rp_OTHER_ACCOUNT"));
+  assert.equal(t.rp.pods.get(pod.lease.id)!.deleted, false);
+  assert.equal(leaseFiles(t.stateDir).length, 1);
+  // leftovers says why the pod is not in the provider's list
+  const found = await leftovers(MACHINES, other);
+  assert.match(found.problems.join("\n"), new RegExp(`${pod.lease.id}.*another account`));
+  // a new key of the same account sees the pod: it is stopped
+  t.rp.accounts.set("rp_ROTATED", "user_one");
+  await stopRented(MACHINES, pod.lease, { ...t.options, deps: { ...t.options.deps, env: { RUNPOD_API_KEY: "rp_ROTATED" } } });
+  assert.equal(t.rp.pods.get(pod.lease.id)!.deleted, true);
+  assert.deepEqual(leaseFiles(t.stateDir), []);
+});
+
+test("an AWS lease records the account and profile: it is stopped with that profile, and refused under another account", async () => {
+  const t = setup();
+  t.ec2.profiles.set("studio", "111122223333").set("personal", "444455556666");
+  const machines = (profile: string) => parseMachines({ machines: { "cloud-cpu": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", securityGroups: ["sg-0abc"], maxPerHour: 1, profile } } } });
+  const vm = await startRented(machines("studio"), "cloud-cpu", t.options);
+  assert.deepEqual([vm.lease.account, vm.lease.credential], ["111122223333", "studio"]);
+  // the file's profile changed since: the lease's own profile stops it
+  await stopRented(machines("personal"), vm.lease, t.options);
+  assert.equal(t.ec2.instances.get(vm.lease.id)!.state, "terminated");
+  // the profile now names another account: its NotFound would say nothing
+  const second = await startRented(machines("studio"), "cloud-cpu", t.options);
+  t.ec2.profiles.set("studio", "444455556666");
+  await assert.rejects(stopRented(machines("studio"), second.lease, t.options), (e: Error & { code?: string }) =>
+    e.code === "wrong-account" && /111122223333/.test(e.message) && /444455556666/.test(e.message));
+  assert.equal(t.ec2.instances.get(second.lease.id)!.state, "running");
+  assert.equal(leaseFiles(t.stateDir).length, 1);
+});
+
+/** A fetch whose DELETEs wait until `release()` (a provider slow to answer). */
+function slowDeletes(fetch: ReturnType<typeof fakeRunPod>["fetch"]) {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((r) => (release = r));
+  const slow: typeof fetch = async (url, init) => {
+    if (init.method === "DELETE") await gate;
+    return fetch(url, init);
+  };
+  return { fetch: slow, release: () => release() };
+}
+
+test("a second Ctrl-C while the machine is being deleted leaves at once, saying which lease is left and how to stop it", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  const exits: number[] = [];
+  const said: string[] = [];
+  const slow = slowDeletes(t.rp.fetch);
+  const run = withRentedMachine(MACHINES, "cloud-gpu", async (s) => {
+    signals.emit("SIGINT", "SIGINT");
+    await new Promise((r) => setTimeout(r, 10));
+    signals.emit("SIGINT", "SIGINT");
+    return s.lease.id;
+  }, { ...t.options, deps: { ...t.options.deps, fetch: slow.fetch }, signals, exit: (c) => void exits.push(c), report: (l) => void said.push(l) });
+  await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual(exits, [130], "the second signal leaves, the delete still waiting");
+  assert.equal(said.length, 1);
+  assert.match(said[0]!, /^SIGINT again: leaving while cloud-gpu \(runpod pod1\) is being deleted: it may still be running; its lease is .*cloud-gpu-pod1\.json: stop that lease later, or delete pod1 in runpod's console/);
+  slow.release();
+  await run.catch(() => undefined);
+});
+
+test("a Ctrl-C during the create whose pod can be neither recorded nor deleted is said before the process exits", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  const exits: number[] = [];
+  const said: string[] = [];
+  t.rp.undeletable.add("pod1");
+  t.rp.onCreate = () => void signals.emit("SIGINT", "SIGINT");
+  // the leases folder cannot be made: a file stands where it should be
+  writeFileSync(path.join(path.dirname(t.stateDir), "leases"), "not a folder");
+  await assert.rejects(withRentedMachine(MACHINES, "cloud-gpu", async () => "never", { ...t.options, signals, exit: (c) => void exits.push(c), report: (l) => void said.push(l) }));
+  assert.deepEqual(exits, [130]);
+  assert.equal(said.length, 1);
+  assert.match(said[0]!, /^SIGINT: .*RunPod pod pod1 could not be deleted .*no lease names it/);
+});
+
+test("stopOpenLeases deletes every machine this process rented, aborting their work, and says what it stopped", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  const exits: number[] = [];
+  let aborted: unknown = null;
+  let started: () => void = () => undefined;
+  const running = new Promise<void>((r) => (started = r));
+  const run = withRentedMachine(MACHINES, "cloud-gpu", async (s) => {
+    s.signal.addEventListener("abort", () => (aborted = s.signal.reason));
+    started();
+    await new Promise(() => undefined); // work that never listens
+  }, { ...t.options, signals, exit: (c) => void exits.push(c) });
+  await running;
+  const closed = await stopOpenLeases("the MCP server is closing");
+  assert.deepEqual(closed.map((c) => [c.machine, c.provider, c.id, c.stopped]), [["cloud-gpu", "runpod", "pod1", true]]);
+  assert.equal(t.rp.pods.get("pod1")!.deleted, true);
+  assert.deepEqual(leaseFiles(t.stateDir), []);
+  assert.match(String((aborted as Error | null)?.message), /the MCP server is closing/);
+  await assert.rejects(run, (e: Error & { code?: string }) => e.code === "interrupted" && /the MCP server is closing/.test(e.message));
+  assert.deepEqual(exits, [], "it never exits the process");
+  assert.deepEqual(await stopOpenLeases("again"), [], "nothing is open any more");
+});
+
+test("a step the work holds (a create whose answer names something to record) finishes before a signal deletes the machine", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  const order: string[] = [];
+  const fetch = t.rp.fetch;
+  const watched: typeof fetch = async (url, init) => {
+    if (init.method === "DELETE") order.push("delete");
+    return fetch(url, init);
+  };
+  const run = withRentedMachine(MACHINES, "cloud-gpu", async (s) => {
+    await s.hold(async () => {
+      signals.emit("SIGINT", "SIGINT");
+      await new Promise((r) => setTimeout(r, 20));
+      order.push("held step done");
+    });
+    return "after";
+  }, { ...t.options, deps: { ...t.options.deps, fetch: watched }, signals, exit: () => undefined });
+  await run.catch(() => undefined);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(order, ["held step done", "delete"]);
+  assert.equal(t.rp.pods.get("pod1")!.deleted, true);
 });

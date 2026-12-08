@@ -18,12 +18,12 @@
 // recipe belongs to @av/render-worker (which depends on this package, never
 // the other way round): fingerprint = its setup.sh and engine.env.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { MachineError } from "./errors.js";
 import type { Machines } from "./file.js";
 import {
-  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, readImagesFile, readRetiredImages, recordImage, retireImage,
+  asksForRecordedImage, findImage, fingerprint, forgetRetiredImage, installationId, readImagesFile, readRetiredImages, recordImage, retireImage,
   type ImageRecord, type RetiredImage,
 } from "./images.js";
 import { rentedMachine, withRentedMachine, type Lease, type RentedSession, type WithRentedOptions } from "./lease.js";
@@ -86,17 +86,37 @@ export interface ImageMaker {
   waitAvailable(spec: Provision, image: { id: string; place: string }, signal?: AbortSignal): Promise<{ sizeGb?: number }>;
   /**
    * Deletes the image and its own snapshots; returns the snapshots deleted.
-   * Resolves when it is already gone. Refuses (`image-not-ours`) an image it
-   * cannot show this installation built: of this account, tagged by the
-   * builder with the recipe (and the fingerprint) given.
+   * Refuses (`image-not-ours`) an image it cannot show this installation
+   * built: of this account, tagged by the builder with the recipe (and the
+   * fingerprint, and the installation) given. `onSnapshots` is told every snapshot before the image
+   * is deregistered, to record them; the snapshots given (recorded on an
+   * earlier pass) are deleted too, also when the image is already gone. A
+   * snapshot that cannot be deleted fails the call (`image-left`).
    */
-  remove(spec: Provision, image: { id: string; place: string; recipe?: string; fingerprint?: string }): Promise<{ snapshots: string[] }>;
+  remove(
+    spec: Provision,
+    image: { id: string; place: string; recipe?: string; fingerprint?: string; installation?: string; snapshots?: string[] },
+    onSnapshots?: (snapshots: string[]) => void,
+  ): Promise<{ snapshots: string[] }>;
 }
 
 export type ImageMakers = Readonly<Record<string, (deps: ProvisionerDeps) => ImageMaker>>;
 
+/** The most create-image is waited for (it answers once the image is registered, before the reboot ends). */
+const CREATE_IMAGE_TIMEOUT_MS = 120_000;
+
+/** Deletes of a snapshot still in use (right after its image was deregistered), 5 s apart: a minute. */
+const SNAPSHOT_IN_USE_TRIES = 12;
+
 /** The tags an image this package built carries. */
-export const IMAGE_TAGS = { recipe: "av-recipe", fingerprint: "av-fingerprint", commit: "av-commit", machine: "av-built-on" } as const;
+export const IMAGE_TAGS = {
+  recipe: "av-recipe",
+  fingerprint: "av-fingerprint",
+  commit: "av-commit",
+  machine: "av-built-on",
+  /** The computer whose build made it (`installationId`): only that one deletes it. */
+  installation: "av-installation",
+} as const;
 
 /** The recipe's fingerprint: its files' contents (relative to `root`) and its words. */
 export function recipeFingerprint(recipe: Pick<ImageRecipe, "fingerprint">, root = process.cwd()): string {
@@ -152,9 +172,12 @@ const AWS_IMAGE_NAME_BAD = /[^A-Za-z0-9()[\] ./'@_-]/g;
 export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
   const run: CommandRunner = deps.run ?? runCommand;
   const sleep = deps.sleep ?? realSleep;
-  const call = async (spec: Provision, region: string, args: string[], signal?: AbortSignal) => {
+  const call = async (spec: Provision, region: string, args: string[], signal?: AbortSignal, timeoutMs?: number) => {
     const profile = (spec as AwsProvision).profile;
-    return run("aws", [...args, "--region", region, "--output", "json", ...(profile ? ["--profile", profile] : [])], signal ? { signal } : {});
+    return run("aws", [...args, "--region", region, "--output", "json", ...(profile ? ["--profile", profile] : [])], {
+      ...(signal ? { signal } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
   };
   const must = async <T>(spec: Provision, region: string, args: string[], signal?: AbortSignal): Promise<T> => {
     const r = await call(spec, region, args, signal);
@@ -179,6 +202,18 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
     }
     return (JSON.parse(r.stdout.replace(/\r/g, "").trim() || "{}") as Described).Images?.[0];
   };
+  /** Deletes a snapshot: one still in use right after its image went is asked again for a minute; one not found is gone. */
+  const deleteSnapshot = async (spec: Provision, region: string, id: string) => {
+    for (let tries = 1; ; tries++) {
+      const r = await call(spec, region, ["ec2", "delete-snapshot", "--snapshot-id", id]);
+      if (r.code === 0 || /InvalidSnapshot\.NotFound/.test(r.stderr)) return;
+      if (/InvalidSnapshot\.InUse/.test(r.stderr) && tries < SNAPSHOT_IN_USE_TRIES) {
+        await sleep(5_000);
+        continue;
+      }
+      throw new MachineError("provider-failed", `aws ec2 delete-snapshot failed in ${region}: ${said(r.stderr)}`);
+    }
+  };
   const account = async (spec: Provision, region: string) => {
     const r = await call(spec, region, ["sts", "get-caller-identity"]).catch(() => null);
     if (!r || r.code !== 0) return undefined;
@@ -188,19 +223,63 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
       return undefined;
     }
   };
+  /** Deregisters an image shown ours (refused otherwise); returns its snapshots, told to `onSnapshots` first. */
+  const deregister = async (
+    spec: Provision, image: { id: string; place: string; recipe?: string; fingerprint?: string; installation?: string }, found: NonNullable<Awaited<ReturnType<typeof describe>>>,
+    recorded: string[], onSnapshots?: (snapshots: string[]) => void,
+  ): Promise<string[]> => {
+    // only an image this installation built: of this account, with the builder's tags
+    const tags = Object.fromEntries((found.Tags ?? []).map((t) => [t.Key ?? "", t.Value ?? ""]));
+    const ours = await account(spec, image.place);
+    const problems: string[] = [];
+    if (!ours) problems.push("this account could not be read (aws sts get-caller-identity), so the image cannot be shown ours");
+    else if (found.OwnerId !== ours) problems.push(`it belongs to account ${found.OwnerId ?? "(not said)"}, not ${ours}`);
+    const recipe = tags[IMAGE_TAGS.recipe];
+    if (!recipe) problems.push(`it has no ${IMAGE_TAGS.recipe} tag: @av/machines did not build it`);
+    else if (image.recipe !== undefined && recipe !== image.recipe) problems.push(`its ${IMAGE_TAGS.recipe} is ${recipe}, not ${image.recipe}`);
+    if (image.fingerprint !== undefined && tags[IMAGE_TAGS.fingerprint] !== image.fingerprint) {
+      problems.push(`its ${IMAGE_TAGS.fingerprint} is ${tags[IMAGE_TAGS.fingerprint] ?? "(none)"}, not the recorded ${image.fingerprint}`);
+    }
+    // the same account may hold another computer's images (a library synced between two): never delete those
+    if (image.installation !== undefined) {
+      const by = tags[IMAGE_TAGS.installation];
+      if (!by) problems.push(`it has no ${IMAGE_TAGS.installation} tag, so no installation can be shown to have built it: delete it in AWS's console if it is not in use`);
+      else if (by !== image.installation) problems.push(`its ${IMAGE_TAGS.installation} is ${by}, not this installation's ${image.installation}: the computer that built it deletes it`);
+    }
+    if (problems.length > 0) throw new MachineError("image-not-ours", `image ${image.id} in ${image.place} was not deleted: ${problems.join("; ")}`);
+    const all = [...new Set([...recorded, ...(found.BlockDeviceMappings ?? []).map((m) => m.Ebs?.SnapshotId).filter((s): s is string => Boolean(s))])];
+    // recorded before the image goes: should a snapshot's delete fail, it is still known
+    onSnapshots?.(all);
+    await must(spec, image.place, ["ec2", "deregister-image", "--image-id", image.id]);
+    return all;
+  };
   return {
     place: (_spec, lease) => lease.region!,
     account,
     async create(spec, request) {
       const tags = Object.entries({ Name: request.name, ...request.tags }).map(([Key, Value]) => ({ Key, Value }));
-      const made = await must<{ ImageId?: string }>(spec, request.place, [
+      const name = request.name.replace(AWS_IMAGE_NAME_BAD, "-").slice(0, 128);
+      const timeoutMs = deps.requestTimeoutMs ?? CREATE_IMAGE_TIMEOUT_MS;
+      const r = await call(spec, request.place, [
         "ec2", "create-image", "--instance-id", request.instance,
-        "--name", request.name.replace(AWS_IMAGE_NAME_BAD, "-").slice(0, 128),
+        "--name", name,
         "--description", request.description.slice(0, 255),
         // a consistent disk: AWS stops the system cleanly before the snapshot (an image of a running disk was corrupt)
         "--reboot",
         "--tag-specifications", JSON.stringify(["image", "snapshot"].map((ResourceType) => ({ ResourceType, Tags: tags }))),
-      ]);
+      ], undefined, timeoutMs);
+      if (r.timedOut) {
+        // the answer is lost, not necessarily the image: the name is unique to this build, so look for it
+        for (let tries = 0; tries < 3; tries++) {
+          if (tries > 0) await sleep(5_000);
+          const found = await call(spec, request.place, ["ec2", "describe-images", "--owners", "self", "--filters", `Name=name,Values=${name}`]);
+          const id = found.code === 0 ? (JSON.parse(found.stdout.trim() || "{}") as { Images?: { ImageId?: string }[] }).Images?.[0]?.ImageId : undefined;
+          if (id) return id;
+        }
+        throw new MachineError("provider-failed", `aws ec2 create-image did not answer in ${Math.round(timeoutMs / 1000)} s, and no image named ${name} is listed in ${request.place}: check AWS's console for it`);
+      }
+      if (r.code !== 0) throw new MachineError("provider-failed", `aws ec2 create-image failed in ${request.place}: ${said(r.stderr)}`);
+      const made = JSON.parse(r.stdout.replace(/\r/g, "").trim() || "{}") as { ImageId?: string };
       if (!made.ImageId) throw new MachineError("provider-failed", `aws ec2 create-image did not say the image it made of ${request.instance}`);
       return made.ImageId;
     },
@@ -221,29 +300,27 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
       }
       throw new MachineError("image-failed", `AWS image ${image.id} in ${image.place} was still pending after an hour`);
     },
-    async remove(spec, image) {
+    async remove(spec, image, onSnapshots) {
       const found = await describe(spec, image.place, image.id);
-      if (!found) return { snapshots: [] };
-      // only an image this installation built: of this account, with the builder's tags
-      const tags = Object.fromEntries((found.Tags ?? []).map((t) => [t.Key ?? "", t.Value ?? ""]));
-      const ours = await account(spec, image.place);
-      const problems: string[] = [];
-      if (!ours) problems.push("this account could not be read (aws sts get-caller-identity), so the image cannot be shown ours");
-      else if (found.OwnerId !== ours) problems.push(`it belongs to account ${found.OwnerId ?? "(not said)"}, not ${ours}`);
-      const recipe = tags[IMAGE_TAGS.recipe];
-      if (!recipe) problems.push(`it has no ${IMAGE_TAGS.recipe} tag: @av/machines did not build it`);
-      else if (image.recipe !== undefined && recipe !== image.recipe) problems.push(`its ${IMAGE_TAGS.recipe} is ${recipe}, not ${image.recipe}`);
-      if (image.fingerprint !== undefined && tags[IMAGE_TAGS.fingerprint] !== image.fingerprint) {
-        problems.push(`its ${IMAGE_TAGS.fingerprint} is ${tags[IMAGE_TAGS.fingerprint] ?? "(none)"}, not the recorded ${image.fingerprint}`);
+      let snapshots = [...(image.snapshots ?? [])];
+      if (found) snapshots = await deregister(spec, image, found, snapshots, onSnapshots);
+      // the snapshots, also those recorded when the image went on an earlier pass: one not found is already deleted
+      const left: string[] = [];
+      for (const s of snapshots) {
+        try {
+          await deleteSnapshot(spec, image.place, s);
+        } catch (e) {
+          left.push(`${s}: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
-      if (problems.length > 0) throw new MachineError("image-not-ours", `image ${image.id} in ${image.place} was not deleted: ${problems.join("; ")}`);
-      const snapshots = (found.BlockDeviceMappings ?? []).map((m) => m.Ebs?.SnapshotId).filter((s): s is string => Boolean(s));
-      await must(spec, image.place, ["ec2", "deregister-image", "--image-id", image.id]);
-      for (const s of snapshots) await must(spec, image.place, ["ec2", "delete-snapshot", "--snapshot-id", s]);
+      if (left.length > 0) {
+        throw new MachineError("image-left", `image ${image.id} in ${image.place} is ${found ? "deregistered" : "gone"}, but its snapshots could not all be deleted (${left.join("; ")}): they bill each month until they are`);
+      }
       return { snapshots };
     },
   };
 }
+
 
 /** The providers whose images this package can build. RunPod is not one yet. */
 export const BUILT_IN_IMAGE_MAKERS: ImageMakers = Object.freeze({ aws: awsImageMaker });
@@ -261,10 +338,14 @@ export interface BuildImageOptions extends Omit<WithRentedOptions, "images"> {
   root?: string;
   /** The commit of the code installed: tagged and recorded. */
   commit?: string;
+  /** This computer's installation id, tagged on the image; default `installationId()`. */
+  installation?: string;
   /**
    * Delete the image this one replaces (and its snapshots) once the new one is
    * available. Default true. Until it is shown deleted it stays in the
-   * record's retired list (`deleteRetiredImages` deletes it later).
+   * record's retired list (`deleteRetiredImages` deletes it later). False
+   * keeps it: retired and marked `kept`, which `deleteRetiredImages` leaves
+   * alone unless told `includeKept`.
    */
   deleteReplaced?: boolean;
   imageMakers?: ImageMakers;
@@ -327,6 +408,8 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
   }
   const fp = recipeFingerprint(recipe, options.root);
   const maker = makerOf(options.deps ?? {});
+  // read (or made) before anything is rented: a build whose images no one could delete is not started
+  const installation = options.installation ?? installationId();
   const log = options.deps?.log ?? (() => undefined);
   const now = options.now ?? Date.now;
   let recorded: ImageRecord | undefined;
@@ -344,44 +427,70 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
     const built = now();
     const name = `av-${recipe.name}-${options.commit ? `${options.commit}-` : ""}${stamp(built)}`;
     log(`image: taking ${name} of ${session.lease.id} (with a reboot)`);
-    // never aborted: an image AWS registers must never be lost here
-    const id = await maker.create(spec, {
-      instance: session.lease.id,
-      place,
-      name,
-      description: `${recipe.name} installed by @av/machines${options.commit ? ` at commit ${options.commit}` : ""}`,
-      tags: {
-        [IMAGE_TAGS.recipe]: recipe.name,
-        [IMAGE_TAGS.fingerprint]: fp,
-        ...(options.commit ? { [IMAGE_TAGS.commit]: options.commit } : {}),
-        [IMAGE_TAGS.machine]: machine.name,
-      },
+    // never aborted, and held: a Ctrl-C or the time limit waits for its answer (the only place the id is said)
+    // and its record before deleting the builder; the aws CLI runs in its own process group, out of the terminal's Ctrl-C
+    const { id, made, unrecorded } = await session.hold(async () => {
+      const id = await maker.create(spec, {
+        instance: session.lease.id,
+        place,
+        name,
+        description: `${recipe.name} installed by @av/machines${options.commit ? ` at commit ${options.commit}` : ""}`,
+        tags: {
+          [IMAGE_TAGS.recipe]: recipe.name,
+          [IMAGE_TAGS.fingerprint]: fp,
+          ...(options.commit ? { [IMAGE_TAGS.commit]: options.commit } : {}),
+          [IMAGE_TAGS.machine]: machine.name,
+          [IMAGE_TAGS.installation]: installation,
+        },
+      });
+      // said at once: should the record below fail, the id is still in the log
+      log(`image: made ${id} in ${place}, waiting for it to be available`);
+      const made: ImageRecord = {
+        provider: spec.provider,
+        place,
+        recipe: recipe.name,
+        image: id,
+        fingerprint: fp,
+        built: new Date(built).toISOString(),
+        ...(account ? { account } : {}),
+        ...(options.commit ? { commit: options.commit } : {}),
+      };
+      // recorded at once, as unfinished: should the process end before it is available, it is still known, to delete
+      let unrecorded: unknown = null;
+      try {
+        retireImage(options.record, made, "unfinished", { now, building: session.lease.file });
+      } catch (e) {
+        unrecorded = e;
+      }
+      return { id, made, unrecorded };
     });
-    const made: ImageRecord = {
-      provider: spec.provider,
-      place,
-      recipe: recipe.name,
-      image: id,
-      fingerprint: fp,
-      built: new Date(built).toISOString(),
-      ...(account ? { account } : {}),
-      ...(options.commit ? { commit: options.commit } : {}),
-    };
-    // recorded at once, as unfinished: should the process end before it is available, it is still known, to delete
-    retireImage(options.record, made, "unfinished", { now });
     let size: { sizeGb?: number };
     try {
+      // an image that could not be recorded is not kept: nothing would ever delete it
+      if (unrecorded !== null) throw unrecorded;
       session.signal.throwIfAborted();
       size = await maker.waitAvailable(spec, { id, place }, session.signal);
     } catch (e) {
       // never leave a half-made image billing its snapshots
+      const record = (problem?: string, snapshots?: string[]) => {
+        try {
+          retireImage(options.record, { ...made, ...(snapshots ? { snapshots } : {}) }, "unfinished", { ...(problem ? { problem } : {}), now });
+          return true;
+        } catch {
+          return false;
+        }
+      };
       try {
-        await maker.remove(spec, { id, place, recipe: recipe.name, fingerprint: fp });
+        await maker.remove(spec, { id, place, recipe: recipe.name, fingerprint: fp, installation }, (snapshots) => void record(undefined, snapshots));
       } catch (removeError) {
-        retireImage(options.record, made, "unfinished", { problem: message(removeError), now });
-        throw new MachineError("image-left", `${message(e)}; and image ${id} in ${place} could not be deleted: ${message(removeError)}; it stays in ${options.record} under "retired"`);
+        const kept = record(message(removeError));
+        throw new MachineError("image-left", `${message(e)}; and image ${id} in ${place} could not be deleted: ${message(removeError)}; ${kept ? `it stays in ${options.record} under "retired"` : `no record names it (${options.record} cannot be written): delete it in AWS's console`}`);
       }
-      forgetRetiredImage(options.record, made);
+      try {
+        forgetRetiredImage(options.record, made);
+      } catch {
+        // deleted: an entry that cannot be dropped names an image that is gone
+      }
       throw e;
     }
     log(`image: ${id} available in ${place}`);
@@ -404,7 +513,11 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
       result.replaced = { image: old.image, deleted: false, snapshots: [], ...(problem ? { problem } : {}) };
       if (problem) retireImage(options.record, old, "replaced", { problem, now });
     };
-    if (options.deleteReplaced === false) keep();
+    if (options.deleteReplaced === false) {
+      // kept on purpose: recorded, so it is still known, and marked, so no clean-up deletes it unasked
+      retireImage(options.record, old, "replaced", { kept: true, now });
+      result.replaced = { image: old.image, deleted: false, snapshots: [] };
+    }
     else if (!sameAccount) {
       keep(!old.account || !record.account
         ? `its account or this one is unknown (${old.account ?? "not recorded"} / ${record.account ?? "not read"}): not deleted`
@@ -412,7 +525,11 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
       log(`image: kept the replaced ${old.image}: ${result.replaced!.problem}`);
     } else {
       try {
-        const removed = await maker.remove(spec, { id: old.image, place: old.place, recipe: old.recipe, fingerprint: old.fingerprint });
+        const removed = await maker.remove(
+          spec,
+          { id: old.image, place: old.place, recipe: old.recipe, fingerprint: old.fingerprint, installation, ...(old.snapshots ? { snapshots: old.snapshots } : {}) },
+          (snapshots) => retireImage(options.record, { ...old, snapshots }, "replaced", { now }),
+        );
         forgetRetiredImage(options.record, old);
         result.replaced = { image: old.image, deleted: true, snapshots: removed.snapshots };
         log(`image: deleted the replaced ${old.image}${removed.snapshots.length ? ` and ${removed.snapshots.join(", ")}` : ""}`);
@@ -432,6 +549,10 @@ export interface DeleteRetiredOptions {
   deps?: ProvisionerDeps;
   imageMakers?: ImageMakers;
   now?: () => number;
+  /** Delete also the images a build was told to keep (`deleteReplaced: false`); default false. */
+  includeKept?: boolean;
+  /** This computer's installation id: only images tagged with it are deleted; default `installationId()`. */
+  installation?: string;
 }
 
 /**
@@ -449,9 +570,23 @@ export async function deleteRetiredImages(options: DeleteRetiredOptions): Promis
   const retired = readRetiredImages(options.record).filter((r) => r.provider === spec.provider);
   if (!makerOf) return { deleted, kept: retired };
   const maker = makerOf(options.deps ?? {});
+  const installation = options.installation ?? installationId();
   for (const r of retired) {
+    if (r.kept && !options.includeKept) {
+      kept.push(r);
+      continue;
+    }
+    // another process's build, waiting for this image: deleting it would fail that build
+    if (r.why === "unfinished" && r.building && existsSync(r.building)) {
+      kept.push({ ...r, problem: `its build may still be running: its builder's lease ${r.building} exists (it goes once that builder is stopped)` });
+      continue;
+    }
     try {
-      const removed = await maker.remove(spec, { id: r.image, place: r.place, recipe: r.recipe, fingerprint: r.fingerprint });
+      const removed = await maker.remove(
+        spec,
+        { id: r.image, place: r.place, recipe: r.recipe, fingerprint: r.fingerprint, installation, ...(r.snapshots ? { snapshots: r.snapshots } : {}) },
+        (snapshots) => retireImage(options.record, { ...r, snapshots }, r.why, options.now ? { now: options.now } : {}),
+      );
       forgetRetiredImage(options.record, r);
       deleted.push({ image: r.image, place: r.place, snapshots: removed.snapshots });
     } catch (e) {

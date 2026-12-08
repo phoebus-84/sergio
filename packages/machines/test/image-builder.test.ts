@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  buildImage, deleteRetiredImages, ensureImage, leftovers, parseMachines, readImages, readImagesFile, readRetiredImages, recipeFingerprint, recordImage, warmUp, warmUpCommand,
+  buildImage, deleteRetiredImages, ensureImage, installationId, leftovers, parseMachines, readImages, readImagesFile, readRetiredImages, recipeFingerprint, recordImage, warmUp, warmUpCommand,
   type CommandRunner, type Exec, type ImageRecipe, type SignalSource,
 } from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "./cloud-fakes.js";
@@ -19,6 +20,8 @@ const MACHINES = parseMachines({
 });
 
 const signals: SignalSource = { on: () => undefined, off: () => undefined, listenerCount: () => 0 };
+/** This computer's installation id, for the tests (never the user's own). */
+const HERE = "inst-this-computer";
 
 function setup(options: { failOn?: RegExp } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "images-"));
@@ -57,6 +60,7 @@ function setup(options: { failOn?: RegExp } = {}) {
     now: () => clock,
     ssh: () => exec,
     signals,
+    installation: HERE,
   };
   const leases = () => (existsSync(stateDir) ? readdirSync(stateDir).filter((f) => f.endsWith(".json")) : []);
   const awsCalls = (verb: string) => ec2.calls.filter((c) => c[2] === verb);
@@ -79,8 +83,8 @@ test("buildImage: a clean builder from the base image, install, verify, create-i
   const fp = recipeFingerprint(t.recipe, t.root);
   const image = t.ec2.images.get(built.record.image)!;
   assert.deepEqual(
-    [image.tags["av-recipe"], image.tags["av-fingerprint"], image.tags["av-commit"], image.tags["av-built-on"]],
-    ["remotion", fp, "abc1234", "cloud-engine"],
+    [image.tags["av-recipe"], image.tags["av-fingerprint"], image.tags["av-commit"], image.tags["av-built-on"], image.tags["av-installation"]],
+    ["remotion", fp, "abc1234", "cloud-engine", HERE],
   );
   assert.match(image.name, /^av-remotion-abc1234-20261129-/);
   const tagSpecs = JSON.parse(create[0]![create[0]!.indexOf("--tag-specifications") + 1]!) as { ResourceType: string }[];
@@ -152,7 +156,7 @@ test("create-image is never aborted: an abort during it records the image, then 
       assert.match(retired[0]!.problem!, /account could not be read/);
       // found again later, and deleted once the account can be read
       t.ec2.stsFails = false;
-      const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: t.record, deps: t.options.deps });
+      const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", installation: HERE, record: t.record, deps: t.options.deps });
       assert.deepEqual(cleaned.deleted.map((d) => d.image), [id]);
       assert.equal(t.ec2.images.size, 0);
       assert.deepEqual(readRetiredImages(t.record), []);
@@ -161,7 +165,7 @@ test("create-image is never aborted: an abort during it records the image, then 
 });
 
 function withOld(t: ReturnType<typeof setup>, account: string | null = "111122223333", image: { tags?: Record<string, string>; owner?: string } = {}) {
-  const tags = image.tags ?? { "av-recipe": "remotion", "av-fingerprint": "sha256:old" };
+  const tags = image.tags ?? { "av-recipe": "remotion", "av-fingerprint": "sha256:old", "av-installation": HERE };
   t.ec2.images.set("ami-0old0000001", { state: "available", region: "eu-north-1", name: "av-remotion-old", snapshots: ["snap-0old1"], sizeGb: 30, tags, ...(image.owner ? { owner: image.owner } : {}) });
   t.ec2.snapshots.add("snap-0old1");
   // an image nobody recorded: never touched
@@ -202,7 +206,7 @@ test("the replaced image stays recorded as retired until its deletion is confirm
   const ensured = ensureImage({ machines: MACHINES, machine: "cloud-engine", recipe: t.recipe, record: t.record, root: t.root, estimate: { pricePerGbMonth: 0.05 } });
   assert.deepEqual(ensured.action === "use" && ensured.source === "recorded" && ensured.retired?.map((r) => r.image), ["ami-0old0000001"]);
   // deleted later, and only then forgotten
-  const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: t.record, deps: t.options.deps });
+  const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", installation: HERE, record: t.record, deps: t.options.deps });
   assert.deepEqual(cleaned, { deleted: [{ image: "ami-0old0000001", place: "eu-north-1", snapshots: ["snap-0old1"] }], kept: [] });
   assert.ok(!t.ec2.images.has("ami-0old0000001") && !t.ec2.snapshots.has("snap-0old1"));
   assert.deepEqual(readRetiredImages(t.record), []);
@@ -215,6 +219,9 @@ test("remove deletes only an image of ours: this account, the builder's recipe a
     ["another recipe", { tags: { "av-recipe": "blender", "av-fingerprint": "sha256:old" } }, /av-recipe is blender, not remotion/],
     ["another fingerprint", { tags: { "av-recipe": "remotion", "av-fingerprint": "sha256:other" } }, /av-fingerprint is sha256:other/],
     ["another owner", { owner: "999988887777" }, /belongs to account 999988887777, not 111122223333/],
+    // the same account and recipe, from another computer's library (a library synced between two)
+    ["another installation", { tags: { "av-recipe": "remotion", "av-fingerprint": "sha256:old", "av-installation": "inst-other" } }, /av-installation is inst-other, not this installation's inst-this-computer/],
+    ["no installation tag", { tags: { "av-recipe": "remotion", "av-fingerprint": "sha256:old" } }, /no av-installation tag/],
   ];
   for (const [what, image, problem] of cases) {
     const t = setup();
@@ -229,7 +236,7 @@ test("remove deletes only an image of ours: this account, the builder's recipe a
     assert.equal(kept?.image, "ami-0old0000001", what);
     assert.match(kept!.problem!, problem, what);
     // and the later clean-up refuses it too
-    const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", record: t.record, deps: t.options.deps });
+    const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", installation: HERE, record: t.record, deps: t.options.deps });
     assert.deepEqual(cleaned.deleted, [], what);
     assert.ok(t.ec2.images.has("ami-0old0000001"), what);
   }
@@ -264,8 +271,14 @@ test("deleteReplaced: false keeps the replaced image; one of another account is 
   assert.deepEqual(a.status === "built" && a.replaced, { image: "ami-0old0000001", deleted: false, snapshots: [] });
   assert.ok(kept.ec2.images.has("ami-0old0000001"));
   assert.equal(kept.awsCalls("deregister-image").length, 0);
-  // kept, so still recorded: retired, to delete later
-  assert.deepEqual(readRetiredImages(kept.record).map((r) => [r.image, r.why]), [["ami-0old0000001", "replaced"]]);
+  // kept, so still recorded: retired and marked kept, which the later clean-up leaves alone unless told
+  assert.deepEqual(readRetiredImages(kept.record).map((r) => [r.image, r.why, r.kept]), [["ami-0old0000001", "replaced", true]]);
+  const cleaned = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", installation: HERE, record: kept.record, deps: kept.options.deps });
+  assert.deepEqual([cleaned.deleted, cleaned.kept.map((r) => r.image)], [[], ["ami-0old0000001"]]);
+  assert.ok(kept.ec2.images.has("ami-0old0000001"), "the clean-up keeps the image the build was told to keep");
+  const asked = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", installation: HERE, record: kept.record, deps: kept.options.deps, includeKept: true });
+  assert.deepEqual(asked.deleted.map((d) => d.image), ["ami-0old0000001"]);
+  assert.ok(!kept.ec2.images.has("ami-0old0000001"));
 
   const other = setup();
   withOld(other, "999988887777");
@@ -350,4 +363,114 @@ test("warm-up reads the listed directories in parallel after a boot, skips a mis
     throw new Error("connection reset");
   };
   assert.equal((await warmUp({ exec: failing, destination: "fresh" }, { warmUp: ["/x"] })).ok, false);
+});
+
+test("a snapshot whose delete fails stays recorded with the retired image and is deleted on a later pass, even once the image is gone", async () => {
+  const t = setup();
+  withOld(t);
+  recordImage(t.record, { provider: "aws", place: "eu-north-1", recipe: "remotion", image: "ami-0new0000001", fingerprint: "sha256:new", built: "2026-12-01T00:00:00Z", account: "111122223333" });
+  t.ec2.snapshotFails.add("snap-0old1");
+  const first = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", installation: HERE, record: t.record, deps: t.options.deps });
+  assert.deepEqual(first.deleted, []);
+  assert.ok(!t.ec2.images.has("ami-0old0000001"), "the image is deregistered");
+  const [kept] = readRetiredImages(t.record);
+  assert.deepEqual([kept?.image, kept?.snapshots], ["ami-0old0000001", ["snap-0old1"]], "its snapshots recorded before the image went");
+  assert.match(kept!.problem!, /snap-0old1.*RequestLimitExceeded/);
+  // later: the image is gone, its recorded snapshot is deleted, and only then is it forgotten
+  t.ec2.snapshotFails.clear();
+  const second = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", installation: HERE, record: t.record, deps: t.options.deps });
+  assert.deepEqual(second.deleted, [{ image: "ami-0old0000001", place: "eu-north-1", snapshots: ["snap-0old1"] }]);
+  assert.ok(!t.ec2.snapshots.has("snap-0old1"));
+  assert.deepEqual(readRetiredImages(t.record), []);
+});
+
+test("a snapshot still in use right after its image is deregistered is asked again, for a minute", async () => {
+  const t = setup();
+  withOld(t);
+  t.ec2.snapshotInUse.set("snap-0old1", 2);
+  const built = await buildImage(t.options);
+  assert.deepEqual(built.status === "built" && built.replaced, { image: "ami-0old0000001", deleted: true, snapshots: ["snap-0old1"] });
+  assert.ok(!t.ec2.snapshots.has("snap-0old1"));
+  assert.equal(t.awsCalls("delete-snapshot").filter((c) => c.includes("snap-0old1")).length, 3);
+});
+
+test("the image's id is said the moment AWS gives it, and an image whose first record fails is deleted, not lost", async () => {
+  const t = setup();
+  const logs: string[] = [];
+  // the record cannot be read when the image is recorded (a hand edit, say)
+  t.ec2.onCreateImage = () => writeFileSync(t.record, "{ not json");
+  await assert.rejects(buildImage({ ...t.options, deps: { ...t.options.deps, log: (l) => void logs.push(l) } }), { code: "bad-images-file" });
+  const id = t.awsCalls("deregister-image")[0]?.[4];
+  assert.match(String(id), /^ami-0img/);
+  assert.ok(logs.some((l) => l.includes(String(id)) && /made/.test(l)), "logged as soon as AWS named it");
+  assert.equal(t.ec2.images.size, 0);
+  assert.equal(t.ec2.snapshots.size, 0);
+  assert.ok([...t.ec2.instances.values()].every((i) => i.state === "terminated"));
+});
+
+test("Ctrl-C during create-image waits for its answer, records the image, then deletes the builder", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  const order: string[] = [];
+  const exits: number[] = [];
+  const run: CommandRunner = async (program, args, options) => {
+    if (args[1] === "create-image") {
+      signals.emit("SIGINT", "SIGINT");
+      await new Promise((r) => setTimeout(r, 30));
+      const answer = await t.ec2.run(program, args, options);
+      order.push("create-image answered");
+      return answer;
+    }
+    if (args[1] === "terminate-instances") order.push("builder terminated");
+    return t.ec2.run(program, args, options);
+  };
+  await assert.rejects(buildImage({ ...t.options, signals, exit: (c) => void exits.push(c), deps: { ...t.options.deps, run } }));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(order.slice(0, 2), ["create-image answered", "builder terminated"]);
+  assert.deepEqual(exits, [130]);
+  // the image is never lost: deleted, or recorded to delete
+  const [id] = t.awsCalls("create-image").length ? [...t.ec2.deregistered, ...t.ec2.images.keys()] : [];
+  assert.ok(id, "an image was made");
+  assert.ok(t.ec2.deregistered.has(id!) || readRetiredImages(t.record).some((r) => r.image === id));
+});
+
+test("a create-image whose answer is lost is found by its name", async () => {
+  const t = setup();
+  t.ec2.createImageTimeouts = 1;
+  const built = await buildImage(t.options);
+  assert.equal(built.status, "built");
+  assert.equal(t.awsCalls("create-image").length, 1, "never made twice");
+  assert.equal(built.status === "built" && built.record.image, [...t.ec2.images.keys()][0]);
+});
+
+test("the clean-up leaves alone an unfinished image whose build is still running (its builder's lease exists)", async () => {
+  const t = setup();
+  let cleanedDuring: Awaited<ReturnType<typeof deleteRetiredImages>> | undefined;
+  // another process cleans up while this build waits for its image
+  t.ec2.onCreateImage = () => undefined;
+  const run: CommandRunner = async (program, args, options) => {
+    if (args[1] === "wait" && args[2] === "image-available" && !cleanedDuring) {
+      cleanedDuring = await deleteRetiredImages({ machines: MACHINES, machine: "cloud-engine", installation: HERE, record: t.record, deps: t.options.deps });
+    }
+    return t.ec2.run(program, args, options);
+  };
+  const built = await buildImage({ ...t.options, deps: { ...t.options.deps, run } });
+  assert.equal(built.status, "built");
+  assert.deepEqual(cleanedDuring!.deleted, []);
+  assert.match(cleanedDuring!.kept[0]?.problem ?? "", /build may still be running.*lease/);
+  assert.equal(t.awsCalls("deregister-image").length, 0);
+  // once the builder is gone, an unfinished image left behind is deleted
+  const [entry] = readRetiredImages(t.record);
+  assert.equal(entry, undefined, "the finished image left the retired list");
+});
+
+test("this computer's installation id is made once, in the user's state directory, outside any library", () => {
+  const home = mkdtempSync(path.join(tmpdir(), "home-"));
+  const first = installationId({ env: {}, home });
+  assert.match(first, /^[0-9a-f-]{36}$/);
+  assert.equal(installationId({ env: {}, home }), first);
+  assert.ok(existsSync(path.join(home, ".local", "state", "sergio", "installation")));
+  const state = mkdtempSync(path.join(tmpdir(), "state-"));
+  assert.notEqual(installationId({ env: { XDG_STATE_HOME: state }, home }), first);
+  assert.ok(existsSync(path.join(state, "sergio", "installation")));
 });

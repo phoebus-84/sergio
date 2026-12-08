@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ESTIMATES_FILE, KEPT_RUNS, MachineError, median, parseEstimates, planBatch, profilesFor, readEstimates, readMeasurements, recordMeasurement, shareUnits,
+  ESTIMATES_FILE, KEPT_RUNS, MachineError, median, parseEstimates, planBatch, profileProblems, profilesFor, readEstimates, readMeasurements, readRetiredImages, recordMeasurement, shareUnits, withFileLock,
   type ExecutorProfile, type Measurement,
 } from "../src/index.js";
 
@@ -192,4 +192,69 @@ test("a rented machine or a service without a price is skipped, never planned fo
   assert.match(plan.skipped[0]!.reason, /pricePerHour/);
   assert.match(plan.skipped[1]!.reason, /pricePerUnit/);
   assert.equal(planBatch("song", 4, [{ ...noHour }]).cheapest, undefined);
+});
+
+test("records written by several processes at once are all kept: the file is locked while it is read and rewritten", async () => {
+  const { spawn } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const writer = fileURLToPath(new URL("./concurrent-writer.ts", import.meta.url));
+  const dir = tmp();
+  const write = (kind: string, file: string, prefix: string, count: number) => new Promise<number>((resolve) => {
+    const child = spawn(process.execPath, ["--import", "tsx", writer, kind, file, prefix, String(count)], { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    child.stderr.on("data", (b: Buffer) => (err += b.toString()));
+    child.on("close", (code) => {
+      if (code !== 0) console.error(err);
+      resolve(code ?? 1);
+    });
+  });
+  const measurements = path.join(dir, "m.json");
+  const images = path.join(dir, "images.json");
+  const codes = await Promise.all([
+    ...["a", "b", "c", "d"].map((p) => write("measurements", measurements, p, 25)),
+    ...["1", "2", "3", "4"].map((p) => write("images", images, p, 15)),
+  ]);
+  assert.deepEqual(codes, [0, 0, 0, 0, 0, 0, 0, 0], "no writer failed");
+  assert.equal(readMeasurements(measurements).runs.length, 100);
+  assert.equal(readRetiredImages(images).length, 60);
+  assert.deepEqual(readdirSync(dir).sort(), ["images.json", "m.json"], "no lock or temporary file left");
+});
+
+test("a file lock held by a live process is waited for, then refused; one left by a process that is gone is taken over", () => {
+  const dir = tmp();
+  const file = path.join(dir, "m.json");
+  writeFileSync(`${file}.lock`, JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now() }));
+  assert.throws(() => withFileLock(file, () => "never", { waitMs: 100 }), (e) => e instanceof MachineError && e.code === "lock-failed" && /m\.json/.test(e.message));
+  writeFileSync(`${file}.lock`, JSON.stringify({ pid: 2 ** 22 + 12345, host: hostname(), at: Date.now() }));
+  assert.equal(withFileLock(file, () => "done", { waitMs: 100 }), "done");
+  assert.ok(!existsSync(`${file}.lock`));
+});
+
+test("an executor measured once but named by no estimate now is not planned as available: nothing says it is still there", () => {
+  const file = path.join(tmp(), "m.json");
+  recordMeasurement(file, run({ executor: "gone-gpu", at: "2026-11-01T00:00:00Z" }));
+  const [gone] = profilesFor("song", readMeasurements(file));
+  assert.equal(gone!.available, false);
+  assert.match(gone!.note ?? "", /measured, but no estimate names it/);
+  assert.deepEqual(planBatch("song", 4, [gone!]).skipped, [{ executor: "gone-gpu", reason: "not available" }]);
+  // the caller that knows it is there says so
+  const [known] = profilesFor("song", readMeasurements(file), { set: { "gone-gpu": { available: true } } });
+  assert.equal(known!.available, true);
+  // with an estimate, its word holds
+  const [estimated] = profilesFor("song", readMeasurements(file), { estimates: [{ ...GPU, executor: "gone-gpu" }] });
+  assert.equal(estimated!.available, true);
+});
+
+test("a rented machine or a service at a price of 0 is a bad profile, never the free cheapest; the estimate's kind holds over a run's", () => {
+  assert.match(profileProblems({ ...GPU, pricePerHour: 0 }).join(), /pricePerHour: above 0 for a rented machine/);
+  assert.match(profileProblems({ ...FAL, pricePerUnit: 0 }).join(), /pricePerUnit: above 0 for a service/);
+  assert.deepEqual(profileProblems({ ...GPU, kind: "fixed", pricePerHour: 0 }), [], "a machine of ours may be free");
+  const plan = planBatch("song", 4, [{ ...GPU, pricePerHour: 0 }]);
+  assert.equal(plan.options.length, 0);
+  assert.match(plan.skipped[0]!.reason, /bad profile: pricePerHour/);
+  // a run recorded with the wrong kind does not make a rented machine free
+  const file = path.join(tmp(), "m.json");
+  recordMeasurement(file, run({ kind: "fixed", pricePerHour: undefined as never, at: "2026-11-01T00:00:00Z" }));
+  const [p] = profilesFor("song", readMeasurements(file), { estimates: [GPU] });
+  assert.deepEqual([p!.kind, p!.pricePerHour], ["rented", 0.72]);
 });

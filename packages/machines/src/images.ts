@@ -12,10 +12,12 @@
 // the file's `retired` list until its deletion is confirmed, so an image that
 // may still bill is never out of the record.
 
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { MachineError } from "./errors.js";
+import { withFileLock, writeWhole } from "./file-lock.js";
 
 export interface ImageRecord {
   /** The provider: "aws", "runpod", … */
@@ -38,6 +40,12 @@ export interface ImageRecord {
   commit?: string;
   /** Its disk in GB, as the provider reports it: the most its snapshot bills each month. */
   sizeGb?: number;
+  /**
+   * Its snapshots (AWS), recorded before the image is deregistered: a snapshot
+   * whose delete failed still bills, and is found and deleted on a later
+   * pass even once the image is gone.
+   */
+  snapshots?: string[];
   note?: string;
 }
 
@@ -53,6 +61,14 @@ export interface RetiredImage extends ImageRecord {
   why: "replaced" | "unfinished";
   /** Why it is not deleted yet, when a deletion was tried. */
   problem?: string;
+  /** Kept on purpose (a build told `deleteReplaced: false`): `deleteRetiredImages` leaves it unless told `includeKept`. */
+  kept?: true;
+  /**
+   * For an unfinished image: the lease file of the builder making it. While
+   * that file exists its build may still be running, and the image is left
+   * alone; it goes once the builder is stopped.
+   */
+  building?: string;
 }
 
 export interface ImagesFile {
@@ -120,12 +136,10 @@ export function readRetiredImages(file: string): RetiredImage[] {
   return readImagesFile(file).retired ?? [];
 }
 
+/** Writes the record whole; only inside `withFileLock(file, …)`, around the read it changes. */
 function writeImagesFile(file: string, body: ImagesFile): void {
   const next: ImagesFile = { version: 1, images: body.images, ...(body.retired && body.retired.length > 0 ? { retired: body.retired } : {}) };
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(`${file}.tmp`, `${JSON.stringify(next, null, 2)}
-`);
-  renameSync(`${file}.tmp`, file);
+  writeWhole(file, `${JSON.stringify(next, null, 2)}\n`);
 }
 
 const sameKey = (a: Pick<ImageRecord, "provider" | "place" | "recipe">, b: Pick<ImageRecord, "provider" | "place" | "recipe">) =>
@@ -145,40 +159,88 @@ export function findImage(records: ImageRecord[], key: Pick<ImageRecord, "provid
  * recorded leaves that list. Returns the one replaced, to delete.
  */
 export function recordImage(file: string, record: ImageRecord, now = Date.now): ImageRecord | undefined {
-  const body = readImagesFile(file);
-  const old = findImage(body.images, record);
-  let retired = (body.retired ?? []).filter((r) => !sameImage(r, record));
-  if (old && !sameImage(old, record)) {
-    retired = [...retired.filter((r) => !sameImage(r, old)), { ...old, retired: new Date(now()).toISOString(), why: "replaced" }];
-  }
-  writeImagesFile(file, { version: 1, images: [...body.images.filter((r) => !sameKey(r, record)), record], retired });
-  return old;
+  return withFileLock(file, () => {
+    const body = readImagesFile(file);
+    const old = findImage(body.images, record);
+    let retired = (body.retired ?? []).filter((r) => !sameImage(r, record));
+    if (old && !sameImage(old, record)) {
+      retired = [...retired.filter((r) => !sameImage(r, old)), { ...old, retired: new Date(now()).toISOString(), why: "replaced" }];
+    }
+    writeImagesFile(file, { version: 1, images: [...body.images.filter((r) => !sameKey(r, record)), record], retired });
+    return old;
+  });
 }
 
 /** Adds an image to the retired list (or updates its entry, e.g. with why it is not deleted yet). */
-export function retireImage(file: string, record: ImageRecord, why: RetiredImage["why"], options: { problem?: string; now?: () => number } = {}): RetiredImage {
-  const body = readImagesFile(file);
-  const before = (body.retired ?? []).find((r) => sameImage(r, record));
-  const { retired: _r, why: _w, problem: _p, ...plain } = record as RetiredImage;
-  const entry: RetiredImage = {
-    ...plain,
-    retired: before?.retired ?? new Date((options.now ?? Date.now)()).toISOString(),
-    why: before?.why ?? why,
-    ...(options.problem ? { problem: options.problem } : {}),
-  };
-  writeImagesFile(file, { version: 1, images: body.images, retired: [...(body.retired ?? []).filter((r) => !sameImage(r, record)), entry] });
-  return entry;
+export function retireImage(
+  file: string,
+  record: ImageRecord,
+  why: RetiredImage["why"],
+  options: { problem?: string; now?: () => number; kept?: boolean; building?: string } = {},
+): RetiredImage {
+  return withFileLock(file, () => {
+    const body = readImagesFile(file);
+    const before = (body.retired ?? []).find((r) => sameImage(r, record));
+    const { retired: _r, why: _w, problem: _p, kept: _k, building: _b, ...plain } = record as RetiredImage;
+    const building = options.building ?? before?.building;
+    // kept once, kept until told otherwise
+    const kept = options.kept ?? before?.kept === true;
+    // snapshots once recorded are never dropped: they may still bill
+    const snapshots = [...new Set([...(before?.snapshots ?? []), ...(plain.snapshots ?? [])])];
+    const entry: RetiredImage = {
+      ...plain,
+      ...(snapshots.length > 0 ? { snapshots } : {}),
+      retired: before?.retired ?? new Date((options.now ?? Date.now)()).toISOString(),
+      why: before?.why ?? why,
+      ...(options.problem ? { problem: options.problem } : {}),
+      ...(kept ? { kept: true as const } : {}),
+      ...(building ? { building } : {}),
+    };
+    writeImagesFile(file, { version: 1, images: body.images, retired: [...(body.retired ?? []).filter((r) => !sameImage(r, record)), entry] });
+    return entry;
+  });
 }
 
 /** Takes an image off the retired list, once it is shown deleted. */
 export function forgetRetiredImage(file: string, image: Pick<ImageRecord, "provider" | "place" | "image">): void {
-  const body = readImagesFile(file);
-  const retired = body.retired ?? [];
-  if (!retired.some((r) => sameImage(r, image))) return;
-  writeImagesFile(file, { version: 1, images: body.images, retired: retired.filter((r) => !sameImage(r, image)) });
+  withFileLock(file, () => {
+    const body = readImagesFile(file);
+    const retired = body.retired ?? [];
+    if (!retired.some((r) => sameImage(r, image))) return;
+    writeImagesFile(file, { version: 1, images: body.images, retired: retired.filter((r) => !sameImage(r, image)) });
+  });
 }
 
 /** Whether a block's `image` names an image itself, or asks for this installation's ("auto", absent). */
 export function asksForRecordedImage(image: unknown): boolean {
   return image === undefined || image === "auto";
+}
+
+/**
+ * This computer's installation id: made once and kept in the user's state
+ * directory ($XDG_STATE_HOME/sergio/installation, else
+ * ~/.local/state/sergio/installation), outside any library, since a library
+ * may be synced between computers. Every image a build makes is tagged with
+ * it, and only an image with this computer's tag is ever deleted here: two
+ * installations on one cloud account never delete each other's images.
+ */
+export function installationId(options: { env?: NodeJS.ProcessEnv; home?: string } = {}): string {
+  const env = options.env ?? process.env;
+  const state = env.XDG_STATE_HOME || path.join(options.home ?? homedir(), ".local", "state");
+  const file = path.join(state, "sergio", "installation");
+  const read = () => (existsSync(file) ? readFileSync(file, "utf-8").trim() : "");
+  const known = read();
+  if (known) return known;
+  mkdirSync(path.dirname(file), { recursive: true });
+  // written whole, then linked in place: a reader never sees it half made, and of two processes the first one's id holds
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${randomUUID()}\n`);
+  try {
+    linkSync(temp, file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  return read();
 }

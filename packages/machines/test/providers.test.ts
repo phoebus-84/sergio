@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aws, awsProvisioner, BUILT_IN_PROVIDERS, checkProvision, MachineError, runpodProvisioner, type AwsProvision, type Created, type RunPodProvision } from "../src/index.js";
+import { execFileSync } from "node:child_process";
+import { aws, awsProvisioner, BUILT_IN_PROVIDERS, checkProvision, MachineError, runCommand, runpodProvisioner, type AwsProvision, type Created, type RunPodProvision } from "../src/index.js";
 import { fakeAws, fakeRunPod, noSleep, RUNPOD_BASE, RUNPOD_KEY } from "./cloud-fakes.js";
 
 const GPU: RunPodProvision = {
@@ -27,16 +28,19 @@ test("runpod: out of stock goes to the next GPU type; the pod gets the key, a na
   assert.deepEqual(posts.map((r) => (r.body as { gpu: { id: string } }).gpu.id), ["GPU-A", "GPU-B"]);
   const body = posts[1]!.body as Record<string, any>;
   assert.equal(body.name, "av-cloud-gpu");
-  assert.deepEqual(body.env, { HF_HUB_ENABLE_HF_TRANSFER: "1", NVIDIA_DRIVER_CAPABILITIES: "all", PUBLIC_KEY: "ssh-ed25519 AAAA test" });
+  assert.match(body.env.AV_CREATE, /^[0-9a-f-]{36}$/, "a mark of this create, to find its pod should the answer be lost");
+  assert.deepEqual(body.env, { HF_HUB_ENABLE_HF_TRANSFER: "1", NVIDIA_DRIVER_CAPABILITIES: "all", PUBLIC_KEY: "ssh-ed25519 AAAA test", AV_CREATE: body.env.AV_CREATE });
   assert.deepEqual([body.disk, body.gpu.minVcpuCountPerGpu, body.startSsh, body.cloud], [40, 12, true, "SECURE"]);
   // the key travels only in the header
   assert.ok(rp.requests.every((r) => r.auth === `Bearer ${RUNPOD_KEY}` && !JSON.stringify(r.body ?? {}).includes(RUNPOD_KEY)));
   assert.ok(!logs.join("\n").includes(RUNPOD_KEY));
 });
 
-test("runpod: a pod over maxPerHour or outside the allowed regions is deleted at once and the next type tried", async () => {
+test("runpod: a pod billed over maxPerHour or outside the allowed regions is deleted at once and the next type tried", async () => {
   const rp = fakeRunPod();
   rp.stock.set("GPU-A", { cost: 2.5, dc: "EU-RO-1" });
+  // listed under the cap, billed over it: only the pod's own cost tells
+  rp.listPrice.set("GPU-A", 1);
   rp.stock.set("GPU-B", { cost: 0.6, dc: "XX-1" });
   rp.stock.set("GPU-C", { cost: 0.9, dc: "EU-SE-1" });
   const started = await runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).start({ ...GPU, excludeRegions: ["XX-1"] }, { machine: "g", publicKey: "k" });
@@ -164,6 +168,7 @@ test("runpod: an image \"auto\" or absent is this installation's, else baseImage
 test("aws: on-demand uses the declared price and lets AWS pick the zone; stop terminates and waits; list finds ours", async () => {
   const ec2 = fakeAws();
   const spec: AwsProvision = { provider: "aws", type: "g6.xlarge", market: "on-demand", pricePerHour: 0.8, image: "ami-0123456789abcdef0", region: "eu-north-1", user: "ubuntu", keyName: "studio", securityGroups: ["sg-0abc"], maxPerHour: 1, profile: "studio" };
+  ec2.profiles.set("studio", ec2.account);
   const p = awsProvisioner({ run: ec2.run, sleep: noSleep });
   const started = await p.start(spec, { machine: "gpu-od" });
   assert.equal(started.pricePerHour, 0.8);
@@ -196,6 +201,7 @@ test("runpod: a lease that cannot be written still deletes the pod", async () =>
 test("runpod: a refused pod that cannot be deleted is never lost: a lease is written and the error is lease-left", async () => {
   const rp = fakeRunPod();
   rp.stock.set("GPU-A", { cost: 5, dc: "EU-RO-1" });
+  rp.listPrice.set("GPU-A", 0.5);
   rp.undeletable.add("pod1");
   const created: Created[] = [];
   await assert.rejects(
@@ -218,7 +224,7 @@ test("runpod: the create request is never aborted; an abort during it records th
     runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).start(GPU, { machine: "g", publicKey: "k", signal: controller.signal, onCreated: (c) => void created.push(c) }),
     /Ctrl-C/,
   );
-  assert.equal(rp.requests.find((r) => r.method === "POST")!.signal, false, "the POST carries no signal");
+  assert.equal(rp.requests.find((r) => r.method === "POST")!.signalObject?.aborted, false, "the caller's abort never reached the POST");
   assert.deepEqual(created.map((c) => c.id), ["pod1"]);
   assert.equal(rp.pods.get("pod1")!.deleted, true);
 });
@@ -304,11 +310,17 @@ test("aws: the caller's key and a shutdown timer go in through cloud-init; a shu
   const at = (name: string) => launch[launch.indexOf(name) + 1]!;
   assert.equal(at("--instance-initiated-shutdown-behavior"), "terminate");
   assert.ok(!launch.includes("--key-name"));
-  assert.equal(at("--user-data"), '#cloud-config\nssh_authorized_keys:\n  - "ssh-ed25519 AAAA op@desk"\nruncmd:\n  - [shutdown, -h, "+75"]\n');
-  // with a key pair and no limit, no user data is needed
+  assert.equal(at("--user-data"), [
+    "#cloud-config",
+    "ssh_authorized_keys:", '  - "ssh-ed25519 AAAA op@desk"',
+    "users:", "  - default", '  - name: "ubuntu"', '    ssh_authorized_keys: ["ssh-ed25519 AAAA op@desk"]', '    sudo: "ALL=(ALL) NOPASSWD:ALL"', "    shell: /bin/bash",
+    "runcmd:", '  - [shutdown, -h, "+75"]', "",
+  ].join("\n"));
+  // with a key pair and no limit given, the timer is the default limit's (6 h and the margin): every machine has one
   await awsProvisioner({ run: ec2.run }).start(CPU, { machine: "c" });
   const plain = ec2.calls.filter((c) => c[2] === "run-instances").pop()!;
-  assert.ok(!plain.includes("--user-data") && plain.includes("--instance-initiated-shutdown-behavior"));
+  assert.equal(plain[plain.indexOf("--user-data") + 1], '#cloud-config\nruncmd:\n  - [shutdown, -h, "+375"]\n');
+  assert.ok(plain.includes("--instance-initiated-shutdown-behavior"));
 });
 
 test("aws: on-demand prices are per type: each type is held to maxPerHour at its own price, and recorded at it", async () => {
@@ -332,4 +344,173 @@ test("aws: on-demand prices are per type: each type is held to maxPerHour at its
   assert.match(check({ pricePerHour: { "c8a.12xlarge": "cheap" } }), /m.pricePerHour: has c8a.12xlarge: cheap, which is not a positive number/);
   const { types: _types, ...single } = spec;
   assert.deepEqual(checkProvision({ ...single, type: "c8a.12xlarge", pricePerHour: 0.9 }, "m", { aws }), [], "one type may keep one number");
+});
+
+test("runpod: v2 says a pod's state in status: a TERMINATED pod is gone for stop and never listed", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  const a = await p.start(GPU, { machine: "gpu-one", publicKey: "k" });
+  rp.terminatedVisible.add(a.id);
+  await p.stop(a, GPU);
+  assert.equal(rp.requests.filter((r) => r.method === "GET" && r.path === `/pods/${a.id}`).length, 3, "the first poll after the delete saw it TERMINATED");
+  assert.deepEqual(await p.list(GPU), []);
+});
+
+test("runpod: the list of pods is read to its last page, for stop and for list", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  rp.pageSize = 1;
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  const a = await p.start(GPU, { machine: "gpu-one", publicKey: "k" });
+  const b = await p.start(GPU, { machine: "gpu-two", publicKey: "k" });
+  assert.deepEqual((await p.list(GPU)).map((i) => i.id), [a.id, b.id]);
+  // a 404 to the delete is believed only when no page of the list shows the pod
+  rp.notFoundOnDelete.add(b.id);
+  await assert.rejects(p.stop(b, GPU), (e: Error) => code("stop-unverified")(e) && /still lists it/.test(e.message));
+  assert.equal(rp.pods.get(b.id)!.deleted, false);
+});
+
+test("runpod: a type whose catalog price is over maxPerHour is skipped before anything is created", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 2.5, dc: "EU-RO-1" });
+  rp.stock.set("GPU-B", { cost: 0.6, dc: "EU-RO-1" });
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  const started = await p.start(GPU, { machine: "g", publicKey: "k" });
+  assert.equal(started.type, "GPU-B");
+  assert.deepEqual(started.skipped, [{ what: "GPU-A", reason: "lists at 2.5 $/h, over maxPerHour 1.2" }]);
+  assert.deepEqual(rp.requests.filter((r) => r.method === "POST").map((r) => (r.body as { gpu: { id: string } }).gpu.id), ["GPU-B"], "GPU-A was never created");
+  // the price is per GPU, times the count, in the block's cloud
+  rp.listPrice.set("GPU-B", { secure: 0.7, community: 0.4 });
+  const two = await p.start({ ...GPU, gpuTypes: ["GPU-B"], gpuCount: 2, cloud: "COMMUNITY", maxPerHour: 1 }, { machine: "g", publicKey: "k" });
+  assert.equal(two.type, "GPU-B");
+  await assert.rejects(p.start({ ...GPU, gpuTypes: ["GPU-B"], gpuCount: 2, maxPerHour: 1 }, { machine: "g", publicKey: "k" }),
+    (e: Error) => code("over-price")(e) && /GPU-B: lists at 1.4 \$\/h/.test(e.message));
+  assert.equal(rp.requests.filter((r) => r.method === "POST").length, 2, "nothing created for a type over the cap");
+  // no catalog: the pod's own price is still checked once it exists
+  rp.catalogDown = true;
+  rp.listPrice.clear();
+  await assert.rejects(p.start({ ...GPU, gpuTypes: ["GPU-A"] }, { machine: "g", publicKey: "k" }), code("over-price"));
+  assert.ok([...rp.pods.values()].every((pod) => pod.type !== "GPU-A" || pod.deleted));
+});
+
+test("runpod: a refused pod deleted on a second try lets the next type be tried", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 5, dc: "EU-RO-1" });
+  rp.listPrice.set("GPU-A", 0.5);
+  rp.stock.set("GPU-B", { cost: 0.6, dc: "EU-RO-1" });
+  let deletes = 0;
+  const flaky: typeof rp.fetch = async (url, init) => (init.method === "DELETE" && deletes++ === 0 ? { status: 500, text: async () => "" } : rp.fetch(url, init));
+  const created: Created[] = [];
+  const started = await runpodProvisioner({ fetch: flaky, env, sleep: noSleep }).start(GPU, { machine: "g", publicKey: "k", onCreated: (c) => void created.push(c) });
+  assert.equal(started.type, "GPU-B");
+  assert.deepEqual(started.skipped.map((s) => s.what), ["GPU-A"]);
+  assert.equal(rp.pods.get("pod1")!.deleted, true);
+  assert.deepEqual(created.map((c) => c.id), ["pod2"], "no lease for the refused pod: it is gone");
+});
+
+test("a failed clean-up keeps the start's own error, with what became of the machine", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  rp.addressAfter = Infinity;
+  rp.undeletable.add("pod1");
+  await assert.rejects(runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).start(GPU, { machine: "g", publicKey: "k", onCreated: () => undefined }),
+    (e: Error) => code("lease-left")(e) && /had no direct SSH address/.test(e.message) && /pod1 could not be deleted \(RunPod did not delete pod pod1 \(500/.test(e.message)
+      && /its lease names it/.test(e.message) && (e.cause as Error)?.message.includes("no direct SSH address"));
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  const run: typeof ec2.run = (program, args, options) =>
+    args[1] === "describe-instances" && !args.includes("--filters") ? Promise.resolve({ code: 254, stdout: "", stderr: "An error occurred (RequestLimitExceeded)" })
+      : args[1] === "terminate-instances" ? Promise.resolve({ code: 254, stdout: "", stderr: "An error occurred (RequestLimitExceeded) when calling TerminateInstances" })
+        : ec2.run(program, args, options);
+  await assert.rejects(awsProvisioner({ run, sleep: noSleep }).start(CPU, { machine: "c" }),
+    (e: Error) => code("lease-left")(e) && /describe-instances failed/.test(e.message) && /AWS instance i-01 in eu-north-1 could not be deleted/.test(e.message) && /no lease names it/.test(e.message));
+});
+
+test("runpod: the pod's own command ends it a margin after its time limit, so a pod nobody deletes stops billing its GPU", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  await p.start(GPU, { machine: "g", publicKey: "k", maxSeconds: 3600 });
+  await p.start({ ...GPU, start: "/opt/app/run.sh --serve" }, { machine: "g", publicKey: "k" });
+  const [first, second] = rp.requests.filter((r) => r.method === "POST").map((r) => r.body as { entrypoint: string[]; cmd: string[] });
+  assert.deepEqual(first!.entrypoint, ["/bin/sh", "-c"]);
+  assert.equal(first!.cmd.length, 1);
+  // the image's start script runs beside a timer; when the timer ends, so does the pod's main process
+  assert.match(first!.cmd[0]!, /^trap 'exit 0' TERM INT\n\/start\.sh &\nsleep 4500 & wait \$!\n/);
+  assert.match(second!.cmd[0]!, /\n\/opt\/app\/run\.sh --serve &\nsleep 22500 & wait/, "the block's start command, and the default limit");
+  assert.deepEqual(checkProvision({ provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1, start: "/start.sh" }, "m", BUILT_IN_PROVIDERS), []);
+});
+
+test("aws: the key is let in for the block's user too, not only the image's default one", async () => {
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  const { keyName: _key, ...keyless } = CPU;
+  await awsProvisioner({ run: ec2.run }).start({ ...(keyless as AwsProvision), user: "admin" }, { machine: "c", publicKey: "ssh-ed25519 AAAA op@desk" });
+  const launch = ec2.calls.find((c) => c[2] === "run-instances")!;
+  const data = launch[launch.indexOf("--user-data") + 1]!;
+  assert.match(data, /\nusers:\n  - default\n  - name: "admin"\n    ssh_authorized_keys: \["ssh-ed25519 AAAA op@desk"\]\n/);
+});
+
+test("runpod: a create that does not answer in time is found by the mark it carries, recorded, and goes on", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  rp.hangCreates = 1;
+  const created: Created[] = [];
+  const started = Date.now();
+  const pod = await runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep, requestTimeoutMs: 50 }).start(GPU, { machine: "g", publicKey: "k", onCreated: (c) => void created.push(c) });
+  assert.ok(Date.now() - started < 2000);
+  assert.equal(pod.id, "pod1");
+  assert.deepEqual(created.map((c) => c.id), ["pod1"]);
+  assert.equal(rp.requests.filter((r) => r.method === "POST").length, 1, "never created twice");
+  // nothing found: the error says where to look, and nothing else is created
+  const lost = fakeRunPod();
+  lost.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  lost.hangCreates = 1;
+  const forget: typeof lost.fetch = (url, init) => {
+    const answer = lost.fetch(url, init);
+    if (init.method === "POST") lost.pods.clear(); // the create never took
+    return answer;
+  };
+  await assert.rejects(runpodProvisioner({ fetch: forget, env, sleep: noSleep, requestTimeoutMs: 50 }).start(GPU, { machine: "g", publicKey: "k" }),
+    (e: Error) => code("provider-failed")(e) && /did not answer the create .* in 0.05 s/.test(e.message) && /av-g/.test(e.message));
+  assert.equal(lost.requests.filter((r) => r.method === "POST").length, 1);
+});
+
+test("runpod: every request has a timeout of its own", async () => {
+  const rp = fakeRunPod();
+  const hang: typeof rp.fetch = (_url, init) => new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true }));
+  await assert.rejects(runpodProvisioner({ fetch: hang, env, sleep: noSleep, requestTimeoutMs: 30 }).stop({ id: "pod1", endpoint: RUNPOD_BASE }, GPU),
+    (e: Error) => code("provider-failed")(e) && /RunPod did not answer DELETE \/pods\/pod1 in 0.03 s/.test(e.message));
+});
+
+test("aws: run-instances carries a client token and a timeout; one that times out is asked again with the same token, never launching twice", async () => {
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  ec2.launchTimeouts = 1;
+  const created: Created[] = [];
+  const started = await awsProvisioner({ run: ec2.run, sleep: noSleep }).start(CPU, { machine: "c", onCreated: (c) => void created.push(c) });
+  const launches = ec2.calls.filter((c) => c[2] === "run-instances");
+  assert.equal(launches.length, 2);
+  const tokens = launches.map((c) => c[c.indexOf("--client-token") + 1]);
+  assert.ok(tokens[0] && tokens[0] === tokens[1], "the same client token");
+  assert.equal(ec2.instances.size, 1, "one instance");
+  assert.deepEqual(created.map((c) => c.id), [started.id]);
+  assert.ok((ec2.timeouts.get("run-instances") ?? 0) > 0);
+  // every answer lost: the error names the token, so the instance can be found
+  ec2.launchTimeouts = 3;
+  await assert.rejects(awsProvisioner({ run: ec2.run, sleep: noSleep }).start(CPU, { machine: "c" }), (e: Error) => code("provider-failed")(e) && /client token/.test(e.message));
+  assert.equal(ec2.instances.size, 2, "still one instance for that start");
+});
+
+test("the aws CLI runs in a process group of its own (a terminal's Ctrl-C does not cut a create short), and is stopped at its timeout", { skip: process.platform === "win32" }, async () => {
+  const mine = execFileSync("ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf-8" }).trim();
+  const child = await runCommand("sh", ["-c", "ps -o pgid= -p $$"]);
+  assert.equal(child.code, 0);
+  assert.notEqual(child.stdout.trim(), mine);
+  const started = Date.now();
+  const slow = await runCommand("sleep", ["5"], { timeoutMs: 100 });
+  assert.equal(slow.timedOut, true);
+  assert.notEqual(slow.code, 0);
+  assert.ok(Date.now() - started < 3000);
 });

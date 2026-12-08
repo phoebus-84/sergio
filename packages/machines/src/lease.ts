@@ -14,7 +14,7 @@ import path from "node:path";
 import { MachineError } from "./errors.js";
 import { findMachine, type Machine, type Machines } from "./file.js";
 import { findImage, readImages, readRetiredImages, type ChosenImage, type RetiredImage } from "./images.js";
-import { realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
+import { DEFAULT_MAX_SECONDS, instanceName, MAX_LEASE_SECONDS, realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
 import { provisionerFor } from "./providers.js";
 import { sshExec, type Exec } from "./ssh.js";
 
@@ -26,11 +26,17 @@ export interface Lease {
   region?: string;
   /** The API base it was created through (RunPod): it is stopped through the same one. */
   endpoint?: string;
+  /** The account it was created in (an AWS account id; a fingerprint of the RunPod key, never the key): a stop under another is refused. */
+  account?: string;
+  /** The credential's name it was created with (an AWS profile; the variable that held the RunPod key): it is stopped with the same one. */
+  credential?: string;
   pricePerHour: number;
   /** When the provider said it exists (ISO time): billing runs from about then. */
   started: string;
   /** Who started it: a run, a job id. */
   owner?: string;
+  /** Its time limit in seconds: a margin past it, the machine's own backstop ends it. */
+  maxSeconds?: number;
   /**
    * What the caller keeps with the machine, as it gave it (`RentOptions.meta`):
    * the studio keeps the budget reservation that pays for it, so whoever stops
@@ -59,6 +65,8 @@ export interface RentOptions extends LeaseOptions {
   meta?: Record<string, unknown>;
   /** The SSH public key the machine lets in; default ~/.ssh/id_ed25519.pub, else id_rsa.pub. */
   publicKey?: string;
+  /** Told each time the lease is written: first the moment the provider says the machine exists, before it answers. */
+  onLease?: (lease: Lease) => void;
   signal?: AbortSignal;
   /**
    * This installation's prepared images (the library's .render/images.json),
@@ -69,11 +77,13 @@ export interface RentOptions extends LeaseOptions {
    */
   images?: { file: string; recipe?: string; fingerprint?: string };
   /**
-   * The most seconds the machine may live. `startRented` gives it to the
-   * provider as a backstop (on AWS the instance powers itself off, and so is
-   * deleted, a little after it); `withRentedMachine` enforces it: past it the
-   * work's signal is aborted with `time-limit`, the machine deleted, and the
-   * call rejects with `time-limit`.
+   * The most seconds the machine may live: default DEFAULT_MAX_SECONDS (6 h),
+   * at most MAX_LEASE_SECONDS (a day). `startRented` gives it to the provider
+   * as the machine's own backstop (a margin past it, an AWS instance powers
+   * itself off and is deleted, a RunPod pod's main process ends), and records
+   * it in the lease; `withRentedMachine` enforces it: past it the work's
+   * signal is aborted with `time-limit`, the machine deleted, and the call
+   * rejects with `time-limit`.
    */
   maxSeconds?: number;
 }
@@ -100,6 +110,15 @@ export function defaultPublicKey(home = homedir()): string | undefined {
     if (existsSync(file)) return readFileSync(file, "utf-8").trim();
   }
   return undefined;
+}
+
+/** A lease's time limit: the one asked for, or the default; refused when it is not a number of seconds above 0 and at most a day. */
+function timeLimit(maxSeconds: number | undefined): number {
+  const limit = maxSeconds ?? DEFAULT_MAX_SECONDS;
+  if (!(Number.isFinite(limit) && limit > 0 && limit <= MAX_LEASE_SECONDS)) {
+    throw new MachineError("time-limit", `maxSeconds must be a number of seconds above 0 and at most ${MAX_LEASE_SECONDS} (a day), not ${String(maxSeconds)}`);
+  }
+  return limit;
 }
 
 /** The rented machine `name`, or why it cannot be rented. */
@@ -143,6 +162,7 @@ export function readLeases(stateDir: string): Lease[] {
  */
 export async function startRented(machines: Machines, name: string, options: RentOptions): Promise<Rented> {
   const machine = rentedMachine(machines, name);
+  const maxSeconds = timeLimit(options.maxSeconds);
   const spec = machine.provision!;
   const provisioner = provisionerFor(spec, options.deps, options.providers);
   const now = options.now ?? Date.now;
@@ -162,11 +182,15 @@ export async function startRented(machines: Machines, name: string, options: Ren
       type: created.type,
       ...(created.region ? { region: created.region } : {}),
       ...(created.endpoint ? { endpoint: created.endpoint } : {}),
+      ...(created.account ? { account: created.account } : {}),
+      ...(created.credential ? { credential: created.credential } : {}),
       pricePerHour: created.pricePerHour,
       started: new Date(now()).toISOString(),
       ...(options.owner ? { owner: options.owner } : {}),
+      maxSeconds,
       ...(options.meta ? { meta: options.meta } : {}),
     });
+    options.onLease?.(lease);
   };
   let started: Started;
   try {
@@ -174,7 +198,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
       machine: machine.name,
       ...(publicKey ? { publicKey } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
-      ...(options.maxSeconds !== undefined ? { maxSeconds: options.maxSeconds } : {}),
+      maxSeconds,
       onCreated: record,
       imageFor,
     });
@@ -185,10 +209,16 @@ export async function startRented(machines: Machines, name: string, options: Ren
         await provisioner.stop(stopTarget(left), spec);
         rmSync(left.file, { force: true });
       } catch (stopError) {
-        throw new MachineError("lease-left", `${machine.name} did not start (${message(e)}) and could not be deleted (${message(stopError)}); its lease stays in ${left.file}`);
+        throw new MachineError("lease-left", `${machine.name} did not start (${message(e)}) and could not be deleted (${message(stopError)}); its lease stays in ${left.file}`, { cause: e });
       }
-      // the provider could not delete it, this second try did: nothing is left
-      if (e instanceof MachineError && e.code === "lease-left") throw new MachineError("provider-failed", `${e.message}; it was deleted on a second try`);
+      if (e instanceof MachineError && e.code === "lease-left") {
+        // the provider could not delete it, this second try did: nothing is left, and the start's own error is what to say
+        const deleted = `; ${machine.name} (${left.id}) was deleted on a second try`;
+        const original = e.cause;
+        if (original instanceof MachineError) throw new MachineError(original.code, `${original.message}${deleted}`, { cause: original });
+        if (original !== undefined) throw new MachineError("provider-failed", `${message(original)}${deleted}`, { cause: original });
+        throw new MachineError("provider-failed", `${e.message}; it was deleted on a second try`);
+      }
     }
     throw e;
   }
@@ -201,6 +231,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
     address: started.address,
     image: { ...started.image, ...(stale ? { stale } : {}) },
   });
+  options.onLease?.(full);
   return { machine, lease: full, address: started.address, started };
 }
 
@@ -208,7 +239,14 @@ export async function startRented(machines: Machines, name: string, options: Ren
 export async function stopRented(machines: Machines, lease: Lease, options: LeaseOptions): Promise<StopReport> {
   const machine = rentedMachine(machines, lease.machine);
   const provisioner = provisionerFor(machine.provision!, options.deps, options.providers);
-  await provisioner.stop(stopTarget(lease), machine.provision!);
+  try {
+    await provisioner.stop(stopTarget(lease), machine.provision!);
+  } catch (e) {
+    if (e instanceof MachineError && e.code === "wrong-account") {
+      throw new MachineError(e.code, `${e.message}; its lease stays in ${lease.file} (should the machine be gone already, delete that file)`, { cause: e });
+    }
+    throw e;
+  }
   rmSync(lease.file, { force: true });
   rmSync(knownHostsFile(lease), { force: true });
   const seconds = Math.max(0, ((options.now ?? Date.now)() - Date.parse(lease.started)) / 1000);
@@ -222,6 +260,8 @@ function stopTarget(lease: Lease): StopTarget {
     ...(lease.region ? { region: lease.region } : {}),
     ...(lease.endpoint ? { endpoint: lease.endpoint } : {}),
     ...(lease.started ? { started: lease.started } : {}),
+    ...(lease.account ? { account: lease.account } : {}),
+    ...(lease.credential ? { credential: lease.credential } : {}),
   };
 }
 
@@ -269,6 +309,23 @@ export async function leftovers(machines: Machines, options: LeaseOptions & { im
       problems.push(`${machine.name} (${machine.provision.provider}): ${message(e)}`);
     }
   }
+  // a lease of another account than the environment's now: its machine is in no list above, and cannot be stopped from here
+  const accounts = new Map<string, Promise<string | undefined>>();
+  for (const lease of leases) {
+    if (!lease.account || instances.some((i) => i.provider === lease.provider && i.id === lease.id)) continue;
+    const machine = findMachine(machines, lease.machine);
+    if (!machine?.provision || machine.provision.provider !== lease.provider) continue;
+    const key = JSON.stringify([machine.provision.provider, machine.provision.profile ?? null, lease.credential ?? null]);
+    if (!accounts.has(key)) {
+      const provisioner = provisionerFor(machine.provision, options.deps, options.providers);
+      accounts.set(key, provisioner.account ? provisioner.account(machine.provision, lease.credential).catch(() => undefined) : Promise.resolve(undefined));
+    }
+    const now = await accounts.get(key)!;
+    if (now !== undefined && now !== lease.account) {
+      problems.push(`${lease.machine} (${lease.provider} ${lease.id}): made in another account (${lease.account}) than the one the environment points at now (${now}): ` +
+        `it is in no list above; point the environment at its account to see or stop it`);
+    }
+  }
   return { leases, instances, images, problems };
 }
 
@@ -278,6 +335,13 @@ export interface RentedSession extends Rented {
   destination: string;
   exec: Exec;
   signal: AbortSignal;
+  /**
+   * Runs a step that must not be cut short: a create whose answer is the
+   * only place an id is said, and the record of that id. A signal, the time
+   * limit or `stopOpenLeases` waits for it (`holdWaitSeconds` at most) before
+   * deleting the machine; the step still sees the work's signal aborted.
+   */
+  hold<R>(step: () => Promise<R>): Promise<R>;
 }
 
 export interface SignalSource {
@@ -302,26 +366,80 @@ export interface WithRentedOptions extends RentOptions {
   /** Called after the machine is deleted on a signal nobody else listens to; default process.exit. */
   exit?: (code: number) => void;
   /**
-   * Told, before the process exits on a signal, that a machine could not be
-   * shown deleted (its lease stays): the error would otherwise die with the
-   * process. Default: a line on stderr.
+   * Told, before the process exits on a signal, what may still be running
+   * and how to stop it (a delete that failed, a second signal that leaves
+   * before the delete is done): it would otherwise die with the process.
+   * Default: a line on stderr.
    */
   report?: (line: string) => void;
   /** Told the cost once the machine is gone. */
   onStopped?: (report: StopReport & { lease: Lease }) => void;
+  /** The most a stop waits for a create in flight (the start's, or a step the work holds) before deleting the machine; default 120. */
+  holdWaitSeconds?: number;
 }
 
 const SIGNALS: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGHUP"];
+const exitCode = (signal: NodeJS.Signals) => (signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143);
+/** An error that only says the work was stopped as asked: nothing to report. */
+const quiet = (e: unknown) => (e instanceof MachineError && e.code === "interrupted") || (e instanceof Error && e.name === "AbortError");
+
+/** A machine this process rented with `withRentedMachine` and has not shown deleted yet, and how to stop it. */
+interface OpenLease {
+  machine: string;
+  lease(): Lease | null;
+  stop(reason: MachineError): Promise<void>;
+}
+const OPEN = new Set<OpenLease>();
+
+/** What `stopOpenLeases` did with one machine. */
+export interface ClosedLease {
+  /** The machine of the file. */
+  machine: string;
+  /** Its lease, when it had one. */
+  provider?: string;
+  id?: string;
+  file?: string;
+  /** Shown deleted (or never made). */
+  stopped: boolean;
+  /** Why not: what may still run, and its lease. */
+  problem?: string;
+}
+
+/**
+ * Stops every machine this process rented with `withRentedMachine` and has
+ * not yet deleted, all at once: aborts each one's work with `reason`, waits
+ * for a create in flight, deletes the machine and removes its lease. For a
+ * process about to end (an MCP server closing, a session shutting down):
+ * await it before exiting. It never exits the process itself; each
+ * `withRentedMachine` it stops rejects with `interrupted`.
+ */
+export async function stopOpenLeases(reason: string): Promise<ClosedLease[]> {
+  return Promise.all([...OPEN].map(async (open): Promise<ClosedLease> => {
+    const named = () => {
+      const lease = open.lease();
+      return { machine: open.machine, ...(lease ? { provider: lease.provider, id: lease.id, file: lease.file } : {}) };
+    };
+    try {
+      await open.stop(new MachineError("interrupted", `${reason}: deleting ${open.machine}`));
+      return { ...named(), stopped: true };
+    } catch (e) {
+      return { ...named(), stopped: false, problem: message(e) };
+    }
+  }));
+}
 
 /**
  * Starts the rented machine `name`, runs `work` on it, and deletes it
  * whatever happens: on success, on a throw, on Ctrl-C or termination (the
  * work's signal is aborted and the machine deleted at once; then, if nothing
- * else listens to that signal, the process exits as it would have), and past
- * `maxSeconds` (the work's signal is aborted, the machine deleted at once, and
- * the call rejects with `time-limit` without waiting for work that ignores its
- * signal). A machine that cannot be shown gone is an error naming its lease,
- * never silence: also when the process is about to exit on a signal.
+ * else listens to that signal, the process exits as it would have; a second
+ * signal leaves at once, saying what may still run), past `maxSeconds` (the
+ * work's signal is aborted, the machine deleted at once, and the call rejects
+ * with `time-limit` without waiting for work that ignores its signal), and on
+ * `stopOpenLeases` (likewise, rejecting with `interrupted`). A create in
+ * flight (the start's, a step the work holds) is let finish first. A machine
+ * that cannot be shown gone is an error naming its lease, never silence: also
+ * when the process is about to exit on a signal.
  */
 export async function withRentedMachine<T>(
   machines: Machines,
@@ -329,14 +447,12 @@ export async function withRentedMachine<T>(
   work: (session: RentedSession) => Promise<T>,
   options: WithRentedOptions,
 ): Promise<{ result: T } & StopReport & { lease: Lease }> {
-  const maxSeconds = options.maxSeconds;
-  if (maxSeconds !== undefined && !(Number.isFinite(maxSeconds) && maxSeconds > 0)) {
-    throw new MachineError("time-limit", `maxSeconds must be a positive number of seconds, not ${String(maxSeconds)}`);
-  }
+  const maxSeconds = timeLimit(options.maxSeconds);
   const signals = options.signals ?? process;
   const exit = options.exit ?? ((code: number) => process.exit(code));
   const report = options.report ?? ((line: string) => void process.stderr.write(`${line}\n`));
   const now = options.now ?? Date.now;
+  const holdWaitMs = (options.holdWaitSeconds ?? 120) * 1000;
   const controller = new AbortController();
   const outer = options.signal;
   const onOuter = () => controller.abort(outer?.reason);
@@ -344,6 +460,9 @@ export async function withRentedMachine<T>(
   if (outer?.aborted) controller.abort(outer.reason);
 
   let rented: Rented | null = null;
+  /** The lease as soon as it is written, before the machine answers. */
+  let written: Lease | null = null;
+  const leaseNow = (): Lease | null => (rented as Rented | null)?.lease ?? written;
   let stopping: Promise<StopReport> | null = null;
   const stopOnce = () => (stopping ??= stopRented(machines, rented!.lease, options).then((stopped) => {
     options.onStopped?.({ ...stopped, lease: rented!.lease });
@@ -353,46 +472,136 @@ export async function withRentedMachine<T>(
     "lease-left",
     `${cause === null ? "" : `${message(cause)}; and `}${name} (${(rented as Rented).lease.id}) could not be shown deleted: ${message(stopError)}; its lease stays in ${(rented as Rented).lease.file}`,
   );
-  let caught: NodeJS.Signals | null = null;
-  let exited = false;
-  /** On a signal: unhook, say what was left running, and exit as the process would have (unless someone else listens). */
-  const leave = (failure?: unknown) => {
-    if (!caught || exited) return;
-    exited = true;
-    for (const s of SIGNALS) signals.off(s, onSignal);
-    if (signals.listenerCount(caught) === 0) {
-      if (failure instanceof MachineError && failure.code === "lease-left") report(`${caught}: ${failure.message}`);
-      exit(caught === "SIGINT" ? 130 : caught === "SIGHUP" ? 129 : 143);
+
+  // a create in flight (the start, a step the work holds) is let finish before the machine goes, so what it made is recorded
+  let starting: Promise<Rented> | null = null;
+  const holds = new Set<Promise<void>>();
+  const hold = async <R>(step: () => Promise<R>): Promise<R> => {
+    let release: () => void = () => undefined;
+    const marker = new Promise<void>((r) => (release = r));
+    holds.add(marker);
+    try {
+      return await step();
+    } finally {
+      holds.delete(marker);
+      release();
     }
   };
+  const settle = async () => {
+    const pending = [...holds, ...(starting ? [starting] : [])].map((p) => p.then(() => undefined, () => undefined));
+    if (pending.length === 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.all(pending), new Promise<void>((r) => (timer = setTimeout(r, holdWaitMs)))]);
+    clearTimeout(timer);
+  };
+  let stoppingNow: Promise<void> | null = null;
+  /**
+   * Aborts the work, lets a create in flight finish, and deletes the machine:
+   * on a signal, the time limit, stopOpenLeases or a failure. Rejects with
+   * the start's own failure (when it never gave a machine), or the stop's.
+   */
+  const stopNow = (reason: unknown) => (stoppingNow ??= (async () => {
+    if (!controller.signal.aborted) controller.abort(reason);
+    await settle();
+    if (!rented && starting) {
+      // the start was cut short: it deleted what it made, or says why it could not
+      const failed = await starting.then(() => null, (e: unknown) => e);
+      if (failed !== null && !quiet(failed)) throw failed;
+    }
+    if (rented) await stopOnce();
+  })());
+
+  // the call itself rejects at once on the time limit or stopOpenLeases, without waiting for work that ignores its signal
+  let onCut: (e: MachineError) => void = () => undefined;
+  const cut = new Promise<never>((_, reject) => (onCut = reject));
+  cut.catch(() => undefined);
+  const inTime = <R>(step: Promise<R>): Promise<R> => Promise.race([step, cut]);
+
+  let caught: NodeJS.Signals | null = null;
+  let exited = false;
+  const unhook = () => {
+    for (const s of SIGNALS) signals.off(s, onSignal);
+  };
+  /** On a signal: unhook, say what may still run, and exit as the process would have (unless someone else listens). */
+  const leave = (failure: unknown) => {
+    if (!caught || exited) return;
+    exited = true;
+    unhook();
+    if (signals.listenerCount(caught) === 0) {
+      if (failure !== null && failure !== undefined && !quiet(failure)) report(`${caught}: ${message(failure)}`);
+      exit(exitCode(caught));
+    }
+  };
+  /** What a second signal leaves behind, and how to stop it. */
+  const leftBehind = () => {
+    const lease = leaseNow();
+    if (lease) {
+      return `leaving while ${name} (${lease.provider} ${lease.id}) is being deleted: it may still be running; its lease is ${lease.file}: ` +
+        `stop that lease later, or delete ${lease.id} in ${lease.provider}'s console`;
+    }
+    return starting
+      ? `leaving while ${name} is being created: if it was made, no lease names it yet; look for an instance named ${instanceName(name)} in its provider (leftovers lists it)`
+      : `leaving; ${name} was not started`;
+  };
   function onSignal(signal: NodeJS.Signals) {
-    if (caught) return;
+    if (caught) {
+      // a second signal: no more waiting on the provider; leave now, saying what may still run
+      if (exited) return;
+      exited = true;
+      unhook();
+      if (signals.listenerCount(signal) === 0) {
+        report(`${signal} again: ${leftBehind()}`);
+        exit(exitCode(signal));
+      }
+      return;
+    }
     caught = signal;
-    controller.abort(new MachineError("interrupted", `${signal}: deleting ${name}`));
     // the work may not listen to its signal: the machine goes now, not when the work returns
-    if (rented) stopOnce().then(() => leave(), (stopError) => leave(leaseLeft(null, stopError)));
+    stopNow(new MachineError("interrupted", `${signal}: deleting ${name}`)).then(
+      () => leave(null),
+      (e: unknown) => leave(rented ? leaseLeft(null, e) : e),
+    );
   }
   for (const s of SIGNALS) signals.on(s, onSignal);
 
+  const open: OpenLease = {
+    machine: name,
+    lease: leaseNow,
+    stop: async (reason) => {
+      onCut(reason);
+      try {
+        await stopNow(reason);
+        OPEN.delete(open);
+      } catch (e) {
+        throw rented ? leaseLeft(null, e) : e;
+      }
+    },
+  };
+  OPEN.add(open);
+
   // the time limit: aborts the work and deletes the machine at once, like a signal, but the call rejects
   let timedOut: MachineError | null = null;
-  let onTimeout: (e: MachineError) => void = () => undefined;
-  const late = new Promise<never>((_, reject) => (onTimeout = reject));
-  late.catch(() => undefined);
-  const timer = maxSeconds === undefined ? null : setTimeout(() => {
+  const timer = setTimeout(() => {
     timedOut = new MachineError("time-limit", `${name} ran past maxSeconds (${maxSeconds} s): its work was stopped and the machine deleted`);
-    controller.abort(timedOut);
-    if (rented) stopOnce().catch(() => undefined);
-    onTimeout(timedOut);
+    onCut(timedOut);
+    stopNow(timedOut).catch(() => undefined);
   }, maxSeconds * 1000);
   // not unref'd: while a machine is rented the limit must fire, even when nothing else keeps the process alive
   // (work waiting on a remote answer has no handle of its own); the finally below clears it
-  const inTime = <R>(step: Promise<R>): Promise<R> => (timer ? Promise.race([step, late]) : step);
 
   let failure: unknown = null;
   try {
     // not raced: a start the limit (or a signal) aborts deletes what it made before it throws
-    rented = await startRented(machines, name, { ...options, signal: controller.signal });
+    starting = startRented(machines, name, {
+      ...options,
+      maxSeconds,
+      signal: controller.signal,
+      onLease: (lease) => {
+        written = lease;
+        options.onLease?.(lease);
+      },
+    }).then((r) => (rented = r));
+    rented = await starting;
     const destination = `${rented.address.user}@${rented.address.host}`;
     const exec = options.ssh
       ? options.ssh(rented.address, rented.lease)
@@ -408,7 +617,7 @@ export async function withRentedMachine<T>(
       }
       await (options.deps?.sleep ?? realSleep)(options.sshIntervalMs ?? 3000);
     }
-    const result = await inTime(work({ ...rented, destination, exec, signal: controller.signal }));
+    const result = await inTime(work({ ...rented, destination, exec, signal: controller.signal, hold }));
     if (timedOut) throw timedOut;
     const stopped = await stopOnce();
     return { result, ...stopped, lease: rented.lease };
@@ -418,7 +627,7 @@ export async function withRentedMachine<T>(
     failure = cause;
     if (rented) {
       try {
-        await stopOnce();
+        await stopNow(cause);
       } catch (stopError) {
         failure = leaseLeft(cause, stopError);
         throw failure;
@@ -426,10 +635,11 @@ export async function withRentedMachine<T>(
     }
     throw cause;
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
+    OPEN.delete(open);
     outer?.removeEventListener("abort", onOuter);
     if (caught) leave(failure);
-    else for (const s of SIGNALS) signals.off(s, onSignal);
+    else unhook();
   }
 }
 

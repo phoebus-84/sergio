@@ -8,8 +8,9 @@
 
 /** Shell lines that print `quota=N` and `cpuset=LIST` for the cgroup this shell runs in. */
 export const CGROUP_PROBE_LINES: readonly string[] = [
-  `if [ -r /sys/fs/cgroup/cpu.max ]; then read q p < /sys/fs/cgroup/cpu.max; [ "$q" = max ] || printf 'quota=%s\n' "$(( q / p ))"; fi`,
-  `if [ -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us ]; then q=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us); p=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null || echo 100000); [ "$q" -gt 0 ] 2>/dev/null && printf 'quota=%s\n' "$(( q / p ))"; fi`,
+  // a quota under one CPU (half a core) is one, never 0, which the parser would read as no quota at all
+  `if [ -r /sys/fs/cgroup/cpu.max ]; then read q p < /sys/fs/cgroup/cpu.max; [ "$q" = max ] || { n=$(( q / p )); [ "$n" -gt 0 ] || n=1; printf 'quota=%s\n' "$n"; }; fi`,
+  `if [ -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us ]; then q=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us); p=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us 2>/dev/null || echo 100000); [ "$q" -gt 0 ] 2>/dev/null && { n=$(( q / p )); [ "$n" -gt 0 ] || n=1; printf 'quota=%s\n' "$n"; }; fi`,
   `for f in /sys/fs/cgroup/cpuset.cpus.effective /sys/fs/cgroup/cpuset/cpuset.effective_cpus /sys/fs/cgroup/cpuset/cpuset.cpus; do if [ -r "$f" ]; then printf 'cpuset=%s\n' "$(cat "$f")"; break; fi; done`,
 ];
 

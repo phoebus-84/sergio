@@ -43,6 +43,15 @@ export interface Created {
    * `api` in the file never makes a stop "succeed" on a 404 from elsewhere.
    */
   endpoint?: string;
+  /**
+   * The account it was created in, as the provider can tell it again: an AWS
+   * account id, a fingerprint of the RunPod key. Never a secret. Recorded in
+   * the lease: a stop under another account is refused (`wrong-account`),
+   * since that account's "not found" says nothing about this machine.
+   */
+  account?: string;
+  /** The name of the credential it was created with (an AWS profile; the variable that held the RunPod key): it is stopped with the same one. */
+  credential?: string;
 }
 
 /** What a stop needs: the provider's id and what the lease recorded about it. */
@@ -52,6 +61,9 @@ export interface StopTarget {
   endpoint?: string;
   /** When it was created (ISO time), when known: a provider may not see an instance it just created (AWS). */
   started?: string;
+  /** The account and credential it was created with (`Created`), when the lease recorded them. */
+  account?: string;
+  credential?: string;
 }
 
 export interface Started extends Created {
@@ -93,9 +105,12 @@ export interface StartOptions {
   /** Called the moment the instance exists, before waiting for its address: write the lease here. */
   onCreated?: (created: Created) => void | Promise<void>;
   /**
-   * The most seconds the machine is meant to live. A provider that can
-   * (AWS) gives the machine a timer of its own, a little longer, after which
-   * it powers off and is deleted even if nothing is left to delete it.
+   * The most seconds the machine is meant to live; default
+   * DEFAULT_MAX_SECONDS. Every provider gives the machine a backstop of its
+   * own, BACKSTOP_MARGIN_SECONDS later, that ends it even if the process that
+   * should delete it died: AWS powers the instance off (so terminates it);
+   * a RunPod pod's main process ends (the pod stops: no GPU billed, only its
+   * disk until it is deleted).
    */
   maxSeconds?: number;
   /**
@@ -120,6 +135,12 @@ export interface Provisioner {
   list(spec: Provision): Promise<RentedInstance[]>;
   /** Today's prices for the block's types, where the provider can say without starting anything. */
   prices?(spec: Provision): Promise<PriceQuote[]>;
+  /**
+   * The account the environment points at now, as `Created.account` says it,
+   * through the named credential when given (a lease's); undefined when it
+   * cannot be read.
+   */
+  account?(spec: Provision, credential?: string): Promise<string | undefined>;
 }
 
 /** A subset of fetch: what the providers call. */
@@ -129,10 +150,12 @@ export interface CommandResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** It ran past the runner's `timeoutMs` and was stopped: its answer, if any, is lost. */
+  timedOut?: boolean;
 }
 
-/** Runs a program with arguments (no shell). */
-export type CommandRunner = (program: string, args: string[], options?: { signal?: AbortSignal }) => Promise<CommandResult>;
+/** Runs a program with arguments (no shell); `timeoutMs` stops it past that time (the result says `timedOut`). */
+export type CommandRunner = (program: string, args: string[], options?: { signal?: AbortSignal; timeoutMs?: number }) => Promise<CommandResult>;
 
 export interface ProvisionerDeps {
   fetch?: HttpClient;
@@ -144,7 +167,17 @@ export interface ProvisionerDeps {
   now?: () => number;
   /** Progress lines. Never given a credential. */
   log?: (line: string) => void;
+  /**
+   * How long one request to a provider may take before it is given up;
+   * default REQUEST_TIMEOUT_MS. A create that runs out of time is looked for
+   * (RunPod: by a mark it carries; AWS: asked again with its client token),
+   * never sent twice blind.
+   */
+  requestTimeoutMs?: number;
 }
+
+/** How long one request to a provider may take: a minute (the AWS CLI's own retries make two). */
+export const REQUEST_TIMEOUT_MS = 60_000;
 
 export interface ProviderDefinition {
   name: string;
@@ -157,6 +190,17 @@ export interface ProviderDefinition {
 }
 
 export type Providers = Readonly<Record<string, ProviderDefinition>>;
+
+/** The time limit of a machine whose caller names none: 6 hours. */
+export const DEFAULT_MAX_SECONDS = 6 * 3600;
+/** The longest time limit a machine may have: a day (a timer past about 24.8 days would fire at once). */
+export const MAX_LEASE_SECONDS = 24 * 3600;
+/**
+ * How long after its time limit a machine's own backstop ends it. The
+ * process deletes it at the limit; the backstop only acts when nothing is
+ * left to (the process died, the network went).
+ */
+export const BACKSTOP_MARGIN_SECONDS = 15 * 60;
 
 /** The prefix of every instance name this package gives, so a provider's list can tell ours apart. */
 export const NAME_PREFIX = "av-";
@@ -192,15 +236,32 @@ export function checkProvision(raw: unknown, at: string, providers: Providers): 
   return problems;
 }
 
-/** A CommandRunner that spawns the program, without a shell. */
+/**
+ * A CommandRunner that spawns the program, without a shell, in a process
+ * group of its own: a terminal's Ctrl-C goes to the foreground group, and a
+ * create in flight (run-instances, create-image) must finish and be recorded,
+ * not die with its answer. Only the signal given, or `timeoutMs`, stops it.
+ */
 export const runCommand: CommandRunner = (program, args, options = {}) => new Promise((resolve, reject) => {
-  const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, ...(options.signal ? { signal: options.signal } : {}) });
+  const child = spawn(program, args, { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: true, ...(options.signal ? { signal: options.signal } : {}) });
   let stdout = "";
   let stderr = "";
+  let timedOut = false;
+  const timer = options.timeoutMs === undefined ? null : setTimeout(() => {
+    timedOut = true;
+    child.kill("SIGTERM");
+    setTimeout(() => child.exitCode === null && child.kill("SIGKILL"), 2000).unref();
+  }, options.timeoutMs);
   child.stdout.setEncoding("utf-8").on("data", (s: string) => (stdout += s));
   child.stderr.setEncoding("utf-8").on("data", (s: string) => (stderr += s));
-  child.on("error", (e) => reject(new MachineError("provider-failed", `${program} could not run: ${e.message}`)));
-  child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+  child.on("error", (e) => {
+    if (timer) clearTimeout(timer);
+    reject(new MachineError("provider-failed", `${program} could not run: ${e.message}`));
+  });
+  child.on("close", (code) => {
+    if (timer) clearTimeout(timer);
+    resolve({ code: code ?? 1, stdout, stderr, ...(timedOut ? { timedOut } : {}) });
+  });
 });
 
 export const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

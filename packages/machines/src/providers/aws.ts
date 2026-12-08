@@ -6,17 +6,19 @@
 // terminate-then-wait-until-terminated to stop.
 //
 // An instance launches with instance-initiated-shutdown-behavior=terminate:
-// powered off from inside, it is deleted. With `maxSeconds` it also gets its
-// own timer (`shutdown -h`, a little after the limit), so it ends even if the
-// process that should delete it died. SSH needs a security group that lets
+// powered off from inside, it is deleted. It also gets its own timer
+// (`shutdown -h`, a margin after its time limit, the default one when the
+// caller names none), so it ends even if the process that should delete it
+// died. SSH needs a security group that lets
 // port 22 in (checked before anything is launched) and a key: the EC2 key
 // pair `keyName`, or the caller's public key, given through cloud-init.
 
-import { MachineError } from "../errors.js";
+import { randomUUID } from "node:crypto";
+import { leftRunning, MachineError } from "../errors.js";
 import { either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  instanceName, MACHINE_TAG, realSleep, runCommand, said,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, realSleep, REQUEST_TIMEOUT_MS, runCommand, said,
   type CommandRunner, type Created, type PriceQuote, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StartOptions,
   type StopTarget,
 } from "../provision.js";
@@ -72,8 +74,8 @@ const NOT_FOUND = /InvalidInstanceID\.NotFound/;
  */
 const NOT_FOUND_GRACE_MS = 120_000;
 const NOT_FOUND_POLL_MS = 10_000;
-/** Minutes past `maxSeconds` before an instance's own timer powers it off. */
-const SHUTDOWN_MARGIN_MINUTES = 15;
+/** Times a run-instances whose answer was lost is asked (with its client token). */
+const LAUNCH_TRIES = 3;
 
 /** Errors after which another zone, type or region may still work. */
 const NO_ROOM = /InsufficientInstanceCapacity|InsufficientCapacity|MaxSpotInstanceCountExceeded|SpotMaxPriceTooLow|InstanceLimitExceeded|VcpuLimitExceeded|Unsupported|capacity-not-available/;
@@ -96,15 +98,27 @@ function parse<T>(stdout: string): T {
 }
 
 /**
- * The cloud-init user data: the caller's key let in for the image's user, and
- * a timer that powers the instance off (so terminates it) after `maxSeconds`
- * and a margin. Undefined when there is neither.
+ * The cloud-init user data: the caller's key let in for the image's default
+ * user and for the block's `user` (created when the image does not have it:
+ * top-level keys reach only the default user, and SSH would wait in vain),
+ * and a timer that powers the instance off (so terminates it) a margin after
+ * `maxSeconds` (default DEFAULT_MAX_SECONDS): every instance has one.
  */
-export function awsUserData(publicKey: string | undefined, maxSeconds: number | undefined): string | undefined {
+export function awsUserData(publicKey: string | undefined, maxSeconds: number = DEFAULT_MAX_SECONDS, user?: string): string {
   const lines: string[] = [];
   if (publicKey) lines.push("ssh_authorized_keys:", `  - ${JSON.stringify(publicKey)}`);
-  if (maxSeconds !== undefined) lines.push("runcmd:", `  - [shutdown, -h, "+${Math.ceil(maxSeconds / 60) + SHUTDOWN_MARGIN_MINUTES}"]`);
-  return lines.length > 0 ? ["#cloud-config", ...lines, ""].join("\n") : undefined;
+  if (publicKey && user) {
+    lines.push(
+      "users:",
+      "  - default",
+      `  - name: ${JSON.stringify(user)}`,
+      `    ssh_authorized_keys: [${JSON.stringify(publicKey)}]`,
+      '    sudo: "ALL=(ALL) NOPASSWD:ALL"',
+      "    shell: /bin/bash",
+    );
+  }
+  lines.push("runcmd:", `  - [shutdown, -h, "+${Math.ceil((maxSeconds + BACKSTOP_MARGIN_SECONDS) / 60)}"]`);
+  return ["#cloud-config", ...lines, ""].join("\n");
 }
 
 interface Permission {
@@ -126,14 +140,25 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   const log = deps.log ?? (() => undefined);
   const sleep = deps.sleep ?? realSleep;
   const clock = deps.now ?? Date.now;
+  const launchTimeout = deps.requestTimeoutMs ?? 2 * REQUEST_TIMEOUT_MS;
 
-  const aws = async (spec: AwsProvision, region: string, args: string[], signal?: AbortSignal) => {
+  const aws = async (spec: AwsProvision, region: string, args: string[], signal?: AbortSignal, timeoutMs?: number) => {
     const full = [...args, "--region", region, "--output", "json", ...(spec.profile ? ["--profile", spec.profile] : [])];
-    const result = await run("aws", full, signal ? { signal } : {});
+    const result = await run("aws", full, { ...(signal ? { signal } : {}), ...(timeoutMs !== undefined ? { timeoutMs } : {}) });
     if (result.code !== 0 && NO_CREDENTIALS.test(result.stderr)) {
       throw new MachineError("no-credentials", `the aws CLI has no usable credentials for ${region}: ${said(result.stderr)}`);
     }
     return result;
+  };
+  /** The account the block's profile (or the CLI's default credentials) is in; undefined when it cannot be read. */
+  const callerAccount = async (spec: AwsProvision, region: string): Promise<string | undefined> => {
+    const result = await aws(spec, region, ["sts", "get-caller-identity"]).catch(() => null);
+    if (!result || result.code !== 0) return undefined;
+    try {
+      return parse<{ Account?: string }>(result.stdout).Account || undefined;
+    } catch {
+      return undefined;
+    }
   };
   const must = async <T>(spec: AwsProvision, region: string, args: string[], signal?: AbortSignal): Promise<T> => {
     const result = await aws(spec, region, args, signal);
@@ -213,12 +238,28 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
   };
 
   const stop = async (instance: StopTarget, block: Provision): Promise<void> => {
-    const spec = block as AwsProvision;
-    const region = instance.region ?? regionsOf(spec)[0]!;
+    const region = instance.region ?? regionsOf(block as AwsProvision)[0]!;
+    // a lease that recorded its account is stopped with its own profile (none when it had none), not the file's of today
+    const { profile: _today, ...rest } = block as AwsProvision;
+    const spec: AwsProvision = instance.account === undefined ? (block as AwsProvision) : { ...rest, ...(instance.credential ? { profile: instance.credential } : {}) };
+    /** A NotFound is believed only from the account the lease recorded: another account's says nothing about this instance. */
+    let checked: Promise<void> | null = null;
+    const sameAccount = () => (checked ??= (async () => {
+      if (instance.account === undefined) return;
+      const now = await callerAccount(spec, region);
+      if (now === instance.account) return;
+      throw new MachineError(
+        now === undefined ? "stop-unverified" : "wrong-account",
+        `AWS instance ${instance.id} was created in account ${instance.account}${instance.credential ? ` (profile ${instance.credential})` : ""}; ` +
+          `the credentials now ${now === undefined ? "cannot say their account (aws sts get-caller-identity failed)" : `are account ${now}`}, whose "not found" says nothing about it: ` +
+          `point ${instance.credential ? `profile ${instance.credential}` : "the aws CLI"} at account ${instance.account} again, and stop it again`,
+      );
+    })());
     const started = instance.started ? Date.parse(instance.started) : NaN;
     let unseen = 0;
     /** After one more NotFound: whether to believe it gone (else it has waited a poll and asks again). */
     const gone = async () => {
+      await sameAccount();
       unseen++;
       const young = !(clock() - started >= NOT_FOUND_GRACE_MS); // unknown age counts as young
       if (!young || unseen * NOT_FOUND_POLL_MS >= NOT_FOUND_GRACE_MS) return true;
@@ -251,9 +292,11 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
         throw new MachineError("provider-failed", "an AWS machine needs keyName or the SSH public key to let in (none was given): it could never be reached");
       }
       if (!spec.securityGroups?.length) throw new MachineError("provider-failed", "an AWS machine needs securityGroups, one of which lets SSH (tcp 22) in");
-      const userData = awsUserData(options.publicKey, options.maxSeconds);
+      const userData = awsUserData(options.publicKey, options.maxSeconds, spec.user);
       const skipped: Started["skipped"] = [];
       let priceOnly = true;
+      // the account it is made in, read once before the first launch: the lease records it, a stop checks it
+      let account: string | undefined | null = null;
       const tags = JSON.stringify(["instance", "volume"].map((ResourceType) => ({
         ResourceType,
         Tags: [{ Key: "Name", Value: instanceName(options.machine) }, { Key: MACHINE_TAG, Value: options.machine }],
@@ -292,13 +335,15 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               skipped.push({ what: where, reason: `costs ${price} $/h, over maxPerHour ${spec.maxPerHour}` });
               continue;
             }
+            // idempotent: asked again with the same token, EC2 answers with the instance it already made
+            const token = randomUUID();
             const args = [
-              "ec2", "run-instances", "--image-id", ami, "--instance-type", type, "--count", "1",
+              "ec2", "run-instances", "--image-id", ami, "--instance-type", type, "--count", "1", "--client-token", token,
               ...(spec.keyName ? ["--key-name", spec.keyName] : []),
               "--security-group-ids", ...spec.securityGroups,
               // powered off from inside (its own timer, or a shutdown), it is deleted, never kept stopped
               "--instance-initiated-shutdown-behavior", "terminate",
-              ...(userData ? ["--user-data", userData] : []),
+              "--user-data", userData,
               ...(zone ? ["--placement", `AvailabilityZone=${zone}`] : []),
               ...(market === "spot"
                 ? ["--instance-market-options", JSON.stringify({ MarketType: "spot", SpotOptions: { MaxPrice: String(spec.maxPerHour), SpotInstanceType: "one-time" } })]
@@ -308,9 +353,19 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
                 : []),
               "--tag-specifications", tags,
             ];
+            if (account === null) account = await callerAccount(spec, region);
             log(`aws: launching ${where} (${market}${price !== undefined ? `, ${price} $/h` : ""})`);
-            // never aborted: a launch AWS accepted names its instance only in the answer; an abort is honoured once it is recorded
-            const launched = await aws(spec, region, args);
+            // never aborted: a launch AWS accepted names its instance only in the answer; an abort is honoured once it is recorded.
+            // Its own timeout only: then it is asked again with the same client token, which never launches a second one
+            let launched = await aws(spec, region, args, undefined, launchTimeout);
+            for (let again = 1; launched.timedOut && again < LAUNCH_TRIES; again++) {
+              log(`aws: run-instances for ${where} did not answer in ${launchTimeout / 1000} s; asking again with its client token`);
+              launched = await aws(spec, region, args, undefined, launchTimeout);
+            }
+            if (launched.timedOut) {
+              throw new MachineError("provider-failed", `aws ec2 run-instances for ${where} did not answer in ${launchTimeout / 1000} s, ${LAUNCH_TRIES} times: ` +
+                `an instance it may have made carries the client token ${token} (describe-instances --filters Name=client-token,Values=${token}), and the ${MACHINE_TAG} tag leftovers lists`);
+            }
             if (launched.code !== 0) {
               const why = NO_ROOM.exec(launched.stderr)?.[0];
               if (!why) throw new MachineError("provider-failed", `aws ec2 run-instances failed for ${where}: ${said(launched.stderr)}`);
@@ -327,9 +382,14 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
             if (market === "spot" && landed && (cost === undefined || landed !== zone)) {
               cost = (await spotPrices(spec, region, type).catch(() => new Map<string, number>())).get(landed) ?? spec.maxPerHour;
             }
-            const created: Created = { id, type, pricePerHour: cost ?? spec.maxPerHour, region };
+            const created: Created = {
+              id, type, pricePerHour: cost ?? spec.maxPerHour, region,
+              ...(account ? { account } : {}), ...(spec.profile ? { credential: spec.profile } : {}),
+            };
+            let leased = false;
             try {
               await options.onCreated?.(created);
+              leased = options.onCreated !== undefined;
               options.signal?.throwIfAborted();
               await must(spec, region, ["ec2", "wait", "instance-running", "--instance-ids", id], options.signal);
               const described = await must<{ Reservations?: { Instances?: { PublicIpAddress?: string }[] }[] }>(spec, region, ["ec2", "describe-instances", "--instance-ids", id], options.signal);
@@ -338,7 +398,11 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               log(`aws: ${id} up in ${landed ?? region} at ${created.pricePerHour} $/h`);
               return { ...created, address: { host, port: 22, user: spec.user }, image, skipped };
             } catch (e) {
-              await stop(created, spec);
+              try {
+                await stop(created, spec);
+              } catch (stopError) {
+                throw leftRunning(e, `AWS instance ${id} in ${region}`, stopError, `${leased ? "its lease names it" : "no lease names it"}; check it in the EC2 console`);
+              }
               throw e;
             }
           }
@@ -349,6 +413,11 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
       throw new MachineError("no-capacity", `no type has capacity in the allowed zones now: ${tried || "nothing to try"}`);
     },
     stop,
+    async account(block, profile) {
+      const { profile: _file, ...rest } = block as AwsProvision;
+      const spec: AwsProvision = profile === undefined ? (block as AwsProvision) : { ...rest, profile };
+      return callerAccount(spec, regionsOf(spec)[0]!);
+    },
     async list(block): Promise<RentedInstance[]> {
       const spec = block as AwsProvision;
       const found: RentedInstance[] = [];

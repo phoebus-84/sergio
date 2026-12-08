@@ -106,6 +106,8 @@ function awsSetup(answer = version()) {
     machines: MACHINES, machine: "cloud-render", record: path.join(dir, "images.json"), root: DEFAULT_REPO_ROOT,
     stateDir: path.join(dir, "leases"), publicKey: "ssh-ed25519 AAAA test",
     deps: { run: ec2.run, sleep: noSleep }, now: () => clock, ssh: () => exec, sshIntervalMs: 0, signals,
+    // a test's own installation id, never this computer's (kept in the user's state directory)
+    installation: "inst-test",
   };
   return { ec2, shell, git, options, leases: () => (existsSync(options.stateDir) ? readdirSync(options.stateDir).filter((f) => f.endsWith(".json")) : []) };
 }
