@@ -32,6 +32,8 @@ const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && shopt -s glo
 const UNIT = { channel: "chan", series: "ser", episode: "ep1" };
 /** The operator approved that the test kit's job (a library one) runs its shell here: its final step, or all of it with executor "local". */
 const HERE = { approvedLocalShell: true };
+/** The operator approved the rented test runs: a cap above their estimates. */
+const PAID = { approvedUsd: 1 };
 // Real shells and tar streams: a few seconds each here, more when the whole suite runs at once.
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -336,7 +338,7 @@ describe.skipIf(!usable)("where a batch runs", () => {
 
 describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted", () => {
   it("runs the batch, deletes the machine, and settles its real cost in the episode's ledger", async () => {
-    const answer = await tools().execute("1", { job: "shout", units: units(4), executor: "cloud-box", ...UNIT, wait: true, ...HERE });
+    const answer = await tools().execute("1", { job: "shout", units: units(4), executor: "cloud-box", ...UNIT, wait: true, ...HERE, ...PAID });
     const outcome = answer.details.outcome;
     expect(outcome).toMatchObject({ executor: "cloud-box", kind: "rented", ok: 4, rented: { machine: "cloud-box", provider: "runpod", type: "GPU-A", ledger: "chan/ser/ep1" } });
     expect(answer.details.estimate).toMatch(/^cloud-box: about 144 s \(start 120 s \+ 4 shout-line 24 s, assumed\), at most \$0\.040/);
@@ -355,9 +357,36 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     expect(JSON.parse(readFileSync(join(root, ".render", "rented-speeds.json"), "utf-8")).machines["cloud-box"].shout.runs).toBe(1);
   });
 
+  it("a rented machine starts only with the cap the operator approved: without it, or under the estimate, the answer is the estimate and the cap, and nothing is reserved", async () => {
+    const asked = await tools().execute("1", { job: "shout", units: units(4), executor: "cloud-box", ...UNIT, ...HERE });
+    expect(asked.details).toMatchObject({
+      ran: false, executor: "cloud-box", kind: "rented",
+      approval: { rented: { machine: "cloud-box", pricePerHour: 1, estimate: { usd: 0.04, seconds: 144 }, capUsd: 0.05 } },
+    });
+    expect(asked.details.approval.rented.estimate.line).toMatch(/^cloud-box: about 144 s/);
+    expect(asked.details.next).toMatch(/estimate .*\$0\.040.*cap .*\$0\.05.*call again with approvedUsd.*Nothing was reserved or started/s);
+    const under = await tools().execute("2", { job: "shout", units: units(4), executor: "cloud-box", ...UNIT, ...HERE, approvedUsd: 0.01 });
+    expect(under.details).toMatchObject({ ran: false, approval: { rented: { approvedUsd: 0.01, capUsd: 0.05 } } });
+    expect(under.details.next).toMatch(/approvedUsd \$0\.01 is under this run's estimate/);
+    // a setting may choose the rented machine, never approve it; both approvals asked in one answer
+    mkdirSync(seriesPath(root, "chan", "ser"), { recursive: true });
+    writeFileSync(join(seriesPath(root, "chan", "ser"), "settings.yaml"), "executors:\n  shout: cloud-box\n");
+    const both = await tools().execute("3", { job: "shout", units: units(4), ...UNIT });
+    expect(both.details).toMatchObject({ ran: false, approval: { localShell: { runsHere: [expect.stringMatching(/final step/)] }, rented: { capUsd: 0.05 } } });
+    expect(both.details.next).toMatch(/approvedLocalShell: true.*approvedUsd/s);
+    await expect(tools().execute("4", { job: "shout", units: units(4), ...UNIT, ...HERE, approvedUsd: -1 })).rejects.toThrow(/approvedUsd: .*a positive number/);
+    expect(rp.pods.size).toBe(0);
+    expect(calls).toEqual([]);
+    expect(existsSync(join(root, ".render", "job-runs"))).toBe(false);
+    expect((await readBudget(episodePath(root, "chan", "ser", "ep1"))).counts.open).toBe(0);
+    // approved: it runs
+    const ran = await tools().execute("5", { job: "shout", units: units(4), ...UNIT, ...HERE, approvedUsd: 0.05, wait: true });
+    expect(ran.details).toMatchObject({ state: "done", executor: "cloud-box", approvedUsd: 0.05, outcome: { ok: 4 } });
+  });
+
   it("in the background by default: a runId at once, its status when it is done", async () => {
     const tool = tools();
-    const started = await tool.execute("1", { job: "shout", units: units(2), executor: "cloud-box", ...UNIT, ...HERE });
+    const started = await tool.execute("1", { job: "shout", units: units(2), executor: "cloud-box", ...UNIT, ...HERE, ...PAID });
     expect(started.details).toMatchObject({ started: true, runId: "run-1", executor: "cloud-box", kind: "rented" });
     await waitForJobRun("run-1");
     const status = await tool.execute("2", { action: "status", runId: "run-1" });
@@ -369,7 +398,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
 
   it("an install that fails: the machine is deleted, what it cost is recorded, and the run says so", async () => {
     write("chan/kits/talk/jobs/broken.job.yaml", JOB.replace("name: shout", "name: broken").replace('check: "test -f {{env}}/made.txt"', 'check: "false"'));
-    await expect(tools().execute("1", { job: "broken", units: units(1), executor: "cloud-box", ...UNIT, wait: true, ...HERE }))
+    await expect(tools().execute("1", { job: "broken", units: units(1), executor: "cloud-box", ...UNIT, wait: true, ...HERE, ...PAID }))
       .rejects.toThrow(/the install failed.*check failed.*\(cloud-box was deleted after \d+ s; it cost/s);
     expect([...rp.pods.values()].every((p) => p.deleted)).toBe(true);
     expect(leaseFiles()).toEqual([]);
@@ -393,7 +422,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
   it("cancel stops a background run: the machine is deleted, what it lived is settled, the run says cancelled", async () => {
     write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", "sleep 4\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt"));
     const tool = tools();
-    const started = await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT, ...HERE });
+    const started = await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT, ...HERE, ...PAID });
     expect(started.details).toMatchObject({ started: true, runId: "run-1" });
     expect(started.details.next).toMatch(/action "cancel" stops it/);
     // the run names its reservation, then its machine's lease, in run.json as it goes
@@ -419,7 +448,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
   it("cancel on a machine that cannot be shown deleted keeps the run's reservation open, named in its lease; stopping the machine settles it there", async () => {
     write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", "sleep 4\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt"));
     const tool = tools();
-    await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT, ...HERE });
+    await tool.execute("1", { job: "slow", units: units(2), executor: "cloud-box", ...UNIT, ...HERE, ...PAID });
     for (let i = 0; i < 400 && !jobRunStatus(root, "run-1").lease; i++) await new Promise((r) => setTimeout(r, 25));
     const pod = jobRunStatus(root, "run-1").lease!.id;
     rp.undying.add(pod);

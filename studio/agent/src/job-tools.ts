@@ -67,7 +67,7 @@ import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, t
 import { channelPath, episodePath } from "@studio/contracts/src/layout.mjs";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
-import { estimateLine, estimateRented, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
+import { estimateLine, estimateRented, RENTED_TIME_MARGIN, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
 
 export const RUN_JOB_TOOL = "pva_run_job";
 export const JOB_RUNS_RELATIVE = join(".render", "job-runs");
@@ -362,6 +362,22 @@ export function rentedJobEstimate(libraryRoot: string, machine: Machine, job: Jo
   return estimateRented(libraryRoot, machine, job.name, amount, assumed);
 }
 
+/** The cap to ask the operator for: the estimate at the machine's cap price, plus RENTED_TIME_MARGIN, up to the cent. */
+export function suggestedCap(estimate: RentedEstimate): number {
+  return Math.max(0.01, Math.ceil(Math.round(estimate.usd * (1 + RENTED_TIME_MARGIN) * 1e6) / 1e4) / 100);
+}
+
+/** What the operator is asked to approve before a rented machine starts, or undefined when the call carries an approved cap that covers the estimate. */
+export function rentedApproval(estimate: RentedEstimate, unitName: string, approvedUsd: number | undefined) {
+  if (approvedUsd !== undefined && approvedUsd >= estimate.usd) return undefined;
+  return {
+    machine: estimate.machine, pricePerHour: estimate.pricePerHour,
+    estimate: { usd: Number(estimate.usd.toFixed(4)), seconds: Math.round(estimate.seconds), basis: estimate.basis, line: estimateLine(estimate, unitName) },
+    capUsd: suggestedCap(estimate),
+    ...(approvedUsd !== undefined ? { approvedUsd } : {}),
+  };
+}
+
 /** Refuses before anything starts when the estimate does not fit the unit's (or the library's) budget. runRented checks again under the ledger's lock. */
 export async function checkBudget(libraryRoot: string, unit: RentedUnit | undefined, usd: number): Promise<void> {
   const { envelope, ledgerDir } = unit
@@ -409,6 +425,8 @@ export async function runJobBatch(options: {
   unit?: RentedUnit;
   runId: string;
   estimate?: RentedEstimate;
+  /** A rented run: the cap in USD the operator approved for it (runRented holds the run to it). */
+  approvedUsd?: number;
   signal?: AbortSignal;
   onLog?: (line: string) => void;
   /** A rented run: told its reservation, then its machine's lease. */
@@ -430,7 +448,8 @@ export async function runJobBatch(options: {
     const estimate = options.estimate ?? rentedJobEstimate(libraryRoot, executor.machine, job, batch.amount);
     const outcome = await runRented({
       libraryRoot, machine: executor.name, job: job.name, units: batch.amount, unitName: job.planner.unit,
-      ...(options.unit ? { unit: options.unit } : {}), estimate, recipe: `job:${job.name}`, fingerprint: installFingerprint(job), owner: runId,
+      ...(options.unit ? { unit: options.unit } : {}), estimate, ...(options.approvedUsd !== undefined ? { approvedUsd: options.approvedUsd } : {}),
+      recipe: `job:${job.name}`, fingerprint: installFingerprint(job), owner: runId,
       ...(options.signal ? { signal: options.signal } : {}), onLog: log,
       ...(options.onReserved ? { onReserved: options.onReserved } : {}), ...(options.onLease ? { onLease: options.onLease } : {}),
       work: (session) => runJobOn(
@@ -523,6 +542,8 @@ export interface JobRunRecord {
   /** The last lines of its progress. */
   log: string[];
   estimate?: string;
+  /** A rented run: the cap in USD the operator approved. */
+  approvedUsd?: number;
   outcome?: JobOutcome;
   error?: string;
   /** What to do about a run in another process, or one whose process stopped. */
@@ -655,7 +676,9 @@ export function registerJobTools(pi: ExtensionAPI): void {
       "A job's final step always runs HERE, on this machine, after the units; with executor \"local\" all of it does. For a library job (a kit's or a channel's, " +
       "not the studio's) that is its own bash with the operator's rights and no sandbox: the first call answers what would run here instead of running, " +
       "show the operator the declaration and call again with approvedLocalShell once they agree. A bare name runs the studio's job of that name; " +
-      "a library job named like one runs only by its path. Name a rented machine only when the operator asked for one.",
+      "a library job named like one runs only by its path. Name a rented machine only when the operator asked for one. A rented machine (named by the call " +
+      "or chosen by a setting) starts only with approvedUsd: without it, or under the estimate, the answer is the estimate and the cap to ask the operator for, " +
+      "and nothing is reserved or started.",
     parameters: Type.Object({
       action: Type.Optional(StringEnum(["run", "plan", "status", "cancel"] as const, { description: "run (default), plan (only the options, nothing runs), status or cancel (of a runId)" })),
       job: Type.Optional(Type.String({ description: "The job's name (the studio's first, else found in the channel's jobs/ or kits/*/jobs/), or the path of its .job.yaml inside the library" })),
@@ -671,6 +694,9 @@ export function registerJobTools(pi: ExtensionAPI): void {
       episode: Type.Optional(Type.String({ description: "With channel and series: the unit whose budget pays for a rented machine (else the library's ledger), and the default folder of the units" })),
       wait: Type.Optional(Type.Boolean({ description: "Return only when the batch is done (default: a rented machine runs in the background and the call returns a runId)" })),
       runId: Type.Optional(Type.String({ description: "For status and cancel: the run's id" })),
+      approvedUsd: Type.Optional(Type.Number({
+        description: "For a rented machine: the cap in USD the operator approved for this run, after you told them the estimate and the cap",
+      })),
       approvedLocalShell: Type.Optional(Type.Boolean({
         description: "true once the operator approved that this library job's shell runs on this machine (its final step; all of it with executor \"local\"), after you showed them its declaration",
       })),
@@ -688,6 +714,9 @@ export function registerJobTools(pi: ExtensionAPI): void {
         return { content: text(record), details: record as unknown as Record<string, unknown> };
       }
       if (!params.job) throw new Error("job: the name of a declared job");
+      if (params.approvedUsd !== undefined && !(Number.isFinite(params.approvedUsd) && params.approvedUsd > 0)) {
+        throw new Error(`approvedUsd: the cap in USD the operator approved, a positive number, not ${params.approvedUsd}`);
+      }
       const ref: UnitRef = { ...(params.channel ? { channel: params.channel } : {}), ...(params.series ? { series: params.series } : {}), ...(params.episode ? { episode: params.episode } : {}) };
       const found = findJob(libraryRoot, params.job, params.channel);
       const units = params.units ?? [];
@@ -717,13 +746,24 @@ export function registerJobTools(pi: ExtensionAPI): void {
       const localShell = declared.declaredBy === "library" && here.length > 0 && params.approvedLocalShell !== true
         ? { declaration: declared.declaration, runsHere: here }
         : undefined;
-      if (localShell) {
+      // A rented machine starts only with the cap the operator approved; a setting may choose it, never approve it.
+      const rented = estimate ? rentedApproval(estimate, found.job.planner.unit, params.approvedUsd) : undefined;
+      if (localShell || rented) {
+        const asks: string[] = [];
+        if (localShell) {
+          asks.push(`${declared.declaration} is the library's, not the studio's: ${here.join("; ")} would run as bash on this machine, with the operator's rights and no sandbox. ` +
+            `Show the operator ${declared.declaration} (what its ${executor.kind === "here" ? "install, command and final step" : "final step"} run${executor.kind === "here" ? "" : "s"}), ` +
+            "and call again with approvedLocalShell: true once they agree.");
+        }
+        if (rented) {
+          asks.push(`${rented.approvedUsd !== undefined ? `approvedUsd $${rented.approvedUsd} is under this run's estimate. ` : ""}` +
+            `Tell the operator the estimate (about $${estimate!.usd.toFixed(3)}, ${rented.estimate.seconds} s on ${rented.machine} at up to $${rented.pricePerHour}/h) ` +
+            `and the cap ($${rented.capUsd.toFixed(2)}, the most this run may cost): ask them to approve it, then call again with approvedUsd set to the cap they approved.`);
+        }
         const answer = {
           ran: false, job: found.job.name, ...declared, executor: executor.name, kind: executor.kind, units: batch.units.length,
-          approval: { localShell },
-          next: `${declared.declaration} is the library's, not the studio's: ${here.join("; ")} would run as bash on this machine, with the operator's rights and no sandbox. ` +
-            `Show the operator ${declared.declaration} (what its ${executor.kind === "here" ? "install, command and final step" : "final step"} run${executor.kind === "here" ? "" : "s"}), ` +
-            "and call again with approvedLocalShell: true once they agree. Nothing was started.",
+          approval: { ...(localShell ? { localShell } : {}), ...(rented ? { rented } : {}) },
+          next: `${asks.join(" ")} Nothing was ${rented ? "reserved or " : ""}started.`,
         };
         return { content: text(answer), details: answer as Record<string, unknown> };
       }
@@ -734,6 +774,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         executor: executor.name, kind: executor.kind, state: "running", started: new Date().toISOString(),
         process: { pid: process.pid, host: hostname() }, log: [],
         ...(estimate ? { estimate: estimateLine(estimate, found.job.planner.unit) } : {}),
+        ...(estimate && params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
       };
       const say = (line: string) => {
         record.log.push(line);
@@ -748,6 +789,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
       const runSignal = !background && signal ? AbortSignal.any([signal, cancel.signal]) : cancel.signal;
       const done = runJobBatch({
         libraryRoot, found, batch, executor, runId, ...(unit ? { unit } : {}), ...(estimate ? { estimate } : {}),
+        ...(estimate && params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
         signal: runSignal, onLog: say,
         onReserved: (id, ledger) => {
           record.reservation = { id, ledger };
@@ -775,7 +817,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         const answer = {
           started: true, runId, job: found.job.name, ...declared, executor: executor.name, kind: executor.kind, units: batch.units.length,
           ...(here.length > 0 ? { runsHere: here } : {}),
-          ...(estimate ? { estimate: record.estimate } : {}),
+          ...(estimate ? { estimate: record.estimate, approvedUsd: params.approvedUsd } : {}),
           next: `It runs in the background; carry on, and ask pva_run_job with action "status" and runId "${runId}" for its progress and results (action "cancel" stops it).`,
         };
         return { content: text(answer), details: answer as Record<string, unknown> };
