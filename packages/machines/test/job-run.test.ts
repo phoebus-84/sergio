@@ -124,6 +124,26 @@ test("results stream back while a unit still runs (a list the tool keeps), inter
   assert.deepEqual(result.units[0]!.outputs, []);
 });
 
+test("a file that comes back but no output glob declares is staged, not kept in the library, and the log names it", { skip }, async () => {
+  // the machine's [[ == ]] lets parts/*.bin match parts/sub/x.bin; the declaration's glob does not
+  const job = parseJob({
+    name: "parts", role: "heavy-cpu", install: {}, inputs: [],
+    command: "mkdir -p {{out}}/parts/sub\necho x > {{out}}/parts/sub/x.bin; echo y > {{out}}/parts/y.bin\nprintf 'sub/x.bin\\ny.bin\\n' > {{out}}/parts/done.txt\nsleep 1",
+    outputs: [{ glob: "parts/*.bin", stream: "listed", list: "parts/done.txt" }],
+  });
+  const m = machine();
+  const staging = tmp();
+  const outputDir = tmp();
+  const lines: string[] = [];
+  const result = await runJobOn({ name: "box", kind: "here", exec: m.exec, destination: "local", system: false },
+    prepareBatch(job, tmp(), [{ id: "ep", dir: tmp(), outputDir }]), { runId: "r1", staging, pollSeconds: 0.1, onLog: (l) => lines.push(l) });
+  assert.equal(result.units[0]!.ok, true, result.units[0]!.log);
+  assert.deepEqual(result.units[0]!.outputs, [path.join(outputDir, "parts", "y.bin")]);
+  assert.ok(!existsSync(path.join(outputDir, "parts", "sub")), "an undeclared file landed in the library");
+  assert.deepEqual(result.units[0]!.staged, [path.join(staging, "ep", "parts", "sub", "x.bin")]);
+  assert.ok(lines.some((l) => /ep: parts\/sub\/x\.bin matches no output glob: staged, not kept/.test(l)), lines.join("\n"));
+});
+
 test("a result whose size has settled comes back while its unit still runs (GNU or BSD stat)", { skip }, async () => {
   const job = parseJob({
     name: "settle", role: "heavy-cpu", install: {}, inputs: [],

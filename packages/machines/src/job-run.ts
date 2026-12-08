@@ -461,7 +461,9 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
       if (!unit || slash < 0) return null;
       const rel = name.slice(slash + 1);
       const spec = outputFor(job, rel);
-      const keep = spec?.keep ?? true;
+      // a file no output glob declares (the machine's shell matched it more loosely) never lands in the library
+      const keep = spec?.keep ?? false;
+      if (!spec) log(`${target.name}: ${id}: ${rel} matches no output glob: staged, not kept`);
       const desired = keep ? path.join(unit.outputDir, ...rel.split("/")) : path.join(options.staging, id, ...rel.split("/"));
       mkdirSync(path.dirname(desired), { recursive: true });
       const partial = `${desired}.part-${process.pid}`;
