@@ -1047,6 +1047,11 @@ export function envName(job: JobDeclaration): string {
   return `${job.name}-${installFingerprint(job)}`;
 }
 
+/** A download that stalls (under 1 MB/s for a minute, as the ComfyUI install's models) fails and is retried, instead of billing until the run's limit. */
+const STALL_CURL = "--connect-timeout 30 --speed-limit 1000000 --speed-time 60";
+/** A clone that stalls (under 1 kB/s for a minute) fails. */
+const STALL_GIT = "-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60";
+
 const EXTRACT = (file: string) =>
   `case ${file} in *.tar.gz|*.tgz|*.tar.xz|*.tar.bz2|*.tar.zst|*.tar) tar -xf ${file} -C "$(dirname ${file})";; *.zip) (cd "$(dirname ${file})" && unzip -q -o ${file});; esac`;
 
@@ -1082,11 +1087,11 @@ export function installScript(job: JobDeclaration, paths: RunPaths, options: { s
   for (const d of i.downloads) {
     const file = `"$SJ_ENV"/${shellQuote(d.to)}`;
     const check = d.sha256 ? ` && echo ${shellQuote(`${d.sha256}  ${d.to}`)} | (cd "$SJ_ENV" && sha256sum -c --quiet -)` : "";
-    lines.push(`  ( mkdir -p "$(dirname ${file})" && curl -fsSL --retry 3 -o ${file} ${shellQuote(d.url)}${check}${d.extract ? ` && ${EXTRACT(file)}` : ""} || { echo "download failed: ${d.url}" >&2; exit 1; } ) & pids="$pids $!"`);
+    lines.push(`  ( mkdir -p "$(dirname ${file})" && curl -fsSL --retry 3 ${STALL_CURL} -o ${file} ${shellQuote(d.url)}${check}${d.extract ? ` && ${EXTRACT(file)}` : ""} || { echo "download failed: ${d.url}" >&2; exit 1; } ) & pids="$pids $!"`);
   }
   for (const g of i.git) {
     const dir = `"$SJ_ENV"/${shellQuote(g.dir)}`;
-    lines.push(`  ( rm -rf ${dir} && git clone -q ${g.ref && !/^[0-9a-f]{7,40}$/.test(g.ref) ? `--depth 1 --branch ${shellQuote(g.ref)} ` : ""}${shellQuote(g.repo)} ${dir}${g.ref && /^[0-9a-f]{7,40}$/.test(g.ref) ? ` && git -C ${dir} checkout -q ${shellQuote(g.ref)}` : ""} || { echo "clone failed: ${g.repo}" >&2; exit 1; } ) & pids="$pids $!"`);
+    lines.push(`  ( rm -rf ${dir} && git ${STALL_GIT} clone -q ${g.ref && !/^[0-9a-f]{7,40}$/.test(g.ref) ? `--depth 1 --branch ${shellQuote(g.ref)} ` : ""}${shellQuote(g.repo)} ${dir}${g.ref && /^[0-9a-f]{7,40}$/.test(g.ref) ? ` && git -C ${dir} checkout -q ${shellQuote(g.ref)}` : ""} || { echo "clone failed: ${g.repo}" >&2; exit 1; } ) & pids="$pids $!"`);
   }
   if (i.venv) {
     const site = i.systemSitePackages ? " --system-site-packages" : "";

@@ -302,6 +302,19 @@ test("the scripts: a heavy-gpu lane gets its own GPU; system packages only insta
   assert.match(pullScript(parseJob({ ...BASE, outputs: [{ glob: "parts/*.mp4", stream: "listed", list: "parts/done.txt", keep: false, remove: true }] }), paths), /done < "out\/\$u\/parts\/done.txt"/);
 });
 
+test("a download or a clone that stalls stops the install instead of billing until the run's limit", () => {
+  const job = parseJob({
+    ...BASE,
+    install: {
+      downloads: [{ url: "https://example.org/w.bin", to: "w.bin", sha256: "a".repeat(64) }],
+      git: [{ repo: "https://example.org/r.git", ref: "b".repeat(40), dir: "r" }],
+    },
+  });
+  const script = installScript(job, { env: "~/.sergio-jobs/env/songs-x", run: "~/.sergio-jobs/runs/r1" }, { system: true });
+  assert.match(script, /curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1000000 --speed-time 60 -o /);
+  assert.match(script, /git -c http\.lowSpeedLimit=1000 -c http\.lowSpeedTime=60 clone -q /);
+});
+
 test("tar both ways: long names, an empty file, archives one after the other", async () => {
   const dir = tmp();
   const big = path.join(dir, "big.bin");
