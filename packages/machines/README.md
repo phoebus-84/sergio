@@ -306,8 +306,8 @@ says, for one executor and one job type, how fast and how dear it is:
 | `kind` | `here`, `fixed`, `rented` or `service`. |
 | `unitSeconds` | Seconds of work per unit with the executor full (all its lanes, processes or requests busy). |
 | `startSeconds` | Seconds before the first unit: start, install, models, inputs. |
-| `pricePerHour` | While it lives (a rented machine). |
-| `pricePerUnit` | Per unit (a service). |
+| `pricePerHour` | While it lives (a rented machine: required, above 0). |
+| `pricePerUnit` | Per unit (a service: required, above 0). |
 | `maxMachines` | Rented: how many may run together. Service: requests at once. Default 1. |
 | `available` | Whether it can take the job now; the caller decides (it answers, the provider is configured, the operator allowed it). |
 
@@ -344,7 +344,7 @@ const profiles = profilesFor("ace-song", readMeasurements(file), {
 });
 ```
 
-A measured executor takes its availability from its estimate;
+A measured executor takes its kind and its availability from its estimate;
 one that no estimate names any more (a machine taken out of the file, a
 service whose key is gone) is listed but not available until the caller's
 `set` says it is.

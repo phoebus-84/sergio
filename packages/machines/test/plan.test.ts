@@ -244,3 +244,17 @@ test("an executor measured once but named by no estimate now is not planned as a
   const [estimated] = profilesFor("song", readMeasurements(file), { estimates: [{ ...GPU, executor: "gone-gpu" }] });
   assert.equal(estimated!.available, true);
 });
+
+test("a rented machine or a service at a price of 0 is a bad profile, never the free cheapest; the estimate's kind holds over a run's", () => {
+  assert.match(profileProblems({ ...GPU, pricePerHour: 0 }).join(), /pricePerHour: above 0 for a rented machine/);
+  assert.match(profileProblems({ ...FAL, pricePerUnit: 0 }).join(), /pricePerUnit: above 0 for a service/);
+  assert.deepEqual(profileProblems({ ...GPU, kind: "fixed", pricePerHour: 0 }), [], "a machine of ours may be free");
+  const plan = planBatch("song", 4, [{ ...GPU, pricePerHour: 0 }]);
+  assert.equal(plan.options.length, 0);
+  assert.match(plan.skipped[0]!.reason, /bad profile: pricePerHour/);
+  // a run recorded with the wrong kind does not make a rented machine free
+  const file = path.join(tmp(), "m.json");
+  recordMeasurement(file, run({ kind: "fixed", pricePerHour: undefined as never, at: "2026-11-01T00:00:00Z" }));
+  const [p] = profilesFor("song", readMeasurements(file), { estimates: [GPU] });
+  assert.deepEqual([p!.kind, p!.pricePerHour], ["rented", 0.72]);
+});
