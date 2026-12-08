@@ -12,6 +12,8 @@ No studio imports, cloud-rendering dependency, add-on installation or MCP server
   pulled its surface out of shape (`@av/blender/rig-sheet`).
 - A clip in a `.glb` or an `.fbx` read as turns from the rest pose, to be
   carried to another skeleton (`@av/blender/clip-sample`).
+- An `.fbx` written again as a `.glb`, its textures inside and not turned
+  (`@av/blender/model-file`).
 - Exclusive attempt directories, source hashes, logs, cancellation and timeouts.
 
 ## Setup
@@ -115,6 +117,22 @@ axes, and everything is written in glTF's axes (y up) whatever the file's
 were. That is what carrying a motion from one skeleton to another needs: two
 rigs name, point and size their bones differently, and a turn in the world
 means the same on both. The carrying itself is arithmetic and is not here.
+
+## An FBX, as a glTF
+
+`fbxToGlb` imports a binary FBX in Blender and writes it again as a binary
+glTF, the format every other step reads and turns:
+
+```ts
+import { fbxToGlb } from "@av/blender/model-file";
+
+const { glbPath } = await fbxToGlb({ fbxPath: "figure.fbx", outputDir: "/tmp/figure-glb-001" });
+```
+
+Its textures go inside the file, and the body faces where it faced: the
+importer and the exporter each convert the axes, and nothing is turned. The
+importer unpacks an FBX's textures beside the file it reads, so it reads a
+copy in the output directory and leaves the FBX's folder as it was.
 
 ## A rigged character, filmed
 

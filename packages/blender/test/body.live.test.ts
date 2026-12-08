@@ -64,3 +64,81 @@ test("LIVE: a clip whose turns are written below w 0 is turned over: the same po
     assert.ok(found.w[frame].above > 0, `above at ${frame}: ${found.w[frame].above}`);
   }
 });
+
+// Clips laid one after another on a body of two bones, at 12 frames a second: "arm" stands turned
+// 0.2 when it plays nothing, "leg" stands at rest. Clip "one" turns both 0.6, clip "other" 0.3; a
+// clip lasts a second. Says how far each bone is turned at each moment asked for.
+const LAY_SCRIPT = `
+import json, math, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[sys.argv.index("--") + 1])
+import bpy, mathutils
+import body
+bpy.ops.wm.read_factory_settings(use_empty=True)
+UP = (0, 0, 1)
+
+def figure():
+    data = bpy.data.armatures.new("skeleton")
+    arm = bpy.data.objects.new("skeleton", data)
+    bpy.context.scene.collection.objects.link(arm)
+    bpy.context.view_layer.objects.active = arm
+    bpy.ops.object.mode_set(mode="EDIT")
+    for name in ("arm", "leg"):
+        bone = data.edit_bones.new(name)
+        bone.head, bone.tail = (0, 0, 0), (0, 0, 1)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return arm
+
+def clip(arm, name, angle):
+    action = bpy.data.actions.new(name)
+    arm.animation_data_create().action = action
+    for bone in arm.pose.bones:
+        bone.rotation_quaternion = mathutils.Quaternion(UP, angle)
+        for frame in (1, 13):
+            bone.keyframe_insert("rotation_quaternion", frame=frame)
+    arm.animation_data.action = None
+    body.rest(arm)
+    return {"action": action, "first": 1, "last": 13, "seconds": 1.0}
+
+def angles(arm, at):
+    bpy.context.scene.frame_set(1 + round(at * 12))
+    return {b.name: round(2 * math.atan2(b.matrix_basis.to_quaternion().z, b.matrix_basis.to_quaternion().w), 3) for b in arm.pose.bones}
+
+found = {}
+for case, times in (("two then a wait", (0.5, 1.05, 1.5, 3.0, 3.9)), ("one then a wait", (0.5, 1.5, 3.0)), ("two to the end", (0.5, 1.5, 3.9))):
+    arm = figure()
+    one, other = clip(arm, f"one.{case}", 0.6), clip(arm, f"other.{case}", 0.3)
+    laid = {
+        "two then a wait": [{**one, "start": 0.0, "lasts": 1.0}, {**other, "start": 1.0, "lasts": 1.0}],
+        "one then a wait": [{**one, "start": 0.0, "lasts": 1.0}],
+        "two to the end": [{**one, "start": 0.0, "lasts": 1.0}, {**other, "start": 1.0, "lasts": 3.0}],
+    }[case]
+    body.lay(arm, laid, [("arm", "QUATERNION", mathutils.Quaternion(UP, 0.2))], fps=12, first_frame=1, seconds=4.0, blend_seconds=0.25, name=case)
+    found[case] = {str(at): angles(arm, at) for at in times}
+    bpy.data.objects.remove(arm)
+Path(sys.argv[-1]).write_text(json.dumps(found))
+`;
+
+test("LIVE: a body that plays clips one after another stands as it stands once the last has let go, and each comes in over the pose the one before left", live, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "body-lay-live-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const script = join(root, "lay.py"), out = join(root, "out.json");
+  await writeFile(script, LAY_SCRIPT);
+  const python = fileURLToPath(new URL("../python", import.meta.url));
+  const run = spawnSync(blenderExecutable(), ["--background", "--factory-startup", "--python-exit-code", "1", "--python", script, "--", python, out], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const found = JSON.parse(await readFile(out, "utf8"));
+  const playing = (angle: number) => ({ arm: angle, leg: angle });
+  const standing = { arm: 0.2, leg: 0 };
+  // Two clips in a row, then nothing: once the second has let go, nothing of the first shows (#171).
+  const two = found["two then a wait"];
+  assert.deepEqual([two["0.5"], two["1.5"], two["3.0"], two["3.9"]], [playing(0.6), playing(0.3), standing, standing]);
+  // The second comes in over where the first left the body, not out of standing.
+  assert.ok(two["1.05"].leg > 0.3 && two["1.05"].leg < 0.6, `coming in: ${JSON.stringify(two["1.05"])}`);
+  // One clip, then nothing: it gives way to standing.
+  const one = found["one then a wait"];
+  assert.deepEqual([one["0.5"], one["1.5"], one["3.0"]], [playing(0.6), standing, standing]);
+  // A clip that lasts to the end of the shot stays to the end.
+  const end = found["two to the end"];
+  assert.deepEqual([end["0.5"], end["1.5"], end["3.9"]], [playing(0.6), playing(0.3), playing(0.3)]);
+});
