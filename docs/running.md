@@ -323,45 +323,70 @@ A job a channel kit or the studio declares once in a `<name>.job.yaml` runs a
 batch of units here, on a fixed workstation or on a rented machine with
 `pva_run_job` ([ADR-0060](adr/0060-disposable-machines-run-batches-on-request.md),
 phase 2b-3; the format is `parseJob` in `packages/machines/src/jobs.ts`).
+Declared jobs are for a kit's own tools: the studio's engines (ComfyUI,
+Blender, Remotion, speech) run through their own tools, which take `machine`.
 
 ```yaml
-name: ace-songs
-role: heavy-gpu                       # the machine needs this role
-planner: { unit: ace-song }           # the job type of the planner's estimates
-params: { config: { required: true } }
+name: stills
+role: heavy-cpu                       # the machine needs this role
+planner: { unit: stills-video }       # the job type of the planner's estimates
+params:                               # string (default) | integer | number | enum
+  video: { type: string, required: true }
+  every: { type: number, default: 2, min: 0.1, max: 600 }
+  format: { type: enum, values: [png, jpg], default: jpg }
 kitRoot: ".."                         # the kit, from this file's folder
 install:                              # nothing about a machine in it
-  apt: [ffmpeg]                       # installed only on a rented machine; checked elsewhere
-  git: [{ repo: "https://github.com/comfyanonymous/ComfyUI.git", ref: master, dir: ComfyUI }]
-  kit: [tools/ace_gen.py]
-  services: [{ name: comfyui, command: "…", ready: "curl -sf …/system_stats" }]
-inputs: ["{{config}}"]                # globs in the unit's folder; "!glob" excludes
-command: "{{python}} {{kit}}/tools/ace_gen.py {{config}} && …"
-outputs: ["**/*.flac"]                # or { glob, keep, stream: end|stable|listed, list, remove }
-parallelism: { processes: 2 }         # or auto from cpusPerProcess / gpuMemoryGbPerProcess
+  apt: [python3-opencv]               # installed only on a rented machine; checked elsewhere
+  kit: [tools/stills.py]
+inputs: ["{{video}}"]                 # globs in the unit's folder; "!glob" excludes
+command: "{{python}} {{kit}}/tools/stills.py {{in}}/{{video}} {{out}}/stills --every {{every}} --format {{format}}"
+outputs: ["stills/*.{png,jpg}"]       # or { glob, keep, stream: end|stable|listed, list, remove }
+parallelism: { cpusPerProcess: 2 }    # or processes: n; gpuMemoryGbPerProcess for a GPU
 final: { command: "…{{final}}", output: "{{id}}.mp4" }   # here, after the unit
 ```
 
-- **Where they are found.** By name: `<channel>/jobs/`, `<channel>/kits/<kit>/jobs/`,
-  then `studio/agent/jobs/` (`liveportrait-video`); or by path in the library.
-  References for a CPU long render and an ACE batch: `studio/agent/jobs/examples/`.
+- **Where they are found.** By name: `studio/agent/jobs/` first (`liveportrait-video`),
+  then `<channel>/jobs/` and `<channel>/kits/<kit>/jobs/`; or by path in the library.
+  A library job named like a studio one never replaces it: a bare name runs the
+  studio's, the answer lists the other (`shadowed`), and the other runs by its path.
+  References for a kit's CPU tool and a long CPU render: `studio/agent/jobs/examples/`.
+- **Params.** Every unit's values are checked against their types before anything
+  starts: an integer or a number is digits (within `min` and `max`), an enum one of
+  its words, and text never holds an array element `name[…]`, which bash would run
+  where it evaluates a number or a name. A value is assigned once, single-quoted, and
+  each `{{param}}` expands it quoted. A text param's placeholder is refused inside
+  quotes, `$(( ))`, `(( ))`, `$[ ]`, `[[ ]]`, `${ }` and after `let` or `eval`:
+  declare a param used in arithmetic an integer or a number. `planner.amount`
+  names one. The final step's command is checked and filled the same way.
 - **The run.** The machine is probed (cores, a container's CPU quota, GPU memory)
   for its lanes and threads per process (OMP/BLAS/OpenCV capped, so processes do
   not fight); the install runs while the inputs go in up to four tar streams;
   the units run side by side; each result comes back as soon as it is ready and
-  never overwrites a file; the final step runs here. On a fixed workstation the
-  job's environment (`~/.sergio-jobs/env/<job>-<hash>`) stays for the next run
-  and the run's folder is removed; on a rented machine `runRented` deletes it.
-  Commands are POSIX shell: `local` needs bash (Git's on Windows, or
-  `AVG_JOB_SHELL`).
+  never overwrites a file (a file no output glob declares is staged, not kept);
+  the final step runs here. On a fixed workstation the job's environment
+  (`~/.sergio-jobs/env/<job>-<hash>`) stays for the next run and the run's folder
+  is removed; on a rented machine `runRented` deletes it. Commands are POSIX
+  shell: `local` needs bash 4 or later (Git's on Windows, Homebrew's on macOS,
+  or `AVG_JOB_SHELL`).
+- **What runs here.** With `local`, all of the job; with any executor, its final
+  step. For a library job (a kit's or a channel's) that is its own bash with the
+  operator's rights and no sandbox: the tool first answers what would run here,
+  and runs only when called again with `approvedLocalShell: true` after the
+  operator saw the declaration. The studio's declarations need no approval.
 - **The choice.** `executor`, else `executors.<job name>`, then
   `executors.<role>` in the settings. With none the tool runs nothing and
   returns the plan: time and cost per executor from
   `.render/executor-measurements.json` (written by every run), the shipped
-  estimates and the job's own `estimate`.
-- **Money.** A rented run is checked against the budget before it starts, goes
-  through the same reservation and settlement as the Blender tools, and runs in
-  the background (`action: "status"` with its `runId`).
+  estimates and the job's own `estimate`. A setting may choose `local` or a
+  rented machine, never approve it.
+- **Money.** A rented run is checked against the budget before anything starts,
+  and starts only when the call carries `approvedUsd`, the cap the operator
+  approved after being told the estimate and the cap; without it, or under the
+  estimate, the answer is the estimate and the cap to ask for, and nothing is
+  reserved or started. It goes through the same reservation and settlement as
+  the Blender tools, and runs in the background (`action: "status"` with its `runId`; its
+  process writes a heartbeat in `run.json`, so a run whose process stopped
+  shows "unknown", with its lease and how to stop its machine).
 
 ### Render memory
 

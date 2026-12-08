@@ -5,8 +5,8 @@
 # 3.4 min with the machine up (docs/notes/cloud-machines.md).
 #
 #   pva_run_job job=liveportrait-video executor=<a heavy-gpu machine, or local on a machine with an NVIDIA GPU>
-#     units=[{ id: "nina-01", dir: "<channel>/<series>/episodes/<ep>/assets", outputDir: "…/assets/video",
-#              params: { source: "images/nina.png", driving: "guides/d6.mp4", seconds: 12 } }, …]
+#     units=[{ id: "close-01", dir: "<channel>/<series>/episodes/<ep>/assets", outputDir: "…/assets/video",
+#              params: { source: "images/portrait.png", driving: "guides/d6.mp4", seconds: 12 } }, …]
 #
 # The driving video: a face in close-up, already framed; for a small face in a wide shot pass
 # crop: yes. Its fps and sound are kept.
@@ -15,10 +15,10 @@ description: LivePortrait close-ups driven by a video, a batch per GPU machine
 role: heavy-gpu
 planner: { unit: liveportrait-video-second, amount: seconds }
 params:
-  source: { required: true, description: "The portrait (PNG or JPEG), relative to the unit's folder" }
-  driving: { required: true, description: "The driving video (a face in close-up), relative to the unit's folder" }
-  seconds: { default: 30, description: "The driving video's length in seconds: what the estimate counts" }
-  crop: { default: "no", description: "yes when the face in the driving video is small (LivePortrait crops it first)" }
+  source: { type: string, required: true, description: "The portrait (PNG or JPEG), relative to the unit's folder" }
+  driving: { type: string, required: true, description: "The driving video (a face in close-up), relative to the unit's folder" }
+  seconds: { type: number, default: 30, min: 0.1, max: 3600, description: "The driving video's length in seconds: what the estimate counts" }
+  crop: { type: enum, values: ["yes", "no"], default: "no", description: "yes when the face in the driving video is small (LivePortrait crops it first)" }
 install:
   apt: [ffmpeg, git]
   # Pinned (2026-12-03): LivePortrait's code at a commit and its weights at a revision, so every run installs the

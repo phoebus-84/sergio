@@ -1,7 +1,8 @@
 // A batch of a declared job, run for real through a local POSIX shell that
 // stands in for ssh (the scripts, tar, the lanes and the pull are the ones a
 // machine runs; HOME is a temporary folder, so ~/.sergio-jobs is too).
-// Skipped where no bash with GNU tar is found.
+// GNU or BSD (macOS) tar and stat both do; skipped only where no bash 4 or
+// later (globstar) with a tar is found.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -12,8 +13,8 @@ import { test } from "node:test";
 import { defaultJobShell, localShellExec, MachineError, parseJob, prepareBatch, runJobOn, selectFiles, type Exec, type JobTarget } from "../src/index.js";
 
 const shell = defaultJobShell();
-const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && stat -c %s /dev/null"], { encoding: "utf-8" }).status === 0;
-const skip = usable ? false : `no bash with GNU tar (${shell})`;
+const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && shopt -s globstar"], { encoding: "utf-8" }).status === 0;
+const skip = usable ? false : `no bash 4 or later with tar (${shell})`;
 
 const tmp = () => mkdtempSync(path.join(tmpdir(), "machines-jobrun-"));
 
@@ -123,6 +124,55 @@ test("results stream back while a unit still runs (a list the tool keeps), inter
   assert.deepEqual(result.units[0]!.outputs, []);
 });
 
+test("a file that comes back but no output glob declares is staged, not kept in the library, and the log names it", { skip }, async () => {
+  // the machine's [[ == ]] lets parts/*.bin match parts/sub/x.bin; the declaration's glob does not
+  const job = parseJob({
+    name: "parts", role: "heavy-cpu", install: {}, inputs: [],
+    command: "mkdir -p {{out}}/parts/sub\necho x > {{out}}/parts/sub/x.bin; echo y > {{out}}/parts/y.bin\nprintf 'sub/x.bin\\ny.bin\\n' > {{out}}/parts/done.txt\nsleep 1",
+    outputs: [{ glob: "parts/*.bin", stream: "listed", list: "parts/done.txt" }],
+  });
+  const m = machine();
+  const staging = tmp();
+  const outputDir = tmp();
+  const lines: string[] = [];
+  const result = await runJobOn({ name: "box", kind: "here", exec: m.exec, destination: "local", system: false },
+    prepareBatch(job, tmp(), [{ id: "ep", dir: tmp(), outputDir }]), { runId: "r1", staging, pollSeconds: 0.1, onLog: (l) => lines.push(l) });
+  assert.equal(result.units[0]!.ok, true, result.units[0]!.log);
+  assert.deepEqual(result.units[0]!.outputs, [path.join(outputDir, "parts", "y.bin")]);
+  assert.ok(!existsSync(path.join(outputDir, "parts", "sub")), "an undeclared file landed in the library");
+  assert.deepEqual(result.units[0]!.staged, [path.join(staging, "ep", "parts", "sub", "x.bin")]);
+  assert.ok(lines.some((l) => /ep: parts\/sub\/x\.bin matches no output glob: staged, not kept/.test(l)), lines.join("\n"));
+});
+
+test("a result whose size has settled comes back while its unit still runs (GNU or BSD stat)", { skip }, async () => {
+  const job = parseJob({
+    name: "settle", role: "heavy-cpu", install: {}, inputs: [],
+    command: [
+      "echo a > {{out}}/a.bin",
+      "for i in $(seq 1 150); do [ -e {{run}}/go ] && break; sleep 0.1; done",
+      "if [ -e {{run}}/go ]; then echo yes > {{out}}/seen.txt; else echo no > {{out}}/seen.txt; fi",
+    ].join("\n"),
+    outputs: [{ glob: "a.bin", keep: false, stream: "stable", settleSeconds: 1 }, "seen.txt"],
+  });
+  const m = machine();
+  const staging = tmp();
+  const outputDir = tmp();
+  const wait = setInterval(() => {
+    if (existsSync(path.join(staging, "ep", "a.bin"))) {
+      clearInterval(wait);
+      void m.exec("local", `touch "$HOME"/.sergio-jobs/runs/r1/go`);
+    }
+  }, 50);
+  try {
+    const result = await runJobOn({ name: "box", kind: "here", exec: m.exec, destination: "local", system: false },
+      prepareBatch(job, tmp(), [{ id: "ep", dir: tmp(), outputDir }]), { runId: "r1", staging, pollSeconds: 0.1 });
+    assert.equal(result.units[0]!.ok, true, result.units[0]!.log);
+  } finally {
+    clearInterval(wait);
+  }
+  assert.equal(readFileSync(path.join(outputDir, "seen.txt"), "utf-8").trim(), "yes", "a.bin came back only after its unit ended");
+});
+
 test("a unit that fails is a result; a failed install is an error, and the run's folder goes either way", { skip }, async () => {
   const m = machine();
   const target: JobTarget = { name: "box", kind: "fixed", exec: m.exec, destination: "box", system: false };
@@ -168,6 +218,38 @@ test("a param with $( ), quotes and spaces is only text, here as on any machine"
   assert.equal(result.units[0]!.ok, true, result.units[0]!.log);
   assert.equal(readFileSync(path.join(outputDir, "t.txt"), "utf-8").trim(), title);
   assert.doesNotMatch(readFileSync(path.join(outputDir, "ls.txt"), "utf-8"), /pwned/);
+});
+
+test("hostile values never run: a number is digits before anything starts, and text stays text even where a command counts with it", { skip }, async () => {
+  const marks = tmp();
+  const mark = (n: string) => path.join(marks, n);
+  // the review's command, its param an integer: a value that is not digits never reaches a machine
+  const counted = parseJob({
+    name: "count", role: "heavy-cpu", params: { n: { type: "integer", min: 0 } }, install: {}, inputs: [],
+    command: "for i in $(seq 1 $(( {{n}} + 0 ))); do :; done; [[ {{n}} -gt 0 ]]\necho {{n}} > {{out}}/n.txt", outputs: ["*.txt"],
+  });
+  for (const n of [`a[$(touch ${mark("a")})]`, "a[`id`]", "1;id", "1\nid"]) {
+    assert.throws(() => prepareBatch(counted, tmp(), [{ id: "u", dir: tmp(), outputDir: tmp(), params: { n } }]), /param n: a whole number/);
+  }
+  const m = machine();
+  const target: JobTarget = { name: "box", kind: "here", exec: m.exec, destination: "local", system: false };
+  const out = tmp();
+  const ok = await runJobOn(target, prepareBatch(counted, tmp(), [{ id: "u", dir: tmp(), outputDir: out, params: { n: 3 } }]), { runId: "r0", staging: tmp(), pollSeconds: 0.1 });
+  assert.equal(ok.units[0]!.ok, true, ok.units[0]!.log);
+  assert.equal(readFileSync(path.join(out, "n.txt"), "utf-8").trim(), "3");
+
+  // text copied into a variable the command then counts with: bash cannot run any of it
+  const job = parseJob({
+    name: "indirect", role: "heavy-cpu", params: { t: { required: true } }, install: {}, inputs: [],
+    command: "echo {{t}} > {{out}}/t.txt\nv={{t}}\necho $(( v + 0 )) > {{out}}/n.txt", outputs: ["*.txt"], parallelism: { processes: 2 },
+  });
+  assert.throws(() => prepareBatch(job, tmp(), [{ id: "u", dir: tmp(), outputDir: tmp(), params: { t: `a[$(touch ${mark("b")})]` } }]), /reads as an array element/);
+  const values = [`$(touch ${mark("c")})`, `\`touch ${mark("d")}\``, `1; touch ${mark("e")}`, `1\ntouch ${mark("f")}`, `x=$(touch ${mark("g")})`, `a [$(touch ${mark("h")})]`];
+  const units = values.map((t, i) => ({ id: `u${i}`, dir: tmp(), outputDir: tmp(), params: { t } }));
+  const result = await runJobOn(target, prepareBatch(job, tmp(), units), { runId: "r1", staging: tmp(), pollSeconds: 0.1 });
+  assert.equal(result.units.length, values.length);
+  units.forEach((u, i) => assert.equal(readFileSync(path.join(u.outputDir, "t.txt"), "utf-8").replace(/\n$/, ""), values[i]));
+  assert.deepEqual(readdirSync(marks), [], "a value ran as a command");
 });
 
 test("the kit's folder stays inside its kit (or an explicit boundary), the units' inside their root", () => {

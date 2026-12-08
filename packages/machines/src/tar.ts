@@ -8,7 +8,7 @@
 // fit), the reader takes ustar, PAX and GNU long names and archives
 // concatenated end to end, and hands each entry to a sink the caller picks.
 
-import { closeSync, createReadStream, openSync, statSync, writeSync } from "node:fs";
+import { closeSync, createReadStream, openSync, rmSync, statSync, writeSync } from "node:fs";
 import { Writable } from "node:stream";
 import { MachineError } from "./errors.js";
 
@@ -125,6 +125,8 @@ export interface TarSink {
   write(chunk: Buffer): void;
   /** The entry is complete. */
   end(): void;
+  /** The entry will never be complete (the stream broke or was stopped): drop what was written. */
+  abort?(): void;
 }
 
 export interface TarEntry {
@@ -134,14 +136,26 @@ export interface TarEntry {
   kind: "file" | "directory" | "other";
 }
 
-/** A sink that writes to a file here, opened when the entry starts. */
+/** A sink that writes to a file here, opened when the entry starts; an entry that never completes leaves no file. */
 export function fileSink(path: string, onDone?: () => void): TarSink {
   const fd = openSync(path, "w");
+  let open = true;
+  const close = () => {
+    if (open) closeSync(fd);
+    open = false;
+  };
   return {
     write: (chunk) => void writeSync(fd, chunk),
     end: () => {
-      closeSync(fd);
+      close();
       onDone?.();
+    },
+    abort: () => {
+      try {
+        close();
+      } finally {
+        rmSync(path, { force: true });
+      }
     },
   };
 }
@@ -229,8 +243,23 @@ export class TarReader extends Writable {
   }
 
   override _final(done: (error?: Error | null) => void): void {
-    if (this.sink || this.meta || this.remaining > 0) return done(new MachineError("bad-tar-stream", "the archive ended in the middle of an entry"));
+    if (this.sink || this.meta || this.remaining > 0) {
+      this.dropEntry();
+      return done(new MachineError("bad-tar-stream", "the archive ended in the middle of an entry"));
+    }
     done();
+  }
+
+  /** Stopped or failed: the entry being written is dropped (a partial file removed). */
+  override _destroy(error: Error | null, done: (error?: Error | null) => void): void {
+    this.dropEntry();
+    done(error);
+  }
+
+  private dropEntry(): void {
+    const sink = this.sink;
+    this.sink = null;
+    sink?.abort?.();
   }
 
   private take(n: number): Buffer {

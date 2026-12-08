@@ -388,6 +388,7 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
   const exec = (command: string, input: Parameters<Exec>[2] = {}) => target.exec(target.destination, command, { ...input, signal });
   const failed = (what: string, r: ExecResult) => new MachineError("job-failed", `${job.name} on ${target.name}: ${what} (exit ${r.code})${r.stderr.trim() ? `: ${tailOf(r.stderr, 12)}` : ""}`);
   let touched = false;
+  let reader: TarReader | undefined;
 
   try {
     // 1. the machine's folder and what it is
@@ -440,7 +441,7 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
       if (!p) pending.set(id, (p = { outputs: [], staged: [], log: "" }));
       return p;
     };
-    const reader = new TarReader(({ name }): TarSink | null => {
+    reader = new TarReader(({ name }): TarSink | null => {
       const status = /^\.sergio\/([^/]+)\.(log|code)$/.exec(name);
       if (status) {
         const [, id, kind] = status;
@@ -461,7 +462,9 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
       if (!unit || slash < 0) return null;
       const rel = name.slice(slash + 1);
       const spec = outputFor(job, rel);
-      const keep = spec?.keep ?? true;
+      // a file no output glob declares (the machine's shell matched it more loosely) never lands in the library
+      const keep = spec?.keep ?? false;
+      if (!spec) log(`${target.name}: ${id}: ${rel} matches no output glob: staged, not kept`);
       const desired = keep ? path.join(unit.outputDir, ...rel.split("/")) : path.join(options.staging, id, ...rel.split("/"));
       mkdirSync(path.dirname(desired), { recursive: true });
       const partial = `${desired}.part-${process.pid}`;
@@ -495,6 +498,8 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
     };
   } finally {
     outer?.removeEventListener("abort", onOuter);
+    // a pull stopped in the middle of a result leaves no partial file (.part-<pid>) behind
+    if (reader && !reader.writableFinished) reader.destroy();
     if (touched && !options.keepRun && target.kind !== "rented") {
       // services the install started, then the run's folder; the environment stays for the next run
       const cleanup = `if [ -f ${run}/services.pid ]; then while read -r p; do kill "$p" 2>/dev/null; done < ${run}/services.pid; fi; rm -rf ${run}`;

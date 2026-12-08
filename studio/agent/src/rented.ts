@@ -189,6 +189,8 @@ export interface RentedRun<T> {
    */
   split?: { unit: RentedUnit; weight: number }[];
   estimate: RentedEstimate;
+  /** The cap in USD the operator approved for this run, after they were told the estimate and the cap. */
+  approvedUsd?: number;
   /** The role or recipe the machine's prepared image would have (images.json). */
   recipe?: string;
   fingerprint?: string;

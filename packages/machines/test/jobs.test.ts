@@ -3,15 +3,15 @@
 // cores and GPU memory; the tar both ways. Pure: no shell, no machine.
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { test } from "node:test";
 import {
-  checkRented, doubleQuoted, fileSink, globBase, placeholdersInQuotes, relativeFolder, rentedProblems, lanesFor, MachineError, memorySink, parseFacts, parseJob, pullScript, realCores, runScript, selectedBy, selectFiles, splitStreams,
-  tarStream, TarReader, uniquePath, unitAmount, unitCommand, unitInputs, unitParams, installScript,
+  checkRented, doubleQuoted, fileSink, globBase, paramValueProblem, placeholderContexts, placeholdersInQuotes, relativeFolder, rentedProblems, lanesFor, MachineError, memorySink, parseFacts, parseJob, pullScript, realCores, runScript, selectedBy, selectFiles, splitStreams,
+  finalCommand, tarStream, TarReader, uniquePath, unitAmount, unitCommand, unitInputs, unitParams, installScript,
 } from "../src/index.js";
 
 const tmp = () => mkdtempSync(path.join(tmpdir(), "machines-jobs-"));
@@ -37,7 +37,7 @@ test("a declaration: defaults filled, nothing about a machine in it", () => {
   assert.equal(job.kitRoot, ".");
   assert.deepEqual(job.outputs, [{ glob: "**/*.flac", keep: true, stream: "end", remove: false }]);
   assert.deepEqual(job.parallelism, { processes: 2 });
-  assert.deepEqual(job.params.seconds, { default: "180", required: false });
+  assert.deepEqual(job.params.seconds, { type: "string", default: "180", required: false });
   // the planner unit defaults to the job's name
   assert.equal(parseJob({ ...BASE, planner: undefined }).planner.unit, "songs");
 });
@@ -76,7 +76,7 @@ test("unit params: defaults, required, unknown, and a param that names an input 
   assert.throws(() => unitParams(job, { id: "s1", params: { config: "../../etc/passwd" } }), /must be a relative path inside the unit's folder/);
   assert.throws(() => unitParams(job, { id: ".hidden", params: { config: "a.json" } }), /id "\.hidden"/);
   assert.deepEqual(unitInputs(job, { config: "cfg/a.json" }), ["cfg/a.json"]);
-  const minutes = parseJob({ ...BASE, planner: { unit: "cpu-long-video-minute", amount: "seconds" } });
+  const minutes = parseJob({ ...BASE, params: { ...BASE.params, seconds: { type: "number", default: 180 } }, planner: { unit: "cpu-long-video-minute", amount: "seconds" } });
   assert.equal(unitAmount(minutes, { seconds: "90" }), 90);
   assert.throws(() => unitAmount(minutes, { seconds: "lots" }), /must be a positive number/);
   assert.equal(unitAmount(job, {}), 1);
@@ -87,6 +87,19 @@ test("a unit's command: paths are the machine's variables, params their own vari
   const script = unitCommand(job, { config: "it's a.json", seconds: "180" });
   assert.equal(script, `set -e\nSJ_P_config='it'\\''s a.json'\nSJ_P_seconds=180\necho "\${SJ_P_config}" > "$SJ_OUT"/x; awk '{print $1}' "$SJ_IN"/f\n`);
   assert.equal(doubleQuoted('--threads {{threads}} "$HOME"'), '"--threads ${SJ_THREADS} \\"\\$HOME\\""');
+});
+
+test("the final step's script is made like a unit's: its paths and the params as variables of their own, assigned once", () => {
+  const job = parseJob({ ...BASE, params: { ...BASE.params, title: {} }, final: { command: "cat {{staging}}/x {{output}}/{{id}}.txt > {{final}}; echo {{title}} >> {{final}}" } });
+  const script = finalCommand(job, { config: "a.json", seconds: "1", title: "$(touch pwned) 'x'" }, { staging: "/l/run's/staging", output: "/l/out $(x)", final: "/l/out $(x)/u.mp4", id: "u" });
+  assert.equal(script, [
+    "set -e",
+    String.raw`SJ_STAGING='/l/run'\''s/staging'`, "SJ_OUTPUT='/l/out $(x)'", "SJ_FINAL='/l/out $(x)/u.mp4'", "SJ_UNIT=u",
+    "SJ_P_config=a.json", "SJ_P_seconds=1", String.raw`SJ_P_title='$(touch pwned) '\''x'\'''`,
+    'cd "$SJ_STAGING"',
+    'cat "$SJ_STAGING"/x "$SJ_OUTPUT"/"$SJ_UNIT".txt > "$SJ_FINAL"; echo "${SJ_P_title}" >> "$SJ_FINAL"',
+    "",
+  ].join("\n"));
 });
 
 test("a placeholder inside quotes is refused: a value with $(…) is never run", () => {
@@ -108,6 +121,101 @@ test("a placeholder inside quotes is refused: a value with $(…) is never run",
   assert.ok(lines.includes('echo "${SJ_P_title}" > "$SJ_OUT"/t.txt'), script);
   // two params that would be one shell variable
   assert.throws(() => parseJob({ ...BASE, params: { ...BASE.params, "a-b": {}, a_b: {} } }), /are the same shell variable \(SJ_P_a_b\)/);
+});
+
+test("a param has a type (string by default, integer, number, enum) with bounds; the declaration's own defaults are checked", () => {
+  const job = parseJob({
+    ...BASE,
+    planner: { unit: "ace-song", amount: "seconds" },
+    params: {
+      config: { required: true },
+      seconds: { type: "number", default: 180, min: 1, max: 600 },
+      takes: { type: "integer", default: 2, min: 1 },
+      preset: { type: "enum", values: ["fast", "slow", 7], default: "fast" },
+      title: { type: "string", maxLength: 20 },
+    },
+  });
+  assert.deepEqual(job.params.seconds, { type: "number", default: "180", required: false, min: 1, max: 600 });
+  assert.deepEqual(job.params.takes, { type: "integer", default: "2", required: false, min: 1 });
+  assert.deepEqual(job.params.preset, { type: "enum", values: ["fast", "slow", "7"], default: "fast", required: false });
+  assert.deepEqual(job.params.title, { type: "string", required: false, maxLength: 20 });
+  assert.throws(() => parseJob({
+    ...BASE,
+    params: {
+      config: { required: true },
+      a: { type: "float" }, b: { type: "enum" }, c: { type: "enum", values: ["a b", "$(x)"] }, d: { type: "string", min: 1 },
+      e: { type: "integer", default: "a[$(touch /tmp/x)]" }, f: { type: "enum", values: ["x"], default: "y" }, g: { type: "integer", maxLength: 3 },
+      h: { type: "number", min: 5, max: 1 }, i: { default: "x[$(id)]" },
+    },
+  }), (e: unknown) => {
+    assert.ok(e instanceof MachineError && e.code === "bad-job");
+    for (const said of [
+      "params.a.type: one of string, integer, number, enum", "params.b.values: an enum lists its values", 'params.c.values[0]: a plain word', 'params.c.values[1]: a plain word',
+      "params.d.min: only an integer or a number has bounds", 'params.e.default: a whole number', 'params.f.default: one of x', "params.g.maxLength: only a string",
+      "params.h: min is above max", 'params.i.default: "x[$(id)]" reads as an array element',
+    ]) assert.ok(e.message.includes(said), `missing "${said}" in ${e.message}`);
+    return true;
+  });
+  // the param that counts the planner's units is a number
+  assert.throws(() => parseJob({ ...BASE, planner: { unit: "ace-song", amount: "config" } }), /planner\.amount: "config" counts the planner's units: declare it an integer or a number/);
+});
+
+test("every unit's values are checked against their types before anything starts; no value can read as code", () => {
+  const job = parseJob({
+    ...BASE,
+    params: {
+      config: { required: true },
+      seconds: { type: "number", min: 0.5, max: 600, default: 180 },
+      takes: { type: "integer", min: 1, max: 10, default: 2 },
+      preset: { type: "enum", values: ["fast", "slow"], default: "fast" },
+      title: { type: "string", maxLength: 40 },
+    },
+  });
+  const unit = (params: Record<string, string | number>) => unitParams(job, { id: "u", params: { config: "a.json", ...params } });
+  assert.deepEqual(unit({ seconds: 2.5, takes: "3", preset: "slow" }), { config: "a.json", seconds: "2.5", takes: "3", preset: "slow" });
+  for (const [params, said] of [
+    [{ takes: "a[$(touch /tmp/x)]" }, /param takes: a whole number, not "a\[\$\(touch \/tmp\/x\)\]"/],
+    [{ takes: 2.5 }, /param takes: a whole number/],
+    [{ takes: 11 }, /param takes: at most 10, not 11/],
+    [{ seconds: "1e3" }, /param seconds: a number \(digits/],
+    [{ seconds: "0x10" }, /param seconds: a number/],
+    [{ seconds: "3 ; touch /tmp/x" }, /param seconds: a number/],
+    [{ seconds: 0.1 }, /param seconds: at least 0\.5, not 0\.1/],
+    [{ preset: "medium" }, /param preset: one of fast, slow, not "medium"/],
+    [{ title: "x".repeat(41) }, /param title: at most 40 characters, not 41/],
+    [{ title: "a[$(id)]" }, /param title: "a\[\$\(id\)\]" reads as an array element \(name\[…\]\)/],
+    [{ title: " ok a[`id`]" }, /reads as an array element/],
+    [{ title: "x\u0000y" }, /param title: text without a NUL character/],
+  ] as const) assert.throws(() => unit(params as Record<string, string | number>), (e: unknown) => e instanceof MachineError && e.code === "bad-unit" && said.test(e.message), JSON.stringify(params));
+  // text that only looks like shell stays text: the assignment is single-quoted, the expansion double-quoted
+  for (const title of ["$(touch /tmp/x)", "`touch /tmp/x`", "a; touch /tmp/x", "a\ntouch /tmp/x", "it's \"q\"", "[draft] a [1]", "a=1"]) {
+    assert.equal(unit({ title }).title, title);
+  }
+  assert.equal(paramValueProblem({ type: "integer", required: false }, "-3"), undefined);
+  assert.equal(paramValueProblem({ type: "number", required: false }, "-3.25"), undefined);
+});
+
+test("a text param is refused where bash reads a value as a number or a name: $(( )), (( )), $[ ], [[ ]], ${ }, let, eval", () => {
+  const params = { config: { required: true }, n: { type: "integer" }, p: { type: "enum", values: ["yes", "no"] }, t: {} };
+  const job = (command: string, final?: string) => parseJob({ ...BASE, params, command, ...(final ? { final: { command: final } } : {}) });
+  // the review's command: an untyped (text) param in arithmetic and in [[ ]]
+  assert.throws(() => parseJob({ ...BASE, params: { config: { required: true }, n: {} }, command: "for i in $(seq 1 $(( {{n}} + 0 ))); do :; done; [[ {{n}} -gt 0 ]]" }),
+    /command: \{\{n\}\} is inside \$\(\( \)\), where bash reads a value as a number or a name.*declare n an integer, a number or an enum.*\{\{n\}\} is inside \[\[ \]\]/s);
+  for (const [command, context] of [
+    ["echo $(( {{t}} + 1 ))", "$(( ))"], ["(( {{t}} > 1 )) && echo", "(( ))"], ["echo $[ {{t}} ]", "$[ ]"], ["[[ {{t}} == x ]] || true", "[[ ]]"],
+    ['s=abc; echo "${s:{{t}}}"', "${ }"], ["let x={{t}}", "let"], ["true; eval {{t}}", "eval"], ['echo $(( "{{t}}" ))', "$(( ))"], ["if true; then let y={{t}}; fi", "let"],
+  ] as const) {
+    assert.throws(() => job(command), (e: unknown) => e instanceof Error && e.message.includes(`command: {{t}} is inside ${context}`), command);
+    assert.throws(() => job("true", command), (e: unknown) => e instanceof Error && e.message.includes(`final.command: {{t}} is inside ${context}`), `final: ${command}`);
+  }
+  // integers, numbers and enums may stand there; a text param as an argument, or in a command inside them, may too
+  for (const ok of [
+    "for i in $(seq 1 $(( {{n}} + 0 ))); do :; done; [[ {{n}} -gt 0 ]]", "[[ {{p}} == yes ]] && echo", "echo $(( $(wc -c < {{in}}/{{t}}) + {{n}} ))",
+    "echo {{t}} > {{out}}/t.txt; let z=1; echo let {{t}}", "x=1 # $(( {{t}} ))", "s=abc; echo ${s:-x} {{t}}",
+  ]) assert.doesNotThrow(() => job(ok), ok);
+  assert.deepEqual(placeholderContexts("a $(( {{x}} + $(b {{y}}) )); [[ {{z}} ]] ${s:{{w}}} '{{v}}' \"{{u}}\""), [
+    { name: "x", context: "$(( ))" }, { name: "z", context: "[[ ]]" }, { name: "w", context: "${ }" }, { name: "v", context: "'" }, { name: "u", context: '"' },
+  ]);
 });
 
 test("kitRoot is a relative folder; a rented machine needs a sha256 for each download and a commit for each clone", () => {
@@ -136,11 +244,11 @@ test("kitRoot is a relative folder; a rented machine needs a sha256 for each dow
 });
 
 test("globs: ** across folders, * within one, {a,b}, and a later !glob excludes", () => {
-  const globs = ["artifacts/**", "assets/images/**", "!assets/images/figure-long/**", "assets/music/*.{wav,flac}"];
+  const globs = ["artifacts/**", "assets/images/**", "!assets/images/unused/**", "assets/music/*.{wav,flac}"];
   assert.ok(selectedBy(globs, "artifacts/a.json"));
   assert.ok(selectedBy(globs, "artifacts/deep/b/c.json"));
   assert.ok(selectedBy(globs, "assets/images/p.png"));
-  assert.ok(!selectedBy(globs, "assets/images/figure-long/f.png"));
+  assert.ok(!selectedBy(globs, "assets/images/unused/f.png"));
   assert.ok(selectedBy(globs, "assets/music/m.flac"));
   assert.ok(!selectedBy(globs, "assets/music/sub/m.wav"));
   assert.ok(!selectedBy(globs, "output/final.mp4"));
@@ -149,7 +257,7 @@ test("globs: ** across folders, * within one, {a,b}, and a later !glob excludes"
   assert.equal(globBase("*.json"), "");
 
   const dir = tmp();
-  for (const f of ["artifacts/a.json", "assets/images/p.png", "assets/images/figure-long/f.png", "assets/music/m.wav", "output/x.mp4"]) {
+  for (const f of ["artifacts/a.json", "assets/images/p.png", "assets/images/unused/f.png", "assets/music/m.wav", "output/x.mp4"]) {
     mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     writeFileSync(path.join(dir, f), f);
   }
@@ -194,6 +302,19 @@ test("the scripts: a heavy-gpu lane gets its own GPU; system packages only insta
   assert.match(pullScript(parseJob({ ...BASE, outputs: [{ glob: "parts/*.mp4", stream: "listed", list: "parts/done.txt", keep: false, remove: true }] }), paths), /done < "out\/\$u\/parts\/done.txt"/);
 });
 
+test("a download or a clone that stalls stops the install instead of billing until the run's limit", () => {
+  const job = parseJob({
+    ...BASE,
+    install: {
+      downloads: [{ url: "https://example.org/w.bin", to: "w.bin", sha256: "a".repeat(64) }],
+      git: [{ repo: "https://example.org/r.git", ref: "b".repeat(40), dir: "r" }],
+    },
+  });
+  const script = installScript(job, { env: "~/.sergio-jobs/env/songs-x", run: "~/.sergio-jobs/runs/r1" }, { system: true });
+  assert.match(script, /curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1000000 --speed-time 60 -o /);
+  assert.match(script, /git -c http\.lowSpeedLimit=1000 -c http\.lowSpeedTime=60 clone -q /);
+});
+
 test("tar both ways: long names, an empty file, archives one after the other", async () => {
   const dir = tmp();
   const big = path.join(dir, "big.bin");
@@ -217,6 +338,35 @@ test("tar both ways: long names, an empty file, archives one after the other", a
   await assert.rejects(async () => {
     for await (const _ of tarStream([{ name: "../escape", data: "x" }])) void _;
   }, /not a relative path/);
+});
+
+test("a result's partial file is removed when the stream breaks in the middle of it", async () => {
+  const chunks: Buffer[] = [];
+  for await (const c of tarStream([{ name: "a.bin", data: Buffer.alloc(5000, 1) }])) chunks.push(c);
+  const cut = Buffer.concat(chunks).subarray(0, 512 + 2000);
+  const dir = tmp();
+  // the machine's stream ends in the middle of the entry (the connection closed, the run was cancelled)
+  const ended = path.join(dir, "a.bin.part-1");
+  await assert.rejects(pipeline(Readable.from([cut]), new TarReader(() => fileSink(ended))), /ended in the middle of an entry/);
+  assert.ok(!existsSync(ended), "the partial file stayed");
+  // the stream fails
+  const failed = path.join(dir, "a.bin.part-2");
+  const source = new Readable({ read() {} });
+  const reading = pipeline(source, new TarReader(() => fileSink(failed)));
+  source.push(cut);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(existsSync(failed));
+  source.destroy(new Error("connection lost"));
+  await assert.rejects(reading, /connection lost/);
+  assert.ok(!existsSync(failed), "the partial file stayed");
+  // a reader its owner destroys drops the entry it was writing
+  const dropped = path.join(dir, "a.bin.part-3");
+  const reader = new TarReader(() => fileSink(dropped));
+  reader.write(cut);
+  assert.ok(existsSync(dropped));
+  reader.destroy();
+  await new Promise((r) => setImmediate(r));
+  assert.ok(!existsSync(dropped), "the partial file stayed");
 });
 
 test("inputs split over streams by size; a result never overwrites a file", () => {
