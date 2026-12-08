@@ -24,7 +24,9 @@
 // A run in the background has a runId: `status` says how it goes, `cancel`
 // stops it (a rented machine is deleted and what it lived is settled). Its
 // run.json names the studio process running it, its lease and its
-// reservation, so a status asked after that process stopped says "unknown"
+// reservation, and that process writes a heartbeat in it while it runs, so a
+// status asked after that process stopped (or stopped writing: a pid or a
+// host name says nothing after a reboot or a network change) says "unknown"
 // and where to look for its machine, never "failed" while it may still run.
 //
 // Where a declaration is found, by name:
@@ -87,7 +89,13 @@ export interface JobDeps {
   /** Where studio declarations are. */
   studioJobsDir?: string;
   newRunId?: () => string;
+  /** Seconds between a run's heartbeats in its run.json (default HEARTBEAT_SECONDS). */
+  heartbeatSeconds?: number;
 }
+
+/** A running run writes its heartbeat this often; one silent for HEARTBEAT_STALE beats is taken as stopped. */
+export const HEARTBEAT_SECONDS = 30;
+export const HEARTBEAT_STALE = 4;
 
 let jobDeps: JobDeps = {};
 
@@ -535,6 +543,8 @@ export interface JobRunRecord {
   finished?: string;
   /** The studio process running it (Pi and the MCP server are two). */
   process?: { pid: number; host: string };
+  /** When that process last said it still runs it (every HEARTBEAT_SECONDS). */
+  heartbeat?: string;
   /** A rented run: its estimate's reservation in the ledger, open until the run settles it. */
   reservation?: { id: string; ledger: string };
   /** A rented run: its machine's lease, once the machine answered. */
@@ -583,9 +593,11 @@ function alive(pid: number): boolean {
 /**
  * A run's record: in flight in this process; else as its file last said,
  * checked against the process that wrote it. A run another studio process
- * still holds stays "running"; one whose process stopped is "unknown" (never
- * "failed": its rented machine may still run, its reservation is still open),
- * with its leases on disk and how to find and stop its machine.
+ * still holds (its heartbeat fresh, and its pid alive when it is on this
+ * host) stays "running"; one whose process stopped, or stopped writing its
+ * heartbeat, is "unknown" (never "failed": its rented machine may still run,
+ * its reservation is still open), with its leases on disk and how to find
+ * and stop its machine.
  */
 export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
   const live = active.get(runId);
@@ -595,8 +607,15 @@ export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
   const record = JSON.parse(readFileSync(file, "utf-8")) as JobRunRecord;
   if (record.state !== "running") return record;
   const p = record.process;
-  if (p && p.pid !== process.pid && (p.host !== hostname() || alive(p.pid))) {
-    return { ...record, note: `it runs in another studio process (pid ${p.pid} on ${p.host}): this is what that process last wrote; cancel it there` };
+  const silent = Math.max(0, Math.round((Date.now() - Date.parse(record.heartbeat ?? record.started)) / 1000));
+  const stale = !(silent <= (jobDeps.heartbeatSeconds ?? HEARTBEAT_SECONDS) * HEARTBEAT_STALE);
+  let stopped = "the studio process that ran it stopped";
+  if (p && p.pid !== process.pid) {
+    const gone = p.host === hostname() && !alive(p.pid);
+    if (!gone && !stale) {
+      return { ...record, note: `it runs in another studio process (pid ${p.pid} on ${p.host}, its last heartbeat ${silent} s ago): this is what that process last wrote; cancel it there` };
+    }
+    if (!gone) stopped = `the studio process that ran it (pid ${p.pid} on ${p.host}) has not written for ${silent} s, so it is taken as stopped`;
   }
   const rented = record.kind === "rented" || !!record.reservation || !!record.lease;
   const leases = rented
@@ -606,12 +625,12 @@ export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
   const reservation = record.reservation ? `its reservation ${record.reservation.id} in the ${record.reservation.ledger} ledger` : "its reservation";
   // The lease names the reservation (meta.spend, as runRented writes it): stopping the machine settles its real cost there.
   const note = !rented
-    ? `unknown: the studio process that ran it on ${record.executor} stopped while it ran; the results it brought back are in the units' output folders, and the run's folder may be left on that machine.`
+    ? `unknown: ${stopped} while it ran on ${record.executor}; the results it brought back are in the units' output folders, and the run's folder may be left on that machine.`
     : leases.length > 0
-      ? `unknown — machine may be running: the studio process that ran it stopped. Its lease ${leases.map((l) => `${l.id} (${l.machine}, ${l.provider})`).join(", ")} is still on disk: ` +
+      ? `unknown — machine may be running: ${stopped}. Its lease ${leases.map((l) => `${l.id} (${l.machine}, ${l.provider})`).join(", ")} is still on disk: ` +
         `pva_rented_machines action "list" says whether the provider still runs it, action "stop" with lease "${leases[0]!.id}" deletes it and settles what it really cost against ` +
         `${reservation}, open (counted at the estimate) until then.`
-      : `unknown — machine may be running: the studio process that ran it stopped and no lease of it is on disk (its machine was deleted or never created); ` +
+      : `unknown — machine may be running: ${stopped}, and no lease of it is on disk (its machine was deleted or never created); ` +
         `pva_rented_machines action "list" shows any machine a provider still runs for this library.` +
         `${record.reservation ? ` ${reservation[0]!.toUpperCase()}${reservation.slice(1)} stays open, counted at the estimate: no lease is left to settle it against.` : ""}`;
   return { ...record, state: "unknown", note, ...(rented ? { leases } : {}) };
@@ -772,7 +791,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         runId, job: found.job.name, declaration: declared.declaration, declaredBy: declared.declaredBy, ...(declared.shadowed ? { shadowed: declared.shadowed } : {}),
         ...(here.length > 0 ? { ranHere: here } : {}),
         executor: executor.name, kind: executor.kind, state: "running", started: new Date().toISOString(),
-        process: { pid: process.pid, host: hostname() }, log: [],
+        process: { pid: process.pid, host: hostname() }, heartbeat: new Date().toISOString(), log: [],
         ...(estimate ? { estimate: estimateLine(estimate, found.job.planner.unit) } : {}),
         ...(estimate && params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
       };
@@ -783,6 +802,12 @@ export function registerJobTools(pi: ExtensionAPI): void {
       };
       // runRented says the estimate itself; the record keeps it
       save(libraryRoot, record);
+      // the heartbeat: a status asked from another process tells a run still held from one whose process is gone
+      const beat = setInterval(() => {
+        record.heartbeat = new Date().toISOString();
+        save(libraryRoot, record);
+      }, (jobDeps.heartbeatSeconds ?? HEARTBEAT_SECONDS) * 1000);
+      beat.unref();
       const background = params.wait !== true && executor.kind === "rented";
       // `cancel` aborts this; a background run is not stopped by the call that started it ending, a foreground one is
       const cancel = new AbortController();
@@ -809,6 +834,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         Object.assign(record, { state: runSignal.aborted ? "cancelled" : "failed", finished: new Date().toISOString(), error: said });
         return record;
       }).finally(() => {
+        clearInterval(beat);
         save(libraryRoot, record);
         active.delete(runId);
       });

@@ -25,7 +25,7 @@ import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { setMachineDeps } from "../src/machines.js";
 import { registerRentedMachineTools } from "../src/rented-tools.js";
-import { batchUnits, findJob, jobPlan, jobRunStatus, registerJobTools, resolveJobExecutor, setJobDeps, waitForJobRun, STUDIO_JOBS_DIR } from "../src/job-tools.js";
+import { batchUnits, findJob, jobPlan, jobRunStatus, registerJobTools, resolveJobExecutor, setJobDeps, waitForJobRun, STUDIO_JOBS_DIR, type JobDeps } from "../src/job-tools.js";
 
 const shell = defaultJobShell();
 const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && shopt -s globstar"], { encoding: "utf-8" }).status === 0;
@@ -43,6 +43,7 @@ let rp: ReturnType<typeof fakeRunPod>;
 let homes: Map<string, string>;
 let calls: { destination: string; command: string }[];
 let locks: { taken: number; released: number };
+let currentDeps: JobDeps;
 const saved: Record<string, string | undefined> = {};
 
 const MACHINES = {
@@ -150,7 +151,8 @@ beforeEach(() => {
       signals: new EventEmitter() as EventEmitter & SignalSource,
     },
   });
-  setJobDeps({ localExec: (d, c, i) => exec("local", c, i), pollSeconds: 0.2, studioJobsDir: join(root, "studio-jobs"), newRunId: (() => { let n = 0; return () => `run-${++n}`; })() });
+  currentDeps = { localExec: (d, c, i) => exec("local", c, i), pollSeconds: 0.2, studioJobsDir: join(root, "studio-jobs"), newRunId: (() => { let n = 0; return () => `run-${++n}`; })() };
+  setJobDeps(currentDeps);
 });
 
 afterEach(() => {
@@ -474,8 +476,8 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
 
   it("after the studio stopped, a run is unknown (never failed): its lease and how to stop its machine, its reservation still open", async () => {
     const dead = spawnSync(process.execPath, ["-e", "0"]).pid!;
-    const record = (runId: string, pid: number) => write(`.render/job-runs/${runId}/run.json`, JSON.stringify({
-      runId, job: "shout", executor: "cloud-box", kind: "rented", state: "running", started: "2026-11-29T10:00:00.000Z",
+    const record = (runId: string, pid: number, heartbeat = "2026-11-29T10:00:00.000Z") => write(`.render/job-runs/${runId}/run.json`, JSON.stringify({
+      runId, job: "shout", executor: "cloud-box", kind: "rented", state: "running", started: "2026-11-29T10:00:00.000Z", heartbeat,
       process: { pid, host: hostname() }, reservation: { id: "res-9", ledger: "chan/ser/ep1" }, lease: { id: "pod-9", machine: "cloud-box", provider: "runpod" }, log: [],
     }));
     record("run-9", dead);
@@ -495,9 +497,38 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     rmSync(join(root, ".render", "leases", "cloud-box-pod-9.json"));
     expect(jobRunStatus(root, "run-9")).toMatchObject({ state: "unknown", leases: [], note: expect.stringMatching(/no lease of it is on disk/) });
     // a run another live studio process holds (Pi and the MCP server side by side) is running, not dead
-    record("run-10", process.ppid);
+    record("run-10", process.ppid, new Date().toISOString());
     expect(jobRunStatus(root, "run-10")).toMatchObject({ state: "running", note: expect.stringMatching(/another studio process \(pid \d+/) });
   });
+
+  it("a run whose studio process stopped writing its heartbeat is unknown, whatever its host and pid say; a live run writes one", async () => {
+    const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString();
+    const record = (runId: string, host: string, heartbeat: string) => write(`.render/job-runs/${runId}/run.json`, JSON.stringify({
+      runId, job: "shout", executor: "cloud-box", kind: "rented", state: "running", started: ago(3600), heartbeat,
+      process: { pid: process.ppid, host }, reservation: { id: "res-9", ledger: "chan/ser/ep1" }, log: [],
+    }));
+    // the Mac's name changed, or the pid was reused after a reboot: a stale heartbeat still says the process is gone
+    record("run-20", "a-name-this-mac-had-before", ago(600));
+    expect(jobRunStatus(root, "run-20")).toMatchObject({ state: "unknown", note: expect.stringMatching(/^unknown — machine may be running: .*has not written for 600 s/) });
+    record("run-21", hostname(), ago(600));
+    expect(jobRunStatus(root, "run-21").state).toBe("unknown");
+    // a fresh heartbeat: another studio process still holds it
+    record("run-22", "another-studio", ago(5));
+    expect(jobRunStatus(root, "run-22")).toMatchObject({ state: "running", note: expect.stringMatching(/another studio process \(pid \d+ on another-studio.*5 s ago/) });
+
+    // a run in this process writes its heartbeat while it runs
+    setJobDeps({ ...currentDeps, heartbeatSeconds: 0.1 });
+    write("chan/kits/talk/jobs/slow.job.yaml", JOB.replace("name: shout", "name: slow").replace("bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt", "sleep 2\n  bash {{kit}}/tools/up.sh {{text}} > {{out}}/{{id}}.txt"));
+    const tool = tools();
+    await tool.execute("1", { job: "slow", units: units(1), executor: "cloud-box", ...UNIT, ...HERE, ...PAID });
+    const file = join(root, ".render", "job-runs", "run-1", "run.json");
+    const first = JSON.parse(readFileSync(file, "utf-8")).heartbeat;
+    expect(first).toEqual(expect.any(String));
+    for (let i = 0; i < 100 && JSON.parse(readFileSync(file, "utf-8")).heartbeat === first; i++) await new Promise((r) => setTimeout(r, 50));
+    expect(JSON.parse(readFileSync(file, "utf-8")).heartbeat > first).toBe(true);
+    await waitForJobRun("run-1");
+  });
+
 
   it("an estimate past the budget is refused before any machine starts", async () => {
     mkdirSync(seriesPath(root, "chan", "ser"), { recursive: true });
