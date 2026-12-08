@@ -17,10 +17,10 @@ role: heavy-cpu
 planner: { unit: stills-video }
 estimate: { startSeconds: 120, unitSeconds: 20 }
 params:
-  video: { required: true, description: "The video, relative to the unit's folder" }
-  every: { default: 2, description: "Seconds between two stills" }
-  format: { default: jpg, description: "png or jpg" }
-  width: { default: 1280, description: "The stills' width in pixels (the height follows)" }
+  video: { type: string, required: true, description: "The video, relative to the unit's folder" }
+  every: { type: number, default: 2, min: 0.1, max: 600, description: "Seconds between two stills" }
+  format: { type: enum, values: [png, jpg], default: jpg }
+  width: { type: integer, default: 1280, min: 16, max: 7680, description: "The stills' width in pixels (the height follows)" }
 kitRoot: ".."
 install:
   apt: [python3-opencv]

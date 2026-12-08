@@ -59,7 +59,7 @@ planner: { unit: shout-line, amount: lines }
 estimate: { startSeconds: 120, unitSeconds: 6 }
 params:
   text: { required: true }
-  lines: { default: 1 }
+  lines: { type: integer, default: 1, min: 1 }
 kitRoot: ".."
 install:
   kit: [tools/up.sh]
@@ -178,6 +178,8 @@ describe("declarations: found by name, checked", () => {
     const read = (f: string) => parseJob(loadYaml(readFileSync(join(STUDIO_JOBS_DIR, f), "utf-8")), f);
     const lp = read("liveportrait-video.job.yaml");
     expect(lp).toMatchObject({ role: "heavy-gpu", planner: { unit: "liveportrait-video-second", amount: "seconds" }, inputs: ["{{source}}", "{{driving}}"] });
+    // typed params: what counts the planner's units is a number, a choice an enum
+    expect(lp.params).toMatchObject({ seconds: { type: "number" }, crop: { type: "enum", values: ["yes", "no"] }, source: { type: "string", required: true } });
     // a kit tool on the CPU, not a studio engine again (those run through their own tools, with `machine`)
     const stills = read("examples/stills.job.yaml");
     expect(stills).toMatchObject({ role: "heavy-cpu", planner: { unit: "stills-video" }, kitRoot: "..", parallelism: { cpusPerProcess: 2 } });

@@ -40,10 +40,10 @@ export {
 } from "./image-builder.js";
 export {
   checkRented, COMMAND_PLACEHOLDERS, doubleQuoted, envName, FINAL_PLACEHOLDERS, fill, globBase, globToRegExp, INSTALL_PLACEHOLDERS, installFingerprint, installScript, JOB_ROLES,
-  lanesFor, paramShell, paramVariable, parseFacts, parseJob, placeholdersIn, placeholdersInQuotes, PROBE_COMMAND, pullScript, realCores, relativeFolder, remotePath,
+  lanesFor, PARAM_TYPES, paramShell, paramValueProblem, paramVariable, parseFacts, parseJob, placeholderContexts, placeholdersIn, placeholdersInQuotes, PROBE_COMMAND, pullScript, realCores, relativeFolder, remotePath,
   rentedProblems, runScript, safeGlob, selectedBy, STREAM_MODES, unitAmount, unitCommand, unitInputs, unitParams,
   type JobDeclaration, type JobDownload, type JobInstall, type JobOutput, type JobParallelism, type JobParam, type JobRole, type JobService, type Lanes,
-  type MachineFacts, type RunPaths, type StreamMode, type UnitRequest,
+  type MachineFacts, type ParamType, type PlaceholderContext, type RunPaths, type StreamMode, type UnitRequest,
 } from "./jobs.js";
 export {
   defaultJobShell, defaultKitBoundary, insideFolder, localShellExec, prepareBatch, runJobOn, selectFiles, splitStreams, uniquePath,

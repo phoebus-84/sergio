@@ -14,7 +14,10 @@
 //   name: cpu-long
 //   role: heavy-cpu                      # heavy-cpu | heavy-gpu
 //   planner: { unit: cpu-long-video-minute, amount: minutes }
-//   params: { minutes: { default: 90 }, cycles: { required: true } }
+//   params:                              # string (default) | integer | number | enum
+//     minutes: { type: number, default: 90, min: 1 }
+//     cycles: { type: integer, required: true, min: 1 }
+//     preset: { type: enum, values: [fast, slow], default: fast }
 //   install:
 //     apt: [python3-opencv]              # only on a rented machine; elsewhere checked, never installed
 //     pip: [numpy]                       # into the job's own venv, anywhere
@@ -38,6 +41,16 @@
 // variable, so a value with $(…) or quotes is only ever text. A placeholder
 // inside quotes is refused (in double quotes it would come out unquoted, in
 // single quotes not at all).
+//
+// Bash still runs code from a variable's text in one case: an array element,
+// name[…], read where bash evaluates a number or a variable's name ($(( )),
+// (( )), [[ -gt ]], let, declare -i, ${s:offset}, printf -v, read, test -v,
+// ${!x}): what is in the brackets is expanded, $(…) included. So every
+// param has a type, and every unit's values are checked against it before
+// anything starts: an integer or a number is digits, an enum one of its
+// plain words, and a string never holds name[ (nor NUL). A string param's
+// placeholder is also refused where bash evaluates a number or a name, so a
+// declaration that wants arithmetic declares the param a number.
 //
 // kitRoot stays inside the folder a declaration may reach (its own, or the
 // kit or channel holding its jobs/ folder): job-run.ts checks it.
@@ -112,10 +125,23 @@ export interface JobParallelism {
   maxProcesses?: number;
 }
 
+/** What a param's value may be: checked for every unit before anything starts. */
+export const PARAM_TYPES = ["string", "integer", "number", "enum"] as const;
+export type ParamType = (typeof PARAM_TYPES)[number];
+
 export interface JobParam {
   description?: string;
+  /** string (default): any text but name[…] and NUL; integer and number: digits, within min and max; enum: one of `values`. */
+  type: ParamType;
   default?: string;
   required: boolean;
+  /** integer and number: the smallest and largest value. */
+  min?: number;
+  max?: number;
+  /** enum: the values it may take, plain words. */
+  values?: string[];
+  /** string: the most characters. */
+  maxLength?: number;
 }
 
 export interface JobDeclaration {
@@ -149,6 +175,14 @@ const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}/g;
 const GLOB_SAFE = /^!?[A-Za-z0-9_./*?{},+[\]@%=-]+$/;
 const PACKAGE = /^[A-Za-z0-9][A-Za-z0-9._+:<>=!~,[\]-]*$/;
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const INTEGER = /^-?[0-9]+$/;
+const DECIMAL = /^-?[0-9]+(\.[0-9]+)?$/;
+const ENUM_VALUE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+/** name[ : where bash evaluates a number or a variable's name, what follows in the brackets is expanded, and $(…) there runs. */
+const ARRAY_ELEMENT = /[A-Za-z_][A-Za-z0-9_]*\[/;
+/** Types whose values are only digits or plain words: they may stand where bash evaluates a number or a name. */
+const ARITHMETIC_SAFE: ReadonlySet<ParamType> = new Set(["integer", "number", "enum"]);
+const PARAM_FIELDS = new Set(["description", "type", "default", "required", "min", "max", "values", "maxLength"]);
 
 const TOP = new Set(["name", "description", "role", "planner", "estimate", "params", "install", "kitRoot", "inputs", "command", "outputs", "parallelism", "final", "version"]);
 const INSTALL = new Set(["apt", "pip", "python", "venv", "systemSitePackages", "downloads", "git", "run", "kit", "env", "threadsPerProcess", "check", "services"]);
@@ -161,6 +195,27 @@ const own = (o: Record<string, unknown>) => Object.keys(o).filter((k) => !k.star
 /** The placeholders a text names. */
 export function placeholdersIn(text: string): string[] {
   return [...text.matchAll(PLACEHOLDER)].map((m) => m[1]!);
+}
+
+const shown = (value: string) => JSON.stringify(value.length > 80 ? `${value.slice(0, 80)}…` : value);
+
+/** What is wrong with a param's value for its type, or undefined when it may be used. */
+export function paramValueProblem(spec: Pick<JobParam, "type" | "min" | "max" | "values" | "maxLength">, value: string): string | undefined {
+  if (spec.type === "integer" && !INTEGER.test(value)) return `a whole number, not ${shown(value)}`;
+  if (spec.type === "number" && !DECIMAL.test(value)) return `a number (digits, a leading - and a decimal point at most), not ${shown(value)}`;
+  if (spec.type === "integer" || spec.type === "number") {
+    const n = Number(value);
+    if (spec.min !== undefined && n < spec.min) return `at least ${spec.min}, not ${value}`;
+    if (spec.max !== undefined && n > spec.max) return `at most ${spec.max}, not ${value}`;
+    return undefined;
+  }
+  if (spec.type === "enum") return spec.values?.includes(value) ? undefined : `one of ${(spec.values ?? []).join(", ")}, not ${shown(value)}`;
+  if (value.includes("\0")) return "text without a NUL character";
+  if (ARRAY_ELEMENT.test(value)) {
+    return `${shown(value)} reads as an array element (name[…]): bash runs what is in the brackets wherever it evaluates a number or a name, so a param never holds one`;
+  }
+  if (spec.maxLength !== undefined && value.length > spec.maxLength) return `at most ${spec.maxLength} characters, not ${value.length}`;
+  return undefined;
 }
 
 /** Whether a relative glob or path stays inside its folder and is safe to put unquoted on a remote command line. */
@@ -181,24 +236,74 @@ export function paramVariable(name: string): string {
   return `SJ_P_${name.replace(/-/g, "_")}`;
 }
 
+/** Where a placeholder stands when bash would do more with its value than pass it as one word. */
+export type PlaceholderContext = '"' | "'" | "$(( ))" | "(( ))" | "$[ ]" | "[[ ]]" | "${ }" | "let" | "eval";
+
+const COMMAND_WORDS = new Set(["let", "eval"]);
+const KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "time", "!"]);
+
 /**
- * The placeholders a shell text puts inside quotes: inside double quotes a
- * filled value would expand unquoted, inside single quotes not at all.
- * `$(…)` and backticks open a fresh command inside double quotes; backslashes
- * and comments are followed.
+ * Where a shell text puts its placeholders: inside double or single quotes
+ * (a filled value would expand unquoted, or not at all), and inside the
+ * places bash evaluates a value as a number or a name (arithmetic, [[ ]],
+ * ${ }, the arguments of let and eval). `$(…)` and backticks open a fresh
+ * command, also inside those; backslashes and comments are followed. A
+ * placeholder in plain words is not listed.
  */
-export function placeholdersInQuotes(text: string): { name: string; quote: '"' | "'" }[] {
-  type Frame = { kind: "cmd" | "dq"; close?: ")" | "`"; depth: number };
+export function placeholderContexts(text: string): { name: string; context: PlaceholderContext }[] {
+  type Frame =
+    | { kind: "cmd"; close?: ")" | "`"; depth: number; word?: "let" | "eval" }
+    | { kind: "dq" }
+    | { kind: "arith"; context: "$(( ))" | "(( ))"; depth: number }
+    | { kind: "bracket"; depth: number }
+    | { kind: "test" }
+    | { kind: "brace"; depth: number };
   const stack: Frame[] = [{ kind: "cmd", depth: 0 }];
-  const found: { name: string; quote: '"' | "'" }[] = [];
+  const found: { name: string; context: PlaceholderContext }[] = [];
   const ph = new RegExp(PLACEHOLDER.source, "y");
+  const special = (f: Frame): PlaceholderContext | undefined =>
+    f.kind === "arith" ? f.context : f.kind === "bracket" ? "$[ ]" : f.kind === "test" ? "[[ ]]" : f.kind === "brace" ? "${ }" : undefined;
+  /** The contexts of a placeholder here: its quote, and the evaluating place it is in (up to the command holding it). */
+  const contextsHere = (quote?: '"' | "'"): PlaceholderContext[] => {
+    const out: PlaceholderContext[] = [];
+    const top = stack[stack.length - 1]!;
+    if (quote) out.push(quote);
+    else if (top.kind === "dq") out.push('"');
+    for (let k = stack.length - 1; k >= 0; k--) {
+      const f = stack[k]!;
+      if (f.kind === "cmd") {
+        if (out.length === (quote || top.kind === "dq" ? 1 : 0) && f.word) out.push(f.word);
+        break;
+      }
+      const c = special(f);
+      if (c) {
+        out.push(c);
+        break;
+      }
+    }
+    return out;
+  };
+  const singleQuoted = (i: number): number => {
+    const end = text.indexOf("'", i + 1);
+    const span = text.slice(i + 1, end === -1 ? text.length : end);
+    for (const p of placeholdersIn(span)) for (const context of contextsHere("'")) found.push({ name: p, context });
+    return end === -1 ? text.length : end;
+  };
+  /** Whether a word starting at i is where a command's name stands. */
+  const commandPosition = (i: number): boolean => {
+    let j = i - 1;
+    while (j >= 0 && (text[j] === " " || text[j] === "\t")) j--;
+    if (j < 0 || "\n;&|({".includes(text[j]!)) return true;
+    const before = /([A-Za-z!]+)$/.exec(text.slice(0, j + 1));
+    return !!before && KEYWORDS.has(before[1]!) && commandPosition(j + 1 - before[1]!.length);
+  };
   for (let i = 0; i < text.length; i++) {
     const top = stack[stack.length - 1]!;
     const c = text[i]!;
     ph.lastIndex = i;
     const m = ph.exec(text);
     if (m) {
-      if (top.kind === "dq") found.push({ name: m[1]!, quote: '"' });
+      for (const context of contextsHere()) found.push({ name: m[1]!, context });
       i += m[0].length - 1;
       continue;
     }
@@ -206,8 +311,23 @@ export function placeholdersInQuotes(text: string): { name: string; quote: '"' |
       i++;
       continue;
     }
+    if (c === "$" && text.startsWith("((", i + 1)) {
+      stack.push({ kind: "arith", context: "$(( ))", depth: 0 });
+      i += 2;
+      continue;
+    }
     if (c === "$" && text[i + 1] === "(") {
       stack.push({ kind: "cmd", close: ")", depth: 0 });
+      i++;
+      continue;
+    }
+    if (c === "$" && text[i + 1] === "[") {
+      stack.push({ kind: "bracket", depth: 0 });
+      i++;
+      continue;
+    }
+    if (c === "$" && text[i + 1] === "{") {
+      stack.push({ kind: "brace", depth: 0 });
       i++;
       continue;
     }
@@ -221,21 +341,74 @@ export function placeholdersInQuotes(text: string): { name: string; quote: '"' |
       continue;
     }
     if (c === "'") {
-      const end = text.indexOf("'", i + 1);
-      const span = text.slice(i + 1, end === -1 ? text.length : end);
-      for (const p of placeholdersIn(span)) found.push({ name: p, quote: "'" });
-      i = end === -1 ? text.length : end;
-    } else if (c === '"') stack.push({ kind: "dq", depth: 0 });
-    else if (c === "#" && (i === 0 || /\s/.test(text[i - 1]!))) {
+      i = singleQuoted(i);
+      continue;
+    }
+    if (c === '"') {
+      stack.push({ kind: "dq" });
+      continue;
+    }
+    if (top.kind === "arith") {
+      if (c === "(") top.depth++;
+      else if (c === ")") {
+        if (top.depth > 0) top.depth--;
+        else if (text[i + 1] === ")") {
+          stack.pop();
+          i++;
+        }
+      }
+      continue;
+    }
+    if (top.kind === "bracket") {
+      if (c === "[") top.depth++;
+      else if (c === "]") {
+        if (top.depth > 0) top.depth--;
+        else stack.pop();
+      }
+      continue;
+    }
+    if (top.kind === "test") {
+      if (c === "]" && text[i + 1] === "]") {
+        stack.pop();
+        i++;
+      }
+      continue;
+    }
+    if (top.kind === "brace") {
+      if (c === "{") top.depth++;
+      else if (c === "}") {
+        if (top.depth > 0) top.depth--;
+        else stack.pop();
+      }
+      continue;
+    }
+    // a command
+    if (c === "#" && (i === 0 || /\s/.test(text[i - 1]!))) {
       const end = text.indexOf("\n", i);
-      i = end === -1 ? text.length : end;
+      i = end === -1 ? text.length : end - 1;
+    } else if (c === "(" && text[i + 1] === "(") {
+      stack.push({ kind: "arith", context: "(( ))", depth: 0 });
+      i++;
+    } else if (c === "[" && text[i + 1] === "[" && commandPosition(i)) {
+      stack.push({ kind: "test" });
+      i++;
     } else if (c === "(") top.depth++;
     else if (c === ")") {
       if (top.depth > 0) top.depth--;
       else if (top.close === ")" && stack.length > 1) stack.pop();
+    } else if ("\n;&|".includes(c)) delete top.word;
+    else if (/[a-z]/.test(c) && (i === 0 || !/[A-Za-z0-9_]/.test(text[i - 1]!)) && commandPosition(i)) {
+      const word = /^[a-z]+/.exec(text.slice(i))![0];
+      if (COMMAND_WORDS.has(word) && /^\s/.test(text.slice(i + word.length))) top.word = word as "let" | "eval";
+      i += word.length - 1;
     }
   }
   return found;
+}
+
+/** The placeholders a shell text puts inside quotes: inside double quotes a filled value would expand unquoted, inside single quotes not at all. */
+export function placeholdersInQuotes(text: string): { name: string; quote: '"' | "'" }[] {
+  return placeholderContexts(text).flatMap(({ name, context }) => (context === '"' || context === "'" ? [{ name, quote: context }] : []));
 }
 
 /**
@@ -295,7 +468,7 @@ export function parseJob(value: unknown, where = "job"): JobDeclaration {
 
   // params
   const params: Record<string, JobParam> = {};
-  if (value.params !== undefined && !isObject(value.params)) at("params", "a map of param name to { description?, default?, required? }");
+  if (value.params !== undefined && !isObject(value.params)) at("params", "a map of param name to { type?, description?, default?, required?, … }");
   else if (isObject(value.params)) {
     for (const [p, raw] of Object.entries(value.params)) {
       if (p.startsWith("$")) continue;
@@ -304,18 +477,48 @@ export function parseJob(value: unknown, where = "job"): JobDeclaration {
       if (RESERVED.has(p)) at(path, `"${p}" is a placeholder of every job; name the param otherwise`);
       const spec = raw === null ? {} : raw;
       if (!isObject(spec)) {
-        at(path, "{ description?, default?, required? }");
+        at(path, "{ type?, description?, default?, required?, min?, max?, values?, maxLength? }");
         continue;
       }
-      for (const k of own(spec)) if (!["description", "default", "required"].includes(k)) at(`${path}.${k}`, "unknown field");
+      for (const k of own(spec)) if (!PARAM_FIELDS.has(k)) at(`${path}.${k}`, "unknown field");
+      const type = (spec.type ?? "string") as ParamType;
+      if (!PARAM_TYPES.includes(type)) {
+        at(`${path}.type`, `one of ${PARAM_TYPES.join(", ")}`);
+        continue;
+      }
+      const param: JobParam = { type, required: spec.required === true };
+      if (typeof spec.description === "string") param.description = spec.description;
+      if (spec.required !== undefined && typeof spec.required !== "boolean") at(`${path}.required`, "true or false");
+      for (const bound of ["min", "max"] as const) {
+        if (spec[bound] === undefined) continue;
+        if (type !== "integer" && type !== "number") at(`${path}.${bound}`, "only an integer or a number has bounds");
+        else if (typeof spec[bound] !== "number" || !Number.isFinite(spec[bound])) at(`${path}.${bound}`, "a number");
+        else param[bound] = spec[bound] as number;
+      }
+      if (param.min !== undefined && param.max !== undefined && param.min > param.max) at(path, `min is above max (${param.min} > ${param.max})`);
+      if (type === "enum") {
+        if (!Array.isArray(spec.values) || spec.values.length === 0) at(`${path}.values`, "an enum lists its values: [a, b, …]");
+        else {
+          param.values = [];
+          spec.values.forEach((v, i) => {
+            if ((typeof v !== "string" && typeof v !== "number") || !ENUM_VALUE.test(String(v))) at(`${path}.values[${i}]`, "a plain word (letters, digits, '.', '_', '+' or '-')");
+            else param.values!.push(String(v));
+          });
+        }
+      } else if (spec.values !== undefined) at(`${path}.values`, "only an enum has values");
+      if (spec.maxLength !== undefined) {
+        if (type !== "string") at(`${path}.maxLength`, "only a string has a maxLength");
+        else if (!Number.isInteger(spec.maxLength) || (spec.maxLength as number) < 1) at(`${path}.maxLength`, "a whole number ≥ 1");
+        else param.maxLength = spec.maxLength as number;
+      }
       const def = spec.default;
       if (def !== undefined && typeof def !== "string" && typeof def !== "number") at(`${path}.default`, "a string or a number");
-      if (spec.required !== undefined && typeof spec.required !== "boolean") at(`${path}.required`, "true or false");
-      params[p] = {
-        ...(typeof spec.description === "string" ? { description: spec.description } : {}),
-        ...(def !== undefined && (typeof def === "string" || typeof def === "number") ? { default: String(def) } : {}),
-        required: spec.required === true,
-      };
+      else if (def !== undefined) {
+        const problem = paramValueProblem(param, String(def));
+        if (problem) at(`${path}.default`, problem);
+        else param.default = String(def);
+      }
+      params[p] = param;
     }
   }
   const variables = new Map<string, string>();
@@ -324,12 +527,16 @@ export function parseJob(value: unknown, where = "job"): JobDeclaration {
     if (variables.has(v)) at(`params.${p}`, `"${p}" and "${variables.get(v)}" are the same shell variable (${v}); rename one`);
     else variables.set(v, p);
   }
+  // a placeholder in quotes, or a text param where bash evaluates a number or a name
   const unquoted = (text: string, path: string) => {
     const seen = new Set<string>();
-    for (const { name: p, quote } of placeholdersInQuotes(text)) {
-      if (seen.has(p + quote)) continue;
-      seen.add(p + quote);
-      at(path, `{{${p}}} is inside ${quote === '"' ? "double" : "single"} quotes: put it outside them (a placeholder is already one quoted word)`);
+    for (const { name: p, context } of placeholderContexts(text)) {
+      if (seen.has(p + context)) continue;
+      seen.add(p + context);
+      if (context === '"' || context === "'") at(path, `{{${p}}} is inside ${context === '"' ? "double" : "single"} quotes: put it outside them (a placeholder is already one quoted word)`);
+      else if (Object.hasOwn(params, p) && !ARITHMETIC_SAFE.has(params[p]!.type)) {
+        at(path, `{{${p}}} is inside ${context}, where bash reads a value as a number or a name and can run what is in it: declare ${p} an integer, a number or an enum, or keep it out of ${context}`);
+      }
     }
   };
   const known = (allowed: readonly string[], text: string, path: string, withParams = true) => {
@@ -347,6 +554,9 @@ export function parseJob(value: unknown, where = "job"): JobDeclaration {
       const unit = str(value.planner.unit, "planner.unit");
       const amount = str(value.planner.amount, "planner.amount", false);
       if (amount && !Object.hasOwn(params, amount)) at("planner.amount", `"${amount}" is not one of the job's params`);
+      else if (amount && params[amount]!.type !== "integer" && params[amount]!.type !== "number") {
+        at("planner.amount", `"${amount}" counts the planner's units: declare it an integer or a number`);
+      }
       planner = { unit: unit ?? name, ...(amount ? { amount } : {}) };
     }
   }
@@ -573,7 +783,7 @@ export interface UnitRequest {
   params?: Record<string, string | number>;
 }
 
-/** A unit's params with the declaration's defaults, or every problem at once. */
+/** A unit's params with the declaration's defaults, each checked against its type, or every problem at once. */
 export function unitParams(job: JobDeclaration, unit: UnitRequest): Record<string, string> {
   const problems: string[] = [];
   if (!NAME.test(unit.id)) problems.push(`id "${unit.id}": letters, digits, '.', '_' or '-', not starting with '.'`);
@@ -586,7 +796,12 @@ export function unitParams(job: JobDeclaration, unit: UnitRequest): Record<strin
       if (spec.required) problems.push(`param ${k}: required`);
       continue;
     }
-    if (typeof v !== "string" && typeof v !== "number") problems.push(`param ${k}: a string or a number`);
+    if (typeof v !== "string" && typeof v !== "number") {
+      problems.push(`param ${k}: a string or a number`);
+      continue;
+    }
+    const problem = paramValueProblem(spec, String(v));
+    if (problem) problems.push(`param ${k}: ${problem}`);
     else out[k] = String(v);
   }
   // A param that names an input is a path inside the unit's folder.

@@ -200,6 +200,38 @@ test("a param with $( ), quotes and spaces is only text, here as on any machine"
   assert.doesNotMatch(readFileSync(path.join(outputDir, "ls.txt"), "utf-8"), /pwned/);
 });
 
+test("hostile values never run: a number is digits before anything starts, and text stays text even where a command counts with it", { skip }, async () => {
+  const marks = tmp();
+  const mark = (n: string) => path.join(marks, n);
+  // the review's command, its param an integer: a value that is not digits never reaches a machine
+  const counted = parseJob({
+    name: "count", role: "heavy-cpu", params: { n: { type: "integer", min: 0 } }, install: {}, inputs: [],
+    command: "for i in $(seq 1 $(( {{n}} + 0 ))); do :; done; [[ {{n}} -gt 0 ]]\necho {{n}} > {{out}}/n.txt", outputs: ["*.txt"],
+  });
+  for (const n of [`a[$(touch ${mark("a")})]`, "a[`id`]", "1;id", "1\nid"]) {
+    assert.throws(() => prepareBatch(counted, tmp(), [{ id: "u", dir: tmp(), outputDir: tmp(), params: { n } }]), /param n: a whole number/);
+  }
+  const m = machine();
+  const target: JobTarget = { name: "box", kind: "here", exec: m.exec, destination: "local", system: false };
+  const out = tmp();
+  const ok = await runJobOn(target, prepareBatch(counted, tmp(), [{ id: "u", dir: tmp(), outputDir: out, params: { n: 3 } }]), { runId: "r0", staging: tmp(), pollSeconds: 0.1 });
+  assert.equal(ok.units[0]!.ok, true, ok.units[0]!.log);
+  assert.equal(readFileSync(path.join(out, "n.txt"), "utf-8").trim(), "3");
+
+  // text copied into a variable the command then counts with: bash cannot run any of it
+  const job = parseJob({
+    name: "indirect", role: "heavy-cpu", params: { t: { required: true } }, install: {}, inputs: [],
+    command: "echo {{t}} > {{out}}/t.txt\nv={{t}}\necho $(( v + 0 )) > {{out}}/n.txt", outputs: ["*.txt"], parallelism: { processes: 2 },
+  });
+  assert.throws(() => prepareBatch(job, tmp(), [{ id: "u", dir: tmp(), outputDir: tmp(), params: { t: `a[$(touch ${mark("b")})]` } }]), /reads as an array element/);
+  const values = [`$(touch ${mark("c")})`, `\`touch ${mark("d")}\``, `1; touch ${mark("e")}`, `1\ntouch ${mark("f")}`, `x=$(touch ${mark("g")})`, `a [$(touch ${mark("h")})]`];
+  const units = values.map((t, i) => ({ id: `u${i}`, dir: tmp(), outputDir: tmp(), params: { t } }));
+  const result = await runJobOn(target, prepareBatch(job, tmp(), units), { runId: "r1", staging: tmp(), pollSeconds: 0.1 });
+  assert.equal(result.units.length, values.length);
+  units.forEach((u, i) => assert.equal(readFileSync(path.join(u.outputDir, "t.txt"), "utf-8").replace(/\n$/, ""), values[i]));
+  assert.deepEqual(readdirSync(marks), [], "a value ran as a command");
+});
+
 test("the kit's folder stays inside its kit (or an explicit boundary), the units' inside their root", () => {
   const lib = unitDir({ "chan/kits/k/tools/gen.py": "", "chan/kits/k/jobs/x.job.yaml": "", "chan/secret.txt": "s" });
   const jobs = path.join(lib, "chan", "kits", "k", "jobs");

@@ -10,7 +10,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { test } from "node:test";
 import {
-  checkRented, doubleQuoted, fileSink, globBase, placeholdersInQuotes, relativeFolder, rentedProblems, lanesFor, MachineError, memorySink, parseFacts, parseJob, pullScript, realCores, runScript, selectedBy, selectFiles, splitStreams,
+  checkRented, doubleQuoted, fileSink, globBase, paramValueProblem, placeholderContexts, placeholdersInQuotes, relativeFolder, rentedProblems, lanesFor, MachineError, memorySink, parseFacts, parseJob, pullScript, realCores, runScript, selectedBy, selectFiles, splitStreams,
   tarStream, TarReader, uniquePath, unitAmount, unitCommand, unitInputs, unitParams, installScript,
 } from "../src/index.js";
 
@@ -37,7 +37,7 @@ test("a declaration: defaults filled, nothing about a machine in it", () => {
   assert.equal(job.kitRoot, ".");
   assert.deepEqual(job.outputs, [{ glob: "**/*.flac", keep: true, stream: "end", remove: false }]);
   assert.deepEqual(job.parallelism, { processes: 2 });
-  assert.deepEqual(job.params.seconds, { default: "180", required: false });
+  assert.deepEqual(job.params.seconds, { type: "string", default: "180", required: false });
   // the planner unit defaults to the job's name
   assert.equal(parseJob({ ...BASE, planner: undefined }).planner.unit, "songs");
 });
@@ -76,7 +76,7 @@ test("unit params: defaults, required, unknown, and a param that names an input 
   assert.throws(() => unitParams(job, { id: "s1", params: { config: "../../etc/passwd" } }), /must be a relative path inside the unit's folder/);
   assert.throws(() => unitParams(job, { id: ".hidden", params: { config: "a.json" } }), /id "\.hidden"/);
   assert.deepEqual(unitInputs(job, { config: "cfg/a.json" }), ["cfg/a.json"]);
-  const minutes = parseJob({ ...BASE, planner: { unit: "cpu-long-video-minute", amount: "seconds" } });
+  const minutes = parseJob({ ...BASE, params: { ...BASE.params, seconds: { type: "number", default: 180 } }, planner: { unit: "cpu-long-video-minute", amount: "seconds" } });
   assert.equal(unitAmount(minutes, { seconds: "90" }), 90);
   assert.throws(() => unitAmount(minutes, { seconds: "lots" }), /must be a positive number/);
   assert.equal(unitAmount(job, {}), 1);
@@ -108,6 +108,101 @@ test("a placeholder inside quotes is refused: a value with $(…) is never run",
   assert.ok(lines.includes('echo "${SJ_P_title}" > "$SJ_OUT"/t.txt'), script);
   // two params that would be one shell variable
   assert.throws(() => parseJob({ ...BASE, params: { ...BASE.params, "a-b": {}, a_b: {} } }), /are the same shell variable \(SJ_P_a_b\)/);
+});
+
+test("a param has a type (string by default, integer, number, enum) with bounds; the declaration's own defaults are checked", () => {
+  const job = parseJob({
+    ...BASE,
+    planner: { unit: "ace-song", amount: "seconds" },
+    params: {
+      config: { required: true },
+      seconds: { type: "number", default: 180, min: 1, max: 600 },
+      takes: { type: "integer", default: 2, min: 1 },
+      preset: { type: "enum", values: ["fast", "slow", 7], default: "fast" },
+      title: { type: "string", maxLength: 20 },
+    },
+  });
+  assert.deepEqual(job.params.seconds, { type: "number", default: "180", required: false, min: 1, max: 600 });
+  assert.deepEqual(job.params.takes, { type: "integer", default: "2", required: false, min: 1 });
+  assert.deepEqual(job.params.preset, { type: "enum", values: ["fast", "slow", "7"], default: "fast", required: false });
+  assert.deepEqual(job.params.title, { type: "string", required: false, maxLength: 20 });
+  assert.throws(() => parseJob({
+    ...BASE,
+    params: {
+      config: { required: true },
+      a: { type: "float" }, b: { type: "enum" }, c: { type: "enum", values: ["a b", "$(x)"] }, d: { type: "string", min: 1 },
+      e: { type: "integer", default: "a[$(touch /tmp/x)]" }, f: { type: "enum", values: ["x"], default: "y" }, g: { type: "integer", maxLength: 3 },
+      h: { type: "number", min: 5, max: 1 }, i: { default: "x[$(id)]" },
+    },
+  }), (e: unknown) => {
+    assert.ok(e instanceof MachineError && e.code === "bad-job");
+    for (const said of [
+      "params.a.type: one of string, integer, number, enum", "params.b.values: an enum lists its values", 'params.c.values[0]: a plain word', 'params.c.values[1]: a plain word',
+      "params.d.min: only an integer or a number has bounds", 'params.e.default: a whole number', 'params.f.default: one of x', "params.g.maxLength: only a string",
+      "params.h: min is above max", 'params.i.default: "x[$(id)]" reads as an array element',
+    ]) assert.ok(e.message.includes(said), `missing "${said}" in ${e.message}`);
+    return true;
+  });
+  // the param that counts the planner's units is a number
+  assert.throws(() => parseJob({ ...BASE, planner: { unit: "ace-song", amount: "config" } }), /planner\.amount: "config" counts the planner's units: declare it an integer or a number/);
+});
+
+test("every unit's values are checked against their types before anything starts; no value can read as code", () => {
+  const job = parseJob({
+    ...BASE,
+    params: {
+      config: { required: true },
+      seconds: { type: "number", min: 0.5, max: 600, default: 180 },
+      takes: { type: "integer", min: 1, max: 10, default: 2 },
+      preset: { type: "enum", values: ["fast", "slow"], default: "fast" },
+      title: { type: "string", maxLength: 40 },
+    },
+  });
+  const unit = (params: Record<string, string | number>) => unitParams(job, { id: "u", params: { config: "a.json", ...params } });
+  assert.deepEqual(unit({ seconds: 2.5, takes: "3", preset: "slow" }), { config: "a.json", seconds: "2.5", takes: "3", preset: "slow" });
+  for (const [params, said] of [
+    [{ takes: "a[$(touch /tmp/x)]" }, /param takes: a whole number, not "a\[\$\(touch \/tmp\/x\)\]"/],
+    [{ takes: 2.5 }, /param takes: a whole number/],
+    [{ takes: 11 }, /param takes: at most 10, not 11/],
+    [{ seconds: "1e3" }, /param seconds: a number \(digits/],
+    [{ seconds: "0x10" }, /param seconds: a number/],
+    [{ seconds: "3 ; touch /tmp/x" }, /param seconds: a number/],
+    [{ seconds: 0.1 }, /param seconds: at least 0\.5, not 0\.1/],
+    [{ preset: "medium" }, /param preset: one of fast, slow, not "medium"/],
+    [{ title: "x".repeat(41) }, /param title: at most 40 characters, not 41/],
+    [{ title: "a[$(id)]" }, /param title: "a\[\$\(id\)\]" reads as an array element \(name\[…\]\)/],
+    [{ title: " ok a[`id`]" }, /reads as an array element/],
+    [{ title: "x\u0000y" }, /param title: text without a NUL character/],
+  ] as const) assert.throws(() => unit(params as Record<string, string | number>), (e: unknown) => e instanceof MachineError && e.code === "bad-unit" && said.test(e.message), JSON.stringify(params));
+  // text that only looks like shell stays text: the assignment is single-quoted, the expansion double-quoted
+  for (const title of ["$(touch /tmp/x)", "`touch /tmp/x`", "a; touch /tmp/x", "a\ntouch /tmp/x", "it's \"q\"", "[draft] a [1]", "a=1"]) {
+    assert.equal(unit({ title }).title, title);
+  }
+  assert.equal(paramValueProblem({ type: "integer", required: false }, "-3"), undefined);
+  assert.equal(paramValueProblem({ type: "number", required: false }, "-3.25"), undefined);
+});
+
+test("a text param is refused where bash reads a value as a number or a name: $(( )), (( )), $[ ], [[ ]], ${ }, let, eval", () => {
+  const params = { config: { required: true }, n: { type: "integer" }, p: { type: "enum", values: ["yes", "no"] }, t: {} };
+  const job = (command: string, final?: string) => parseJob({ ...BASE, params, command, ...(final ? { final: { command: final } } : {}) });
+  // the review's command: an untyped (text) param in arithmetic and in [[ ]]
+  assert.throws(() => parseJob({ ...BASE, params: { config: { required: true }, n: {} }, command: "for i in $(seq 1 $(( {{n}} + 0 ))); do :; done; [[ {{n}} -gt 0 ]]" }),
+    /command: \{\{n\}\} is inside \$\(\( \)\), where bash reads a value as a number or a name.*declare n an integer, a number or an enum.*\{\{n\}\} is inside \[\[ \]\]/s);
+  for (const [command, context] of [
+    ["echo $(( {{t}} + 1 ))", "$(( ))"], ["(( {{t}} > 1 )) && echo", "(( ))"], ["echo $[ {{t}} ]", "$[ ]"], ["[[ {{t}} == x ]] || true", "[[ ]]"],
+    ['s=abc; echo "${s:{{t}}}"', "${ }"], ["let x={{t}}", "let"], ["true; eval {{t}}", "eval"], ['echo $(( "{{t}}" ))', "$(( ))"], ["if true; then let y={{t}}; fi", "let"],
+  ] as const) {
+    assert.throws(() => job(command), (e: unknown) => e instanceof Error && e.message.includes(`command: {{t}} is inside ${context}`), command);
+    assert.throws(() => job("true", command), (e: unknown) => e instanceof Error && e.message.includes(`final.command: {{t}} is inside ${context}`), `final: ${command}`);
+  }
+  // integers, numbers and enums may stand there; a text param as an argument, or in a command inside them, may too
+  for (const ok of [
+    "for i in $(seq 1 $(( {{n}} + 0 ))); do :; done; [[ {{n}} -gt 0 ]]", "[[ {{p}} == yes ]] && echo", "echo $(( $(wc -c < {{in}}/{{t}}) + {{n}} ))",
+    "echo {{t}} > {{out}}/t.txt; let z=1; echo let {{t}}", "x=1 # $(( {{t}} ))", "s=abc; echo ${s:-x} {{t}}",
+  ]) assert.doesNotThrow(() => job(ok), ok);
+  assert.deepEqual(placeholderContexts("a $(( {{x}} + $(b {{y}}) )); [[ {{z}} ]] ${s:{{w}}} '{{v}}' \"{{u}}\""), [
+    { name: "x", context: "$(( ))" }, { name: "z", context: "[[ ]]" }, { name: "w", context: "${ }" }, { name: "v", context: "'" }, { name: "u", context: '"' },
+  ]);
 });
 
 test("kitRoot is a relative folder; a rented machine needs a sha256 for each download and a commit for each clone", () => {
