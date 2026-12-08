@@ -308,10 +308,11 @@ test("aws: the caller's key and a shutdown timer go in through cloud-init; a shu
   assert.equal(at("--instance-initiated-shutdown-behavior"), "terminate");
   assert.ok(!launch.includes("--key-name"));
   assert.equal(at("--user-data"), '#cloud-config\nssh_authorized_keys:\n  - "ssh-ed25519 AAAA op@desk"\nruncmd:\n  - [shutdown, -h, "+75"]\n');
-  // with a key pair and no limit, no user data is needed
+  // with a key pair and no limit given, the timer is the default limit's (6 h and the margin): every machine has one
   await awsProvisioner({ run: ec2.run }).start(CPU, { machine: "c" });
   const plain = ec2.calls.filter((c) => c[2] === "run-instances").pop()!;
-  assert.ok(!plain.includes("--user-data") && plain.includes("--instance-initiated-shutdown-behavior"));
+  assert.equal(plain[plain.indexOf("--user-data") + 1], '#cloud-config\nruncmd:\n  - [shutdown, -h, "+375"]\n');
+  assert.ok(plain.includes("--instance-initiated-shutdown-behavior"));
 });
 
 test("aws: on-demand prices are per type: each type is held to maxPerHour at its own price, and recorded at it", async () => {
@@ -416,4 +417,19 @@ test("a failed clean-up keeps the start's own error, with what became of the mac
         : ec2.run(program, args, options);
   await assert.rejects(awsProvisioner({ run, sleep: noSleep }).start(CPU, { machine: "c" }),
     (e: Error) => code("lease-left")(e) && /describe-instances failed/.test(e.message) && /AWS instance i-01 in eu-north-1 could not be deleted/.test(e.message) && /no lease names it/.test(e.message));
+});
+
+test("runpod: the pod's own command ends it a margin after its time limit, so a pod nobody deletes stops billing its GPU", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  const p = runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep });
+  await p.start(GPU, { machine: "g", publicKey: "k", maxSeconds: 3600 });
+  await p.start({ ...GPU, start: "/opt/app/run.sh --serve" }, { machine: "g", publicKey: "k" });
+  const [first, second] = rp.requests.filter((r) => r.method === "POST").map((r) => r.body as { entrypoint: string[]; cmd: string[] });
+  assert.deepEqual(first!.entrypoint, ["/bin/sh", "-c"]);
+  assert.equal(first!.cmd.length, 1);
+  // the image's start script runs beside a timer; when the timer ends, so does the pod's main process
+  assert.match(first!.cmd[0]!, /^trap 'exit 0' TERM INT\n\/start\.sh &\nsleep 4500 & wait \$!\n/);
+  assert.match(second!.cmd[0]!, /\n\/opt\/app\/run\.sh --serve &\nsleep 22500 & wait/, "the block's start command, and the default limit");
+  assert.deepEqual(checkProvision({ provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1, start: "/start.sh" }, "m", BUILT_IN_PROVIDERS), []);
 });

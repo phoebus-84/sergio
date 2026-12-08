@@ -93,9 +93,12 @@ export interface StartOptions {
   /** Called the moment the instance exists, before waiting for its address: write the lease here. */
   onCreated?: (created: Created) => void | Promise<void>;
   /**
-   * The most seconds the machine is meant to live. A provider that can
-   * (AWS) gives the machine a timer of its own, a little longer, after which
-   * it powers off and is deleted even if nothing is left to delete it.
+   * The most seconds the machine is meant to live; default
+   * DEFAULT_MAX_SECONDS. Every provider gives the machine a backstop of its
+   * own, BACKSTOP_MARGIN_SECONDS later, that ends it even if the process that
+   * should delete it died: AWS powers the instance off (so terminates it);
+   * a RunPod pod's main process ends (the pod stops: no GPU billed, only its
+   * disk until it is deleted).
    */
   maxSeconds?: number;
   /**
@@ -157,6 +160,17 @@ export interface ProviderDefinition {
 }
 
 export type Providers = Readonly<Record<string, ProviderDefinition>>;
+
+/** The time limit of a machine whose caller names none: 6 hours. */
+export const DEFAULT_MAX_SECONDS = 6 * 3600;
+/** The longest time limit a machine may have: a day (a timer past about 24.8 days would fire at once). */
+export const MAX_LEASE_SECONDS = 24 * 3600;
+/**
+ * How long after its time limit a machine's own backstop ends it. The
+ * process deletes it at the limit; the backstop only acts when nothing is
+ * left to (the process died, the network went).
+ */
+export const BACKSTOP_MARGIN_SECONDS = 15 * 60;
 
 /** The prefix of every instance name this package gives, so a provider's list can tell ours apart. */
 export const NAME_PREFIX = "av-";

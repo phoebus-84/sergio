@@ -6,9 +6,10 @@
 // terminate-then-wait-until-terminated to stop.
 //
 // An instance launches with instance-initiated-shutdown-behavior=terminate:
-// powered off from inside, it is deleted. With `maxSeconds` it also gets its
-// own timer (`shutdown -h`, a little after the limit), so it ends even if the
-// process that should delete it died. SSH needs a security group that lets
+// powered off from inside, it is deleted. It also gets its own timer
+// (`shutdown -h`, a margin after its time limit, the default one when the
+// caller names none), so it ends even if the process that should delete it
+// died. SSH needs a security group that lets
 // port 22 in (checked before anything is launched) and a key: the EC2 key
 // pair `keyName`, or the caller's public key, given through cloud-init.
 
@@ -16,7 +17,7 @@ import { leftRunning, MachineError } from "../errors.js";
 import { either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  instanceName, MACHINE_TAG, realSleep, runCommand, said,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, realSleep, runCommand, said,
   type CommandRunner, type Created, type PriceQuote, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StartOptions,
   type StopTarget,
 } from "../provision.js";
@@ -72,8 +73,6 @@ const NOT_FOUND = /InvalidInstanceID\.NotFound/;
  */
 const NOT_FOUND_GRACE_MS = 120_000;
 const NOT_FOUND_POLL_MS = 10_000;
-/** Minutes past `maxSeconds` before an instance's own timer powers it off. */
-const SHUTDOWN_MARGIN_MINUTES = 15;
 
 /** Errors after which another zone, type or region may still work. */
 const NO_ROOM = /InsufficientInstanceCapacity|InsufficientCapacity|MaxSpotInstanceCountExceeded|SpotMaxPriceTooLow|InstanceLimitExceeded|VcpuLimitExceeded|Unsupported|capacity-not-available/;
@@ -97,14 +96,14 @@ function parse<T>(stdout: string): T {
 
 /**
  * The cloud-init user data: the caller's key let in for the image's user, and
- * a timer that powers the instance off (so terminates it) after `maxSeconds`
- * and a margin. Undefined when there is neither.
+ * a timer that powers the instance off (so terminates it) a margin after
+ * `maxSeconds` (default DEFAULT_MAX_SECONDS): every instance has one.
  */
-export function awsUserData(publicKey: string | undefined, maxSeconds: number | undefined): string | undefined {
+export function awsUserData(publicKey: string | undefined, maxSeconds: number = DEFAULT_MAX_SECONDS): string {
   const lines: string[] = [];
   if (publicKey) lines.push("ssh_authorized_keys:", `  - ${JSON.stringify(publicKey)}`);
-  if (maxSeconds !== undefined) lines.push("runcmd:", `  - [shutdown, -h, "+${Math.ceil(maxSeconds / 60) + SHUTDOWN_MARGIN_MINUTES}"]`);
-  return lines.length > 0 ? ["#cloud-config", ...lines, ""].join("\n") : undefined;
+  lines.push("runcmd:", `  - [shutdown, -h, "+${Math.ceil((maxSeconds + BACKSTOP_MARGIN_SECONDS) / 60)}"]`);
+  return ["#cloud-config", ...lines, ""].join("\n");
 }
 
 interface Permission {
@@ -298,7 +297,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               "--security-group-ids", ...spec.securityGroups,
               // powered off from inside (its own timer, or a shutdown), it is deleted, never kept stopped
               "--instance-initiated-shutdown-behavior", "terminate",
-              ...(userData ? ["--user-data", userData] : []),
+              "--user-data", userData,
               ...(zone ? ["--placement", `AvailabilityZone=${zone}`] : []),
               ...(market === "spot"
                 ? ["--instance-market-options", JSON.stringify({ MarketType: "spot", SpotOptions: { MaxPrice: String(spec.maxPerHour), SpotInstanceType: "one-time" } })]

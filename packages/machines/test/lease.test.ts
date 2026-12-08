@@ -298,3 +298,27 @@ test("the wait for SSH is bounded in time, not only in tries", async () => {
   assert.equal(tries, 3);
   assert.ok([...t.rp.pods.values()].every((p) => p.deleted));
 });
+
+test("every lease has a time limit: without maxSeconds the machine gets the default (6 h) as its own backstop, and the lease records it", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  await withRentedMachine(MACHINES, "cloud-cpu", async () => "ok", { ...t.options, signals });
+  const launch = t.ec2.calls.find((c) => c[2] === "run-instances")!;
+  assert.match(launch[launch.indexOf("--user-data") + 1]!, /shutdown, -h, "\+375"/, "6 h and the 15 min margin");
+  const pod = await startRented(MACHINES, "cloud-gpu", t.options);
+  assert.equal(JSON.parse(readFileSync(pod.lease.file, "utf-8")).maxSeconds, 21600);
+  const body = t.rp.requests.find((r) => r.method === "POST")!.body as { entrypoint?: string[]; cmd?: string[] };
+  assert.deepEqual(body.entrypoint, ["/bin/sh", "-c"]);
+  assert.match(body.cmd![0]!, /sleep 22500/);
+  await stopRented(MACHINES, pod.lease, t.options);
+});
+
+test("a time limit over a day is refused before anything starts (a longer timer would fire at once)", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  await assert.rejects(withRentedMachine(MACHINES, "cloud-gpu", async () => "x", { ...t.options, signals, maxSeconds: 30 * 86400 }),
+    (e: Error & { code?: string }) => e.code === "time-limit" && /at most 86400/.test(e.message));
+  await assert.rejects(startRented(MACHINES, "cloud-gpu", { ...t.options, maxSeconds: 2 * 86400 }), { code: "time-limit" });
+  assert.equal(t.rp.pods.size, 0);
+  assert.equal(t.rp.requests.length, 0);
+});

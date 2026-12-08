@@ -14,7 +14,7 @@ import path from "node:path";
 import { MachineError } from "./errors.js";
 import { findMachine, type Machine, type Machines } from "./file.js";
 import { findImage, readImages, readRetiredImages, type ChosenImage, type RetiredImage } from "./images.js";
-import { realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
+import { DEFAULT_MAX_SECONDS, MAX_LEASE_SECONDS, realSleep, type Created, type Providers, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StopTarget } from "./provision.js";
 import { provisionerFor } from "./providers.js";
 import { sshExec, type Exec } from "./ssh.js";
 
@@ -31,6 +31,8 @@ export interface Lease {
   started: string;
   /** Who started it: a run, a job id. */
   owner?: string;
+  /** Its time limit in seconds: a margin past it, the machine's own backstop ends it. */
+  maxSeconds?: number;
   /**
    * What the caller keeps with the machine, as it gave it (`RentOptions.meta`):
    * the studio keeps the budget reservation that pays for it, so whoever stops
@@ -69,11 +71,13 @@ export interface RentOptions extends LeaseOptions {
    */
   images?: { file: string; recipe?: string; fingerprint?: string };
   /**
-   * The most seconds the machine may live. `startRented` gives it to the
-   * provider as a backstop (on AWS the instance powers itself off, and so is
-   * deleted, a little after it); `withRentedMachine` enforces it: past it the
-   * work's signal is aborted with `time-limit`, the machine deleted, and the
-   * call rejects with `time-limit`.
+   * The most seconds the machine may live: default DEFAULT_MAX_SECONDS (6 h),
+   * at most MAX_LEASE_SECONDS (a day). `startRented` gives it to the provider
+   * as the machine's own backstop (a margin past it, an AWS instance powers
+   * itself off and is deleted, a RunPod pod's main process ends), and records
+   * it in the lease; `withRentedMachine` enforces it: past it the work's
+   * signal is aborted with `time-limit`, the machine deleted, and the call
+   * rejects with `time-limit`.
    */
   maxSeconds?: number;
 }
@@ -100,6 +104,15 @@ export function defaultPublicKey(home = homedir()): string | undefined {
     if (existsSync(file)) return readFileSync(file, "utf-8").trim();
   }
   return undefined;
+}
+
+/** A lease's time limit: the one asked for, or the default; refused when it is not a number of seconds above 0 and at most a day. */
+function timeLimit(maxSeconds: number | undefined): number {
+  const limit = maxSeconds ?? DEFAULT_MAX_SECONDS;
+  if (!(Number.isFinite(limit) && limit > 0 && limit <= MAX_LEASE_SECONDS)) {
+    throw new MachineError("time-limit", `maxSeconds must be a number of seconds above 0 and at most ${MAX_LEASE_SECONDS} (a day), not ${String(maxSeconds)}`);
+  }
+  return limit;
 }
 
 /** The rented machine `name`, or why it cannot be rented. */
@@ -143,6 +156,7 @@ export function readLeases(stateDir: string): Lease[] {
  */
 export async function startRented(machines: Machines, name: string, options: RentOptions): Promise<Rented> {
   const machine = rentedMachine(machines, name);
+  const maxSeconds = timeLimit(options.maxSeconds);
   const spec = machine.provision!;
   const provisioner = provisionerFor(spec, options.deps, options.providers);
   const now = options.now ?? Date.now;
@@ -165,6 +179,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
       pricePerHour: created.pricePerHour,
       started: new Date(now()).toISOString(),
       ...(options.owner ? { owner: options.owner } : {}),
+      maxSeconds,
       ...(options.meta ? { meta: options.meta } : {}),
     });
   };
@@ -174,7 +189,7 @@ export async function startRented(machines: Machines, name: string, options: Ren
       machine: machine.name,
       ...(publicKey ? { publicKey } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
-      ...(options.maxSeconds !== undefined ? { maxSeconds: options.maxSeconds } : {}),
+      maxSeconds,
       onCreated: record,
       imageFor,
     });
@@ -335,10 +350,7 @@ export async function withRentedMachine<T>(
   work: (session: RentedSession) => Promise<T>,
   options: WithRentedOptions,
 ): Promise<{ result: T } & StopReport & { lease: Lease }> {
-  const maxSeconds = options.maxSeconds;
-  if (maxSeconds !== undefined && !(Number.isFinite(maxSeconds) && maxSeconds > 0)) {
-    throw new MachineError("time-limit", `maxSeconds must be a positive number of seconds, not ${String(maxSeconds)}`);
-  }
+  const maxSeconds = timeLimit(options.maxSeconds);
   const signals = options.signals ?? process;
   const exit = options.exit ?? ((code: number) => process.exit(code));
   const report = options.report ?? ((line: string) => void process.stderr.write(`${line}\n`));
@@ -385,7 +397,7 @@ export async function withRentedMachine<T>(
   let onTimeout: (e: MachineError) => void = () => undefined;
   const late = new Promise<never>((_, reject) => (onTimeout = reject));
   late.catch(() => undefined);
-  const timer = maxSeconds === undefined ? null : setTimeout(() => {
+  const timer = setTimeout(() => {
     timedOut = new MachineError("time-limit", `${name} ran past maxSeconds (${maxSeconds} s): its work was stopped and the machine deleted`);
     controller.abort(timedOut);
     if (rented) stopOnce().catch(() => undefined);
@@ -393,12 +405,12 @@ export async function withRentedMachine<T>(
   }, maxSeconds * 1000);
   // not unref'd: while a machine is rented the limit must fire, even when nothing else keeps the process alive
   // (work waiting on a remote answer has no handle of its own); the finally below clears it
-  const inTime = <R>(step: Promise<R>): Promise<R> => (timer ? Promise.race([step, late]) : step);
+  const inTime = <R>(step: Promise<R>): Promise<R> => Promise.race([step, late]);
 
   let failure: unknown = null;
   try {
     // not raced: a start the limit (or a signal) aborts deletes what it made before it throws
-    rented = await startRented(machines, name, { ...options, signal: controller.signal });
+    rented = await startRented(machines, name, { ...options, maxSeconds, signal: controller.signal });
     const destination = `${rented.address.user}@${rented.address.host}`;
     const exec = options.ssh
       ? options.ssh(rented.address, rented.lease)
@@ -432,7 +444,7 @@ export async function withRentedMachine<T>(
     }
     throw cause;
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
     outer?.removeEventListener("abort", onOuter);
     if (caught) leave(failure);
     else for (const s of SIGNALS) signals.off(s, onSignal);

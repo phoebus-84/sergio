@@ -10,7 +10,7 @@ import { leftRunning, MachineError } from "../errors.js";
 import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
-  instanceName, NAME_PREFIX, realSleep, said,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, instanceName, NAME_PREFIX, realSleep, said,
   type Created, type HttpClient, type ProviderDefinition, type Provision, type Provisioner, type ProvisionerDeps, type RentedInstance, type Started, type StopTarget,
 } from "../provision.js";
 
@@ -45,6 +45,13 @@ export interface RunPodProvision extends Provision {
   graphics?: boolean;
   /** The SSH user. Default root. */
   user?: string;
+  /**
+   * The image's own start command, which the pod runs beside its time limit:
+   * a margin past the limit the pod's main process ends, so the pod stops even
+   * if nothing is left to delete it. Default /start.sh, the start script of
+   * RunPod's images (it starts sshd from PUBLIC_KEY).
+   */
+  start?: string;
   /** The API's base URL (https: the key is sent to it). Recorded in each lease, which is stopped through it. */
   api?: string;
 }
@@ -126,10 +133,30 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 /** The place a RunPod image is recorded for: images are pulled from a registry, the same in every data centre. */
 export const RUNPOD_IMAGE_PLACE = "runpod";
 
-function podRequest(spec: RunPodProvision, image: string, type: string, machine: string, publicKey: string) {
+/** The start script of RunPod's images: it lets PUBLIC_KEY in, starts sshd, and waits. */
+export const RUNPOD_START = "/start.sh";
+
+/**
+ * The pod's main process: the image's start command in the background and a
+ * timer in the foreground. When the timer ends (the limit and the margin), so
+ * does the main process, and the pod stops: no GPU is billed, only its disk
+ * until it is deleted. A stop (TERM) ends it at once.
+ */
+export function backstopCommand(start: string, maxSeconds: number): string {
+  return [
+    "trap 'exit 0' TERM INT",
+    `${start} &`,
+    `sleep ${Math.ceil(maxSeconds + BACKSTOP_MARGIN_SECONDS)} & wait $!`,
+    `echo "av: the time limit (${maxSeconds} s) has passed: this pod stops" >&2`,
+  ].join("\n");
+}
+
+function podRequest(spec: RunPodProvision, image: string, type: string, machine: string, publicKey: string, maxSeconds: number) {
   return {
     name: instanceName(machine),
     image,
+    entrypoint: ["/bin/sh", "-c"],
+    cmd: [backstopCommand(spec.start ?? RUNPOD_START, maxSeconds)],
     cloud: spec.cloud ?? "SECURE",
     disk: spec.diskGb,
     ports: ["22/tcp"],
@@ -251,7 +278,7 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
           continue;
         }
         // never aborted: a create RunPod accepted names its pod only in the answer; an abort is honoured once it is recorded
-        const made = await api(base, "POST", "/pods", podRequest(spec, image.id, type, options.machine, options.publicKey));
+        const made = await api(base, "POST", "/pods", podRequest(spec, image.id, type, options.machine, options.publicKey, options.maxSeconds ?? DEFAULT_MAX_SECONDS));
         if (made.status !== 200 && made.status !== 201) {
           priceOnly = false;
           skipped.push({ what: type, reason: `no stock (${made.status}${made.detail ? `: ${made.detail}` : ""})` });
@@ -359,6 +386,7 @@ export const runpod: ProviderDefinition = {
     minCudaVersion: matching(/^\d+\.\d+$/, "a CUDA version (12.8)"),
     graphics: flag,
     user: text,
+    start: text,
     api: secureUrl,
   },
   required: ["gpuTypes", "diskGb"],

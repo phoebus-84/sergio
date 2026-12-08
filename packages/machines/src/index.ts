@@ -13,12 +13,12 @@ export { DEFAULT_LOCK_WAIT_SECONDS, holdLock, lockCommand, withLock, type HeldLo
 export { shellPath, shellQuote, SSH_FAILED, sshArgs, sshExec, type Exec, type ExecInput, type ExecResult, type SshOptions } from "./ssh.js";
 export * as fields from "./fields.js";
 export {
-  checkProvision, instanceName, MACHINE_TAG, NAME_PREFIX, runCommand,
+  BACKSTOP_MARGIN_SECONDS, checkProvision, DEFAULT_MAX_SECONDS, instanceName, MACHINE_TAG, MAX_LEASE_SECONDS, NAME_PREFIX, runCommand,
   type CommandResult, type CommandRunner, type Created, type HttpClient, type PriceQuote, type ProviderDefinition, type Providers, type Provision,
   type Provisioner, type ProvisionerDeps, type RentedAddress, type RentedInstance, type Started, type StartOptions, type StopTarget,
 } from "./provision.js";
 export { BUILT_IN_PROVIDERS, provisionerFor, registeredProviders, registerProvider } from "./providers.js";
-export { RUNPOD_API, RUNPOD_IMAGE_PLACE, runpod, runpodProvisioner, type RunPodProvision } from "./providers/runpod.js";
+export { backstopCommand, RUNPOD_API, RUNPOD_IMAGE_PLACE, RUNPOD_START, runpod, runpodProvisioner, type RunPodProvision } from "./providers/runpod.js";
 export { aws, AWS_BASE_IMAGE, awsProvisioner, type AwsProvision } from "./providers/aws.js";
 export {
   defaultPublicKey, knownHostsFile, leftovers, readLeases, rentedMachine, startRented, stopRented, withRentedMachine,
