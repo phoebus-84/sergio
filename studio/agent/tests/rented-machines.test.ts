@@ -11,11 +11,12 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readLeases, TunnelPool, type Exec, type SignalSource } from "@av/machines";
 import { readBudget, toMicros } from "@studio/contracts/src/budget.mjs";
+import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
 import { machinesCapabilities, machinesReport, setMachineDeps } from "../src/machines.js";
@@ -302,6 +303,44 @@ describe("every rented run goes through one door: budget before, real cost after
     expect((await ledger()).spentMicros).toBe(15_000);
     expect((await ledger(OTHER)).spentMicros).toBe(5_000);
     expect((await ledger(OTHER)).rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { share: 0.25, batchCost: 0.02, stoppedAfterRun: true } });
+  });
+
+  it("a stopped machine's payer whose settlement fails is kept to settle: listed, and settled by stopping it again, the others never twice", async () => {
+    const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
+    const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 4, split: [{ unit: UNIT, weight: 3 }, { unit: OTHER, weight: 1 }], estimate, approvedUsd: 0.34,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        clock += 50_000;
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running/);
+    const tools = new Map<string, { execute: (...a: unknown[]) => Promise<any> }>();
+    registerRentedMachineTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
+    const tool = tools.get("pva_rented_machines")!;
+    // ep2's ledger cannot be written when the machine is stopped
+    const journal = join(episodePath(root, OTHER.channel, OTHER.series, OTHER.episode), JOURNAL_RELATIVE_PATH);
+    chmodSync(journal, 0o444);
+    rp.undying.delete(pod);
+    clock += 50_000;
+    const stop = await tool.execute("2", { action: "stop", lease: pod });
+    expect(stop.details).toMatchObject({ stopped: pod, seconds: 100, budget: { settled: false } });
+    expect(leaseFiles()).toEqual([]);
+    expect((await ledger()).spentMicros).toBe(15_000);
+    expect((await ledger(OTHER)).counts.open).toBe(1);
+    // the machine is gone and so is its lease; what is left to settle is not
+    const listed = (await tool.execute("3", { action: "list" })).details;
+    expect(listed.unsettled).toEqual([expect.objectContaining({ lease: pod, machine: "cloud-gpu", seconds: 100, cost: 0.02, reservations: [expect.objectContaining({ ledger: "chan/ser/ep2", share: 0.25 })] })]);
+
+    chmodSync(journal, 0o644);
+    const again = await tool.execute("4", { action: "stop", lease: pod });
+    expect(again.details).toMatchObject({ stopped: pod, alreadyStopped: true, budget: { settled: true, ledger: "chan/ser/ep2" } });
+    expect((await ledger(OTHER)).spentMicros).toBe(5_000);
+    expect((await ledger()).spentMicros).toBe(15_000);
+    expect((await tool.execute("5", { action: "list" })).details.unsettled).toBeUndefined();
   });
 
   it("starts nothing without the operator's approved cap, or under the estimate: nothing reserved, the estimate and the cap said", async () => {

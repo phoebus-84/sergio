@@ -26,7 +26,9 @@ import { join } from "node:path";
 import { leftovers, readLeases, stopRented } from "@av/machines";
 import { leasesDir, leftoverReport, machineDeps, studioMachines } from "./machines.js";
 import { buildRemotionImage, remotionImageEstimate } from "./rented-render.js";
-import { approvalAnswer, APPROVED_USD_PARAM, rentedApproval, RentedApprovalNeeded, settleLeftover, suggestedCap } from "./rented.js";
+import {
+  approvalAnswer, APPROVED_USD_PARAM, leaseSpends, readUnsettled, rentedApproval, RentedApprovalNeeded, settleUnsettled, stopAndSettle, suggestedCap,
+} from "./rented.js";
 
 export const RENTED_MACHINES_TOOL = "pva_rented_machines";
 
@@ -38,7 +40,8 @@ export function registerRentedMachineTools(pi: ExtensionAPI): void {
     description: "Rented machines (RunPod pods, AWS instances) that may still be running: `list` gives the leases the studio's runs wrote " +
       "and every instance the providers list as ours, with age and cost so far; `stop` deletes the machine of one lease the studio started " +
       "(by its id), waits until the provider says it is gone, says what it cost, and settles that cost against the run's reservation in its unit's ledger " +
-      "(left open, counted against the budget, while the machine may be running). A lease is either a run in flight or one that died: " +
+      "(left open, counted against the budget, while the machine may be running); a ledger that could not be written then stays under `unsettled` in list " +
+      "until stop with the same id settles it. A lease is either a run in flight or one that died: " +
       "stop it only when no run of yours is using it. An instance with no lease is never stopped here. `image` says whether this installation's " +
       "prepared Remotion image for a rented machine still matches render-worker's setup.sh and engine.env, and what building it would take and cost; " +
       "`build-image` builds it (a clean machine, the engine installed and checked, the image taken WITH a reboot, the builder deleted, its cost in the " +
@@ -94,10 +97,17 @@ export function registerRentedMachineTools(pi: ExtensionAPI): void {
       }
       if (params.action === "list") {
         const report = leftoverReport(await leftovers(machines, options), (deps?.now ?? Date.now)());
+        // stopped, gone, and not yet settled in every ledger: stop with its lease's id settles what is left
+        const unsettled = readUnsettled(libraryRoot).map((u) => ({
+          lease: u.lease.id, machine: u.lease.machine, provider: u.lease.provider,
+          ...(u.report ? { seconds: Math.round(u.report.seconds), cost: u.report.cost } : { stopping: true }),
+          reservations: leaseSpends({ ...u.lease, file: "" }).map((x) => ({ ledger: x.unit, reserveId: x.reserveId, ...(x.share !== undefined ? { share: x.share } : {}) })),
+        }));
         const summary = {
           running: report.machines.length,
           costSoFar: report.machines.reduce((n, m) => n + (m.costSoFar ?? 0), 0),
           machines: report.machines,
+          ...(unsettled.length > 0 ? { unsettled } : {}),
           ...(report.problems.length > 0 ? { problems: report.problems } : {}),
         };
         return { content: text(summary), details: summary as Record<string, unknown> };
@@ -105,9 +115,15 @@ export function registerRentedMachineTools(pi: ExtensionAPI): void {
       const id = params.lease?.trim();
       if (!id) throw new Error("stop needs the lease's id: list the rented machines first");
       const lease = readLeases(options.stateDir).find((l) => l.id === id);
-      if (!lease) throw new Error(`no lease ${id} in ${options.stateDir}: only a machine the studio started (with a lease) is stopped here`);
-      const report = await stopRented(machines, lease, options);
-      const budget = await settleLeftover(libraryRoot, lease, report);
+      if (!lease) {
+        // already stopped, its cost not settled everywhere: settle what is left
+        const record = readUnsettled(libraryRoot).find((u) => u.lease.id === id);
+        if (!record) throw new Error(`no lease ${id} in ${options.stateDir}: only a machine the studio started (with a lease) is stopped here`);
+        const budget = await settleUnsettled(libraryRoot, record);
+        const done = { stopped: id, machine: record.lease.machine, provider: record.lease.provider, alreadyStopped: true, budget };
+        return { content: text(done), details: done as Record<string, unknown> };
+      }
+      const { report, budget } = await stopAndSettle(libraryRoot, lease, () => stopRented(machines, lease, options));
       const done = { stopped: lease.id, machine: lease.machine, provider: lease.provider, seconds: Math.round(report.seconds), cost: report.cost, leaseRemoved: true, budget };
       return { content: text(done), details: done as Record<string, unknown> };
     },
