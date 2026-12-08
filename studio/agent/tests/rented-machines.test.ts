@@ -20,7 +20,7 @@ import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
 import { machinesCapabilities, machinesReport, setMachineDeps } from "../src/machines.js";
 import { chooseExecutor, executorDefault } from "../src/executors.js";
-import { estimateRented, leaseSpend, recordSpeed, rentedTimeLimit, runRented } from "../src/rented.js";
+import { estimateRented, leaseSpend, leaseSpends, recordSpeed, rentedTimeLimit, runRented } from "../src/rented.js";
 import { placeBlender, runBlenderBatch, type BlenderJobSpec } from "../src/blender-place.js";
 // imported here, not in a test: its first load takes seconds
 import { registerRentedMachineTools } from "../src/rented-tools.js";
@@ -246,6 +246,42 @@ describe("every rented run goes through one door: budget before, real cost after
     expect(budget.counts.open).toBe(0);
     expect(budget.spentMicros).toBe(20_000);
     expect(budget.rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { lease: pod, seconds: 100, stoppedAfterRun: true } });
+  });
+
+  it("a batch's machine left running keeps every payer's reservation open, each settled at its share when it is stopped", async () => {
+    const OTHER = { channel: "chan", series: "ser", episode: "ep2" };
+    const estimate = estimateRented(root, machine(), "speech", 4, { startSeconds: 600, secondsPerUnit: 150 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 4, split: [{ unit: UNIT, weight: 3 }, { unit: OTHER, weight: 1 }], estimate,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        clock += 50_000;
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running: its reservation of \$0\.333333 stays open in the chan\/ser\/ep1, chan\/ser\/ep2 ledgers by share until it is stopped \(pva_rented_machines stop pod/s);
+    expect((await ledger()).counts.open).toBe(1);
+    expect((await ledger(OTHER)).counts.open).toBe(1);
+    const [lease] = readLeases(join(root, ".render", "leases"));
+    expect(leaseSpend(lease!)).toBeNull();
+    expect(leaseSpends(lease!).map((x) => [x.unit, x.share])).toEqual([["chan/ser/ep1", 0.75], ["chan/ser/ep2", 0.25]]);
+
+    const tools = new Map<string, { execute: (...a: unknown[]) => Promise<any> }>();
+    registerRentedMachineTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
+    const tool = tools.get("pva_rented_machines")!;
+    expect((await tool.execute("1", { action: "list" })).details.machines[0].reservations).toEqual([
+      { ledger: "chan/ser/ep1", reserveId: (await ledger()).open[0]!.reserveId, share: 0.75 },
+      { ledger: "chan/ser/ep2", reserveId: (await ledger(OTHER)).open[0]!.reserveId, share: 0.25 },
+    ]);
+    // stopped later, after 100 s at $0.72/h ($0.02): three quarters to ep1, a quarter to ep2
+    rp.undying.delete(pod);
+    clock += 50_000;
+    const stop = await tool.execute("2", { action: "stop", lease: pod });
+    expect(stop.details.budget).toMatchObject({ settled: true, ledger: "chan/ser/ep1, chan/ser/ep2" });
+    expect((await ledger()).spentMicros).toBe(15_000);
+    expect((await ledger(OTHER)).spentMicros).toBe(5_000);
+    expect((await ledger(OTHER)).rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { share: 0.25, batchCost: 0.02, stoppedAfterRun: true } });
   });
 
   it("a machine that never started (no stock) costs nothing: the reservation is released", async () => {

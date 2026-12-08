@@ -157,6 +157,7 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_complete_stage",
       "pva_compose_multitrack_video",
       "pva_compose_video",
+      "pva_compose_videos",
       "pva_config",
       "pva_create_channel",
       "pva_create_character",

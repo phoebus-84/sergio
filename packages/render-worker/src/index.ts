@@ -24,3 +24,8 @@ export {
 export { blendPaths, defaultBlendPathsLister, defaultBlenderRunner, expandHome, runBlenderJob, type BlendPathsLister, type BlenderRunner } from "./blender-engine.js";
 export { runBlenderRemote, type BlenderMachine, type RemoteBlenderOptions } from "./blender-remote.js";
 export { bootstrapEngine, cloneCommand, ENGINE_BLENDER, engineBlenderBin, installCommand, type Bootstrapped, type BootstrapOptions, type EngineRole } from "./bootstrap.js";
+export {
+  checkEngineVersion, ENGINE_TMPDIR, engineTuning, prepareRentedEngine, REAL_CPUS_COMMAND, realCpus, REMOTION_IMAGE_ESTIMATE, REMOTION_RECIPE, REMOTION_RECIPE_FILES,
+  remotionRecipe, rentedTarget, tuneCommand, tuneEngine, warmUpDirectories,
+  type EngineTuning, type PreparedEngine, type PrepareRentedEngineOptions, type RemotionRecipeOptions,
+} from "./remotion-image.js";

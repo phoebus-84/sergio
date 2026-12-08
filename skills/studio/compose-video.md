@@ -1,6 +1,6 @@
 ---
 name: compose-video
-version: "0.7.0"
+version: "0.8.0"
 description: Compose the final video through the episode's edit timeline, rendered with Remotion
 inputs:
   - name: illustrations
@@ -116,7 +116,8 @@ recompiled and why) and lists every finding, writing nothing.
 
 ## Where it renders
 
-Without `host`, `pva_compose_video` renders where the library's machines file
+Without `host`, `pva_compose_video` renders where the series', channel's or
+library's `executors.render` says, then where the library's machines file
 (`library/.render/machines.json`, ADR-0056) says: its `prefer.remotion` order,
 the first machine that answers, or this machine when it says nothing. The
 tool's answer says where it went and which machines it passed over. Do not
@@ -130,6 +131,16 @@ up), and never ssh to a machine to render by hand:
 - `hosts` (with `assembleOn`) shares one render among several machines
   through a queue: each comes back for more as it finishes, so the faster
   ones draw more. Only when the operator asks for a shared render.
+- **A rented machine** (a machine of the file with a `provision` block, an AWS
+  CPU instance) is started for the render and deleted after it, its cost in
+  the episode's budget: name it in `host` (drawn and assembled there), in
+  `hosts` beside fixed workstations, or let `executors.render` name it. Only
+  when the operator asks or that setting says so; call with
+  `estimateOnly: true` first and say the estimate. Several episodes go in one
+  machine start with `pva_compose_videos` (a series' episodes or a list;
+  `maxMachines` to allow several machines started together). The
+  `rented-machines` skill has the details: the prepared image, the budget
+  share per episode.
 - Do not render in a WSL on the machine the studio runs on: same CPU, always
   slower than the native render. Only when the operator asks.
 - **A remote machine renders committed code only.** Commit what the render

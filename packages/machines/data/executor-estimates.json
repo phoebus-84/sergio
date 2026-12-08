@@ -2,6 +2,10 @@
   "$comment": "Estimates, not measurements of this installation: starting profiles from the runs of 2026-11-29 (AWS Skeleton runs 2026-11-27/28) in docs/notes/cloud-machines.md, rounded up where a row was ambiguous. Each executor's own runs replace them (executor-measurements.json). Prices are those of the day; a scan or the provider gives today's. maxMachines is a cautious start, not a quota: the installation sets its own. Executor names are generic: an installation maps them to its machines.json entries or names its own.",
   "version": 1,
   "measuredOn": "2026-11-29",
+  "imageStorage": {
+    "$comment": "What a GB-month of a prepared machine image costs (its snapshot), per provider: the studio states it before building one. AWS EBS snapshots, standard tier, as published on 2026-11-29.",
+    "aws": { "pricePerGbMonth": 0.05 }
+  },
   "jobs": {
     "ace-song": { "unit": "one ACE-Step 1.5 song of about 3 minutes, composer included" },
     "liveportrait-closeup": { "unit": "one keyframed LivePortrait close-up (no driving video)" },

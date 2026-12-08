@@ -20,6 +20,7 @@ import { registerAvatarTools } from "../src/avatar-tools.js";
 import { registerBlenderTools } from "../src/blender-tools.js";
 import { registerRentedMachineTools } from "../src/rented-tools.js";
 import { registerJobTools } from "../src/job-tools.js";
+import { registerRentedRenderTools } from "../src/rented-render-tools.js";
 import { registerArchiveTools } from "../src/archive-tools.js";
 import { registerMapillaryTools } from "../src/mapillary-tools.js";
 import { registerSourceTools } from "../src/source-tools.js";
@@ -326,6 +327,7 @@ export default function (pi: ExtensionAPI): void {
   registerBlenderTools(pi);
   registerRentedMachineTools(pi);
   registerJobTools(pi);
+  registerRentedRenderTools(pi);
   registerArchiveTools(pi);
   registerMapillaryTools(pi);
   registerSourceTools(pi);

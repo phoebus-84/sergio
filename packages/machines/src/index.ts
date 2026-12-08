@@ -50,3 +50,4 @@ export {
   type BatchBounds, type BatchUnit, type JobRunResult, type JobTarget, type LocalFile, type PreparedBatch, type PreparedUnit, type RunJobOptions, type UnitResult,
 } from "./job-run.js";
 export { fileSink, memorySink, safeEntryName, tarStream, TarReader, type TarEntry, type TarSink, type TarSource } from "./tar.js";
+export { CGROUP_PROBE_LINES, cpusetSize, parseCpuFacts, REAL_CPUS_COMMAND } from "./cpus.js";

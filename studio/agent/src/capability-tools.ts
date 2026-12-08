@@ -1666,18 +1666,29 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       host: Type.Optional(Type.String({ description: "Render on another machine over SSH (packages/render-worker): a machine of the library's machines file, a tailnet peer name or a render-hosts.json host, or \"auto\" for the first engine that answers; \"local\" renders here. Omitted, the machines file's prefer.remotion decides (here when it says nothing). A named machine draws only the seconds this machine's render cache lacks, and this machine joins them and adds the sound. Needs the render code committed." })),
       hosts: Type.Optional(Type.Array(Type.String(), { description: "A shared render, only when the operator asks for one: the video's one-second segments split among these machines in order, the faster ones (as measured by earlier shared renders) drawing more (\"local\" is this one, the others as for host), then joined on one machine. Instead of host." })),
       assembleOn: Type.Optional(Type.String({ description: "With hosts: the machine that joins the segments, adds the audio and writes the mp4; \"local\" by default, and it need not draw a share." })),
+      estimateOnly: Type.Optional(Type.Boolean({ description: "With a rented machine (named in host, hosts or assembleOn, or the executors.render default): check the episode, say what the machine would take and cost (its prepared image or an install at start), and start nothing." })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       const dir = episodeDir(params.channel, params.series, params.episode);
       let host = params.host?.trim();
-      const hosts = params.hosts?.map((h) => h.trim()).filter(Boolean);
+      let hosts = params.hosts?.map((h) => h.trim()).filter(Boolean);
+      let assembleOn = params.assembleOn?.trim() || undefined;
       const routed: string[] = [];
       const { machineDeps, studioMachines } = await import("./machines.js");
       const hostsFile = process.env.AVG_RENDER_HOSTS || join(LIBRARY_ROOT, ".render", "render-hosts.json");
       let machines: Machines;
       try {
         machines = studioMachines(LIBRARY_ROOT);
-        // No machine asked for: the machines file's preference decides, here when it says nothing.
+        // No machine asked for: the series', channel's or library's executors.render, then the machines file's preference; here when nothing says.
+        if (!host && !hosts?.length) {
+          const { chooseExecutor } = await import("./executors.js");
+          const { RENDER_JOB } = await import("./rented-render.js");
+          const chosen = chooseExecutor(LIBRARY_ROOT, RENDER_JOB, undefined, { channel: params.channel, series: params.series });
+          if (chosen.executor) {
+            host = chosen.executor;
+            routed.push(`${host} chosen by the ${chosen.from}'s executors.${RENDER_JOB}`);
+          }
+        }
         if (!host && !hosts?.length) {
           // A machine is chosen only when its engine answers (`engine.sh version`), as `auto`
           // asks: one that answers SSH with a broken or missing clone is passed over.
@@ -1711,9 +1722,52 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         ...(signal ? { signal } : {}),
       };
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
+      const speedsFile = process.env.AVG_RENDER_SPEEDS || join(LIBRARY_ROOT, ".render", "render-speeds.json");
       try {
         if (host && hosts?.length) throw new Error("host or hosts, not both");
-        if (params.assembleOn && !hosts?.length) throw new Error("assembleOn goes with hosts");
+        if (assembleOn && !hosts?.length) throw new Error("assembleOn goes with hosts");
+        // A rented machine (named here, or the executors.render default): started for this render, readied,
+        // deleted after, its cost in the episode's budget (rented-render.ts). Named alone, it draws and assembles.
+        const { rentedInCall } = await import("./rented-render.js");
+        const rented = rentedInCall(machines, { ...(host ? { host } : {}), ...(hosts ? { hosts } : {}), ...(assembleOn ? { assembleOn } : {}) });
+        if (params.estimateOnly && !rented) throw new Error("estimateOnly goes with a rented machine (in host, hosts or assembleOn, or the executors.render default)");
+        if (rented) {
+          if (host === rented) {
+            hosts = [rented];
+            assembleOn = rented;
+            host = undefined;
+          }
+          const { machineLines, planLines, renderedLines, renderOnRented } = await import("./rented-render.js");
+          const bar = renderProgressBar(Date.now());
+          const result = await renderOnRented({
+            libraryRoot: LIBRARY_ROOT, machine: rented, episodes: [{ ref: episodeRef, dir }],
+            ...(params.profile ? { profile: params.profile } : {}), ...(params.label ? { label: params.label } : {}),
+            hosts: hosts!, assembleOn: assembleOn ?? LOCAL_MACHINE, ...(params.estimateOnly ? { estimateOnly: true } : {}),
+            remote: { configFile: hostsFile, machines }, speedsFile,
+            queue: (episodeFolder, task) => withFileMutationQueue(join(episodeFolder, "output", "current.json"), task),
+            ...(signal ? { signal } : {}), onLog: remote.onLog,
+            onProgress(_ref, progress) {
+              const line = bar(progress, Date.now());
+              if (line) onUpdate?.({ content: [{ type: "text" as const, text: line }], details: { progress } });
+            },
+          }, machines);
+          const only = result.episodes[0];
+          if (result.estimateOnly || !only) {
+            const lines = only && !only.ok ? [`❌ ${only.code ? `${only.code}: ` : ""}${only.error}`] : [`estimate only, nothing started:`, ...planLines(result.plan)];
+            return { content: [{ type: "text" as const, text: [...lines, ...routed].join("\n") }], details: result as unknown as Record<string, unknown>, ...(only && !only.ok ? { isError: true as unknown as boolean } : {}) };
+          }
+          if (!only.ok) {
+            return {
+              content: [{ type: "text" as const, text: [`❌ ${only.code ? `${only.code}: ` : ""}${only.error}`, ...machineLines(result), ...routed].join("\n") }],
+              details: result as unknown as Record<string, unknown>,
+              isError: true as unknown as boolean,
+            };
+          }
+          return {
+            content: [{ type: "text" as const, text: [...renderedLines(only.render), ...machineLines(result), ...routed].join("\n") }],
+            details: { ...only.render, rented: result.machines, plan: result.plan } as unknown as Record<string, unknown>,
+          };
+        }
         return await withFileMutationQueue(join(dir, "output", "current.json"), async () => {
           if (signal?.aborted) throw new Error("cancelled");
           const bar = renderProgressBar(Date.now());
@@ -1722,7 +1776,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             ...(params.profile ? { profile: params.profile } : {}),
             ...(params.label ? { label: params.label } : {}),
             ...(hosts?.length
-              ? { render: sharedRenderer({ ...remote, hosts, speedsFile: process.env.AVG_RENDER_SPEEDS || join(LIBRARY_ROOT, ".render", "render-speeds.json"), ...(params.assembleOn ? { assembleOn: params.assembleOn.trim() } : {}) }) }
+              ? { render: sharedRenderer({ ...remote, hosts, speedsFile, ...(assembleOn ? { assembleOn } : {}) }) }
               // A named engine draws only the seconds this machine's cache lacks,
               // and this machine joins them: a correction redraws its seconds there.
               : host && host !== "auto"

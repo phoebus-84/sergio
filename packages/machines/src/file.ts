@@ -9,7 +9,7 @@
 //         "provision": { "provider": "<runpod|aws|…>", "maxPerHour": n, … },
 //         "note": "…",
 //         "roles": {
-//           "remotion":  { "repo", "cache", "speed" },
+//           "remotion":  { "repo", "cache", "speed", "concurrency", "browsers", "episodesAtOnce" },
 //           "blender":   { "bin", "repo", "cache", "gpuLock", "eeveeProcesses", "cyclesProcesses" },
 //           "comfyui":   { "port", "host", "url", "gpuLock", "comfyRef", "launchArgs" },
 //           "heavy-cpu": {},
@@ -49,6 +49,16 @@ export interface RemotionRole {
   cache?: string;
   /** A fixed weight for shared renders, instead of the measured speed. */
   speed?: number;
+  /**
+   * A rented engine's Chrome tabs and browsers, written into its engine's env
+   * when it starts; absent, sized on the machine's real cores (half of them,
+   * as many browsers as tabs: 48/48 on 96 vCPU measured best). A fixed
+   * workstation's engine keeps its own .engine/env.sh.
+   */
+  concurrency?: number;
+  browsers?: number;
+  /** A batch on one rented machine: episodes rendered at once (default 1, one after the other). */
+  episodesAtOnce?: number;
 }
 
 export interface BlenderRole {
@@ -118,9 +128,9 @@ export const NO_MACHINES: Machines = Object.freeze({ file: null, machines: [], p
 export const DEFAULT_COMFYUI_PORT = 8188;
 export const DEFAULT_COMFYUI_HOST = "127.0.0.1";
 
-type Field = "path" | "string" | "port" | "url" | "positive" | "count";
+type Field = "path" | "string" | "port" | "url" | "positive" | "count" | "lanes";
 const ROLE_FIELDS: { [R in Role]: Record<string, Field> } = {
-  remotion: { repo: "path", cache: "path", speed: "positive" },
+  remotion: { repo: "path", cache: "path", speed: "positive", concurrency: "lanes", browsers: "lanes", episodesAtOnce: "count" },
   blender: { bin: "path", repo: "path", cache: "path", gpuLock: "path", eeveeProcesses: "count", cyclesProcesses: "count" },
   comfyui: { port: "port", host: "string", url: "url", gpuLock: "path", comfyRef: "string", launchArgs: "string" },
   "heavy-cpu": {},
@@ -145,6 +155,8 @@ function checkField(kind: Field, value: unknown): string | null {
       return typeof value === "number" && Number.isFinite(value) && value > 0 ? null : "is not a positive number";
     case "count":
       return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 64 ? null : "is not a whole number from 1 to 64";
+    case "lanes":
+      return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 1024 ? null : "is not a whole number from 1 to 1024";
     case "url":
       if (typeof value !== "string") return "is not a URL";
       try {
