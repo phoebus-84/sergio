@@ -15,10 +15,10 @@
 // repository ships one from the 2026-11-29 measurements). Pure: no cloud
 // call, no studio import, no environment read.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { MachineError } from "./errors.js";
+import { withFileLock, writeWhole } from "./file-lock.js";
 
 export const EXECUTOR_KINDS = ["here", "fixed", "rented", "service"] as const;
 export type ExecutorKind = (typeof EXECUTOR_KINDS)[number];
@@ -230,23 +230,24 @@ export function readMeasurements(file: string): MeasurementsFile {
 /**
  * Adds a run to the file, keeps the last `KEPT_RUNS` of its executor and job
  * type, and writes the file whole (a temporary file renamed over it, so a
- * reader never sees half of it). Returns what it wrote.
+ * reader never sees half of it), holding the file's lock from the read to
+ * the rename (two runs ending together each keep theirs). Returns what it
+ * wrote.
  */
 export function recordMeasurement(file: string, run: Omit<Measurement, "at"> & { at?: string }, now = new Date()): MeasurementsFile {
   const m: Measurement = { ...run, at: run.at ?? now.toISOString() };
   const problems = measurementProblems(m, "run");
   if (problems.length > 0) throw new MachineError("bad-measurement", problems.join("; "));
-  const data = readMeasurements(file);
-  const runs = [...data.runs, m];
-  const same = (r: Measurement) => r.executor === m.executor && r.job === m.job;
-  let drop = runs.filter(same).length - KEPT_RUNS;
-  const kept = runs.filter((r) => !(same(r) && drop-- > 0));
-  const next: MeasurementsFile = { version: 1, runs: kept };
-  mkdirSync(path.dirname(file), { recursive: true });
-  const partial = `${file}.${process.pid}.partial`;
-  writeFileSync(partial, `${JSON.stringify(next, null, 2)}\n`);
-  renameSync(partial, file);
-  return next;
+  return withFileLock(file, () => {
+    const data = readMeasurements(file);
+    const runs = [...data.runs, m];
+    const same = (r: Measurement) => r.executor === m.executor && r.job === m.job;
+    let drop = runs.filter(same).length - KEPT_RUNS;
+    const kept = runs.filter((r) => !(same(r) && drop-- > 0));
+    const next: MeasurementsFile = { version: 1, runs: kept };
+    writeWhole(file, `${JSON.stringify(next, null, 2)}\n`);
+    return next;
+  });
 }
 
 export function median(values: readonly number[]): number {

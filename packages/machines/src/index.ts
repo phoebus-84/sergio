@@ -10,6 +10,7 @@ export {
   type Reached, type SpawnTunnel, type Tunnel, type TunnelOptions, type TunnelProcess, type TunnelSpec,
 } from "./tunnel.js";
 export { DEFAULT_LOCK_WAIT_SECONDS, holdLock, lockCommand, withLock, type HeldLock } from "./lock.js";
+export { withFileLock, writeWhole } from "./file-lock.js";
 export { shellPath, shellQuote, SSH_FAILED, sshArgs, sshExec, type Exec, type ExecInput, type ExecResult, type SshOptions } from "./ssh.js";
 export * as fields from "./fields.js";
 export {

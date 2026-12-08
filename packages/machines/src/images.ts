@@ -13,9 +13,9 @@
 // may still bill is never out of the record.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import path from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { MachineError } from "./errors.js";
+import { withFileLock, writeWhole } from "./file-lock.js";
 
 export interface ImageRecord {
   /** The provider: "aws", "runpod", … */
@@ -120,12 +120,10 @@ export function readRetiredImages(file: string): RetiredImage[] {
   return readImagesFile(file).retired ?? [];
 }
 
+/** Writes the record whole; only inside `withFileLock(file, …)`, around the read it changes. */
 function writeImagesFile(file: string, body: ImagesFile): void {
   const next: ImagesFile = { version: 1, images: body.images, ...(body.retired && body.retired.length > 0 ? { retired: body.retired } : {}) };
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(`${file}.tmp`, `${JSON.stringify(next, null, 2)}
-`);
-  renameSync(`${file}.tmp`, file);
+  writeWhole(file, `${JSON.stringify(next, null, 2)}\n`);
 }
 
 const sameKey = (a: Pick<ImageRecord, "provider" | "place" | "recipe">, b: Pick<ImageRecord, "provider" | "place" | "recipe">) =>
@@ -145,37 +143,43 @@ export function findImage(records: ImageRecord[], key: Pick<ImageRecord, "provid
  * recorded leaves that list. Returns the one replaced, to delete.
  */
 export function recordImage(file: string, record: ImageRecord, now = Date.now): ImageRecord | undefined {
-  const body = readImagesFile(file);
-  const old = findImage(body.images, record);
-  let retired = (body.retired ?? []).filter((r) => !sameImage(r, record));
-  if (old && !sameImage(old, record)) {
-    retired = [...retired.filter((r) => !sameImage(r, old)), { ...old, retired: new Date(now()).toISOString(), why: "replaced" }];
-  }
-  writeImagesFile(file, { version: 1, images: [...body.images.filter((r) => !sameKey(r, record)), record], retired });
-  return old;
+  return withFileLock(file, () => {
+    const body = readImagesFile(file);
+    const old = findImage(body.images, record);
+    let retired = (body.retired ?? []).filter((r) => !sameImage(r, record));
+    if (old && !sameImage(old, record)) {
+      retired = [...retired.filter((r) => !sameImage(r, old)), { ...old, retired: new Date(now()).toISOString(), why: "replaced" }];
+    }
+    writeImagesFile(file, { version: 1, images: [...body.images.filter((r) => !sameKey(r, record)), record], retired });
+    return old;
+  });
 }
 
 /** Adds an image to the retired list (or updates its entry, e.g. with why it is not deleted yet). */
 export function retireImage(file: string, record: ImageRecord, why: RetiredImage["why"], options: { problem?: string; now?: () => number } = {}): RetiredImage {
-  const body = readImagesFile(file);
-  const before = (body.retired ?? []).find((r) => sameImage(r, record));
-  const { retired: _r, why: _w, problem: _p, ...plain } = record as RetiredImage;
-  const entry: RetiredImage = {
-    ...plain,
-    retired: before?.retired ?? new Date((options.now ?? Date.now)()).toISOString(),
-    why: before?.why ?? why,
-    ...(options.problem ? { problem: options.problem } : {}),
-  };
-  writeImagesFile(file, { version: 1, images: body.images, retired: [...(body.retired ?? []).filter((r) => !sameImage(r, record)), entry] });
-  return entry;
+  return withFileLock(file, () => {
+    const body = readImagesFile(file);
+    const before = (body.retired ?? []).find((r) => sameImage(r, record));
+    const { retired: _r, why: _w, problem: _p, ...plain } = record as RetiredImage;
+    const entry: RetiredImage = {
+      ...plain,
+      retired: before?.retired ?? new Date((options.now ?? Date.now)()).toISOString(),
+      why: before?.why ?? why,
+      ...(options.problem ? { problem: options.problem } : {}),
+    };
+    writeImagesFile(file, { version: 1, images: body.images, retired: [...(body.retired ?? []).filter((r) => !sameImage(r, record)), entry] });
+    return entry;
+  });
 }
 
 /** Takes an image off the retired list, once it is shown deleted. */
 export function forgetRetiredImage(file: string, image: Pick<ImageRecord, "provider" | "place" | "image">): void {
-  const body = readImagesFile(file);
-  const retired = body.retired ?? [];
-  if (!retired.some((r) => sameImage(r, image))) return;
-  writeImagesFile(file, { version: 1, images: body.images, retired: retired.filter((r) => !sameImage(r, image)) });
+  withFileLock(file, () => {
+    const body = readImagesFile(file);
+    const retired = body.retired ?? [];
+    if (!retired.some((r) => sameImage(r, image))) return;
+    writeImagesFile(file, { version: 1, images: body.images, retired: retired.filter((r) => !sameImage(r, image)) });
+  });
 }
 
 /** Whether a block's `image` names an image itself, or asks for this installation's ("auto", absent). */

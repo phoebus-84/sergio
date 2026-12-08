@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
-  ESTIMATES_FILE, KEPT_RUNS, MachineError, median, parseEstimates, planBatch, profilesFor, readEstimates, readMeasurements, recordMeasurement, shareUnits,
+  ESTIMATES_FILE, KEPT_RUNS, MachineError, median, parseEstimates, planBatch, profilesFor, readEstimates, readMeasurements, readRetiredImages, recordMeasurement, shareUnits, withFileLock,
   type ExecutorProfile, type Measurement,
 } from "../src/index.js";
 
@@ -192,4 +192,40 @@ test("a rented machine or a service without a price is skipped, never planned fo
   assert.match(plan.skipped[0]!.reason, /pricePerHour/);
   assert.match(plan.skipped[1]!.reason, /pricePerUnit/);
   assert.equal(planBatch("song", 4, [{ ...noHour }]).cheapest, undefined);
+});
+
+test("records written by several processes at once are all kept: the file is locked while it is read and rewritten", async () => {
+  const { spawn } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const writer = fileURLToPath(new URL("./concurrent-writer.ts", import.meta.url));
+  const dir = tmp();
+  const write = (kind: string, file: string, prefix: string, count: number) => new Promise<number>((resolve) => {
+    const child = spawn(process.execPath, ["--import", "tsx", writer, kind, file, prefix, String(count)], { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    child.stderr.on("data", (b: Buffer) => (err += b.toString()));
+    child.on("close", (code) => {
+      if (code !== 0) console.error(err);
+      resolve(code ?? 1);
+    });
+  });
+  const measurements = path.join(dir, "m.json");
+  const images = path.join(dir, "images.json");
+  const codes = await Promise.all([
+    ...["a", "b", "c", "d"].map((p) => write("measurements", measurements, p, 25)),
+    ...["1", "2", "3", "4"].map((p) => write("images", images, p, 15)),
+  ]);
+  assert.deepEqual(codes, [0, 0, 0, 0, 0, 0, 0, 0], "no writer failed");
+  assert.equal(readMeasurements(measurements).runs.length, 100);
+  assert.equal(readRetiredImages(images).length, 60);
+  assert.deepEqual(readdirSync(dir).sort(), ["images.json", "m.json"], "no lock or temporary file left");
+});
+
+test("a file lock held by a live process is waited for, then refused; one left by a process that is gone is taken over", () => {
+  const dir = tmp();
+  const file = path.join(dir, "m.json");
+  writeFileSync(`${file}.lock`, JSON.stringify({ pid: process.pid, host: hostname(), at: Date.now() }));
+  assert.throws(() => withFileLock(file, () => "never", { waitMs: 100 }), (e) => e instanceof MachineError && e.code === "lock-failed" && /m\.json/.test(e.message));
+  writeFileSync(`${file}.lock`, JSON.stringify({ pid: 2 ** 22 + 12345, host: hostname(), at: Date.now() }));
+  assert.equal(withFileLock(file, () => "done", { waitMs: 100 }), "done");
+  assert.ok(!existsSync(`${file}.lock`));
 });
