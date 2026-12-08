@@ -102,6 +102,9 @@ export interface ImageMaker {
 
 export type ImageMakers = Readonly<Record<string, (deps: ProvisionerDeps) => ImageMaker>>;
 
+/** The most create-image is waited for (it answers once the image is registered, before the reboot ends). */
+const CREATE_IMAGE_TIMEOUT_MS = 120_000;
+
 /** Deletes of a snapshot still in use (right after its image was deregistered), 5 s apart: a minute. */
 const SNAPSHOT_IN_USE_TRIES = 12;
 
@@ -162,9 +165,12 @@ const AWS_IMAGE_NAME_BAD = /[^A-Za-z0-9()[\] ./'@_-]/g;
 export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
   const run: CommandRunner = deps.run ?? runCommand;
   const sleep = deps.sleep ?? realSleep;
-  const call = async (spec: Provision, region: string, args: string[], signal?: AbortSignal) => {
+  const call = async (spec: Provision, region: string, args: string[], signal?: AbortSignal, timeoutMs?: number) => {
     const profile = (spec as AwsProvision).profile;
-    return run("aws", [...args, "--region", region, "--output", "json", ...(profile ? ["--profile", profile] : [])], signal ? { signal } : {});
+    return run("aws", [...args, "--region", region, "--output", "json", ...(profile ? ["--profile", profile] : [])], {
+      ...(signal ? { signal } : {}),
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    });
   };
   const must = async <T>(spec: Provision, region: string, args: string[], signal?: AbortSignal): Promise<T> => {
     const r = await call(spec, region, args, signal);
@@ -239,14 +245,28 @@ export function awsImageMaker(deps: ProvisionerDeps = {}): ImageMaker {
     account,
     async create(spec, request) {
       const tags = Object.entries({ Name: request.name, ...request.tags }).map(([Key, Value]) => ({ Key, Value }));
-      const made = await must<{ ImageId?: string }>(spec, request.place, [
+      const name = request.name.replace(AWS_IMAGE_NAME_BAD, "-").slice(0, 128);
+      const timeoutMs = deps.requestTimeoutMs ?? CREATE_IMAGE_TIMEOUT_MS;
+      const r = await call(spec, request.place, [
         "ec2", "create-image", "--instance-id", request.instance,
-        "--name", request.name.replace(AWS_IMAGE_NAME_BAD, "-").slice(0, 128),
+        "--name", name,
         "--description", request.description.slice(0, 255),
         // a consistent disk: AWS stops the system cleanly before the snapshot (an image of a running disk was corrupt)
         "--reboot",
         "--tag-specifications", JSON.stringify(["image", "snapshot"].map((ResourceType) => ({ ResourceType, Tags: tags }))),
-      ]);
+      ], undefined, timeoutMs);
+      if (r.timedOut) {
+        // the answer is lost, not necessarily the image: the name is unique to this build, so look for it
+        for (let tries = 0; tries < 3; tries++) {
+          if (tries > 0) await sleep(5_000);
+          const found = await call(spec, request.place, ["ec2", "describe-images", "--owners", "self", "--filters", `Name=name,Values=${name}`]);
+          const id = found.code === 0 ? (JSON.parse(found.stdout.trim() || "{}") as { Images?: { ImageId?: string }[] }).Images?.[0]?.ImageId : undefined;
+          if (id) return id;
+        }
+        throw new MachineError("provider-failed", `aws ec2 create-image did not answer in ${Math.round(timeoutMs / 1000)} s, and no image named ${name} is listed in ${request.place}: check AWS's console for it`);
+      }
+      if (r.code !== 0) throw new MachineError("provider-failed", `aws ec2 create-image failed in ${request.place}: ${said(r.stderr)}`);
+      const made = JSON.parse(r.stdout.replace(/\r/g, "").trim() || "{}") as { ImageId?: string };
       if (!made.ImageId) throw new MachineError("provider-failed", `aws ec2 create-image did not say the image it made of ${request.instance}`);
       return made.ImageId;
     },
@@ -388,44 +408,69 @@ export async function buildImage(options: BuildImageOptions): Promise<BuildResul
     const built = now();
     const name = `av-${recipe.name}-${options.commit ? `${options.commit}-` : ""}${stamp(built)}`;
     log(`image: taking ${name} of ${session.lease.id} (with a reboot)`);
-    // never aborted: an image AWS registers must never be lost here
-    const id = await maker.create(spec, {
-      instance: session.lease.id,
-      place,
-      name,
-      description: `${recipe.name} installed by @av/machines${options.commit ? ` at commit ${options.commit}` : ""}`,
-      tags: {
-        [IMAGE_TAGS.recipe]: recipe.name,
-        [IMAGE_TAGS.fingerprint]: fp,
-        ...(options.commit ? { [IMAGE_TAGS.commit]: options.commit } : {}),
-        [IMAGE_TAGS.machine]: machine.name,
-      },
+    // never aborted, and held: a Ctrl-C or the time limit waits for its answer (the only place the id is said)
+    // and its record before deleting the builder; the aws CLI runs in its own process group, out of the terminal's Ctrl-C
+    const { id, made, unrecorded } = await session.hold(async () => {
+      const id = await maker.create(spec, {
+        instance: session.lease.id,
+        place,
+        name,
+        description: `${recipe.name} installed by @av/machines${options.commit ? ` at commit ${options.commit}` : ""}`,
+        tags: {
+          [IMAGE_TAGS.recipe]: recipe.name,
+          [IMAGE_TAGS.fingerprint]: fp,
+          ...(options.commit ? { [IMAGE_TAGS.commit]: options.commit } : {}),
+          [IMAGE_TAGS.machine]: machine.name,
+        },
+      });
+      // said at once: should the record below fail, the id is still in the log
+      log(`image: made ${id} in ${place}, waiting for it to be available`);
+      const made: ImageRecord = {
+        provider: spec.provider,
+        place,
+        recipe: recipe.name,
+        image: id,
+        fingerprint: fp,
+        built: new Date(built).toISOString(),
+        ...(account ? { account } : {}),
+        ...(options.commit ? { commit: options.commit } : {}),
+      };
+      // recorded at once, as unfinished: should the process end before it is available, it is still known, to delete
+      let unrecorded: unknown = null;
+      try {
+        retireImage(options.record, made, "unfinished", { now });
+      } catch (e) {
+        unrecorded = e;
+      }
+      return { id, made, unrecorded };
     });
-    const made: ImageRecord = {
-      provider: spec.provider,
-      place,
-      recipe: recipe.name,
-      image: id,
-      fingerprint: fp,
-      built: new Date(built).toISOString(),
-      ...(account ? { account } : {}),
-      ...(options.commit ? { commit: options.commit } : {}),
-    };
-    // recorded at once, as unfinished: should the process end before it is available, it is still known, to delete
-    retireImage(options.record, made, "unfinished", { now });
     let size: { sizeGb?: number };
     try {
+      // an image that could not be recorded is not kept: nothing would ever delete it
+      if (unrecorded !== null) throw unrecorded;
       session.signal.throwIfAborted();
       size = await maker.waitAvailable(spec, { id, place }, session.signal);
     } catch (e) {
       // never leave a half-made image billing its snapshots
+      const record = (problem?: string, snapshots?: string[]) => {
+        try {
+          retireImage(options.record, { ...made, ...(snapshots ? { snapshots } : {}) }, "unfinished", { ...(problem ? { problem } : {}), now });
+          return true;
+        } catch {
+          return false;
+        }
+      };
       try {
-        await maker.remove(spec, { id, place, recipe: recipe.name, fingerprint: fp }, (snapshots) => retireImage(options.record, { ...made, snapshots }, "unfinished", { now }));
+        await maker.remove(spec, { id, place, recipe: recipe.name, fingerprint: fp }, (snapshots) => void record(undefined, snapshots));
       } catch (removeError) {
-        retireImage(options.record, made, "unfinished", { problem: message(removeError), now });
-        throw new MachineError("image-left", `${message(e)}; and image ${id} in ${place} could not be deleted: ${message(removeError)}; it stays in ${options.record} under "retired"`);
+        const kept = record(message(removeError));
+        throw new MachineError("image-left", `${message(e)}; and image ${id} in ${place} could not be deleted: ${message(removeError)}; ${kept ? `it stays in ${options.record} under "retired"` : `no record names it (${options.record} cannot be written): delete it in AWS's console`}`);
       }
-      forgetRetiredImage(options.record, made);
+      try {
+        forgetRetiredImage(options.record, made);
+      } catch {
+        // deleted: an entry that cannot be dropped names an image that is gone
+      }
       throw e;
     }
     log(`image: ${id} available in ${place}`);

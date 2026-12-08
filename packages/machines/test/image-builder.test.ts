@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -379,4 +380,53 @@ test("a snapshot still in use right after its image is deregistered is asked aga
   assert.deepEqual(built.status === "built" && built.replaced, { image: "ami-0old0000001", deleted: true, snapshots: ["snap-0old1"] });
   assert.ok(!t.ec2.snapshots.has("snap-0old1"));
   assert.equal(t.awsCalls("delete-snapshot").filter((c) => c.includes("snap-0old1")).length, 3);
+});
+
+test("the image's id is said the moment AWS gives it, and an image whose first record fails is deleted, not lost", async () => {
+  const t = setup();
+  const logs: string[] = [];
+  // the record cannot be read when the image is recorded (a hand edit, say)
+  t.ec2.onCreateImage = () => writeFileSync(t.record, "{ not json");
+  await assert.rejects(buildImage({ ...t.options, deps: { ...t.options.deps, log: (l) => void logs.push(l) } }), { code: "bad-images-file" });
+  const id = t.awsCalls("deregister-image")[0]?.[4];
+  assert.match(String(id), /^ami-0img/);
+  assert.ok(logs.some((l) => l.includes(String(id)) && /made/.test(l)), "logged as soon as AWS named it");
+  assert.equal(t.ec2.images.size, 0);
+  assert.equal(t.ec2.snapshots.size, 0);
+  assert.ok([...t.ec2.instances.values()].every((i) => i.state === "terminated"));
+});
+
+test("Ctrl-C during create-image waits for its answer, records the image, then deletes the builder", async () => {
+  const t = setup();
+  const signals = new EventEmitter() as EventEmitter & SignalSource;
+  const order: string[] = [];
+  const exits: number[] = [];
+  const run: CommandRunner = async (program, args, options) => {
+    if (args[1] === "create-image") {
+      signals.emit("SIGINT", "SIGINT");
+      await new Promise((r) => setTimeout(r, 30));
+      const answer = await t.ec2.run(program, args, options);
+      order.push("create-image answered");
+      return answer;
+    }
+    if (args[1] === "terminate-instances") order.push("builder terminated");
+    return t.ec2.run(program, args, options);
+  };
+  await assert.rejects(buildImage({ ...t.options, signals, exit: (c) => void exits.push(c), deps: { ...t.options.deps, run } }));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(order.slice(0, 2), ["create-image answered", "builder terminated"]);
+  assert.deepEqual(exits, [130]);
+  // the image is never lost: deleted, or recorded to delete
+  const [id] = t.awsCalls("create-image").length ? [...t.ec2.deregistered, ...t.ec2.images.keys()] : [];
+  assert.ok(id, "an image was made");
+  assert.ok(t.ec2.deregistered.has(id!) || readRetiredImages(t.record).some((r) => r.image === id));
+});
+
+test("a create-image whose answer is lost is found by its name", async () => {
+  const t = setup();
+  t.ec2.createImageTimeouts = 1;
+  const built = await buildImage(t.options);
+  assert.equal(built.status, "built");
+  assert.equal(t.awsCalls("create-image").length, 1, "never made twice");
+  assert.equal(built.status === "built" && built.record.image, [...t.ec2.images.keys()][0]);
 });

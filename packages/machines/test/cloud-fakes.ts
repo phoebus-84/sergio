@@ -161,6 +161,8 @@ export interface FakeAws {
   account: string;
   /** Profiles of the aws CLI, each with its account; no --profile is `account`. */
   profiles: Map<string, string>;
+  /** create-image calls that make the image and then time out (the answer is lost). */
+  createImageTimeouts: number;
   /** Images deregistered: AWS no longer knows them. */
   deregistered: Set<string>;
   /** Snapshots whose delete fails (throttled) for now. */
@@ -187,6 +189,7 @@ export function fakeAws(): FakeAws {
     account: "111122223333",
     profiles: new Map(),
     deregistered: new Set(),
+    createImageTimeouts: 0,
     snapshotFails: new Set(),
     snapshotInUse: new Map(),
     launchTimeouts: 0,
@@ -217,6 +220,10 @@ export function fakeAws(): FakeAws {
         const prices = fake.spot.get(arg("--instance-types")!) ?? {};
         return ok({ SpotPriceHistory: Object.entries(prices).map(([AvailabilityZone, p]) => ({ AvailabilityZone, SpotPrice: String(p), Timestamp: "2026-11-29T10:00:00Z" })) });
       }
+      if (verb === "describe-images" && arg("--owners") === "self") {
+        const name = /^Name=name,Values=(.*)$/.exec(arg("--filters") ?? "")?.[1];
+        return ok({ Images: [...fake.images].filter(([, i]) => i.name === name && i.region === region).map(([ImageId, i]) => ({ ImageId, Name: i.name, State: i.state })) });
+      }
       if (verb === "describe-images" && args.includes("--owners")) {
         const arch = /noble-24\.04-(\w+)-server/.exec(arg("--filters")!)?.[1];
         return ok({ Images: [{ ImageId: `ami-0${arch}old000000`, CreationDate: "2026-01-01T00:00:00Z" }, { ImageId: `ami-0${arch}new000000`, CreationDate: "2026-11-01T00:00:00Z" }] });
@@ -240,6 +247,10 @@ export function fakeAws(): FakeAws {
         const tags = Object.fromEntries((specs.find((t) => t.ResourceType === "image")?.Tags ?? []).map((t) => [t.Key, t.Value]));
         fake.images.set(id, { state: "pending", region, name: arg("--name")!, snapshots: [snapshot], sizeGb: 30, tags });
         fake.snapshots.add(snapshot);
+        if (fake.createImageTimeouts > 0) {
+          fake.createImageTimeouts--;
+          return { code: 124, stdout: "", stderr: "", timedOut: true };
+        }
         return ok({ ImageId: id });
       }
       if (verb === "deregister-image") {
