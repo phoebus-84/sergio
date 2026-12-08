@@ -6,7 +6,7 @@
 // The key is read from the environment (Runpod_Api_Key, else RUNPOD_API_KEY)
 // and only ever sent in the Authorization header.
 
-import { MachineError } from "../errors.js";
+import { leftRunning, MachineError } from "../errors.js";
 import { environment, flag, matching, oneOf, positiveInteger, secureUrl, text, texts } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
@@ -273,7 +273,12 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
           if (!refuse.startsWith("costs")) priceOnly = false;
           log(`runpod: ${type}: ${refuse}; deleting pod ${pod.id}`);
           try {
-            await stop(created, spec);
+            // a second try before giving up: a refused pod that is gone lets the next type be tried
+            await stop(created, spec).catch(async (first: unknown) => {
+              log(`runpod: pod ${pod.id} was not deleted (${message(first)}); trying again`);
+              await sleep(POLL_MS);
+              await stop(created, spec);
+            });
           } catch (stopError) {
             // never lose it: a lease names it (the start's caller tries the delete again, leftovers() finds it)
             let kept = "";
@@ -290,9 +295,11 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
           skipped.push({ what: type, reason: refuse });
           continue;
         }
+        let leased = false;
         try {
           // inside the try: a lease that cannot be written still deletes the pod
           await options.onCreated?.(created);
+          leased = options.onCreated !== undefined;
           log(`runpod: pod ${pod.id}: ${type}, ${pod.gpu?.vcpuCount ?? "?"} vCPU, ${pod.dataCenterId ?? "?"}, ${created.pricePerHour} $/h; waiting for its SSH address`);
           for (let i = 0; i < ADDRESS_TRIES; i++) {
             options.signal?.throwIfAborted();
@@ -305,7 +312,11 @@ export function runpodProvisioner(deps: ProvisionerDeps = {}): Provisioner {
           }
           throw new MachineError("provider-failed", `RunPod pod ${pod.id} had no direct SSH address after ${(ADDRESS_TRIES * POLL_MS) / 1000} s; it was deleted`);
         } catch (e) {
-          await stop(created, spec);
+          try {
+            await stop(created, spec);
+          } catch (stopError) {
+            throw leftRunning(e, `RunPod pod ${pod.id}`, stopError, `${leased ? "its lease names it" : "no lease names it"}; check it in RunPod`);
+          }
           throw e;
         }
       }

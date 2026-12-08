@@ -12,7 +12,7 @@
 // port 22 in (checked before anything is launched) and a key: the EC2 key
 // pair `keyName`, or the caller's public key, given through cloud-init.
 
-import { MachineError } from "../errors.js";
+import { leftRunning, MachineError } from "../errors.js";
 import { either, isObject, matching, oneOf, positive, positiveInteger, text, texts, type Check } from "../fields.js";
 import { asksForRecordedImage, type ChosenImage } from "../images.js";
 import {
@@ -328,8 +328,10 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               cost = (await spotPrices(spec, region, type).catch(() => new Map<string, number>())).get(landed) ?? spec.maxPerHour;
             }
             const created: Created = { id, type, pricePerHour: cost ?? spec.maxPerHour, region };
+            let leased = false;
             try {
               await options.onCreated?.(created);
+              leased = options.onCreated !== undefined;
               options.signal?.throwIfAborted();
               await must(spec, region, ["ec2", "wait", "instance-running", "--instance-ids", id], options.signal);
               const described = await must<{ Reservations?: { Instances?: { PublicIpAddress?: string }[] }[] }>(spec, region, ["ec2", "describe-instances", "--instance-ids", id], options.signal);
@@ -338,7 +340,11 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
               log(`aws: ${id} up in ${landed ?? region} at ${created.pricePerHour} $/h`);
               return { ...created, address: { host, port: 22, user: spec.user }, image, skipped };
             } catch (e) {
-              await stop(created, spec);
+              try {
+                await stop(created, spec);
+              } catch (stopError) {
+                throw leftRunning(e, `AWS instance ${id} in ${region}`, stopError, `${leased ? "its lease names it" : "no lease names it"}; check it in the EC2 console`);
+              }
               throw e;
             }
           }

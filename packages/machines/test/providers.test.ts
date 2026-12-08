@@ -384,3 +384,36 @@ test("runpod: a type whose catalog price is over maxPerHour is skipped before an
   await assert.rejects(p.start({ ...GPU, gpuTypes: ["GPU-A"] }, { machine: "g", publicKey: "k" }), code("over-price"));
   assert.ok([...rp.pods.values()].every((pod) => pod.type !== "GPU-A" || pod.deleted));
 });
+
+test("runpod: a refused pod deleted on a second try lets the next type be tried", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 5, dc: "EU-RO-1" });
+  rp.listPrice.set("GPU-A", 0.5);
+  rp.stock.set("GPU-B", { cost: 0.6, dc: "EU-RO-1" });
+  let deletes = 0;
+  const flaky: typeof rp.fetch = async (url, init) => (init.method === "DELETE" && deletes++ === 0 ? { status: 500, text: async () => "" } : rp.fetch(url, init));
+  const created: Created[] = [];
+  const started = await runpodProvisioner({ fetch: flaky, env, sleep: noSleep }).start(GPU, { machine: "g", publicKey: "k", onCreated: (c) => void created.push(c) });
+  assert.equal(started.type, "GPU-B");
+  assert.deepEqual(started.skipped.map((s) => s.what), ["GPU-A"]);
+  assert.equal(rp.pods.get("pod1")!.deleted, true);
+  assert.deepEqual(created.map((c) => c.id), ["pod2"], "no lease for the refused pod: it is gone");
+});
+
+test("a failed clean-up keeps the start's own error, with what became of the machine", async () => {
+  const rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.5, dc: "EU-RO-1" });
+  rp.addressAfter = Infinity;
+  rp.undeletable.add("pod1");
+  await assert.rejects(runpodProvisioner({ fetch: rp.fetch, env, sleep: noSleep }).start(GPU, { machine: "g", publicKey: "k", onCreated: () => undefined }),
+    (e: Error) => code("lease-left")(e) && /had no direct SSH address/.test(e.message) && /pod1 could not be deleted \(RunPod did not delete pod pod1 \(500/.test(e.message)
+      && /its lease names it/.test(e.message) && (e.cause as Error)?.message.includes("no direct SSH address"));
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  const run: typeof ec2.run = (program, args, options) =>
+    args[1] === "describe-instances" && !args.includes("--filters") ? Promise.resolve({ code: 254, stdout: "", stderr: "An error occurred (RequestLimitExceeded)" })
+      : args[1] === "terminate-instances" ? Promise.resolve({ code: 254, stdout: "", stderr: "An error occurred (RequestLimitExceeded) when calling TerminateInstances" })
+        : ec2.run(program, args, options);
+  await assert.rejects(awsProvisioner({ run, sleep: noSleep }).start(CPU, { machine: "c" }),
+    (e: Error) => code("lease-left")(e) && /describe-instances failed/.test(e.message) && /AWS instance i-01 in eu-north-1 could not be deleted/.test(e.message) && /no lease names it/.test(e.message));
+});

@@ -6,8 +6,18 @@
  * `bad-measurements-file`, `bad-measurement`, `bad-estimates-file`.
  */
 export class MachineError extends Error {
-  constructor(readonly code: string, message: string) {
-    super(message);
+  constructor(readonly code: string, message: string, options?: { cause?: unknown }) {
+    super(message, options);
     this.name = "MachineError";
   }
+}
+
+/**
+ * The error of a start whose machine could not be deleted after it failed:
+ * the start's own error stays the message and the cause, with what became of
+ * the machine after it. Code `lease-left`: a machine may be running.
+ */
+export function leftRunning(cause: unknown, what: string, stopError: unknown, kept: string): MachineError {
+  const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  return new MachineError("lease-left", `${said(cause)}; and ${what} could not be deleted (${said(stopError)}): ${kept}`, { cause });
 }

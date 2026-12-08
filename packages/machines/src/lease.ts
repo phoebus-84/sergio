@@ -185,10 +185,16 @@ export async function startRented(machines: Machines, name: string, options: Ren
         await provisioner.stop(stopTarget(left), spec);
         rmSync(left.file, { force: true });
       } catch (stopError) {
-        throw new MachineError("lease-left", `${machine.name} did not start (${message(e)}) and could not be deleted (${message(stopError)}); its lease stays in ${left.file}`);
+        throw new MachineError("lease-left", `${machine.name} did not start (${message(e)}) and could not be deleted (${message(stopError)}); its lease stays in ${left.file}`, { cause: e });
       }
-      // the provider could not delete it, this second try did: nothing is left
-      if (e instanceof MachineError && e.code === "lease-left") throw new MachineError("provider-failed", `${e.message}; it was deleted on a second try`);
+      if (e instanceof MachineError && e.code === "lease-left") {
+        // the provider could not delete it, this second try did: nothing is left, and the start's own error is what to say
+        const deleted = `; ${machine.name} (${left.id}) was deleted on a second try`;
+        const original = e.cause;
+        if (original instanceof MachineError) throw new MachineError(original.code, `${original.message}${deleted}`, { cause: original });
+        if (original !== undefined) throw new MachineError("provider-failed", `${message(original)}${deleted}`, { cause: original });
+        throw new MachineError("provider-failed", `${e.message}; it was deleted on a second try`);
+      }
     }
     throw e;
   }

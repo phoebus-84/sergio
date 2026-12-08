@@ -190,15 +190,28 @@ test("a RunPod lease records the API it was created at, and is stopped through i
   assert.deepEqual(leaseFiles(t.stateDir), []);
 });
 
-test("a refused pod the provider could not delete is deleted through its lease on a second try", async () => {
+test("a refused pod the provider could not delete is deleted through its lease on a later try", async () => {
   const t = setup();
   // listed under the cap, billed over it
   t.rp.stock.set("GPU-A", { cost: 5, dc: "EU-RO-1" });
   t.rp.listPrice.set("GPU-A", 0.5);
   let deletes = 0;
   const fetch = t.rp.fetch;
-  const flaky = { ...t.options, deps: { ...t.options.deps, fetch: (async (url, init) => (init.method === "DELETE" && deletes++ === 0 ? { status: 500, text: async () => "" } : fetch(url, init))) as typeof fetch } };
+  // the provider's own two deletes fail; the lease's succeeds
+  const flaky = { ...t.options, deps: { ...t.options.deps, fetch: (async (url, init) => (init.method === "DELETE" && deletes++ < 2 ? { status: 500, text: async () => "" } : fetch(url, init))) as typeof fetch } };
   await assert.rejects(startRented(MACHINES, "cloud-gpu", flaky), (e: Error & { code?: string }) => e.code === "provider-failed" && /was refused .* deleted on a second try/.test(e.message));
+  assert.ok([...t.rp.pods.values()].every((p) => p.deleted));
+  assert.deepEqual(leaseFiles(t.stateDir), []);
+});
+
+test("a start whose clean-up failed and whose lease's delete worked says the start's own error, and that the machine is gone", async () => {
+  const t = setup();
+  t.rp.addressAfter = Infinity;
+  let deletes = 0;
+  const fetch = t.rp.fetch;
+  const flaky = { ...t.options, deps: { ...t.options.deps, fetch: (async (url, init) => (init.method === "DELETE" && deletes++ === 0 ? { status: 500, text: async () => "" } : fetch(url, init))) as typeof fetch } };
+  await assert.rejects(startRented(MACHINES, "cloud-gpu", flaky), (e: Error & { code?: string }) =>
+    e.code === "provider-failed" && /no direct SSH address/.test(e.message) && /deleted on a second try/.test(e.message) && !/did not delete/.test(e.message));
   assert.ok([...t.rp.pods.values()].every((p) => p.deleted));
   assert.deepEqual(leaseFiles(t.stateDir), []);
 });
