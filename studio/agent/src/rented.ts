@@ -611,6 +611,8 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: Run
   const options = rentOptions(run.libraryRoot);
   const clock = options.now ?? Date.now;
   let stopped: (StopReport & { lease: Lease }) | null = null;
+  /** The lease as soon as the provider made the machine, before it answers: a start that fails after it was billed from then. */
+  let created: Lease | null = null;
   let readyAt: number | null = null;
   const settleDetail = (lease: Lease, report: StopReport, extra: Record<string, unknown> = {}) => ({
     type: lease.type, ...(lease.region ? { region: lease.region } : {}), seconds: Math.round(report.seconds * 10) / 10,
@@ -693,14 +695,22 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: Run
         meta: { spend: shared ? paidBy : paidBy[0] },
         images: { file: join(run.libraryRoot, IMAGES_RELATIVE), recipe: run.recipe ?? run.job, ...(run.fingerprint ? { fingerprint: run.fingerprint } : {}) },
         onStopped: (report) => void (stopped = report),
+        onLease: (lease) => void (created = lease),
         exit: exitAfterSettling,
       });
       return { value: { ok: true as const, done }, usd: done.cost, providerRequestId: done.lease.id, detail: settleDetail(done.lease, done, { ok: true }) };
     } catch (e) {
-      const left = stopped as (StopReport & { lease: Lease }) | null;
+      // A start that failed after the provider made the machine: startRented deleted it itself (onStopped never ran);
+      // it billed at most from its lease's start to now.
+      const made = created as Lease | null;
+      const lived = made && !(e instanceof MachineError && e.code === "lease-left")
+        ? { lease: made, seconds: Math.max(0, (clock() - Date.parse(made.started)) / 1000), cost: (Math.max(0, (clock() - Date.parse(made.started)) / 1000) * made.pricePerHour) / 3600 }
+        : null;
+      const left = (stopped as (StopReport & { lease: Lease }) | null) ?? lived;
       if (!left) {
-        // Never created, nothing billed: released.
-        if (e instanceof MachineError && NEVER_STARTED.has(e.code)) for (const s of spends) s.refused();
+        // Never created, nothing billed: released. A time limit or a signal waits for a create in flight, so with
+        // no lease written nothing was made.
+        if (e instanceof MachineError && (NEVER_STARTED.has(e.code) || (!made && (e.code === "time-limit" || e.code === "interrupted")))) for (const s of spends) s.refused();
         // Created and not shown gone: it may still be billing. Every payer's reservation stays open, the lease names them.
         else if (e instanceof MachineError && e.code === "lease-left") {
           for (const s of spends) s.keepOpen();
@@ -708,7 +718,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: Run
           e.message = `${e.message}. The machine may still be running: its reservation of ${formatMoney(toMicros(ceiling.usd), "USD")} stays open in the ${unitName} ledger${shared ? "s by share" : ""} ` +
             `until it is stopped (${RENTED_STOP_HINT}${lease ? ` ${lease.id}` : ""}), which settles what it really cost`;
         }
-        // Else created and deleted, its cost unknown: settled at the estimate.
+        // Else its fate is unknown (a create whose answer was lost): settled at the reservation.
         throw e;
       }
       return {

@@ -107,6 +107,49 @@ describe("Ctrl-C while a rented run works", () => {
   });
 });
 
+describe("a start cut short", () => {
+  it("after the provider made the machine: settles what it lived from its lease, not the whole reservation", async () => {
+    // the pod is made, then Ctrl-C comes while it waits for its address
+    rp.addressAfter = Number.POSITIVE_INFINITY;
+    rp.onCreate = () => void signals.emit("SIGINT", "SIGINT");
+    const { run } = longRun();
+    await expect(run).rejects.toThrow(/SIGINT|interrupted/);
+    expect(rp.pods.size).toBe(1);
+    expect([...rp.pods.values()].every((p) => p.deleted)).toBe(true);
+    const spent = (await readBudget(unitDir())).rentedMachines[0]!;
+    expect(spent).toMatchObject({ status: "settled", basis: "provider", detail: { ok: false } });
+    // seconds at $1/h: well under a cent, not the $1 reserved
+    expect(spent.cost!.micros).toBeLessThan(10_000);
+    expect(exits.map((e) => e.code)).toEqual([130]);
+  });
+
+  it("before anything was made: releases the reservation, nothing charged", async () => {
+    // Ctrl-C while the provider is asked for its GPU types, before any create
+    const fetch = rp.fetch;
+    setMachineDeps({
+      exec: async () => ({ code: 0, stdout: "", stderr: "" }), pool: new TunnelPool(),
+      rent: {
+        deps: {
+          fetch: async (url, init) => {
+            if (init.method === "GET" && url.includes("/catalog/")) signals.emit("SIGINT", "SIGINT");
+            return fetch(url, init);
+          },
+          env: { Runpod_Api_Key: RUNPOD_KEY }, sleep: noSleep,
+        },
+        publicKey: "ssh-ed25519 AAAA test", ssh: () => async () => ({ code: 0, stdout: "", stderr: "" }), sshIntervalMs: 0, signals,
+        exit: (code) => void exits.push({ code, journal: journal() }),
+      },
+    });
+    const { run } = longRun();
+    await expect(run).rejects.toThrow(/SIGINT|interrupted|abort/i);
+    expect(rp.pods.size).toBe(0);
+    const budget = await readBudget(unitDir());
+    expect(budget.rentedMachines).toEqual([expect.objectContaining({ status: "released" })]);
+    expect(budget.counts).toMatchObject({ open: 0, settled: 0, released: 1 });
+    expect(budget.spentMicros).toBe(0);
+  });
+});
+
 describe("the process ends: the MCP server closes, Pi quits", () => {
   it("Pi switching session leaves a run alone; the MCP server closing (no reason) stops it, settles it, and says nothing is left", async () => {
     const { run, working } = longRun();
