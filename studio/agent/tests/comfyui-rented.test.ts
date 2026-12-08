@@ -41,7 +41,7 @@ const MACHINES = {
   machines: {
     "cloud-gpu": {
       provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 80, maxPerHour: 1, graphics: true },
-      roles: { comfyui: { port: 8188, comfyRef: "v0.3.75" }, "heavy-gpu": {} },
+      roles: { comfyui: { port: 8188, comfyRef: "0b8a3c1d2e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b" }, "heavy-gpu": {} },
     },
     "gpu-box": { ssh: "gpu-box", roles: { comfyui: { url: URL_BASE } } },
   },
@@ -205,7 +205,7 @@ describe("a batch of workflows on one rented machine", () => {
       "diffusion_models/flux-2-klein-4b.safetensors", "diffusion_models/z_image_turbo_bf16.safetensors",
       "text_encoders/qwen_3_4b.safetensors", "vae/flux2-vae.safetensors", "vae/z_image_ae.safetensors",
     ]);
-    expect(scripts[0]).toContain("checkout -q 'v0.3.75'");
+    expect(scripts[0]).toContain("checkout -q '0b8a3c1d2e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b'");
     expect(scripts[0]).not.toMatch(/wan2\.2|ace_step/);
     // Reached through the lease's address and port, with the lease's own known-hosts file.
     expect(spawned).toHaveLength(1);

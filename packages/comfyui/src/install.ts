@@ -40,6 +40,8 @@ export const DEFAULT_COMFYUI_REF = "9e7bef501473f86a55fa6a2a6b8eb651e0f1ceac";
 export const SAGEATTENTION_VERSION = "1.0.6";
 export const DEFAULT_LAUNCH_ARGS: readonly string[] = ["--fast"];
 export const DEFAULT_INSTALL_PORT = 8188;
+/** A full git commit: what a rented machine installs ComfyUI and a pack at (a tag or a branch is whatever it is that day). */
+const COMMIT = /^[0-9a-f]{40}$/;
 /** The file the script writes when the server answers; its last line names the commit and the arguments. */
 export const INSTALL_DONE = "comfyui-ready";
 
@@ -114,8 +116,9 @@ export function installPlan(entries: readonly InstallEntry[]): InstallPlan {
       }
       const dir = packDir(p.repo);
       if (!HTTPS_URL.test(p.repo) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(dir)) { problems.push(`${name}: pack ${p.name}: ${p.repo} is not an https git URL`); continue; }
-      if (p.ref === undefined) { problems.push(`${name}: pack ${p.name} has no ref: pin a tag or commit in requires.packs[].ref, a rented machine does not install whatever a branch is that day`); continue; }
+      if (p.ref === undefined) { problems.push(`${name}: pack ${p.name} has no ref: pin a full commit in requires.packs[].ref, a rented machine does not install whatever a branch is that day`); continue; }
       if (!GIT_REF.test(p.ref)) { problems.push(`${name}: pack ${p.name}: ref "${p.ref}" is not a tag, branch or commit`); continue; }
+      if (!COMMIT.test(p.ref)) { problems.push(`${name}: pack ${p.name}: ref "${p.ref}" is not a full commit: a rented machine installs a pack at its 40-hex commit (git ls-remote ${p.repo} gives it), never a tag or branch that may move`); continue; }
       const known = packs.get(dir);
       if (known && (known.repo !== p.repo || known.ref !== p.ref)) { problems.push(`pack ${dir}: two workflows of the batch ask for different repositories or refs`); continue; }
       packs.set(dir, { name: p.name, repo: p.repo, ...(p.ref ? { ref: p.ref } : {}), dir });
@@ -133,7 +136,7 @@ const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const LAUNCH_ARG = /^[A-Za-z0-9=._:,+-]+$/;
 
 export interface InstallOptions {
-  /** A tag, branch or commit of ComfyUI. */
+  /** A full commit of ComfyUI (40 hex): default DEFAULT_COMFYUI_REF. */
   comfyRef?: string;
   /** The port the server listens on, on the machine's loopback. */
   port?: number;
@@ -161,7 +164,7 @@ export function launchArgsOf(value: string | readonly string[] | undefined): str
 export function installScript(plan: InstallPlan, options: InstallOptions = {}): string {
   if (plan.problems.length > 0) throw new Error(`the batch cannot be installed: ${plan.problems.join("; ")}`);
   const ref = options.comfyRef ?? DEFAULT_COMFYUI_REF;
-  if (!GIT_REF.test(ref)) throw new Error(`comfyRef "${ref}" is not a tag, branch or commit`);
+  if (!COMMIT.test(ref)) throw new Error(`comfyRef "${ref}" is not a full commit: a rented machine installs ComfyUI at its 40-hex commit (git ls-remote ${COMFYUI_REPO} gives it), never a tag or branch that may move`);
   const port = options.port ?? DEFAULT_INSTALL_PORT;
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`port ${port} is not a port`);
   const args = launchArgsOf(options.launchArgs);
