@@ -160,7 +160,9 @@ anything is written. Which frames to pick, and where an episode keeps its
 sheet, are the studio's (`@studio/episode`). `timelineKits(timeline)` lists
 the kits a timeline draws with and their code hashes without rendering. `drawingCodeHash()` names the rest of what draws the pictures —
 this package's built code and its Remotion and React versions — so a sheet
-made before a composer upgrade can be told apart from one made after. The
+made before a composer upgrade can be told apart from one made after.
+`npm run build` empties `dist/` before `tsc`: a file whose source was removed
+does not stay behind in the hash, or for a library kit to import. The
 modules that never change a frame (`NOT_DRAWING`: `audit`, `loudness`,
 `volume`) are left out of it: a fix to the final file's sound keeps the sheet
 current. The render cache leaves `audit` and `loudness` out of its Node-side
