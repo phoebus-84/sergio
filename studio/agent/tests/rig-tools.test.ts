@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HYPER3D_RIG, MESHY_RIG, hyper3dRigging, meshyRigging } from "@av/fal-media";
@@ -232,7 +232,44 @@ describe("pva_rig_model", () => {
     expect(sent.nodes!.at(-1)).toMatchObject({ name: "turned-to-face-z" });
     expect(readFileSync(models("figure.glb")).equals(RIG)).toBe(true);
     expect(provenance()).toMatchObject({ faces: "+x" });
-    await expect(rig({ rigId: "b", modelPath: "assets/models/figure-quad.fbx", faces: "+x" })).rejects.toThrow(/a \.fbx cannot be turned here/);
+  });
+
+  it("writes an FBX again as a .glb in Blender when it must be turned or the engine takes no FBX, before anything is paid (#115)", async () => {
+    budget(100_000_000);
+    // A Blender that is a script: it writes a rig's bytes where the glTF goes, and leaves the FBX it read as it was.
+    const blender = join(root, "blender.mjs");
+    writeFileSync(blender, [
+      "#!/usr/bin/env node",
+      "import { readFileSync, writeFileSync } from 'node:fs';",
+      "if (process.argv.includes('--version')) { console.log('Blender 4.5.1'); process.exit(0); }",
+      "const cfg = JSON.parse(readFileSync(process.argv.at(-1), 'utf8'));",
+      `writeFileSync(cfg.glbPath, Buffer.from(${JSON.stringify(RIG.toString("base64"))}, 'base64'));`,
+    ].join("\n"));
+    chmodSync(blender, 0o755);
+    const saved = process.env.BLENDER_BIN;
+    process.env.BLENDER_BIN = blender;
+    try {
+      const result = await rig({ modelPath: "assets/models/figure-quad.fbx", faces: "+x" });
+      expect(uploads.map((u) => `${u.name} ${u.type}`)).toEqual(["model.glb model/gltf-binary"]);
+      expect(readGlb(uploads[0]!.bytes)!.json.nodes!.at(-1)).toMatchObject({ name: "turned-to-face-z" });
+      expect(readFileSync(models("figure-quad.fbx")).equals(FBX)).toBe(true);
+      expect(readdirSync(join(dir, "assets", "models")).filter((name) => name.startsWith("figure-quad"))).toEqual(["figure-quad.fbx"]);
+      expect(provenance()).toMatchObject({ faces: "+x", sent: "the FBX written again as a .glb, in Blender" });
+      expect(result.content[0]!.text).toContain("   sent as a .glb: assets/models/figure-quad.fbx written again in Blender, then turned from +x to face +z");
+
+      // Meshy takes no FBX: one that faces +z is written again and sent as it faces.
+      await rig({ rigId: "m", engine: "meshy", modelPath: "assets/models/figure-quad.fbx" });
+      expect(uploads.at(-1)!.name).toBe("model.glb");
+      expect(readGlb(uploads.at(-1)!.bytes)!.json.nodes!.some((node) => node.name === "turned-to-face-z")).toBe(false);
+
+      // With no Blender, it says what to do before anything is reserved.
+      process.env.BLENDER_BIN = join(root, "no-blender");
+      const reserved = journal().length;
+      await expect(rig({ rigId: "n", modelPath: "assets/models/figure-quad.fbx", faces: "+x" })).rejects.toThrow(/assets\/models\/figure-quad\.fbx is an FBX, to be written again as a \.glb in Blender before it is turned or sent to Meshy, and that failed/);
+      expect(journal()).toHaveLength(reserved);
+    } finally {
+      if (saved === undefined) delete process.env.BLENDER_BIN; else process.env.BLENDER_BIN = saved;
+    }
   });
 
   it("takes an FBX and a picture of the character, with Hyper3D", async () => {
@@ -320,7 +357,6 @@ describe("pva_rig_model", () => {
     await expect(rig({ modelPath: "../../../../etc/hosts" })).rejects.toThrow();
     await expect(rig({ modelPath: "assets/models/none.glb" })).rejects.toThrow(/Model not found/);
     await expect(rig({ modelPath: "assets/models/notes.txt" })).rejects.toThrow(/neither a binary glTF nor a binary FBX/);
-    await expect(rig({ engine: "meshy", modelPath: "assets/models/figure-quad.fbx" })).rejects.toThrow(/Meshy Rigging takes \.glb/);
     await expect(rig({ engine: "meshy", skeleton: "quadruped" })).rejects.toThrow(/Meshy Rigging has no skeleton "quadruped"/);
     await expect(rig({ skeleton: "mixamo" })).rejects.toThrow(/Hyper3D Rigging has no skeleton "mixamo"/);
     await expect(rig({ skeleton: "custom" })).rejects.toThrow(/skeleton custom needs skeletonDescription/);

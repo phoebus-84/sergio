@@ -91,6 +91,14 @@ the file that defines it, and list the states as `actions`.
 expressions and poses as inputs, nothing random inside. Rigged SVG can be
 rendered with `pva_render_vector_animation`. Release the component with a
 picture of every pose and expression side by side (a *sheet*), and look at it.
+It is the channel's own kit, never the application's. To speak, it takes a
+face as its `face` prop, `{fps, from, frames}`: the `FaceTimeline` of
+`pva_face_timeline`, sampled one frame per video frame by `kitFace` of
+`@av/face`. `kitFace` runs in Node, never in the kit: `@av/face` reads files,
+and a kit is drawn in a browser. Nothing makes those frames for a timeline
+yet (a sealed series compiler cannot import `@av/face` either), so a vector
+figure cannot speak with a face timeline yet: say so before the person plans
+one that does.
 
 **Sprites.**
 1. Generate or draw one **pose sheet** on a plain ground: every pose of every
@@ -144,7 +152,9 @@ never saved over: an episode appends the rig and animates a copy.
      million triangles and forty megabytes: fine for a still, useless for a
      rig. For a figure that will be rigged or animated ask for
      `quad: true, faceLimit: 20000`: the same figure at a fiftieth of the
-     weight, as an FBX with its textures inside.
+     weight, as an FBX with its textures inside. Rig the FBX as it is, with
+     `faces: "+x"`: `pva_rig_model` writes it again as a GLB in Blender, on
+     this machine, before it turns it.
    - **Do not place it by hand.** It is one unit tall with its origin at its
      middle, and it faces +x where glTF puts the front at +z. Releasing it
      (step 5) stands it once, in the file: no scene lifts, turns or sizes it
@@ -162,7 +172,8 @@ never saved over: an episode appends the rig and animates a copy.
      a bird, a dragon, a kaiju, or — `skeleton: "custom"` with
      `skeletonDescription` — a body you describe in words; it takes a GLB or
      an FBX, and a picture of the character (`imagePath`) helps it choose.
-     `meshy` rigs humanoids with clear limbs only, from a GLB, on a skeleton
+     `meshy` rigs humanoids with clear limbs only (an FBX is sent to it as a
+     GLB, written again in Blender), on a skeleton
      animation tools already know (`mixamo`, `blender_rigify_basic_human`,
      …), and adds a walk and a run to every rig.
    - **What each gives back**, on two figures of 17,000 vertices, each
@@ -333,7 +344,9 @@ one face timeline (ADR-0059).
      at its own height.
    - **What it will not release.** A rig that failed its exam. A rig with no
      sheet, or one posed before its file last changed: run `pva_rig_sheet`
-     and look at the sheet first. A clip that was not played on that sheet
+     and look at the sheet first. A sheet plays eight clips: play the
+     others on another sheet of the same rig (`clips`), and the release
+     takes what every sheet of it played. A clip no sheet of the rig played
      is left out and named; asked for in `clips`, it is refused. So is a
      clip whose skeleton is not the rig's: carry it with
      `pva_retarget_clip`.

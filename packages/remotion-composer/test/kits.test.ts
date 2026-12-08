@@ -8,7 +8,7 @@ import {existsSync, readFileSync, readdirSync} from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {KIT_VERSIONS, drawnFor, previewPath} from '../src/kits/index.js';
+import {KIT_VERSIONS, RETIRED_KITS, drawnFor, previewPath} from '../src/kits/index.js';
 import {outputProfiles} from './helpers.js';
 import {kitSourceHash, moduleProblems, sourceFiles} from '../scripts/kit-source.js';
 
@@ -19,7 +19,8 @@ const lock = JSON.parse(readFileSync(path.join(root, 'kits.lock.json'), 'utf8'))
 const LOCK_BASE = process.env.KITS_LOCK_BASE ?? 'origin/main';
 /**
  * Released versions that left the application for a channel's library (ADR-0042, avg-d1x phase 4):
- * the same code, sealed there. Only these may go from the lock.
+ * the same code, sealed there. These and the retired ones (RETIRED_KITS, ADR-0061) are the only versions that
+ * may go from the lock.
  */
 const MOVED_OUT = new Set(['brand-mark@1.0.0', 'interprete@1.0.0', 'lower-third@1.0.0', 'museum-hall@1.0.0', 'room-effect@1.0.0', 'title-chip@1.0.0', 'verse-plate@1.0.0']);
 
@@ -73,6 +74,10 @@ describe('kit versions', () => {
     assert.deepEqual(readdirSync(path.join(root, 'previews')).filter((f) => !expected.has(f)), []);
   });
 
+  it('registers no retired version again: a timeline archived with one would draw with other code', () => {
+    assert.deepEqual(KIT_VERSIONS.map((k) => `${k.name}@${k.version}`).filter((id) => RETIRED_KITS.has(id)), []);
+  });
+
   it('registers each version once', () => {
     const ids = KIT_VERSIONS.map((k) => `${k.name}@${k.version}`);
     assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
@@ -83,7 +88,7 @@ describe('kit versions', () => {
     if (base.status !== 0) return t.skip(`no kits.lock.json on ${LOCK_BASE}`);
     const released = JSON.parse(base.stdout) as Record<string, string>;
     for (const [id, hash] of Object.entries(released)) {
-      if (MOVED_OUT.has(id) && lock[id] === undefined) continue;
+      if ((MOVED_OUT.has(id) || RETIRED_KITS.has(id)) && lock[id] === undefined) continue;
       assert.equal(lock[id], hash, `${id} was released on ${LOCK_BASE}: its lock entry and file must not change or go away`);
     }
   });
