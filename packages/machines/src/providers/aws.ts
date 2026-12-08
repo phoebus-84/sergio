@@ -95,13 +95,25 @@ function parse<T>(stdout: string): T {
 }
 
 /**
- * The cloud-init user data: the caller's key let in for the image's user, and
- * a timer that powers the instance off (so terminates it) a margin after
+ * The cloud-init user data: the caller's key let in for the image's default
+ * user and for the block's `user` (created when the image does not have it:
+ * top-level keys reach only the default user, and SSH would wait in vain),
+ * and a timer that powers the instance off (so terminates it) a margin after
  * `maxSeconds` (default DEFAULT_MAX_SECONDS): every instance has one.
  */
-export function awsUserData(publicKey: string | undefined, maxSeconds: number = DEFAULT_MAX_SECONDS): string {
+export function awsUserData(publicKey: string | undefined, maxSeconds: number = DEFAULT_MAX_SECONDS, user?: string): string {
   const lines: string[] = [];
   if (publicKey) lines.push("ssh_authorized_keys:", `  - ${JSON.stringify(publicKey)}`);
+  if (publicKey && user) {
+    lines.push(
+      "users:",
+      "  - default",
+      `  - name: ${JSON.stringify(user)}`,
+      `    ssh_authorized_keys: [${JSON.stringify(publicKey)}]`,
+      '    sudo: "ALL=(ALL) NOPASSWD:ALL"',
+      "    shell: /bin/bash",
+    );
+  }
   lines.push("runcmd:", `  - [shutdown, -h, "+${Math.ceil((maxSeconds + BACKSTOP_MARGIN_SECONDS) / 60)}"]`);
   return ["#cloud-config", ...lines, ""].join("\n");
 }
@@ -250,7 +262,7 @@ export function awsProvisioner(deps: ProvisionerDeps = {}): Provisioner {
         throw new MachineError("provider-failed", "an AWS machine needs keyName or the SSH public key to let in (none was given): it could never be reached");
       }
       if (!spec.securityGroups?.length) throw new MachineError("provider-failed", "an AWS machine needs securityGroups, one of which lets SSH (tcp 22) in");
-      const userData = awsUserData(options.publicKey, options.maxSeconds);
+      const userData = awsUserData(options.publicKey, options.maxSeconds, spec.user);
       const skipped: Started["skipped"] = [];
       let priceOnly = true;
       const tags = JSON.stringify(["instance", "volume"].map((ResourceType) => ({

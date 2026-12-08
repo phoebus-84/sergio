@@ -307,7 +307,12 @@ test("aws: the caller's key and a shutdown timer go in through cloud-init; a shu
   const at = (name: string) => launch[launch.indexOf(name) + 1]!;
   assert.equal(at("--instance-initiated-shutdown-behavior"), "terminate");
   assert.ok(!launch.includes("--key-name"));
-  assert.equal(at("--user-data"), '#cloud-config\nssh_authorized_keys:\n  - "ssh-ed25519 AAAA op@desk"\nruncmd:\n  - [shutdown, -h, "+75"]\n');
+  assert.equal(at("--user-data"), [
+    "#cloud-config",
+    "ssh_authorized_keys:", '  - "ssh-ed25519 AAAA op@desk"',
+    "users:", "  - default", '  - name: "ubuntu"', '    ssh_authorized_keys: ["ssh-ed25519 AAAA op@desk"]', '    sudo: "ALL=(ALL) NOPASSWD:ALL"', "    shell: /bin/bash",
+    "runcmd:", '  - [shutdown, -h, "+75"]', "",
+  ].join("\n"));
   // with a key pair and no limit given, the timer is the default limit's (6 h and the margin): every machine has one
   await awsProvisioner({ run: ec2.run }).start(CPU, { machine: "c" });
   const plain = ec2.calls.filter((c) => c[2] === "run-instances").pop()!;
@@ -432,4 +437,14 @@ test("runpod: the pod's own command ends it a margin after its time limit, so a 
   assert.match(first!.cmd[0]!, /^trap 'exit 0' TERM INT\n\/start\.sh &\nsleep 4500 & wait \$!\n/);
   assert.match(second!.cmd[0]!, /\n\/opt\/app\/run\.sh --serve &\nsleep 22500 & wait/, "the block's start command, and the default limit");
   assert.deepEqual(checkProvision({ provider: "runpod", gpuTypes: ["X"], image: "x", diskGb: 20, maxPerHour: 1, start: "/start.sh" }, "m", BUILT_IN_PROVIDERS), []);
+});
+
+test("aws: the key is let in for the block's user too, not only the image's default one", async () => {
+  const ec2 = fakeAws();
+  ec2.spot.set("c8a.24xlarge", { "eu-north-1a": 0.5 });
+  const { keyName: _key, ...keyless } = CPU;
+  await awsProvisioner({ run: ec2.run }).start({ ...(keyless as AwsProvision), user: "admin" }, { machine: "c", publicKey: "ssh-ed25519 AAAA op@desk" });
+  const launch = ec2.calls.find((c) => c[2] === "run-instances")!;
+  const data = launch[launch.indexOf("--user-data") + 1]!;
+  assert.match(data, /\nusers:\n  - default\n  - name: "admin"\n    ssh_authorized_keys: \["ssh-ed25519 AAAA op@desk"\]\n/);
 });
