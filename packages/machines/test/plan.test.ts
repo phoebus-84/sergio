@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -228,6 +228,32 @@ test("a file lock held by a live process is waited for, then refused; one left b
   writeFileSync(`${file}.lock`, JSON.stringify({ pid: 2 ** 22 + 12345, host: hostname(), at: Date.now() }));
   assert.equal(withFileLock(file, () => "done", { waitMs: 100 }), "done");
   assert.ok(!existsSync(`${file}.lock`));
+});
+
+test("a lock its holder never named (it died making it) is taken over after two seconds, not waited for forever", () => {
+  const dir = tmp();
+  const file = path.join(dir, "m.json");
+  writeFileSync(`${file}.lock`, "");
+  assert.throws(() => withFileLock(file, () => "never", { waitMs: 100 }), (e) => e instanceof MachineError && e.code === "lock-failed");
+  const past = new Date(Date.now() - 5_000);
+  utimesSync(`${file}.lock`, past, past);
+  assert.equal(withFileLock(file, () => "done", { waitMs: 100 }), "done");
+  assert.deepEqual(readdirSync(dir), [], "no lock or break lock left");
+});
+
+test("a stale lock is taken over by one waiter at a time: a break lock in the way is waited for, and one left by a crash is removed", () => {
+  const dir = tmp();
+  const file = path.join(dir, "m.json");
+  const stale = () => writeFileSync(`${file}.lock`, JSON.stringify({ pid: 2 ** 22 + 12345, host: hostname(), at: Date.now() }));
+  stale();
+  writeFileSync(`${file}.lock.break`, "");
+  // another waiter is taking it over: this one does not remove the lock behind its back
+  assert.throws(() => withFileLock(file, () => "never", { waitMs: 100 }), (e) => e instanceof MachineError && e.code === "lock-failed");
+  assert.ok(existsSync(`${file}.lock`));
+  const past = new Date(Date.now() - 20_000);
+  utimesSync(`${file}.lock.break`, past, past);
+  assert.equal(withFileLock(file, () => "done", { waitMs: 100 }), "done");
+  assert.deepEqual(readdirSync(dir), []);
 });
 
 test("an executor measured once but named by no estimate now is not planned as available: nothing says it is still there", () => {
