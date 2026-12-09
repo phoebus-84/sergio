@@ -2,13 +2,15 @@
 
 ## Status
 
-Accepted. Implemented with this record: `tools/package-engine.mjs`,
-`.github/workflows/engine-package.yml` (on pull requests, and by hand for a release),
-`sergio gateway`, and the versions the gateway returns at `/`. The package was built,
-started and made its first render on each of the five systems, on GitHub's runners
-(the first consequence has what each weighs). Supersedes
-nothing: the checkout of [ADR-0058](0058-sergio-works-in-a-studio-folder.md) stays the
-way a person installs Sergio.
+Accepted; the packages are attached to a release by hand until a follow-up has the release workflow do it.
+Implemented with this record: `tools/package-engine.mjs`,
+`.github/workflows/engine-package.yml` (on pull requests, and started by hand with a
+release's tag), `sergio gateway`, and the versions the gateway returns at `/`. The
+package was built, started and made its first render on each of the five systems, on
+GitHub's runners, from pull requests (the first consequence has what each weighs).
+Attaching them to a release has not run yet. Supersedes nothing: the checkout of
+[ADR-0058](0058-sergio-works-in-a-studio-folder.md) stays the way a person installs
+Sergio.
 
 ## Context
 
@@ -74,8 +76,10 @@ is.**
   published release (`vX.Y.Z`), `.github/workflows/engine-package.yml` builds that
   tag's five packages and `studio-contracts-<version>.tgz` (what `npm pack` makes of
   `studio/contracts`), each with a `.sha256`, and uploads them to that release. All
-  of them or none: a system that fails is run again, and nothing is attached until
-  every one passed. On a pull request that changes the packaging the same jobs run,
+  of them or none: the upload waits for every system and the contracts, and counts
+  the set before it attaches anything. Nothing retries by itself: a system that fails
+  is re-run by hand (*Re-run failed jobs* on the run's page) while the others'
+  artifacts are kept, seven days, or the workflow is started again. On a pull request that changes the packaging the same jobs run,
   with the first render, and publish nothing. The release workflow does not start
   it: release-please publishes the release first, so a system that failed there
   would leave a public release without its packages, and the path that attaches has
