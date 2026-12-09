@@ -113,21 +113,24 @@ is.**
 ## Consequences
 
 - **It is large, because the dependencies do not say what running needs.** Linux x64:
-  299 MB packed, 1,082 MB unpacked. `node_modules` is 897 MB of it (the Claude Code
-  binary 262 MB, Remotion and its bundler 109 MB), the Node 118 MB. It also carries
-  the documentation site's tools, the test runners and the type checker: `tsx`, which
-  `sergio mcp` loads at every start, is declared a development dependency, as is Pi,
-  so an install without development dependencies does not run. Making the package
-  smaller starts with declaring what running needs. The other systems are within a
-  tenth of it:
+  299 MB packed, 1,160 MB unpacked. The `node_modules` folders are 1,019 MB of it (the
+  agent SDK with its Claude Code binary 267 MB, Remotion and its bundler 110 MB), the
+  Node 118 MB. It also carries the documentation site's tools, the test runners and the
+  type checker: `tsx`, which `sergio mcp` loads at every start, is declared a
+  development dependency, as is Pi, so an install without development dependencies does
+  not run. Making the package smaller starts with declaring what running needs. It is
+  installed with the Bun `package.json` names, 1.2.0, which keeps 140 MB of the
+  dependencies in the workspaces' own `node_modules`; the newest Bun (1.4) puts them
+  in one place and made the folder 76 MB smaller. The other systems are within 15 % of
+  it:
 
   | System | Packed | Unpacked | First render from it |
   |---|---|---|---|
-  | Linux x64 | 300 MB | 1,084 MB | 18 s |
-  | Linux arm64 | 293 MB | 1,053 MB | 18 s |
-  | macOS Apple Silicon | 320 MB | 1,038 MB | 20 s |
-  | macOS Intel | 332 MB | 1,069 MB | 58 s |
-  | Windows x64 | 341 MB | 1,073 MB | 22 s |
+  | Linux x64 | 299 MB | 1,160 MB | 16 s |
+  | Linux arm64 | 291 MB | 1,124 MB | 16 s |
+  | macOS Apple Silicon | 319 MB | 1,114 MB | 17 s |
+  | macOS Intel | 331 MB | 1,149 MB | 55 s |
+  | Windows x64 | 340 MB | 1,074 MB | 26 s |
 - **Not in it, found or fetched on the machine as today:** git (a channel is a
   repository, [ADR-0045](0045-a-channel-is-its-own-repository.md)), FFmpeg, Blender,
   the voice's Python, a ComfyUI server. `doctor` reports them; none is new.
