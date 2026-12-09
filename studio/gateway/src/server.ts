@@ -191,10 +191,14 @@ export async function createGateway(
   // a claim leased and journaled into another. See the comment on
   // `registerRoutes`' `libraryRoot` parameter — this class of failure has
   // already cost this project an episode.
+  //
+  // The fixture's canned answers do not meet the library's schemas (ADR-0063),
+  // and this cast is the one place that lets them through: see
+  // workspace/fixture-service.ts.
   const ws: WorkspaceService = workspace ?? (
     configuredLibrary !== "."
       ? new FileSystemWorkspaceService([libraryRoot])
-      : new FixtureWorkspaceService()
+      : new FixtureWorkspaceService() as unknown as WorkspaceService
   );
 
   // ── Pipeline runtime client ──────────────────────────────────────────────
