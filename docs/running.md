@@ -989,6 +989,19 @@ cd studio/gateway
 npx tsx src/index.ts config.json      # or: bun run dev
 ```
 
+From anywhere else, and where there is no `npx` (an engine package,
+ADR-0062), `sergio gateway <config.json>` starts the same gateway. It takes
+the configuration's path and nothing by default, and the file has to name
+`token.file`, `operatorKey.file` and `libraryRoots`: one that leaves any of
+them out is refused (exit 2, naming what is missing), since the defaults
+would make the token and the operator key in the directory you run it in,
+a studio folder where the agent reads, and serve that folder as the
+library. Relative paths in the file (the library, the token, the operator
+key) start at the configuration file's folder, wherever you run it from;
+name a place for the two credentials that is not a studio folder or a
+library. The commands above keep the defaults, and read relative paths from
+the directory they run in.
+
 Verify:
 
 ```bash
@@ -1037,6 +1050,9 @@ operator review activity starts one. What the agent does is published on the
 agent's event channel (`pi`): `agent_start`, `tool_execution_start`,
 `message_end`, `agent_end` (with its cost), each with `backend: "claude"`.
 `GET /` names the backend, and the agent bar says who it is talking to.
+`GET /` also says which Sergio the gateway is (`engine`: the release and the
+commit) and which `contracts` it carries, for a client built against one
+version of them.
 
 Nobody is there to approve a tool call, so the session runs in Claude Code's
 `dontAsk` mode: the studio's tools, file reading and editing, the shell and

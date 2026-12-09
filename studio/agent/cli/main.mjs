@@ -9,6 +9,7 @@
 //   sergio init [folder]   make a studio folder and turn Sergio on there
 //   sergio update          move this checkout to the newest release
 //   sergio mcp             the studio's tools over MCP on stdio
+//   sergio gateway <cfg>   the gateway, from a configuration file
 //   sergio hook <name>     a Claude Code hook: session-start, inbox
 //   sergio statusline      Claude Code's status line, from the server's status
 //   sergio version         this engine's version, commit and path
@@ -17,10 +18,10 @@
 // directory the command was started in.
 // ---------------------------------------------------------------------------
 
-import { existsSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { engineRoot, engineVersion } from "./engine.mjs";
+import { engineRoot, engineVersion, ensurePackageLinks } from "./engine.mjs";
 import { init } from "./init.mjs";
 import { update } from "./update.mjs";
 
@@ -31,6 +32,11 @@ const USAGE = `Usage:
   sergio update          move this checkout to the newest release, reinstall,
                          and say what changed (--to=vX.Y.Z for another one)
   sergio mcp             serve the studio's tools over MCP on stdio
+  sergio gateway <config.json>
+                         run the gateway (what the browser studio and other
+                         clients talk to) from a configuration file that names
+                         token.file, operatorKey.file and libraryRoots;
+                         relative paths in it start at the file's folder
   sergio hook <name>     run a Claude Code hook (session-start, inbox)
   sergio statusline      print Claude Code's status line for this studio
   sergio version         say which engine this is
@@ -63,6 +69,67 @@ async function mcp() {
   await typescript();
   const server = await import(pathToFileURL(join(AGENT, "mcp", "server.ts")).href);
   await server.main();
+}
+
+/**
+ * What a configuration has to name for `sergio gateway`. The gateway's
+ * defaults make the token and the operator key in the directory it was started
+ * in and serve that directory as the library: here, a studio folder, where the
+ * agent reads.
+ */
+const GATEWAY_NAMES = [
+  ["token.file", (settings) => typeof settings?.token?.file === "string" && settings.token.file !== ""],
+  ["operatorKey.file", (settings) => typeof settings?.operatorKey?.file === "string" && settings.operatorKey.file !== ""],
+  ["libraryRoots", (settings) => Array.isArray(settings?.libraryRoots) && settings.libraryRoots.length > 0],
+];
+
+/**
+ * The gateway, started by whoever has the engine and nothing else: no checkout
+ * to `cd` into, no `npx`. The configuration is required, and so are the token's
+ * file, the operator key's file and the library roots in it (GATEWAY_NAMES).
+ * Its relative paths are read from the configuration's folder, not from the
+ * directory this was started in. The gateway's own entry (`index.ts`) keeps
+ * its defaults and its paths from where it runs.
+ */
+async function gateway(args) {
+  const [config] = args;
+  if (!config || config.startsWith("-")) {
+    process.stderr.write(`sergio gateway: name a configuration file (docs/running.md, "Agent plus gateway plus web studio")\n\n${USAGE}`);
+    process.exitCode = 2;
+    return;
+  }
+  const file = resolve(config);
+  if (!existsSync(file)) {
+    process.stderr.write(`sergio gateway: no configuration file at ${file}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  let settings;
+  try {
+    settings = JSON.parse(readFileSync(file, "utf-8"));
+  } catch (error) {
+    process.stderr.write(`sergio gateway: ${file} could not be read as JSON (${error instanceof Error ? error.message : String(error)})\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const missing = GATEWAY_NAMES.filter(([, named]) => !named(settings)).map(([key]) => key);
+  if (missing.length > 0) {
+    process.stderr.write(
+      `sergio gateway: ${file} does not name ${missing.join(", ")}: say where the token and the operator key are kept ` +
+        `(outside any studio folder) and which libraries to serve; relative paths start at the configuration's folder ` +
+        `(docs/running.md, "Agent plus gateway plus web studio")\n`,
+    );
+    process.exitCode = 2;
+    return;
+  }
+  await typescript();
+  const entry = await import(pathToFileURL(join(engineRoot(), "studio", "gateway", "src", "main.ts")).href);
+  try {
+    await entry.main(file, { relativeTo: dirname(file) });
+  } catch (error) {
+    process.stderr.write(`sergio gateway: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  }
 }
 
 async function hook(name) {
@@ -100,6 +167,19 @@ function version() {
 
 const [command, ...rest] = process.argv.slice(2);
 
+// In a Windows engine package the workspaces are linked into node_modules
+// here, not in the archive (ADR-0062); the commands below import through
+// them. Saying which engine this is and how to use it imports nothing of a
+// workspace, and has to work in a folder that cannot be written.
+if (!["version", "--version", "-v", "help", "--help", "-h"].includes(command)) {
+  try {
+    ensurePackageLinks();
+  } catch (error) {
+    process.stderr.write(`sergio: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  }
+}
+
 switch (command) {
   case "init":
     try {
@@ -119,6 +199,9 @@ switch (command) {
     break;
   case "mcp":
     await mcp();
+    break;
+  case "gateway":
+    await gateway(rest);
     break;
   case "hook":
     await hook(rest[0]);

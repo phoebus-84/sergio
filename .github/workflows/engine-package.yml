@@ -1,0 +1,188 @@
+name: Engine package
+
+# Sergio as one folder per system, for whatever embeds it: the repository at a
+# commit, installed and built, with the Node it runs on (ADR-0062,
+# tools/package-engine.mjs). The native parts of the dependencies are a
+# system's own, so each system's package is built on that system.
+#
+# On a pull request that changes the packaging or the code a package runs
+# (the paths below), and when started by hand without a tag, nothing is
+# published: the packages are built, started on a PATH without Node, made to
+# render once, and kept as artifacts; each job's summary records what it
+# weighs and how long each step took.
+#
+# Started by hand with the tag of a published release (vX.Y.Z), it builds
+# that tag and attaches the packages, the contracts and their checksums to
+# that release, only when every system and the contracts passed. The release
+# workflow does not start it: a release is published without its packages
+# until someone does (ADR-0062).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The published release to build and attach the packages to (vX.Y.Z). Empty: build, check and attach nothing."
+        type: string
+        required: false
+        default: ""
+  # The packaging, and the code that only a package runs or that ci.yml runs
+  # on Linux alone: `sergio`'s command (the Windows links, `gateway`, the
+  # refusal of `update`), how the gateway starts and says what it is, the
+  # Windows key check, the first render, and what is installed.
+  pull_request:
+    paths:
+      - tools/package-engine.mjs
+      - .github/workflows/engine-package.yml
+      - studio/agent/cli/engine.mjs
+      - studio/agent/cli/main.mjs
+      - studio/agent/cli/update.mjs
+      - studio/gateway/src/main.ts
+      - studio/gateway/src/lib/versions.ts
+      - studio/contracts/src/windows-key-acl.mjs
+      - studio/contracts/src/operator-key.mjs
+      - tools/first-render.mjs
+      - bin/**
+      - bun.lock
+      - package.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-package-${{ inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  engine:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Linux x64", os: ubuntu-latest, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
+          - { name: "Linux arm64", os: ubuntu-24.04-arm, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
+          - { name: "macOS Apple Silicon", os: macos-latest, ffmpeg: "brew install ffmpeg" }
+          - { name: "macOS Intel", os: macos-15-intel, ffmpeg: "brew install ffmpeg" }
+          - { name: "Windows x64", os: windows-latest, ffmpeg: "choco install ffmpeg -y --no-progress" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          # The Bun package.json's packageManager names, written out: what a
+          # release publishes is installed by one Bun, whatever is newest that
+          # day (tools/test/package-engine.test.mjs fails when they differ).
+          bun-version: "1.2.0"
+
+      # A release is checked by starting the engine. A pull request also makes
+      # the first render, as the install is measured: that needs FFmpeg.
+      - name: FFmpeg
+        if: inputs.tag == ''
+        run: ${{ matrix.ffmpeg }}
+
+      - name: Package, and start it without Node on PATH
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [ -n "$TAG" ]; then
+            node tools/package-engine.mjs --out="$RUNNER_TEMP/engine"
+          else
+            node tools/package-engine.mjs --out="$RUNNER_TEMP/engine" --render
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: engine-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/engine/*.tar.gz
+            ${{ runner.temp }}/engine/*.tar.gz.sha256
+          if-no-files-found: error
+          # Already compressed.
+          compression-level: 0
+          retention-days: 7
+
+  # The schemas, types and fixtures of everything the engine reads and
+  # serves, as the tarball `npm pack` makes: what a client is built against.
+  contracts:
+    name: Contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - name: Pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/contracts"
+          (cd studio/contracts && npm pack --pack-destination "$RUNNER_TEMP/contracts")
+          cd "$RUNNER_TEMP/contracts"
+          for file in *.tgz; do sha256sum "$file" > "$file.sha256"; done
+          ls -l
+      - name: Install it somewhere empty and load it
+        run: |
+          mkdir "$RUNNER_TEMP/client" && cd "$RUNNER_TEMP/client"
+          npm init -y > /dev/null
+          npm install "$RUNNER_TEMP"/contracts/*.tgz
+          node --input-type=module -e 'const contracts = await import("@studio/contracts"); if (Object.keys(contracts).length === 0) throw new Error("the package exports nothing");'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: contracts
+          path: ${{ runner.temp }}/contracts/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Attach to the release
+    if: inputs.tag != ''
+    needs: [engine, contracts]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: assets
+          merge-multiple: true
+      # All of them or none: a release with some systems' packages reads as
+      # complete to whatever looks for its own. A job re-run after the others'
+      # artifacts expired would bring back only its own.
+      - name: Check that the set is whole
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          cd assets
+          ls -l
+          shopt -s nullglob
+          version="${TAG#v}"
+          engines=(sergio-engine-"$version"-*.tar.gz)
+          engine_sums=(sergio-engine-"$version"-*.tar.gz.sha256)
+          contracts=(studio-contracts-*.tgz)
+          contract_sums=(studio-contracts-*.tgz.sha256)
+          all=(*)
+          if [ "${#engines[@]}" -ne 5 ] || [ "${#engine_sums[@]}" -ne 5 ] || [ "${#contracts[@]}" -ne 1 ] || [ "${#contract_sums[@]}" -ne 1 ] || [ "${#all[@]}" -ne 12 ]; then
+            echo "::error::Expected 5 engine packages of $version and 1 contracts tarball, each with its .sha256. Found ${#engines[@]} packages, ${#engine_sums[@]} of their .sha256, ${#contracts[@]} contracts, ${#contract_sums[@]} of their .sha256 (${#all[@]} files). Nothing is attached."
+            exit 1
+          fi
+          for file in "${engines[@]}" "${contracts[@]}"; do
+            if [ ! -f "$file.sha256" ]; then
+              echo "::error::$file has no .sha256. Nothing is attached."
+              exit 1
+            fi
+          done
+          sha256sum -c -- *.sha256
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" assets/* --clobber --repo "$GITHUB_REPOSITORY"
