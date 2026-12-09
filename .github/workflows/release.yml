@@ -3,8 +3,7 @@ name: Release
 # Every merge to main updates the release pull request ("chore(release): vX.Y.Z"):
 # the next number and the changelog, from the conventional titles merged since
 # the last release. Merging that pull request tags vX.Y.Z and publishes the
-# GitHub release (docs/contributing.md#releases). The engine packages and the
-# contracts of that release are then built and attached to it (ADR-0062).
+# GitHub release (docs/contributing.md#releases).
 on:
   push:
     branches: [main]
@@ -23,24 +22,8 @@ concurrency:
 jobs:
   release-please:
     runs-on: ubuntu-latest
-    outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
-        id: release
         with:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-
-  # Only on the push that published a release. A release made with the
-  # workflow's own token starts no other workflow, so this is called from here.
-  engine:
-    name: Engine package
-    needs: release-please
-    if: needs.release-please.outputs.release_created == 'true'
-    uses: ./.github/workflows/engine-package.yml
-    with:
-      tag: ${{ needs.release-please.outputs.tag_name }}
-    permissions:
-      contents: write

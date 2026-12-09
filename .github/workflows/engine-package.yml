@@ -5,21 +5,25 @@ name: Engine package
 # tools/package-engine.mjs). The native parts of the dependencies are a
 # system's own, so each system's package is built on that system.
 #
-# Called by the release workflow with the tag just published: the packages,
-# the contracts and their checksums are attached to that release. On a pull
-# request that changes the packaging, and when started by hand, nothing is
-# published: the packages are built, started on a PATH without Node, made to
-# render once, and kept as artifacts; each job's summary records what it
-# weighs and how long each step took.
+# On a pull request that changes the packaging, and when started by hand
+# without a tag, nothing is published: the packages are built, started on a
+# PATH without Node, made to render once, and kept as artifacts; each job's
+# summary records what it weighs and how long each step took.
+#
+# Started by hand with the tag of a published release (vX.Y.Z), it builds
+# that tag and attaches the packages, the contracts and their checksums to
+# that release, only when every system and the contracts passed. The release
+# workflow does not start it: a release is published without its packages
+# until someone does (ADR-0062).
 
 on:
-  workflow_call:
+  workflow_dispatch:
     inputs:
       tag:
-        description: The release to attach the packages to (vX.Y.Z).
+        description: "The published release to build and attach the packages to (vX.Y.Z). Empty: build, check and attach nothing."
         type: string
-        required: true
-  workflow_dispatch:
+        required: false
+        default: ""
   pull_request:
     paths:
       - tools/package-engine.mjs
@@ -131,10 +135,35 @@ jobs:
         with:
           path: assets
           merge-multiple: true
+      # All of them or none: a release with some systems' packages reads as
+      # complete to whatever looks for its own. A job re-run after the others'
+      # artifacts expired would bring back only its own.
+      - name: Check that the set is whole
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          cd assets
+          ls -l
+          shopt -s nullglob
+          version="${TAG#v}"
+          engines=(sergio-engine-"$version"-*.tar.gz)
+          engine_sums=(sergio-engine-"$version"-*.tar.gz.sha256)
+          contracts=(studio-contracts-*.tgz)
+          contract_sums=(studio-contracts-*.tgz.sha256)
+          all=(*)
+          if [ "${#engines[@]}" -ne 5 ] || [ "${#engine_sums[@]}" -ne 5 ] || [ "${#contracts[@]}" -ne 1 ] || [ "${#contract_sums[@]}" -ne 1 ] || [ "${#all[@]}" -ne 12 ]; then
+            echo "::error::Expected 5 engine packages of $version and 1 contracts tarball, each with its .sha256. Found ${#engines[@]} packages, ${#engine_sums[@]} of their .sha256, ${#contracts[@]} contracts, ${#contract_sums[@]} of their .sha256 (${#all[@]} files). Nothing is attached."
+            exit 1
+          fi
+          for file in "${engines[@]}" "${contracts[@]}"; do
+            if [ ! -f "$file.sha256" ]; then
+              echo "::error::$file has no .sha256. Nothing is attached."
+              exit 1
+            fi
+          done
+          sha256sum -c -- *.sha256
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-        run: |
-          ls -l assets
-          gh release upload "$TAG" assets/* --clobber --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" assets/* --clobber --repo "$GITHUB_REPOSITORY"

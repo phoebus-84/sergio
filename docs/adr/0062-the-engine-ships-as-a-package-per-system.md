@@ -3,7 +3,7 @@
 ## Status
 
 Accepted. Implemented with this record: `tools/package-engine.mjs`,
-`.github/workflows/engine-package.yml` (called by the release workflow),
+`.github/workflows/engine-package.yml` (on pull requests, and by hand for a release),
 `sergio gateway`, and the versions the gateway returns at `/`. The package was built,
 started and made its first render on each of the five systems, on GitHub's runners
 (the first consequence has what each weighs). Supersedes
@@ -70,13 +70,19 @@ is.**
   the Claude Code binary the agent uses. It fails if the engine tried to start a
   runtime the machine would not have.
   With `--render` it also makes the first render, as the installer is measured.
-- **The release workflow attaches them.** When release-please publishes `vX.Y.Z`,
-  `.github/workflows/engine-package.yml` builds the five packages and
-  `studio-contracts-<version>.tgz` (what `npm pack` makes of `studio/contracts`), each
-  with a `.sha256`, and uploads them to that release. All of them or none: a system
-  that fails is run again, and nothing is attached until every one passed. On a pull
-  request that changes the packaging the same jobs run, with the first render, and
-  publish nothing.
+- **They are attached to a release by hand, for now.** Started with the tag of a
+  published release (`vX.Y.Z`), `.github/workflows/engine-package.yml` builds that
+  tag's five packages and `studio-contracts-<version>.tgz` (what `npm pack` makes of
+  `studio/contracts`), each with a `.sha256`, and uploads them to that release. All
+  of them or none: a system that fails is run again, and nothing is attached until
+  every one passed. On a pull request that changes the packaging the same jobs run,
+  with the first render, and publish nothing. The release workflow does not start
+  it: release-please publishes the release first, so a system that failed there
+  would leave a public release without its packages, and the path that attaches has
+  not run yet. Starting it from the release workflow is a follow-up, which keeps the
+  release a draft until its set is attached and only then publishes it (a draft is
+  invisible to `install.sh` and `sergio update` until then); that follow-up amends
+  this record.
 - **`sergio gateway <config.json>`** starts the gateway with the Node that runs
   `sergio`, from any directory. The configuration is required, and it has to name
   `token.file`, `operatorKey.file` and `libraryRoots`: one that leaves any of them
@@ -136,8 +142,10 @@ is.**
 - **The manifest's shape lives in the tool** (`manifest: 1`). If a second reader
   appears beside the desktop application, it becomes a schema in `@studio/contracts`
   like the rest.
-- **A release takes longer to be complete.** The tag and the notes are there at once;
-  the packages follow when the five systems have built and passed.
+- **A release is complete when someone attaches its packages.** The tag and the notes
+  are there at once; the packages follow when the workflow is started for the tag and
+  the five systems have built and passed. A person's install is not affected: it takes
+  a checkout of the tag.
 
 ## Not chosen
 
