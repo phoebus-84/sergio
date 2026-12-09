@@ -263,7 +263,9 @@ export function localShellExec(program = defaultJobShell(), env?: NodeJS.Process
         sink.on("error", fail);
       });
     } else child.stdout.on("data", (b: Buffer) => out.push(b));
-    child.on("error", (e) => reject(new MachineError("shell-unavailable", `${program} could not run: ${e.message}`)));
+    child.on("error", (e) => reject(input.signal?.aborted || e.name === "AbortError"
+      ? new MachineError("interrupted", "the run was stopped as asked")
+      : new MachineError("shell-unavailable", `${program} could not run: ${e.message}`)));
     child.on("close", (code) => {
       if (partial) line(partial);
       written.then(() => resolve({ code: code ?? SSH_FAILED, stdout: Buffer.concat(out).toString("utf-8"), stderr: tail.join("\n") }), reject);
@@ -476,8 +478,10 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
     });
     const pulled = exec(`bash ${run}/pull.sh`, { stdout: reader as Writable });
     const ran = exec(`bash ${run}/run.sh`, { onStderrLine: (l) => l.startsWith("SJ ") && log(`${target.name}: ${l.slice(3)}`) }).then((r) => {
-      // The run script ends with its lanes; a lost connection is ssh's own exit code.
+      // The run script ends with its lanes (0, whatever the units did); a lost connection is ssh's own exit code.
       if (r.code === SSH_FAILED) throw failed("the connection was lost during the run", r);
+      // anything else stopped it before its lanes (its folder gone): the pull is stopped too, not left polling
+      if (r.code !== 0) throw failed("the run script stopped before its units", r);
       return r;
     });
     await Promise.all([ran, pulled].map((p) => p.catch((e: unknown) => {
@@ -499,8 +503,15 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
     // a pull stopped in the middle of a result leaves no partial file (.part-<pid>) behind
     if (reader && !reader.writableFinished) reader.destroy();
     if (touched && !options.keepRun && target.kind !== "rented") {
-      // services the install started, then the run's folder; the environment stays for the next run
-      const cleanup = `if [ -f ${run}/services.pid ]; then while read -r p; do kill "$p" 2>/dev/null; done < ${run}/services.pid; fi; rm -rf ${run}`;
+      // A run cut short (cancelled, its connection lost) leaves its scripts running there: killing the local
+      // shell or ssh client does not reach them. Unless it ended (all.done), its lanes' process groups (what
+      // each unit started), the run and the pull are stopped; then the services the install started, then the
+      // run's folder. The environment stays for the next run. Awaited before a GPU lock is let go.
+      const cleanup = [
+        `if [ ! -e ${run}/all.done ]; then for f in lanes run pull; do if [ -f ${run}/$f.pid ]; then while read -r p; do kill -TERM -- "-$p" 2>/dev/null; kill -TERM "$p" 2>/dev/null; done < ${run}/$f.pid; fi; done; fi`,
+        `if [ -f ${run}/services.pid ]; then while read -r p; do kill "$p" 2>/dev/null; done < ${run}/services.pid; fi`,
+        `rm -rf ${run}`,
+      ].join("; ");
       await target.exec(target.destination, cleanup, {}).catch((e: unknown) => log(`${target.name}: could not remove ${paths.run}: ${e instanceof Error ? e.message : String(e)}`));
     }
   }

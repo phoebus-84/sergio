@@ -6,12 +6,12 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { MachineError, type Exec } from "@av/machines";
-import { defaultJobShell, localShellExec, parseJob, prepareBatch, runJobOn, selectFiles, type JobTarget } from "../src/index.js";
+import { defaultJobShell, globToEre, globToRegExp, localShellExec, parseJob, prepareBatch, runJobOn, selectFiles, type JobTarget } from "../src/index.js";
 
 const shell = defaultJobShell();
 const usable = spawnSync(shell, ["-c", "tar --version && seq 1 2 && shopt -s globstar"], { encoding: "utf-8" }).status === 0;
@@ -125,24 +125,34 @@ test("results stream back while a unit still runs (a list the tool keeps), inter
   assert.deepEqual(result.units[0]!.outputs, []);
 });
 
-test("a file that comes back but no output glob declares is staged, not kept in the library, and the log names it", { skip }, async () => {
-  // the machine's [[ == ]] lets parts/*.bin match parts/sub/x.bin; the declaration's glob does not
+test("a listed file comes back only when its output glob matches it as the studio does: * stops at /, braces are alternatives", { skip }, async () => {
+  // parts/sub/x.bin is listed but parts/{y,w}*.bin does not declare it; parts/y.bin is, through the braces, and is removed there once sent
   const job = parseJob({
     name: "parts", role: "heavy-cpu", install: {}, inputs: [],
-    command: "mkdir -p {{out}}/parts/sub\necho x > {{out}}/parts/sub/x.bin; echo y > {{out}}/parts/y.bin\nprintf 'sub/x.bin\\ny.bin\\n' > {{out}}/parts/done.txt\nsleep 1",
-    outputs: [{ glob: "parts/*.bin", stream: "listed", list: "parts/done.txt" }],
+    command: "mkdir -p {{out}}/parts/sub\necho x > {{out}}/parts/sub/x.bin; echo y > {{out}}/parts/y.bin\nprintf 'sub/x.bin\\ny.bin\\n' > {{out}}/parts/done.txt\n" +
+      "for i in $(seq 1 100); do [ -e {{out}}/parts/y.bin ] || break; sleep 0.1; done\n[ -e {{out}}/parts/y.bin ] && echo kept > {{out}}/parts/left.txt || echo removed > {{out}}/parts/left.txt",
+    outputs: [{ glob: "parts/{y,w}*.bin", stream: "listed", list: "parts/done.txt", remove: true }, "parts/left.txt"],
   });
   const m = machine();
   const staging = tmp();
   const outputDir = tmp();
-  const lines: string[] = [];
   const result = await runJobOn({ name: "box", kind: "here", exec: m.exec, destination: "local", system: false },
-    prepareBatch(job, tmp(), [{ id: "ep", dir: tmp(), outputDir }]), { runId: "r1", staging, pollSeconds: 0.1, onLog: (l) => lines.push(l) });
+    prepareBatch(job, tmp(), [{ id: "ep", dir: tmp(), outputDir }]), { runId: "r1", staging, pollSeconds: 0.1 });
   assert.equal(result.units[0]!.ok, true, result.units[0]!.log);
-  assert.deepEqual(result.units[0]!.outputs, [path.join(outputDir, "parts", "y.bin")]);
+  assert.deepEqual(result.units[0]!.outputs.sort(), [path.join(outputDir, "parts", "left.txt"), path.join(outputDir, "parts", "y.bin")].sort());
+  assert.equal(readFileSync(path.join(outputDir, "parts", "left.txt"), "utf-8").trim(), "removed", "the listed result was not streamed and removed while its unit ran");
   assert.ok(!existsSync(path.join(outputDir, "parts", "sub")), "an undeclared file landed in the library");
-  assert.deepEqual(result.units[0]!.staged, [path.join(staging, "ep", "parts", "sub", "x.bin")]);
-  assert.ok(lines.some((l) => /ep: parts\/sub\/x\.bin matches no output glob: staged, not kept/.test(l)), lines.join("\n"));
+  assert.deepEqual(result.units[0]!.staged, []);
+});
+
+test("the machine's shell matches a glob (globToEre) exactly as the studio does (globToRegExp)", { skip }, () => {
+  const globs = ["parts/*.bin", "parts/{a,b}*.mp4", "**/*.png", "out/**/x?.txt", "f[0-9].wav", "a.b+c(d).txt"];
+  const paths = ["parts/y.bin", "parts/sub/x.bin", "parts/a1.mp4", "parts/c1.mp4", "parts/sub/a1.mp4", "x.png", "d/e/x.png", "out/x1.txt", "out/s/t/x2.txt",
+    "out/x12.txt", "f3.wav", "fa.wav", "a.b+c(d).txt", "aXb+c(d).txt"];
+  const script = globs.flatMap((g) => paths.map((p) => `re=${JSON.stringify(globToEre(g))}; p=${JSON.stringify(p)}; [[ $p =~ $re ]] && echo 1 || echo 0`)).join("\n");
+  const out = spawnSync(defaultJobShell(), ["-c", script], { encoding: "utf-8" }).stdout.trim().split(/\r?\n/);
+  const expected = globs.flatMap((g) => paths.map((p) => (globToRegExp(g).test(p) ? "1" : "0")));
+  assert.deepEqual(out, expected);
 });
 
 test("a result whose size has settled comes back while its unit still runs (GNU or BSD stat)", { skip }, async () => {
@@ -314,4 +324,46 @@ test("a linked folder on the way out of the kit is refused too; a root that is i
   assert.deepEqual(selectFiles(path.join(lib, "chan", "ep"), ["*.txt"], lib).map((f) => f.rel), ["in.txt"]);
   const job = parseJob({ name: "u", role: "heavy-cpu", install: {}, inputs: ["*.txt"], command: "true", outputs: ["*"] });
   assert.equal(prepareBatch(job, tmp(), [{ id: "u", dir: path.join(lib, "chan", "ep"), outputDir: path.join(lib, "chan", "ep", "output") }], { unitsRoot: lib }).units[0]!.files.length, 1);
+});
+
+test("a cancelled run stops what its units started there, not only the local shell, before its folder goes", { skip }, async () => {
+  const job = parseJob({ name: "tick", role: "heavy-cpu", install: {}, inputs: [], command: 'while :; do echo x >> "$HOME/ticks"; sleep 0.1; done', outputs: ["*.txt"] });
+  const m = machine();
+  const ticks = path.join(m.home, "ticks");
+  const controller = new AbortController();
+  const wait = setInterval(() => {
+    if (existsSync(ticks)) {
+      clearInterval(wait);
+      controller.abort(new Error("cancelled"));
+    }
+  }, 50);
+  try {
+    await assert.rejects(runJobOn({ name: "box", kind: "here", exec: m.exec, destination: "local", system: false },
+      prepareBatch(job, tmp(), [{ id: "ep", dir: tmp(), outputDir: tmp() }]), { runId: "r1", staging: tmp(), pollSeconds: 0.1, signal: controller.signal }));
+  } finally {
+    clearInterval(wait);
+  }
+  const size = statSync(ticks).size;
+  await new Promise((done) => setTimeout(done, 1000));
+  assert.equal(statSync(ticks).size, size, "the unit kept running after the run was cancelled");
+  assert.deepEqual(runsLeft(m.home), []);
+});
+
+test("two runs of a new job on one machine make its environment once: the second waits for the first's install and reuses it", { skip }, async () => {
+  const job = parseJob({ name: "once", role: "heavy-cpu", install: { run: ["echo made >> made.txt; sleep 1"] }, inputs: [], command: "true", outputs: ["*.txt"] });
+  const m = machine();
+  const target: JobTarget = { name: "box", kind: "here", exec: m.exec, destination: "local", system: false };
+  const run = (runId: string) => runJobOn(target, prepareBatch(job, tmp(), [{ id: "ep", dir: tmp(), outputDir: tmp() }]), { runId, staging: tmp(), pollSeconds: 0.1 });
+  const [a, b] = await Promise.all([run("r1"), run("r2")]);
+  assert.ok(a.units[0]!.ok && b.units[0]!.ok);
+  const envs = readdirSync(path.join(m.home, ".sergio-jobs", "env")).filter((d) => d.startsWith("once-") && !d.includes(".lock"));
+  assert.equal(envs.length, 1);
+  assert.equal(readFileSync(path.join(m.home, ".sergio-jobs", "env", envs[0]!, "made.txt"), "utf-8"), "made\n", "the install ran twice at once");
+});
+
+test("a local command stopped by its signal is an interrupted run, not a missing shell", { skip }, async () => {
+  const controller = new AbortController();
+  const running = localShellExec(shell)("local", "sleep 10", { signal: controller.signal });
+  setTimeout(() => controller.abort(), 100);
+  await assert.rejects(running, (e: unknown) => e instanceof MachineError && e.code === "interrupted");
 });

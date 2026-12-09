@@ -931,6 +931,17 @@ export function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${out}$`);
 }
 
+/**
+ * The same glob as a POSIX extended regular expression, for the machine's
+ * shell (`[[ $p =~ $re ]]` in the pull script): it matches what
+ * globToRegExp matches, so a result is shipped and removed there by the
+ * rules that decide here whether it is kept. ERE has no `(?:`; a plain
+ * group matches the same.
+ */
+export function globToEre(glob: string): string {
+  return globToRegExp(glob).source.replace(/\(\?:/g, "(");
+}
+
 /** Whether `path` is selected by `globs`: matched by one, and not excluded by a later "!glob". */
 export function selectedBy(globs: readonly string[], path: string): boolean {
   let selected = false;
@@ -1050,6 +1061,34 @@ const STALL_CURL = "--connect-timeout 30 --speed-limit 1000000 --speed-time 60";
 /** A clone that stalls (under 1 kB/s for a minute) fails. */
 const STALL_GIT = "-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60";
 
+/**
+ * The lock around making an environment (`sj_lock`, `sj_unlock`): flock where
+ * there is one, released when the script ends however it ends; elsewhere
+ * (macOS, Git Bash) a folder made atomically, naming its holder, taken over
+ * when that process is gone or, never named, after a minute.
+ */
+const INSTALL_LOCK = [
+  'SJ_LOCKED=""',
+  "sj_lock() {",
+  '  if command -v flock >/dev/null 2>&1 && exec 9>"$SJ_ENV.lock"; then',
+  '    flock -n 9 || { echo "SJ install: waiting for another run making this environment" >&2; flock 9; }',
+  "    SJ_LOCKED=flock; return 0",
+  "  fi",
+  '  if ! mkdir "$SJ_ENV.lockdir" 2>/dev/null; then',
+  '    echo "SJ install: waiting for another run making this environment" >&2',
+  '    until mkdir "$SJ_ENV.lockdir" 2>/dev/null; do',
+  '      o=$(cat "$SJ_ENV.lockdir/pid" 2>/dev/null)',
+  '      if [ -n "$o" ]; then kill -0 "$o" 2>/dev/null || rm -rf "$SJ_ENV.lockdir"',
+  '      elif [ -n "$(find "$SJ_ENV.lockdir" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rm -rf "$SJ_ENV.lockdir"; fi',
+  "      sleep 2",
+  "    done",
+  "  fi",
+  '  echo $$ > "$SJ_ENV.lockdir/pid"; SJ_LOCKED=dir',
+  "  trap 'sj_unlock' EXIT",
+  "}",
+  'sj_unlock() { case "$SJ_LOCKED" in flock) exec 9>&-;; dir) rm -rf "$SJ_ENV.lockdir";; esac; SJ_LOCKED=""; }',
+];
+
 const EXTRACT = (file: string) =>
   `case ${file} in *.tar.gz|*.tgz|*.tar.xz|*.tar.bz2|*.tar.zst|*.tar) tar -xf ${file} -C "$(dirname ${file})";; *.zip) (cd "$(dirname ${file})" && unzip -q -o ${file});; esac`;
 
@@ -1072,6 +1111,9 @@ export function installScript(job: JobDeclaration, paths: RunPaths, options: { s
     'fail() { echo "SJ install failed: $*" >&2; exit 1; }',
     'SUDO=""; if [ "$(id -u 2>/dev/null || echo 0)" != 0 ] && command -v sudo >/dev/null 2>&1; then SUDO=sudo; fi',
     `SJ_PY=""; for p in ${i.python.map((p) => remotePath(p)).join(" ")}; do if command -v "$p" >/dev/null 2>&1; then SJ_PY=$(command -v "$p"); break; fi; done`,
+    ...INSTALL_LOCK,
+    // Two runs of the same job on one machine share the environment: one installs, the other waits for it and reuses it.
+    'if [ ! -e "$SJ_ENV/.ready" ]; then sj_lock; fi',
     'if [ ! -e "$SJ_ENV/.ready" ]; then',
     "  pids=\"\"",
   ];
@@ -1103,6 +1145,7 @@ export function installScript(job: JobDeclaration, paths: RunPaths, options: { s
     "else",
     '  echo "SJ install: environment already made ($SJ_ENV)" >&2',
     "fi",
+    "sj_unlock",
   );
   if (i.check) lines.push(`( ${fillInstall(i.check)} ) || fail ${shellQuote(`check failed: ${i.check.slice(0, 160)}`)}`);
   for (const s of i.services) {
@@ -1151,9 +1194,11 @@ export function runScript(job: JobDeclaration, paths: RunPaths, lanes: Lanes): s
     "set -u",
     `SJ_ENV=${remotePath(paths.env)}; SJ_RUN=${remotePath(paths.run)}`,
     `SJ_PY=""; for p in ${i.python.map((p) => remotePath(p)).join(" ")}; do if command -v "$p" >/dev/null 2>&1; then SJ_PY=$(command -v "$p"); break; fi; done`,
+    // set before anything can fail: the pull waits for all.done
+    'trap \'touch "$SJ_RUN/all.done" 2>/dev/null\' EXIT',
     'cd "$SJ_RUN" || exit 1',
     'mkdir -p claim .sergio out',
-    'trap \'touch "$SJ_RUN/all.done"\' EXIT',
+    'echo $$ > run.pid',
     `export SJ_ENV SJ_RUN SJ_KIT="$SJ_RUN/kit" SJ_PYTHON=${python} SJ_THREADS=${lanes.threads}`,
     "lane() {",
     "  k=$1",
@@ -1176,7 +1221,9 @@ export function runScript(job: JobDeclaration, paths: RunPaths, lanes: Lanes): s
     '    echo "SJ done $u code $c in $(( $(date +%s) - t )) s" >&2',
     '  done < "$SJ_RUN/units.txt"',
     "}",
-    `for k in $(seq 0 ${lanes.processes - 1}); do lane "$k" & done`,
+    // each lane in a process group of its own (job control), named in lanes.pid: a cancelled run's clean-up stops the lane and what its unit started
+    "set -m",
+    `for k in $(seq 0 ${lanes.processes - 1}); do lane "$k" & echo $! >> "$SJ_RUN/lanes.pid"; done`,
     "wait",
   ].join("\n")}\n`;
 }
@@ -1191,14 +1238,14 @@ export function runScript(job: JobDeclaration, paths: RunPaths, lanes: Lanes): s
 export function pullScript(job: JobDeclaration, paths: RunPaths, options: { pollSeconds?: number } = {}): string {
   const poll = options.pollSeconds ?? 2;
   const atEnd = job.outputs.map((o) => o.glob).join(" ");
-  const removeAll = job.outputs.filter((o) => o.remove).map((o) => o.glob);
+  const removeAll = job.outputs.filter((o) => o.remove).map((o) => shellQuote(globToEre(o.glob)));
   const streaming: string[] = [];
   for (const o of job.outputs) {
     if (o.stream === "listed") {
       const dir = o.list!.includes("/") ? o.list!.slice(0, o.list!.lastIndexOf("/")) : ".";
       streaming.push(
         `      if [ -f "out/$u/${o.list}" ]; then`,
-        `        while read -r f; do f=\${f%$'\\r'}; [ -n "$f" ] || continue; p=$(cd "out/$u" && rel ${shellQuote(dir)}/"$f"); [ -f "out/$u/$p" ] || continue; matches "$p" ${shellQuote(o.glob)} && ship "$u" "$p" ${o.remove ? "rm" : "keep"}; done < "out/$u/${o.list}"`,
+        `        while read -r f; do f=\${f%$'\\r'}; [ -n "$f" ] || continue; p=$(cd "out/$u" && rel ${shellQuote(dir)}/"$f"); [ -f "out/$u/$p" ] || continue; matches "$p" ${shellQuote(globToEre(o.glob))} && ship "$u" "$p" ${o.remove ? "rm" : "keep"}; done < "out/$u/${o.list}"`,
         "      fi",
       );
     } else if (o.stream === "stable") {
@@ -1222,11 +1269,15 @@ export function pullScript(job: JobDeclaration, paths: RunPaths, options: { poll
     `sizetime() { stat -c '%s %Y' "$1" 2>/dev/null || stat -f '%z %m' "$1" 2>/dev/null; }`,
     // a path made plain: "a/./b" → "a/b"
     'rel() { local p=$1; p=${p#./}; while [[ $p == *"/./"* ]]; do p=${p//\\/.\\//\\/}; done; echo "${p#./}"; }',
-    'matches() { local p=$1 g=$2; [[ $p == $g ]]; }',
+    // a path against an output glob, as the studio matches it (globToEre): * and ? stop at /, braces are alternatives
+    'matches() { local p=$1 re=$2; [[ $p =~ $re ]]; }',
     'ship() { local key="$1/$2"; grep -qxF -- "$key" .sent && return 0; [ -f "out/$key" ] || return 0; tar -cf - -C out -- "$key" || return 1; printf "%s\\n" "$key" >> .sent; [ "$3" = rm ] && rm -f -- "out/$key"; return 0; }',
-    `remove() { case "$2" in ${removeAll.length > 0 ? `${removeAll.join("|")}) echo rm;; ` : ""}*) echo keep;; esac; }`,
+    `remove() { local re; for re in ${removeAll.join(" ")}; do matches "$2" "$re" && { echo rm; return 0; }; done; echo keep; }`,
+    "echo $$ > pull.pid",
     "lostpass=0",
     "while :; do",
+    // the run's folder removed (a cancelled run's clean-up): nothing left to send
+    "  [ -f units.txt ] || exit 1",
     "  fin=0; [ -e all.done ] && fin=1",
     "  left=0",
     "  while read -r u; do",

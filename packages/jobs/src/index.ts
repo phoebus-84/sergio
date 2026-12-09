@@ -2,7 +2,7 @@
 // command, outputs and final step), checked, and run unit by unit on any executor @av/machines
 // reaches: here, a fixed workstation or a rented machine. Knows nothing about episodes or the studio.
 export {
-  checkRented, COMMAND_PLACEHOLDERS, doubleQuoted, envName, FINAL_PLACEHOLDERS, fill, finalCommand, globBase, globToRegExp, INSTALL_PLACEHOLDERS, installFingerprint, installScript, JOB_ROLES,
+  checkRented, COMMAND_PLACEHOLDERS, doubleQuoted, envName, FINAL_PLACEHOLDERS, fill, finalCommand, globBase, globToEre, globToRegExp, INSTALL_PLACEHOLDERS, installFingerprint, installScript, JOB_ROLES,
   lanesFor, PARAM_TYPES, paramShell, paramValueProblem, paramVariable, parseFacts, parseJob, placeholderContexts, placeholdersIn, placeholdersInQuotes, PROBE_COMMAND, pullScript, relativeFolder, remotePath,
   rentedProblems, runScript, safeGlob, selectedBy, STREAM_MODES, unitAmount, unitCommand, unitInputs, unitParams,
   type FinalPaths, type JobDeclaration, type JobDownload, type JobInstall, type JobOutput, type JobParallelism, type JobParam, type JobRole, type JobService, type Lanes,
