@@ -25,6 +25,7 @@
     "@fastify/websocket": "^10.0.1",
     "@studio/adapters": "workspace:*",
     "@studio/agent": "workspace:*",
+    "@studio/contracts": "workspace:*",
     "@studio/episode": "workspace:*",
     "@studio/film": "workspace:*",
     "@studio/pipelines": "workspace:*",
