@@ -9,6 +9,8 @@
 //   sergio init [folder]   make a studio folder and turn Sergio on there
 //   sergio update          move this checkout to the newest release
 //   sergio mcp             the studio's tools over MCP on stdio
+//   sergio machines …      the operator's rented machines: leases, leftovers,
+//                          prepared images (cli/machines.ts)
 //   sergio hook <name>     a Claude Code hook: session-start, inbox
 //   sergio statusline      Claude Code's status line, from the server's status
 //   sergio version         this engine's version, commit and path
@@ -31,6 +33,8 @@ const USAGE = `Usage:
   sergio update          move this checkout to the newest release, reinstall,
                          and say what changed (--to=vX.Y.Z for another one)
   sergio mcp             serve the studio's tools over MCP on stdio
+  sergio machines        list, stop and settle rented machines; build and delete
+                         prepared images (sergio machines help says how)
   sergio hook <name>     run a Claude Code hook (session-start, inbox)
   sergio statusline      print Claude Code's status line for this studio
   sergio version         say which engine this is
@@ -63,6 +67,17 @@ async function mcp() {
   await typescript();
   const server = await import(pathToFileURL(join(AGENT, "mcp", "server.ts")).href);
   await server.main();
+}
+
+/** `sergio machines …`: run in the studio folder, on its library, as the tools would. */
+async function machines(args) {
+  enterStudio();
+  await typescript();
+  const command = await import(pathToFileURL(join(AGENT, "cli", "machines.ts")).href);
+  const code = await command.machinesCommand(args);
+  // written out before leaving: a provider's connection left open must not keep the command waiting
+  await Promise.all([process.stdout, process.stderr].map((s) => new Promise((done) => s.write("", done))));
+  process.exit(code);
 }
 
 async function hook(name) {
@@ -119,6 +134,9 @@ switch (command) {
     break;
   case "mcp":
     await mcp();
+    break;
+  case "machines":
+    await machines(rest);
     break;
   case "hook":
     await hook(rest[0]);

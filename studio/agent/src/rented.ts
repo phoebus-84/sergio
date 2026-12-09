@@ -41,20 +41,23 @@
 // reservation (each payer's, for a batch) is not settled at the estimate but
 // left open (counted against the budget), and the lease keeps where it is
 // (`meta.spend`: one, or a batch's payers with their shares), so stopping the
-// machine later (pva_rented_machines) settles its real cost there
-// (stopAndSettle), each payer its share; a payer whose ledger cannot be
-// written then is kept in .render/unsettled until it is.
+// machine later (the operator's `sergio machines stop`, rented-admin.ts)
+// settles its real cost there (stopAndSettle), each payer its share; a payer
+// whose ledger cannot be written then is kept in .render/unsettled until it
+// is. The lease also names the process that rented it (`meta.process`), so
+// the operator's list tells a machine a live run holds from one left.
 //
 // Nothing about providers, types or prices is written here: they are the
 // machines file's, and the measurements are the installation's.
 // ---------------------------------------------------------------------------
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { Type } from "typebox";
 import {
-  MachineError, readLeases, rentedMachine, stopOpenLeases, withRentedMachine,
+  ESTIMATES_FILE, MachineError, readLeases, rentedMachine, stopOpenLeases, withRentedMachine,
   type ClosedLease, type Lease, type Machine, type RentedSession, type StopReport, type WithRentedOptions,
 } from "@av/machines";
 import {
@@ -447,8 +450,35 @@ export interface LeaseSpend {
   share?: number;
 }
 
-/** How a machine left running is stopped (and its reservation settled), for messages. */
-export const RENTED_STOP_HINT = "pva_rented_machines stop";
+/**
+ * How a machine left running is stopped (and its reservation settled): the
+ * operator's command (studio/agent/cli/machines.ts). The agent cannot run
+ * it: its messages ask the operator to.
+ */
+export const RENTED_STOP_HINT = "sergio machines stop";
+
+/** The stop command for one lease, quoted as a message names it; without an id, `<lease>`. */
+export const stopCommand = (id?: string): string => `\`${RENTED_STOP_HINT} ${id ?? "<lease>"}\``;
+
+/** Which process rented a machine, kept in its lease (`meta.process`): a lease whose process has ended is left. */
+export interface LeaseProcess {
+  pid: number;
+  host: string;
+}
+
+/** This process, as a lease it writes names it. */
+export const thisProcess = (): LeaseProcess => ({ pid: process.pid, host: hostname() });
+
+/** What a GB-month of a prepared image costs at its provider: data shipped with @av/machines (imageStorage), never code. */
+export function imageStoragePrice(provider: string): number {
+  try {
+    const data = JSON.parse(readFileSync(ESTIMATES_FILE, "utf-8")) as { imageStorage?: Record<string, { pricePerGbMonth?: number }> };
+    const price = data.imageStorage?.[provider]?.pricePerGbMonth;
+    return typeof price === "number" && price >= 0 ? price : 0;
+  } catch {
+    return 0;
+  }
+}
 
 /** A ledger's folder as a lease keeps it: relative to the library, with forward slashes. */
 export function ledgerRelative(libraryRoot: string, ledgerDir: string): string {
@@ -624,6 +654,16 @@ export async function settleUnsettled(libraryRoot: string, record: UnsettledStop
 /** Errors that mean no machine was ever created: nothing was billed. */
 const NEVER_STARTED = new Set(["no-capacity", "over-price", "no-credentials", "unknown-provider", "not-rented", "no-machine", "bad-machines-file"]);
 
+/**
+ * Whether a rented start's error means nothing was made, so nothing billed
+ * and its reservation is released: a start the provider refused, or a time
+ * limit or a signal before any lease was written (both wait for a create in
+ * flight, so with no lease nothing was made).
+ */
+export function nothingMade(e: unknown, made: boolean): boolean {
+  return e instanceof MachineError && (NEVER_STARTED.has(e.code) || (!made && (e.code === "time-limit" || e.code === "interrupted")));
+}
+
 // --- When the process ends ------------------------------------------------
 
 /** A rented run of this process not yet settled: what stopRentedOnExit waits for, and names if it cannot. */
@@ -671,7 +711,7 @@ export async function stopRentedOnExit(reason: string, options: { settleWaitMs?:
   }
   const left = [
     ...closed.filter((c) => !c.stopped).map((c) => `${c.machine}${c.id ? ` (${c.provider ?? "its provider"} ${c.id})` : ""} may still be running: ${c.problem ?? "it could not be shown deleted"}; ` +
-      (c.file ? `its lease stays in ${c.file} and its reservation open until it is stopped (${RENTED_STOP_HINT} ${c.id})` : `look for it in its provider's console`)),
+      (c.file ? `its lease stays in ${c.file} and its reservation open until the operator stops it (${stopCommand(c.id)})` : `look for it in its provider's console`)),
     ...[...IN_FLIGHT].map((r) => `the run on ${r.machine}${r.lease ? ` (lease ${r.lease.id})` : ""} had not settled its cost when the process ended` +
       (r.reserved.length > 0 ? `: its reservation stays open (${r.reserved.join("; ")})` : "")),
   ];
@@ -711,19 +751,45 @@ function rentOptions(libraryRoot: string): Omit<WithRentedOptions, "onStopped"> 
 export async function runRented<T>(run: RentedRun<T>): Promise<RentedOutcome<T>> {
   rentedMachine(studioMachines(run.libraryRoot), run.machine);
   requireApproval([run.estimate], run.approvedUsd);
-  if (closing) throw new MachineError("interrupted", `${closing}: no rented machine starts now (${run.machine} was not started, nothing reserved)`);
+  return inFlight(run.machine, (entry) => runApproved(run, run.approvedUsd!, entry));
+}
+
+/** What a run in flight tells stopRentedOnExit: its lease once made, its reservations once made. */
+export interface InFlightRun {
+  lease: Lease | null;
+  /** "<ledger> <reserveId>", one per payer. */
+  reserved: string[];
+}
+
+/**
+ * Runs `run` as one of this process's rented runs (runRented's, and a
+ * prepared image's build): refused once the process is closing; while it
+ * runs, stopRentedOnExit waits for it to settle, or names what it left.
+ */
+export async function inFlight<T>(machine: string, run: (entry: InFlightRun) => Promise<T>): Promise<T> {
+  if (closing) throw new MachineError("interrupted", `${closing}: no rented machine starts now (${machine} was not started, nothing reserved)`);
   let finish: () => void = () => undefined;
-  const entry: RunInFlight = { machine: run.machine, lease: null, reserved: [], done: new Promise<void>((r) => (finish = r)) };
+  const entry: RunInFlight = { machine, lease: null, reserved: [], done: new Promise<void>((r) => (finish = r)) };
   IN_FLIGHT.add(entry);
   try {
-    return await runApproved(run, run.approvedUsd!, entry);
+    return await run(entry);
   } finally {
     IN_FLIGHT.delete(entry);
     finish();
   }
 }
 
-async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: RunInFlight): Promise<RentedOutcome<T>> {
+/** Why this process is closing (stopRentedOnExit was called), or null: a run that has reserved and not started yet starts nothing then. */
+export function rentedClosing(): string | null {
+  return closing;
+}
+
+/** The leases this process's runs in flight hold: a lease of this process not among them is left. */
+export function leasesInFlight(): Set<string> {
+  return new Set([...IN_FLIGHT].map((r) => r.lease?.id).filter((id): id is string => id !== undefined));
+}
+
+async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InFlightRun): Promise<RentedOutcome<T>> {
   const machines = studioMachines(run.libraryRoot);
   const machine = rentedMachine(machines, run.machine);
   const provider = machine.provision!.provider;
@@ -832,10 +898,13 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: Run
         ...(run.owner ? { owner: run.owner } : {}),
         ...(run.signal ? { signal: run.signal } : {}),
         maxSeconds: limitSeconds,
-        meta: { spend: shared ? paidBy : paidBy[0] },
+        meta: { spend: shared ? paidBy : paidBy[0], process: thisProcess() },
         images: { file: join(run.libraryRoot, IMAGES_RELATIVE), recipe: run.recipe ?? run.job, ...(run.fingerprint ? { fingerprint: run.fingerprint } : {}) },
         onStopped: (report) => void (stopped = report),
-        onLease: (lease) => void (created = lease),
+        onLease: (lease) => {
+          created = lease;
+          entry.lease = lease;
+        },
         exit: exitAfterSettling,
       });
       return { value: { ok: true as const, done }, usd: done.cost, providerRequestId: done.lease.id, detail: settleDetail(done.lease, done, { ok: true }) };
@@ -850,13 +919,13 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: Run
       if (!left) {
         // Never created, nothing billed: released. A time limit or a signal waits for a create in flight, so with
         // no lease written nothing was made.
-        if (e instanceof MachineError && (NEVER_STARTED.has(e.code) || (!made && (e.code === "time-limit" || e.code === "interrupted")))) for (const s of spends) s.refused();
+        if (nothingMade(e, made !== null)) for (const s of spends) s.refused();
         // Created and not shown gone: it may still be billing. Every payer's reservation stays open, the lease names them.
         else if (e instanceof MachineError && e.code === "lease-left") {
           for (const s of spends) s.keepOpen();
           const lease = readLeases(options.stateDir).find((l) => leaseSpends(l).some((x) => x.reserveId === spends[0]?.reserveId));
           e.message = `${e.message}. The machine may still be running: its reservation of ${formatMoney(toMicros(ceiling.usd), "USD")} stays open in the ${unitName} ledger${shared ? "s by share" : ""} ` +
-            `until it is stopped (${RENTED_STOP_HINT}${lease ? ` ${lease.id}` : ""}), which settles what it really cost`;
+            `until it is stopped: ask the operator to run ${stopCommand(lease?.id)}, which settles what it really cost`;
         }
         // Else its fate is unknown (a create whose answer was lost): settled at the reservation.
         throw e;

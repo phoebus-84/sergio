@@ -29,11 +29,10 @@
 // file's; speeds are the installation's (.render/rented-speeds.json).
 // ---------------------------------------------------------------------------
 
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import {
-  buildImage, ensureImage, ESTIMATES_FILE, findMachine, MachineError, planBatch, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
+  buildImage, ensureImage, findMachine, MachineError, planBatch, readLeases, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
 } from "@av/machines";
 import {
   LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveLibraryBudget, toMicros, withSpend,
@@ -45,8 +44,8 @@ import {
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import { machineDeps } from "./machines.js";
 import {
-  centsUp, estimateLine, estimateRented, IMAGES_RELATIVE, LEASES_RELATIVE, ledgerRelative, suggestedCap, rentedCeiling, RENTED_STOP_HINT, rentedTimeLimit, requireApproval,
-  runRented, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
+  centsUp, estimateLine, estimateRented, imageStoragePrice, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, ledgerRelative, leaseSpends, suggestedCap, rentedCeiling, rentedClosing,
+  nothingMade, rentedTimeLimit, requireApproval, runRented, stopCommand, thisProcess, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
 } from "./rented.js";
 
 /** The executors key and the job type of a Remotion render, as settings and measurements name it. */
@@ -142,17 +141,6 @@ export function rentedInCall(machines: Machines, call: { host?: string; hosts?: 
   return name;
 }
 
-/** What a GB-month of a prepared image costs at its provider: data shipped with @av/machines (imageStorage), never code. */
-export function imageStoragePrice(provider: string): number {
-  try {
-    const data = JSON.parse(readFileSync(ESTIMATES_FILE, "utf-8")) as { imageStorage?: Record<string, { pricePerGbMonth?: number }> };
-    const price = data.imageStorage?.[provider]?.pricePerGbMonth;
-    return typeof price === "number" && price >= 0 ? price : 0;
-  } catch {
-    return 0;
-  }
-}
-
 /** The installation's Remotion image for the machine: use it, or build it / install at start, with what each costs. */
 export function remotionImageState(libraryRoot: string, machines: Machines, name: string): EnsureResult {
   const machine = rentedRemotionMachine(machines, name);
@@ -201,18 +189,30 @@ export interface BuiltImage {
  * approved cap, within the library's budget, is reserved and is the
  * builder's time limit at the machine's cap per hour, as for every rented
  * run. The builder's cost goes to the library's ledger (no episode pays for
- * the installation's image); the builder is always deleted.
+ * the installation's image); the builder is always deleted. It is one of
+ * the process's rented runs (inFlight): once the process is closing it
+ * starts nothing, and stopRentedOnExit waits for it to settle; `signal`
+ * aborted before the builder starts releases the reservation.
  */
 export async function buildRemotionImage(
   libraryRoot: string, machines: Machines, name: string, estimate: RentedEstimate, approvedUsd: number | undefined,
   options: { signal?: AbortSignal; onLog?: (line: string) => void } = {},
 ): Promise<BuiltImage> {
-  const machine = rentedRemotionMachine(machines, name);
+  rentedRemotionMachine(machines, name);
   requireApproval([estimate], approvedUsd, "building the Remotion image");
+  options.signal?.throwIfAborted();
+  return inFlight(name, (entry) => buildApproved(libraryRoot, machines, name, estimate, approvedUsd!, options, entry));
+}
+
+async function buildApproved(
+  libraryRoot: string, machines: Machines, name: string, estimate: RentedEstimate, approvedUsd: number,
+  options: { signal?: AbortSignal; onLog?: (line: string) => void }, entry: InFlightRun,
+): Promise<BuiltImage> {
+  const machine = rentedRemotionMachine(machines, name);
   const role = machine.roles.remotion ?? {};
   const provider = machine.provision!.provider;
   const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => loadYaml(t));
-  const ceiling = await rentedCeiling([{ envelope, ledgerDir, share: 1 }], estimate.usd, approvedUsd!);
+  const ceiling = await rentedCeiling([{ envelope, ledgerDir, share: 1 }], estimate.usd, approvedUsd);
   const limitSeconds = rentedTimeLimit(estimate, ceiling.usd);
   const rent = machineDeps().rent ?? {};
   const head = await localGit(DEFAULT_REPO_ROOT)(["rev-parse", "--short", "HEAD"]);
@@ -233,8 +233,13 @@ export async function buildRemotionImage(
       estimateSeconds: Math.round(estimate.seconds), estimateUsd: estimate.usd, approvedUsd, ceilingUsd: ceiling.usd, limitSeconds,
     },
   }, async (spend) => {
+    // the process began closing, or the operator interrupted, while this build reserved: released, nothing started
+    const closing = rentedClosing();
+    if (closing) throw new MachineError("interrupted", `${closing}: no rented machine starts now (${name}'s builder was not started)`);
+    options.signal?.throwIfAborted();
     spend.sending();
-    // Kept in the lease: a builder left running is settled there when it is stopped (pva_rented_machines stop).
+    entry.reserved = [`library ${spend.reserveId}`];
+    // Kept in the lease: a builder left running is settled there when it is stopped (sergio machines stop).
     const paidBy: LeaseSpend = { ledger: ledgerRelative(libraryRoot, ledgerDir), episode: { ...LIBRARY_LEDGER_REF }, reserveId: spend.reserveId, unit: "library" };
     let built;
     try {
@@ -246,17 +251,22 @@ export async function buildRemotionImage(
       // a hung install or a wait for the image bills no longer than the approved cap buys (and on AWS the builder powers itself off)
       maxSeconds: limitSeconds,
       deps: { ...(rent.deps ?? {}), log: rent.deps?.log ?? log },
-      meta: { spend: paidBy },
+      meta: { spend: paidBy, process: thisProcess() },
+      onLease: (lease) => void (entry.lease = lease),
       onStopped: (report) => void (stopped = report),
       });
     } catch (e) {
       // The builder ran and was deleted (an install failure, image-left): the ledger gets its real seconds, not the estimate.
       const left = stopped as (StopReport & { lease: Lease }) | null;
       if (!left) {
+        // never made (refused, or interrupted before any lease): nothing billed, the reservation released
+        if (nothingMade(e, entry.lease !== null)) spend.refused();
         // Not shown deleted: it may still be billing. The reservation stays open until it is stopped, which settles its real cost.
         if (e instanceof MachineError && e.code === "lease-left") {
           spend.keepOpen();
-          e.message = `${e.message}. The builder may still be running: its reservation of $${ceiling.usd.toFixed(2)} stays open in the library ledger until it is stopped (${RENTED_STOP_HINT}), which settles what it really cost`;
+          const lease = readLeases(join(libraryRoot, LEASES_RELATIVE)).find((l) => leaseSpends(l).some((x) => x.reserveId === spend.reserveId));
+          e.message = `${e.message}. The builder may still be running: its reservation of $${ceiling.usd.toFixed(2)} stays open in the library ledger until it is stopped ` +
+            `(${stopCommand(lease?.id)}), which settles what it really cost`;
         }
         throw e;
       }
@@ -380,12 +390,13 @@ export function planRentedRender(libraryRoot: string, machines: Machines, name: 
   };
 }
 
-/** One line on how the image stands, for the estimate. */
-export function imageLine(image: EnsureResult): string {
+/** One line on how the machine's image stands, for the estimate. */
+export function imageLine(image: EnsureResult, machine = "<machine>"): string {
   if (image.action === "use") return image.source === "recorded" ? `starts from this installation's image ${image.record.image} (${image.place})` : `starts from the image the machines file names`;
   const why = image.reason === "stale" ? "the recorded image was built from another setup.sh or engine.env" : "this installation has no Remotion image for it yet";
   const build = image.action === "build"
-    ? `; building one (pva_rented_machines action "image", then "build-image") takes about ${Math.round(image.estimate.seconds / 60)} min and $${image.estimate.cost.build.toFixed(2)} once, plus $${image.estimate.cost.monthly.toFixed(2)} a month`
+    ? `; building one takes about ${Math.round(image.estimate.seconds / 60)} min and $${image.estimate.cost.build.toFixed(2)} once, plus $${image.estimate.cost.monthly.toFixed(2)} a month: ` +
+      `the operator's to decide (ask them to run \`sergio machines image ${machine}\`, then \`sergio machines build-image ${machine}\`)`
     : image.unsupported ? `; ${image.unsupported}` : "";
   return `${why}: the engine installs at start (about ${Math.round((image.alternative?.seconds ?? image.estimate.seconds) / 60)} min more)${build}`;
 }
@@ -393,7 +404,7 @@ export function imageLine(image: EnsureResult): string {
 /** What a tool says about a plan before anything starts. */
 export function planLines(plan: RenderPlan): string[] {
   return [
-    `${plan.groups.length} rented ${plan.machine} started together (cap ${plan.maxMachines}); ${imageLine(plan.image)}`,
+    `${plan.groups.length} rented ${plan.machine} started together (cap ${plan.maxMachines}); ${imageLine(plan.image, plan.machine)}`,
     ...plan.groups.map((g, i) => `  machine ${i + 1}: ${g.episodes.map((e) => `${e.ref.episode} (${e.seconds} s)`).join(", ")} — ${estimateLine(g.estimate, "s of video")}`),
     `about $${plan.usd.toFixed(3)} in all, about ${Math.round(plan.seconds)} s; the cap to approve: $${centsUp(plan.groups.reduce((n, g) => n + suggestedCap(g.estimate), 0)).toFixed(2)} in all; ` +
       "each episode pays its share by its seconds of video",

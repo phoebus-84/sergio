@@ -435,7 +435,9 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "pva_generate_minimax_h3_video, pva_generate_wan_video) " +
       "are refused once a call would pass the limit; only the operator can raise it or release a reservation. " +
       "Every run on a rented machine is in it too (rentedMachines: machine, type, region, seconds, price per hour, job, units, cost). " +
-      "Without channel, series and episode: the library's own ledger, where rented runs tied to no unit are recorded.",
+      "Without channel, series and episode: the library's own ledger, where rented runs tied to no unit are recorded. " +
+      "`machines`, when present, says a rented machine may still be running, a stopped one's cost is not settled, or a retired prepared image still bills: " +
+      "you cannot fix these; tell the operator and ask them to run the command it names.",
     parameters: Type.Object({
       channel: Type.Optional(Type.String({ description: "Channel slug" })),
       series: Type.Optional(Type.String({ description: "Series slug" })),
@@ -443,20 +445,31 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
+        const { join } = await import("node:path");
+        const libraryRoot = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
+        // Rented machines that need the operator: read from the library's files only, never a provider.
+        const machines = async (): Promise<{ machines?: string }> => {
+          try {
+            const { rentedNotice } = await import("./rented-admin.js");
+            const notice = rentedNotice(libraryRoot);
+            return notice ? { machines: notice.say } : {};
+          } catch {
+            return {};
+          }
+        };
         if (!params.channel && !params.series && !params.episode) {
           const { readBudget, resolveLibraryBudget } = await import("@studio/contracts/src/budget.mjs");
           const { load } = await import("js-yaml");
-          const { join } = await import("node:path");
-          const libraryRoot = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
           const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => load(t));
-          const result = { scope: "library", ledger: ledgerDir, ...(await readBudget(ledgerDir, { envelope })) };
+          const result = { scope: "library", ledger: ledgerDir, ...(await readBudget(ledgerDir, { envelope })), ...(await machines()) };
           return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: { budget: result } };
         }
         if (!params.channel || !params.series || !params.episode) throw new Error("give channel, series and episode for a unit's budget, or none of them for the library's ledger");
         const client = await getClient();
-        const result = await client.fetch(
-          `/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/budget`,
-        );
+        const result = {
+          ...(await client.fetch(`/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/budget`)),
+          ...(await machines()),
+        };
 
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
