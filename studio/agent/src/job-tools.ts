@@ -71,7 +71,7 @@ import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, t
 import { channelPath, episodePath } from "@studio/contracts/src/layout.mjs";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
-import { estimateLine, estimateRented, rentedApproval, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
+import { estimateLine, estimateRented, rentedApproval, runRented, stopCommand, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
 
 export const RUN_JOB_TOOL = "pva_run_job";
 export const JOB_RUNS_RELATIVE = join(".render", "job-runs");
@@ -618,10 +618,10 @@ export function jobRunStatus(libraryRoot: string, runId: string): JobRunRecord {
     ? `unknown: ${stopped} while it ran on ${record.executor}; the results it brought back are in the units' output folders, and the run's folder may be left on that machine.`
     : leases.length > 0
       ? `unknown — machine may be running: ${stopped}. Its lease ${leases.map((l) => `${l.id} (${l.machine}, ${l.provider})`).join(", ")} is still on disk: ` +
-        `pva_rented_machines action "list" says whether the provider still runs it, action "stop" with lease "${leases[0]!.id}" deletes it and settles what it really cost against ` +
+        `ask the operator to run \`sergio machines\`, which says whether the provider still runs it, and ${stopCommand(leases[0]!.id)}, which deletes it and settles what it really cost against ` +
         `${reservation}, open (counted at the estimate) until then.`
       : `unknown — machine may be running: ${stopped}, and no lease of it is on disk (its machine was deleted or never created); ` +
-        `pva_rented_machines action "list" shows any machine a provider still runs for this library.` +
+        `ask the operator to run \`sergio machines\`, which lists any machine a provider still runs for this library.` +
         `${record.reservation ? ` ${reservation[0]!.toUpperCase()}${reservation.slice(1)} stays open, counted at the estimate: no lease is left to settle it against.` : ""}`;
   return { ...record, state: "unknown", note, ...(rented ? { leases } : {}) };
 }
@@ -682,7 +682,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
       "cheapest and fastest. Results land in each unit's output folder and never overwrite a file. Gather the whole batch first: one machine, one start. " +
       "A rented or long run goes on in the background: it returns a runId at once; `action: \"status\"` with that runId says how it is going and what it made, " +
       "`action: \"cancel\"` stops it (a rented machine is deleted and what it lived is recorded). A status of \"unknown\" means the studio process running it stopped: " +
-      "its machine may still run, and the status says how to find and stop it with pva_rented_machines. " +
+      "its machine may still run, and the status says what to ask the operator to run (`sergio machines`) to find and stop it. " +
       "A job's final step always runs HERE, on this machine, after the units; with executor \"local\" all of it does. For a library job (a kit's or a channel's, " +
       "not the studio's) that is its own bash with the operator's rights and no sandbox: the first call answers what would run here instead of running, " +
       "show the operator the declaration and call again with approvedLocalShell once they agree. A bare name runs the studio's job of that name; " +

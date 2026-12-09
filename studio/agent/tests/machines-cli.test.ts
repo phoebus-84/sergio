@@ -234,7 +234,7 @@ describe("stop", () => {
         clock += 50_000;
         throw new Error("the model did not load");
       },
-    })).rejects.toThrow(/may still be running/);
+    })).rejects.toThrow(/ask the operator to run `sergio machines stop pod/);
     expect((await ledger()).counts.open).toBe(1);
     // the run is over in this process: its lease is left
     expect((await sergioMachines(["--json"])).stdout).toMatch(/"why": "its run in this process is over"/);

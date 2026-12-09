@@ -1,5 +1,11 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import { TunnelPool } from "@av/machines";
 import { registerPipelineTools } from "../src/pipeline-tools.js";
+import { setMachineDeps } from "../src/machines.js";
 
 /**
  * Registration-shape smoke test, following the pattern in
@@ -203,5 +209,113 @@ describe("pipeline tools — wire calls", () => {
 
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ request: true, note: "scene 3 looks off" });
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ request: true });
+  });
+});
+
+/**
+ * pva_budget_status's one line on rented machines (ADR-0060): the agent
+ * cannot list, stop or settle them (that is `sergio machines`, the
+ * operator's), so the budget says when one needs the operator and which
+ * command to ask for. Read from the library's files only: no provider is
+ * ever asked.
+ */
+describe("pva_budget_status: rented machines that need the operator", () => {
+  let root: string;
+  let asked: string[];
+  const saved: Record<string, string | undefined> = {};
+  const hours = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString();
+
+  function budgetStatus(params: Record<string, string> = {}) {
+    const registerTool = vi.fn();
+    registerPipelineTools({ registerTool } as never);
+    const tool = registerTool.mock.calls.map((c: any) => c[0]).find((t: any) => t.name === "pva_budget_status");
+    return tool.execute("call-1", params, undefined, vi.fn(), undefined) as Promise<{ content: { text: string }[]; details: { budget: Record<string, unknown> }; isError?: boolean }>;
+  }
+
+  function lease(id: string, process: { pid: number; host: string } | null, started = hours(2)) {
+    mkdirSync(join(root, ".render", "leases"), { recursive: true });
+    writeFileSync(join(root, ".render", "leases", `cloud-gpu-${id}.json`), JSON.stringify({
+      machine: "cloud-gpu", provider: "runpod", id, type: "GPU-A", pricePerHour: 0.72, started, maxSeconds: 21_600,
+      ...(process ? { meta: { process } } : {}),
+    }));
+  }
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "pva-budget-machines-"));
+    for (const name of ["AVG_LIBRARY_ROOT", "AVG_MACHINES"]) saved[name] = process.env[name];
+    process.env.AVG_LIBRARY_ROOT = root;
+    delete process.env.AVG_MACHINES;
+    mkdirSync(join(root, ".render"), { recursive: true });
+    writeFileSync(join(root, ".render", "machines.json"), JSON.stringify({
+      machines: {
+        "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 30, maxPerHour: 1 }, roles: { "heavy-gpu": {} } },
+        "cloud-render": { provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", image: "auto", region: "us-east-1", user: "ubuntu", securityGroups: ["sg-0abc"], maxPerHour: 2 }, roles: { remotion: {} } },
+      },
+    }));
+    // every provider call is recorded, and none is expected
+    asked = [];
+    setMachineDeps({
+      exec: async () => ({ code: 0, stdout: "", stderr: "" }), pool: new TunnelPool(),
+      rent: {
+        deps: {
+          fetch: async (url) => { asked.push(url); throw new Error("no provider here"); },
+          run: async (program, args) => { asked.push([program, ...args].join(" ")); throw new Error("no provider here"); },
+        },
+      },
+    });
+  });
+
+  afterEach(() => {
+    setMachineDeps();
+    vi.unstubAllGlobals();
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("says nothing about machines when nothing is left, nothing to settle and no retired image bills", async () => {
+    const result = await budgetStatus();
+    expect(result.isError).toBeFalsy();
+    expect(result.details.budget.scope).toBe("library");
+    expect(result.details.budget).not.toHaveProperty("machines");
+    expect(result.content[0]!.text).not.toMatch(/sergio machines/);
+  });
+
+  it("a lease left, a stop not settled and a retired image that bills: one line, the command named for the operator, no provider asked", async () => {
+    const dead = spawnSync(process.execPath, ["-e", "0"]).pid!;
+    lease("pod-9", { pid: dead, host: hostname() });
+    // another studio process that still runs may be using its machine: not the operator's yet
+    lease("pod-live", { pid: process.ppid, host: hostname() });
+    mkdirSync(join(root, ".render", "unsettled"), { recursive: true });
+    writeFileSync(join(root, ".render", "unsettled", "pod-3.json"), JSON.stringify({
+      lease: { machine: "cloud-gpu", provider: "runpod", id: "pod-3", type: "GPU-A", pricePerHour: 0.72, started: hours(3), meta: { spend: { ledger: "chan/series/ser/episodes/ep1", episode: { channel: "chan", series: "ser", episode: "ep1" }, reserveId: "res-3", unit: "chan/ser/ep1" } } },
+      report: { seconds: 100, cost: 0.02 }, at: hours(1),
+    }));
+    writeFileSync(join(root, ".render", "images.json"), JSON.stringify({ version: 1, images: [], retired: [{
+      provider: "aws", place: "us-east-1", recipe: "remotion", image: "ami-0old0000001", fingerprint: "sha256:old", built: "2026-11-01T00:00:00Z", sizeGb: 30, retired: "2026-11-28T10:00:00Z", why: "replaced",
+    }] }));
+
+    const result = await budgetStatus();
+    const line = result.details.budget.machines as string;
+    expect(line).toMatch(/^A rented machine may still be running: lease pod-9 \(cloud-gpu, up 2 h, about \$1\.44 so far\)/);
+    expect(line).not.toContain("pod-live");
+    expect(line).toContain("a stopped machine's cost is not settled yet (lease pod-3)");
+    expect(line).toContain("a retired prepared image still bills (ami-0old0000001, about $1.50 a month)");
+    expect(line).toMatch(/You cannot stop or delete these: tell the operator, and ask them to run `sergio machines`, then `sergio machines stop pod-9`, `sergio machines stop pod-3`, `sergio machines delete-retired cloud-render`\.$/);
+    expect(JSON.parse(result.content[0]!.text).machines).toBe(line);
+    expect(asked).toEqual([]);
+  });
+
+  it("a lease of an older studio, which names no process, may be left: said too; and the episode's budget says it as well", async () => {
+    lease("pod-old", null);
+    const library = await budgetStatus();
+    expect(library.details.budget.machines).toMatch(/^A rented machine may still be running: lease pod-old .*`sergio machines stop pod-old`/);
+
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ limitMicros: 5_000_000, spentMicros: 0 }) }));
+    const episode = await budgetStatus({ channel: "chan", series: "ser", episode: "ep1" });
+    expect(episode.details.budget).toMatchObject({ limitMicros: 5_000_000, machines: expect.stringMatching(/lease pod-old/) });
+    expect(asked).toEqual([]);
   });
 });

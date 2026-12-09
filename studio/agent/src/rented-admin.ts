@@ -4,7 +4,10 @@
 // What `sergio machines` does (studio/agent/cli/machines.ts), as plain
 // functions of the library root: no Pi, no tool schema. Listing and stopping
 // leases, settling leftovers, building and deleting prepared images is the
-// operator's maintenance, not film production.
+// operator's maintenance, not film production, so the agent has no tool for
+// it. Its one line is rentedNotice, which pva_budget_status adds when a
+// machine needs the operator: it reads the leases, the unsettled stops and
+// the images record, never a provider, and names the command to run.
 //
 // A start writes a lease in the library's .render/leases and a stop removes
 // it once the provider says the machine is gone, so a run that died (a
@@ -25,15 +28,16 @@
 // retired images this computer built that the provider still bills.
 // ---------------------------------------------------------------------------
 
+import { existsSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import {
-  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, leftovers, readLeases, stopRented,
+  BACKSTOP_MARGIN_SECONDS, DEFAULT_MAX_SECONDS, deleteRetiredImages, leftovers, readLeases, readRetiredImages, stopRented,
   type EnsureResult, type Lease, type Machines, type RetiredImage,
 } from "@av/machines";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
 import {
-  IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, readUnsettled, rentedApproval, settleUnsettled, stopAndSettle, suggestedCap,
+  IMAGES_RELATIVE, imageStoragePrice, leaseSpends, leasesInFlight, readUnsettled, rentedApproval, settleUnsettled, stopAndSettle, stopCommand, suggestedCap,
   type LeaseProcess, type LeftoverSettlement, type RentedApproval, type UnsettledStop,
 } from "./rented.js";
 import type { BuiltImage } from "./rented-render.js";
@@ -409,6 +413,80 @@ export async function deleteRetired(libraryRoot: string, machine: string, option
   });
   const provider = machines.machines.find((m) => m.name === machine)!.provision!.provider;
   return { machine, provider, deleted: done.deleted, kept: done.kept.map((r) => retiredLine(r, machines)) };
+}
+
+// --- the agent's one line ---------------------------------------------------
+
+/** What pva_budget_status says about rented machines when the operator has something to do. */
+export interface RentedNotice {
+  /** Leases left, or that may be left (no live studio process may be using them): each may still bill. */
+  leases: { id: string; machine: string; provider: string; ageSeconds?: number; costSoFar?: number; holder: LeaseHolder }[];
+  /** Stopped machines whose cost is not settled in every ledger yet. */
+  unsettled: string[];
+  /** Retired prepared images that still bill each month. */
+  retired: { image: string; provider: string; monthly?: number; machine?: string }[];
+  /** One line for the agent to pass on: what is wrong and the command the operator runs. */
+  say: string;
+}
+
+/**
+ * A cheap, offline check for pva_budget_status: the leases (those no run of
+ * this process holds and no other live studio process may be using), the
+ * unsettled stops and the images record's
+ * retired list, read from the library; never a provider. Null when there is
+ * nothing to say.
+ */
+export function rentedNotice(libraryRoot: string, now = Date.now()): RentedNotice | null {
+  const leases = readLeases(leasesDir(libraryRoot)).map((lease) => {
+    const started = Date.parse(lease.started);
+    const ageSeconds = Number.isFinite(started) ? Math.max(0, (now - started) / 1000) : undefined;
+    return {
+      id: lease.id, machine: lease.machine, provider: lease.provider,
+      ...(ageSeconds !== undefined ? { ageSeconds: Math.round(ageSeconds), costSoFar: round((ageSeconds * lease.pricePerHour) / 3600, 2) } : {}),
+      holder: leaseHolder(lease, now),
+    };
+  // a lease a run holds, or that another live studio process may be using, is not the operator's yet
+  }).filter((l) => l.holder.state !== "held" && !l.holder.live);
+  const unsettled = readUnsettled(libraryRoot).map((u) => u.lease.id);
+  let machines: Machines | null = null;
+  try {
+    machines = studioMachines(libraryRoot);
+  } catch {
+    // a machines file that does not read: the images are still named, without a machine to delete them with
+  }
+  let retired: RentedNotice["retired"] = [];
+  const imagesFile = join(libraryRoot, IMAGES_RELATIVE);
+  try {
+    retired = existsSync(imagesFile)
+      ? readRetiredImages(imagesFile).map((r) => {
+        const line = retiredLine(r, machines);
+        return { image: r.image, provider: r.provider, ...(line.monthly !== undefined ? { monthly: line.monthly } : {}), ...(line.machine ? { machine: line.machine } : {}) };
+      })
+      : [];
+  } catch {
+    // an images record that does not read is the operator's list's to say
+  }
+  if (leases.length === 0 && unsettled.length === 0 && retired.length === 0) return null;
+  const parts: string[] = [];
+  if (leases.length > 0) {
+    const named = leases.map((l) => `${l.id} (${l.machine}${l.ageSeconds !== undefined ? `, up ${duration(l.ageSeconds)}, about ${money(l.costSoFar ?? 0)} so far` : ""})`).join(", ");
+    parts.push(`${leases.length === 1 ? "a rented machine may still be running" : `${leases.length} rented machines may still be running`}: lease ${named}`);
+  }
+  if (unsettled.length > 0) {
+    parts.push(`${unsettled.length === 1 ? "a stopped machine's cost is" : `${unsettled.length} stopped machines' costs are`} not settled yet (lease ${unsettled.join(", ")})`);
+  }
+  // `sergio machines` lists them; each lease (a few named, else the form) is stopped and settled by its id
+  const ids = [...leases.map((l) => l.id), ...unsettled];
+  const commands = ["`sergio machines`", ...(ids.length <= 3 ? ids.map((id) => stopCommand(id)) : ids.length > 0 ? [stopCommand()] : [])];
+  if (retired.length > 0) {
+    const monthly = retired.reduce((n, r) => n + (r.monthly ?? 0), 0);
+    parts.push(`${retired.length === 1 ? "a retired prepared image still bills" : `${retired.length} retired prepared images still bill`} (${retired.map((r) => r.image).join(", ")}` +
+      `${monthly > 0 ? `, about ${money(monthly)} a month` : ""})`);
+    const machine = retired.find((r) => r.machine)?.machine;
+    commands.push(`\`sergio machines delete-retired ${machine ?? "<machine>"}\``);
+  }
+  const say = `${parts.join("; ")}. You cannot stop or delete these: tell the operator, and ask them to run ${commands[0]}, then ${commands.slice(1).join(", ") || "what it says"}.`;
+  return { leases, unsettled, retired, say: say[0]!.toUpperCase() + say.slice(1) };
 }
 
 // --- how the command says it ------------------------------------------------

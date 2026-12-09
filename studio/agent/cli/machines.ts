@@ -2,7 +2,9 @@
 // sergio machines — the operator's rented machines (ADR-0060)
 // ---------------------------------------------------------------------------
 // Leases and leftovers, and the prepared images: the operator's (or the
-// installation's) maintenance, not film production.
+// installation's) maintenance, not film production, so no tool of the agent
+// does it. The agent's pva_budget_status says when something here needs the
+// operator, and which of these to run.
 //
 //   sergio machines [list]                      what may be running or billing
 //   sergio machines stop <lease>                delete it, settle its real cost

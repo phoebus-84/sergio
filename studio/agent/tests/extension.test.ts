@@ -129,7 +129,7 @@ describe("extensions/index.ts — tool registration", () => {
   });
 
   it("registers the expected suite of production tools", () => {
-    expect(mockPi.tools.length).toBe(120);
+    expect(mockPi.tools.length).toBe(119);
     const names = mockPi.tools.map((t) => t.name).sort();
     expect(names).toEqual([
       "pva_align_take",
@@ -218,7 +218,6 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_render_graphics",
       "pva_render_terminal",
       "pva_render_vector_animation",
-      "pva_rented_machines",
       "pva_report_issue",
       "pva_request_approval",
       "pva_retarget_clip",

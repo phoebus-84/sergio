@@ -177,11 +177,9 @@ async function composeTool(params: Record<string, unknown>): Promise<ToolResult>
   return tools.get("pva_compose_video")!.execute("call-1", { channel: CH, series: SER, approvedUsd: 20, ...params }, undefined, undefined, undefined);
 }
 
-async function machinesTool(params: Record<string, unknown>): Promise<ToolResult> {
-  const { registerRentedMachineTools } = await import("../src/rented-tools.js");
-  const tools = new Map<string, { execute: (...a: unknown[]) => Promise<ToolResult> }>();
-  registerRentedMachineTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
-  return tools.get("pva_rented_machines")!.execute("call-1", params, undefined, undefined, undefined);
+/** What `sergio machines image` and `build-image` run (rented-admin.ts). */
+async function imageAdmin() {
+  return import("../src/rented-admin.js");
 }
 
 describe("a batch of episodes on one rented machine start", () => {
@@ -363,21 +361,24 @@ describe("the installation's Remotion image: asked first, built only on the oper
       prepare: fakePrepare, renderer: fakeRenderer,
       imageRecipe: (o) => remotionRecipe({ ...o, bootstrap: async () => ({ sha: "e".repeat(40), seconds: 1 }) }),
     });
-    const asked = await machinesTool({ action: "image", machine: "cloud-render" });
+    const { buildPreparedImage, imageState } = await imageAdmin();
+    const asked = await imageState(root, "cloud-render");
     // 900 s at $2/h is $0.50; the cap is 1125 s (a quarter more), $0.63
-    expect(asked.details).toMatchObject({ machine: "cloud-render", action: "build", reason: "missing", place: "us-east-1", build: { minutes: 15, cost: 0.5, monthly: 0.4, cap: 0.63 } });
+    expect(asked).toMatchObject({
+      machine: "cloud-render", action: "build", reason: "missing", place: "us-east-1", build: { minutes: 15, cost: 0.5, monthly: 0.4, cap: 0.63 },
+      next: "sergio machines build-image cloud-render --approved-usd=0.63",
+    });
     expect(runs()).toHaveLength(0);
-    const unapproved = await machinesTool({ action: "build-image", machine: "cloud-render" });
-    expect(unapproved.isError).toBeUndefined();
-    expect(unapproved.details).toMatchObject({ started: false, approval: "needed", machine: "cloud-render", pricePerHour: 2, estimate: { usd: 0.5, seconds: 900 }, cap: { usd: 0.63 } });
-    expect((unapproved.details as { next: string }).next).toMatch(/Nothing was reserved or started.*approvedUsd/);
-    const under = await machinesTool({ action: "build-image", machine: "cloud-render", approvedUsd: 0.3 });
-    expect(under.details).toMatchObject({ started: false, approval: "under-the-estimate", approvedUsd: 0.3 });
+    const unapproved = await buildPreparedImage(root, "cloud-render", undefined);
+    expect(unapproved).toMatchObject({ action: "approve", started: false, approval: "needed", machine: "cloud-render", pricePerHour: 2, estimate: { usd: 0.5, seconds: 900 }, cap: { usd: 0.63 }, monthly: 0.4 });
+    expect((unapproved as { next: string }).next).toBe("sergio machines build-image cloud-render --approved-usd=0.63");
+    const under = await buildPreparedImage(root, "cloud-render", 0.3);
+    expect(under).toMatchObject({ action: "approve", started: false, approval: "under-the-estimate", approvedUsd: 0.3 });
     expect(runs()).toHaveLength(0);
     expect(existsSync(join(root, ".render", "spend"))).toBe(false);
 
-    const built = await machinesTool({ action: "build-image", machine: "cloud-render", approvedUsd: 0.63 });
-    expect(built.details).toMatchObject({ machine: "cloud-render", place: "us-east-1", ledger: "library", ceiling: { usd: 0.63, seconds: 1134 } });
+    const built = await buildPreparedImage(root, "cloud-render", 0.63) as { action: string; image: string; monthly: number };
+    expect(built).toMatchObject({ action: "built", machine: "cloud-render", place: "us-east-1", ledger: "library", ceiling: { usd: 0.63, seconds: 1134 } });
     // the builder has the approved cap's time limit: its own timer powers it off a margin after it
     const builder = runs()[0]!;
     expect(builder[builder.indexOf("--user-data") + 1]).toContain(`"+${Math.ceil(1134 / 60) + 15}"`);
@@ -388,18 +389,20 @@ describe("the installation's Remotion image: asked first, built only on the oper
     expect(allGone()).toBe(true);
     expect(leases()).toEqual([]);
     const images = JSON.parse(readFileSync(join(root, ".render", "images.json"), "utf-8")) as { images: { recipe: string; image: string }[] };
-    expect(images.images).toEqual([expect.objectContaining({ recipe: "remotion", image: (built.details as { image: string }).image })]);
+    expect(images.images).toEqual([expect.objectContaining({ recipe: "remotion", image: built.image })]);
     const library = await readBudget(join(root, ".render", "spend"));
     expect(library.rentedMachines[0]).toMatchObject({ status: "settled", detail: { job: "image:remotion", unit: "library", recurring: { period: "month" }, approvedUsd: 0.63, limitSeconds: 1134 } });
-    expect(typeof (built.details as { monthly: number }).monthly).toBe("number");
+    expect(typeof built.monthly).toBe("number");
 
-    // now the image matches: asked again, it is used; a batch starts from it and says so
-    expect((await machinesTool({ action: "image", machine: "cloud-render" })).details).toMatchObject({ action: "use" });
+    // now the image matches: asked again, it is used, and a build builds nothing; a batch starts from it and says so
+    expect(await imageState(root, "cloud-render")).toMatchObject({ action: "use", source: "recorded", image: built.image });
+    expect(await buildPreparedImage(root, "cloud-render", 0.63)).toMatchObject({ action: "use", image: built.image });
+    expect(runs()).toHaveLength(1);
     episode("ep-a");
     await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
     expect(prepared.at(-1)).toMatchObject({ image: { source: "recorded" } });
     const start = runs().at(-1)!;
-    expect(start[start.indexOf("--image-id") + 1]).toBe((built.details as { image: string }).image);
+    expect(start[start.indexOf("--image-id") + 1]).toBe(built.image);
     expect((await ledger("ep-a")).rentedMachines[0]!.detail).toMatchObject({ job: "render" });
   });
 
@@ -429,7 +432,8 @@ describe("the installation's Remotion image: asked first, built only on the oper
       prepare: fakePrepare, renderer: fakeRenderer,
       imageRecipe: (o) => remotionRecipe({ ...o, bootstrap: async () => { throw new Error("npm install failed"); } }),
     });
-    await expect(machinesTool({ action: "build-image", machine: "cloud-render", approvedUsd: 1 })).rejects.toThrow(/npm install failed.*builder was deleted after \d+ s; it cost \$/);
+    const { buildPreparedImage } = await imageAdmin();
+    await expect(buildPreparedImage(root, "cloud-render", 1)).rejects.toThrow(/npm install failed.*builder was deleted after \d+ s; it cost \$/);
     expect(allGone()).toBe(true);
     const library = await readBudget(join(root, ".render", "spend"));
     expect(library.rentedMachines.at(-1)).toMatchObject({ status: "settled", basis: "provider", detail: { job: "image:remotion", ok: false, error: expect.stringContaining("npm install failed") } });

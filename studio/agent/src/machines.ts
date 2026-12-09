@@ -245,7 +245,7 @@ export function machinesCapabilities(r: MachinesReport): Record<string, { availa
     caps["rented-leftovers"] = {
       available: stray === 0,
       detail: (l.machines.length === 0 ? "no rented machine is running" : `${l.machines.length} rented machine(s) may be running: ${lines.join("; ")}`) +
-        (l.machines.some((m) => m.leased) ? "; a lease is a run in flight or one that died: pva_rented_machines stops a lease the studio started" : "") +
+        (l.machines.some((m) => m.leased) ? "; a lease is a run in flight or one that died: the operator stops a lease the studio started (ask them to run `sergio machines stop <lease>`)" : "") +
         (stray > 0 ? "; an instance with no lease was not started by this library's tools: delete it with its provider" : "") +
         (l.problems.length > 0 ? `; could not ask: ${l.problems.join("; ")}` : ""),
     };

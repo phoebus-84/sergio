@@ -25,7 +25,7 @@ import { fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fake
 import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { setMachineDeps } from "../src/machines.js";
-import { registerRentedMachineTools } from "../src/rented-tools.js";
+import { stopLease } from "../src/rented-admin.js";
 import { batchUnits, findJob, jobPlan, jobRunStatus, registerJobTools, resolveJobExecutor, setJobDeps, waitForJobRun, STUDIO_JOBS_DIR, type JobDeps } from "../src/job-tools.js";
 
 const shell = defaultJobShell();
@@ -466,7 +466,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     rp.undying.add(pod);
     const cancelled = await tool.execute("2", { action: "cancel", runId: "run-1" });
     expect(cancelled.details).toMatchObject({ runId: "run-1", state: "cancelled" });
-    expect(cancelled.details.error).toMatch(/could not be shown deleted.*may still be running: its reservation of \$[\d.]+ stays open in the chan\/ser\/ep1 ledger until it is stopped \(pva_rented_machines stop/s);
+    expect(cancelled.details.error).toMatch(/could not be shown deleted.*may still be running: its reservation of \$[\d.]+ stays open in the chan\/ser\/ep1 ledger until it is stopped: ask the operator to run `sergio machines stop/s);
     let budget = await readBudget(episodePath(root, "chan", "ser", "ep1"));
     expect(budget.counts.open).toBe(1);
     // the lease names the reservation the run's record names: one design, whoever stops the machine
@@ -474,11 +474,10 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     const lease = JSON.parse(readFileSync(join(root, ".render", "leases", file!), "utf-8"));
     expect(lease.meta.spend).toMatchObject({ reserveId: cancelled.details.reservation.id, unit: "chan/ser/ep1" });
 
-    const rented = new Map<string, { execute: (...a: unknown[]) => Promise<any> }>();
-    registerRentedMachineTools({ registerTool: (t: { name: string }) => rented.set(t.name, t as never) } as never);
+    // the operator's `sergio machines stop`
     rp.undying.delete(pod);
-    const stop = await rented.get("pva_rented_machines")!.execute("3", { action: "stop", lease: pod });
-    expect(stop.details).toMatchObject({ stopped: pod, budget: { settled: true, ledger: "chan/ser/ep1", reserveId: cancelled.details.reservation.id } });
+    const stop = await stopLease(root, pod);
+    expect(stop).toMatchObject({ stopped: pod, budget: { settled: true, ledger: "chan/ser/ep1", reserveId: cancelled.details.reservation.id } });
     budget = await readBudget(episodePath(root, "chan", "ser", "ep1"));
     expect(budget.counts.open).toBe(0);
     expect(budget.rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { lease: pod, stoppedAfterRun: true } });
@@ -496,8 +495,8 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     const status = (await tool.execute("1", { action: "status", runId: "run-9" })).details;
     expect(status.state).toBe("unknown");
     expect(status.note).toMatch(/^unknown — machine may be running/);
-    expect(status.note).toMatch(/pva_rented_machines action "list".*action "stop" with lease "pod-9"/);
-    expect(status.note).toMatch(/"stop" with lease "pod-9" deletes it and settles what it really cost against its reservation res-9 in the chan\/ser\/ep1 ledger, open/);
+    expect(status.note).toMatch(/ask the operator to run `sergio machines`, which says whether the provider still runs it, and `sergio machines stop pod-9`/);
+    expect(status.note).toMatch(/`sergio machines stop pod-9`, which deletes it and settles what it really cost against its reservation res-9 in the chan\/ser\/ep1 ledger, open/);
     expect(status.leases).toEqual([{ id: "pod-9", machine: "cloud-box", provider: "runpod", started: "2026-11-29T10:00:00.000Z" }]);
     expect(status.error).toBeUndefined();
     // the file is not rewritten, the ledger not touched

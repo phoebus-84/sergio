@@ -32,7 +32,7 @@
 import { join } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import {
-  buildImage, ensureImage, findMachine, MachineError, planBatch, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
+  buildImage, ensureImage, findMachine, MachineError, planBatch, readLeases, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
 } from "@av/machines";
 import {
   LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveLibraryBudget, toMicros, withSpend,
@@ -44,8 +44,8 @@ import {
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import { machineDeps } from "./machines.js";
 import {
-  centsUp, estimateLine, estimateRented, imageStoragePrice, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, ledgerRelative, suggestedCap, rentedCeiling, rentedClosing,
-  nothingMade, RENTED_STOP_HINT, rentedTimeLimit, requireApproval, runRented, thisProcess, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
+  centsUp, estimateLine, estimateRented, imageStoragePrice, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, ledgerRelative, leaseSpends, suggestedCap, rentedCeiling, rentedClosing,
+  nothingMade, rentedTimeLimit, requireApproval, runRented, stopCommand, thisProcess, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
 } from "./rented.js";
 
 /** The executors key and the job type of a Remotion render, as settings and measurements name it. */
@@ -239,7 +239,7 @@ async function buildApproved(
     options.signal?.throwIfAborted();
     spend.sending();
     entry.reserved = [`library ${spend.reserveId}`];
-    // Kept in the lease: a builder left running is settled there when it is stopped (pva_rented_machines stop).
+    // Kept in the lease: a builder left running is settled there when it is stopped (sergio machines stop).
     const paidBy: LeaseSpend = { ledger: ledgerRelative(libraryRoot, ledgerDir), episode: { ...LIBRARY_LEDGER_REF }, reserveId: spend.reserveId, unit: "library" };
     let built;
     try {
@@ -264,7 +264,9 @@ async function buildApproved(
         // Not shown deleted: it may still be billing. The reservation stays open until it is stopped, which settles its real cost.
         if (e instanceof MachineError && e.code === "lease-left") {
           spend.keepOpen();
-          e.message = `${e.message}. The builder may still be running: its reservation of $${ceiling.usd.toFixed(2)} stays open in the library ledger until it is stopped (${RENTED_STOP_HINT}), which settles what it really cost`;
+          const lease = readLeases(join(libraryRoot, LEASES_RELATIVE)).find((l) => leaseSpends(l).some((x) => x.reserveId === spend.reserveId));
+          e.message = `${e.message}. The builder may still be running: its reservation of $${ceiling.usd.toFixed(2)} stays open in the library ledger until it is stopped ` +
+            `(${stopCommand(lease?.id)}), which settles what it really cost`;
         }
         throw e;
       }
@@ -388,12 +390,13 @@ export function planRentedRender(libraryRoot: string, machines: Machines, name: 
   };
 }
 
-/** One line on how the image stands, for the estimate. */
-export function imageLine(image: EnsureResult): string {
+/** One line on how the machine's image stands, for the estimate. */
+export function imageLine(image: EnsureResult, machine = "<machine>"): string {
   if (image.action === "use") return image.source === "recorded" ? `starts from this installation's image ${image.record.image} (${image.place})` : `starts from the image the machines file names`;
   const why = image.reason === "stale" ? "the recorded image was built from another setup.sh or engine.env" : "this installation has no Remotion image for it yet";
   const build = image.action === "build"
-    ? `; building one (pva_rented_machines action "image", then "build-image") takes about ${Math.round(image.estimate.seconds / 60)} min and $${image.estimate.cost.build.toFixed(2)} once, plus $${image.estimate.cost.monthly.toFixed(2)} a month`
+    ? `; building one takes about ${Math.round(image.estimate.seconds / 60)} min and $${image.estimate.cost.build.toFixed(2)} once, plus $${image.estimate.cost.monthly.toFixed(2)} a month: ` +
+      `the operator's to decide (ask them to run \`sergio machines image ${machine}\`, then \`sergio machines build-image ${machine}\`)`
     : image.unsupported ? `; ${image.unsupported}` : "";
   return `${why}: the engine installs at start (about ${Math.round((image.alternative?.seconds ?? image.estimate.seconds) / 60)} min more)${build}`;
 }
@@ -401,7 +404,7 @@ export function imageLine(image: EnsureResult): string {
 /** What a tool says about a plan before anything starts. */
 export function planLines(plan: RenderPlan): string[] {
   return [
-    `${plan.groups.length} rented ${plan.machine} started together (cap ${plan.maxMachines}); ${imageLine(plan.image)}`,
+    `${plan.groups.length} rented ${plan.machine} started together (cap ${plan.maxMachines}); ${imageLine(plan.image, plan.machine)}`,
     ...plan.groups.map((g, i) => `  machine ${i + 1}: ${g.episodes.map((e) => `${e.ref.episode} (${e.seconds} s)`).join(", ")} — ${estimateLine(g.estimate, "s of video")}`),
     `about $${plan.usd.toFixed(3)} in all, about ${Math.round(plan.seconds)} s; the cap to approve: $${centsUp(plan.groups.reduce((n, g) => n + suggestedCap(g.estimate), 0)).toFixed(2)} in all; ` +
       "each episode pays its share by its seconds of video",
