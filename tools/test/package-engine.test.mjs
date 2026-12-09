@@ -191,6 +191,22 @@ test("off Windows, the runtimes are stand-ins that fail and are written down", {
   execFileSync("git", ["--version"], { env: { ...process.env, PATH: bare.path }, stdio: "ignore" });
 });
 
+// What a release publishes is built by .github/workflows/engine-package.yml.
+// With whatever Bun is newest that day, two builds of one tag could install
+// differently; the workflow names the Bun the repository does.
+test("the packages are built with the Bun package.json names", () => {
+  const root = join(import.meta.dirname, "..", "..");
+  const { packageManager } = JSON.parse(readFileSync(join(root, "package.json"), "utf-8"));
+  const named = /^bun@(\d+\.\d+\.\d+)$/.exec(packageManager)?.[1];
+  assert.ok(named, `package.json's packageManager names one Bun release: ${packageManager}`);
+  const workflow = readFileSync(join(root, ".github", "workflows", "engine-package.yml"), "utf-8");
+  const setups = workflow.match(/^\s*-?\s*uses: oven-sh\/setup-bun@/gm) ?? [];
+  const versions = [...workflow.matchAll(/^\s*bun-version:\s*"?([^"\s#]+)"?/gm)].map((match) => match[1]);
+  assert.ok(setups.length > 0, "the workflow sets up Bun");
+  assert.doesNotMatch(workflow, /bun-version-file:/);
+  assert.deepEqual(versions, setups.map(() => named), "each setup-bun in engine-package.yml names package.json's Bun");
+});
+
 test("a checksum is the line sha256sum checks", async () => {
   const file = join(scratch, "archive.tar.gz");
   writeFileSync(file, "abc");

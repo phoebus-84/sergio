@@ -144,6 +144,12 @@ is.**
 - **Signing is the embedder's.** Node and the Claude Code binary are signed by their
   makers; the package is not signed as a whole, and an application that ships it on
   macOS or Windows signs what it ships.
+- **It is built with named tools, and its origin is not attested yet.** The workflow
+  installs with the Bun `package.json` names (a test fails when the two differ) and
+  runs its actions at pinned commits; the Node is the newest 22 of the day, and the
+  manifest says which (`node`). A `.sha256` says that a file is intact, not where it
+  was built: attesting the build's provenance comes with the follow-up that attaches
+  the packages to releases.
 - **The manifest's shape lives in the tool** (`manifest: 1`). If a second reader
   appears beside the desktop application, it becomes a schema in `@studio/contracts`
   like the rest.
