@@ -236,8 +236,11 @@ under *Documentation*; `chore`,
 you are on, as the workflow does, and checks that it starts; `--render` also
 makes the first render from it, and `--keep` leaves the folder beside the
 archive. It needs git, bun and tar, and a Node from nodejs.org (its licence
-goes into the package with it). A pull request that changes the tool or
-`.github/workflows/engine-package.yml` builds and measures all five systems.
+goes into the package with it). A pull request that changes the tool,
+`.github/workflows/engine-package.yml`, or code that only a package runs
+(`sergio`'s command, how the gateway starts, the Windows key check, the
+lockfile: the workflow's `paths` list them) builds and measures all five
+systems.
 
 A Windows package carries no links: the workspaces' links in `node_modules`
 are listed in `engine.json`, and `sergio` makes them at its first start

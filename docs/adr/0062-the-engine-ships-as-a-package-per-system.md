@@ -79,9 +79,10 @@ is.**
   of them or none: the upload waits for every system and the contracts, and counts
   the set before it attaches anything. Nothing retries by itself: a system that fails
   is re-run by hand (*Re-run failed jobs* on the run's page) while the others'
-  artifacts are kept, seven days, or the workflow is started again. On a pull request that changes the packaging the same jobs run,
-  with the first render, and publish nothing. The release workflow does not start
-  it: release-please publishes the release first, so a system that failed there
+  artifacts are kept, seven days, or the workflow is started again. On a pull
+  request that changes the packaging, or code that only a package runs, the same
+  jobs run, with the first render, and publish nothing. The release workflow does
+  not start it: release-please publishes the release first, so a system that failed there
   would leave a public release without its packages, and the path that attaches has
   not run yet. Starting it from the release workflow is a follow-up, which keeps the
   release a draft until its set is attached and only then publishes it (a draft is

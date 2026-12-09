@@ -5,10 +5,11 @@ name: Engine package
 # tools/package-engine.mjs). The native parts of the dependencies are a
 # system's own, so each system's package is built on that system.
 #
-# On a pull request that changes the packaging, and when started by hand
-# without a tag, nothing is published: the packages are built, started on a
-# PATH without Node, made to render once, and kept as artifacts; each job's
-# summary records what it weighs and how long each step took.
+# On a pull request that changes the packaging or the code a package runs
+# (the paths below), and when started by hand without a tag, nothing is
+# published: the packages are built, started on a PATH without Node, made to
+# render once, and kept as artifacts; each job's summary records what it
+# weighs and how long each step took.
 #
 # Started by hand with the tag of a published release (vX.Y.Z), it builds
 # that tag and attaches the packages, the contracts and their checksums to
@@ -24,10 +25,25 @@ on:
         type: string
         required: false
         default: ""
+  # The packaging, and the code that only a package runs or that ci.yml runs
+  # on Linux alone: `sergio`'s command (the Windows links, `gateway`, the
+  # refusal of `update`), how the gateway starts and says what it is, the
+  # Windows key check, the first render, and what is installed.
   pull_request:
     paths:
       - tools/package-engine.mjs
       - .github/workflows/engine-package.yml
+      - studio/agent/cli/engine.mjs
+      - studio/agent/cli/main.mjs
+      - studio/agent/cli/update.mjs
+      - studio/gateway/src/main.ts
+      - studio/gateway/src/lib/versions.ts
+      - studio/contracts/src/windows-key-acl.mjs
+      - studio/contracts/src/operator-key.mjs
+      - tools/first-render.mjs
+      - bin/**
+      - bun.lock
+      - package.json
 
 permissions:
   contents: read
