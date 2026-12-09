@@ -553,10 +553,14 @@ export async function verify(dir, { render = false } = {}) {
     const expected = `sergio ${manifest.version} (${manifest.commit})`;
     if (!version.startsWith(expected)) throw new Error(`sergio version said "${version.split("\n")[0]}", not "${expected}"`);
 
-    assertWorkspacesLinked(join(dir, "app"), "in the package as unpacked");
-
     await timed("sergio init", () => capture(command[0], [...command.slice(1), "init", studio, "--only=claude-code"], options));
     if (!existsSync(join(studio, "library"))) throw new Error("sergio init made no library in the studio folder");
+
+    // After the first command that needs them, not after `sergio version`:
+    // saying which engine this is makes no links (it has to answer in a folder
+    // that cannot be written), so a package that carries none has none until
+    // then.
+    assertWorkspacesLinked(join(dir, "app"), "in the package as unpacked, after sergio's first command");
 
     const tools = await timed("sergio mcp, tools listed", () => listTools(command, { env, cwd: studio }));
     if (!tools.some((name) => name.startsWith("pva_"))) throw new Error(`sergio mcp listed no pva_ tool (${tools.length} tools)`);

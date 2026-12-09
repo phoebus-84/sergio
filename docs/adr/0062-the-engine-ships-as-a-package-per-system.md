@@ -59,8 +59,9 @@ is.**
   junction, which holds an absolute path: the archive carried the path of the folder
   it was packed from, and the package started only on the machine that built it. So
   there the links are left out, `engine.json` lists them (`links`: `path` and
-  `target`, relative to the folder), and `sergio` makes them at its first start, and
-  again if the folder was moved. Nothing that unpacks a package has to know.
+  `target`, relative to the folder), and `sergio` makes them the first time it is asked
+  for more than its version or its usage, and again if the folder was moved. Nothing
+  that unpacks a package has to know.
 - **It is built on the system it is for**, by `tools/package-engine.mjs`: Linux x64 and
   arm64, macOS Apple Silicon and Intel, Windows x64. The native parts of the
   dependencies are that system's, and so is the Node.
