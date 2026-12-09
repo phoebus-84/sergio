@@ -106,10 +106,11 @@ and the `blender` role) when you pass its name as `machine`:
 - If the machine could not be shown deleted, the reservation stays open ("machine may be
   running") and the lease is kept. `pva_capability_status` lists rented machines as
   "started on request" and any leftovers (leases, instances the providers list as ours)
-  with age and cost so far, and `pva_budget_status` warns about them. Stopping one is the
-  operator's: tell them, with the lease's id, to run `sergio machines stop <lease>`, which
-  deletes the machine and settles its real cost against the open reservation
-  (`sergio machines` alone lists everything left).
+  with age and cost so far, and the `machines` field of `pva_budget_status` (library or
+  episode) warns about them, naming the command. Stopping one is the operator's: tell them,
+  with the lease's id, to run `sergio machines stop <lease>`, which deletes the machine and
+  settles its real cost against the open reservation (`sergio machines` alone lists
+  everything left, and says which leases a live run still holds).
 
 ### ComfyUI workflows: through `pva_comfyui_run`
 

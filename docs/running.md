@@ -322,12 +322,17 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   machine a run could not show deleted keeps its reservation open (counted
   against the budget), named in its lease. `pva_capability_status` lists leases
   and every instance the providers list as ours, with age and cost so far, and
-  `pva_budget_status` warns about a lease left, a stop not yet settled, or a
-  retired image that still bills. The rest is the operator's command: `sergio
-  machines` lists them all (retired images included), and `sergio machines stop
-  <lease>` deletes a lease's machine and settles its real cost against the
-  reservations the lease names; a stop whose ledger could not be written is kept
-  in `.render/unsettled` until `stop` settles it.
+  the `machines` field of `pva_budget_status` (library and episode budgets)
+  warns about a lease left, a stop not yet settled, or a retired image that
+  still bills. The rest is the operator's command: `sergio machines` lists them
+  all (retired images included; each lease held by a live run, left, or that
+  may be left, from the process it records), and `sergio machines stop <lease>`
+  deletes a lease's machine and settles its real cost against the reservations
+  the lease names; a stop whose ledger could not be written is kept in
+  `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;
+  it exits 0 when done, 1 on an error, 2 for a usage error or a build that
+  waits for an approved cap. Ctrl-C during `stop` waits for the delete under
+  way (a second Ctrl-C leaves at once, naming what may be left).
 - **Default executors.** Where a job runs when the call does not say, by job
   type: `executors:` in the series' `settings.yaml` (a film's scene), then the
   channel's (a film), then `library/.render/executors.json`:

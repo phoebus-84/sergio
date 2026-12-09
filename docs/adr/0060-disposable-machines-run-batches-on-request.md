@@ -127,12 +127,21 @@ sergio machines [list]                       leases, instances the providers lis
 sergio machines stop <lease>                 delete a lease's machine and settle its real cost
 sergio machines image <machine>              whether the prepared Remotion image matches; what a build costs
 sergio machines build-image <machine> --approved-usd=<cap>
-sergio machines delete-retired <machine>     delete the retired images this computer built that still bill
+                                             without the cap, or under the estimate: the estimate, nothing started
+sergio machines delete-retired <machine> [--include-kept]
+                                             delete the retired images this computer built that still bill
 ```
 
-The agent keeps one line: `pva_budget_status` warns when a lease is left, a stop is not settled or a retired
-image still bills, and names the command; `pva_capability_status` lists rented machines as started on request,
-with any leftovers.
+Each takes `--json`. Exit 0 when done, 1 on an error (said on stderr), 2 for a usage error or a build that waits
+for the operator's cap (nothing started). Each lease records the process that rented it, so the list says whether
+a lease is held by a live run, left, or may be left. Ctrl-C during `build-image` stops the builder as the tools do
+when their process ends; during `stop` the delete under way is waited for, and a second Ctrl-C leaves at once,
+naming what may be left.
+
+The agent keeps one line: the `machines` field of `pva_budget_status` (library and episode budgets alike) warns
+when a lease is left, a stop is not settled or a retired image still bills, and names the command. It reads the
+library's files only, never a provider, and says nothing when there is nothing to say. `pva_capability_status`
+lists rented machines as started on request, with any leftovers.
 
 ### Prepared images belong to the installation
 
