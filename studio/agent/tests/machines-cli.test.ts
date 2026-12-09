@@ -1,0 +1,367 @@
+// ---------------------------------------------------------------------------
+// sergio machines: the operator's rented machines (ADR-0060)
+// ---------------------------------------------------------------------------
+// The command in this process (cli/machines.ts) against @av/machines' fake
+// RunPod and fake AWS CLI (no real cloud) and a temporary library: the
+// arguments, the text and --json answers, the exit codes, the approval a
+// build waits for (nothing started), a stop that settles, the retired images
+// deleted, and Ctrl-C during a stop and a build. bin/sergio itself is
+// cli.test.ts's. Machine names are made up.
+// ---------------------------------------------------------------------------
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
+import { join } from "node:path";
+import { startRented, TunnelPool, type Exec, type SignalSource } from "@av/machines";
+import { fakeAws, fakeRunPod, noSleep, RUNPOD_KEY } from "@av/machines/testing/cloud-fakes";
+import { remotionRecipe } from "@av/render-worker";
+import { readBudget } from "@studio/contracts/src/budget.mjs";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { machinesCommand, parseArgs } from "../cli/machines.js";
+import { machineDeps, setMachineDeps, studioMachines } from "../src/machines.js";
+import { buildPreparedImage } from "../src/rented-admin.js";
+import { estimateRented, runRented } from "../src/rented.js";
+import { setRentedRenderDeps } from "../src/rented-render.js";
+
+const MACHINES = {
+  machines: {
+    "cloud-gpu": { provision: { provider: "runpod", gpuTypes: ["GPU-A"], image: "runpod/pytorch:1.0.2", diskGb: 30, maxPerHour: 1 }, roles: { "heavy-gpu": {} } },
+    "cloud-render": {
+      provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", zones: "auto", image: "auto", region: "us-east-1", user: "ubuntu", securityGroups: ["sg-0abc"], maxPerHour: 2 },
+      roles: { remotion: {} },
+    },
+  },
+};
+const UNIT = { channel: "chan", series: "ser", episode: "ep1" };
+const INSTALLATION = "inst-test-computer";
+/** A retired image this computer built, replaced and still billing its 30 GB snapshot. */
+const RETIRED = {
+  provider: "aws", place: "us-east-1", recipe: "remotion", image: "ami-0old0000001", fingerprint: "sha256:old", built: "2026-11-01T00:00:00.000Z",
+  account: "111122223333", sizeGb: 30, snapshots: ["snap-0old1"], retired: "2026-11-28T10:00:00.000Z", why: "replaced",
+};
+
+let root: string;
+let clock: number;
+let rp: ReturnType<typeof fakeRunPod>;
+let aws: ReturnType<typeof fakeAws>;
+let signals: EventEmitter & SignalSource;
+const saved: Record<string, string | undefined> = {};
+
+const runs = () => aws.calls.filter((c) => c[2] === "run-instances");
+const leaseFiles = () => {
+  const dir = join(root, ".render", "leases");
+  return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : [];
+};
+const library = () => readBudget(join(root, ".render", "spend"));
+const ledger = () => readBudget(episodePath(root, UNIT.channel, UNIT.series, UNIT.episode));
+
+function deps(run = aws.run, fetch = rp.fetch) {
+  const exec: Exec = async (_destination, command) => {
+    if (command.includes("nproc")) return { code: 0, stdout: "96\n", stderr: "" };
+    if (/engine\.sh version$/.test(command)) {
+      return { code: 0, stdout: `${JSON.stringify({ commit: null, synced: null, node: "v24.20.0", ffmpeg: null, bun: "1.2.0", remotion: null, browser: true, mismatches: [] })}\n`, stderr: "" };
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  setMachineDeps({
+    exec, pool: new TunnelPool(),
+    rent: {
+      deps: { fetch, run, env: { Runpod_Api_Key: RUNPOD_KEY }, sleep: noSleep },
+      publicKey: "ssh-ed25519 AAAA test", ssh: () => exec, sshIntervalMs: 0, now: () => clock, signals,
+    },
+  });
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "sergio-machines-"));
+  for (const name of ["AVG_MACHINES", "AVG_LIBRARY_ROOT", "XDG_STATE_HOME"]) saved[name] = process.env[name];
+  delete process.env.AVG_MACHINES;
+  delete process.env.AVG_LIBRARY_ROOT;
+  // this computer's installation id is the test's, never the user's
+  process.env.XDG_STATE_HOME = join(root, "state");
+  mkdirSync(join(root, "state", "sergio"), { recursive: true });
+  writeFileSync(join(root, "state", "sergio", "installation"), `${INSTALLATION}\n`);
+  mkdirSync(join(root, ".render"), { recursive: true });
+  writeFileSync(join(root, ".render", "machines.json"), JSON.stringify(MACHINES));
+  clock = Date.parse("2026-11-29T10:00:00Z");
+  rp = fakeRunPod();
+  rp.stock.set("GPU-A", { cost: 0.72, dc: "EU-RO-1" });
+  aws = fakeAws();
+  aws.spot.set("c8a.24xlarge", { "us-east-1a": 1.22 });
+  signals = new EventEmitter() as EventEmitter & SignalSource;
+  deps();
+  setRentedRenderDeps({ imageRecipe: (o) => remotionRecipe({ ...o, bootstrap: async () => ({ sha: "e".repeat(40), seconds: 1 }) }) });
+});
+
+afterEach(() => {
+  setMachineDeps();
+  setRentedRenderDeps();
+  for (const [name, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  rmSync(root, { recursive: true, force: true });
+});
+
+/** `sergio machines …` on the temporary library, as the operator would run it. */
+async function sergioMachines(args: string[], env: NodeJS.ProcessEnv = { AVG_LIBRARY_ROOT: root }, cwd = root) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const exits: number[] = [];
+  const code = await machinesCommand(args, { out: (t) => void out.push(t), err: (t) => void err.push(t), env, cwd, signals, exit: (c) => void exits.push(c) });
+  return { code, stdout: out.join(""), stderr: err.join(""), exits };
+}
+
+/** A machine a run left: its pod still running, its lease naming a process that has ended and the reservation it is paid from. */
+async function leftLease(): Promise<string> {
+  const dead = spawnSync(process.execPath, ["-e", "0"]).pid!;
+  const rent = machineDeps().rent!;
+  const started = await startRented(studioMachines(root), "cloud-gpu", {
+    stateDir: join(root, ".render", "leases"), deps: rent.deps!, publicKey: "ssh-ed25519 AAAA test", now: () => clock, owner: "run-7",
+    meta: { spend: { ledger: "chan/series/ser/episodes/ep1", episode: UNIT, reserveId: "res-1", unit: "chan/ser/ep1" }, process: { pid: dead, host: hostname() } },
+  });
+  return started.lease.id;
+}
+
+function retiredImage(extra: Record<string, unknown> = {}) {
+  writeFileSync(join(root, ".render", "images.json"), JSON.stringify({ version: 1, images: [], retired: [{ ...RETIRED, ...extra }] }));
+  aws.images.set(RETIRED.image, {
+    state: "available", region: "us-east-1", name: "av-remotion-old", snapshots: ["snap-0old1"], sizeGb: 30,
+    tags: { "av-recipe": "remotion", "av-fingerprint": "sha256:old", "av-installation": INSTALLATION },
+  });
+  aws.snapshots.add("snap-0old1");
+}
+
+describe("the arguments", () => {
+  it("list by default; a lease or a machine where one is needed; each option only where it belongs; usage is exit 2", async () => {
+    expect(parseArgs([])).toMatchObject({ command: "list", json: false });
+    expect(parseArgs(["--json"])).toMatchObject({ command: "list", json: true });
+    expect(parseArgs(["build-image", "cloud-render", "--approved-usd=0.63"])).toMatchObject({ command: "build-image", target: "cloud-render", approvedUsd: 0.63 });
+    expect(parseArgs(["build-image", "cloud-render", "--approved-usd", "$1"])).toMatchObject({ approvedUsd: 1 });
+    expect(parseArgs(["delete-retired", "cloud-render", "--include-kept", "--json"])).toMatchObject({ includeKept: true, json: true });
+    for (const [args, said] of [
+      [["stop"], /stop needs the lease's id/],
+      [["paint"], /no subcommand paint/],
+      [["stop", "pod1", "--approved-usd=1"], /stop takes no --approved-usd/],
+      [["build-image", "cloud-render", "--approved-usd=zero"], /--approved-usd is a cap in dollars above 0, not zero/],
+      [["build-image", "cloud-render", "--approved-usd=-1"], /above 0/],
+      [["build-image", "cloud-render", "--include-kept"], /build-image takes no --include-kept/],
+      [["list", "extra"], /list takes no extra/],
+      [["list", "--force"], /no option --force/],
+    ] as const) {
+      const out = await sergioMachines([...args]);
+      expect(out.code, args.join(" ")).toBe(2);
+      expect(out.stderr).toMatch(said);
+      expect(out.stderr).toContain("Usage:");
+    }
+    const help = await sergioMachines(["help"]);
+    expect(help).toMatchObject({ code: 0, stderr: "" });
+    expect(help.stdout).toContain("sergio machines build-image <machine> --approved-usd=<n>");
+    expect(aws.calls).toEqual([]);
+    expect(rp.requests).toEqual([]);
+  });
+
+  it("the library is AVG_LIBRARY_ROOT, else the studio folder's library", async () => {
+    const studio = mkdtempSync(join(tmpdir(), "sergio-studio-"));
+    try {
+      mkdirSync(join(studio, "library", ".render"), { recursive: true });
+      writeFileSync(join(studio, "library", ".render", "images.json"), JSON.stringify({ version: 1, images: [], retired: [{ ...RETIRED, image: "ami-0studio00001" }] }));
+      const out = await sergioMachines(["--json"], {}, studio);
+      expect(out.code).toBe(0);
+      expect(JSON.parse(out.stdout).retired.map((r: { image: string }) => r.image)).toEqual(["ami-0studio00001"]);
+    } finally {
+      rmSync(studio, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("list", () => {
+  it("a lease a dead run left, an instance with no lease, the prepared image and a retired one that bills: one line each, money and ages in words", async () => {
+    const pod = await leftLease();
+    aws.instances.set("i-0stray1", { state: "running", zone: "us-east-1a", type: "c8a.24xlarge", machine: "cloud-render" });
+    retiredImage();
+    clock += (3 * 3600 + 20 * 60) * 1000;
+    const out = await sergioMachines([]);
+    expect(out).toMatchObject({ code: 0, stderr: "" });
+    const lines = out.stdout.split("\n");
+    expect(lines[0]).toBe("Leases (machines the studio started and has not seen gone; $2.40 so far):");
+    expect(lines[1]).toMatch(new RegExp(`^  ${pod}  cloud-gpu, runpod GPU-A in EU-RO-1: up 3 h 20 min, \\$2\\.40 so far at \\$0\\.72/h; RUNNING; ` +
+      `left: the process that rented it \\(pid \\d+\\) has ended; pays: chan/ser/ep1 → sergio machines stop ${pod}$`));
+    expect(out.stdout).toContain("  i-0stray1  cloud-render, aws c8a.24xlarge in us-east-1: running, age unknown\n");
+    expect(out.stdout).toMatch(/Prepared images:\n  cloud-render: no prepared Remotion image in us-east-1 yet; a build takes about 15 min and \$0\.50 once, then \$0\.40 a month; .* → sergio machines image cloud-render\n/);
+    expect(out.stdout).toContain("Retired images that still bill:\n  ami-0old0000001  aws us-east-1 (remotion, replaced 2026-11-28): 30 GB, $1.50 a month → sergio machines delete-retired cloud-render\n");
+    // what the operator saw: kept for the report
+    if (process.env.SERGIO_PRINT_SAMPLE) process.stderr.write(`\n--- sergio machines ---\n${out.stdout}---\n`);
+
+    const json = await sergioMachines(["list", "--json"]);
+    expect(json.code).toBe(0);
+    const list = JSON.parse(json.stdout);
+    expect(list.leases).toEqual([expect.objectContaining({
+      id: pod, machine: "cloud-gpu", provider: "runpod", owner: "run-7", ageSeconds: 12_000, costSoFar: 2.4, listed: true, state: "RUNNING",
+      holder: { state: "left", why: expect.stringMatching(/has ended/) }, reservations: [{ ledger: "chan/ser/ep1", reserveId: "res-1" }],
+    })]);
+    expect(list.instances).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: pod, leased: true, ageSeconds: 12_000 }),
+      expect.objectContaining({ id: "i-0stray1", leased: false, provider: "aws" }),
+    ]));
+    expect(list.images).toEqual([expect.objectContaining({ machine: "cloud-render", action: "build", build: expect.objectContaining({ cap: 0.63 }) })]);
+    expect(list.retired).toEqual([expect.objectContaining({ image: "ami-0old0000001", monthly: 1.5, machine: "cloud-render" })]);
+    // listing stops nothing
+    expect([...rp.pods.values()].some((p) => !p.deleted)).toBe(true);
+  });
+
+  it("with nothing rented: says so, and a provider that cannot be asked is said, not fatal", async () => {
+    aws.noCredentials = true;
+    const out = await sergioMachines([]);
+    expect(out.code).toBe(0);
+    expect(out.stdout).toMatch(/^No lease, no instance of ours, nothing to settle\.\n/);
+    expect(out.stdout).toMatch(/Could not ask:\n  cloud-render \(aws\): .*credentials/);
+  });
+});
+
+describe("stop", () => {
+  it("deletes the lease's machine and settles its real cost against its reservation; text, --json, and an unknown lease is exit 1", async () => {
+    const estimate = estimateRented(root, studioMachines(root).machines[0]!, "speech", 1, { startSeconds: 600, secondsPerUnit: 600 });
+    let pod = "";
+    await expect(runRented({
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate, approvedUsd: 0.34,
+      work: async (s) => {
+        pod = s.lease.id;
+        rp.undying.add(pod);
+        clock += 50_000;
+        throw new Error("the model did not load");
+      },
+    })).rejects.toThrow(/may still be running/);
+    expect((await ledger()).counts.open).toBe(1);
+    // the run is over in this process: its lease is left
+    expect((await sergioMachines(["--json"])).stdout).toMatch(/"why": "its run in this process is over"/);
+    rp.undying.delete(pod);
+    clock += 50_000;
+    const out = await sergioMachines(["stop", pod]);
+    expect(out).toMatchObject({ code: 0, stdout: `Stopped ${pod} (cloud-gpu, runpod) after 1 min 40 s: $0.02, settled in chan/ser/ep1.\n` });
+    expect(leaseFiles()).toEqual([]);
+    expect(await ledger()).toMatchObject({ spentMicros: 20_000, counts: { open: 0 } });
+
+    const again = await sergioMachines(["stop", pod, "--json"]);
+    expect(again.code).toBe(1);
+    expect(again.stdout).toBe("");
+    expect(again.stderr).toMatch(new RegExp(`^sergio machines: no lease ${pod} in .*: only a machine the studio started`));
+  });
+
+  it("Ctrl-C while the provider deletes it: the stop goes on and settles; a second Ctrl-C leaves at once, naming the lease left", async () => {
+    const pod = await leftLease();
+    let interrupts = 1;
+    deps(aws.run, async (url, init) => {
+      if (init.method === "DELETE") for (; interrupts > 0; interrupts--) signals.emit("SIGINT", "SIGINT");
+      return rp.fetch(url, init);
+    });
+    const out = await sergioMachines(["stop", pod]);
+    expect(out.stderr).toMatch(new RegExp(`SIGINT: still stopping ${pod}: waiting until its provider says it is gone`));
+    expect(out).toMatchObject({ code: 0, exits: [] });
+    expect(leaseFiles()).toEqual([]);
+    expect(signals.listenerCount("SIGINT")).toBe(0);
+
+    const second = await leftLease();
+    interrupts = 2;
+    const leaving = await sergioMachines(["stop", second]);
+    expect(leaving.exits).toEqual([130]);
+    expect(leaving.stderr).toMatch(new RegExp(`SIGINT again: leaving now\\. Leases left: ${second} \\(cloud-gpu\\)`));
+  });
+});
+
+describe("the prepared image", () => {
+  it("image says what a build takes and costs, the cap and the command; build-image without the cap, or under it, starts nothing and exits 2", async () => {
+    const image = await sergioMachines(["image", "cloud-render"]);
+    expect(image.code).toBe(0);
+    expect(image.stdout).toBe(
+      "cloud-render: no prepared Remotion image in us-east-1 yet.\n" +
+      "A build: about 15 min and $0.50 once, then $0.40 a month while it is kept; the cap to give: $0.63.\n" +
+      "  sergio machines build-image cloud-render --approved-usd=0.63\n" +
+      `Without it: each start installs the engine, about ${JSON.parse((await sergioMachines(["image", "cloud-render", "--json"])).stdout).withoutIt.minutes} min more, nothing to pay for an image.\n`,
+    );
+
+    const asked = await sergioMachines(["build-image", "cloud-render"]);
+    expect(asked.code).toBe(2);
+    expect(asked.stdout).toBe(
+      "Nothing was started: building cloud-render's Remotion image takes about 15 min and $0.50 (assumed) at up to $2/h, then $0.40 a month while it is kept.\n" +
+      "The cap to give: $0.63 (the builder is stopped once it is spent, after 18 min at most):\n" +
+      "  sergio machines build-image cloud-render --approved-usd=0.63\n",
+    );
+    const under = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.3", "--json"]);
+    expect(under.code).toBe(2);
+    expect(JSON.parse(under.stdout)).toMatchObject({ action: "approve", started: false, approval: "under-the-estimate", approvedUsd: 0.3, cap: { usd: 0.63 }, next: "sergio machines build-image cloud-render --approved-usd=0.63" });
+    expect(runs()).toEqual([]);
+    expect(existsSync(join(root, ".render", "spend"))).toBe(false);
+    // a machine with no remotion role, or none at all, is an error
+    expect(await sergioMachines(["image", "cloud-gpu"])).toMatchObject({ code: 1, stderr: "sergio machines: cloud-gpu has no remotion role in the library's machines file\n" });
+    expect((await sergioMachines(["build-image", "nowhere", "--approved-usd=1"])).code).toBe(1);
+  });
+
+  it("build-image with the cap builds, records and pays in the library's ledger; then the image matches and nothing is built", async () => {
+    const built = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.63"]);
+    expect(built.code).toBe(0);
+    expect(built.stdout).toMatch(/^Built ami-\w+ in us-east-1 on cloud-render in .*: \$[\d.]+, in the library's ledger \(cap \$0\.63\); it bills \$[\d.]+ a month while it is kept\.\n$/);
+    // the builder's progress, on stderr
+    expect(built.stderr).toMatch(/building the Remotion image on cloud-render/);
+    expect(runs()).toHaveLength(1);
+    expect([...aws.instances.values()].every((i) => i.state === "terminated")).toBe(true);
+    expect((await library()).rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { job: "image:remotion", approvedUsd: 0.63 } });
+    const again = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.63", "--json"]);
+    expect(again.code).toBe(0);
+    expect(JSON.parse(again.stdout)).toMatchObject({ action: "use", source: "recorded", place: "us-east-1" });
+    expect(runs()).toHaveLength(1);
+  });
+
+  it("a build interrupted before its builder starts reserves nothing and starts nothing", async () => {
+    const stop = new AbortController();
+    stop.abort(new Error("interrupted"));
+    await expect(buildPreparedImage(root, "cloud-render", 0.63, { signal: stop.signal })).rejects.toThrow(/interrupted/);
+    expect(runs()).toEqual([]);
+    expect(existsSync(join(root, ".render", "spend"))).toBe(false);
+  });
+
+  it("delete-retired deletes the retired images this computer built, and keeps one kept on purpose unless told", async () => {
+    retiredImage({ kept: true });
+    const kept = await sergioMachines(["delete-retired", "cloud-render"]);
+    expect(kept).toMatchObject({ code: 0, stdout: "Kept ami-0old0000001 in us-east-1: kept on purpose (--include-kept deletes it).\n" });
+    expect(aws.images.has(RETIRED.image)).toBe(true);
+    const done = await sergioMachines(["delete-retired", "cloud-render", "--include-kept", "--json"]);
+    expect(done.code).toBe(0);
+    expect(JSON.parse(done.stdout)).toEqual({ machine: "cloud-render", provider: "aws", deleted: [{ image: "ami-0old0000001", place: "us-east-1", snapshots: ["snap-0old1"] }], kept: [] });
+    expect(aws.images.has(RETIRED.image)).toBe(false);
+    expect(aws.snapshots.has("snap-0old1")).toBe(false);
+    expect(JSON.parse(readFileSync(join(root, ".render", "images.json"), "utf-8")).retired).toBeUndefined();
+    expect((await sergioMachines(["delete-retired", "cloud-render"])).stdout).toBe("No retired image of aws to delete.\n");
+  });
+});
+
+// Last in the file: Ctrl-C during a build closes this process's rented runs for good (stopRentedOnExit), as it would the command's.
+describe("Ctrl-C during build-image", () => {
+  it("deletes the builder, settles what it lived in the library's ledger, says so, and exits 130", async () => {
+    setRentedRenderDeps({
+      imageRecipe: (o) => remotionRecipe({
+        ...o,
+        bootstrap: async (b) => {
+          clock += 60_000;
+          signals.emit("SIGINT", "SIGINT");
+          if (!b.signal?.aborted) await new Promise((_, reject) => b.signal?.addEventListener("abort", () => reject(b.signal!.reason), { once: true }));
+          throw b.signal!.reason;
+        },
+      }),
+    });
+    const out = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.63"]);
+    expect(out.code).toBe(130);
+    expect(out.exits).toEqual([]);
+    expect(out.stderr).toMatch(/SIGINT: deleting cloud-render's builder, then settling what it cost/);
+    expect(out.stderr).toMatch(/cloud-render's builder was deleted after 60 s; it cost \$0\.02, recorded in the library ledger/);
+    expect([...aws.instances.values()].every((i) => i.state === "terminated")).toBe(true);
+    expect(leaseFiles()).toEqual([]);
+    const spent = await library();
+    expect(spent.counts).toMatchObject({ open: 0, settled: 1 });
+    expect(spent.rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { job: "image:remotion", ok: false, seconds: 60 } });
+    expect(signals.listenerCount("SIGINT")).toBe(0);
+  });
+});

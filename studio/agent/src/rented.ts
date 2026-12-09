@@ -43,18 +43,21 @@
 // (`meta.spend`: one, or a batch's payers with their shares), so stopping the
 // machine later (pva_rented_machines) settles its real cost there
 // (stopAndSettle), each payer its share; a payer whose ledger cannot be
-// written then is kept in .render/unsettled until it is.
+// written then is kept in .render/unsettled until it is. The lease also
+// names the process that rented it (`meta.process`), so the operator's list
+// (`sergio machines`) tells a machine a live run holds from one left.
 //
 // Nothing about providers, types or prices is written here: they are the
 // machines file's, and the measurements are the installation's.
 // ---------------------------------------------------------------------------
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { Type } from "typebox";
 import {
-  MachineError, readLeases, rentedMachine, stopOpenLeases, withRentedMachine,
+  ESTIMATES_FILE, MachineError, readLeases, rentedMachine, stopOpenLeases, withRentedMachine,
   type ClosedLease, type Lease, type Machine, type RentedSession, type StopReport, type WithRentedOptions,
 } from "@av/machines";
 import {
@@ -450,6 +453,26 @@ export interface LeaseSpend {
 /** How a machine left running is stopped (and its reservation settled), for messages. */
 export const RENTED_STOP_HINT = "pva_rented_machines stop";
 
+/** Which process rented a machine, kept in its lease (`meta.process`): a lease whose process has ended is left. */
+export interface LeaseProcess {
+  pid: number;
+  host: string;
+}
+
+/** This process, as a lease it writes names it. */
+export const thisProcess = (): LeaseProcess => ({ pid: process.pid, host: hostname() });
+
+/** What a GB-month of a prepared image costs at its provider: data shipped with @av/machines (imageStorage), never code. */
+export function imageStoragePrice(provider: string): number {
+  try {
+    const data = JSON.parse(readFileSync(ESTIMATES_FILE, "utf-8")) as { imageStorage?: Record<string, { pricePerGbMonth?: number }> };
+    const price = data.imageStorage?.[provider]?.pricePerGbMonth;
+    return typeof price === "number" && price >= 0 ? price : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /** A ledger's folder as a lease keeps it: relative to the library, with forward slashes. */
 export function ledgerRelative(libraryRoot: string, ledgerDir: string): string {
   return relative(libraryRoot, ledgerDir).split(sep).join("/");
@@ -754,6 +777,11 @@ export function rentedClosing(): string | null {
   return closing;
 }
 
+/** The leases this process's runs in flight hold: a lease of this process not among them is left. */
+export function leasesInFlight(): Set<string> {
+  return new Set([...IN_FLIGHT].map((r) => r.lease?.id).filter((id): id is string => id !== undefined));
+}
+
 async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InFlightRun): Promise<RentedOutcome<T>> {
   const machines = studioMachines(run.libraryRoot);
   const machine = rentedMachine(machines, run.machine);
@@ -863,10 +891,13 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InF
         ...(run.owner ? { owner: run.owner } : {}),
         ...(run.signal ? { signal: run.signal } : {}),
         maxSeconds: limitSeconds,
-        meta: { spend: shared ? paidBy : paidBy[0] },
+        meta: { spend: shared ? paidBy : paidBy[0], process: thisProcess() },
         images: { file: join(run.libraryRoot, IMAGES_RELATIVE), recipe: run.recipe ?? run.job, ...(run.fingerprint ? { fingerprint: run.fingerprint } : {}) },
         onStopped: (report) => void (stopped = report),
-        onLease: (lease) => void (created = lease),
+        onLease: (lease) => {
+          created = lease;
+          entry.lease = lease;
+        },
         exit: exitAfterSettling,
       });
       return { value: { ok: true as const, done }, usd: done.cost, providerRequestId: done.lease.id, detail: settleDetail(done.lease, done, { ok: true }) };

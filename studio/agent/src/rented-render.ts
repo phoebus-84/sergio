@@ -29,11 +29,10 @@
 // file's; speeds are the installation's (.render/rented-speeds.json).
 // ---------------------------------------------------------------------------
 
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import {
-  buildImage, ensureImage, ESTIMATES_FILE, findMachine, MachineError, planBatch, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
+  buildImage, ensureImage, findMachine, MachineError, planBatch, type EnsureResult, type ExecutorProfile, type Lease, type Machine, type Machines, type StopReport,
 } from "@av/machines";
 import {
   LIBRARY_LEDGER_REF, RENTED_MACHINE_CAPABILITY, resolveLibraryBudget, toMicros, withSpend,
@@ -45,8 +44,8 @@ import {
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import { machineDeps } from "./machines.js";
 import {
-  centsUp, estimateLine, estimateRented, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, ledgerRelative, nothingMade, suggestedCap, rentedCeiling, rentedClosing, RENTED_STOP_HINT,
-  rentedTimeLimit, requireApproval, runRented, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
+  centsUp, estimateLine, estimateRented, imageStoragePrice, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, ledgerRelative, suggestedCap, rentedCeiling, rentedClosing,
+  nothingMade, RENTED_STOP_HINT, rentedTimeLimit, requireApproval, runRented, thisProcess, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
 } from "./rented.js";
 
 /** The executors key and the job type of a Remotion render, as settings and measurements name it. */
@@ -142,17 +141,6 @@ export function rentedInCall(machines: Machines, call: { host?: string; hosts?: 
   return name;
 }
 
-/** What a GB-month of a prepared image costs at its provider: data shipped with @av/machines (imageStorage), never code. */
-export function imageStoragePrice(provider: string): number {
-  try {
-    const data = JSON.parse(readFileSync(ESTIMATES_FILE, "utf-8")) as { imageStorage?: Record<string, { pricePerGbMonth?: number }> };
-    const price = data.imageStorage?.[provider]?.pricePerGbMonth;
-    return typeof price === "number" && price >= 0 ? price : 0;
-  } catch {
-    return 0;
-  }
-}
-
 /** The installation's Remotion image for the machine: use it, or build it / install at start, with what each costs. */
 export function remotionImageState(libraryRoot: string, machines: Machines, name: string): EnsureResult {
   const machine = rentedRemotionMachine(machines, name);
@@ -204,7 +192,7 @@ export interface BuiltImage {
  * the installation's image); the builder is always deleted. It is one of
  * the process's rented runs (inFlight): once the process is closing it
  * starts nothing, and stopRentedOnExit waits for it to settle; `signal`
- * aborted before the builder is made releases the reservation.
+ * aborted before the builder starts releases the reservation.
  */
 export async function buildRemotionImage(
   libraryRoot: string, machines: Machines, name: string, estimate: RentedEstimate, approvedUsd: number | undefined,
@@ -263,7 +251,7 @@ async function buildApproved(
       // a hung install or a wait for the image bills no longer than the approved cap buys (and on AWS the builder powers itself off)
       maxSeconds: limitSeconds,
       deps: { ...(rent.deps ?? {}), log: rent.deps?.log ?? log },
-      meta: { spend: paidBy },
+      meta: { spend: paidBy, process: thisProcess() },
       onLease: (lease) => void (entry.lease = lease),
       onStopped: (report) => void (stopped = report),
       });
