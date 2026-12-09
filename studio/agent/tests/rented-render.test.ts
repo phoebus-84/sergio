@@ -363,22 +363,22 @@ describe("the installation's Remotion image: asked first, built only on the oper
     });
     const { buildPreparedImage, imageState } = await imageAdmin();
     const asked = await imageState(root, "cloud-render");
-    // 900 s at $2/h is $0.50; the cap is 1125 s (a quarter more), $0.63
+    // 900 s at $2/h is $0.50; the cap is 1125 s (a quarter more) and the 180 s stop, $0.73
     expect(asked).toMatchObject({
-      machine: "cloud-render", action: "build", reason: "missing", place: "us-east-1", build: { minutes: 15, cost: 0.5, monthly: 0.4, cap: 0.63 },
-      next: "sergio machines build-image cloud-render --approved-usd=0.63",
+      machine: "cloud-render", action: "build", reason: "missing", place: "us-east-1", build: { minutes: 15, cost: 0.5, monthly: 0.4, cap: 0.73 },
+      next: "sergio machines build-image cloud-render --approved-usd=0.73",
     });
     expect(runs()).toHaveLength(0);
     const unapproved = await buildPreparedImage(root, "cloud-render", undefined);
-    expect(unapproved).toMatchObject({ action: "approve", started: false, approval: "needed", machine: "cloud-render", pricePerHour: 2, estimate: { usd: 0.5, seconds: 900 }, cap: { usd: 0.63 }, monthly: 0.4 });
-    expect((unapproved as { next: string }).next).toBe("sergio machines build-image cloud-render --approved-usd=0.63");
+    expect(unapproved).toMatchObject({ action: "approve", started: false, approval: "needed", machine: "cloud-render", pricePerHour: 2, estimate: { usd: 0.5, seconds: 900 }, cap: { usd: 0.73 }, monthly: 0.4 });
+    expect((unapproved as { next: string }).next).toBe("sergio machines build-image cloud-render --approved-usd=0.73");
     const under = await buildPreparedImage(root, "cloud-render", 0.3);
     expect(under).toMatchObject({ action: "approve", started: false, approval: "under-the-estimate", approvedUsd: 0.3 });
     expect(runs()).toHaveLength(0);
     expect(existsSync(join(root, ".render", "spend"))).toBe(false);
 
-    const built = await buildPreparedImage(root, "cloud-render", 0.63) as { action: string; image: string; monthly: number };
-    expect(built).toMatchObject({ action: "built", machine: "cloud-render", place: "us-east-1", ledger: "library", ceiling: { usd: 0.63, seconds: 1134 } });
+    const built = await buildPreparedImage(root, "cloud-render", 0.73) as { action: string; image: string; monthly: number };
+    expect(built).toMatchObject({ action: "built", machine: "cloud-render", place: "us-east-1", ledger: "library", ceiling: { usd: 0.73, seconds: 1134 } });
     // the builder has the approved cap's time limit: its own timer powers it off a margin after it
     const builder = runs()[0]!;
     expect(builder[builder.indexOf("--user-data") + 1]).toContain(`"+${Math.ceil(1134 / 60) + 15}"`);
@@ -391,12 +391,12 @@ describe("the installation's Remotion image: asked first, built only on the oper
     const images = JSON.parse(readFileSync(join(root, ".render", "images.json"), "utf-8")) as { images: { recipe: string; image: string }[] };
     expect(images.images).toEqual([expect.objectContaining({ recipe: "remotion", image: built.image })]);
     const library = await readBudget(join(root, ".render", "spend"));
-    expect(library.rentedMachines[0]).toMatchObject({ status: "settled", detail: { job: "image:remotion", unit: "library", recurring: { period: "month" }, approvedUsd: 0.63, limitSeconds: 1134 } });
+    expect(library.rentedMachines[0]).toMatchObject({ status: "settled", detail: { job: "image:remotion", unit: "library", recurring: { period: "month" }, approvedUsd: 0.73, limitSeconds: 1134 } });
     expect(typeof built.monthly).toBe("number");
 
     // now the image matches: asked again, it is used, and a build builds nothing; a batch starts from it and says so
     expect(await imageState(root, "cloud-render")).toMatchObject({ action: "use", source: "recorded", image: built.image });
-    expect(await buildPreparedImage(root, "cloud-render", 0.63)).toMatchObject({ action: "use", image: built.image });
+    expect(await buildPreparedImage(root, "cloud-render", 0.73)).toMatchObject({ action: "use", image: built.image });
     expect(runs()).toHaveLength(1);
     episode("ep-a");
     await batchTool({ channel: CH, series: SER, machine: "cloud-render" });

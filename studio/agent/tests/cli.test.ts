@@ -77,7 +77,7 @@ describe("sergio", () => {
     const asked = sergio(["machines", "build-image", "cloud-render"], env);
     expect(asked.status).toBe(2);
     expect(asked.stdout).toMatch(/^Nothing was started: building cloud-render's Remotion image takes about 15 min and \$0\.50/);
-    expect(asked.stdout).toContain("  sergio machines build-image cloud-render --approved-usd=0.63\n");
+    expect(asked.stdout).toContain("  sergio machines build-image cloud-render --approved-usd=0.73\n");
     expect(existsSync(join(dir, "library", ".render", "spend"))).toBe(false);
     expect(existsSync(join(dir, "library", ".render", "leases"))).toBe(false);
   });

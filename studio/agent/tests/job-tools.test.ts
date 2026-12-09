@@ -353,7 +353,7 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     const answer = await tools().execute("1", { job: "shout", units: units(4), executor: "cloud-box", ...UNIT, wait: true, ...HERE, ...PAID });
     const outcome = answer.details.outcome;
     expect(outcome).toMatchObject({ executor: "cloud-box", kind: "rented", ok: 4, rented: { machine: "cloud-box", provider: "runpod", type: "GPU-A", ledger: "chan/ser/ep1" } });
-    expect(answer.details.estimate).toMatch(/^cloud-box: about 144 s \(start 120 s \+ 4 shout-line 24 s, assumed\), about \$0\.040 at its cap of \$1\/h; the cap to approve: \$0\.12/);
+    expect(answer.details.estimate).toMatch(/^cloud-box: about 144 s \(start 120 s \+ 4 shout-line 24 s, assumed\), about \$0\.040 at its cap of \$1\/h; the cap to approve: \$0\.17/);
     expect(rp.pods.size).toBe(1);
     expect([...rp.pods.values()][0]!.deleted).toBe(true);
     expect(leaseFiles()).toEqual([]);
@@ -373,18 +373,18 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     const asked = await tools().execute("1", { job: "shout", units: units(4), executor: "cloud-box", ...UNIT, ...HERE });
     expect(asked.details).toMatchObject({
       ran: false, executor: "cloud-box", kind: "rented",
-      approval: { rented: { started: false, approval: "needed", machine: "cloud-box", pricePerHour: 1, estimate: { usd: 0.04, seconds: 144 }, cap: { usd: 0.12 } } },
+      approval: { rented: { started: false, approval: "needed", machine: "cloud-box", pricePerHour: 1, estimate: { usd: 0.04, seconds: 144 }, cap: { usd: 0.17 } } },
     });
     expect(asked.details.approval.rented.next).toMatch(/shout ×4 would start the rented cloud-box at up to \$1\/h: about 144 s/);
-    expect(asked.details.next).toMatch(/estimate .*\$0\.040.*cap .*\$0\.12.*call again with approvedUsd.*Nothing was reserved or started/s);
+    expect(asked.details.next).toMatch(/estimate .*\$0\.040.*cap .*\$0\.17.*call again with approvedUsd.*Nothing was reserved or started/s);
     const under = await tools().execute("2", { job: "shout", units: units(4), executor: "cloud-box", ...UNIT, ...HERE, approvedUsd: 0.01 });
-    expect(under.details).toMatchObject({ ran: false, approval: { rented: { approval: "under-the-estimate", approvedUsd: 0.01, cap: { usd: 0.12 } } } });
+    expect(under.details).toMatchObject({ ran: false, approval: { rented: { approval: "under-the-estimate", approvedUsd: 0.01, cap: { usd: 0.17 } } } });
     expect(under.details.next).toMatch(/approvedUsd \$0\.01 is under this run's estimate/);
     // a setting may choose the rented machine, never approve it; both approvals asked in one answer
     mkdirSync(seriesPath(root, "chan", "ser"), { recursive: true });
     writeFileSync(join(seriesPath(root, "chan", "ser"), "settings.yaml"), "executors:\n  shout: cloud-box\n");
     const both = await tools().execute("3", { job: "shout", units: units(4), ...UNIT });
-    expect(both.details).toMatchObject({ ran: false, approval: { localShell: { runsHere: [expect.stringMatching(/final step/)] }, rented: { cap: { usd: 0.12 } } } });
+    expect(both.details).toMatchObject({ ran: false, approval: { localShell: { runsHere: [expect.stringMatching(/final step/)] }, rented: { cap: { usd: 0.17 } } } });
     expect(both.details.next).toMatch(/approvedLocalShell: true.*approvedUsd/s);
     await expect(tools().execute("4", { job: "shout", units: units(4), ...UNIT, ...HERE, approvedUsd: -1 })).rejects.toThrow(/approvedUsd: .*a positive number/);
     expect(rp.pods.size).toBe(0);
@@ -392,8 +392,8 @@ describe.skipIf(!usable)("on a rented machine: one budgeted door, always deleted
     expect(existsSync(join(root, ".render", "job-runs"))).toBe(false);
     expect((await readBudget(episodePath(root, "chan", "ser", "ep1"))).counts.open).toBe(0);
     // approved: it runs
-    const ran = await tools().execute("5", { job: "shout", units: units(4), ...UNIT, ...HERE, approvedUsd: 0.05, wait: true });
-    expect(ran.details).toMatchObject({ state: "done", executor: "cloud-box", approvedUsd: 0.05, outcome: { ok: 4 } });
+    const ran = await tools().execute("5", { job: "shout", units: units(4), ...UNIT, ...HERE, approvedUsd: 0.1, wait: true });
+    expect(ran.details).toMatchObject({ state: "done", executor: "cloud-box", approvedUsd: 0.1, outcome: { ok: 4 } });
   });
 
   it("in the background by default: a runId at once, its status when it is done", async () => {

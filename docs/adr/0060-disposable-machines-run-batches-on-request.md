@@ -83,15 +83,16 @@ batch is done. Nothing about providers, types, images or prices is written in co
 A rented run starts only when the call carries `approvedUsd`: the cap in USD the operator approved for this run,
 after the agent told them the estimate and the cap. The tools check it, not only the instructions:
 
-- Without `approvedUsd`, or with less than the estimate, nothing is reserved or started. The tool answers (not as
-  an error) with the machine, its price per hour, the estimate and the cap to ask for.
+- Without `approvedUsd`, or with less than the estimate and the stop (below), nothing is reserved or started. The
+  tool answers (not as an error) with the machine, its price per hour, the estimate and the cap to ask for.
 - The estimate is the start and the work, from this installation's last runs (a high percentile of the last 20,
   so one fast start does not shorten the next estimate), else the tool's first guess, at the machine's
   `maxPerHour`. The cap to ask for is the estimate and a quarter, never less than the start, the job's overhead
-  and five minutes.
+  and five minutes; and the stop after it (three minutes: a create in flight waited for, the delete confirmed).
 - The approved cap is reserved in the unit's budget (lowered to what the budget has left; refused when even the
-  estimate does not fit), and the machine's time limit is what it buys at `maxPerHour`, at most a day. Past it the
-  work is stopped and the machine deleted: at any price up to the cap, a run costs no more than what was approved.
+  estimate does not fit), and the machine's time limit is what it buys at `maxPerHour` less the stop, at most a
+  day: a machine is billed until it is shown deleted, not until its limit. Past the limit the work is stopped and
+  the machine deleted: at any price up to the cap, a run costs no more than what was approved.
 - A default executor in the settings may **choose** a rented machine, never approve it. There is no standing
   approval.
 - Fixed workstations and `local` need no approval: they cost nothing per run.

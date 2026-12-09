@@ -139,7 +139,7 @@ describe("the arguments", () => {
   it("list by default; a lease or a machine where one is needed; each option only where it belongs; usage is exit 2", async () => {
     expect(parseArgs([])).toMatchObject({ command: "list", json: false });
     expect(parseArgs(["--json"])).toMatchObject({ command: "list", json: true });
-    expect(parseArgs(["build-image", "cloud-render", "--approved-usd=0.63"])).toMatchObject({ command: "build-image", target: "cloud-render", approvedUsd: 0.63 });
+    expect(parseArgs(["build-image", "cloud-render", "--approved-usd=0.73"])).toMatchObject({ command: "build-image", target: "cloud-render", approvedUsd: 0.73 });
     expect(parseArgs(["build-image", "cloud-render", "--approved-usd", "$1"])).toMatchObject({ approvedUsd: 1 });
     expect(parseArgs(["delete-retired", "cloud-render", "--include-kept", "--json"])).toMatchObject({ includeKept: true, json: true });
     for (const [args, said] of [
@@ -207,7 +207,7 @@ describe("list", () => {
       expect.objectContaining({ id: pod, leased: true, ageSeconds: 12_000 }),
       expect.objectContaining({ id: "i-0stray1", leased: false, provider: "aws" }),
     ]));
-    expect(list.images).toEqual([expect.objectContaining({ machine: "cloud-render", action: "build", build: expect.objectContaining({ cap: 0.63 }) })]);
+    expect(list.images).toEqual([expect.objectContaining({ machine: "cloud-render", action: "build", build: expect.objectContaining({ cap: 0.73 }) })]);
     expect(list.retired).toEqual([expect.objectContaining({ image: "ami-0old0000001", monthly: 1.5, machine: "cloud-render" })]);
     // listing stops nothing
     expect([...rp.pods.values()].some((p) => !p.deleted)).toBe(true);
@@ -227,7 +227,7 @@ describe("stop", () => {
     const estimate = estimateRented(root, studioMachines(root).machines[0]!, "speech", 1, { startSeconds: 600, secondsPerUnit: 600 });
     let pod = "";
     await expect(runRented({
-      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate, approvedUsd: 0.34,
+      libraryRoot: root, machine: "cloud-gpu", job: "speech", units: 1, unit: UNIT, estimate, approvedUsd: 0.39,
       work: async (s) => {
         pod = s.lease.id;
         rp.undying.add(pod);
@@ -278,8 +278,8 @@ describe("the prepared image", () => {
     expect(image.code).toBe(0);
     expect(image.stdout).toBe(
       "cloud-render: no prepared Remotion image in us-east-1 yet.\n" +
-      "A build: about 15 min and $0.50 once, then $0.40 a month while it is kept; the cap to give: $0.63.\n" +
-      "  sergio machines build-image cloud-render --approved-usd=0.63\n" +
+      "A build: about 15 min and $0.50 once, then $0.40 a month while it is kept; the cap to give: $0.73.\n" +
+      "  sergio machines build-image cloud-render --approved-usd=0.73\n" +
       `Without it: each start installs the engine, about ${JSON.parse((await sergioMachines(["image", "cloud-render", "--json"])).stdout).withoutIt.minutes} min more, nothing to pay for an image.\n`,
     );
 
@@ -287,12 +287,12 @@ describe("the prepared image", () => {
     expect(asked.code).toBe(2);
     expect(asked.stdout).toBe(
       "Nothing was started: building cloud-render's Remotion image takes about 15 min and $0.50 (assumed) at up to $2/h, then $0.40 a month while it is kept.\n" +
-      "The cap to give: $0.63 (the builder is stopped once it is spent, after 18 min at most):\n" +
-      "  sergio machines build-image cloud-render --approved-usd=0.63\n",
+      "The cap to give: $0.73 (the builder is stopped once it is spent, after 18 min at most):\n" +
+      "  sergio machines build-image cloud-render --approved-usd=0.73\n",
     );
     const under = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.3", "--json"]);
     expect(under.code).toBe(2);
-    expect(JSON.parse(under.stdout)).toMatchObject({ action: "approve", started: false, approval: "under-the-estimate", approvedUsd: 0.3, cap: { usd: 0.63 }, next: "sergio machines build-image cloud-render --approved-usd=0.63" });
+    expect(JSON.parse(under.stdout)).toMatchObject({ action: "approve", started: false, approval: "under-the-estimate", approvedUsd: 0.3, cap: { usd: 0.73 }, next: "sergio machines build-image cloud-render --approved-usd=0.73" });
     expect(runs()).toEqual([]);
     expect(existsSync(join(root, ".render", "spend"))).toBe(false);
     // a machine with no remotion role, or none at all, is an error
@@ -301,15 +301,15 @@ describe("the prepared image", () => {
   });
 
   it("build-image with the cap builds, records and pays in the library's ledger; then the image matches and nothing is built", async () => {
-    const built = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.63"]);
+    const built = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.73"]);
     expect(built.code).toBe(0);
-    expect(built.stdout).toMatch(/^Built ami-\w+ in us-east-1 on cloud-render in .*: \$[\d.]+, in the library's ledger \(cap \$0\.63\); it bills \$[\d.]+ a month while it is kept\.\n$/);
+    expect(built.stdout).toMatch(/^Built ami-\w+ in us-east-1 on cloud-render in .*: \$[\d.]+, in the library's ledger \(cap \$0\.73\); it bills \$[\d.]+ a month while it is kept\.\n$/);
     // the builder's progress, on stderr
     expect(built.stderr).toMatch(/building the Remotion image on cloud-render/);
     expect(runs()).toHaveLength(1);
     expect([...aws.instances.values()].every((i) => i.state === "terminated")).toBe(true);
-    expect((await library()).rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { job: "image:remotion", approvedUsd: 0.63 } });
-    const again = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.63", "--json"]);
+    expect((await library()).rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider", detail: { job: "image:remotion", approvedUsd: 0.73 } });
+    const again = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.73", "--json"]);
     expect(again.code).toBe(0);
     expect(JSON.parse(again.stdout)).toMatchObject({ action: "use", source: "recorded", place: "us-east-1" });
     expect(runs()).toHaveLength(1);
@@ -318,7 +318,7 @@ describe("the prepared image", () => {
   it("a build interrupted before its builder starts reserves nothing and starts nothing", async () => {
     const stop = new AbortController();
     stop.abort(new Error("interrupted"));
-    await expect(buildPreparedImage(root, "cloud-render", 0.63, { signal: stop.signal })).rejects.toThrow(/interrupted/);
+    await expect(buildPreparedImage(root, "cloud-render", 0.73, { signal: stop.signal })).rejects.toThrow(/interrupted/);
     expect(runs()).toEqual([]);
     expect(existsSync(join(root, ".render", "spend"))).toBe(false);
   });
@@ -352,7 +352,7 @@ describe("Ctrl-C during build-image", () => {
         },
       }),
     });
-    const out = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.63"]);
+    const out = await sergioMachines(["build-image", "cloud-render", "--approved-usd=0.73"]);
     expect(out.code).toBe(130);
     expect(out.exits).toEqual([]);
     expect(out.stderr).toMatch(/SIGINT: deleting cloud-render's builder, then settling what it cost/);

@@ -32,7 +32,8 @@ They cost money every second they live.
   answer with the machine, its price, the estimate and the cap. Check `pva_budget_status`,
   tell the operator the estimate and the cap and ask them to approve it, then call again
   with the same arguments and `approvedUsd` set to the cap the operator approved. The approved cap is the run's ceiling: reserved,
-  and the machine is stopped and deleted when it has lived what the cap buys. No standing
+  and the machine is stopped and deleted when it has lived what the cap buys, less the
+  three minutes its stop is billed. The least cap a tool accepts is the estimate and that stop. No standing
   rule replaces this; never set `approvedUsd` the operator did not approve.
 - **Always say what is cheapest for this job right now**, and how long each option takes:
   this machine and the fixed workstations (free when they answer, see `pva_capability_status`),

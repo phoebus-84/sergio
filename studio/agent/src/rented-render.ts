@@ -45,7 +45,7 @@ import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetRevi
 import { machineDeps } from "./machines.js";
 import {
   centsUp, estimateLine, estimateRented, imageStoragePrice, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, ledgerRelative, leaseSpends, suggestedCap, rentedCeiling, rentedClosing,
-  nothingMade, rentedTimeLimit, requireApproval, runRented, stopCommand, thisProcess, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
+  leastCap, nothingMade, rentedTimeLimit, requireApproval, runRented, stopCommand, thisProcess, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
 } from "./rented.js";
 
 /** The executors key and the job type of a Remotion render, as settings and measurements name it. */
@@ -212,7 +212,7 @@ async function buildApproved(
   const role = machine.roles.remotion ?? {};
   const provider = machine.provision!.provider;
   const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => loadYaml(t));
-  const ceiling = await rentedCeiling([{ envelope, ledgerDir, share: 1 }], estimate.usd, approvedUsd);
+  const ceiling = await rentedCeiling([{ envelope, ledgerDir, share: 1 }], leastCap(estimate), approvedUsd);
   const limitSeconds = rentedTimeLimit(estimate, ceiling.usd);
   const rent = machineDeps().rent ?? {};
   const head = await localGit(DEFAULT_REPO_ROOT)(["rev-parse", "--short", "HEAD"]);

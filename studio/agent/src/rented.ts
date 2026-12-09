@@ -57,7 +57,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { load as loadYaml } from "js-yaml";
 import { Type } from "typebox";
 import {
-  ESTIMATES_FILE, MachineError, readLeases, rentedMachine, stopOpenLeases, withRentedMachine,
+  ESTIMATES_FILE, MachineError, readLeases, rentedMachine, stopOpenLeases, withFileLock, withRentedMachine, writeWhole,
   type ClosedLease, type Lease, type Machine, type RentedSession, type StopReport, type WithRentedOptions,
 } from "@av/machines";
 import {
@@ -136,12 +136,18 @@ function speedOf(speed: Speed, image: string | undefined): { startSeconds: numbe
 
 type Speeds = Record<string, Record<string, Speed>>;
 
-function readSpeeds(file: string): Speeds {
+/**
+ * The measured speeds. A file that does not parse is no measurement for an
+ * estimate (`{}`); for a rewrite (`strict`) it is refused, so one bad write
+ * never wipes every machine's history.
+ */
+function readSpeeds(file: string, strict = false): Speeds {
   if (!existsSync(file)) return {};
   try {
     const value = JSON.parse(readFileSync(file, "utf-8")) as { machines?: Speeds };
     return value.machines ?? {};
-  } catch {
+  } catch (e) {
+    if (strict) throw new MachineError("bad-machines-file", `${file} does not parse (${e instanceof Error ? e.message : String(e)}): fix or remove it; this run's speed is not recorded`);
     return {};
   }
 }
@@ -186,12 +192,27 @@ export const RENTED_FLOOR_SECONDS = 300;
 /** The longest a rented machine may live (@av/machines' MAX_LEASE_SECONDS, a day): a longer limit is refused at the start. */
 export const RENTED_MAX_SECONDS = 86_400;
 
+/** The most a stop waits for a create in flight before deleting the machine (withRentedMachine's holdWaitSeconds). */
+export const RENTED_HOLD_WAIT_SECONDS = 120;
+/** What a provider may take to show a machine deleted. */
+export const RENTED_DELETE_SECONDS = 60;
+/**
+ * A machine is billed until it is shown deleted, not until its time limit:
+ * the limit leaves this much of the ceiling for the stop (the hold, the
+ * delete), so a run stopped at its limit still costs no more than its ceiling.
+ */
+export const RENTED_STOP_SECONDS = RENTED_HOLD_WAIT_SECONDS + RENTED_DELETE_SECONDS;
+
 /** Dollars as an approval names them: rounded up to the cent, so the amount said is never under the amount meant. */
 export const centsUp = (usd: number): number => Math.ceil(Math.round(usd * 1e6) / 1e4) / 100;
 
-/** How long the machine may live at the cap to ask for: the estimate and a quarter, never under its start, overhead and RENTED_FLOOR_SECONDS. */
+/**
+ * How long the machine may be billed at the cap to ask for: the estimate and a
+ * quarter, never under its start, overhead and RENTED_FLOOR_SECONDS; and the
+ * stop after it (RENTED_STOP_SECONDS), which the time limit leaves out.
+ */
 export function suggestedCapSeconds(e: RentedEstimate): number {
-  return Math.min(RENTED_MAX_SECONDS, Math.ceil(Math.max(e.seconds * (1 + RENTED_CAP_MARGIN), e.startSeconds + e.overheadSeconds + RENTED_FLOOR_SECONDS)));
+  return Math.min(RENTED_MAX_SECONDS, Math.ceil(Math.max(e.seconds * (1 + RENTED_CAP_MARGIN), e.startSeconds + e.overheadSeconds + RENTED_FLOOR_SECONDS)) + RENTED_STOP_SECONDS);
 }
 
 /** The cap to ask the operator for, in dollars up to the cent: what the machine costs at its cap per hour for suggestedCapSeconds. */
@@ -202,15 +223,28 @@ export function suggestedCap(e: RentedEstimate): number {
 /**
  * The most seconds a run may last: what its ceiling (the approved cap, never
  * more than the budget allows; default: suggestedCap) buys at the machine's
- * cap per hour, and never more than RENTED_MAX_SECONDS. Past it the work is
- * stopped and the machine deleted (withRentedMachine's maxSeconds): at any
- * price up to the cap, the run costs no more than its ceiling.
+ * cap per hour, less the stop (RENTED_STOP_SECONDS: the machine is billed
+ * until it is shown deleted), and never more than RENTED_MAX_SECONDS. Past
+ * it the work is stopped and the machine deleted (withRentedMachine's
+ * maxSeconds): at any price up to the cap, the run costs no more than its
+ * ceiling.
  */
 export function rentedTimeLimit(e: RentedEstimate, ceilingUsd = suggestedCap(e)): number {
   const perSecond = e.pricePerHour / 3600;
   if (!(perSecond > 0)) return Math.min(RENTED_MAX_SECONDS, Math.max(1, Math.ceil(e.seconds)));
   // rounded to the millisecond first: floating point would give 179.99999999999997 for 180
-  return Math.min(RENTED_MAX_SECONDS, Math.max(1, Math.floor(Math.round((ceilingUsd / perSecond) * 1000) / 1000)));
+  const bought = Math.floor(Math.round((ceilingUsd / perSecond) * 1000) / 1000);
+  return Math.min(RENTED_MAX_SECONDS, Math.max(1, bought - RENTED_STOP_SECONDS));
+}
+
+/**
+ * The least cap that approves a run: its estimate, and the stop after it
+ * (RENTED_STOP_SECONDS at the machine's cap), which the time limit leaves
+ * out of the ceiling. A cap of just the estimate would stop the machine
+ * before the work it estimates is done.
+ */
+export function leastCap(e: RentedEstimate): number {
+  return e.usd + (RENTED_STOP_SECONDS * e.pricePerHour) / 3600;
 }
 
 /** One line for a tool's progress and answer. */
@@ -269,9 +303,11 @@ export class RentedApprovalNeeded extends Error {
 export function rentedApproval(estimates: readonly RentedEstimate[], approvedUsd: number | undefined, what = "this run"): RentedApproval | null {
   if (estimates.length === 0) return null;
   const usd = estimates.reduce((n, e) => n + e.usd, 0);
+  const least = estimates.reduce((n, e) => n + leastCap(e), 0);
   const given = typeof approvedUsd === "number" && Number.isFinite(approvedUsd) && approvedUsd > 0 ? approvedUsd : undefined;
   // a cent's millionth of slack: an amount said to the cent is not refused for floating point
-  if (given !== undefined && given + 1e-9 >= usd) return null;
+  if (given !== undefined && given + 1e-9 >= least) return null;
+  const leastSaid = centsUp(least).toFixed(2);
   const first = estimates[0]!;
   const machine = [...new Set(estimates.map((e) => e.machine))].join(", ");
   const estimate = { usd: centsUp(usd), seconds: Math.round(Math.max(...estimates.map((e) => e.seconds))), basis: estimates.every((e) => e.basis === "measured") ? "measured" as const : "assumed" as const };
@@ -280,8 +316,8 @@ export function rentedApproval(estimates: readonly RentedEstimate[], approvedUsd
   const said = `${what} would start ${several} at up to $${first.pricePerHour}/h: about ${estimate.seconds} s and $${estimate.usd.toFixed(2)} (${estimate.basis}); ` +
     `the cap to ask for is $${cap.usd.toFixed(2)} (the machine is stopped once that is spent, after ${cap.seconds} s at most)`;
   const next = given === undefined
-    ? `Nothing was reserved or started: ${said}. Tell the operator the estimate and the cap; once they approve, call again with the same arguments and approvedUsd set to the cap they approved (at least $${estimate.usd.toFixed(2)}).`
-    : `Nothing was reserved or started: approvedUsd $${given} is under the estimate. ${said[0]!.toUpperCase()}${said.slice(1)}. Ask the operator for a cap of at least $${estimate.usd.toFixed(2)}, then call again with approvedUsd set to it.`;
+    ? `Nothing was reserved or started: ${said}. Tell the operator the estimate and the cap; once they approve, call again with the same arguments and approvedUsd set to the cap they approved (at least $${leastSaid}: the estimate and the machine's stop).`
+    : `Nothing was reserved or started: approvedUsd $${given} is under the estimate. ${said[0]!.toUpperCase()}${said.slice(1)}. Ask the operator for a cap of at least $${leastSaid} (the estimate and the machine's stop), then call again with approvedUsd set to it.`;
   return {
     started: false, approval: given === undefined ? "needed" : "under-the-estimate", machine, pricePerHour: first.pricePerHour,
     ...(estimates.length > 1 ? { machines: estimates.length } : {}), estimate, cap, ...(given !== undefined ? { approvedUsd: given } : {}), next,
@@ -310,10 +346,11 @@ interface Payer {
 /**
  * A run's ceiling: what it may cost at most, so what is reserved and what
  * sets its time limit. The approved cap, but never more than any payer's
- * budget has left for its share; never under the estimate (a budget that
- * cannot take even that refuses the reservation, as before).
+ * budget has left for its share; never under the least cap (leastCap: the
+ * estimate and the stop; a budget that cannot take even that refuses the
+ * reservation, as before).
  */
-export async function rentedCeiling(payers: readonly Payer[], estimateUsd: number, approvedUsd: number): Promise<{ usd: number; budgetBound: boolean }> {
+export async function rentedCeiling(payers: readonly Payer[], leastUsd: number, approvedUsd: number): Promise<{ usd: number; budgetBound: boolean }> {
   let room = Infinity;
   for (const p of payers) {
     // a budget in another currency refuses a USD reservation itself
@@ -322,7 +359,7 @@ export async function rentedCeiling(payers: readonly Payer[], estimateUsd: numbe
     const remaining = Math.max(0, p.envelope.limitMicros - budget.committedMicros) / 1e6;
     room = Math.min(room, p.share > 0 ? remaining / p.share : Infinity);
   }
-  const usd = Math.max(estimateUsd, Math.min(approvedUsd, room));
+  const usd = Math.max(leastUsd, Math.min(approvedUsd, room));
   return { usd, budgetBound: room < approvedUsd };
 }
 
@@ -352,22 +389,23 @@ export function recordSpeed(
   type?: { provider: string; type: string },
 ): void {
   const file = join(libraryRoot, RENTED_SPEEDS_RELATIVE);
-  const speeds = readSpeeds(file);
-  const sample: SpeedSample = {
-    startSeconds: measured.startSeconds, secondsPerUnit: measured.secondsPerUnit,
-    ...(measured.image ? { image: measured.image } : {}), ...(measured.atLeast ? { atLeast: true as const } : {}),
-  };
-  const fold = (key: string) => {
-    const old = speeds[key]?.[job];
-    const samples = [...(old ? samplesOf(old) : []), sample].slice(-SPEED_SAMPLES);
-    const figures = speedOf({ startSeconds: 0, secondsPerUnit: 0, runs: 0, samples }, undefined);
-    speeds[key] = { ...(speeds[key] ?? {}), [job]: { ...figures, runs: (old?.runs ?? 0) + 1, samples } };
-  };
-  fold(machine);
-  if (type) fold(typeKey(type.provider, type.type));
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(`${file}.tmp`, `${JSON.stringify({ version: 1, machines: speeds }, null, 2)}\n`);
-  renameSync(`${file}.tmp`, file);
+  // two batches ending together: each re-reads and rewrites under the lock, through a temporary name of its own
+  withFileLock(file, () => {
+    const speeds = readSpeeds(file, true);
+    const sample: SpeedSample = {
+      startSeconds: measured.startSeconds, secondsPerUnit: measured.secondsPerUnit,
+      ...(measured.image ? { image: measured.image } : {}), ...(measured.atLeast ? { atLeast: true as const } : {}),
+    };
+    const fold = (key: string) => {
+      const old = speeds[key]?.[job];
+      const samples = [...(old ? samplesOf(old) : []), sample].slice(-SPEED_SAMPLES);
+      const figures = speedOf({ startSeconds: 0, secondsPerUnit: 0, runs: 0, samples }, undefined);
+      speeds[key] = { ...(speeds[key] ?? {}), [job]: { ...figures, runs: (old?.runs ?? 0) + 1, samples } };
+    };
+    fold(machine);
+    if (type) fold(typeKey(type.provider, type.type));
+    writeWhole(file, `${JSON.stringify({ version: 1, machines: speeds }, null, 2)}\n`);
+  });
 }
 
 /** What the work gets: the rented session, and `ready()` to call once the machine is prepared (for the measurements). */
@@ -805,7 +843,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InF
   const shared = payers.length > 1;
   const unitName = shared ? payers.map((p) => p.unitName).join(", ") : payers[0]!.unitName;
   // The run's ceiling: the approved cap, within what the budget has left. Reserved, and its time limit at the machine's cap.
-  const ceiling = await rentedCeiling(payers, run.estimate.usd, approvedUsd);
+  const ceiling = await rentedCeiling(payers, leastCap(run.estimate), approvedUsd);
   const limitSeconds = rentedTimeLimit(run.estimate, ceiling.usd);
   run.onLog?.(`estimate: ${estimateLine(run.estimate, run.unitName)}${shared ? `; shared by ${payers.length} units by ${run.unitName ?? "units"}` : ""}`);
   const ceilingSaid = formatMoney(toMicros(ceiling.usd), "USD");
@@ -898,6 +936,7 @@ async function runApproved<T>(run: RentedRun<T>, approvedUsd: number, entry: InF
         ...(run.owner ? { owner: run.owner } : {}),
         ...(run.signal ? { signal: run.signal } : {}),
         maxSeconds: limitSeconds,
+        holdWaitSeconds: RENTED_HOLD_WAIT_SECONDS,
         meta: { spend: shared ? paidBy : paidBy[0], process: thisProcess() },
         images: { file: join(run.libraryRoot, IMAGES_RELATIVE), recipe: run.recipe ?? run.job, ...(run.fingerprint ? { fingerprint: run.fingerprint } : {}) },
         onStopped: (report) => void (stopped = report),
