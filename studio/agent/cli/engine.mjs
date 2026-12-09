@@ -53,6 +53,38 @@ function leadsTo(path, target) {
 }
 
 /**
+ * Remove a link that leads elsewhere. A junction is removed as a directory.
+ * Gone already is removed: another `sergio` starting in the same folder may
+ * have removed it between our look and our removal.
+ */
+function removeLink(path) {
+  try {
+    unlinkSync(path);
+  } catch (error) {
+    if (error?.code === "ENOENT") return;
+    try {
+      rmdirSync(path);
+    } catch (again) {
+      if (again?.code !== "ENOENT") throw again;
+    }
+  }
+}
+
+/**
+ * Make the link; false when another `sergio` starting in the same folder made
+ * it first, which is only so if it leads where this one would have.
+ */
+function makeLink(target, path) {
+  try {
+    symlinkSync(target, path, "junction");
+    return true;
+  } catch (error) {
+    if (error?.code === "EEXIST" && leadsTo(path, target)) return false;
+    throw error;
+  }
+}
+
+/**
  * Make the links a package's manifest lists and its archive does not carry.
  *
  * On Windows a package manager links a workspace into node_modules with a
@@ -83,18 +115,11 @@ export function ensurePackageLinks(root = engineRoot()) {
         // Nothing there yet.
       }
       if (info && !info.isSymbolicLink()) continue;
-      if (info) {
-        try {
-          unlinkSync(path);
-        } catch {
-          rmdirSync(path);
-        }
-      }
+      if (info) removeLink(path);
       mkdirSync(dirname(path), { recursive: true });
-      symlinkSync(target, path, "junction");
-      made += 1;
+      if (makeLink(target, path)) made += 1;
     } catch (error) {
-      // Another `sergio` starting at the same moment may have made it.
+      // Another `sergio` starting at the same moment may have made it since.
       if (leadsTo(path, target)) continue;
       throw new Error(`${path} could not be linked to ${target} (${error instanceof Error ? error.message : String(error)}). The engine's folder has to be writable.`);
     }

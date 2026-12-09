@@ -5,11 +5,39 @@
  * (ADR-0062).
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensurePackageLinks } from "../cli/engine.mjs";
+
+// Another `sergio` starting in the same folder, at the moment this one
+// removes a link or makes one: what happens just before each call, once.
+type Before = null | ((...args: string[]) => void);
+const before = vi.hoisted(() => ({ unlinkSync: null as Before, rmdirSync: null as Before, symlinkSync: null as Before }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const first = (call: keyof typeof before, ...args: string[]) => {
+    const act = before[call];
+    before[call] = null;
+    act?.(...args);
+  };
+  return {
+    ...fs,
+    unlinkSync: (path: string) => {
+      first("unlinkSync", path);
+      return fs.unlinkSync(path);
+    },
+    rmdirSync: (path: string) => {
+      first("rmdirSync", path);
+      return fs.rmdirSync(path);
+    },
+    symlinkSync: (target: string, path: string, type?: "junction") => {
+      first("symlinkSync", target, path);
+      return fs.symlinkSync(target, path, type);
+    },
+  };
+});
 
 let scratch: string;
 let pkg: string;
@@ -29,7 +57,10 @@ beforeEach(() => {
   scratch = realpathSync(mkdtempSync(join(tmpdir(), "engine-package-")));
   pkg = join(scratch, "sergio-engine");
 });
-afterEach(() => rmSync(scratch, { recursive: true, force: true }));
+afterEach(() => {
+  before.unlinkSync = before.rmdirSync = before.symlinkSync = null;
+  rmSync(scratch, { recursive: true, force: true });
+});
 
 describe("the links of an engine package", () => {
   it("are made at the first start, and left alone after", () => {
@@ -50,6 +81,51 @@ describe("the links of an engine package", () => {
     const app = join(moved, "app");
     expect(ensurePackageLinks(app)).toBe(2);
     expect(realpathSync(join(app, "node_modules", "@studio", "agent"))).toBe(join(app, "studio", "agent"));
+  });
+
+  it("are made when another sergio removed the old one first", () => {
+    make(LINKS);
+    ensurePackageLinks(join(pkg, "app"));
+    const moved = join(scratch, "elsewhere");
+    renameSync(pkg, moved);
+    const app = join(moved, "app");
+    before.unlinkSync = (path) => rmSync(path);
+    expect(ensurePackageLinks(app)).toBe(2);
+    expect(before.unlinkSync).toBeNull();
+    expect(realpathSync(join(app, "node_modules", "@studio", "agent"))).toBe(join(app, "studio", "agent"));
+  });
+
+  it("are made when another sergio removed the old junction first, as on Windows", () => {
+    make(LINKS);
+    ensurePackageLinks(join(pkg, "app"));
+    const moved = join(scratch, "elsewhere");
+    renameSync(pkg, moved);
+    const app = join(moved, "app");
+    // Windows refuses to unlink a junction; it is removed as a directory.
+    before.unlinkSync = (path) => {
+      throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${path}'`), { code: "EPERM" });
+    };
+    before.rmdirSync = (path) => rmSync(path);
+    expect(ensurePackageLinks(app)).toBe(2);
+    expect(before.rmdirSync).toBeNull();
+    expect(realpathSync(join(app, "node_modules", "@studio", "agent"))).toBe(join(app, "studio", "agent"));
+  });
+
+  it("are left to another sergio that made one first, when it leads where it should", () => {
+    make(LINKS);
+    const app = join(pkg, "app");
+    before.symlinkSync = (target, path) => symlinkSync(target, path, "junction");
+    expect(ensurePackageLinks(app)).toBe(1);
+    expect(before.symlinkSync).toBeNull();
+    expect(realpathSync(join(app, "node_modules", "@studio", "agent"))).toBe(join(app, "studio", "agent"));
+    expect(realpathSync(join(app, "node_modules", "@av", "graphics"))).toBe(join(app, "packages", "graphics"));
+  });
+
+  it("refuse a link another sergio made to somewhere else", () => {
+    make(LINKS);
+    const app = join(pkg, "app");
+    before.symlinkSync = (_target, path) => symlinkSync(join(app, "packages", "graphics"), path, "junction");
+    expect(() => ensurePackageLinks(app)).toThrow(/could not be linked/);
   });
 
   it("leave a folder of files where a link was meant", () => {
