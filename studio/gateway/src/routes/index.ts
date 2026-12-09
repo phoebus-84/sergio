@@ -106,12 +106,14 @@ export function registerRoutes(
   app.get("/", {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     schema: {
-      description: "Gateway API root. Returns version and available endpoints.",
+      description: "Gateway API root. Returns the API's version, the release of Sergio and the contracts it runs with, the libraries it serves, and its endpoints.",
       tags: ["meta"],
     } as any,
   }, async () => {
     return {
       service: "sergio-gateway",
+      // This API's version (docs/API.md), not the release of Sergio: that is
+      // `engine`, below.
       version: "0.1.0",
       // The release of Sergio this gateway runs from, and the contracts it was
       // built against: what a client compares with its own before it trusts

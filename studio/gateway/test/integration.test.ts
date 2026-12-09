@@ -157,6 +157,9 @@ describe("Gateway Integration", () => {
       expect(response.status).toBe(200);
       const body = await response.json();
       expect(body.service).toBe("sergio-gateway");
+      // The API's version, as its documentation names it; Sergio's release is `engine`.
+      const api = /^Version: (\S+)/m.exec(fs.readFileSync(resolve(__dirname, "..", "docs", "API.md"), "utf-8"))?.[1];
+      expect(body.version).toBe(api);
       expect(body.health).toBe("/health");
       expect(body.openapi).toBe("/openapi.json");
       expect(body.ws).toBe("/ws");

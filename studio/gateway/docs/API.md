@@ -68,7 +68,33 @@ Reports independent readiness of four components:
 
 ### `GET /` — API Root (authenticated)
 
-Returns service metadata and endpoint links.
+Returns what the gateway is, what it serves, and where its endpoints are:
+
+```json
+{
+  "service": "sergio-gateway",
+  "version": "0.1.0",
+  "engine": { "version": "0.4.2", "commit": "0123456789ab" },
+  "contracts": "0.9.0",
+  "docs": "/docs",
+  "health": "/health",
+  "openapi": "/openapi.json",
+  "ws": "/ws",
+  "libraryRoots": ["/absolute/path/to/library"],
+  "agent": { "backend": "pi", "label": "Pi" }
+}
+```
+
+- `version` is the version of this API, the one at the top of this page.
+  It is not the release of Sergio: that is `engine`.
+- `engine` is the release of Sergio the gateway runs from, and its `commit`
+  when the engine package's manifest or git can say (`null` otherwise).
+- `contracts` is the version of `@studio/contracts` the gateway runs with:
+  a client compares it with the version it was built against, by that
+  package's compatibility policy (ADR-0062).
+- `libraryRoots` are the libraries this gateway serves, as real paths.
+- `agent` is the agent the studio's intents reach (`AVG_AGENT_BACKEND`:
+  `pi` or `claude`), or `null` when the gateway runs none.
 
 ### `GET /openapi.json` — OpenAPI Spec (public)
 
