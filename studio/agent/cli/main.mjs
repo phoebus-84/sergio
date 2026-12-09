@@ -18,8 +18,8 @@
 // directory the command was started in.
 // ---------------------------------------------------------------------------
 
-import { existsSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { engineRoot, engineVersion, ensurePackageLinks } from "./engine.mjs";
 import { init } from "./init.mjs";
@@ -34,8 +34,9 @@ const USAGE = `Usage:
   sergio mcp             serve the studio's tools over MCP on stdio
   sergio gateway <config.json>
                          run the gateway (what the browser studio and other
-                         clients talk to) from a configuration file; relative
-                         paths in it start at the directory you run this in
+                         clients talk to) from a configuration file that names
+                         token.file, operatorKey.file and libraryRoots;
+                         relative paths in it start at the file's folder
   sergio hook <name>     run a Claude Code hook (session-start, inbox)
   sergio statusline      print Claude Code's status line for this studio
   sergio version         say which engine this is
@@ -71,10 +72,24 @@ async function mcp() {
 }
 
 /**
+ * What a configuration has to name for `sergio gateway`. The gateway's
+ * defaults make the token and the operator key in the directory it was started
+ * in and serve that directory as the library: here, a studio folder, where the
+ * agent reads.
+ */
+const GATEWAY_NAMES = [
+  ["token.file", (settings) => typeof settings?.token?.file === "string" && settings.token.file !== ""],
+  ["operatorKey.file", (settings) => typeof settings?.operatorKey?.file === "string" && settings.operatorKey.file !== ""],
+  ["libraryRoots", (settings) => Array.isArray(settings?.libraryRoots) && settings.libraryRoots.length > 0],
+];
+
+/**
  * The gateway, started by whoever has the engine and nothing else: no checkout
- * to `cd` into, no `npx`. The configuration is required: it says where the
- * token and the operator key are kept, and a default would put them in the
- * directory this was started in — a studio folder, where the agent reads.
+ * to `cd` into, no `npx`. The configuration is required, and so are the token's
+ * file, the operator key's file and the library roots in it (GATEWAY_NAMES).
+ * Its relative paths are read from the configuration's folder, not from the
+ * directory this was started in. The gateway's own entry (`index.ts`) keeps
+ * its defaults and its paths from where it runs.
  */
 async function gateway(args) {
   const [config] = args;
@@ -89,10 +104,28 @@ async function gateway(args) {
     process.exitCode = 2;
     return;
   }
+  let settings;
+  try {
+    settings = JSON.parse(readFileSync(file, "utf-8"));
+  } catch (error) {
+    process.stderr.write(`sergio gateway: ${file} could not be read as JSON (${error instanceof Error ? error.message : String(error)})\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const missing = GATEWAY_NAMES.filter(([, named]) => !named(settings)).map(([key]) => key);
+  if (missing.length > 0) {
+    process.stderr.write(
+      `sergio gateway: ${file} does not name ${missing.join(", ")}: say where the token and the operator key are kept ` +
+        `(outside any studio folder) and which libraries to serve; relative paths start at the configuration's folder ` +
+        `(docs/running.md, "Agent plus gateway plus web studio")\n`,
+    );
+    process.exitCode = 2;
+    return;
+  }
   await typescript();
   const entry = await import(pathToFileURL(join(engineRoot(), "studio", "gateway", "src", "main.ts")).href);
   try {
-    await entry.main(file);
+    await entry.main(file, { relativeTo: dirname(file) });
   } catch (error) {
     process.stderr.write(`sergio gateway: ${error instanceof Error ? error.message : String(error)}\n`);
     process.exit(1);

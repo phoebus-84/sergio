@@ -78,9 +78,15 @@ is.**
   request that changes the packaging the same jobs run, with the first render, and
   publish nothing.
 - **`sergio gateway <config.json>`** starts the gateway with the Node that runs
-  `sergio`, from any directory. The configuration is required: it says where the token
-  and the operator key are kept, and a default would put them in the directory the
-  command was started in, a studio folder, where the agent reads.
+  `sergio`, from any directory. The configuration is required, and it has to name
+  `token.file`, `operatorKey.file` and `libraryRoots`: one that leaves any of them
+  out is refused (exit 2, naming what is missing). The gateway's defaults would make
+  the token and the operator key in the directory the command was started in, a
+  studio folder, where the agent reads, and serve that folder as the library.
+  Relative paths in the configuration are read from the configuration file's folder,
+  not from the directory the command was started in, which is whatever its caller
+  had. The gateway's own entry (`studio/gateway/src/index.ts`, `npm run dev`) keeps
+  its defaults and reads relative paths from where it runs.
 - **The gateway says what it is.** `GET /` returns `engine` (`version`, and `commit`
   when known: from the manifest in a package, from git in a checkout) and `contracts`
   (the version of `@studio/contracts` it runs with). A client compares `contracts`

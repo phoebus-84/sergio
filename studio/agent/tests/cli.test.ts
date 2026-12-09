@@ -5,7 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -80,7 +80,23 @@ describe("sergio", () => {
     expect(missing.stderr).toContain(join(dir, "nowhere.json"));
   });
 
-  it("starts the gateway from a configuration file, in whatever directory it is run", async () => {
+  // Started from a studio folder, a default would make the token and the
+  // operator key there, where the agent reads, and serve the folder itself.
+  it("refuses a configuration that leaves the token, the operator key or the library to a default", () => {
+    mkdirSync(join(dir, "library"));
+    writeFileSync(join(dir, "gateway.json"), JSON.stringify({ libraryRoots: ["library"], operatorKey: { file: "operator-key" } }));
+    const out = sergio(["gateway", "gateway.json"]);
+    expect(out.status).toBe(2);
+    expect(out.stderr).toContain("token.file");
+    expect(out.stderr).not.toContain("operatorKey.file");
+    writeFileSync(join(dir, "empty.json"), "{}");
+    const empty = sergio(["gateway", "empty.json"]);
+    expect(empty.status).toBe(2);
+    expect(empty.stderr).toMatch(/token\.file, operatorKey\.file, libraryRoots/);
+    for (const made of [".gateway-token", ".operator-key", "operator-key"]) expect(existsSync(join(dir, made))).toBe(false);
+  });
+
+  it("starts the gateway from a configuration file, in whatever directory it is run, with its paths from the file's folder", async () => {
     const port = await new Promise<number>((done, fail) => {
       const probe = createServer();
       probe.on("error", fail);
@@ -89,14 +105,17 @@ describe("sergio", () => {
         probe.close(() => done(typeof address === "object" && address ? address.port : 0));
       });
     });
+    // A library beside the directory it is run in too: not the one it serves.
+    const config = join(dir, "config");
+    mkdirSync(join(config, "library"), { recursive: true });
     mkdirSync(join(dir, "library"));
-    writeFileSync(join(dir, "gateway.json"), JSON.stringify({
+    writeFileSync(join(config, "gateway.json"), JSON.stringify({
       port,
       libraryRoots: ["library"],
       token: { file: "token" },
       operatorKey: { file: "operator-key" },
     }));
-    const child = spawn(process.execPath, [BIN, "gateway", "gateway.json"], {
+    const child = spawn(process.execPath, [BIN, "gateway", join("config", "gateway.json")], {
       cwd: dir,
       env: { PATH: process.env.PATH ?? "", HOME: dir },
       stdio: "ignore",
@@ -108,10 +127,12 @@ describe("sergio", () => {
         if (!healthy) await new Promise((wait) => setTimeout(wait, 250));
       }
       expect(healthy).toBe(true);
-      const token = readFileSync(join(dir, "token"), "utf-8").trim();
+      const token = readFileSync(join(config, "token"), "utf-8").trim();
+      expect(existsSync(join(config, "operator-key"))).toBe(true);
+      for (const made of ["token", "operator-key"]) expect(existsSync(join(dir, made))).toBe(false);
       const root = await fetch(`http://127.0.0.1:${port}/`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.json()) as { engine: { version: string }; libraryRoots: string[] };
       expect(root.engine.version).toBe(VERSION);
-      expect(root.libraryRoots).toEqual([join(dir, "library")]);
+      expect(root.libraryRoots).toEqual([join(config, "library")]);
     } finally {
       child.kill();
       await new Promise((done) => child.once("exit", done));

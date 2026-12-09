@@ -991,9 +991,16 @@ npx tsx src/index.ts config.json      # or: bun run dev
 
 From anywhere else, and where there is no `npx` (an engine package,
 ADR-0062), `sergio gateway <config.json>` starts the same gateway. It takes
-the configuration's path and nothing by default: relative paths in the file
-(the library, the token, the operator key) start at the directory you run it
-in, so name a place for the two credentials that is not a studio folder.
+the configuration's path and nothing by default, and the file has to name
+`token.file`, `operatorKey.file` and `libraryRoots`: one that leaves any of
+them out is refused (exit 2, naming what is missing), since the defaults
+would make the token and the operator key in the directory you run it in,
+a studio folder where the agent reads, and serve that folder as the
+library. Relative paths in the file (the library, the token, the operator
+key) start at the configuration file's folder, wherever you run it from;
+name a place for the two credentials that is not a studio folder or a
+library. The commands above keep the defaults, and read relative paths from
+the directory they run in.
 
 Verify:
 
