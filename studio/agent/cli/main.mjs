@@ -165,16 +165,20 @@ function version() {
   process.stdout.write(`sergio ${v}${commit ? ` (${commit})` : ""}\n${root}\n`);
 }
 
-// In a Windows engine package the workspaces are linked into node_modules
-// here, not in the archive (ADR-0062); everything below imports through them.
-try {
-  ensurePackageLinks();
-} catch (error) {
-  process.stderr.write(`sergio: ${error instanceof Error ? error.message : String(error)}\n`);
-  process.exit(1);
-}
-
 const [command, ...rest] = process.argv.slice(2);
+
+// In a Windows engine package the workspaces are linked into node_modules
+// here, not in the archive (ADR-0062); the commands below import through
+// them. Saying which engine this is and how to use it imports nothing of a
+// workspace, and has to work in a folder that cannot be written.
+if (!["version", "--version", "-v", "help", "--help", "-h"].includes(command)) {
+  try {
+    ensurePackageLinks();
+  } catch (error) {
+    process.stderr.write(`sergio: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exit(1);
+  }
+}
 
 switch (command) {
   case "init":

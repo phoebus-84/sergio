@@ -132,8 +132,9 @@ is.**
   the voice's Python, a ComfyUI server. `doctor` reports them; none is new.
 - **The folder has to be writable.** Remotion downloads its browser into
   `app/node_modules` at the first render, and on Windows `sergio` makes the
-  workspaces' links there at its first start. An application whose own bundle is signed or
-  read-only unpacks the engine outside it.
+  workspaces' links there at its first start; where they cannot be made, only
+  `sergio version` and `sergio --help` answer. An application whose own bundle is
+  signed or read-only unpacks the engine outside it.
 - **From a package, the gateway's agent is Claude.** `AVG_AGENT_BACKEND=claude` starts
   the Claude Code binary the Agent SDK brings, with the package's Node. The default
   backend looks for a `pi` installed on the machine: the Pi in `node_modules` is not

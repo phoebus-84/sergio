@@ -6,10 +6,13 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ensurePackageLinks } from "../cli/engine.mjs";
+
+const ROOT = resolve(__dirname, "..", "..", "..");
 
 // Another `sergio` starting in the same folder, at the moment this one
 // removes a link or makes one: what happens just before each call, once.
@@ -148,5 +151,47 @@ describe("the links of an engine package", () => {
     expect(ensurePackageLinks(join(scratch, "checkout"))).toBe(0);
     make(undefined);
     expect(ensurePackageLinks(join(pkg, "app"))).toBe(0);
+  });
+});
+
+// A package unpacked where it cannot be written, with links that lead to where
+// it was: what has to work there is saying which engine it is.
+describe("sergio, in a package whose links cannot be made", () => {
+  function sergio(args: string[]) {
+    const app = join(pkg, "app");
+    for (const part of [join("bin", "sergio"), join("studio", "agent", "cli")]) cpSync(join(ROOT, part), join(app, part), { recursive: true });
+    writeFileSync(join(app, "package.json"), JSON.stringify({ name: "sergio", version: "0.1.0" }));
+    mkdirSync(join(app, "studio", "agent"), { recursive: true });
+    // Where the link would go is a file: it cannot be made, as in a read-only folder.
+    mkdirSync(join(app, "node_modules"), { recursive: true });
+    writeFileSync(join(app, "node_modules", "@studio"), "");
+    writeFileSync(join(pkg, "engine.json"), JSON.stringify({
+      manifest: 1,
+      name: "sergio-engine",
+      version: "0.1.0",
+      commit: "0123456789ab",
+      links: [{ path: "app/node_modules/@studio/agent", target: "app/studio/agent" }],
+    }));
+    const result = spawnSync(process.execPath, [join(app, "bin", "sergio"), ...args], { cwd: scratch, encoding: "utf-8", env: { PATH: process.env.PATH ?? "", HOME: scratch }, timeout: 60_000 });
+    return { stdout: result.stdout, stderr: result.stderr, status: result.status };
+  }
+
+  it("still says which engine it is, and how to use it", () => {
+    for (const args of [["version"], ["--version"], ["-v"]]) {
+      const out = sergio(args);
+      expect(out.status, out.stderr).toBe(0);
+      expect(out.stdout).toContain("sergio 0.1.0 (0123456789ab)");
+    }
+    for (const args of [["help"], ["--help"], ["-h"]]) {
+      const out = sergio(args);
+      expect(out.status, out.stderr).toBe(0);
+      expect(out.stdout).toContain("sergio version");
+    }
+  });
+
+  it("stops anything that needs the links, and says why", () => {
+    const out = sergio(["statusline"]);
+    expect(out.status).toBe(1);
+    expect(out.stderr).toContain("could not be linked");
   });
 });
