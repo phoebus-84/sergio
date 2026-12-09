@@ -333,4 +333,10 @@ describe("rented machines in the ledger (ADR-0060)", () => {
     await writeFile(path.join(root, ".render", "settings.yaml"), JSON.stringify({ budget: { currency: "USD", limitMicros: 1_000_000 } }));
     assert.deepEqual((await resolveLibraryBudget(root, JSON.parse)).envelope, LIMIT(1_000_000));
   });
+
+  it("a library settings file that does not parse is an error, never 'no budget': a typo does not lift the limit", async () => {
+    await mkdir(path.join(root, ".render"), { recursive: true });
+    await writeFile(path.join(root, ".render", "settings.yaml"), '{"budget": {"currency": "USD", "limitMicros": 1000000');
+    await assert.rejects(resolveLibraryBudget(root, JSON.parse), /does not parse/);
+  });
 });

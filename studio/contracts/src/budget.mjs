@@ -53,15 +53,27 @@ export function libraryLedgerDir(root) {
   return path.join(root, ".render", "spend");
 }
 
-/** The library ledger's budget: `budget:` in `<library>/.render/settings.yaml`, or none. */
+/**
+ * The library ledger's budget: `budget:` in `<library>/.render/settings.yaml`,
+ * or none when there is no such file. A file that cannot be read or parsed
+ * is an error, not "no budget": a typo must not lift the library's limit.
+ */
 export async function resolveLibraryBudget(root, parse) {
   const file = path.join(root, ".render", "settings.yaml");
-  let envelope = null;
+  let text;
   try {
-    envelope = envelopeFromSettings(parse(await readFile(file, "utf-8")));
-  } catch {
-    envelope = null;
+    text = await readFile(file, "utf-8");
+  } catch (e) {
+    if (e?.code === "ENOENT") return { envelope: null, from: null, ledgerDir: libraryLedgerDir(root) };
+    throw new Error(`The library's budget cannot be read from ${file}: ${e?.message ?? String(e)}`);
   }
+  let doc;
+  try {
+    doc = parse(text);
+  } catch (e) {
+    throw new Error(`The library's budget cannot be read: ${file} does not parse (${e?.message ?? String(e)}); fix it before spending`);
+  }
+  const envelope = envelopeFromSettings(doc);
   return { envelope, from: envelope ? "library" : null, ledgerDir: libraryLedgerDir(root) };
 }
 
