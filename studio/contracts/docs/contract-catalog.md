@@ -26,6 +26,7 @@ This catalog assigns every durable wire or workspace concept to one contract fam
 | `review` | Review Thread, anchor, reply, resolution, stale anchor, approval decision | users, Pi, gateway | runtime, gateway, web, Pi | `vwc-5q0.7` |
 | `policy` | Approval Policy, Budget Envelope, reservation/reconciliation, material downgrade, stale acceptance | channel/series owners and runtime | runtime, Pi, gateway, web, adapters | `vwc-5q0.3`, `vwc-5q0.7` |
 | `report` | Stage Attempt, Render Report, delivery QA finding, capability health, structured error | runtime and services | Pi, gateway, web | `vwc-5q0.5`, `vwc-5q0.6`, `vwc-5q0.7` |
+| `library-answers` | The gateway's answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree (ADR-0063) | gateway | web studio, desktop application | #184 |
 
 ## Ownership rules
 
@@ -38,4 +39,4 @@ This catalog assigns every durable wire or workspace concept to one contract fam
 
 ## Boundary review
 
-The catalog was checked against the root `ARCHITECTURE.md`, `WORKSPACE.md`, `PIPELINES.md`, all accepted ADRs through ADR-0022, and the ten module charters. Command-specific REST routes and visual component state are intentionally excluded: gateway APIs compose these domain contracts instead of becoming new production truth.
+The catalog was checked against the root `ARCHITECTURE.md`, `WORKSPACE.md`, `PIPELINES.md`, all accepted ADRs through ADR-0022, and the ten module charters. Visual component state is excluded. Command-specific REST routes were too, until a client outside the repository had to read them: since ADR-0063 the answers a client of the gateway reads are schemas here (`library-answers` first), held to by the gateway's tests. They describe what the gateway serves and compose the domain contracts; they do not become production truth.

@@ -37,6 +37,20 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `capability-binding.schema.json` | Concrete provider binding records (frozen in pipeline snapshots) |
 | `editorial-artifact.schema.json` | Editorial artifacts (brief, script, tape, etc.) |
 | `asset.schema.json` | Media asset metadata |
+| `library-answers.schema.json` | What the gateway answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree, one definition per route (ADR-0063); `validateLibraryAnswer` and `LIBRARY_ROUTES` in `src/library-answers.mjs` |
+
+## The gateway's answers about the library
+
+`src/library-answers.mjs` (ADR-0063) names, for each route that lists the
+library or draws a film, the definition of `library-answers.schema.json` its
+answer is (`LIBRARY_ROUTES`), and `validateLibraryAnswer(answer, doc)` holds
+an answer to it. The gateway's tests hold its answers to these definitions; a
+client holds what it receives to them at its edge. They are answers, not
+records a library keeps: no `apiVersion` or `kind`, versioned by the
+contracts version the gateway reports at `GET /` (ADR-0062). What the gateway
+builds is closed; what it copies whole from a library file without reading it
+(a QA report, a manifest in the tree, the curated fields of an episode's
+scenes) is open.
 
 ## Series templates
 

@@ -1,0 +1,18 @@
+[
+  { "name": "a project that does not say what it is", "answer": "ChannelList", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/0/kind" }] },
+  { "name": "a project of an unknown kind", "answer": "ChannelList", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/2/kind", "value": "series" }] },
+  { "name": "a series counting less than nothing", "answer": "SeriesList", "base": 0, "code": "minimum", "patch": [{ "op": "replace", "path": "/0/episodeCount", "value": -1 }] },
+  { "name": "an episode in a word the listing does not speak", "answer": "EpisodeList", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/2/status", "value": "in-progress" }] },
+  { "name": "an episode with a field the gateway never sends", "answer": "EpisodeList", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/0/lastActivity", "value": "2026-11-11T09:00:00.000Z" }] },
+  { "name": "an episode with no pipeline", "answer": "EpisodeDetailAnswer", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/pipeline" }] },
+  { "name": "a stage with no id", "answer": "EpisodeDetailAnswer", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/stages/0/id" }] },
+  { "name": "a stage in a retired state", "answer": "EpisodeDetailAnswer", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/stages/1/status", "value": "skipped" }] },
+  { "name": "a scene's narration that is neither the manifest's nor a sidecar's", "answer": "EpisodeDetailAnswer", "base": 0, "code": "oneOf", "patch": [{ "op": "remove", "path": "/scenes/0/narration/segmentId" }] },
+  { "name": "a scene with no captions said", "answer": "EpisodeDetailAnswer", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/scenes/1/captions" }] },
+  { "name": "a film delivered at an odd width", "answer": "FilmList", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/1/format/width", "value": 161 }] },
+  { "name": "a tree that does not count stale units", "answer": "FilmTree", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/totals/byState/stale" }] },
+  { "name": "a shot at the level of an episode", "answer": "FilmTree", "base": 0, "code": "const", "patch": [{ "op": "replace", "path": "/scenes/0/shots/0/level", "value": "episode" }] },
+  { "name": "a render pointer that does not say whether it is fresh", "answer": "FilmTree", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/scenes/0/shots/0/status/final/fresh" }] },
+  { "name": "a render in progress at a quality there is not", "answer": "FilmTree", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/rendering/quality", "value": "draft" }] },
+  { "name": "a render in progress started at no time a clock gives", "answer": "FilmTree", "base": 0, "code": "anyOf", "patch": [{ "op": "replace", "path": "/rendering/startedAt", "value": "this morning" }] }
+]

@@ -1,0 +1,1187 @@
+{
+  "ChannelList": [
+    [
+      {
+        "slug": "moonlit-tales",
+        "title": "Moonlit Tales",
+        "seriesCount": 0,
+        "kind": "channel"
+      },
+      {
+        "slug": "tide",
+        "title": "Tide",
+        "seriesCount": 0,
+        "kind": "film"
+      },
+      {
+        "slug": "open-source-atlas",
+        "title": "Open Source Atlas",
+        "seriesCount": 2,
+        "kind": "channel"
+      },
+      {
+        "slug": "the-long-shift",
+        "title": "The Long Shift",
+        "seriesCount": 3,
+        "kind": "film"
+      }
+    ],
+    []
+  ],
+  "SeriesList": [
+    [
+      {
+        "slug": "empty-series",
+        "title": "Empty Series",
+        "episodeCount": 0
+      },
+      {
+        "slug": "runtime-guides",
+        "title": "Runtime Guides",
+        "episodeCount": 3
+      }
+    ],
+    [
+      {
+        "slug": "010-car-park",
+        "title": "Car park",
+        "episodeCount": 3,
+        "sequence": "arrival",
+        "act": "I"
+      },
+      {
+        "slug": "020-ward",
+        "title": "Ward",
+        "episodeCount": 3,
+        "sequence": "arrival",
+        "act": "I"
+      },
+      {
+        "slug": "030-corridor",
+        "title": "Corridor",
+        "episodeCount": 0,
+        "sequence": "the-hour",
+        "act": "II"
+      }
+    ],
+    []
+  ],
+  "EpisodeList": [
+    [
+      {
+        "slug": "empty",
+        "title": "Empty",
+        "status": "idle",
+        "pipeline": "narrated-illustrated-video",
+        "updatedAt": "2026-11-11T09:00:00.000Z"
+      },
+      {
+        "slug": "legacy-narration",
+        "title": "Legacy Narration",
+        "status": "idle",
+        "pipeline": "narrated-illustrated-video",
+        "updatedAt": "2026-11-11T09:00:01.000Z"
+      },
+      {
+        "slug": "pipeline-runtime-tour",
+        "title": "Pipeline Runtime Tour",
+        "status": "running",
+        "pipeline": "narrated-illustrated-video",
+        "updatedAt": "2026-11-11T09:00:02.000Z"
+      }
+    ],
+    [
+      {
+        "slug": "010-wide",
+        "title": "The car park, empty",
+        "status": "completed",
+        "currentDeliverable": true,
+        "blocked": false,
+        "staleCount": 0,
+        "pipeline": "film-shot",
+        "updatedAt": "2026-11-11T09:00:03.000Z"
+      },
+      {
+        "slug": "020-close-mara",
+        "title": "Mara looks up",
+        "status": "running",
+        "currentDeliverable": false,
+        "blocked": false,
+        "staleCount": 1,
+        "pipeline": "film-shot",
+        "updatedAt": "2026-11-11T09:00:03.000Z"
+      },
+      {
+        "slug": "030-insert",
+        "title": "The clock",
+        "status": "running",
+        "currentDeliverable": false,
+        "blocked": false,
+        "staleCount": 0,
+        "pipeline": "film-shot",
+        "updatedAt": "2026-11-11T09:00:04.000Z"
+      },
+      {
+        "slug": "010-door",
+        "title": "The door",
+        "status": "running",
+        "currentDeliverable": false,
+        "blocked": false,
+        "staleCount": 0,
+        "pipeline": "film-shot",
+        "updatedAt": "2026-11-11T09:00:05.000Z"
+      },
+      {
+        "slug": "020-bed",
+        "title": "The bed",
+        "status": "idle",
+        "currentDeliverable": false,
+        "blocked": false,
+        "staleCount": 0,
+        "pipeline": "film-shot",
+        "updatedAt": "2026-11-11T09:00:05.000Z"
+      },
+      {
+        "slug": "030-broken",
+        "title": "Broken cut",
+        "status": "blocked",
+        "currentDeliverable": false,
+        "blocked": true,
+        "staleCount": 0,
+        "pipeline": "film-shot",
+        "updatedAt": "2026-11-11T09:00:06.000Z"
+      }
+    ],
+    []
+  ],
+  "EpisodeDetailAnswer": [
+    {
+      "slug": "pipeline-runtime-tour",
+      "title": "Pipeline Runtime Tour",
+      "status": "running",
+      "pipeline": "narrated-illustrated-video",
+      "updatedAt": "2026-11-11T09:00:07.000Z",
+      "scenes": [
+        {
+          "id": "s1",
+          "index": 0,
+          "kind": "image",
+          "durationSeconds": 2.5,
+          "startSeconds": 0,
+          "intent": "The runtime keeps the state.",
+          "narration": {
+            "segmentId": "s1",
+            "file": "s1.wav",
+            "url": "/library/open-source-atlas/series/runtime-guides/episodes/pipeline-runtime-tour/artifacts/narration/s1.wav",
+            "durationSeconds": 2.5,
+            "pauseAfterMs": 300,
+            "acceptedAttemptId": "att-1",
+            "source": "narration-manifest",
+            "status": "completed",
+            "generatedAt": "2026-11-11T09:00:08.000Z",
+            "size": 4
+          },
+          "asset": {
+            "file": "s1.png",
+            "url": "/library/open-source-atlas/series/runtime-guides/episodes/pipeline-runtime-tour/assets/images/s1.png",
+            "size": 3,
+            "generatedAt": "2026-11-11T09:00:08.000Z",
+            "kind": "image"
+          },
+          "captions": {
+            "segments": [
+              {
+                "time": "00:00:00,000",
+                "text": "The runtime keeps the state."
+              }
+            ],
+            "count": 1
+          },
+          "transition": null
+        },
+        {
+          "id": "s2",
+          "index": 1,
+          "kind": "image",
+          "durationSeconds": 3,
+          "startSeconds": 2.8,
+          "narration": {
+            "segmentId": "s2",
+            "file": "s2.wav",
+            "url": "/library/open-source-atlas/series/runtime-guides/episodes/pipeline-runtime-tour/artifacts/narration/s2.wav",
+            "durationSeconds": 3,
+            "pauseAfterMs": 0,
+            "source": "narration-manifest",
+            "status": "missing",
+            "generatedAt": null,
+            "size": null
+          },
+          "asset": null,
+          "captions": {
+            "segments": [
+              {
+                "time": "00:00:02,800",
+                "text": "It never guesses."
+              }
+            ],
+            "count": 1
+          },
+          "transition": null
+        }
+      ],
+      "render": {
+        "url": "/library/open-source-atlas/series/runtime-guides/episodes/pipeline-runtime-tour/output/final.mp4",
+        "file": "final.mp4",
+        "size": 3,
+        "generatedAt": "2026-11-11T09:00:08.000Z"
+      },
+      "qaReport": {
+        "approved": false,
+        "checks": []
+      },
+      "stages": [
+        {
+          "id": "brief",
+          "name": "Creative Brief",
+          "status": "runnable",
+          "dependsOn": [],
+          "produces": [
+            "brief.md"
+          ]
+        },
+        {
+          "id": "script",
+          "name": "Script",
+          "status": "pending",
+          "dependsOn": [
+            "brief"
+          ],
+          "produces": [
+            "script.md"
+          ]
+        },
+        {
+          "id": "art-direction",
+          "name": "Art Direction",
+          "status": "pending",
+          "dependsOn": [
+            "script"
+          ],
+          "produces": [
+            "art-direction.json"
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "legacy-narration",
+      "title": "Legacy Narration",
+      "status": "idle",
+      "pipeline": "narrated-illustrated-video",
+      "updatedAt": "2026-11-11T09:00:09.000Z",
+      "scenes": [
+        {
+          "id": "s1",
+          "title": "Opening",
+          "transition": {
+            "type": "fade"
+          },
+          "index": 0,
+          "kind": "image",
+          "durationSeconds": 0,
+          "startSeconds": 0,
+          "narration": {
+            "file": "s1.wav",
+            "url": "/library/open-source-atlas/series/runtime-guides/episodes/legacy-narration/artifacts/narration/s1.wav",
+            "durationSeconds": 4,
+            "voice": "narrator",
+            "jobId": "job-1",
+            "source": "legacy-sidecar",
+            "deprecated": true,
+            "status": "missing",
+            "generatedAt": null,
+            "size": null
+          },
+          "asset": null,
+          "captions": null
+        }
+      ],
+      "render": null,
+      "qaReport": null
+    },
+    {
+      "slug": "010-wide",
+      "title": "The car park, empty",
+      "status": "completed",
+      "pipeline": "film-shot",
+      "updatedAt": "2026-11-11T09:00:10.000Z",
+      "blocked": false,
+      "staleCount": 0,
+      "scenes": [],
+      "render": {
+        "url": "/library/the-long-shift/scenes/010-car-park/shots/010-wide/output/final-1794800000001-12345678.mp4",
+        "file": "final-1794800000001-12345678.mp4",
+        "size": 1843,
+        "generatedAt": "2026-11-11T09:00:11.000Z",
+        "renderId": "final-1794800000001-12345678",
+        "quality": "final",
+        "fresh": true
+      },
+      "qaReport": null,
+      "stages": [
+        {
+          "id": "plan",
+          "name": "Shot Plan",
+          "status": "runnable",
+          "dependsOn": [],
+          "produces": [
+            "shot-plan.md"
+          ]
+        },
+        {
+          "id": "media",
+          "name": "Takes",
+          "status": "pending",
+          "dependsOn": [
+            "plan"
+          ],
+          "produces": [
+            "shot-takes.json"
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "_",
+      "title": "Car park",
+      "status": "blocked",
+      "pipeline": "film-scene",
+      "updatedAt": "2026-11-11T09:00:12.000Z",
+      "blocked": true,
+      "blockedReason": "shot \"020-close-mara\" changed since its render final-1794800000002-23456789: render it again",
+      "staleCount": 0,
+      "scenes": [],
+      "render": null,
+      "qaReport": null,
+      "stages": [
+        {
+          "id": "direction",
+          "name": "Scene Direction",
+          "status": "blocked",
+          "dependsOn": [],
+          "produces": [
+            "scene-direction.md"
+          ]
+        },
+        {
+          "id": "shots",
+          "name": "Shots",
+          "status": "pending",
+          "dependsOn": [
+            "direction"
+          ],
+          "produces": [
+            "shots-report.json"
+          ]
+        }
+      ]
+    },
+    null
+  ],
+  "FilmList": [
+    [
+      {
+        "slug": "tide",
+        "title": "tide",
+        "logline": null,
+        "format": null
+      },
+      {
+        "slug": "the-long-shift",
+        "title": "The Long Shift",
+        "logline": "A night nurse finds the ward one hour behind.",
+        "format": {
+          "id": "tiny-24",
+          "width": 160,
+          "height": 90,
+          "fps": 24
+        }
+      }
+    ],
+    []
+  ],
+  "FilmTree": [
+    {
+      "level": "film",
+      "ref": {
+        "channel": "the-long-shift",
+        "series": "_",
+        "episode": "_"
+      },
+      "key": "the-long-shift/_/_",
+      "slug": "the-long-shift",
+      "title": "The Long Shift",
+      "path": "the-long-shift",
+      "manifest": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "Film",
+        "slug": "the-long-shift",
+        "title": "The Long Shift",
+        "logline": "A night nurse finds the ward one hour behind.",
+        "format": {
+          "id": "tiny-24",
+          "width": 160,
+          "height": 90,
+          "fps": 24
+        },
+        "createdAt": "2026-11-11T09:00:13.000Z",
+        "sequences": [
+          {
+            "id": "arrival",
+            "act": "I",
+            "scenes": [
+              "010-car-park",
+              "020-ward"
+            ]
+          },
+          {
+            "id": "the-hour",
+            "act": "II",
+            "scenes": [
+              "030-corridor"
+            ]
+          }
+        ]
+      },
+      "manifestProblems": [],
+      "status": {
+        "state": "no-cut",
+        "reason": "the-long-shift has no cut yet (artifacts/cut.json)",
+        "cut": {
+          "exists": false,
+          "revision": null,
+          "frames": 0,
+          "seconds": 0,
+          "clips": 0,
+          "tracks": 0
+        },
+        "problems": [],
+        "final": null,
+        "preview": null,
+        "children": []
+      },
+      "render": null,
+      "scenes": [
+        {
+          "level": "scene",
+          "ref": {
+            "channel": "the-long-shift",
+            "series": "010-car-park",
+            "episode": "_"
+          },
+          "key": "the-long-shift/010-car-park/_",
+          "slug": "010-car-park",
+          "title": "Car park",
+          "path": "the-long-shift/scenes/010-car-park",
+          "manifest": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "Scene",
+            "slug": "010-car-park",
+            "title": "Car park",
+            "createdAt": "2026-11-11T09:00:14.000Z"
+          },
+          "manifestProblems": [],
+          "status": {
+            "cut": {
+              "exists": true,
+              "revision": 1,
+              "frames": 36,
+              "seconds": 1.5,
+              "clips": 3,
+              "tracks": 2
+            },
+            "problems": [
+              {
+                "code": "unit-stale",
+                "path": "$.tracks[0].clips[1].source",
+                "message": "shot \"020-close-mara\" changed since its render final-1794800000002-23456789: render it again",
+                "severity": "error"
+              },
+              {
+                "code": "unit-not-rendered",
+                "path": "$.tracks[0].clips[2].source",
+                "message": "shot \"030-insert\" has no final render yet: render it first",
+                "severity": "error"
+              }
+            ],
+            "final": null,
+            "preview": null,
+            "children": [
+              {
+                "unit": {
+                  "channel": "the-long-shift",
+                  "series": "010-car-park",
+                  "episode": "010-wide"
+                },
+                "slug": "010-wide",
+                "renderId": "final-1794800000001-12345678",
+                "quality": "final",
+                "fresh": true
+              },
+              {
+                "unit": {
+                  "channel": "the-long-shift",
+                  "series": "010-car-park",
+                  "episode": "020-close-mara"
+                },
+                "slug": "020-close-mara",
+                "renderId": "final-1794800000002-23456789",
+                "quality": "final",
+                "fresh": false
+              },
+              {
+                "unit": {
+                  "channel": "the-long-shift",
+                  "series": "010-car-park",
+                  "episode": "030-insert"
+                },
+                "slug": "030-insert",
+                "renderId": null,
+                "quality": null,
+                "fresh": false
+              }
+            ],
+            "state": "blocked",
+            "reason": "shot \"020-close-mara\" changed since its render final-1794800000002-23456789: render it again"
+          },
+          "render": null,
+          "sequence": "arrival",
+          "act": "I",
+          "shots": [
+            {
+              "level": "shot",
+              "ref": {
+                "channel": "the-long-shift",
+                "series": "010-car-park",
+                "episode": "010-wide"
+              },
+              "key": "the-long-shift/010-car-park/010-wide",
+              "slug": "010-wide",
+              "title": "The car park, empty",
+              "path": "the-long-shift/scenes/010-car-park/shots/010-wide",
+              "manifest": {
+                "apiVersion": "studio.video/v1alpha1",
+                "kind": "Shot",
+                "slug": "010-wide",
+                "title": "The car park, empty",
+                "source": "footage",
+                "createdAt": "2026-11-11T09:00:15.000Z"
+              },
+              "manifestProblems": [],
+              "status": {
+                "cut": {
+                  "exists": true,
+                  "revision": 1,
+                  "frames": 12,
+                  "seconds": 0.5,
+                  "clips": 1,
+                  "tracks": 2
+                },
+                "problems": [],
+                "final": {
+                  "renderId": "final-1794800000001-12345678",
+                  "path": "final-1794800000001-12345678.mp4",
+                  "quality": "final",
+                  "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+                  "frames": 12,
+                  "durationSeconds": 0.5,
+                  "createdAt": "2026-11-11T09:00:16.000Z",
+                  "fresh": true
+                },
+                "preview": null,
+                "children": [],
+                "state": "current",
+                "reason": "rendered: final-1794800000001-12345678"
+              },
+              "render": {
+                "path": "the-long-shift/scenes/010-car-park/shots/010-wide/output/final-1794800000001-12345678.mp4",
+                "renderId": "final-1794800000001-12345678",
+                "quality": "final",
+                "fresh": true,
+                "durationSeconds": 0.5,
+                "poster": "the-long-shift/scenes/010-car-park/shots/010-wide/output/final-1794800000001-12345678.jpg"
+              },
+              "url": "/library/the-long-shift/scenes/010-car-park/shots/010-wide",
+              "renderUrl": "/library/the-long-shift/scenes/010-car-park/shots/010-wide/output/final-1794800000001-12345678.mp4",
+              "posterUrl": "/library/the-long-shift/scenes/010-car-park/shots/010-wide/output/final-1794800000001-12345678.jpg"
+            },
+            {
+              "level": "shot",
+              "ref": {
+                "channel": "the-long-shift",
+                "series": "010-car-park",
+                "episode": "020-close-mara"
+              },
+              "key": "the-long-shift/010-car-park/020-close-mara",
+              "slug": "020-close-mara",
+              "title": "Mara looks up",
+              "path": "the-long-shift/scenes/010-car-park/shots/020-close-mara",
+              "manifest": {
+                "apiVersion": "studio.video/v1alpha1",
+                "kind": "Shot",
+                "slug": "020-close-mara",
+                "title": "Mara looks up",
+                "source": "generated",
+                "createdAt": "2026-11-11T09:00:17.000Z"
+              },
+              "manifestProblems": [],
+              "status": {
+                "cut": {
+                  "exists": true,
+                  "revision": 2,
+                  "frames": 18,
+                  "seconds": 0.75,
+                  "clips": 2,
+                  "tracks": 2
+                },
+                "problems": [],
+                "final": {
+                  "renderId": "final-1794800000002-23456789",
+                  "path": "final-1794800000002-23456789.mp4",
+                  "quality": "final",
+                  "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+                  "frames": 12,
+                  "durationSeconds": 0.5,
+                  "createdAt": "2026-11-11T09:00:18.000Z",
+                  "fresh": false
+                },
+                "preview": null,
+                "children": [],
+                "state": "stale",
+                "reason": "the cut or its sources changed since final-1794800000002-23456789: render it again"
+              },
+              "render": {
+                "path": "the-long-shift/scenes/010-car-park/shots/020-close-mara/output/final-1794800000002-23456789.mp4",
+                "renderId": "final-1794800000002-23456789",
+                "quality": "final",
+                "fresh": false,
+                "durationSeconds": 0.5,
+                "poster": "the-long-shift/scenes/010-car-park/shots/020-close-mara/output/final-1794800000002-23456789.jpg"
+              },
+              "url": "/library/the-long-shift/scenes/010-car-park/shots/020-close-mara",
+              "renderUrl": "/library/the-long-shift/scenes/010-car-park/shots/020-close-mara/output/final-1794800000002-23456789.mp4",
+              "posterUrl": "/library/the-long-shift/scenes/010-car-park/shots/020-close-mara/output/final-1794800000002-23456789.jpg"
+            },
+            {
+              "level": "shot",
+              "ref": {
+                "channel": "the-long-shift",
+                "series": "010-car-park",
+                "episode": "030-insert"
+              },
+              "key": "the-long-shift/010-car-park/030-insert",
+              "slug": "030-insert",
+              "title": "The clock",
+              "path": "the-long-shift/scenes/010-car-park/shots/030-insert",
+              "manifest": {
+                "apiVersion": "studio.video/v1alpha1",
+                "kind": "Shot",
+                "slug": "030-insert",
+                "title": "The clock",
+                "source": "graphics",
+                "createdAt": "2026-11-11T09:00:19.000Z"
+              },
+              "manifestProblems": [],
+              "status": {
+                "cut": {
+                  "exists": true,
+                  "revision": 1,
+                  "frames": 12,
+                  "seconds": 0.5,
+                  "clips": 1,
+                  "tracks": 2
+                },
+                "problems": [],
+                "final": null,
+                "preview": {
+                  "renderId": "preview-1794800000003-3456789a",
+                  "path": "preview-1794800000003-3456789a.mp4",
+                  "quality": "preview",
+                  "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+                  "frames": 12,
+                  "durationSeconds": 0.5,
+                  "createdAt": "2026-11-11T09:00:20.000Z",
+                  "fresh": true
+                },
+                "children": [],
+                "state": "preview",
+                "reason": "only a preview is current (preview-1794800000003-3456789a): render it at final quality"
+              },
+              "render": {
+                "path": "the-long-shift/scenes/010-car-park/shots/030-insert/output/preview-1794800000003-3456789a.mp4",
+                "renderId": "preview-1794800000003-3456789a",
+                "quality": "preview",
+                "fresh": true,
+                "durationSeconds": 0.5,
+                "poster": "the-long-shift/scenes/010-car-park/shots/030-insert/output/preview-1794800000003-3456789a.jpg"
+              },
+              "url": "/library/the-long-shift/scenes/010-car-park/shots/030-insert",
+              "renderUrl": "/library/the-long-shift/scenes/010-car-park/shots/030-insert/output/preview-1794800000003-3456789a.mp4",
+              "posterUrl": "/library/the-long-shift/scenes/010-car-park/shots/030-insert/output/preview-1794800000003-3456789a.jpg"
+            }
+          ],
+          "missingShots": [],
+          "url": "/library/the-long-shift/scenes/010-car-park",
+          "renderUrl": null,
+          "posterUrl": null
+        },
+        {
+          "level": "scene",
+          "ref": {
+            "channel": "the-long-shift",
+            "series": "020-ward",
+            "episode": "_"
+          },
+          "key": "the-long-shift/020-ward/_",
+          "slug": "020-ward",
+          "title": "Ward",
+          "path": "the-long-shift/scenes/020-ward",
+          "manifest": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "Scene",
+            "slug": "020-ward",
+            "title": "Ward",
+            "shots": [
+              "010-door",
+              "020-bed",
+              "030-broken",
+              "040-gone"
+            ]
+          },
+          "manifestProblems": [],
+          "status": {
+            "state": "no-cut",
+            "reason": "the-long-shift/020-ward has no cut yet (artifacts/cut.json)",
+            "cut": {
+              "exists": false,
+              "revision": null,
+              "frames": 0,
+              "seconds": 0,
+              "clips": 0,
+              "tracks": 0
+            },
+            "problems": [],
+            "final": null,
+            "preview": null,
+            "children": []
+          },
+          "render": null,
+          "sequence": "arrival",
+          "act": "I",
+          "shots": [
+            {
+              "level": "shot",
+              "ref": {
+                "channel": "the-long-shift",
+                "series": "020-ward",
+                "episode": "010-door"
+              },
+              "key": "the-long-shift/020-ward/010-door",
+              "slug": "010-door",
+              "title": "The door",
+              "path": "the-long-shift/scenes/020-ward/shots/010-door",
+              "manifest": {
+                "apiVersion": "studio.video/v1alpha1",
+                "kind": "Shot",
+                "slug": "010-door",
+                "title": "The door",
+                "source": "footage",
+                "createdAt": "2026-11-11T09:00:21.000Z"
+              },
+              "manifestProblems": [],
+              "status": {
+                "cut": {
+                  "exists": true,
+                  "revision": 1,
+                  "frames": 12,
+                  "seconds": 0.5,
+                  "clips": 1,
+                  "tracks": 2
+                },
+                "problems": [],
+                "final": null,
+                "preview": null,
+                "children": [],
+                "state": "not-rendered",
+                "reason": "the cut is ready to render"
+              },
+              "render": null,
+              "url": "/library/the-long-shift/scenes/020-ward/shots/010-door",
+              "renderUrl": null,
+              "posterUrl": null
+            },
+            {
+              "level": "shot",
+              "ref": {
+                "channel": "the-long-shift",
+                "series": "020-ward",
+                "episode": "020-bed"
+              },
+              "key": "the-long-shift/020-ward/020-bed",
+              "slug": "020-bed",
+              "title": "The bed",
+              "path": "the-long-shift/scenes/020-ward/shots/020-bed",
+              "manifest": {
+                "apiVersion": "studio.video/v1alpha1",
+                "kind": "Shot",
+                "slug": "020-bed",
+                "title": "The bed",
+                "source": "telepathy",
+                "size": "enormous"
+              },
+              "manifestProblems": [
+                {
+                  "code": "enum",
+                  "path": "$.source",
+                  "message": "must be one of footage, stock, generated, animation, graphics, screen, mixed"
+                },
+                {
+                  "code": "enum",
+                  "path": "$.size",
+                  "message": "must be one of extreme-wide, wide, full, medium-wide, medium, medium-close, close, extreme-close, insert"
+                }
+              ],
+              "status": {
+                "state": "no-cut",
+                "reason": "the-long-shift/020-ward/020-bed has no cut yet (artifacts/cut.json)",
+                "cut": {
+                  "exists": false,
+                  "revision": null,
+                  "frames": 0,
+                  "seconds": 0,
+                  "clips": 0,
+                  "tracks": 0
+                },
+                "problems": [],
+                "final": null,
+                "preview": null,
+                "children": []
+              },
+              "render": null,
+              "url": "/library/the-long-shift/scenes/020-ward/shots/020-bed",
+              "renderUrl": null,
+              "posterUrl": null
+            },
+            {
+              "level": "shot",
+              "ref": {
+                "channel": "the-long-shift",
+                "series": "020-ward",
+                "episode": "030-broken"
+              },
+              "key": "the-long-shift/020-ward/030-broken",
+              "slug": "030-broken",
+              "title": "Broken cut",
+              "path": "the-long-shift/scenes/020-ward/shots/030-broken",
+              "manifest": {
+                "apiVersion": "studio.video/v1alpha1",
+                "kind": "Shot",
+                "slug": "030-broken",
+                "title": "Broken cut",
+                "source": "footage",
+                "createdAt": "2026-11-11T09:00:22.000Z"
+              },
+              "manifestProblems": [],
+              "status": {
+                "state": "invalid-cut",
+                "reason": "the cut cannot be used: $ artifacts/cut.json is not JSON: Expected property name or '}' in JSON at position 2 (line 1 column 3)",
+                "cut": {
+                  "exists": true,
+                  "revision": null,
+                  "frames": 0,
+                  "seconds": 0,
+                  "clips": 0,
+                  "tracks": 0
+                },
+                "problems": [
+                  {
+                    "code": "json",
+                    "path": "$",
+                    "message": "artifacts/cut.json is not JSON: Expected property name or '}' in JSON at position 2 (line 1 column 3)",
+                    "severity": "error"
+                  }
+                ],
+                "final": null,
+                "preview": null,
+                "children": []
+              },
+              "render": null,
+              "url": "/library/the-long-shift/scenes/020-ward/shots/030-broken",
+              "renderUrl": null,
+              "posterUrl": null
+            }
+          ],
+          "missingShots": [
+            "040-gone"
+          ],
+          "url": "/library/the-long-shift/scenes/020-ward",
+          "renderUrl": null,
+          "posterUrl": null
+        },
+        {
+          "level": "scene",
+          "ref": {
+            "channel": "the-long-shift",
+            "series": "030-corridor",
+            "episode": "_"
+          },
+          "key": "the-long-shift/030-corridor/_",
+          "slug": "030-corridor",
+          "title": "Corridor",
+          "path": "the-long-shift/scenes/030-corridor",
+          "manifest": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "Scene",
+            "slug": "030-corridor",
+            "title": "Corridor",
+            "createdAt": "2026-11-11T09:00:23.000Z"
+          },
+          "manifestProblems": [],
+          "status": {
+            "state": "no-cut",
+            "reason": "the-long-shift/030-corridor has no cut yet (artifacts/cut.json)",
+            "cut": {
+              "exists": false,
+              "revision": null,
+              "frames": 0,
+              "seconds": 0,
+              "clips": 0,
+              "tracks": 0
+            },
+            "problems": [],
+            "final": null,
+            "preview": null,
+            "children": []
+          },
+          "render": null,
+          "sequence": "the-hour",
+          "act": "II",
+          "shots": [],
+          "missingShots": [],
+          "url": "/library/the-long-shift/scenes/030-corridor",
+          "renderUrl": null,
+          "posterUrl": null
+        }
+      ],
+      "missingScenes": [],
+      "totals": {
+        "scenes": 3,
+        "shots": 6,
+        "seconds": 2,
+        "byState": {
+          "no-cut": 3,
+          "invalid-cut": 1,
+          "blocked": 1,
+          "not-rendered": 1,
+          "stale": 1,
+          "preview": 1,
+          "current": 1
+        }
+      },
+      "url": "/library/the-long-shift",
+      "renderUrl": null,
+      "posterUrl": null,
+      "next": [
+        {
+          "unit": "the-long-shift/010-car-park/020-close-mara",
+          "state": "stale",
+          "todo": "the cut or its sources changed since final-1794800000002-23456789: render it again"
+        },
+        {
+          "unit": "the-long-shift/010-car-park/030-insert",
+          "state": "preview",
+          "todo": "only a preview is current (preview-1794800000003-3456789a): render it at final quality"
+        },
+        {
+          "unit": "the-long-shift/010-car-park/_",
+          "state": "blocked",
+          "todo": "shot \"020-close-mara\" changed since its render final-1794800000002-23456789: render it again"
+        },
+        {
+          "unit": "the-long-shift/020-ward/010-door",
+          "state": "not-rendered",
+          "todo": "the cut is ready to render"
+        },
+        {
+          "unit": "the-long-shift/020-ward/020-bed",
+          "state": "no-cut",
+          "todo": "the-long-shift/020-ward/020-bed has no cut yet (artifacts/cut.json)"
+        },
+        {
+          "unit": "the-long-shift/020-ward/030-broken",
+          "state": "invalid-cut",
+          "todo": "the cut cannot be used: $ artifacts/cut.json is not JSON: Expected property name or '}' in JSON at position 2 (line 1 column 3)"
+        },
+        {
+          "unit": "the-long-shift/020-ward/_",
+          "state": "no-cut",
+          "todo": "the-long-shift/020-ward has no cut yet (artifacts/cut.json)"
+        },
+        {
+          "unit": "the-long-shift/030-corridor/_",
+          "state": "no-cut",
+          "todo": "the-long-shift/030-corridor has no cut yet (artifacts/cut.json)"
+        },
+        {
+          "unit": "the-long-shift/_/_",
+          "state": "no-cut",
+          "todo": "the-long-shift has no cut yet (artifacts/cut.json)"
+        }
+      ],
+      "rendering": {
+        "unit": "the-long-shift/010-car-park/_",
+        "quality": "preview",
+        "startedAt": "2026-11-11T09:00:24.000Z",
+        "progress": {
+          "unit": "the-long-shift/010-car-park/020-close-mara",
+          "phase": "probe",
+          "done": 1,
+          "total": 1
+        }
+      }
+    },
+    {
+      "level": "film",
+      "ref": {
+        "channel": "tide",
+        "series": "_",
+        "episode": "_"
+      },
+      "key": "tide/_/_",
+      "slug": "tide",
+      "title": "tide",
+      "path": "tide",
+      "manifest": null,
+      "manifestProblems": [
+        {
+          "code": "yaml",
+          "path": "$",
+          "message": "does not parse: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1:"
+        }
+      ],
+      "status": {
+        "state": "no-cut",
+        "reason": "tide has no cut yet (artifacts/cut.json)",
+        "cut": {
+          "exists": false,
+          "revision": null,
+          "frames": 0,
+          "seconds": 0,
+          "clips": 0,
+          "tracks": 0
+        },
+        "problems": [],
+        "final": null,
+        "preview": null,
+        "children": []
+      },
+      "render": null,
+      "scenes": [],
+      "missingScenes": [],
+      "totals": {
+        "scenes": 0,
+        "shots": 0,
+        "seconds": 0,
+        "byState": {
+          "no-cut": 0,
+          "invalid-cut": 0,
+          "blocked": 0,
+          "not-rendered": 0,
+          "stale": 0,
+          "preview": 0,
+          "current": 0
+        }
+      },
+      "url": "/library/tide",
+      "renderUrl": null,
+      "posterUrl": null,
+      "next": [
+        {
+          "unit": "tide/_/_",
+          "state": "no-cut",
+          "todo": "tide has no cut yet (artifacts/cut.json)"
+        }
+      ],
+      "rendering": null
+    },
+    {
+      "level": "film",
+      "ref": {
+        "channel": "tide",
+        "series": "_",
+        "episode": "_"
+      },
+      "key": "tide/_/_",
+      "slug": "tide",
+      "title": "tide",
+      "path": "tide",
+      "manifest": null,
+      "manifestProblems": [
+        {
+          "code": "yaml",
+          "path": "$",
+          "message": "does not parse: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1:"
+        }
+      ],
+      "status": {
+        "state": "no-cut",
+        "reason": "tide has no cut yet (artifacts/cut.json)",
+        "cut": {
+          "exists": false,
+          "revision": null,
+          "frames": 0,
+          "seconds": 0,
+          "clips": 0,
+          "tracks": 0
+        },
+        "problems": [],
+        "final": null,
+        "preview": null,
+        "children": []
+      },
+      "render": null,
+      "scenes": [],
+      "missingScenes": [],
+      "totals": {
+        "scenes": 0,
+        "shots": 0,
+        "seconds": 0,
+        "byState": {
+          "no-cut": 0,
+          "invalid-cut": 0,
+          "blocked": 0,
+          "not-rendered": 0,
+          "stale": 0,
+          "preview": 0,
+          "current": 0
+        }
+      },
+      "url": "/library/tide",
+      "renderUrl": null,
+      "posterUrl": null,
+      "next": [
+        {
+          "unit": "tide/_/_",
+          "state": "no-cut",
+          "todo": "tide has no cut yet (artifacts/cut.json)"
+        }
+      ],
+      "rendering": {
+        "unit": "?",
+        "quality": "final",
+        "startedAt": "",
+        "progress": null
+      }
+    }
+  ]
+}

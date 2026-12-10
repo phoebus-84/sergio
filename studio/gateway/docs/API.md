@@ -119,6 +119,26 @@ Client-initiated ping/pong:
 ### `GET /events` — Server-Sent Events (authenticated via Bearer header)
 
 SSE stream for simpler clients. Requires `Authorization: Bearer <token>`.
+A page of another origin is answered as on every other route:
+`Access-Control-Allow-Origin` with its origin when `allowedOrigins` holds it,
+and `Vary: Origin` whatever the origin.
+
+### The library (authenticated)
+
+What a client reads to list the library and draw a film's tree has a schema
+in `@studio/contracts`, `library-answers.schema.json` (ADR-0063): the
+gateway's tests hold each route's answer to it, and a client holds what it
+receives to it with `validateLibraryAnswer` from
+`@studio/contracts/src/library-answers.mjs`.
+
+| Route | Answer |
+|---|---|
+| `GET /api/channels` | `ChannelList`: the channels and the films, each with its `kind` |
+| `GET /api/channels/:channel/series` | `SeriesList`: a channel's series, a film's scenes in running order; `404 CHANNEL_NOT_FOUND` for a project that is not there |
+| `GET /api/channels/:channel/series/:series/episodes` | `EpisodeList`: a series' episodes, a scene's shots; `[]` for a series that is not there |
+| `GET /api/channels/:channel/series/:series/episodes/:episode` | `EpisodeDetailAnswer`: an episode or a film's unit in detail; `200 null` for one that is not there |
+| `GET /api/films` | `FilmList` |
+| `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
 
 ### Films (authenticated)
 

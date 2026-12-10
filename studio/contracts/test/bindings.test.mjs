@@ -17,6 +17,7 @@ describe("TypeScript bindings", () => {
       "asset", "capability-binding", "edit-timeline", "editorial-artifact",
       "error-envelope", "identity", "journal-event", "pipeline-manifest",
       "narration", "provider-job", "review-thread", "vocabulary", "workspace", "series-template",
+      "library-answers",
     ];
     for (const name of expected) {
       assert.ok(existsSync(resolve(bindingsDir, `${name}.ts`)), `Missing binding: ${name}.ts`);
@@ -116,5 +117,15 @@ describe("TypeScript bindings", () => {
     const content = readBinding("narration-takes");
     assert.ok(content.includes("export interface NarrationTakes {"));
     assert.ok(content.includes("holds?: Hold[];"));
+  });
+
+  it("generates the gateway's answers about the library, an episode's null and a film's format included (ADR-0063)", () => {
+    const content = readBinding("library-answers");
+    for (const name of ["ChannelSummary", "SeriesSummary", "EpisodeSummary", "EpisodeDetail", "FilmSummary", "FilmTree", "SceneNode", "ShotNode"]) {
+      assert.ok(content.includes(`export interface ${name} {`), name);
+    }
+    assert.ok(content.includes("export type EpisodeDetailAnswer = EpisodeDetail | null;"));
+    assert.ok(content.includes("export type UnitManifest = Record<string, unknown> | null;"));
+    assert.ok(content.includes('import type { FilmFormat } from "./film";'));
   });
 });

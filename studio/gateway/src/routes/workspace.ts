@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { WorkspaceService } from "../workspace/service";
+import type { PipelineStage } from "../contracts/types.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import {
   channelNotFound,
@@ -124,14 +125,17 @@ export function registerWorkspaceRoutes(
       //
       // The key stays `id`: that is what this route has always published and
       // what studio/web/src/lib/episode-store.svelte.ts reads.
-      if (libraryRoot) {
+      //
+      // An episode that is not there is answered null (the detail's schema
+      // allows it): there is nothing to enrich.
+      if (libraryRoot && epData) {
         try {
-          const pipelineName = ((epData as any).pipeline as string | undefined) || DEFAULT_PIPELINE;
+          const pipelineName = epData.pipeline || DEFAULT_PIPELINE;
           const service = makeExecutionService((message) => request.log.info(message), libraryRoot, operatorKey);
           const status = await service.status({ channel, series, episode: epSlug }, pipelineName);
           if (status.ok) {
-            (epData as any).pipeline = status.value.pipeline ?? (epData as any).pipeline;
-            (epData as any).stages = status.value.stages.map((s) => ({
+            epData.pipeline = status.value.pipeline ?? epData.pipeline;
+            epData.stages = status.value.stages.map((s): PipelineStage => ({
               id: s.stageId,
               name: s.name || s.stageId,
               status: s.state,
