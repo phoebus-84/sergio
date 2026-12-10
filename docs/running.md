@@ -1034,25 +1034,40 @@ tools look for `.gateway-token` only in the agent's working directory, so set
 
 ### Which agent the studio drives
 
-The studio's agent bar sends intents (`POST /api/intent`) to one session per
-episode. By default that session is Pi's. With
+The gateway keeps one session with the agent per unit: an episode, or a
+film, a scene or a shot. By default that session is Pi's, which the gateway
+cannot drive yet (health's `pi` entry above). With
 
 ```bash
 AVG_AGENT_BACKEND=claude npx tsx src/index.ts config.json
 ```
 
 it is a Claude Agent SDK session instead: the same tools (the MCP server of
-section 1b), the repository's `CLAUDE.md`, skills and hooks, the library the
+section 1b), the producer's skills and hooks (the plugin), the library the
 gateway serves, and the environment Pi would get (no operator key,
-`AVG_HEADLESS=1`). Intents become turns — a prompt, guidance, an answer, a
-rerun to plan, an edited artifact — cancel interrupts the turn in progress, and
-operator review activity starts one. What the agent does is published on the
-agent's event channel (`pi`): `agent_start`, `tool_execution_start`,
-`message_end`, `agent_end` (with its cost), each with `backend: "claude"`.
-`GET /` names the backend, and the agent bar says who it is talking to.
-`GET /` also says which Sergio the gateway is (`engine`: the release and the
-commit) and which `contracts` it carries, for a client built against one
-version of them.
+`AVG_HEADLESS=1`).
+
+A client talks to a unit's session through three routes under the unit
+(`/api/channels/:channel/series/:series/episodes/:episode/agent/…`, `_` for
+a film's level itself; `studio/gateway/docs/API.md` has their answers):
+`GET session` reads it, `POST messages` sends the agent a message, and
+`POST stop` stops the turn in progress. What was said and done is kept in
+the unit's folder, `journal/agent-session.jsonl`, and is there after the
+gateway restarts (ADR-0064). With Pi, the session is read but a message or a
+stop is refused with `503 AGENT_NOT_WIRED`.
+
+The web studio's agent bar does not use them yet: it posts to
+`/api/intent`, which no gateway mounts, and gets 404. With Claude, operator
+review activity starts a turn in a unit's live session on its own.
+
+What the agent does is published on the agent's event channel (`pi`):
+`agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`
+(whether the tool failed, never what it answered), `agent_end` (with its
+cost) or `agent_cancelled` for a stopped turn, each with `backend:
+"claude"`; and each entry the gateway records, as `session-entry`. `GET /`
+names the backend. `GET /` also says which Sergio the gateway is (`engine`:
+the release and the commit) and which `contracts` it carries, for a client
+built against one version of them.
 
 Nobody is there to approve a tool call, so the session runs in Claude Code's
 `dontAsk` mode: the studio's tools, file reading and editing, the shell and
