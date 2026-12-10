@@ -356,6 +356,12 @@ export function entryFromAgentEvent(type: string, data: Record<string, unknown>)
  * twice; a session that closes with turns open ends them as failed. An end
  * that counts the sends still waiting (`queued`) leaves no more open than
  * that: sends the agent folded into the turn ended with it.
+ *
+ * That count cannot tell a send folded into the turn that ended from one
+ * still on its way to the agent, so what the agent says or does is taken as
+ * evidence that a turn is open: an `agent`, `tool` or `tool-end` entry with no
+ * turn open opens one, and the end that follows is kept. No `turn-start` is
+ * made up for it: a turn no send began has an end and no start.
  */
 export class SessionFeed implements EventSubscriber {
   readonly channels = ["pi" as const];
@@ -399,6 +405,8 @@ export class SessionFeed implements EventSubscriber {
     const open = this.open.get(key) ?? 0;
     if (entry.kind === "turn-start") {
       this.open.set(key, open + 1);
+    } else if (entry.kind === "agent" || entry.kind === "tool" || entry.kind === "tool-end") {
+      if (open === 0) this.open.set(key, 1);
     } else if (entry.kind === "turn-end") {
       if (open === 0) return;
       // An error ends the session, and with it every turn it had queued.

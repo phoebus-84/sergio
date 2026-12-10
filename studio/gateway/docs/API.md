@@ -206,7 +206,11 @@ refusal below has a schema in `@studio/contracts`,
   entry and the answer is `502 { entry, handedOver: false, failure }`.
 - **Stop.** Interrupts the turn in progress; `stopped` says whether there
   was one. The turn ends on the record as `stopped` when the agent's own
-  end of it comes.
+  end of it comes. A message sent as the turn before it ends may not be
+  counted by the agent's end of that turn: between that end and the
+  agent's first word of the next turn, the state reads `idle` and a stop
+  stops nothing. What the agent says or does opens a turn again; a turn no
+  message began (the agent's own) has a `turn-end` and no `turn-start`.
 - **Refused:** `400 BAD_REQUEST` for a query or a body the schema does not
   take (with `details.problems`), recording nothing; `404 UNIT_NOT_FOUND`
   on all three for a unit that is not there; `503 AGENT_NOT_WIRED` for a

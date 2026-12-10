@@ -62,6 +62,12 @@ route, and serves it through three routes under the unit.**
   from a client's subscription. A turn's end is kept only while a turn is open, so a
   stopped turn's own result or an error after the turn does not end it twice; a
   session that closes during a turn ends it as failed.
+- **What the agent says or does is evidence that a turn is open.** The count of
+  waiting sends the agent gives at a turn's end cannot tell a send folded into that
+  turn from one still on its way, so an `agent`, `tool` or `tool-end` entry with no
+  turn open opens one, and its end is kept; the session reads `working` again from
+  the agent's first word. No `turn-start` is made up: a turn no send began has an end
+  and no start.
 - **Order.** Appends for one unit are queued and never interleave; an id is the next
   ULID, or the one after the file's last id when the clock has not passed it. A line
   that cannot be read is left out and counted in the gateway's log, never fatal; the
@@ -127,6 +133,9 @@ route, and serves it through three routes under the unit.**
   written is the gateway's `INTERNAL` 500.
 - **A stop is answered before the stopped turn's end is on the record:** the end is
   recorded when the interrupted turn's own result comes, and published then.
+- **Between a turn's end and the agent's first word of the next, the state reads
+  `idle` and a stop stops nothing,** when the next send was on its way as the turn
+  ended: nothing the agent says can show the turn before it has begun.
 
 ## Not chosen
 

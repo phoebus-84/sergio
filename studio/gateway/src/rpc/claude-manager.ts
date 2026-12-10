@@ -239,7 +239,14 @@ class ClaudeSession {
   lastActive = Date.now();
   alive = true;
   claudeSessionId: string | null = null;
-  /** Sends whose turn has not ended: the one in progress and those waiting behind it. */
+  /**
+   * Sends whose turn has not ended: the one in progress and those waiting
+   * behind it. A result says how many sends still wait, but cannot tell one
+   * folded into the turn that ended from one still on its way to the agent,
+   * so what the agent says or does with none pending counts as a turn open.
+   * Between a turn's end and the agent's first word of the next one, the
+   * session reads idle and a stop stops nothing.
+   */
   private pending = 0;
   /** The turn in progress was interrupted: its result ends it as cancelled. */
   private stopping = false;
@@ -340,6 +347,11 @@ class ClaudeSession {
     }
   }
 
+  /** The agent says or does something: a turn is open, whatever the last result counted. */
+  private speaking(): void {
+    if (this.pending === 0) this.pending = 1;
+  }
+
   private handle(message: SDKMessage): void {
     switch (message.type) {
       case "system": {
@@ -355,6 +367,7 @@ class ClaudeSession {
         return;
       }
       case "assistant": {
+        this.speaking();
         for (const block of message.message.content) {
           if (block.type === "text" && block.text.trim()) {
             this.emit("message_end", { text: block.text, subagent: message.parent_tool_use_id !== null });
@@ -374,6 +387,7 @@ class ClaudeSession {
         if (!Array.isArray(content)) return;
         for (const block of content) {
           if (block.type === "tool_result") {
+            this.speaking();
             this.emit("tool_execution_end", { toolUseId: block.tool_use_id, isError: block.is_error === true });
           }
         }

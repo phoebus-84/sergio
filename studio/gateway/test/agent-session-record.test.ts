@@ -255,6 +255,41 @@ describe("the record is fed from what the agent's sessions publish", () => {
     ]);
   });
 
+  it("keeps the end of a turn whose send the agent had not counted when the turn before it ended: what the agent says opens it", async () => {
+    const bus = new EventBus();
+    new SessionFeed(record).attach(bus);
+    publish(bus, "agent_start", { origin: "pva_steer" });
+    // Sent while the turn before ends: the agent's count of waiting sends does not have it yet.
+    publish(bus, "agent_start", { origin: "pva_steer" });
+    publish(bus, "agent_end", { isError: false, subtype: "success", result: "first", costUsd: 0.01, turns: 1, queued: 0 });
+    publish(bus, "message_end", { text: "On the second.", subagent: false });
+    publish(bus, "agent_end", { isError: false, subtype: "success", result: "second", costUsd: 0.02, turns: 1, queued: 0 });
+    // An end with no turn open, and nothing said before it, is still a repeat.
+    publish(bus, "agent_end", { isError: true, subtype: "error_during_execution", queued: 0 });
+    await record.flush(EPISODE);
+    const entries = (await record.read(EPISODE, { limit: 50 })).entries.map(({ id: _id, at: _at, ...rest }) => rest);
+    expect(entries).toEqual([
+      { kind: "turn-start", origin: "request" },
+      { kind: "turn-start", origin: "request" },
+      { kind: "turn-end", outcome: "done", costUsd: 0.01, turns: 1 },
+      { kind: "agent", text: "On the second.", subagent: false },
+      { kind: "turn-end", outcome: "done", costUsd: 0.02, turns: 1 },
+    ]);
+  });
+
+  it("ends a turn no send began, that the agent's tools show was open: an end and no start", async () => {
+    const bus = new EventBus();
+    new SessionFeed(record).attach(bus);
+    publish(bus, "tool_execution_start", { toolName: "Read", toolUseId: "tu9" });
+    publish(bus, "tool_execution_end", { toolUseId: "tu9", isError: false });
+    publish(bus, "agent_end", { isError: false, subtype: "success", result: "done", queued: 0 });
+    publish(bus, "tool_execution_end", { toolUseId: "tu10", isError: true });
+    publish(bus, "session-closed", { sessionId: "s1" });
+    await record.flush(EPISODE);
+    const kinds = (await record.read(EPISODE, { limit: 50 })).entries.map((e) => (e.kind === "turn-end" ? `turn-end:${e.outcome}` : e.kind));
+    expect(kinds).toEqual(["tool", "tool-end", "turn-end:done", "tool-end", "turn-end:failed"]);
+  });
+
   it("ends as failed every turn a failing or closing session leaves open, with the reason", async () => {
     const bus = new EventBus();
     new SessionFeed(record).attach(bus);
