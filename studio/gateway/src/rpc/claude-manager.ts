@@ -10,9 +10,9 @@
 //
 // What the session does goes to the event bus on the "pi" channel (the
 // agent's channel, whichever agent it is), named like Pi's own events:
-// agent_start, message_end, tool_execution_start, agent_end, and
-// session-created / session-ready / session-closed. Every event carries
-// backend: "claude".
+// agent_start, message_end, tool_execution_start, tool_execution_end,
+// agent_end, and session-created / session-ready / session-closed. Every
+// event carries backend: "claude".
 //
 // The SDK is imported only when the first session starts, so a gateway on Pi
 // never loads it.
@@ -295,6 +295,21 @@ class ClaudeSession {
             this.emit("message_end", { text: block.text, subagent: message.parent_tool_use_id !== null });
           } else if (block.type === "tool_use" || block.type === "mcp_tool_use") {
             this.emit("tool_execution_start", { toolName: block.name, toolUseId: block.id });
+          } else if (block.type === "mcp_tool_result") {
+            this.emit("tool_execution_end", { toolUseId: block.tool_use_id, isError: block.is_error === true });
+          }
+        }
+        return;
+      }
+      case "user": {
+        // A tool's answer comes back as a user message of tool_result blocks.
+        // Only that it ended, and whether it failed, is said: what it
+        // answered can hold secrets and can be large.
+        const content = message.message.content;
+        if (!Array.isArray(content)) return;
+        for (const block of content) {
+          if (block.type === "tool_result") {
+            this.emit("tool_execution_end", { toolUseId: block.tool_use_id, isError: block.is_error === true });
           }
         }
         return;

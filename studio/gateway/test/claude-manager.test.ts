@@ -122,6 +122,57 @@ describe("Claude sessions", () => {
     expect(events.find((e) => e.type === "session-ready")!.data).toMatchObject({ pva: "connected", claudeSessionId: "cs-1" });
   });
 
+  it("says when each tool call ends and whether it failed, and nothing of what it answered", async () => {
+    const bus = new EventBus();
+    const events = collect(bus);
+    const fn: QueryFn = ({ prompt }) => {
+      async function* messages(): AsyncGenerator<SDKMessage> {
+        for await (const _ of prompt as AsyncIterable<SDKUserMessage>) {
+          yield {
+            type: "assistant",
+            parent_tool_use_id: null,
+            message: { content: [
+              { type: "tool_use", id: "tu1", name: "Read", input: { file_path: "a.md" } },
+              { type: "tool_use", id: "tu2", name: "mcp__pva__pva_journal", input: {} },
+            ] },
+          } as unknown as SDKMessage;
+          yield {
+            type: "user",
+            parent_tool_use_id: null,
+            message: { role: "user", content: [
+              { type: "tool_result", tool_use_id: "tu1", content: "TOOL-OUTPUT-MARKER" },
+              { type: "tool_result", tool_use_id: "tu2", is_error: true, content: [{ type: "text", text: "TOOL-OUTPUT-MARKER" }] },
+            ] },
+          } as unknown as SDKMessage;
+          yield {
+            type: "assistant",
+            parent_tool_use_id: null,
+            message: { content: [{ type: "mcp_tool_result", tool_use_id: "mcp1", is_error: false, content: [] }] },
+          } as unknown as SDKMessage;
+          yield { type: "result", subtype: "success", is_error: false, result: "done", total_cost_usd: 0.01, num_turns: 2 } as unknown as SDKMessage;
+        }
+      }
+      return Object.assign(messages(), { interrupt: vi.fn(async () => undefined) });
+    };
+    manager = new ClaudeSessionManager({ libraryRoot: "/lib", bus, repoRoot: "/repo", queryFn: fn, env: { PATH: "/usr/bin" } });
+    manager.start();
+    await (await manager.session(SLUG)).request("pva_steer", { guidance: "Read it" });
+    await tick();
+
+    const ends = events.filter((e) => e.type === "tool_execution_end");
+    expect(ends.map((e) => e.data)).toEqual([
+      { backend: "claude", episodeSlug: SLUG, toolUseId: "tu1", isError: false },
+      { backend: "claude", episodeSlug: SLUG, toolUseId: "tu2", isError: true },
+      { backend: "claude", episodeSlug: SLUG, toolUseId: "mcp1", isError: false },
+    ]);
+    expect(ends.every((e) => e.channel === "pi" && e.episodeSlug === SLUG)).toBe(true);
+    expect(JSON.stringify(events)).not.toContain("TOOL-OUTPUT-MARKER");
+    expect(events.filter((e) => e.channel === "pi").map((e) => e.type)).toEqual([
+      "session-created", "agent_start", "tool_execution_start", "tool_execution_start",
+      "tool_execution_end", "tool_execution_end", "tool_execution_end", "agent_end",
+    ]);
+  });
+
   it("keeps one session per episode across intents", async () => {
     const { manager, query } = make();
     const a = await manager.session(SLUG);
