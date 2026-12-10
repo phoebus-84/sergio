@@ -196,7 +196,10 @@ refusal below has a schema in `@studio/contracts`,
   first, the latest page by default. `?limit=` is 1 to 200 (50 by default),
   `?before=<id>` the page before, `?after=<id>` what came since (to catch up
   after a missed event); not both. `earlier` is the id to ask `before` with,
-  `null` at the record's start.
+  `null` at the record's start. A page asked with `after` holds the oldest
+  `limit` entries after it, so a full one may not be all: a client that
+  receives `limit` entries asks again after the last one, until a page
+  comes short.
 - **Message.** `text` is not blank; each reference is a unit by its key
   (`{ "unit": "film/scene/_" }`) or a path inside the unit (`{ "path":
   "artifacts/cut.json" }`). The person's entry is recorded first, then the

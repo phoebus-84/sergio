@@ -373,6 +373,25 @@ describe("a unit's session with the agent, on the Claude backend", () => {
     }
   });
 
+  it("serves what came after an entry oldest first, `limit` at a time: a full page is asked again after its last entry", async () => {
+    // An episode of its own, so no other test's entries are in its record.
+    const episode = join(root, CHANNEL, "series", SERIES, "episodes", "paging-tour");
+    mkdirSync(join(episode, "journal"), { recursive: true });
+    const ids = Array.from({ length: 6 }, (_, i) => `01M9FPAF80000000000000000${i}`);
+    writeFileSync(join(episode, AGENT_SESSION_PATH), ids.map((id, i) => JSON.stringify({ id, at: "2026-12-10T10:00:00.000Z", kind: "agent", text: `Entry ${i}.`, subagent: false })).join("\n") + "\n");
+    const unit = unitPath(CHANNEL, SERIES, "paging-tour");
+
+    const pages: string[][] = [];
+    let after = ids[0]!;
+    for (;;) {
+      const page = await read(running, unit, `?after=${after}&limit=2`);
+      pages.push(page.entries.map((entry) => entry.id));
+      if (page.entries.length < 2) break;
+      after = page.entries.at(-1)!.id;
+    }
+    expect(pages).toEqual([[ids[1], ids[2]], [ids[3], ids[4]], [ids[5]]]);
+  });
+
   it("stops the turn in progress, and says there was none when there is none", async () => {
     const scene = unitPath(FILM, SCENE, "_");
     const none = await running.request(`${scene}/stop`, { method: "POST" });

@@ -214,7 +214,8 @@ export class SessionRecord {
 
   /**
    * A page of a unit's record, oldest first: the latest `limit` entries, the
-   * page that ends before `before`, or what came after `after`. Read from
+   * page that ends before `before`, or the oldest `limit` entries after
+   * `after` (a full one may not be all: ask again after its last entry). Read from
    * the end of the file, so the latest page costs what it holds, not what the
    * record holds.
    */

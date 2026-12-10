@@ -10,6 +10,11 @@
 //   POST …/episodes/:episode/agent/stop
 //
 // Their answers are the schemas of @studio/contracts' agent-session family.
+// A page is oldest first. Asked with `before` (or nothing), it holds the
+// `limit` entries just before that id (or the latest), and `earlier` says
+// where to ask for the page before it. Asked with `after`, it holds the
+// oldest `limit` entries after that id: a page that comes full may not be
+// all, and a client asks again after its last entry until one comes short.
 // A message is recorded before it is handed to the agent, so it is kept even
 // when the hand-over fails; that failure is recorded after it, as the end of
 // a turn that never ran. What the agent then says and does reaches the record
