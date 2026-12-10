@@ -1,8 +1,9 @@
 // ---------------------------------------------------------------------------
 // Agent sessions, whichever agent runs them
 // ---------------------------------------------------------------------------
-// The intent router, the UI bridge, health and the start route need one thing
-// from the agent: a session per episode they can send requests to. Pi
+// The intent router, the UI bridge, health, the start route and a unit's
+// session routes need one thing from the agent: a session per unit (an
+// episode, or a film's unit) they can send requests to. Pi
 // provides it (PiProcessManager, Pi RPC subprocesses); so does Claude
 // (ClaudeSessionManager, the Claude Agent SDK). The gateway picks one with
 // AVG_AGENT_BACKEND; Pi is the default.
@@ -14,17 +15,32 @@ export type { SessionHandle, SessionIdentity };
 
 export type AgentBackend = "pi" | "claude";
 
+/** A unit's live session, as a reader may see it without touching it. */
+export interface LiveSessionView {
+  identity: SessionIdentity;
+  /** A turn is in progress. */
+  working: boolean;
+}
+
 export interface AgentSessionManager {
   /** Which agent this manager runs. */
   readonly backend: AgentBackend;
   /** The agent's name as people read it ("Pi", "Claude"). */
   readonly label: string;
+  /**
+   * Why a person cannot converse with this agent through the gateway, or
+   * null when they can. Known without starting anything: the routes of a
+   * unit's session ask it before they would make a session.
+   */
+  readonly unavailable: string | null;
   start(): void;
   stop(): Promise<void>;
   /** Get or create the session for an episode (`channel/series/episode`). */
   session(episodeSlug: string): Promise<SessionHandle>;
   /** An existing live session, without creating one. */
   get(episodeSlug: string): SessionHandle | null;
+  /** An existing live session and whether it is working, without creating it or counting the look as activity. */
+  peek(episodeSlug: string): LiveSessionView | null;
   listSessions(): SessionIdentity[];
   shutdownSession(episodeSlug: string): Promise<void>;
   readonly activeSessions: number;

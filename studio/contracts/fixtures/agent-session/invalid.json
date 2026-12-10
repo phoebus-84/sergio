@@ -1,0 +1,21 @@
+[
+  { "name": "a page that does not say where the session stands", "definition": "AgentSessionPage", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/state" }] },
+  { "name": "a session in a state there is not", "definition": "AgentSessionPage", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/state", "value": "busy" }] },
+  { "name": "a unit at a level there is not", "definition": "AgentSessionPage", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/unit/level", "value": "series" }] },
+  { "name": "a page with a count the schema does not name", "definition": "AgentSessionPage", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/skipped", "value": 2 }] },
+  { "name": "an entry of a kind the record does not keep", "definition": "AgentSessionPage", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/entries/2/kind", "value": "thinking" }] },
+  { "name": "an earlier page named by something that is not an id", "definition": "AgentSessionPage", "base": 1, "code": "oneOf", "patch": [{ "op": "replace", "path": "/earlier", "value": "page-2" }] },
+  { "name": "a backend the gateway does not run", "definition": "AgentSessionPage", "base": 2, "code": "enum", "patch": [{ "op": "replace", "path": "/agent/backend", "value": "gpt" }] },
+  { "name": "a message recorded with no references said", "definition": "AgentEntry", "base": 0, "code": "oneOf", "patch": [{ "op": "remove", "path": "/references" }] },
+  { "name": "an entry recorded at no time a clock gives", "definition": "AgentEntry", "base": 3, "code": "oneOf", "patch": [{ "op": "replace", "path": "/at", "value": "this morning" }] },
+  { "name": "a tool call with its input recorded", "definition": "AgentEntry", "base": 4, "code": "oneOf", "patch": [{ "op": "add", "path": "/input", "value": { "apiKey": "never" } }] },
+  { "name": "a turn ended in a word the record does not speak", "definition": "AgentEntry", "base": 6, "code": "oneOf", "patch": [{ "op": "replace", "path": "/outcome", "value": "cancelled" }] },
+  { "name": "a message that says nothing", "definition": "AgentMessage", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/text", "value": "  \n " }] },
+  { "name": "a message about a file outside the unit", "definition": "AgentMessage", "base": 1, "code": "oneOf", "patch": [{ "op": "replace", "path": "/references/1/path", "value": "../../other/artifacts/cut.json" }] },
+  { "name": "a message with a field the route does not take", "definition": "AgentMessage", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/stageId", "value": "script" }] },
+  { "name": "a page larger than the most", "definition": "AgentSessionQuery", "base": 1, "code": "maximum", "patch": [{ "op": "replace", "path": "/limit", "value": 1000 }] },
+  { "name": "a page before and after at once", "definition": "AgentSessionQuery", "base": 2, "code": "not", "patch": [{ "op": "add", "path": "/after", "value": "01M9FPAF800000000000000000" }] },
+  { "name": "a message handed over and failed at once", "definition": "AgentMessageAnswer", "base": 0, "code": "oneOf", "patch": [{ "op": "add", "path": "/failure", "value": { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-end", "outcome": "failed", "error": "no" } }] },
+  { "name": "a stop that does not say whether it stopped", "definition": "AgentStopAnswer", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/stopped" }] },
+  { "name": "a refusal in a code of no route of the session", "definition": "AgentSessionError", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/error", "value": "PI_UNAVAILABLE" }] }
+]

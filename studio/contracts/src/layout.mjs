@@ -138,6 +138,15 @@ export const UNIT_DIRECTORIES = Object.freeze([
   "source",
 ]);
 
+/**
+ * A unit's record of its session with the agent (ADR-0064), relative to the
+ * unit's folder: the gateway appends one entry a line, whichever agent ran.
+ * It sits in `journal/` beside the runtime's `events.jsonl`, which is read by
+ * its own name only: nothing reads every file of that folder.
+ */
+export const AGENT_SESSION_FILE = "agent-session.jsonl";
+export const AGENT_SESSION_PATH = join("journal", AGENT_SESSION_FILE);
+
 /** Marker directory identifying a directory as a workspace of some kind. */
 export const WORKSPACE_DIR = ".workspace";
 

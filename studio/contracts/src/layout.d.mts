@@ -15,6 +15,9 @@ export declare const SHOT_MANIFEST: "shot.yaml";
 export declare const FILM_KNOWLEDGE: readonly string[];
 export declare const SCENE_KNOWLEDGE: readonly string[];
 export declare const UNIT_DIRECTORIES: readonly string[];
+/** A unit's record of its session with the agent (ADR-0064): its name, and its path relative to the unit's folder. */
+export declare const AGENT_SESSION_FILE: "agent-session.jsonl";
+export declare const AGENT_SESSION_PATH: string;
 export declare const WORKSPACE_DIR: string;
 export declare const EPISODE_SPEC_PATH: "episode-spec.json";
 export declare const SERIES_TEMPLATE_MANIFEST: "series-template.json";

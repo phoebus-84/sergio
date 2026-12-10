@@ -93,8 +93,9 @@ Returns what the gateway is, what it serves, and where its endpoints are:
   a client compares it with the version it was built against, by that
   package's compatibility policy (ADR-0062).
 - `libraryRoots` are the libraries this gateway serves, as real paths.
-- `agent` is the agent the studio's intents reach (`AVG_AGENT_BACKEND`:
-  `pi` or `claude`), or `null` when the gateway runs none.
+- `agent` is the agent the gateway runs (`AVG_AGENT_BACKEND`: `pi` or
+  `claude`), the one a unit's session routes below converse with, or `null`
+  when the gateway runs none.
 
 ### `GET /openapi.json` — OpenAPI Spec (public)
 
@@ -170,6 +171,72 @@ A render reports over the event stream as `render.started`,
 `cut.changed`. A refusal carries `{ error, message, problems }`, each problem
 with the path of what it is about in the cut.
 
+### A unit's session with the agent (authenticated)
+
+What a person and the agent said and did about a unit — an episode, or a
+film, a scene or a shot with `_` for the level itself — is kept by the
+gateway in the unit's folder, `journal/agent-session.jsonl`, one entry a
+line, and is there after a restart (ADR-0064). Every answer, body and
+refusal below has a schema in `@studio/contracts`,
+`agent-session.schema.json`; a client holds what it receives to it with
+`validateAgentSession` from `@studio/contracts/src/agent-session.mjs`.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET …/episodes/:episode/agent/session` | — | `200 AgentSessionPage` |
+| `POST …/episodes/:episode/agent/messages` | `AgentMessage`: `{ text, references? }` | `202 HandedOver`, or `502 NotHandedOver` |
+| `POST …/episodes/:episode/agent/stop` | — | `200 AgentStopAnswer`: `{ stopped }` |
+
+(`…` is `/api/channels/:channel/series/:series`.)
+
+- **Read.** `{ unit, agent, state, session, entries, earlier }`: the unit
+  with its `level`; the agent (`backend`, `label`); `state` is `none` (no
+  live session), `idle` or `working`; `session` is the live session
+  (`sessionId`, `createdAt`, `lastActiveAt`) or `null`; `entries` oldest
+  first, the latest page by default. `?limit=` is 1 to 200 (50 by default),
+  `?before=<id>` the page before, `?after=<id>` what came since (to catch up
+  after a missed event); not both. `earlier` is the id to ask `before` with,
+  `null` at the record's start. A page asked with `after` holds the oldest
+  `limit` entries after it, so a full one may not be all: a client that
+  receives `limit` entries asks again after the last one, until a page
+  comes short.
+- **Message.** `text` is not blank; each reference is a unit by its key
+  (`{ "unit": "film/scene/_" }`) or a path inside the unit (`{ "path":
+  "artifacts/cut.json" }`). The person's entry is recorded first, then the
+  turn is handed to the unit's session (made if there is none) and the
+  answer is `{ entry, handedOver: true }`. When the hand-over fails, a
+  `turn-end` with `outcome: "failed"` and the reason is recorded after the
+  entry and the answer is `502 { entry, handedOver: false, failure }`.
+- **Stop.** Interrupts the turn in progress; `stopped` says whether there
+  was one. The turn ends on the record as `stopped` when the agent's own
+  end of it comes. A message sent as the turn before it ends may not be
+  counted by the agent's end of that turn: between that end and the
+  agent's first word of the next turn, the state reads `idle` and a stop
+  stops nothing. What the agent says or does opens a turn again; a turn no
+  message began (the agent's own) has a `turn-end` and no `turn-start`.
+- **Refused:** `400 BAD_REQUEST` for a query or a body the schema does not
+  take (with `details.problems`), recording nothing; `404 UNIT_NOT_FOUND`
+  on all three for a unit that is not there; `503 AGENT_NOT_WIRED` for a
+  message or a stop when the gateway cannot converse with its agent (Pi,
+  until vsg-e57.6: the read still answers, with `state: "none"` and what
+  the record holds, and no process is started).
+
+An entry has `id` (a ULID, increasing along the record) and `at`, and is
+one of: `person` (`text`, `references`); `turn-start` (`origin`:
+`message`, `review` or `request`; `answers`, the person's entry, when the
+origin is a message); `agent` (`text`, `subagent`); `tool` (`name`,
+`toolUseId`); `tool-end` (`toolUseId`, `failed`); `turn-end` (`outcome`:
+`done`, `failed` or `stopped`; `costUsd` and `turns` when the agent says
+them; `error` when it failed). A tool's input and output are never
+recorded. Each entry, once written, is published on the event stream's
+`pi` channel as `session-entry`, with the unit's key as `episodeSlug` and
+`{ entry }` as data. The record is not a file the studio lists or edits:
+no listing of a unit's files offers it, and the `workspace` channel's
+`file-changed` never names it.
+
+The web studio's agent bar posts to `/api/intent`, which no gateway mounts
+(nor `/api/ui/pending` and `/api/ui/respond`): they answer 404.
+
 ## Error Responses
 
 All errors follow a consistent envelope:
@@ -191,6 +258,8 @@ All errors follow a consistent envelope:
 | `NOT_FOUND` | 404 | Unknown route |
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots) |
+| `UNIT_NOT_FOUND` | 404 | A unit's session routes: no such unit in the library |
+| `AGENT_NOT_WIRED` | 503 | A unit's session routes: the gateway cannot converse with its agent |
 | `GATEWAY_NOT_READY` | 503 | Server not fully initialized |
 | `RUNTIME_UNREACHABLE` | 503 | Video pipeline runtime unavailable |
 | `PI_DISCONNECTED` | 503 | Pi RPC process disconnected |

@@ -27,6 +27,7 @@ This catalog assigns every durable wire or workspace concept to one contract fam
 | `policy` | Approval Policy, Budget Envelope, reservation/reconciliation, material downgrade, stale acceptance | channel/series owners and runtime | runtime, Pi, gateway, web, adapters | `vwc-5q0.3`, `vwc-5q0.7` |
 | `report` | Stage Attempt, Render Report, delivery QA finding, capability health, structured error | runtime and services | Pi, gateway, web | `vwc-5q0.5`, `vwc-5q0.6`, `vwc-5q0.7` |
 | `library-answers` | The gateway's answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree (ADR-0063) | gateway | web studio, desktop application | #184 |
+| `agent-session` | A unit's session with the agent: the record's entries (person, turn start, agent, tool, tool end, turn end) and the answers and body of the routes that read it, send a message and stop a turn (ADR-0064) | gateway | web studio, desktop application | #188 |
 
 ## Ownership rules
 
