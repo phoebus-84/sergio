@@ -16,8 +16,8 @@ import {
   computeRevision,
   contentTypeFor,
   isTextFile,
-  isSessionRecord,
 } from "./workspace-files.js";
+import { isSessionRecord } from "../agent/session-record.js";
 import { EventBus, createEvent } from "../events/bus.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────

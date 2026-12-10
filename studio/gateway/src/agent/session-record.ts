@@ -21,8 +21,8 @@
 
 import { statSync } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import { AGENT_SESSION_PATH, episodePath } from "@studio/contracts/src/layout.mjs";
+import { basename, dirname, join } from "node:path";
+import { AGENT_SESSION_FILE, AGENT_SESSION_PATH, episodePath } from "@studio/contracts/src/layout.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
 import { validateAgentSession } from "@studio/contracts/src/agent-session.mjs";
 import type { AgentEntry, EntryId } from "@studio/contracts/bindings/ts/agent-session.ts";
@@ -80,6 +80,16 @@ export function unitFromKey(key: string): UnitRef | null {
   if (parts.length !== 3 || parts.some((part) => !isName(part))) return null;
   const [channel, series, episode] = parts as [string, string, string];
   return { channel, series, episode };
+}
+
+/**
+ * Whether `dir/name` is a unit's record of its session with the agent: the
+ * gateway's to append to, never an artifact to open or edit. No listing of a
+ * unit's files offers it, and the workspace watcher does not announce it:
+ * `session-entry` does. It is read through the unit's session route.
+ */
+export function isSessionRecord(dir: string, name: string): boolean {
+  return name === AGENT_SESSION_FILE && basename(dir) === dirname(AGENT_SESSION_PATH);
 }
 
 /** One directory's name, never a way out of the library. */

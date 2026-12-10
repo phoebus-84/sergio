@@ -44,7 +44,8 @@ route, and serves it through three routes under the unit.**
   nothing reads every file of `journal/`, so the record needs no folder of its own. It
   stays with the unit (the shot's in the shot's folder, `<film>/scenes/<scene>/shots/<shot>/`),
   is there after a restart, and is the same whichever backend ran. The routes that list
-  a unit's files leave it out: it is not an artifact a person edits.
+  a unit's files leave it out, and the workspace watcher does not announce it as a
+  changed file (`session-entry` does): it is not an artifact a person edits.
 - **An entry is built by the gateway, closed, and one of six kinds**, each with `id`
   (a ULID, increasing along the file) and `at` (a date-time):
   `person` (`text`, `references`: units by their key or paths inside the unit, may be

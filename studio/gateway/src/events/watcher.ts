@@ -10,6 +10,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { EventBus } from "./bus.js";
 import { createEvent } from "./bus.js";
+import { isSessionRecord } from "../agent/session-record.js";
 
 export interface WatcherOptions {
   /** Library root directory to watch. */
@@ -46,6 +47,9 @@ export class WorkspaceWatcher {
     try {
       this.watcher = fs.watch(this.root, { recursive: true }, (_eventType, filename) => {
         if (!filename) return;
+        // A unit's record of its session with the agent changes with each thing
+        // the agent says or does; `session-entry` announces it (ADR-0064).
+        if (isSessionRecord(path.dirname(filename), path.basename(filename))) return;
         this.pendingPaths.add(filename);
         this.scheduleFlush();
       });

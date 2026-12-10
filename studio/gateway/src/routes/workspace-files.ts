@@ -17,14 +17,13 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
-  AGENT_SESSION_FILE,
-  AGENT_SESSION_PATH,
   channelPath,
   seriesPath,
   episodePath,
 } from "@studio/contracts/src/layout.mjs";
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
+import { isSessionRecord } from "../agent/session-record.js";
 import {
   recordRevision,
   listRevisions,
@@ -132,14 +131,6 @@ const fail = (reply: FastifyReply, status: number, error: string, message: strin
 /** Names that are never content and are hidden from listings. */
 const HIDDEN = new Set([".DS_Store", ".workspace", ".revisions"]);
 
-/**
- * A unit's record of its session with the agent (`journal/agent-session.jsonl`,
- * ADR-0064): the gateway's to append to, never an artifact to open or edit, so
- * no listing offers it. It is read through the agent's session route.
- */
-export function isSessionRecord(dir: string, name: string): boolean {
-  return name === AGENT_SESSION_FILE && path.basename(dir) === path.dirname(AGENT_SESSION_PATH);
-}
 
 export interface Listing {
   entries: FileEntry[];

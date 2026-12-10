@@ -10,11 +10,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import Fastify from "fastify";
 import { validateAgentSession } from "@studio/contracts/src/agent-session.mjs";
 import { AGENT_SESSION_PATH } from "@studio/contracts/src/layout.mjs";
-import { EventBus, createEvent } from "../src/events/bus.js";
+import { EventBus, createEvent, type GatewayEvent } from "../src/events/bus.js";
+import { WorkspaceWatcher } from "../src/events/watcher.js";
 import { SessionFeed, SessionRecord, type AgentEntry, type UnitRef } from "../src/agent/session-record.js";
 import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 import { registerEditorRoutes } from "../src/routes/editor.js";
@@ -350,6 +351,31 @@ describe("the record is not an artifact to edit", () => {
       expect(editor.entries.map((entry) => entry.name)).toEqual(["events.jsonl"]);
     } finally {
       await app.close();
+    }
+  });
+
+  it("is not announced as a changed file by the workspace watcher, while the rest of journal/ is: session-entry announces it", async () => {
+    await record.append(EPISODE, person("before the watcher"));
+    const bus = new EventBus();
+    const events: GatewayEvent[] = [];
+    bus.subscribe({ send: (event) => events.push(event), close: () => undefined, isAlive: () => true });
+    const watcher = new WorkspaceWatcher(bus, { root, debounceMs: 20 });
+    await watcher.start();
+    try {
+      // The watcher may report writes made just before it started: let them pass first.
+      await new Promise((done) => setTimeout(done, 200));
+      events.length = 0;
+      await record.append(EPISODE, person("said while watched"));
+      appendFileSync(join(episodeDir(), "journal", "events.jsonl"), "{}\n");
+      const journal = relative(root, join(episodeDir(), "journal", "events.jsonl"));
+      const heard = () => events.some((e) => e.channel === "workspace" && e.data.path === journal);
+      const deadline = Date.now() + 5000;
+      while (!heard() && Date.now() < deadline) await new Promise((done) => setTimeout(done, 25));
+      expect(heard()).toBe(true);
+      await new Promise((done) => setTimeout(done, 100));
+      expect(events.filter((e) => e.channel === "workspace" && String(e.data.path).endsWith("agent-session.jsonl"))).toEqual([]);
+    } finally {
+      await watcher.stop();
     }
   });
 });

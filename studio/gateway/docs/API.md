@@ -227,7 +227,9 @@ origin is a message); `agent` (`text`, `subagent`); `tool` (`name`,
 them; `error` when it failed). A tool's input and output are never
 recorded. Each entry, once written, is published on the event stream's
 `pi` channel as `session-entry`, with the unit's key as `episodeSlug` and
-`{ entry }` as data.
+`{ entry }` as data. The record is not a file the studio lists or edits:
+no listing of a unit's files offers it, and the `workspace` channel's
+`file-changed` never names it.
 
 The web studio's agent bar posts to `/api/intent`, which no gateway mounts
 (nor `/api/ui/pending` and `/api/ui/respond`): they answer 404.
