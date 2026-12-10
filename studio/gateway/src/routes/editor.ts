@@ -16,6 +16,7 @@ import {
   computeRevision,
   contentTypeFor,
   isTextFile,
+  isSessionRecord,
 } from "./workspace-files.js";
 import { EventBus, createEvent } from "../events/bus.js";
 
@@ -115,7 +116,7 @@ export function registerEditorRoutes(
         const entries = await fs.readdir(absPath, { withFileTypes: true });
         const listing = await Promise.all(
           entries
-            .filter((e) => !e.name.startsWith("."))
+            .filter((e) => !e.name.startsWith(".") && !isSessionRecord(absPath, e.name))
             .map(async (e) => {
               const ep = path.join(absPath, e.name);
               let size: number | undefined;
