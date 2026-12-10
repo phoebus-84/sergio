@@ -3,10 +3,10 @@ import fastifyWebsocket from "@fastify/websocket";
 import fastifyCors from "@fastify/cors";
 import type { Config } from "./config/schema.js";
 import { registerRoutes } from "./routes/index.js";
-import { EventStreamManager } from "./events/bus.js";
+import { EventStreamManager, createEvent, type EventBus } from "./events/bus.js";
 import { PiProcessManager } from "./rpc/process-manager.js";
 import { ClaudeSessionManager } from "./rpc/claude-manager.js";
-import { agentGatewayUrl } from "./rpc/client.js";
+import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
 import { registerEditorRoutes, registerChannelFileRoutes, registerSeriesFileRoutes } from "./routes/editor.js";
@@ -19,6 +19,8 @@ import { registerBudgetRoutes } from "./routes/budget.js";
 import { registerFilmRoutes } from "./routes/films.js";
 import { registerStyleRoutes } from "./routes/styles.js";
 import { registerMusicRoutes } from "./routes/music.js";
+import { registerAgentSessionRoutes } from "./routes/agent-session.js";
+import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
 import * as path from "node:path";
 import { realpathSync } from "node:fs";
 import { registerOpenApiRoute } from "./contract/index.js";
@@ -46,6 +48,14 @@ export interface GatewayInstance {
   stop: () => Promise<void>;
 }
 
+export interface GatewayOptions {
+  /**
+   * Makes the agent's session manager in place of the one AVG_AGENT_BACKEND
+   * names: tests give the Claude backend a scripted query().
+   */
+  agent?: (context: { libraryRoot: string; bus: EventBus; gateway: AgentGateway }) => AgentSessionManager;
+}
+
 /**
  * Create a configured gateway instance.
  *
@@ -58,6 +68,7 @@ export async function createGateway(
   config: Config,
   token: string,
   workspace?: WorkspaceService,
+  options: GatewayOptions = {},
 ): Promise<GatewayInstance> {
   // Resolve the library root once, to an absolute path. A relative default
   // breaks downstream consumers (e.g. the pipeline runtime resolves
@@ -170,9 +181,21 @@ export async function createGateway(
   // The agents reach this gateway with its own token: the folders they start
   // in hold none, and a .env may hold an old one (#118).
   const gateway = { url: agentGatewayUrl(config.host, config.port), token };
-  const piManager: AgentSessionManager = agentBackendFrom() === "claude"
-    ? new ClaudeSessionManager({ libraryRoot, bus: events.bus, gateway })
-    : new PiProcessManager({ libraryRoot, bus: events.bus, gateway });
+  const piManager: AgentSessionManager = options.agent
+    ? options.agent({ libraryRoot, bus: events.bus, gateway })
+    : agentBackendFrom() === "claude"
+      ? new ClaudeSessionManager({ libraryRoot, bus: events.bus, gateway })
+      : new PiProcessManager({ libraryRoot, bus: events.bus, gateway });
+
+  // Each unit's session with the agent is kept in the unit's folder
+  // (ADR-0064), fed from what the manager publishes, whether or not a client
+  // is connected; each entry, once written, is said on the event stream.
+  const sessionRecord = new SessionRecord({
+    root: libraryRoot,
+    warn: (message) => app.log.warn(message),
+    onAppend: (ref, entry) => events.bus.publish(createEvent("pi", "session-entry", { entry }, unitKeyOf(ref))),
+  });
+  const sessionFeed = new SessionFeed(sessionRecord, (message) => app.log.warn(message)).attach(events.bus);
   piManager.start();
 
   // ── Adapter bridge health ──────────────────────────────────────────────
@@ -281,6 +304,8 @@ export async function createGateway(
     root: libraryRoot,
     bus: events.bus,
   });
+  // A unit's session with the agent: read it, send a message, stop a turn.
+  registerAgentSessionRoutes(app, { root: libraryRoot, manager: piManager, record: sessionRecord });
   registerOpenApiRoute(app);
 
   // ── Ready ────────────────────────────────────────────────────────────────
@@ -307,6 +332,9 @@ export async function createGateway(
       // Shut down Pi sessions before the gateway goes away, or they outlive it
       // holding episode leases with nothing left to talk to.
       await piManager.stop();
+      // What the sessions said as they closed is written before the gateway goes.
+      await sessionRecord.close();
+      sessionFeed.detach(events.bus);
       await watcher.stop();
       await app.close();
     },

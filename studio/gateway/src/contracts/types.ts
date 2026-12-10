@@ -41,6 +41,32 @@ export type {
   UnitManifest,
 } from "@studio/contracts/bindings/ts/library-answers.ts";
 
+// A unit's session with the agent (#188, ADR-0064): the entries the gateway
+// records and its routes' answers, generated from agent-session.schema.json.
+export type {
+  EntryId,
+  UnitKey,
+  UnitLevel,
+  AgentUnit,
+  AgentReference,
+  PersonEntry,
+  TurnStartEntry,
+  AgentTextEntry,
+  ToolEntry,
+  ToolEndEntry,
+  TurnEndEntry,
+  AgentEntry,
+  SessionState,
+  LiveSession,
+  AgentSessionQuery,
+  AgentSessionPage,
+  AgentMessage,
+  AgentMessageAnswer,
+  AgentStopAnswer,
+  AgentSessionErrorCode,
+  AgentSessionError,
+} from "@studio/contracts/bindings/ts/agent-session.ts";
+
 export interface ConnectionState {
   gateway: boolean;
   pi: boolean;

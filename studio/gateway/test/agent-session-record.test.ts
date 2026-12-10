@@ -235,6 +235,26 @@ describe("the record is fed from what the agent's sessions publish", () => {
     expect(kinds).toEqual(["turn-start:review", "turn-end:stopped"]);
   });
 
+  it("keeps what a stopped turn cost, and leaves no turn open for sends the agent folded into one", async () => {
+    const bus = new EventBus();
+    new SessionFeed(record).attach(bus);
+    publish(bus, "agent_start", { origin: "pva_steer" });
+    publish(bus, "agent_cancelled", { costUsd: 0.004, turns: 1, queued: 0 });
+    publish(bus, "agent_start", { origin: "pva_steer" });
+    publish(bus, "agent_start", { origin: "pva_steer" });
+    publish(bus, "agent_end", { isError: false, subtype: "success", result: "both", costUsd: 0.02, turns: 2, queued: 0 });
+    publish(bus, "session-closed", { sessionId: "s1" });
+    await record.flush(EPISODE);
+    const entries = (await record.read(EPISODE, { limit: 50 })).entries.map(({ id: _id, at: _at, ...rest }) => rest);
+    expect(entries).toEqual([
+      { kind: "turn-start", origin: "request" },
+      { kind: "turn-end", outcome: "stopped", costUsd: 0.004, turns: 1 },
+      { kind: "turn-start", origin: "request" },
+      { kind: "turn-start", origin: "request" },
+      { kind: "turn-end", outcome: "done", costUsd: 0.02, turns: 2 },
+    ]);
+  });
+
   it("ends as failed every turn a failing or closing session leaves open, with the reason", async () => {
     const bus = new EventBus();
     new SessionFeed(record).attach(bus);

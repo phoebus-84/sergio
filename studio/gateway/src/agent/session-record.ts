@@ -40,6 +40,8 @@ export interface UnitRef {
 /** An entry before the record gives it its id and its time: one of the kinds, without `id` and `at`. */
 export type NewEntry = Unstamped<AgentEntry>;
 type Unstamped<T> = T extends unknown ? Omit<T, "id" | "at"> : never;
+/** An entry as the record keeps it: what was asked for, with its id and its time. */
+export type Stamped<E extends NewEntry> = E & { id: EntryId; at: string };
 
 /** A page of the record, oldest first. */
 export interface RecordPage {
@@ -183,7 +185,7 @@ export class SessionRecord {
    * it. Refused for a unit that is not in the library: the record never makes
    * a unit's folder.
    */
-  append(ref: UnitRef, entry: NewEntry): Promise<AgentEntry> {
+  append<E extends NewEntry>(ref: UnitRef, entry: E): Promise<Stamped<E>> {
     const key = unitKeyOf(ref);
     const run = (this.tails.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => this.write(ref, key, entry));
     this.tails.set(key, run);
@@ -246,7 +248,7 @@ export class SessionRecord {
     return { entries, earlier: older && entries.length > 0 ? entries[0]!.id : null, skipped };
   }
 
-  private async write(ref: UnitRef, key: string, fields: NewEntry): Promise<AgentEntry> {
+  private async write<E extends NewEntry>(ref: UnitRef, key: string, fields: E): Promise<Stamped<E>> {
     const folder = unitFolder(this.options.root, ref);
     if (!folder) throw new Error(`there is no unit ${key} in the library`);
     const file = join(folder, AGENT_SESSION_PATH);
@@ -270,12 +272,12 @@ export class SessionRecord {
       const now = Date.now();
       let id = ulid(now);
       if (known.lastId !== null && id <= known.lastId) id = successor(known.lastId);
-      const entry = { id, at: new Date(now).toISOString(), ...fields } as AgentEntry;
+      const entry: Stamped<E> = { id, at: new Date(now).toISOString(), ...fields };
       const line = `${prefix}${JSON.stringify(entry)}\n`;
       await handle.appendFile(line, "utf-8");
       this.known.set(key, { size: size + Buffer.byteLength(line, "utf-8"), lastId: id });
       try {
-        this.options.onAppend?.(ref, entry);
+        this.options.onAppend?.(ref, entry as AgentEntry);
       } catch { /* a listener's problem, not the record's */ }
       return entry;
     } finally {
@@ -296,6 +298,14 @@ async function lastIdIn(file: string): Promise<string | null> {
 // ── What the session managers publish, as entries ──────────────────────────
 
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
+
+/** What a turn cost and how many model turns it took, when the event says so. */
+function spent(data: Record<string, unknown>): { costUsd?: number; turns?: number } {
+  return {
+    ...(typeof data.costUsd === "number" && Number.isFinite(data.costUsd) && data.costUsd >= 0 ? { costUsd: data.costUsd } : {}),
+    ...(Number.isInteger(data.turns) && (data.turns as number) >= 0 ? { turns: data.turns as number } : {}),
+  };
+}
 
 /**
  * The entry an event of the agent's channel stands for, or null for one the
@@ -323,18 +333,16 @@ export function entryFromAgentEvent(type: string, data: Record<string, unknown>)
       return toolUseId ? { kind: "tool-end", toolUseId, failed: data.isError === true } : null;
     }
     case "agent_end": {
-      const cost = typeof data.costUsd === "number" && Number.isFinite(data.costUsd) && data.costUsd >= 0 ? { costUsd: data.costUsd } : {};
-      const turns = Number.isInteger(data.turns) && (data.turns as number) >= 0 ? { turns: data.turns as number } : {};
       if (data.isError === true) {
         const error = str(data.result) ?? str(data.subtype) ?? "the agent's turn ended on an error";
-        return { kind: "turn-end", outcome: "failed", ...cost, ...turns, error };
+        return { kind: "turn-end", outcome: "failed", ...spent(data), error };
       }
-      return { kind: "turn-end", outcome: "done", ...cost, ...turns };
+      return { kind: "turn-end", outcome: "done", ...spent(data) };
     }
     case "agent_error":
       return { kind: "turn-end", outcome: "failed", error: str(data.error) ?? "the agent's session failed" };
     case "agent_cancelled":
-      return { kind: "turn-end", outcome: "stopped" };
+      return { kind: "turn-end", outcome: "stopped", ...spent(data) };
     default:
       return null;
   }
@@ -345,7 +353,9 @@ export function entryFromAgentEvent(type: string, data: Record<string, unknown>)
  * stands for an entry, for a unit the library holds. A turn's end is kept
  * only while a turn is open, so an end the backend repeats (a stopped turn's
  * own result, an error after the session went idle) does not close a turn
- * twice; a session that closes with turns open ends them as failed.
+ * twice; a session that closes with turns open ends them as failed. An end
+ * that counts the sends still waiting (`queued`) leaves no more open than
+ * that: sends the agent folded into the turn ended with it.
  */
 export class SessionFeed implements EventSubscriber {
   readonly channels = ["pi" as const];
@@ -392,7 +402,8 @@ export class SessionFeed implements EventSubscriber {
     } else if (entry.kind === "turn-end") {
       if (open === 0) return;
       // An error ends the session, and with it every turn it had queued.
-      this.open.set(key, event.type === "agent_error" ? 0 : open - 1);
+      const queued = typeof event.data.queued === "number" && event.data.queued >= 0 ? event.data.queued : Infinity;
+      this.open.set(key, event.type === "agent_error" ? 0 : Math.min(open - 1, queued));
     }
     this.keep(ref, key, entry);
   }

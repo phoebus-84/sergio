@@ -11,7 +11,8 @@
 // What the session does goes to the event bus on the "pi" channel (the
 // agent's channel, whichever agent it is), named like Pi's own events:
 // agent_start, message_end, tool_execution_start, tool_execution_end,
-// agent_end, and session-created / session-ready / session-closed. Every
+// agent_end, and session-created / session-ready / session-closed. A turn
+// that was stopped ends with agent_cancelled in place of its agent_end. Every
 // event carries backend: "claude".
 //
 // The SDK is imported only when the first session starts, so a gateway on Pi
@@ -21,11 +22,12 @@
 import { createRequire } from "node:module";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { codeDenials } from "@studio/agent/cli/code-denials.mjs";
+import { episodePath, unitLevel } from "@studio/contracts/src/layout.mjs";
 import { createEvent, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
-import type { AgentSessionManager } from "./agent-sessions.js";
+import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 
@@ -134,39 +136,81 @@ function str(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+export type UnitLevel = "episode" | "film" | "scene" | "shot";
+
+/** A unit in the domain's words: `episode c/s/e`, `film f`, `scene f/s`, `shot f/s/h`. */
+export function unitWords(key: string, level: UnitLevel): string {
+  const { channel, series, episode } = parts(key);
+  switch (level) {
+    case "film": return `film ${channel}`;
+    case "scene": return `scene ${channel}/${series}`;
+    case "shot": return `shot ${channel}/${series}/${episode}`;
+    default: return `episode ${key}`;
+  }
+}
+
+/** What a turn's words need to know of the library. */
+export interface TurnContext {
+  /** The level of a unit, by its key. */
+  level(key: string): UnitLevel;
+  /** The unit's folder, relative to the library (where the agent works); null when not known. */
+  folder: string | null;
+}
+
+/** Without a library to look in, every unit is an episode, as it was before films. */
+const EPISODES_ONLY: TurnContext = { level: () => "episode", folder: null };
+
+/** What a message refers to, one line each: a path inside the unit, or another unit. */
+function referenceLines(references: unknown, context: TurnContext): string[] {
+  if (!Array.isArray(references)) return [];
+  const lines: string[] = [];
+  for (const reference of references as Array<Record<string, unknown>>) {
+    const path = str(reference?.path);
+    const unit = str(reference?.unit);
+    if (path) lines.push(`- ${path}${context.folder ? ` (${posix.join(context.folder, path)} in the library)` : ""}`);
+    else if (unit) lines.push(`- ${unitWords(unit, context.level(unit))}`);
+  }
+  return lines;
+}
+
 /**
  * The turn a request asks for, or null for a request that is not a turn.
- * The method names are the ones the intent router sends Pi.
+ * The method names are the ones the intent router sends Pi. The unit is named
+ * in the domain's words; without a context, as an episode.
  */
-export function turnFor(episodeSlug: string, method: string, params: Record<string, unknown>): string | null {
+export function turnFor(episodeSlug: string, method: string, params: Record<string, unknown>, context: TurnContext = EPISODES_ONLY): string | null {
   const { channel, series, episode } = parts(episodeSlug);
   const target = `channel "${channel}", series "${series}", episode "${episode}"`;
+  const level = context.level(episodeSlug);
+  const unit = unitWords(episodeSlug, level);
   switch (method) {
     case "pva_run_pipeline":
       return (
-        `Production prompt from the operator for episode ${episodeSlug}:\n\n${str(params.prompt)}\n\n` +
-        `Load the pva-executive-producer skill, then run the episode's pipeline with ` +
+        `Production prompt from the operator for ${unit}:\n\n${str(params.prompt)}\n\n` +
+        `Load the pva-executive-producer skill, then run the ${level}'s pipeline with ` +
         `pva_run_pipeline (${target}) and work through its stages.`
       );
     case "pva_steer": {
       const stage = str(params.stageId);
-      return `Operator guidance for episode ${episodeSlug}${stage ? ` (stage "${stage}")` : ""}:\n\n${str(params.guidance)}`;
+      const references = referenceLines(params.references, context);
+      return `Operator guidance for ${unit}${stage ? ` (stage "${stage}")` : ""}:\n\n${str(params.guidance)}` +
+        (references.length > 0 ? `\n\nIt refers to:\n${references.join("\n")}` : "");
     }
     case "pva_follow_up": {
       const thread = str(params.threadId);
-      return `The operator answered${thread ? ` (thread ${thread})` : ""}, about episode ${episodeSlug}:\n\n${str(params.response)}`;
+      return `The operator answered${thread ? ` (thread ${thread})` : ""}, about ${unit}:\n\n${str(params.response)}`;
     }
     case "pva_plan_rerun": {
       const stages = Array.isArray(params.stageIds) ? params.stageIds.map(String).join(", ") : "";
       return (
-        `The operator asked for a rerun of episode ${episodeSlug}: mode "${str(params.mode) || "retry-current"}"` +
+        `The operator asked for a rerun of ${unit}: mode "${str(params.mode) || "retry-current"}"` +
         `${stages ? `, stages ${stages}` : ""}. Plan it with pva_plan_rerun (${target}) and report the plan; ` +
         `run nothing until the operator confirms.`
       );
     }
     case "pva_artifact_changed":
       return (
-        `The operator edited ${str(params.artifactPath)} in episode ${episodeSlug}, in the studio. ` +
+        `The operator edited ${str(params.artifactPath)} in ${unit}, in the studio. ` +
         `Read it again before relying on an earlier version.`
       );
     default:
@@ -194,8 +238,11 @@ class ClaudeSession {
   readonly identity: SessionIdentity;
   lastActive = Date.now();
   alive = true;
-  busy = false;
   claudeSessionId: string | null = null;
+  /** Sends whose turn has not ended: the one in progress and those waiting behind it. */
+  private pending = 0;
+  /** The turn in progress was interrupted: its result ends it as cancelled. */
+  private stopping = false;
   private readonly input = new InputQueue();
   private readonly abort = new AbortController();
   private query: AgentQuery | null = null;
@@ -221,15 +268,33 @@ class ClaudeSession {
     void this.consume(this.query).finally(onEnd);
   }
 
-  send(text: string, origin: string): void {
-    this.touch();
-    this.input.push(text);
-    this.busy = true;
-    this.publish("agent_start", { origin });
+  /** A turn is in progress, or waits for one to end. */
+  get busy(): boolean {
+    return this.pending > 0;
   }
 
-  async interrupt(): Promise<void> {
-    await this.query?.interrupt();
+  /** Hands a turn to the agent; `answers` names the person's message it answers, when it does. */
+  send(text: string, origin: string, answers?: string): void {
+    this.touch();
+    this.input.push(text);
+    this.pending += 1;
+    this.publish("agent_start", { origin, ...(answers ? { answers } : {}) });
+  }
+
+  /**
+   * Interrupts the turn in progress; says whether there was one. Its own
+   * result, which the SDK sends after the interrupt, ends it as cancelled.
+   */
+  async stop(): Promise<boolean> {
+    const working = this.busy;
+    if (working) this.stopping = true;
+    try {
+      await this.query?.interrupt();
+    } catch (err) {
+      this.stopping = false;
+      throw err;
+    }
+    return working;
   }
 
   close(): void {
@@ -315,13 +380,21 @@ class ClaudeSession {
         return;
       }
       case "result": {
-        this.busy = false;
+        // The SDK counts the sends still waiting; an older one does not, and
+        // then each result ends one. Sends it folds into one turn end with it.
+        const queued = typeof message.queued_turn_count === "number" ? message.queued_turn_count : null;
+        this.pending = queued ?? Math.max(0, this.pending - 1);
+        const spent = { costUsd: message.total_cost_usd, turns: message.num_turns, ...(queued === null ? {} : { queued }) };
+        if (this.stopping) {
+          this.stopping = false;
+          this.emit("agent_cancelled", spent);
+          return;
+        }
         this.emit("agent_end", {
           isError: message.is_error,
           subtype: message.subtype,
           ...(message.subtype === "success" ? { result: message.result } : {}),
-          costUsd: message.total_cost_usd,
-          turns: message.num_turns,
+          ...spent,
         });
         return;
       }
@@ -336,6 +409,7 @@ class ClaudeSession {
 export class ClaudeSessionManager implements AgentSessionManager {
   readonly backend = "claude" as const;
   readonly label = "Claude";
+  readonly unavailable: string | null = null;
   private readonly sessions = new Map<string, ClaudeSession>();
   /** Claude session ids by episode, so a session evicted while idle resumes its conversation. */
   private readonly resumable = new Map<string, string>();
@@ -410,13 +484,20 @@ export class ClaudeSessionManager implements AgentSessionManager {
     );
     this.sessions.set(episodeSlug, session);
 
-    session.start(queryFn, this.sdkOptions(episodeSlug, stateDir), () => {
-      if (session.claudeSessionId) this.resumable.set(episodeSlug, session.claudeSessionId);
-      if (this.sessions.get(episodeSlug) === session) {
-        this.sessions.delete(episodeSlug);
-        this.options.bus.publish(createEvent("pi", "session-closed", { backend: "claude", episodeSlug, sessionId: session.identity.sessionId }, episodeSlug));
-      }
-    });
+    try {
+      session.start(queryFn, this.sdkOptions(episodeSlug, stateDir), () => {
+        if (session.claudeSessionId) this.resumable.set(episodeSlug, session.claudeSessionId);
+        if (this.sessions.get(episodeSlug) === session) {
+          this.sessions.delete(episodeSlug);
+          this.options.bus.publish(createEvent("pi", "session-closed", { backend: "claude", episodeSlug, sessionId: session.identity.sessionId }, episodeSlug));
+        }
+      });
+    } catch (err) {
+      // A session that never started is not left behind looking alive.
+      this.sessions.delete(episodeSlug);
+      session.close();
+      throw err;
+    }
 
     this.options.bus.publish(createEvent("pi", "session-created", {
       backend: "claude",
@@ -432,6 +513,12 @@ export class ClaudeSessionManager implements AgentSessionManager {
     if (!session?.alive) return null;
     session.touch();
     return this.handle(session);
+  }
+
+  peek(episodeSlug: string): LiveSessionView | null {
+    const session = this.sessions.get(episodeSlug);
+    if (!session?.alive) return null;
+    return { identity: { ...session.identity }, working: session.busy };
   }
 
   listSessions(): SessionIdentity[] {
@@ -507,6 +594,20 @@ export class ClaudeSessionManager implements AgentSessionManager {
     };
   }
 
+  /** How a turn about `episodeSlug` names it and the units it refers to: by what the library holds. */
+  private context(episodeSlug: string): TurnContext {
+    const root = this.options.libraryRoot;
+    const level = (key: string): UnitLevel => unitLevel(root, parts(key)) as UnitLevel;
+    let folder: string | null = null;
+    try {
+      const { channel, series, episode } = parts(episodeSlug);
+      folder = relative(root, episodePath(root, channel, series, episode)).split(sep).join("/") || null;
+    } catch {
+      folder = null;
+    }
+    return { level, folder };
+  }
+
   private handle(session: ClaudeSession): SessionHandle {
     return {
       identity: { ...session.identity },
@@ -521,20 +622,19 @@ export class ClaudeSessionManager implements AgentSessionManager {
           };
         }
         if (method === "pva_cancel") {
-          await session.interrupt();
-          session.emit("agent_cancelled", {});
-          return { cancelled: true, sessionId: session.identity.sessionId };
+          const stopped = await session.stop();
+          return { cancelled: true, stopped, sessionId: session.identity.sessionId };
         }
-        const text = turnFor(session.episodeSlug, method, params);
+        const text = turnFor(session.episodeSlug, method, params, this.context(session.episodeSlug));
         if (!text) throw new Error(`The Claude session takes no "${method}" request`);
-        session.send(text, method);
+        session.send(text, method, typeof params.answers === "string" ? params.answers : undefined);
         return { accepted: true, sessionId: session.identity.sessionId, claudeSessionId: session.claudeSessionId };
       },
       notify: (method, params = {}) => {
         // pva_review_added is not turned into a turn here: the review routes
         // publish the same activity on the bus, which start() already turns
         // into one. Doing both would ask the agent twice.
-        const text = method === "pva_review_added" ? null : turnFor(session.episodeSlug, method, params);
+        const text = method === "pva_review_added" ? null : turnFor(session.episodeSlug, method, params, this.context(session.episodeSlug));
         if (text && session.alive) session.send(text, method);
       },
       onEvent: (type, handler) => session.onEvent(type, handler),
