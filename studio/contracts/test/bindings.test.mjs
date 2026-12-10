@@ -17,7 +17,7 @@ describe("TypeScript bindings", () => {
       "asset", "capability-binding", "edit-timeline", "editorial-artifact",
       "error-envelope", "identity", "journal-event", "pipeline-manifest",
       "narration", "provider-job", "review-thread", "vocabulary", "workspace", "series-template",
-      "library-answers",
+      "library-answers", "agent-session",
     ];
     for (const name of expected) {
       assert.ok(existsSync(resolve(bindingsDir, `${name}.ts`)), `Missing binding: ${name}.ts`);
@@ -127,5 +127,15 @@ describe("TypeScript bindings", () => {
     assert.ok(content.includes("export type EpisodeDetailAnswer = EpisodeDetail | null;"));
     assert.ok(content.includes("export type UnitManifest = Record<string, unknown> | null;"));
     assert.ok(content.includes('import type { FilmFormat } from "./film";'));
+  });
+
+  it("generates a unit's session with the agent: each kind of entry, and the two answers a message can have (ADR-0064)", () => {
+    const content = readBinding("agent-session");
+    for (const name of ["PersonEntry", "TurnStartEntry", "AgentTextEntry", "ToolEntry", "ToolEndEntry", "TurnEndEntry", "AgentSessionPage", "AgentMessage", "HandedOver", "NotHandedOver", "AgentStopAnswer"]) {
+      assert.ok(content.includes(`export interface ${name} {`), name);
+    }
+    assert.ok(content.includes("export type AgentEntry = PersonEntry | TurnStartEntry | AgentTextEntry | ToolEntry | ToolEndEntry | TurnEndEntry;"));
+    assert.ok(content.includes("export type AgentMessageAnswer = HandedOver | NotHandedOver;"));
+    assert.ok(content.includes("earlier: EntryId | null;"));
   });
 });
