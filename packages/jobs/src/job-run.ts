@@ -504,11 +504,12 @@ export async function runJobOn(target: JobTarget, batch: PreparedBatch, options:
     if (reader && !reader.writableFinished) reader.destroy();
     if (touched && !options.keepRun && target.kind !== "rented") {
       // A run cut short (cancelled, its connection lost) leaves its scripts running there: killing the local
-      // shell or ssh client does not reach them. Unless it ended (all.done), its lanes' process groups (what
+      // shell or ssh client does not reach them. Unless its lanes ended (lanes.done: all.done is no sign, the
+      // run script's EXIT trap writes it when that script is killed too), its lanes' process groups (what
       // each unit started), the run and the pull are stopped; then the services the install started, then the
       // run's folder. The environment stays for the next run. Awaited before a GPU lock is let go.
       const cleanup = [
-        `if [ ! -e ${run}/all.done ]; then for f in lanes run pull; do if [ -f ${run}/$f.pid ]; then while read -r p; do kill -TERM -- "-$p" 2>/dev/null; kill -TERM "$p" 2>/dev/null; done < ${run}/$f.pid; fi; done; fi`,
+        `if [ ! -e ${run}/lanes.done ]; then for f in lanes run pull; do if [ -f ${run}/$f.pid ]; then while read -r p; do kill -TERM -- "-$p" 2>/dev/null; kill -TERM "$p" 2>/dev/null; done < ${run}/$f.pid; fi; done; fi`,
         `if [ -f ${run}/services.pid ]; then while read -r p; do kill "$p" 2>/dev/null; done < ${run}/services.pid; fi`,
         `rm -rf ${run}`,
       ].join("; ");

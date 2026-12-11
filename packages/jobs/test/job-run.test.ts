@@ -327,7 +327,7 @@ test("a linked folder on the way out of the kit is refused too; a root that is i
 });
 
 test("a cancelled run stops what its units started there, not only the local shell, before its folder goes", { skip }, async () => {
-  const job = parseJob({ name: "tick", role: "heavy-cpu", install: {}, inputs: [], command: 'while :; do echo x >> "$HOME/ticks"; sleep 0.1; done', outputs: ["*.txt"] });
+  const job = parseJob({ name: "tick", role: "heavy-cpu", install: {}, inputs: [], command: 'i=0; while [ "$i" -lt 600 ]; do echo x >> "$HOME/ticks"; sleep 0.1; i=$((i + 1)); done', outputs: ["*.txt"] });
   const m = machine();
   const ticks = path.join(m.home, "ticks");
   const controller = new AbortController();
@@ -343,6 +343,7 @@ test("a cancelled run stops what its units started there, not only the local she
   } finally {
     clearInterval(wait);
   }
+  // a minute at most even when the cancel misses it: a unit left running would hold the test runner open
   const size = statSync(ticks).size;
   await new Promise((done) => setTimeout(done, 1000));
   assert.equal(statSync(ticks).size, size, "the unit kept running after the run was cancelled");

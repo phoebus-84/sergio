@@ -1225,6 +1225,8 @@ export function runScript(job: JobDeclaration, paths: RunPaths, lanes: Lanes): s
     "set -m",
     `for k in $(seq 0 ${lanes.processes - 1}); do lane "$k" & echo $! >> "$SJ_RUN/lanes.pid"; done`,
     "wait",
+    // every lane ended: all.done alone does not say so, as the EXIT trap writes it when the script is killed too
+    'touch "$SJ_RUN/lanes.done"',
   ].join("\n")}\n`;
 }
 
