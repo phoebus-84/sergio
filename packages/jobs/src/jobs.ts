@@ -1065,28 +1065,32 @@ const STALL_GIT = "-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60";
  * The lock around making an environment (`sj_lock`, `sj_unlock`): flock where
  * there is one, released when the script ends however it ends; elsewhere
  * (macOS, Git Bash) a folder made atomically, naming its holder, taken over
- * when that process is gone or, never named, after a minute.
+ * when that process is gone or, never named, after a minute. Both live in
+ * the jobs root's `locks/`, never beside the environments in `env/`, which
+ * holds environments only.
  */
 const INSTALL_LOCK = [
   'SJ_LOCKED=""',
+  'SJ_LOCK="${SJ_ENV%/*/*}/locks/${SJ_ENV##*/}"',
   "sj_lock() {",
-  '  if command -v flock >/dev/null 2>&1 && exec 9>"$SJ_ENV.lock"; then',
+  '  mkdir -p "${SJ_LOCK%/*}"',
+  '  if command -v flock >/dev/null 2>&1 && exec 9>"$SJ_LOCK.lock"; then',
   '    flock -n 9 || { echo "SJ install: waiting for another run making this environment" >&2; flock 9; }',
   "    SJ_LOCKED=flock; return 0",
   "  fi",
-  '  if ! mkdir "$SJ_ENV.lockdir" 2>/dev/null; then',
+  '  if ! mkdir "$SJ_LOCK.lockdir" 2>/dev/null; then',
   '    echo "SJ install: waiting for another run making this environment" >&2',
-  '    until mkdir "$SJ_ENV.lockdir" 2>/dev/null; do',
-  '      o=$(cat "$SJ_ENV.lockdir/pid" 2>/dev/null)',
-  '      if [ -n "$o" ]; then kill -0 "$o" 2>/dev/null || rm -rf "$SJ_ENV.lockdir"',
-  '      elif [ -n "$(find "$SJ_ENV.lockdir" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rm -rf "$SJ_ENV.lockdir"; fi',
+  '    until mkdir "$SJ_LOCK.lockdir" 2>/dev/null; do',
+  '      o=$(cat "$SJ_LOCK.lockdir/pid" 2>/dev/null)',
+  '      if [ -n "$o" ]; then kill -0 "$o" 2>/dev/null || rm -rf "$SJ_LOCK.lockdir"',
+  '      elif [ -n "$(find "$SJ_LOCK.lockdir" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rm -rf "$SJ_LOCK.lockdir"; fi',
   "      sleep 2",
   "    done",
   "  fi",
-  '  echo $$ > "$SJ_ENV.lockdir/pid"; SJ_LOCKED=dir',
+  '  echo $$ > "$SJ_LOCK.lockdir/pid"; SJ_LOCKED=dir',
   "  trap 'sj_unlock' EXIT",
   "}",
-  'sj_unlock() { case "$SJ_LOCKED" in flock) exec 9>&-;; dir) rm -rf "$SJ_ENV.lockdir";; esac; SJ_LOCKED=""; }',
+  'sj_unlock() { case "$SJ_LOCKED" in flock) exec 9>&-;; dir) rm -rf "$SJ_LOCK.lockdir";; esac; SJ_LOCKED=""; }',
 ];
 
 const EXTRACT = (file: string) =>

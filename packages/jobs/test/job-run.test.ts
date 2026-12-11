@@ -357,8 +357,10 @@ test("two runs of a new job on one machine make its environment once: the second
   const run = (runId: string) => runJobOn(target, prepareBatch(job, tmp(), [{ id: "ep", dir: tmp(), outputDir: tmp() }]), { runId, staging: tmp(), pollSeconds: 0.1 });
   const [a, b] = await Promise.all([run("r1"), run("r2")]);
   assert.ok(a.units[0]!.ok && b.units[0]!.ok);
-  const envs = readdirSync(path.join(m.home, ".sergio-jobs", "env")).filter((d) => d.startsWith("once-") && !d.includes(".lock"));
+  const inEnv = readdirSync(path.join(m.home, ".sergio-jobs", "env"));
+  const envs = inEnv.filter((d) => d.startsWith("once-"));
   assert.equal(envs.length, 1);
+  assert.deepEqual(inEnv, envs, "env/ holds environments only: the install's lock is kept in locks/");
   assert.equal(readFileSync(path.join(m.home, ".sergio-jobs", "env", envs[0]!, "made.txt"), "utf-8"), "made\n", "the install ran twice at once");
 });
 
