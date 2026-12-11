@@ -52,7 +52,7 @@ import {
   type SpeechProbe,
   type SpeechResult,
 } from "@av/comfyui-speech";
-import { machinesWith, reachService, withLock, type Machine } from "@av/machines";
+import { DEFAULT_COMFYUI_HOST, DEFAULT_COMFYUI_PORT, findMachine, machinesWith, reachService, withLock, type Machine } from "@av/machines";
 import { gpuLockOf, machineDeps, MACHINES_RELATIVE, studioMachines } from "./machines.js";
 
 export const COMFYUI_PROVIDER = "comfyui-qwen";
@@ -104,6 +104,33 @@ export async function comfyUiEndpoint(libraryRoot: string, env: NodeJS.ProcessEn
     return { config: { ...config, url: reached.url }, url: reached.url, via: "machine", machine: reached.machine, tunnel: reached.via === "tunnel", skipped: reached.skipped };
   }
   return config.url ? { config, url: config.url, via: "file" } : null;
+}
+
+/**
+ * The ComfyUI of one named fixed workstation of the machines file (a call's
+ * `machine`, or the unit's default executor): its `url`, else a tunnel to its
+ * host:port. A rented machine is not reached here: it does not exist until a
+ * batch starts it (comfyui-rented.ts).
+ */
+export async function comfyUiEndpointOn(libraryRoot: string, name: string, env: NodeJS.ProcessEnv = process.env): Promise<ComfyUiEndpoint> {
+  const config = comfyUiConfig(libraryRoot, env);
+  const machines = studioMachines(libraryRoot, env);
+  const machine = findMachine(machines, name);
+  if (!machine) throw new Error(`there is no machine "${name}" in the library's machines file`);
+  if (machine.provision) throw new Error(`${name} is rented: it is started for a batch, not reached as a server`);
+  const settings = machine.roles.comfyui;
+  if (!settings) throw new Error(`${name} has no comfyui role in the library's machines file`);
+  if (settings.url) {
+    const url = settings.url.replace(/\/+$/, "");
+    if (!(await comfyUiAnswers(url).catch(() => false))) throw new Error(`ComfyUI on ${name} (${url}) does not answer`);
+    return { config: { ...config, url }, url, via: "machine", machine, tunnel: false };
+  }
+  const { pool, spawn } = machineDeps();
+  const tunnel = await pool.get(
+    { destination: machine.ssh, remoteHost: settings.host ?? DEFAULT_COMFYUI_HOST, remotePort: settings.port ?? DEFAULT_COMFYUI_PORT },
+    { healthy: comfyUiAnswers, ...(spawn ? { spawn } : {}) },
+  );
+  return { config: { ...config, url: tunnel.url }, url: tunnel.url, via: "machine", machine, tunnel: true };
 }
 
 /** Where the server is, as a line of a report says it. */
@@ -266,6 +293,8 @@ export interface ComfyUiSpeechRequest {
   temperature?: number;
   repetitionPenalty?: number;
   instruct?: string;
+  /** A fixed workstation of the machines file with the comfyui role: its server, rather than the first that answers. */
+  machine?: string;
   signal?: AbortSignal;
 }
 
@@ -298,7 +327,18 @@ function cloneConsent(r: ComfyUiSpeechRequest, referenceBytes?: Buffer): Record<
       ? `saving a designed voice needs voiceConsentPath: an operator-created consent record with saved_voice "${savedDesign}"`
       : "cloning needs voiceConsentPath: an operator-created consent record bound to this reference or saved voice");
   }
-  const bytes = readFileSync(r.consent.absolutePath);
+  return checkVoiceConsent(r.consent, referenceBytes ? { referenceBytes } : { savedVoice: (savedDesign ?? r.voice)! });
+}
+
+/**
+ * An operator-created consent record, read and checked against what it
+ * consents to: the reference recording's bytes, or a saved voice's name.
+ * Every Qwen clone checks it, wherever it runs (here, a fixed workstation's
+ * ComfyUI, a rented GPU). Returns what a receipt records of it.
+ */
+export function checkVoiceConsent(file: { absolutePath: string; relativePath: string }, bound: { referenceBytes: Buffer } | { savedVoice: string }): Record<string, unknown> {
+  const referenceBytes = "referenceBytes" in bound ? bound.referenceBytes : undefined;
+  const bytes = readFileSync(file.absolutePath);
   if (bytes.length > 16_384) throw new Error("voice consent record exceeds 16 KiB");
   const value: unknown = JSON.parse(bytes.toString("utf-8"));
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("voice consent must be a JSON object");
@@ -309,10 +349,10 @@ function cloneConsent(r: ComfyUiSpeechRequest, referenceBytes?: Buffer): Record<
       typeof c.recorded_at !== "string" || !Number.isFinite(Date.parse(c.recorded_at))) {
     throw new Error("voice consent needs confirmed:true, source, statement (10–1000 chars), license_or_terms (2–500 chars), and recorded_at");
   }
-  if (referenceBytes ? c.reference_audio_sha256 !== sha256(referenceBytes) : c.saved_voice !== (savedDesign ?? r.voice)) {
+  if (referenceBytes ? c.reference_audio_sha256 !== sha256(referenceBytes) : c.saved_voice !== (bound as { savedVoice: string }).savedVoice) {
     throw new Error("voice consent does not match this reference_audio_sha256 or saved_voice");
   }
-  return { path: r.consent.relativePath.replace(/\\/g, "/"), sha256: sha256(bytes), source: c.source, recordedAt: c.recorded_at,
+  return { path: file.relativePath.replace(/\\/g, "/"), sha256: sha256(bytes), source: c.source, recordedAt: c.recorded_at,
     ...(referenceBytes ? { referenceAudioSha256: c.reference_audio_sha256 } : { savedVoice: c.saved_voice }) };
 }
 
@@ -340,7 +380,7 @@ export async function synthesizeWithComfyUi(r: ComfyUiSpeechRequest): Promise<Co
   const referenceBytes = r.reference ? readFileSync(r.reference.absolutePath) : undefined;
   const consent = cloneConsent(r, referenceBytes);
   r.signal?.throwIfAborted();
-  const endpoint = await comfyUiEndpoint(r.libraryRoot);
+  const endpoint = r.machine ? await comfyUiEndpointOn(r.libraryRoot, r.machine) : await comfyUiEndpoint(r.libraryRoot);
   if (!endpoint) throw new Error(COMFYUI_NOT_CONFIGURED);
   const config = endpoint.config;
   const client = createComfyUiClient({ baseUrl: endpoint.url });

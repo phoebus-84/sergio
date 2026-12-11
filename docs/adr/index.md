@@ -65,6 +65,7 @@ record describes code that has since changed.
 | [0057](./0057-atlas-builds-location-sets-behind-world-capabilities) | World Labs Atlas builds a location's 3D set, behind `world.*` capabilities | Accepted. |
 | [0058](./0058-sergio-works-in-a-studio-folder) | Sergio works in a studio folder; the repository is its developer's | Accepted. |
 | [0059](./0059-a-drawn-face-moved-by-one-face-timeline) | A character's face is drawn, and one face timeline moves it in every form | Accepted; amended by [ADR-0061](0061-the-application-keeps-only-generic-kits) (the application ships no vector figure). |
+| [0060](./0060-disposable-machines-run-batches-on-request) | Rented machines are declared like the others, started only on request, and fed whole batches | Proposed (2026-11-29), revised 2026-12-08. |
 | [0061](./0061-the-application-keeps-only-generic-kits) | The application keeps only generic kits | Accepted. |
 | [0062](./0062-the-engine-ships-as-a-package-per-system) | The engine ships as a package per system, and says which contracts it carries | Accepted; the packages are attached to a release by hand until a follow-up has the release workflow do it. |
 | [0063](./0063-the-answers-a-client-of-the-gateway-reads-are-schemas) | The answers a client of the gateway reads are schemas in the contracts | Accepted. |

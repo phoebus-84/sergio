@@ -29,6 +29,13 @@ export interface SshOptions {
   /** The ssh program: AVG_RENDER_SSH, else "ssh" on PATH. */
   program?: string;
   connectTimeoutSeconds?: number;
+  /** A port other than 22: a rented machine's, from its lease. */
+  port?: number;
+  /**
+   * A known-hosts file of its own, keys accepted on first sight: a rented
+   * machine is new every time, so its key cannot be known before.
+   */
+  knownHostsFile?: string;
 }
 
 /** ssh's own exit code when it could not connect or authenticate. */
@@ -39,6 +46,10 @@ export function sshArgs(destination: string, command: string, options: SshOption
     "-o", "BatchMode=yes",
     "-o", `ConnectTimeout=${options.connectTimeoutSeconds ?? 10}`,
     "-o", "ServerAliveInterval=30",
+    ...(options.port ? ["-p", String(options.port)] : []),
+    // Forward slashes: ssh reads a backslash in an -o value as an escape (on Windows a lease file
+    // named "rp-..." became a carriage return and the rest a host name).
+    ...(options.knownHostsFile ? ["-o", "StrictHostKeyChecking=accept-new", "-o", `UserKnownHostsFile=${options.knownHostsFile.replace(/\\/g, "/")}`] : []),
     "--", destination, command,
   ];
 }

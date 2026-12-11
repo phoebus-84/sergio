@@ -50,6 +50,10 @@ export interface EngineTarget {
   repo: string;
   /** The engine's render cache root; the engine's default when absent. */
   cache?: string;
+  /** A port other than 22: a rented machine's, from its lease. Used by git's push; the Exec carries its own. */
+  port?: number;
+  /** A known-hosts file of its own, keys accepted on first sight (a rented machine is new every time). */
+  knownHostsFile?: string;
 }
 
 export interface TailscalePeer {

@@ -138,6 +138,18 @@
         "typescript": "^5.9.0",
       },
     },
+    "packages/jobs": {
+      "name": "@av/jobs",
+      "version": "0.1.0",
+      "dependencies": {
+        "@av/machines": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/node": "^24.10.0",
+        "tsx": "^4.21.0",
+        "typescript": "^5.9.0",
+      },
+    },
     "packages/machines": {
       "name": "@av/machines",
       "version": "0.1.0",
@@ -259,6 +271,7 @@
         "@av/elevenlabs": "workspace:*",
         "@av/face": "workspace:*",
         "@av/fal-media": "workspace:*",
+        "@av/jobs": "workspace:*",
         "@av/machines": "workspace:*",
         "@av/remotion-composer": "workspace:*",
         "@av/render-worker": "workspace:*",
@@ -549,6 +562,8 @@
     "@av/graphics": ["@av/graphics@workspace:packages/graphics"],
 
     "@av/infographics": ["@av/infographics@workspace:packages/infographics"],
+
+    "@av/jobs": ["@av/jobs@workspace:packages/jobs"],
 
     "@av/machines": ["@av/machines@workspace:packages/machines"],
 
@@ -2300,6 +2315,8 @@
 
     "@av/infographics/@types/node": ["@types/node@24.13.3", "", { "dependencies": { "undici-types": "~7.18.0" } }, "sha512-Dh8vAsV36ig5wa9OX4pXvMc9D3Veibfw2wix0CUwYODLD8nkj9UsLjASr49nPg+2eKzxhBV+v7L8pXvT4e639Q=="],
 
+    "@av/jobs/@types/node": ["@types/node@24.13.3", "", { "dependencies": { "undici-types": "~7.18.0" } }, "sha512-Dh8vAsV36ig5wa9OX4pXvMc9D3Veibfw2wix0CUwYODLD8nkj9UsLjASr49nPg+2eKzxhBV+v7L8pXvT4e639Q=="],
+
     "@av/machines/@types/node": ["@types/node@24.13.3", "", { "dependencies": { "undici-types": "~7.18.0" } }, "sha512-Dh8vAsV36ig5wa9OX4pXvMc9D3Veibfw2wix0CUwYODLD8nkj9UsLjASr49nPg+2eKzxhBV+v7L8pXvT4e639Q=="],
 
     "@av/remotion-composer/@types/node": ["@types/node@24.13.3", "", { "dependencies": { "undici-types": "~7.18.0" } }, "sha512-Dh8vAsV36ig5wa9OX4pXvMc9D3Veibfw2wix0CUwYODLD8nkj9UsLjASr49nPg+2eKzxhBV+v7L8pXvT4e639Q=="],
@@ -2647,6 +2664,8 @@
     "@av/graphics/@types/node/undici-types": ["undici-types@8.3.0", "", {}, "sha512-j375ScV60dom+YkPFIfTLcOiPxkN/buHz5GobjLhixFuANaNs3C9l4GmrWqejgXWJ7BbJcFYpTEUkS1Ge8bpZQ=="],
 
     "@av/infographics/@types/node/undici-types": ["undici-types@7.18.2", "", {}, "sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w=="],
+
+    "@av/jobs/@types/node/undici-types": ["undici-types@7.18.2", "", {}, "sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w=="],
 
     "@av/machines/@types/node/undici-types": ["undici-types@7.18.2", "", {}, "sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w=="],
 

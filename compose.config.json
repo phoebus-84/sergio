@@ -169,10 +169,19 @@
       "path": "packages/machines",
       "kind": "node",
       "standalone": true,
-      "summary": "The operator's machines, declared once in a library file: how SSH reaches each, what each is for (Remotion, Blender, ComfyUI, heavy CPU or GPU work) and in which order to use them. Says where to run a role and reaches a service on a machine's loopback through a health-checked tunnel. Optional at run time: without the file, everything runs here as before.",
+      "summary": "The operator's machines, declared once in a library file: how SSH reaches each, what each is for (Remotion, Blender, ComfyUI, heavy CPU or GPU work) and in which order to use them. Says where to run a role and reaches a service on a machine's loopback through a health-checked tunnel. Starts and deletes rented machines (RunPod, AWS, or a provider registered by name) with a lease for each, never routing to them unless a tool names one. Optional at run time: without the file, everything runs here as before.",
       "capabilities": [],
       "requires": {},
       "docs": "docs/packages/machines.md"
+    },
+    "jobs": {
+      "path": "packages/jobs",
+      "kind": "node",
+      "standalone": true,
+      "summary": "A kit's tool declared once as a job (a `<name>.job.yaml`: install recipe, inputs, typed params, command, outputs, final step), checked so that no value runs as code, and run unit by unit on any machine @av/machines reaches: here, a fixed workstation or a rented one, in lanes sized on its CPUs and GPUs, files streamed both ways. Studio engines (Remotion, Blender, ComfyUI) have their own tools; this is for the tools channels bring.",
+      "capabilities": [],
+      "requires": {},
+      "docs": "docs/packages/jobs.md"
     },
     "face": {
       "path": "packages/face",
@@ -340,6 +349,7 @@
         "video-composer",
         "remotion-composer",
         "machines",
+        "jobs",
         "face",
         "render-worker",
         "comfyui",
@@ -382,6 +392,7 @@
         "video-composer",
         "remotion-composer",
         "machines",
+        "jobs",
         "face",
         "render-worker",
         "comfyui",
@@ -421,6 +432,7 @@
         "video-composer",
         "remotion-composer",
         "machines",
+        "jobs",
         "face",
         "render-worker",
         "comfyui",
@@ -448,7 +460,7 @@
     },
     "blender": {
       "summary": "Local 3D production with the agent and browser; no cloud image or MLX voice requirement.",
-      "components": ["blender", "video-composer", "remotion-composer", "machines", "face", "render-worker", "strudel", "contracts", "series", "episode", "film", "cast", "style", "runtime", "pipelines", "agent", "adapters", "gateway", "web"],
+      "components": ["blender", "video-composer", "remotion-composer", "machines", "jobs", "face", "render-worker", "strudel", "contracts", "series", "episode", "film", "cast", "style", "runtime", "pipelines", "agent", "adapters", "gateway", "web"],
       "skills": ["shared", "studio"],
       "defaultProviders": {
         "video.compose": "remotion-composer"

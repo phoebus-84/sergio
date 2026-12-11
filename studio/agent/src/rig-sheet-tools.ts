@@ -22,7 +22,8 @@ import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSyn
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { RIG_AXES, RIG_FACINGS, RIG_SHEET_LIMITS, rigSheet, type RigAxis, type RigFacing, type RigClipThrough, type RigSheetReport, type RigStrain, type RigThrough } from "@av/blender/rig-sheet";
-import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
+import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, RIG_SHEET_FRAMES, runBlenderAt } from "./blender-place.js";
+import { APPROVED_USD_PARAM } from "./rented.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { guardEpisodePath } from "./trust-guards.js";
 
@@ -156,6 +157,7 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
       actions: Type.Optional(Type.Array(Type.String(), { description: "Clips inside the rig to play, by name" })),
       clips: Type.Optional(Type.Array(Type.String(), { description: "Clip files to play, episode-relative .glb, each the body with one motion. Default: the <rig>.clip.<name>.glb files beside the rig, the first eight by name; [] for none" })),
       machine: MACHINE_PARAM,
+      approvedUsd: APPROVED_USD_PARAM,
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
@@ -185,9 +187,11 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
       // The bytes of each clip file as Blender is given them: what its sheet shows.
       const played = new Map(clips.map((clip) => [clip.name, { file: relative(home, clip.path), sha256: sha256Of(clip.path) }]));
 
-      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal);
+      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal, { channel: params.channel, series: params.series });
+      const waiting = blenderApprovalAnswer(where, LIBRARY_ROOT, [{ frames: RIG_SHEET_FRAMES, engine: "eevee" }], params.approvedUsd);
+      if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { rigPath: params.rigPath } });
-      say(`Posing ${params.rigPath} in Blender${where.kind === "machine" ? ` on ${where.machine.name}` : ""}…`);
+      say(`Posing ${params.rigPath} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
       const work = mkdtempSync(join(tmpdir(), "rig-sheet-"));
       try {
         const sheet = {
@@ -195,7 +199,8 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
           ...(params.faces ? { faces: params.faces } : {}), ...(params.poses ? { poses: params.poses } : {}), ...(params.actions ? { actions: params.actions } : {}),
         };
         const { report, outputDir, machine } = await runBlenderAt(where, "rig-sheet", sheet, () => rigSheet(sheet, { signal }), {
-          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], ...(signal ? { signal } : {}), onLog: say,
+          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
+          frames: RIG_SHEET_FRAMES, approvedUsd: params.approvedUsd,
         });
 
         // The sheets are views of the rig, remade whenever asked: the last ones are replaced. A clip

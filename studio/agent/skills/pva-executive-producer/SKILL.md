@@ -53,6 +53,11 @@ ADR-0056): how SSH reaches each, what each is for, and in which order to use the
     passed over. Pass `machine` only when the operator asks for a place.
 - A remote machine runs committed code only. When a tool refuses uncommitted code, say
   so; commit only if the operator works that way, or run with `machine: "local"`.
+- **Rented machines** (RunPod GPU pods, AWS spot instances) are started only when the
+  operator asks and approves the estimate and the cap (the call carries it as
+  `approvedUsd`), for a whole batch, and always deleted after it. Load `rented-machines`
+  first: it holds the measured table and which tool runs which job. A machine left
+  running, or a prepared image, is the operator's: name the `sergio machines` command.
 - A machine that does not answer is the operator's to fix; say which and why (the
   status line carries ssh's own reason). Do not change the machines file unless the
   operator asks you to.

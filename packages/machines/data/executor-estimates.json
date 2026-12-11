@@ -1,0 +1,77 @@
+{
+  "$comment": "Estimates, not measurements of this installation: starting profiles from the runs of 2026-11-29 (AWS Skeleton runs 2026-11-27/28) in docs/notes/cloud-machines.md, rounded up where a row was ambiguous. Each executor's own runs replace them (executor-measurements.json). Prices are those of the day; a scan or the provider gives today's. maxMachines is a cautious start, not a quota: the installation sets its own. Executor names are generic: an installation maps them to its machines.json entries or names its own.",
+  "version": 1,
+  "measuredOn": "2026-11-29",
+  "imageStorage": {
+    "$comment": "What a GB-month of a prepared machine image costs (its snapshot), per provider: the studio states it before building one. AWS EBS snapshots, standard tier, as published on 2026-11-29.",
+    "aws": { "pricePerGbMonth": 0.05 }
+  },
+  "jobs": {
+    "ace-song": { "unit": "one ACE-Step 1.5 song of about 3 minutes, composer included" },
+    "liveportrait-closeup": { "unit": "one keyframed LivePortrait close-up (no driving video)" },
+    "liveportrait-video-second": { "unit": "one second of LivePortrait driven by a video, at 1254²" },
+    "wan-turbo-clip-5s": { "unit": "one Wan 2.2 turbo clip (4 steps) of 5 s, up to 720p" },
+    "wan-clip-5s": { "unit": "one Wan 2.2 clip (20 steps) of 5 s at 480p" },
+    "animate-clip-10s": { "unit": "one Wan Animate clip (move or replace) of 10 s at 480p" },
+    "qwen-tts-audio-second": { "unit": "one second of Qwen3-TTS 1.7B speech, sentences batched" },
+    "blender-eevee-frame": { "unit": "one Blender Eevee frame at 1080p" },
+    "blender-cycles-frame": { "unit": "one Blender Cycles frame at 1080p, 128 samples, denoised" },
+    "remotion-video-second": { "unit": "one second of a Remotion render at 30 fps (drawing only; the edit is done here)" },
+    "cpu-long-video-minute": { "unit": "one minute of a CPU-only long render (Python/OpenCV), sound and download included" },
+    "minimax-h3-clip": { "unit": "one MiniMax H3 clip" }
+  },
+  "profiles": [
+    { "executor": "rented-runpod-pro-4000", "job": "ace-song", "kind": "rented", "unitSeconds": 27, "startSeconds": 150, "pricePerHour": 0.57, "maxMachines": 4,
+      "note": "4 songs in 3.5 min (15 s a song, 27 s with the composer)" },
+    { "executor": "service-fal", "job": "ace-song", "kind": "service", "unitSeconds": 60, "startSeconds": 0, "pricePerUnit": 0.16, "maxMachines": 4,
+      "note": "price from an album of 13 (~2.1 $); time not measured" },
+
+    { "executor": "rented-runpod-pro-4000", "job": "liveportrait-closeup", "kind": "rented", "unitSeconds": 30, "startSeconds": 60, "pricePerHour": 0.57, "maxMachines": 4,
+      "note": "1.5 min up, compute 19-30 s" },
+    { "executor": "rented-aws-g6", "job": "liveportrait-closeup", "kind": "rented", "unitSeconds": 40, "startSeconds": 300, "pricePerHour": 0.8, "maxMachines": 1,
+      "note": "fallback, g6.xlarge on-demand: 5.6 min up, compute 34-40 s" },
+
+    { "executor": "rented-runpod-pro-4000", "job": "liveportrait-video-second", "kind": "rented", "unitSeconds": 4.7, "startSeconds": 65, "pricePerHour": 0.57, "maxMachines": 4,
+      "note": "30 s of video: 3.4 min up, compute 140 s" },
+
+    { "executor": "rented-runpod-6000-ada", "job": "wan-turbo-clip-5s", "kind": "rented", "unitSeconds": 180, "startSeconds": 115, "pricePerHour": 1.09, "maxMachines": 4,
+      "note": "the 720p clip (480p: 67 s); 6 min up for two" },
+    { "executor": "service-fal", "job": "wan-turbo-clip-5s", "kind": "service", "unitSeconds": 120, "startSeconds": 0, "pricePerUnit": 0.15, "maxMachines": 4,
+      "note": "time not measured; fal retires Wan turbo on 2027-01-04" },
+
+    { "executor": "rented-runpod-a40", "job": "wan-clip-5s", "kind": "rented", "unitSeconds": 780, "startSeconds": 150, "pricePerHour": 0.59, "maxMachines": 4,
+      "note": "15.5 min up, compute 13 min" },
+    { "executor": "service-fal", "job": "wan-clip-5s", "kind": "service", "unitSeconds": 300, "startSeconds": 0, "pricePerUnit": 0.2, "maxMachines": 4,
+      "note": "time not measured" },
+
+    { "executor": "rented-runpod-l40s", "job": "animate-clip-10s", "kind": "rented", "unitSeconds": 360, "startSeconds": 390, "pricePerHour": 1.09, "maxMachines": 4,
+      "note": "move 11.5 min up (compute 5), replace 10.5 (compute 6); DWPose torchscript" },
+    { "executor": "service-fal", "job": "animate-clip-10s", "kind": "service", "unitSeconds": 180, "startSeconds": 0, "pricePerUnit": 0.4, "maxMachines": 4,
+      "note": "~3 min a clip; fal retires Animate on 2027-01-04" },
+
+    { "executor": "rented-runpod-rtx-2000-ada", "job": "qwen-tts-audio-second", "kind": "rented", "unitSeconds": 0.77, "startSeconds": 180, "pricePerHour": 0.24, "maxMachines": 2,
+      "note": "batched (RTF 0.70-0.77); one sentence at a time is RTF ~1.7" },
+    { "executor": "service-elevenlabs", "job": "qwen-tts-audio-second", "kind": "service", "unitSeconds": 0.5, "startSeconds": 0, "pricePerUnit": 0.0047, "maxMachines": 1,
+      "note": "ElevenLabs v3 instead of Qwen3-TTS: ~0.28 $/min (the studio's estimate); time not measured" },
+
+    { "executor": "rented-runpod-rtx-4090", "job": "blender-eevee-frame", "kind": "rented", "unitSeconds": 0.31, "startSeconds": 105, "pricePerHour": 0.89, "maxMachines": 4,
+      "note": "3 Eevee processes per GPU; the first frame compiles shaders (15 s)" },
+    { "executor": "rented-runpod-pro-4000", "job": "blender-eevee-frame", "kind": "rented", "unitSeconds": 0.64, "startSeconds": 130, "pricePerHour": 0.57, "maxMachines": 4,
+      "note": "fallback; shaders 37 s" },
+
+    { "executor": "rented-runpod-rtx-4090", "job": "blender-cycles-frame", "kind": "rented", "unitSeconds": 3.7, "startSeconds": 105, "pricePerHour": 0.89, "maxMachines": 4,
+      "note": "one Cycles process per GPU, OptiX denoise" },
+    { "executor": "rented-runpod-rtx-5090", "job": "blender-cycles-frame", "kind": "rented", "unitSeconds": 3.6, "startSeconds": 105, "pricePerHour": 1.39, "maxMachines": 4,
+      "note": "barely faster than the 4090, not worth its price" },
+    { "executor": "rented-runpod-pro-4000", "job": "blender-cycles-frame", "kind": "rented", "unitSeconds": 7.7, "startSeconds": 130, "pricePerHour": 0.57, "maxMachines": 4 },
+
+    { "executor": "rented-aws-c8a", "job": "remotion-video-second", "kind": "rented", "unitSeconds": 0.8, "startSeconds": 240, "pricePerHour": 0.77, "maxMachines": 1,
+      "note": "c8a.24xlarge spot: a 38 s short drawn in 29 s, +3-4 min start and install; a fixed workstation is usually faster and free" },
+
+    { "executor": "rented-aws-c8a", "job": "cpu-long-video-minute", "kind": "rented", "unitSeconds": 11.3, "startSeconds": 420, "pricePerHour": 0.77, "maxMachines": 1,
+      "note": "c8a.24xlarge spot: 90 min in ~24 min (drawing 1014 s); spot price seen 0.77-1.51 $/h, the run cost ~0.60 $" },
+
+    { "executor": "service-fal", "job": "minimax-h3-clip", "kind": "service", "unitSeconds": 300, "startSeconds": 0, "pricePerUnit": 0.48, "maxMachines": 4,
+      "note": "fal only: the licence excludes running it in-house from the EU" }
+  ]
+}

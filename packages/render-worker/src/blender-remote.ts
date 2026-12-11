@@ -35,6 +35,12 @@ export interface RemoteBlenderOptions {
   git?: Git;
   onLog?: (line: string) => void;
   signal?: AbortSignal;
+  /**
+   * Runs the sending of the job's files, so jobs at once on one engine send
+   * one after the other (the engine's receive and index are one per unit):
+   * a batch passes one queue to all its jobs. Default: at once.
+   */
+  serialize?: <R>(send: () => Promise<R>) => Promise<R>;
   /** Tests: the attempt's name. */
   attempt?: string;
   timeoutMs?: number;
@@ -193,9 +199,12 @@ export async function runBlenderRemote<T extends object>(kind: BlenderKind, requ
   const engine = await openBlenderEngine(options);
   const log = engine.log;
   log(`Blender on ${engine.target.name} (${engine.target.destination})`);
-  const sent = await sendFiles(engine, prepared.files);
   const roots = options.allowedRoots ?? [...new Set([...prepared.origins.values()].map((o) => path.dirname(o)))];
-  const referenced = await sendBlendReferences(engine, options.bin, prepared.blends, roots);
+  const send = async () => {
+    const files = await sendFiles(engine, prepared.files);
+    return { files, references: await sendBlendReferences(engine, options.bin, prepared.blends, roots) };
+  };
+  const { files: sent, references: referenced } = await (options.serialize ? options.serialize(send) : send());
   const sentFiles = sent.sentFiles + referenced.sentFiles;
   const sentBytes = sent.sentBytes + referenced.sentBytes;
   if (sentFiles > 0) log(`sent ${sentFiles} file(s), ${formatBytes(sentBytes)}`);

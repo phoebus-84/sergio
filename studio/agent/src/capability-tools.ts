@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
-import { LOCAL as LOCAL_MACHINE, place, type Machines } from "@av/machines";
+import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machines } from "@av/machines";
 import { extname, join } from "node:path";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath } from "./trust-guards.js";
@@ -42,6 +42,9 @@ import {
 import { paidCall, providerCost, type SpendCall } from "./spend.js";
 import { COMFYUI_PROVIDER, comfyUiSpeechStatus, comfyUiSpeechTerms, comfyUiVoices, synthesizeWithComfyUi } from "./comfyui-speech.js";
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechTerms, synthesizeWithElevenLabs } from "./elevenlabs-speech.js";
+import { QWEN_RENTED_PROVIDER, QWEN_SIZES, runQwenBatchRented, type QwenLine } from "./qwen-rented.js";
+import { chooseExecutor } from "./executors.js";
+import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
 import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import {
@@ -226,7 +229,7 @@ async function generateImage(
 // ── TTS synthesis ──────────────────────────────────────────────────────────
 
 /** Who can speak for pva_synthesize_speech; the first is the default, and never replaced silently. */
-export const SPEECH_PROVIDERS = ["qwen-local", COMFYUI_PROVIDER, ELEVENLABS_PROVIDER] as const;
+export const SPEECH_PROVIDERS = ["qwen-local", COMFYUI_PROVIDER, ELEVENLABS_PROVIDER, QWEN_RENTED_PROVIDER] as const;
 /** The Qwen3-TTS CustomVoice speakers the worker's model knows, and its aliases (avg-vzb). */
 export const QWEN_SPEAKERS = ["aiden", "dylan", "eric", "ono_anna", "ryan", "serena", "sohee", "uncle_fu", "vivian"] as const;
 export const QWEN_SPEAKER_ALIASES = ["default", "narrator", "girl", "grandmother", "wolf", "woodcutter"] as const;
@@ -1030,12 +1033,33 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       `Only with provider "${ELEVENLABS_PROVIDER}" and a voiceId, ElevenLabs (paid, through the episode's spend ledger: ${elevenLabsSpeechTerms()}). ` +
       "The provider is never switched automatically. Saves artifacts/narration/<sceneId>.wav and <sceneId>.synthesis.json. " +
       "Register the WAV with pva_register_take, then pva_align_take: with an aligner for either Qwen provider, which return no word timings; " +
-      "with provider \"synthesis\" for ElevenLabs, whose record keeps each word's timing, with no second paid call.",
+      "with provider \"synthesis\" for ElevenLabs, whose record keeps each word's timing, with no second paid call. " +
+      `Provider "${QWEN_RENTED_PROVIDER}" with a rented machine (machine, or the unit's executors.speech; only when the operator asks) speaks many lines on ONE machine: ` +
+      "lines [{ sceneId, text, voice | referenceAudioPath + referenceText + voiceConsentPath, language?, instruct?, seed? }], every line checked first, the estimate " +
+      "reserved in the unit's budget, Qwen3-TTS batched on the GPU, each take written as artifacts/narration/<sceneId>.wav + .synthesis.json, the machine deleted after. " +
+      "Existing narration is never overwritten: a sceneId that already has a wav or receipt refuses the batch before anything is spent (replace: true only when the operator asked), and nothing is moved into place until every line is fetched. " +
+      "A clone SENDS ITS REFERENCE RECORDING to a third-party rented machine (RunPod/AWS) for the run: the voice's consent record (voiceConsentPath) is checked against the recording's hash but has no field for third-party processing, so before a clone confirm with the operator that the voice's owner agreed to it being processed on rented hardware; the receipt records the consent used. " +
+      `Without a rented machine, "${QWEN_RENTED_PROVIDER}" is the local worker. "${COMFYUI_PROVIDER}" with machine speaks on that fixed workstation's ComfyUI.`,
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
-      sceneId: Type.String({ description: "Scene ID (e.g. n1, n2)" }),
-      text: Type.String({ description: "Text to synthesize as speech" }),
-      provider: Type.Optional(StringEnum(SPEECH_PROVIDERS, { default: SPEECH_PROVIDERS[0], description: "qwen-local: the worker (default). comfyui-qwen: the operator's ComfyUI server, needs voice or referenceAudioPath. elevenlabs: paid, needs voiceId and ELEVENLABS_API_KEY" })),
+      sceneId: Type.Optional(Type.String({ description: "Scene ID (e.g. n1, n2); not with lines" })),
+      text: Type.Optional(Type.String({ description: "Text to synthesize as speech; not with lines" })),
+      provider: Type.Optional(StringEnum(SPEECH_PROVIDERS, { default: SPEECH_PROVIDERS[0], description: "qwen-local: the worker (default). comfyui-qwen: the operator's ComfyUI server (or machine's), needs voice or referenceAudioPath. elevenlabs: paid, needs voiceId and ELEVENLABS_API_KEY. qwen: Qwen3-TTS batched on a rented GPU (machine or executors.speech), else the local worker" })),
+      machine: Type.Optional(Type.String({ description: "qwen: a rented machine of the machines file (heavy-gpu or comfyui role), started for this batch and deleted after, only when the operator asks, with approvedUsd. comfyui-qwen: a fixed workstation with the comfyui role" })),
+      approvedUsd: APPROVED_USD_PARAM,
+      lines: Type.Optional(Type.Array(Type.Object({
+        sceneId: Type.String(),
+        text: Type.String(),
+        voice: Type.Optional(Type.String({ description: `A Qwen speaker: ${QWEN_SPEAKERS.join(", ")}` })),
+        referenceAudioPath: Type.Optional(Type.String({ description: "Workspace-relative recording to clone, instead of voice" })),
+        referenceText: Type.Optional(Type.String({ description: "Exactly what the reference says" })),
+        voiceConsentPath: Type.Optional(Type.String({ description: "The operator's consent record bound to the reference's sha256; never created on their behalf" })),
+        language: Type.Optional(StringEnum([...QWEN_LANGUAGES])),
+        instruct: Type.Optional(Type.String()),
+        seed: Type.Optional(Type.Integer({ minimum: 0 })),
+      }), { minItems: 1, description: "qwen on a rented machine: many lines in one machine run (lines of a mode and seed are spoken in one batched call)" })),
+      replace: Type.Optional(Type.Boolean({ description: "qwen on a rented machine: replace narration already in artifacts/narration for these sceneIds (default false: refused). Only when the operator asked." })),
+      modelSize: Type.Optional(StringEnum([...QWEN_SIZES], { description: "qwen on a rented machine: the checkpoint size (default 1.7B)" })),
       voiceId: Type.Optional(Type.String({ description: "elevenlabs only: the ElevenLabs voice id that speaks" })),
       model: Type.Optional(Type.String({ description: "elevenlabs only: the model id, when not the default" })),
       languageCode: Type.Optional(Type.String({ description: "elevenlabs only: ISO 639-1 language of the text, e.g. it, en" })),
@@ -1063,15 +1087,83 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       speed: Type.Optional(Type.Number({ default: 1.0, description: "Must be 1.0: Qwen does not change speed" })),
       instruct: Type.Optional(Type.String({ description: "Emotion/character instruction. Use for multi-character scenes: 'Speak with a sly, cunning voice like a wolf', 'Speak warmly like a grandmother', 'Speak with a young innocent girl voice'" })),
     }),
-    async execute(_toolCallId, params, signal, _onUpdate, _ctx) {
+    async execute(_toolCallId, params, signal, onUpdate, _ctx) {
       try {
+        let provider = params.provider ?? SPEECH_PROVIDERS[0];
+        if (!SPEECH_PROVIDERS.includes(provider)) throw new Error(`unsupported speech provider: ${provider}`);
+        if (params.lines !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`lines is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
+        if (params.modelSize !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`modelSize is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
+        if (params.machine !== undefined && provider !== QWEN_RENTED_PROVIDER && provider !== COMFYUI_PROVIDER) {
+          throw new Error(`machine is for provider "${QWEN_RENTED_PROVIDER}" (a rented machine) or "${COMFYUI_PROVIDER}" (a fixed workstation's ComfyUI); this call speaks with ${provider}`);
+        }
+        if (provider === QWEN_RENTED_PROVIDER || (provider === COMFYUI_PROVIDER && params.machine !== undefined)) {
+          const ws = where(params);
+          const choice = provider === QWEN_RENTED_PROVIDER
+            ? chooseExecutor(LIBRARY_ROOT, "speech", params.machine, ws.kind === "episode" ? { channel: ws.channel, series: ws.series } : { channel: ws.channel })
+            : { executor: params.machine, from: "call" as const };
+          const { studioMachines } = await import("./machines.js");
+          const named = choice.executor && choice.executor !== LOCAL_MACHINE ? findMachine(studioMachines(LIBRARY_ROOT), choice.executor) : undefined;
+          if (choice.executor && choice.executor !== LOCAL_MACHINE && !named) {
+            throw new Error(`there is no machine "${choice.executor}"${choice.from === "call" ? "" : ` (the ${choice.from}'s executors.speech)`} in the library's machines file`);
+          }
+          if (provider === COMFYUI_PROVIDER && named?.provision) {
+            throw new Error(`${named.name} is rented: speak on it with provider "${QWEN_RENTED_PROVIDER}" (every line in one batched machine run)`);
+          }
+          if (provider === QWEN_RENTED_PROVIDER && named?.provision) {
+            const notHere = (["voiceId", "model", "languageCode", "voiceSettings", "cleanReference", "referenceStart", "referenceDuration", "voiceDesign", "saveVoiceAs", "temperature", "repetitionPenalty"] as const).filter((k) => params[k] !== undefined);
+            if (notHere.length > 0) throw new Error(`${notHere.join(", ")} ${notHere.length > 1 ? "are" : "is"} not taken by Qwen on a rented machine (voice or a reference, language, instruct and seed are)`);
+            if (params.speed !== undefined && params.speed !== 1) throw new Error("speed must be 1.0: Qwen does not change speed");
+            if (params.lines && (params.sceneId !== undefined || params.text !== undefined || params.voice !== undefined || params.referenceAudioPath !== undefined)) {
+              throw new Error("with lines, each line carries its own sceneId, text and voice: drop the top-level ones");
+            }
+            if (!params.lines && (params.sceneId === undefined || params.text === undefined)) throw new Error("sceneId and text (or lines, for many)");
+            const lines: QwenLine[] = (params.lines ?? [{
+              sceneId: params.sceneId!, text: params.text!,
+              ...(params.voice !== undefined ? { voice: params.voice } : {}),
+              ...(params.referenceAudioPath !== undefined ? { referenceAudioPath: params.referenceAudioPath } : {}),
+              ...(params.referenceText !== undefined ? { referenceText: params.referenceText } : {}),
+              ...(params.voiceConsentPath !== undefined ? { voiceConsentPath: params.voiceConsentPath } : {}),
+              ...(params.language !== undefined ? { language: params.language } : {}),
+              ...(params.instruct !== undefined ? { instruct: params.instruct } : {}),
+              ...(params.seed !== undefined ? { seed: params.seed } : {}),
+            }]) as QwenLine[];
+            for (const l of lines) {
+              for (const path of [l.referenceAudioPath, l.voiceConsentPath]) {
+                if (path === undefined) continue;
+                const guard = await guardWorkspacePath(LIBRARY_ROOT, ws, path);
+                if (!guard.allowed) throw new Error(`${l.sceneId}: ${guard.reason ?? `${path} rejected`}`);
+              }
+            }
+            const made = await runQwenBatchRented({
+              libraryRoot: LIBRARY_ROOT, dir: ws.dir, machine: named, lines, speakers: QWEN_SPEAKERS, languages: QWEN_LANGUAGES,
+              ...(params.modelSize ? { size: params.modelSize } : {}),
+              ...(params.replace ? { replace: true } : {}),
+              ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
+              ...(ws.kind === "episode" ? { unit: { channel: ws.channel, series: ws.series, episode: ws.episode } } : {}),
+              ...(signal ? { signal } : {}),
+              onLog: (line) => onUpdate?.({ content: [{ type: "text" as const, text: line }], details: {} }),
+            });
+            const r = made.rented;
+            const text = [
+              `✅ ${made.takes.length} take(s), ${made.takes.reduce((n, t) => n + t.durationSeconds, 0).toFixed(1)} s of speech, Qwen3-TTS on the rented ${r.machine} (${r.provider} ${r.type}${made.gpu ? `, ${made.gpu}` : ""}, $${r.pricePerHour}/h): ` +
+                `up ${Math.round(r.seconds)} s, cost $${r.cost.toFixed(4)} in the ${r.ledger} ledger; deleted. Estimate was ${estimateLine(made.estimate, "s of speech")}`,
+              ...made.takes.map((t) => `  - ${t.sceneId}: ${t.durationSeconds.toFixed(1)} s → artifacts/narration/${t.sceneId}.wav + .synthesis.json`),
+              "no word timings: pva_register_take each, then pva_align_take with an aligner",
+            ].join("\n");
+            return { content: [{ type: "text" as const, text }], details: { takes: made.takes, rented: made.rented, estimate: made.estimate } };
+          }
+          if (provider === QWEN_RENTED_PROVIDER) {
+            if (named) throw new Error(`${named.name} is a fixed workstation: provider "${QWEN_RENTED_PROVIDER}" speaks on a rented machine; for its ComfyUI use provider "${COMFYUI_PROVIDER}" with machine "${named.name}"`);
+            if (params.lines) throw new Error("lines needs a rented machine (machine, or the unit's executors.speech); on this machine speak one line per call");
+            provider = "qwen-local";
+          }
+        }
+        if (params.sceneId === undefined || params.text === undefined) throw new Error("sceneId and text are required");
         if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(params.sceneId)) {
           throw new Error("sceneId must contain only letters, numbers, underscores, and hyphens");
         }
         // Where it goes first: a wrong episode or source fails before the synthesis, not after.
         const dir = where(params).dir;
-        const provider = params.provider ?? SPEECH_PROVIDERS[0];
-        if (!SPEECH_PROVIDERS.includes(provider)) throw new Error(`unsupported speech provider: ${provider}`);
         const comfyUiOnly = (["referenceAudioPath", "voiceConsentPath", "referenceText", "cleanReference", "referenceStart", "referenceDuration", "saveVoiceAs", "voiceDesign"] as const).filter((k) => params[k] !== undefined);
         if (provider !== COMFYUI_PROVIDER && comfyUiOnly.length > 0) {
           throw new Error(`${comfyUiOnly.join(", ")} ${comfyUiOnly.length > 1 ? "are" : "is"} for provider "${COMFYUI_PROVIDER}", and this call speaks with ${provider}: add provider: "${COMFYUI_PROVIDER}" to use the ComfyUI server, or drop ${comfyUiOnly.length > 1 ? "them" : "it"}`);
@@ -1102,6 +1194,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             libraryRoot: LIBRARY_ROOT,
             sceneId: params.sceneId,
             text: params.text,
+            ...(params.machine !== undefined ? { machine: params.machine } : {}),
             ...(params.voice !== undefined ? { voice: params.voice } : {}),
             ...(params.voiceDesign !== undefined ? { voiceDesign: params.voiceDesign } : {}),
             ...(reference ? { reference } : {}),
@@ -1228,6 +1321,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           details: { audioPath: destPath, durationSec: result.durationSec, receiptPath, receipt },
         };
       } catch (err) {
+        // a rented machine without the operator's cap: the estimate and the cap to ask for, nothing started
+        const waiting = approvalAnswer(err);
+        if (waiting) return waiting;
         return {
           content: [{ type: "text" as const, text: `❌ Failed: ${err instanceof Error ? err.message : String(err)}` }],
           details: {},
@@ -1575,18 +1671,30 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       host: Type.Optional(Type.String({ description: "Render on another machine over SSH (packages/render-worker): a machine of the library's machines file, a tailnet peer name or a render-hosts.json host, or \"auto\" for the first engine that answers; \"local\" renders here. Omitted, the machines file's prefer.remotion decides (here when it says nothing). A named machine draws only the seconds this machine's render cache lacks, and this machine joins them and adds the sound. Needs the render code committed." })),
       hosts: Type.Optional(Type.Array(Type.String(), { description: "A shared render, only when the operator asks for one: the video's one-second segments split among these machines in order, the faster ones (as measured by earlier shared renders) drawing more (\"local\" is this one, the others as for host), then joined on one machine. Instead of host." })),
       assembleOn: Type.Optional(Type.String({ description: "With hosts: the machine that joins the segments, adds the audio and writes the mp4; \"local\" by default, and it need not draw a share." })),
+      estimateOnly: Type.Optional(Type.Boolean({ description: "With a rented machine (named in host, hosts or assembleOn, or the executors.render default): check the episode, say what the machine would take and cost (its prepared image or an install at start), and start nothing." })),
+      approvedUsd: APPROVED_USD_PARAM,
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       const dir = episodeDir(params.channel, params.series, params.episode);
       let host = params.host?.trim();
-      const hosts = params.hosts?.map((h) => h.trim()).filter(Boolean);
+      let hosts = params.hosts?.map((h) => h.trim()).filter(Boolean);
+      let assembleOn = params.assembleOn?.trim() || undefined;
       const routed: string[] = [];
       const { machineDeps, studioMachines } = await import("./machines.js");
       const hostsFile = process.env.AVG_RENDER_HOSTS || join(LIBRARY_ROOT, ".render", "render-hosts.json");
       let machines: Machines;
       try {
         machines = studioMachines(LIBRARY_ROOT);
-        // No machine asked for: the machines file's preference decides, here when it says nothing.
+        // No machine asked for: the series', channel's or library's executors.render, then the machines file's preference; here when nothing says.
+        if (!host && !hosts?.length) {
+          const { chooseExecutor } = await import("./executors.js");
+          const { RENDER_JOB } = await import("./rented-render.js");
+          const chosen = chooseExecutor(LIBRARY_ROOT, RENDER_JOB, undefined, { channel: params.channel, series: params.series });
+          if (chosen.executor) {
+            host = chosen.executor;
+            routed.push(`${host} chosen by the ${chosen.from}'s executors.${RENDER_JOB}`);
+          }
+        }
         if (!host && !hosts?.length) {
           // A machine is chosen only when its engine answers (`engine.sh version`), as `auto`
           // asks: one that answers SSH with a broken or missing clone is passed over.
@@ -1620,9 +1728,53 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         ...(signal ? { signal } : {}),
       };
       const episodeRef = { channel: params.channel, series: params.series, episode: params.episode };
+      const speedsFile = process.env.AVG_RENDER_SPEEDS || join(LIBRARY_ROOT, ".render", "render-speeds.json");
       try {
         if (host && hosts?.length) throw new Error("host or hosts, not both");
-        if (params.assembleOn && !hosts?.length) throw new Error("assembleOn goes with hosts");
+        if (assembleOn && !hosts?.length) throw new Error("assembleOn goes with hosts");
+        // A rented machine (named here, or the executors.render default): started for this render, readied,
+        // deleted after, its cost in the episode's budget (rented-render.ts). Named alone, it draws and assembles.
+        const { rentedInCall } = await import("./rented-render.js");
+        const rented = rentedInCall(machines, { ...(host ? { host } : {}), ...(hosts ? { hosts } : {}), ...(assembleOn ? { assembleOn } : {}) });
+        if (params.estimateOnly && !rented) throw new Error("estimateOnly goes with a rented machine (in host, hosts or assembleOn, or the executors.render default)");
+        if (rented) {
+          if (host === rented) {
+            hosts = [rented];
+            assembleOn = rented;
+            host = undefined;
+          }
+          const { machineLines, planLines, renderedLines, renderOnRented } = await import("./rented-render.js");
+          const bar = renderProgressBar(Date.now());
+          const result = await renderOnRented({
+            libraryRoot: LIBRARY_ROOT, machine: rented, episodes: [{ ref: episodeRef, dir }],
+            ...(params.profile ? { profile: params.profile } : {}), ...(params.label ? { label: params.label } : {}),
+            hosts: hosts!, assembleOn: assembleOn ?? LOCAL_MACHINE, ...(params.estimateOnly ? { estimateOnly: true } : {}),
+            ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
+            remote: { configFile: hostsFile, machines }, speedsFile,
+            queue: (episodeFolder, task) => withFileMutationQueue(join(episodeFolder, "output", "current.json"), task),
+            ...(signal ? { signal } : {}), onLog: remote.onLog,
+            onProgress(_ref, progress) {
+              const line = bar(progress, Date.now());
+              if (line) onUpdate?.({ content: [{ type: "text" as const, text: line }], details: { progress } });
+            },
+          }, machines);
+          const only = result.episodes[0];
+          if (result.estimateOnly || !only) {
+            const lines = only && !only.ok ? [`❌ ${only.code ? `${only.code}: ` : ""}${only.error}`] : [`estimate only, nothing started:`, ...planLines(result.plan)];
+            return { content: [{ type: "text" as const, text: [...lines, ...routed].join("\n") }], details: result as unknown as Record<string, unknown>, ...(only && !only.ok ? { isError: true as unknown as boolean } : {}) };
+          }
+          if (!only.ok) {
+            return {
+              content: [{ type: "text" as const, text: [`❌ ${only.code ? `${only.code}: ` : ""}${only.error}`, ...machineLines(result), ...routed].join("\n") }],
+              details: result as unknown as Record<string, unknown>,
+              isError: true as unknown as boolean,
+            };
+          }
+          return {
+            content: [{ type: "text" as const, text: [...renderedLines(only.render), ...machineLines(result), ...routed].join("\n") }],
+            details: { ...only.render, rented: result.machines, plan: result.plan } as unknown as Record<string, unknown>,
+          };
+        }
         return await withFileMutationQueue(join(dir, "output", "current.json"), async () => {
           if (signal?.aborted) throw new Error("cancelled");
           const bar = renderProgressBar(Date.now());
@@ -1631,7 +1783,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             ...(params.profile ? { profile: params.profile } : {}),
             ...(params.label ? { label: params.label } : {}),
             ...(hosts?.length
-              ? { render: sharedRenderer({ ...remote, hosts, speedsFile: process.env.AVG_RENDER_SPEEDS || join(LIBRARY_ROOT, ".render", "render-speeds.json"), ...(params.assembleOn ? { assembleOn: params.assembleOn.trim() } : {}) }) }
+              ? { render: sharedRenderer({ ...remote, hosts, speedsFile, ...(assembleOn ? { assembleOn } : {}) }) }
               // A named engine draws only the seconds this machine's cache lacks,
               // and this machine joins them: a correction redraws its seconds there.
               : host && host !== "auto"
@@ -1669,6 +1821,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           return { content: [{ type: "text" as const, text: lines.join("\n") }], details: render as unknown as Record<string, unknown> };
         });
       } catch (err) {
+        // a rented machine without the operator's cap: the estimate and the cap to ask for, nothing started
+        const waiting = approvalAnswer(err);
+        if (waiting) return waiting;
         const e = err as { message?: string; code?: string; problems?: Array<{ code: string; message: string; path?: string }> };
         const problems = (e.problems ?? []).map((p) => `  - ${p.code}${p.path ? ` at ${p.path}` : ""}: ${p.message}`);
         return {

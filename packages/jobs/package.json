@@ -1,0 +1,25 @@
+{
+  "name": "@av/jobs",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "A tool declared once as a job: its install recipe, inputs, typed params, command, outputs and final step, checked so that no value runs as code, and run unit by unit on any executor @av/machines reaches (here, a fixed workstation or a rented machine), in lanes sized on the machine, with its files streamed both ways. Knows nothing about episodes or the studio.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test"
+  },
+  "dependencies": {
+    "@av/machines": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.0"
+  }
+}

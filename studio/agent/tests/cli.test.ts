@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { SessionState } from "../mcp/state.js";
@@ -49,6 +49,38 @@ describe("sergio", () => {
     const out = sergio(["paint"]);
     expect(out.status).toBe(2);
     expect(out.stderr).toContain("sergio mcp");
+  });
+
+  it("lists machines in its help, and answers a wrong machines subcommand with that command's usage", () => {
+    expect(sergio(["help"]).stdout).toContain("sergio machines");
+    const out = sergio(["machines", "paint"]);
+    expect(out.status).toBe(2);
+    expect(out.stderr).toContain("sergio machines: no subcommand paint");
+    expect(out.stderr).toContain("sergio machines delete-retired <machine> [--include-kept]");
+  });
+
+  it("machines runs on the studio folder's library: nothing rented in a new one, and a build waits for the operator's cap, nothing started", () => {
+    // no cloud reachable: no aws CLI on PATH, no keys; a build that is not approved asks no provider anyway
+    const env = { PATH: dirname(process.execPath), SERGIO_STUDIO_DIR: dir };
+    const empty = sergio(["machines", "--json"], env);
+    expect(empty.status).toBe(0);
+    expect(JSON.parse(empty.stdout)).toMatchObject({ leases: [], instances: [], unsettled: [], retired: [], problems: [] });
+
+    mkdirSync(join(dir, "library", ".render"), { recursive: true });
+    writeFileSync(join(dir, "library", ".render", "machines.json"), JSON.stringify({
+      machines: {
+        "cloud-render": {
+          provision: { provider: "aws", type: "c8a.24xlarge", market: "spot", image: "auto", region: "us-east-1", user: "ubuntu", securityGroups: ["sg-0abc"], maxPerHour: 2 },
+          roles: { remotion: {} },
+        },
+      },
+    }));
+    const asked = sergio(["machines", "build-image", "cloud-render"], env);
+    expect(asked.status).toBe(2);
+    expect(asked.stdout).toMatch(/^Nothing was started: building cloud-render's Remotion image takes about 15 min and \$0\.50/);
+    expect(asked.stdout).toContain("  sergio machines build-image cloud-render --approved-usd=0.73\n");
+    expect(existsSync(join(dir, "library", ".render", "spend"))).toBe(false);
+    expect(existsSync(join(dir, "library", ".render", "leases"))).toBe(false);
   });
 
   it("runs Claude Code's prompt hook against the project it is given", () => {

@@ -66,6 +66,8 @@ jobs:
   modules:
     name: ${{ matrix.module }}
     runs-on: ubuntu-latest
+    # The slowest module takes about two minutes: a test left hanging fails here, not at GitHub's six hours.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +81,7 @@ jobs:
           - packages/video-composer
           - packages/remotion-composer
           - packages/machines
+          - packages/jobs
           - packages/render-worker
           - packages/strudel
           - studio/contracts
