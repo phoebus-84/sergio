@@ -23,6 +23,7 @@ import {
 } from "@studio/contracts/src/layout.mjs";
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
+import { isSessionRecord } from "../agent/session-record.js";
 import {
   recordRevision,
   listRevisions,
@@ -130,6 +131,7 @@ const fail = (reply: FastifyReply, status: number, error: string, message: strin
 /** Names that are never content and are hidden from listings. */
 const HIDDEN = new Set([".DS_Store", ".workspace", ".revisions"]);
 
+
 export interface Listing {
   entries: FileEntry[];
   /** How many entries the .uiignore rules matched (a folder counts once, not its contents). */
@@ -158,7 +160,7 @@ export async function listDirectory(
       return;
     }
     for (const entry of entries) {
-      if (HIDDEN.has(entry.name)) continue;
+      if (HIDDEN.has(entry.name) || isSessionRecord(current, entry.name)) continue;
       const abs = path.join(current, entry.name);
       const rel = path.relative(levelDir, abs).split(path.sep).join("/");
       let stat;

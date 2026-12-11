@@ -5,12 +5,14 @@ import type { RuntimeClient } from "../runtime/client.js";
 import { collectHealth, gatewayHealth } from "../health/index.js";
 import { ErrorCode, GatewayError } from "../errors/index.js";
 import { canonicalizeRoots } from "../lib/roots.js";
+import { engineVersions } from "../lib/versions.js";
 import { registerWorkspaceRoutes } from "./workspace.js";
 import { registerProductionRoutes } from "./production.js";
 import { registerSeriesEpisodeRoutes } from "./series-episode.js";
 import type { PiRpcHealth } from "../rpc/health.js";
 import type { AdapterBridge } from "../rpc/adapter-bridge.js";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
+import { PI_NOT_WIRED } from "../rpc/process-manager.js";
 
 /**
  * Register all REST API routes.
@@ -96,7 +98,7 @@ export function registerRoutes(
           lastChecked: new Date().toISOString(),
         };
       },
-      pi: () => piHealth?.check() ?? { status: "unknown" as const, detail: "Pi RPC not yet wired (vsg-e57.6)", lastChecked: new Date().toISOString() },
+      pi: () => piHealth?.check() ?? { status: "unknown" as const, detail: PI_NOT_WIRED, lastChecked: new Date().toISOString() },
       adapter: () => adapterBridge?.check() ?? { status: "unknown" as const, detail: "Adapter bridge not yet wired (vsg-e57.9)", lastChecked: new Date().toISOString() },
     });
   });
@@ -105,13 +107,19 @@ export function registerRoutes(
   app.get("/", {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     schema: {
-      description: "Gateway API root. Returns version and available endpoints.",
+      description: "Gateway API root. Returns the API's version, the release of Sergio and the contracts it runs with, the libraries it serves, and its endpoints.",
       tags: ["meta"],
     } as any,
   }, async () => {
     return {
       service: "sergio-gateway",
+      // This API's version (docs/API.md), not the release of Sergio: that is
+      // `engine`, below.
       version: "0.1.0",
+      // The release of Sergio this gateway runs from, and the contracts it was
+      // built against: what a client compares with its own before it trusts
+      // what it reads here (ADR-0062).
+      ...engineVersions(),
       docs: "/docs",
       health: "/health",
       openapi: "/openapi.json",

@@ -1,0 +1,97 @@
+{
+  "AgentSessionPage": [
+    {
+      "unit": { "channel": "open-source-atlas", "series": "runtime-guides", "episode": "pipeline-runtime-tour", "level": "episode" },
+      "agent": { "backend": "claude", "label": "Claude" },
+      "state": "idle",
+      "session": { "sessionId": "claude-1765360800000-ab12", "createdAt": "2026-12-10T10:00:00.000Z", "lastActiveAt": "2026-12-10T10:00:16.500Z" },
+      "entries": [
+        { "id": "01M9FPAF800000000000000000", "at": "2026-12-10T10:00:00.000Z", "kind": "person", "text": "Make the opening shorter, and look at the script first.", "references": [{ "path": "artifacts/script.md" }] },
+        { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-start", "origin": "message", "answers": "01M9FPAF800000000000000000" },
+        { "id": "01M9FPAJ5R0000000000000002", "at": "2026-12-10T10:00:03.000Z", "kind": "agent", "text": "Reading the script.", "subagent": false },
+        { "id": "01M9FPAKMM0000000000000003", "at": "2026-12-10T10:00:04.500Z", "kind": "tool", "name": "Read", "toolUseId": "toolu_01" },
+        { "id": "01M9FPAN3G0000000000000004", "at": "2026-12-10T10:00:06.000Z", "kind": "tool-end", "toolUseId": "toolu_01", "failed": false },
+        { "id": "01M9FPAPJC0000000000000005", "at": "2026-12-10T10:00:07.500Z", "kind": "tool", "name": "mcp__pva__pva_journal", "toolUseId": "toolu_02" },
+        { "id": "01M9FPAR180000000000000006", "at": "2026-12-10T10:00:09.000Z", "kind": "tool-end", "toolUseId": "toolu_02", "failed": true },
+        { "id": "01M9FPASG40000000000000007", "at": "2026-12-10T10:00:10.500Z", "kind": "agent", "text": "The opening is now two sentences.", "subagent": false },
+        { "id": "01M9FPATZ00000000000000008", "at": "2026-12-10T10:00:12.000Z", "kind": "turn-end", "outcome": "done", "costUsd": 0.0123, "turns": 4 }
+      ],
+      "earlier": null
+    },
+    {
+      "unit": { "channel": "tide", "series": "010-shore", "episode": "020-close", "level": "shot" },
+      "agent": { "backend": "claude", "label": "Claude" },
+      "state": "working",
+      "session": { "sessionId": "claude-1765360800000-cd34", "createdAt": "2026-12-10T10:00:00.000Z", "lastActiveAt": "2026-12-10T10:00:13.500Z" },
+      "entries": [
+        { "id": "01M9FPAWDW0000000000000009", "at": "2026-12-10T10:00:13.500Z", "kind": "turn-start", "origin": "review" },
+        { "id": "01M9FPAXWR0000000000000010", "at": "2026-12-10T10:00:15.000Z", "kind": "agent", "text": "A subagent is checking the take.", "subagent": true }
+      ],
+      "earlier": "01M9FPAWDW0000000000000009"
+    },
+    {
+      "unit": { "channel": "tide", "series": "_", "episode": "_", "level": "film" },
+      "agent": { "backend": "pi", "label": "Pi" },
+      "state": "none",
+      "session": null,
+      "entries": [],
+      "earlier": null
+    },
+    {
+      "unit": { "channel": "tide", "series": "010-shore", "episode": "_", "level": "scene" },
+      "agent": { "backend": "claude", "label": "Claude" },
+      "state": "none",
+      "session": null,
+      "entries": [
+        { "id": "01M9FPAF800000000000000000", "at": "2026-12-10T10:00:00.000Z", "kind": "person", "text": "Stop there.", "references": [{ "unit": "tide/010-shore/020-close" }] },
+        { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-start", "origin": "message", "answers": "01M9FPAF800000000000000000" },
+        { "id": "01M9FPAJ5R0000000000000002", "at": "2026-12-10T10:00:03.000Z", "kind": "turn-end", "outcome": "stopped" },
+        { "id": "01M9FPAKMM0000000000000003", "at": "2026-12-10T10:00:04.500Z", "kind": "turn-start", "origin": "request" },
+        { "id": "01M9FPAN3G0000000000000004", "at": "2026-12-10T10:00:06.000Z", "kind": "turn-end", "outcome": "failed", "error": "error_max_turns" }
+      ],
+      "earlier": null
+    }
+  ],
+  "AgentMessageAnswer": [
+    {
+      "entry": { "id": "01M9FPAF800000000000000000", "at": "2026-12-10T10:00:00.000Z", "kind": "person", "text": "Make the opening shorter.", "references": [] },
+      "handedOver": true
+    },
+    {
+      "entry": { "id": "01M9FPAF800000000000000000", "at": "2026-12-10T10:00:00.000Z", "kind": "person", "text": "Make the opening shorter.", "references": [] },
+      "handedOver": false,
+      "failure": { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-end", "outcome": "failed", "error": "The agent's session could not start: no credentials" }
+    }
+  ],
+  "AgentStopAnswer": [
+    { "stopped": true },
+    { "stopped": false }
+  ],
+  "AgentMessage": [
+    { "text": "Make the opening shorter." },
+    { "text": "Compare these two.", "references": [{ "unit": "tide/010-shore/_" }, { "path": "artifacts/cut.json" }, { "path": "output" }] },
+    { "text": "Nothing in particular.", "references": [] }
+  ],
+  "AgentSessionQuery": [
+    {},
+    { "limit": 1 },
+    { "limit": 200, "before": "01M9FPAWDW0000000000000009" },
+    { "after": "01M9FPAF800000000000000000" }
+  ],
+  "AgentEntry": [
+    { "id": "01M9FPAF800000000000000000", "at": "2026-12-10T10:00:00.000Z", "kind": "person", "text": "Make the opening shorter.", "references": [{ "path": "artifacts/script.md" }, { "unit": "tide/_/_" }] },
+    { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-start", "origin": "message", "answers": "01M9FPAF800000000000000000" },
+    { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-start", "origin": "review" },
+    { "id": "01M9FPAJ5R0000000000000002", "at": "2026-12-10T10:00:03.000Z", "kind": "agent", "text": "Reading the script.", "subagent": false },
+    { "id": "01M9FPAKMM0000000000000003", "at": "2026-12-10T10:00:04.500Z", "kind": "tool", "name": "mcp__pva__pva_journal", "toolUseId": "toolu_01" },
+    { "id": "01M9FPAN3G0000000000000004", "at": "2026-12-10T10:00:06.000Z", "kind": "tool-end", "toolUseId": "toolu_01", "failed": false },
+    { "id": "01M9FPAPJC0000000000000005", "at": "2026-12-10T10:00:07.500Z", "kind": "turn-end", "outcome": "done", "costUsd": 0.01, "turns": 2 },
+    { "id": "01M9FPAR180000000000000006", "at": "2026-12-10T10:00:09.000Z", "kind": "turn-end", "outcome": "failed", "error": "error_during_execution" },
+    { "id": "01M9FPASG40000000000000007", "at": "2026-12-10T10:00:10.500Z", "kind": "turn-end", "outcome": "stopped" }
+  ],
+  "AgentSessionError": [
+    { "error": "UNIT_NOT_FOUND", "message": "There is no episode nowhere/runtime-guides/missing in the library.", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c11" },
+    { "error": "AGENT_NOT_WIRED", "message": "Pi cannot converse through the gateway: Pi RPC not yet wired (vsg-e57.6).", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c12" },
+    { "error": "BAD_REQUEST", "message": "The message is not one the session takes.", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c13", "details": { "problems": [{ "code": "pattern", "path": "$.text", "message": "must match pattern \"\\S\"" }] } }
+  ]
+}

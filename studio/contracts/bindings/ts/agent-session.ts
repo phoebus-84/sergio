@@ -1,0 +1,168 @@
+/**
+ * TypeScript bindings generated from agent-session.schema.json
+ * Schema: https://schemas.studio.video/v1alpha1/agent-session.schema.json
+ * Auto-generated — do not edit directly.
+ */
+
+export type EntryId = string;
+
+export type UnitKey = string;
+
+export type UnitLevel = "episode" | "film" | "scene" | "shot";
+
+export interface AgentUnit {
+  /** The channel, or the film. */
+  channel: string;
+  /** The series, or the film's scene; `_` for the film itself. */
+  series: string;
+  /** The episode, or the scene's shot; `_` for the scene or the film itself. */
+  episode: string;
+  level: UnitLevel;
+}
+
+export type UnitPath = string;
+
+export type AgentReference = {
+    unit: UnitKey;
+  } | {
+    path: UnitPath;
+  };
+
+export type MessageText = string;
+
+export interface PersonEntry {
+  id: EntryId;
+  /** When the gateway recorded it. */
+  at: string;
+  kind: "person";
+  text: MessageText;
+  /** What the message was sent about, in the order given; empty when it names nothing. */
+  references: AgentReference[];
+}
+
+export type TurnOrigin = "message" | "review" | "request";
+
+export interface TurnStartEntry {
+  id: EntryId;
+  at: string;
+  kind: "turn-start";
+  origin: TurnOrigin;
+  /** The person's entry this turn answers. Present when, and only when, a person's message started it. */
+  answers?: EntryId;
+}
+
+export interface AgentTextEntry {
+  id: EntryId;
+  at: string;
+  kind: "agent";
+  text: string;
+  /** Said by a subagent the agent started, not by the agent itself. */
+  subagent: boolean;
+}
+
+export interface ToolEntry {
+  id: EntryId;
+  at: string;
+  kind: "tool";
+  /** The tool as the agent named it (`mcp__pva__pva_journal`, `Read`). */
+  name: string;
+  /** The call's id, which its end names. */
+  toolUseId: string;
+}
+
+export interface ToolEndEntry {
+  id: EntryId;
+  at: string;
+  kind: "tool-end";
+  /** The call it ends, as its `tool` entry names it. */
+  toolUseId: string;
+  /** The tool answered with an error. */
+  failed: boolean;
+}
+
+export type TurnOutcome = "done" | "failed" | "stopped";
+
+export interface TurnEndEntry {
+  id: EntryId;
+  at: string;
+  kind: "turn-end";
+  outcome: TurnOutcome;
+  /** What the agent's backend says the session has cost so far, in US dollars, when it says. An estimate, not a bill. */
+  costUsd?: number;
+  /** The model's round trips in the turn, when the backend says. */
+  turns?: number;
+  /** Why it failed. Present when, and only when, the outcome is `failed`. */
+  error?: string;
+}
+
+export type AgentEntry = PersonEntry | TurnStartEntry | AgentTextEntry | ToolEntry | ToolEndEntry | TurnEndEntry;
+
+export type SessionState = "none" | "idle" | "working";
+
+export interface AgentBackendName {
+  backend: "pi" | "claude";
+  /** Its name as people read it. */
+  label: string;
+}
+
+export interface LiveSession {
+  sessionId: string;
+  createdAt: string;
+  lastActiveAt: string;
+}
+
+export interface AgentSessionQuery {
+  /** How many entries at most. */
+  limit?: number;
+  /** The page that ends just before this entry: what `earlier` named. */
+  before?: EntryId;
+  /** The entries that came after this one, oldest first, up to `limit`: to catch up after a missed event. */
+  after?: EntryId;
+}
+
+export interface AgentSessionPage {
+  unit: AgentUnit;
+  agent: AgentBackendName;
+  state: SessionState;
+  /** The live session; null when `state` is `none`. */
+  session: LiveSession | null;
+  /** Oldest first: the latest entries by default, else the page `before` or `after` asked for. A line of the record that cannot be read is left out. */
+  entries: AgentEntry[];
+  /** The id of this page's oldest entry, when the record holds entries older than it: ask `before` with it for the page before. Null when the page starts at the record's start, and for a page with no entry. */
+  earlier: EntryId | null;
+}
+
+export interface AgentMessage {
+  text: MessageText;
+  /** What it is about; none when absent. */
+  references?: AgentReference[];
+}
+
+export interface HandedOver {
+  entry: PersonEntry;
+  handedOver: true;
+}
+
+export interface NotHandedOver {
+  entry: PersonEntry;
+  handedOver: false;
+  failure: TurnEndEntry & {
+    outcome: "failed";
+  };
+}
+
+export type AgentMessageAnswer = HandedOver | NotHandedOver;
+
+export interface AgentStopAnswer {
+  stopped: boolean;
+}
+
+export type AgentSessionErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "AGENT_NOT_WIRED";
+
+export interface AgentSessionError {
+  error: AgentSessionErrorCode;
+  message: string;
+  correlationId: string;
+  /** What was wrong, when there is more to say: a body's problems, each with its path. */
+  details?: Record<string, unknown>;
+}

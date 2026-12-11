@@ -28,6 +28,7 @@ import {
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { EventBus, createEvent } from "../events/bus.js";
+import type { FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, UnitManifest } from "../contracts/types.js";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
 
 interface FilmRouteOptions {
@@ -64,11 +65,18 @@ function sendError(reply: FastifyReply, error: unknown): FastifyReply {
   throw error;
 }
 
-/** What the browser needs beside a node of the tree: where to fetch its files and its render. */
-function withUrls<T extends UnitNode<unknown>>(node: T): T & { url: string | null; renderUrl: string | null; posterUrl: string | null } {
+/**
+ * What the browser needs beside a node of the tree: where to fetch its files and its render.
+ *
+ * The manifest goes as its file holds it, whether or not it meets its schema
+ * (manifestProblems says where it does not), so the answer has it as any
+ * object, not as the manifest @studio/film types it.
+ */
+function withUrls<T extends UnitNode<unknown>>(node: T): Omit<T, "manifest"> & { manifest: UnitManifest; url: string; renderUrl: string | null; posterUrl: string | null } {
   const ref = { kind: "film" as const, ...node.ref };
   const inOutput = (file: string | null | undefined) => (file ? libraryUrlPath(ref, `output/${file.split("/output/").pop()}`) : null);
-  return { ...node, url: libraryUrlPath(ref), renderUrl: inOutput(node.render?.path), posterUrl: inOutput(node.render?.poster) };
+  // A unit's own path is null only for a reference with no film, which a node of the tree never is.
+  return { ...node, manifest: node.manifest as UnitManifest, url: libraryUrlPath(ref) ?? "", renderUrl: inOutput(node.render?.path), posterUrl: inOutput(node.render?.poster) };
 }
 
 function treeForBrowser(tree: FilmTree) {
@@ -104,9 +112,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   // ── The films, and what a film can be ──────────────────────────────────
 
-  app.get("/api/films", { schema: { description: "The library's films.", tags: ["films"] } as any }, async () => {
+  app.get("/api/films", { schema: { description: "The library's films.", tags: ["films"] } as any }, async (): Promise<FilmSummary[]> => {
     return listFilms(root).map((slug) => {
-      const { manifest } = readManifest<{ title?: string; logline?: string; format?: unknown }>(root, filmUnit(slug));
+      // As film.yaml holds them: this list does not check them against the
+      // film's schema, which the tree reports in its manifestProblems.
+      const { manifest } = readManifest<Partial<Pick<FilmSummary, "title" | "logline" | "format">>>(root, filmUnit(slug));
       return { slug, title: manifest?.title ?? slug, logline: manifest?.logline ?? null, format: manifest?.format ?? null };
     });
   });
@@ -159,11 +169,12 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       const { film } = request.params as { film: string };
       const tree = treeForBrowser(filmTree(root, film));
+      const answer = (rendering: RenderInProgress | null): FilmTreeAnswer => ({ ...tree, rendering });
       const render = running.get(film);
-      if (render) return { ...tree, rendering: { unit: render.key, quality: render.quality, startedAt: render.startedAt, progress: render.progress } };
+      if (render) return answer({ unit: render.key, quality: render.quality, startedAt: render.startedAt, progress: render.progress });
       // A render another process started (the agent's, a stage's): it holds the film's lease, and its progress is its own.
       const elsewhere = readRenderLease(root, film);
-      return { ...tree, rendering: elsewhere ? { unit: elsewhere.unit, quality: elsewhere.quality, startedAt: elsewhere.startedAt, progress: null } : null };
+      return answer(elsewhere ? { unit: elsewhere.unit, quality: elsewhere.quality, startedAt: elsewhere.startedAt, progress: null } : null);
     } catch (error) {
       return sendError(reply, error);
     }

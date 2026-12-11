@@ -201,6 +201,13 @@ export class EventStreamManager {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       schema: { description: "Server-Sent Events stream", tags: ["events"] } as any,
     }, async (request, reply) => {
+      // Written past Fastify, so the headers its hooks set on the reply are
+      // carried here: @fastify/cors's answer to this request's origin
+      // (Access-Control-Allow-Origin when it is allowed, Vary: Origin) is the
+      // one every other route gives (#182).
+      for (const [name, value] of Object.entries(reply.getHeaders())) {
+        if (value !== undefined) reply.raw.setHeader(name, value);
+      }
       reply.raw.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",

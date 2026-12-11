@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/agent-session.schema.json",
+  "title": "A unit's session with the agent, as the gateway keeps and serves it (ADR-0064)",
+  "description": "What a client reads and sends to converse with the agent about one production unit: an episode, or a film, a scene or a shot (ADR-0050). The gateway keeps the session's record, one AgentEntry a line, in the unit's journal/agent-session.jsonl (layout.mjs: AGENT_SESSION_PATH), and serves it through three routes under the unit (src/agent-session.mjs: AGENT_SESSION_ROUTES): GET …/agent/session answers an AgentSessionPage, POST …/agent/messages takes an AgentMessage and answers an AgentMessageAnswer, POST …/agent/stop answers an AgentStopAnswer; the three refuse with an AgentSessionError. Each entry the gateway appends is also published on the event stream's `pi` channel as `session-entry`, with the unit's key as `episodeSlug` and `{ entry }` as its data; the stream's envelope has no schema here (#183). These are answers and a record the gateway builds, not editorial artifacts: they carry no apiVersion or kind, are closed, and are versioned by the contracts version the gateway reports at GET / (ADR-0062, ADR-0063). Not recorded: a tool's input and output, streaming fragments, and anything a backend sends that the gateway does not know.",
+  "$defs": {
+    "EntryId": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "An entry's id: a ULID (Crockford base32, its first ten characters the time it was made). Unique within the unit's record, and increasing in the order the entries were appended, so ids compare as the entries are ordered."
+    },
+    "UnitKey": {
+      "type": "string",
+      "pattern": "^(?:(?!\\.\\.?(?:/|$))[^/\\\\\\u0000]+/){2}(?!\\.\\.?$)[^/\\\\\\u0000]+$",
+      "description": "A unit by its key, `channel/series/episode`: an episode of a channel, or `film/scene/shot` for a film's units with `_` naming the level itself (`film/_/_` the film, `film/scene/_` a scene). The key the event stream names a unit by (`episodeSlug`)."
+    },
+    "UnitLevel": {
+      "type": "string",
+      "enum": ["episode", "film", "scene", "shot"],
+      "description": "What the unit is: an episode of a channel's series, or a film, one of its scenes or one of their shots (ADR-0050)."
+    },
+    "AgentUnit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel", "series", "episode", "level"],
+      "description": "The unit whose session this is, by the three positions every route takes.",
+      "properties": {
+        "channel": { "type": "string", "minLength": 1, "description": "The channel, or the film." },
+        "series": { "type": "string", "minLength": 1, "description": "The series, or the film's scene; `_` for the film itself." },
+        "episode": { "type": "string", "minLength": 1, "description": "The episode, or the scene's shot; `_` for the scene or the film itself." },
+        "level": { "$ref": "#/$defs/UnitLevel" }
+      }
+    },
+    "UnitPath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![A-Za-z]:)(?!/)(?!(?:.*/)?\\.\\.(?:/|$))[^\\\\\\u0000]+$",
+      "description": "A file or a folder inside the unit, relative to the unit's folder and forward-slashed (`artifacts/script.md`). Never absolute and never through `..`. Not checked to exist."
+    },
+    "AgentReference": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["unit"],
+          "properties": { "unit": { "$ref": "#/$defs/UnitKey" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path"],
+          "properties": { "path": { "$ref": "#/$defs/UnitPath" } }
+        }
+      ],
+      "description": "What a message was sent about: a unit, by its key, or a path inside the unit the session belongs to."
+    },
+    "MessageText": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "What a person said, as they said it. Never blank."
+    },
+    "PersonEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "at", "kind", "text", "references"],
+      "description": "A person's message, recorded before the turn it asks for is handed to the agent.",
+      "properties": {
+        "id": { "$ref": "#/$defs/EntryId" },
+        "at": { "type": "string", "format": "date-time", "description": "When the gateway recorded it." },
+        "kind": { "const": "person" },
+        "text": { "$ref": "#/$defs/MessageText" },
+        "references": { "type": "array", "items": { "$ref": "#/$defs/AgentReference" }, "description": "What the message was sent about, in the order given; empty when it names nothing." }
+      }
+    },
+    "TurnOrigin": {
+      "type": "string",
+      "enum": ["message", "review", "request"],
+      "description": "What started a turn: a person's message through these routes (`message`), review activity on the unit — a thread opened, an operator's comment — (`review`), or another request the gateway handed the agent: a production prompt, a rerun to plan, an edited artifact (`request`)."
+    },
+    "TurnStartEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "at", "kind", "origin"],
+      "description": "The agent was handed a turn.",
+      "properties": {
+        "id": { "$ref": "#/$defs/EntryId" },
+        "at": { "type": "string", "format": "date-time" },
+        "kind": { "const": "turn-start" },
+        "origin": { "$ref": "#/$defs/TurnOrigin" },
+        "answers": { "$ref": "#/$defs/EntryId", "description": "The person's entry this turn answers. Present when, and only when, a person's message started it." }
+      },
+      "if": { "type": "object", "required": ["origin"], "properties": { "origin": { "const": "message" } } },
+      "then": { "type": "object", "required": ["answers"], "properties": { "answers": true } },
+      "else": { "type": "object", "properties": { "answers": false } }
+    },
+    "AgentTextEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "at", "kind", "text", "subagent"],
+      "description": "What the agent said: one whole message, never a streaming fragment.",
+      "properties": {
+        "id": { "$ref": "#/$defs/EntryId" },
+        "at": { "type": "string", "format": "date-time" },
+        "kind": { "const": "agent" },
+        "text": { "type": "string", "minLength": 1 },
+        "subagent": { "type": "boolean", "description": "Said by a subagent the agent started, not by the agent itself." }
+      }
+    },
+    "ToolEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "at", "kind", "name", "toolUseId"],
+      "description": "The agent called a tool. Its input is not recorded: it can hold secrets, and it can be large.",
+      "properties": {
+        "id": { "$ref": "#/$defs/EntryId" },
+        "at": { "type": "string", "format": "date-time" },
+        "kind": { "const": "tool" },
+        "name": { "type": "string", "minLength": 1, "description": "The tool as the agent named it (`mcp__pva__pva_journal`, `Read`)." },
+        "toolUseId": { "type": "string", "minLength": 1, "description": "The call's id, which its end names." }
+      }
+    },
+    "ToolEndEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "at", "kind", "toolUseId", "failed"],
+      "description": "A tool call ended. Its output is not recorded, for the same reasons as its input.",
+      "properties": {
+        "id": { "$ref": "#/$defs/EntryId" },
+        "at": { "type": "string", "format": "date-time" },
+        "kind": { "const": "tool-end" },
+        "toolUseId": { "type": "string", "minLength": 1, "description": "The call it ends, as its `tool` entry names it." },
+        "failed": { "type": "boolean", "description": "The tool answered with an error." }
+      }
+    },
+    "TurnOutcome": {
+      "type": "string",
+      "enum": ["done", "failed", "stopped"],
+      "description": "How a turn ended: the agent finished it (`done`), it ended on an error or could not be handed over (`failed`), or a person stopped it (`stopped`)."
+    },
+    "TurnEndEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "at", "kind", "outcome"],
+      "description": "A turn ended.",
+      "properties": {
+        "id": { "$ref": "#/$defs/EntryId" },
+        "at": { "type": "string", "format": "date-time" },
+        "kind": { "const": "turn-end" },
+        "outcome": { "$ref": "#/$defs/TurnOutcome" },
+        "costUsd": { "type": "number", "minimum": 0, "description": "What the agent's backend says the session has cost so far, in US dollars, when it says. An estimate, not a bill." },
+        "turns": { "type": "integer", "minimum": 0, "description": "The model's round trips in the turn, when the backend says." },
+        "error": { "type": "string", "minLength": 1, "description": "Why it failed. Present when, and only when, the outcome is `failed`." }
+      },
+      "if": { "type": "object", "required": ["outcome"], "properties": { "outcome": { "const": "failed" } } },
+      "then": { "type": "object", "required": ["error"], "properties": { "error": true } },
+      "else": { "type": "object", "properties": { "error": false } }
+    },
+    "AgentEntry": {
+      "oneOf": [
+        { "$ref": "#/$defs/PersonEntry" },
+        { "$ref": "#/$defs/TurnStartEntry" },
+        { "$ref": "#/$defs/AgentTextEntry" },
+        { "$ref": "#/$defs/ToolEntry" },
+        { "$ref": "#/$defs/ToolEndEntry" },
+        { "$ref": "#/$defs/TurnEndEntry" }
+      ],
+      "description": "One line of a unit's journal/agent-session.jsonl, as the gateway built it, and one entry of a page; `kind` says which."
+    },
+    "SessionState": {
+      "type": "string",
+      "enum": ["none", "idle", "working"],
+      "description": "Where the unit's live session stands: there is none (never started, ended, or the agent's backend cannot converse through the gateway), it waits (`idle`), or a turn is in progress (`working`)."
+    },
+    "AgentBackendName": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backend", "label"],
+      "description": "The agent the gateway runs (AVG_AGENT_BACKEND), as GET / names it.",
+      "properties": {
+        "backend": { "type": "string", "enum": ["pi", "claude"] },
+        "label": { "type": "string", "minLength": 1, "description": "Its name as people read it." }
+      }
+    },
+    "LiveSession": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessionId", "createdAt", "lastActiveAt"],
+      "description": "The live session's identity. A session ends when it has been idle long enough or the gateway stops; the record does not.",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastActiveAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "AgentSessionQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What GET …/agent/session takes in its query: the latest page by default, the page before an entry, or what came after one. `before` and `after` are not given together.",
+      "properties": {
+        "limit": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50, "description": "How many entries at most." },
+        "before": { "$ref": "#/$defs/EntryId", "description": "The page that ends just before this entry: what `earlier` named." },
+        "after": { "$ref": "#/$defs/EntryId", "description": "The entries that came after this one, oldest first, up to `limit`: to catch up after a missed event." }
+      },
+      "not": { "type": "object", "required": ["before", "after"], "properties": { "before": true, "after": true } }
+    },
+    "AgentSessionPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "agent", "state", "session", "entries", "earlier"],
+      "description": "GET …/agent/session: a page of the unit's session with the agent. A unit that is not there is answered 404 UNIT_NOT_FOUND, never an empty session.",
+      "properties": {
+        "unit": { "$ref": "#/$defs/AgentUnit" },
+        "agent": { "$ref": "#/$defs/AgentBackendName" },
+        "state": { "$ref": "#/$defs/SessionState" },
+        "session": { "oneOf": [{ "$ref": "#/$defs/LiveSession" }, { "type": "null" }], "description": "The live session; null when `state` is `none`." },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/AgentEntry" }, "description": "Oldest first: the latest entries by default, else the page `before` or `after` asked for. A line of the record that cannot be read is left out." },
+        "earlier": { "oneOf": [{ "$ref": "#/$defs/EntryId" }, { "type": "null" }], "description": "The id of this page's oldest entry, when the record holds entries older than it: ask `before` with it for the page before. Null when the page starts at the record's start, and for a page with no entry." }
+      }
+    },
+    "AgentMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "description": "POST …/agent/messages: what a person says to the agent about the unit. A blank text is refused 400 BAD_REQUEST.",
+      "properties": {
+        "text": { "$ref": "#/$defs/MessageText" },
+        "references": { "type": "array", "items": { "$ref": "#/$defs/AgentReference" }, "description": "What it is about; none when absent." }
+      }
+    },
+    "HandedOver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry", "handedOver"],
+      "description": "Answered 202: the message was recorded and handed to the unit's session as a turn (made if there was none).",
+      "properties": {
+        "entry": { "$ref": "#/$defs/PersonEntry" },
+        "handedOver": { "const": true }
+      }
+    },
+    "NotHandedOver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry", "handedOver", "failure"],
+      "description": "Answered 502: the message was recorded, and handing it to the agent failed (its session could not start, or refused it). The failed turn-end was recorded after it, so the record never holds a message as said and silently lost.",
+      "properties": {
+        "entry": { "$ref": "#/$defs/PersonEntry" },
+        "handedOver": { "const": false },
+        "failure": {
+          "allOf": [
+            { "$ref": "#/$defs/TurnEndEntry" },
+            { "type": "object", "required": ["outcome"], "properties": { "outcome": { "const": "failed" } } }
+          ]
+        }
+      }
+    },
+    "AgentMessageAnswer": {
+      "oneOf": [{ "$ref": "#/$defs/HandedOver" }, { "$ref": "#/$defs/NotHandedOver" }],
+      "description": "POST …/agent/messages: the person's entry, and whether the agent has the turn."
+    },
+    "AgentStopAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stopped"],
+      "description": "POST …/agent/stop: whether a turn was in progress and was stopped. When it was, the record has its turn-end with outcome `stopped`.",
+      "properties": {
+        "stopped": { "type": "boolean" }
+      }
+    },
+    "AgentSessionErrorCode": {
+      "type": "string",
+      "enum": ["BAD_REQUEST", "UNIT_NOT_FOUND", "AGENT_NOT_WIRED"],
+      "description": "Why a route of the session refused: the request is not one it takes (400: a blank text, a reference outside the unit, a query out of bounds), the unit is not in the library (404), or the agent's backend cannot converse through the gateway (503, the write and the stop only: Pi, until its RPC is wired)."
+    },
+    "AgentSessionError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error", "message", "correlationId"],
+      "description": "A refusal, in the gateway's error shape (errors/index.ts; #186 is about bringing every error to the contracts' envelope).",
+      "properties": {
+        "error": { "$ref": "#/$defs/AgentSessionErrorCode" },
+        "message": { "type": "string", "minLength": 1 },
+        "correlationId": { "type": "string", "minLength": 1 },
+        "details": { "type": "object", "description": "What was wrong, when there is more to say: a body's problems, each with its path." }
+      }
+    }
+  }
+}

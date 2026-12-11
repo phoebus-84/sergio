@@ -1,4 +1,5 @@
 import { readFileSync, existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { configSchema, resolveBindAddress, type Config } from "./schema.js";
 import { DEFAULTS } from "./defaults.js";
 
@@ -47,6 +48,24 @@ export function loadConfig(filePath?: string): Config {
   }
 
   return { ...cfg, host: resolved.host };
+}
+
+/**
+ * The configuration with the paths it names made absolute from `dir`: the
+ * token's file, the operator key's file and the library roots. A path that is
+ * already absolute is kept.
+ *
+ * `loadConfig` leaves them as written, for the process's working directory to
+ * resolve; `sergio gateway` reads them from the configuration file's folder,
+ * since it is run from wherever its caller happens to be.
+ */
+export function resolveConfigPaths(config: Config, dir: string): Config {
+  return {
+    ...config,
+    token: { ...config.token, file: resolve(dir, config.token.file) },
+    operatorKey: { ...config.operatorKey, file: resolve(dir, config.operatorKey.file) },
+    libraryRoots: config.libraryRoots.map((root) => resolve(dir, root)),
+  };
 }
 
 /** Structured configuration error. */

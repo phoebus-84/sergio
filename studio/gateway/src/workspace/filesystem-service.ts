@@ -9,7 +9,7 @@ import * as path from "node:path";
 import type { WorkspaceService } from "./service.js";
 // These live in the contracts module; service.ts imports them without
 // re-exporting, so take them from the source rather than through it.
-import type { ChannelSummary, SeriesSummary, EpisodeSummary, EpisodeDetail, EpisodeStatus } from "../contracts/types.js";
+import type { ChannelSummary, SeriesSummary, EpisodeSummary, EpisodeDetail, EpisodeStatus, EpisodeRender, EpisodeScene } from "../contracts/types.js";
 import { loadNarrationManifest } from "@studio/adapters";
 import {
   SERIES_CONTAINER,
@@ -207,13 +207,14 @@ export class FileSystemWorkspaceService implements WorkspaceService {
           const film = cutStatus(root, unit);
           const manifest = readManifest<{ title?: string }>(root, unit).manifest;
           const pick = film.final?.fresh ? film.final : film.preview?.fresh ? film.preview : film.final ?? film.preview;
-          let render: Record<string, unknown> | null = null;
+          let render: EpisodeRender | null = null;
           if (pick) {
             const file = path.join(epPath, "output", pick.path);
             try {
               const stat = await fs.stat(file);
               render = {
-                url: libraryUrlPath({ kind: "film", channel, series, episode }, `output/${pick.path}`),
+                // A pointer whose path leaves output/ is not reported (see cutStatus): this is never null.
+                url: libraryUrlPath({ kind: "film", channel, series, episode }, `output/${pick.path}`) ?? "",
                 file: path.basename(file), size: stat.size, generatedAt: stat.mtime.toISOString(),
                 renderId: pick.renderId, quality: pick.quality, fresh: pick.fresh,
               };
@@ -252,9 +253,11 @@ export class FileSystemWorkspaceService implements WorkspaceService {
           const narrationBySegment = new Map(
             canonicalNarration?.entries.map((entry) => [entry.segmentId, entry]) ?? [],
           );
-          const scenes = await Promise.all(rawScenes.map(async (scene: Record<string, unknown>, i: number) => {
-            const sid = (scene.id as string) || `s${i + 1}`;
-            const enriched: Record<string, unknown> = { ...scene };
+          const scenes = await Promise.all(rawScenes.map(async (scene, i): Promise<EpisodeScene> => {
+            const sid = scene.id || `s${i + 1}`;
+            let narration: EpisodeScene["narration"];
+            let asset: EpisodeScene["asset"];
+            let captions: EpisodeScene["captions"];
 
             // Canonical manifest first; legacy sidecar remains read-only compatibility.
             const canonicalEntry = narrationBySegment.get(sid);
@@ -264,7 +267,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
                 : path.join(epPath, canonicalEntry.wavPath);
               let wavStat: import("node:fs").Stats | null = null;
               try { wavStat = await fs.stat(wavPath); } catch {}
-              enriched.narration = {
+              narration = {
                 segmentId: canonicalEntry.segmentId,
                 file: path.basename(canonicalEntry.wavPath),
                 url: urlFor(canonicalEntry.wavPath),
@@ -284,7 +287,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
                 const wavPath = path.join(epPath, "artifacts", "narration", `${sid}.wav`);
                 let wavStat: import("node:fs").Stats | null = null;
                 try { wavStat = await fs.stat(wavPath); } catch {}
-                enriched.narration = {
+                narration = {
                   file: `${sid}.wav`,
                   url: urlFor(`artifacts/narration/${sid}.wav`),
                   durationSeconds: (narMeta.duration_sec as number) ?? scene.durationSeconds ?? 0,
@@ -297,7 +300,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
                   size: wavStat ? wavStat.size : null,
                 };
               } catch {
-                enriched.narration = null;
+                narration = null;
               }
             }
 
@@ -311,7 +314,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
               const imageExts = ["jpg", "jpeg", "png", "webp"];
               const videoExts = ["mp4", "webm"];
 
-              let foundAsset: Record<string, unknown> | null = null;
+              let foundAsset: EpisodeScene["asset"] = null;
 
               // Check video first (preferred for terminal demo scenes)
               for (const ext of videoExts) {
@@ -349,29 +352,27 @@ export class FileSystemWorkspaceService implements WorkspaceService {
                   if (foundAsset) break;
                 }
               }
-              enriched.asset = foundAsset;
+              asset = foundAsset;
             } catch {
-              enriched.asset = null;
+              asset = null;
             }
 
             // Captions: parse SRT for this scene's segments
             try {
               const srtPath = path.join(epPath, "artifacts", "captions.srt");
               const srtRaw = await fs.readFile(srtPath, "utf-8");
-              const captions = parseSrtForScene(
+              const found = parseSrtForScene(
                 srtRaw,
                 (scene.startSeconds as number) || 0,
                 (scene.durationSeconds as number) || 0,
               );
-              enriched.captions = captions.length > 0 ? { segments: captions, count: captions.length } : null;
+              captions = found.length > 0 ? { segments: found, count: found.length } : null;
             } catch {
-              enriched.captions = null;
+              captions = null;
             }
 
-            // Transition: from scene definition
-            enriched.transition = (scene as any).transition ?? null;
-
-            return enriched;
+            // Transition: from scene definition. Curated fields pass through untouched.
+            return { ...scene, narration, asset, captions, transition: scene.transition ?? null };
           }));
 
           // ── Render deliverable ──
@@ -383,7 +384,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
           // have a finished film that this scan never saw — the studio showed
           // "no render" for a delivered episode. Honour the pointer first, and
           // fall back to the flat scan and the legacy `artifacts/final.mp4`.
-          let render: Record<string, unknown> | null = null;
+          let render: EpisodeRender | null = null;
           try {
             const statRender = async (relative: string): Promise<{ p: string; url: string; mtime: number } | null> => {
               try {
@@ -427,7 +428,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
           // Rigged-vector episodes have one continuous animated clip rather than
           // per-scene images; each beat still previews the current render.
           if (render) {
-            for (const scene of scenes as Array<Record<string, any>>) {
+            for (const scene of scenes) {
               if (!scene.asset && scene.kind === "animation") {
                 scene.asset = { kind: "video", url: render.url, file: render.file, size: render.size, generatedAt: render.generatedAt };
               }
@@ -438,7 +439,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
           let qaReport: Record<string, unknown> | null = null;
           const reportPaths = [path.join(epPath, "artifacts", "qa-report.json")];
           if (render) {
-            reportPaths.push(path.join(epPath, "output", `${path.basename(render.file as string, ".mp4")}.report.json`));
+            reportPaths.push(path.join(epPath, "output", `${path.basename(render.file, ".mp4")}.report.json`));
           }
           for (const rp of reportPaths) {
             try { qaReport = JSON.parse(await fs.readFile(rp, "utf-8")) as Record<string, unknown>; break; } catch { /* try next */ }

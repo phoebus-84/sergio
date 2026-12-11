@@ -37,6 +37,34 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `capability-binding.schema.json` | Concrete provider binding records (frozen in pipeline snapshots) |
 | `editorial-artifact.schema.json` | Editorial artifacts (brief, script, tape, etc.) |
 | `asset.schema.json` | Media asset metadata |
+| `library-answers.schema.json` | What the gateway answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree, one definition per route (ADR-0063); `validateLibraryAnswer` and `LIBRARY_ROUTES` in `src/library-answers.mjs` |
+| `agent-session.schema.json` | A unit's session with the agent: each entry of the record the gateway keeps in the unit's `journal/agent-session.jsonl` (a person's message, a turn's start and end, what the agent said, a tool called and ended), and the answers and the body of the routes that read it, send a message and stop a turn (ADR-0064); `validateAgentSession`, `AGENT_SESSION_ROUTES` and `PAGE_LIMIT` in `src/agent-session.mjs` |
+
+## The gateway's answers about the library
+
+`src/library-answers.mjs` (ADR-0063) names, for each route that lists the
+library or draws a film, the definition of `library-answers.schema.json` its
+answer is (`LIBRARY_ROUTES`), and `validateLibraryAnswer(answer, doc)` holds
+an answer to it. The gateway's tests hold its answers to these definitions; a
+client holds what it receives to them at its edge. They are answers, not
+records a library keeps: no `apiVersion` or `kind`, versioned by the
+contracts version the gateway reports at `GET /` (ADR-0062). What the gateway
+builds is closed; what it copies whole from a library file without reading it
+(a QA report, a manifest in the tree, the curated fields of an episode's
+scenes) is open.
+
+## A unit's session with the agent
+
+`src/agent-session.mjs` (ADR-0064) names the answer of each route of a unit's
+session with the agent (`AGENT_SESSION_ROUTES`), the body the message route
+takes (`AGENT_SESSION_BODIES`), the bounds of a page (`PAGE_LIMIT`), and
+`validateAgentSession(definition, doc)` holds a document to one of
+`AGENT_SESSION_DEFINITIONS`: an answer, the message, the read's query, one
+`AgentEntry` of the record, or a refusal. The record is the gateway's, one
+entry a line in the unit's `journal/agent-session.jsonl` (`AGENT_SESSION_PATH`
+in `src/layout.mjs`); an entry is closed, so a tool's input or output has no
+place in it. Like the library's answers, these carry no `apiVersion` or
+`kind`.
 
 ## Series templates
 
