@@ -265,7 +265,7 @@ export const APPROVED_USD_DESCRIPTION = "the cap in USD the operator approved fo
 export const APPROVED_USD_PARAM = Type.Optional(Type.Number({
   exclusiveMinimum: 0,
   description: `${APPROVED_USD_DESCRIPTION[0]!.toUpperCase()}${APPROVED_USD_DESCRIPTION.slice(1)}. Only a rented machine needs it (a fixed workstation or local costs nothing per run); ` +
-    "without it, or under the estimate, nothing is started and the answer gives the estimate and the cap to ask for. A settings default may choose a rented machine, never approve it",
+    "without it, or under the estimate and the machine's stop, nothing is started and the answer gives the estimate and the cap to ask for. A settings default may choose a rented machine, never approve it",
 }));
 
 /** Why a rented run did not start, and what to ask the operator: the tool's answer, not an error. */
@@ -317,7 +317,7 @@ export function rentedApproval(estimates: readonly RentedEstimate[], approvedUsd
     `the cap to ask for is $${cap.usd.toFixed(2)} (the machine is stopped once that is spent, after ${cap.seconds} s at most)`;
   const next = given === undefined
     ? `Nothing was reserved or started: ${said}. Tell the operator the estimate and the cap; once they approve, call again with the same arguments and approvedUsd set to the cap they approved (at least $${leastSaid}: the estimate and the machine's stop).`
-    : `Nothing was reserved or started: approvedUsd $${given} is under the estimate. ${said[0]!.toUpperCase()}${said.slice(1)}. Ask the operator for a cap of at least $${leastSaid} (the estimate and the machine's stop), then call again with approvedUsd set to it.`;
+    : `Nothing was reserved or started: approvedUsd $${given} is under $${leastSaid}, the estimate and the machine's stop. ${said[0]!.toUpperCase()}${said.slice(1)}. Ask the operator for a cap of at least $${leastSaid} (the estimate and the machine's stop), then call again with approvedUsd set to it.`;
   return {
     started: false, approval: given === undefined ? "needed" : "under-the-estimate", machine, pricePerHour: first.pricePerHour,
     ...(estimates.length > 1 ? { machines: estimates.length } : {}), estimate, cap, ...(given !== undefined ? { approvedUsd: given } : {}), next,

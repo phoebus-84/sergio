@@ -379,6 +379,8 @@ describe("every rented run goes through one door: budget before, real cost after
     // the estimate alone is not enough: the machine would be stopped before the work it estimates is done
     const estimateOnly = await run(0.05).catch((e: unknown) => e);
     expect((estimateOnly as RentedApprovalNeeded).answer).toMatchObject({ approval: "under-the-estimate", approvedUsd: 0.05 });
+    // said as what it is: the estimate itself, short of the stop, not "under the estimate"
+    expect((estimateOnly as Error).message).toMatch(/approvedUsd \$0\.05 is under \$0\.10, the estimate and the machine's stop/);
     expect(rp.pods.size).toBe(0);
     const budget = await ledger();
     expect(budget.rentedMachines).toHaveLength(0);

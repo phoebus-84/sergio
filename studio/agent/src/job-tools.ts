@@ -687,7 +687,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
       "not the studio's) that is its own bash with the operator's rights and no sandbox: the first call answers what would run here instead of running, " +
       "show the operator the declaration and call again with approvedLocalShell once they agree. A bare name runs the studio's job of that name; " +
       "a library job named like one runs only by its path. Name a rented machine only when the operator asked for one. A rented machine (named by the call " +
-      "or chosen by a setting) starts only with approvedUsd: without it, or under the estimate, the answer is the estimate and the cap to ask the operator for, " +
+      "or chosen by a setting) starts only with approvedUsd: without it, or under the estimate and the machine's stop, the answer is the estimate and the cap to ask the operator for, " +
       "and nothing is reserved or started.",
     parameters: Type.Object({
       action: Type.Optional(StringEnum(["run", "plan", "status", "cancel"] as const, { description: "run (default), plan (only the options, nothing runs), status or cancel (of a runId)" })),

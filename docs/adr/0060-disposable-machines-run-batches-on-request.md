@@ -128,7 +128,8 @@ sergio machines [list]                       leases, instances the providers lis
 sergio machines stop <lease>                 delete a lease's machine and settle its real cost
 sergio machines image <machine>              whether the prepared Remotion image matches; what a build costs
 sergio machines build-image <machine> --approved-usd=<cap>
-                                             without the cap, or under the estimate: the estimate, nothing started
+                                             without the cap, or under the estimate and its stop: the cap to ask
+                                             for, nothing started
 sergio machines delete-retired <machine> [--include-kept]
                                              delete the retired images this computer built that still bill
 ```

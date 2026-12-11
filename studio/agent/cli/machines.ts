@@ -41,7 +41,7 @@ export const USAGE = `Usage:
                                               what a build would take and cost, and the cap to give
   sergio machines build-image <machine> --approved-usd=<n>
                                               build or refresh it within that cap (without it, or
-                                              under the estimate: the estimate and the cap, nothing started)
+                                              under the estimate and the builder's stop: the estimate and the cap, nothing started)
   sergio machines delete-retired <machine> [--include-kept]
                                               delete the retired images this computer built
   --json on any of them prints the JSON object instead of text
@@ -219,7 +219,7 @@ function imageAnswerText(i: ImageAnswer): string {
 function buildText(b: BuildOutcome): string {
   if (b.action === "use") return imageAnswerText(b).replace(/: starts boot from it\./, ": nothing to build.");
   if (b.action === "approve") {
-    const given = b.approvedUsd !== undefined ? `--approved-usd=${b.approvedUsd} is under the estimate. ` : "";
+    const given = b.approvedUsd !== undefined ? `--approved-usd=${b.approvedUsd} is under the estimate and the builder's stop. ` : "";
     return `Nothing was started: ${given}building ${b.machine}'s Remotion image takes about ${duration(b.estimate.seconds)} and ${money(b.estimate.usd)} (${b.estimate.basis}) at up to $${b.pricePerHour}/h, ` +
       `then ${money(b.monthly)} a month while it is kept.\nThe cap to give: ${money(b.cap.usd)} (the builder is stopped once it is spent, after ${duration(b.cap.seconds)} at most):\n  ${b.next}\n`;
   }

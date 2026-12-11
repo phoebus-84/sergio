@@ -258,10 +258,12 @@ Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
   `pva_comfyui_run`, `pva_synthesize_speech` with `qwen`, `pva_compose_video`,
   `pva_compose_videos`, `pva_run_job`) takes `approvedUsd`, and the operator's
   `sergio machines build-image` takes `--approved-usd`: the cap in USD the operator approved for this run, after
-  being told the estimate and the cap. Without it, or under the estimate,
+  being told the estimate and the cap. Without it, or under the estimate and
+  the stop after it (three minutes, billed until the machine is shown deleted),
   nothing is reserved or started: the answer (not an error) gives the machine,
   its price per hour, the estimate and the cap to ask for (the estimate and a
-  quarter, at least the start, the overhead and five minutes). The approved cap
+  quarter, at least the start, the overhead and five minutes, then the stop).
+  The machine's time limit is what the cap buys less that stop. The approved cap
   is the run's ceiling: it is reserved in the unit's budget (lowered to what the
   budget has left, refused when even the estimate does not fit), and the
   machine's time limit is what it buys at the machine's `maxPerHour`, at most a
