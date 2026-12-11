@@ -5,6 +5,36 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.5.0](https://github.com/phoebus-84/sergio/compare/v0.4.2...v0.5.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **composer:** the application keeps only generic kits; the 16:9 lesson format's kits are retired ([#162](https://github.com/phoebus-84/sergio/issues/162))
+
+### Added
+
+* **contracts:** the library's listing and a film's tree have schemas, and /events answers a page of another origin ([#197](https://github.com/phoebus-84/sergio/issues/197)) ([b9145bc](https://github.com/phoebus-84/sergio/commit/b9145bc47df6ad135f4c728a0f2f142cc8ed0b84))
+* **gateway:** a client reads a unit's session with the agent, writes to it and stops it ([#188](https://github.com/phoebus-84/sergio/issues/188)) ([#204](https://github.com/phoebus-84/sergio/issues/204)) ([7856edc](https://github.com/phoebus-84/sergio/commit/7856edc445a98d3d1b52a6c012957aef79c1474b))
+* **install:** install on Windows in Git Bash, measured on each system ([#163](https://github.com/phoebus-84/sergio/issues/163)) ([3a6bc98](https://github.com/phoebus-84/sergio/commit/3a6bc98cb6ad630172e13975e64d0629cf907555))
+* **release:** the engine is packaged for each system, and attached to a release by hand ([#168](https://github.com/phoebus-84/sergio/issues/168)) ([8c2df89](https://github.com/phoebus-84/sergio/commit/8c2df893e830a274452a6623bddaf9718c9194f5))
+* rented machines run whole batches on request, only within the cost cap the operator approved ([#180](https://github.com/phoebus-84/sergio/issues/180)) ([16c2be7](https://github.com/phoebus-84/sergio/commit/16c2be79b72320276f77efe41b3bd6d21ef59edb))
+
+
+### Fixed
+
+* characters stand after two clips in a row and turn their heads in the picture, a release keeps every clip as it was played, and a quad model can be rigged ([#174](https://github.com/phoebus-84/sergio/issues/174)) ([aa11d4d](https://github.com/phoebus-84/sergio/commit/aa11d4dbb770b74cf40a614b1354611ad84d5582))
+
+
+### Documentation
+
+* the README links the studio in 95 seconds ([#175](https://github.com/phoebus-84/sergio/issues/175)) ([90cbbf1](https://github.com/phoebus-84/sergio/commit/90cbbf1ef0d6dd7fb70764cdb678c59fe530c930))
+
+
+### Refactoring
+
+* **composer:** the application keeps only generic kits; the 16:9 lesson format's kits are retired ([#162](https://github.com/phoebus-84/sergio/issues/162)) ([373f5e3](https://github.com/phoebus-84/sergio/commit/373f5e3babca27d27ba9d5ee328cae09ecbe0839))
+
 ## [0.4.2](https://github.com/phoebus-84/sergio/compare/v0.4.1...v0.4.2) (2026-12-03)
 
 The documentation starts where a person does: with the one-line installer.
