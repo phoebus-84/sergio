@@ -91,11 +91,25 @@ async function resolveArtifactPath(
 }
 
 /**
+ * The revision an `If-Match` names: bare, quoted as an ETag (`"…"`) or weak
+ * and quoted (`W/"…"`), one and the same; `*` as it is (whatever is there,
+ * but something); undefined for none. A quoted revision used to be compared
+ * with its quotes, and refused 409 whatever the file held.
+ */
+export function revisionInIfMatch(header: string | undefined): string | undefined {
+  const value = header?.trim();
+  if (!value) return undefined;
+  const tag = /^(?:W\/)?"([^"]*)"$/.exec(value);
+  return tag ? tag[1] || undefined : value;
+}
+
+/**
  * Write a file's text through `PUT …/file/*`, at any level, as `PUT
  * {level}/files` writes it (#211): the episode's route kept no revision of
  * what it replaced and refused in a shape of its own, and the channel's and
  * the series' ignored If-Match and wrote in place. `If-Match` is the revision
- * read; `*`, or none, writes whatever is there.
+ * read; `*` writes over whatever is there, refused when nothing is; none
+ * writes or creates.
  */
 async function putText(
   reply: FastifyReply,
@@ -110,7 +124,7 @@ async function putText(
   if (typeof content !== "string") {
     return reply.status(400).send({ error: "BAD_REQUEST", message: "content is a string: the file's text", correlationId: randomUUID() });
   }
-  const expected = ifMatch && ifMatch !== "*" ? ifMatch : undefined;
+  const expected = revisionInIfMatch(ifMatch);
   const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), expected, limit);
   if (result.outcome === "too-large") return refuseTooLarge(reply, filePath, result.size, result.limit);
   if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);

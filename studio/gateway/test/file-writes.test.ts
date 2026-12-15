@@ -194,6 +194,35 @@ describe("a text file written through either route (#211)", () => {
     ]);
   });
 
+  describe("If-Match on PUT …/file/*", () => {
+    const put = (level: LevelName, path: string, content: string, ifMatch: string) =>
+      fetch(`${base}${LEVELS[level].prefix}/file/${path}`, { method: "PUT", headers: { ...json(), "if-match": ifMatch }, body: JSON.stringify({ content }) });
+
+    for (const level of Object.keys(LEVELS) as LevelName[]) {
+      it(`takes at the ${level} the revision bare, quoted or weak and quoted as one`, async () => {
+        await ROUTES["file/*"](level, "tag.md", "one");
+        const quoted = await put(level, "tag.md", "two", `"${revisionOf("one")}"`);
+        expect(quoted.status).toBe(200);
+        const weak = await put(level, "tag.md", "three", `W/"${revisionOf("two")}"`);
+        expect(weak.status).toBe(200);
+        const stale = await put(level, "tag.md", "four", `"${revisionOf("one")}"`);
+        expect(stale.status).toBe(409);
+        expect((await stale.json()).details).toEqual({ path: "tag.md", expectedRevision: revisionOf("one"), currentRevision: revisionOf("three") });
+        expect(await fs.readFile(onDisk(level, "tag.md"), "utf-8")).toBe("three");
+      });
+
+      it(`takes at the ${level} * as whatever is there, refusing a file that is not`, async () => {
+        const missing = await put(level, "star.md", "new", "*");
+        expect(missing.status).toBe(409);
+        expect((await missing.json()).details).toEqual({ path: "star.md", expectedRevision: "*", currentRevision: null });
+        await expect(fs.stat(onDisk(level, "star.md"))).rejects.toThrow();
+        await ROUTES["file/*"](level, "star.md", "there");
+        expect((await put(level, "star.md", "over", "*")).status).toBe(200);
+        expect(await fs.readFile(onDisk(level, "star.md"), "utf-8")).toBe("over");
+      });
+    }
+  });
+
   it("answers file/* as before, with what it replaced", async () => {
     const first = await ROUTES["file/*"]("episode", "a.md", "one");
     expect(await first.json()).toMatchObject({ path: "a.md", revision: revisionOf("one"), size: 3, previousRevision: null });

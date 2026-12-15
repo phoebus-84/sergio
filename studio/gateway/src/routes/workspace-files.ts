@@ -173,6 +173,11 @@ export interface Stale {
 /** A refusal when the file is not at `expected`; null when it is, or nothing is expected. */
 async function staleAgainst(target: string, expected: string | undefined): Promise<Stale | null> {
   if (!expected) return null;
+  // `*`: whatever is there, but something is (If-Match: *).
+  if (expected === "*") {
+    const there = await fs.stat(target).then(() => true, () => false);
+    return there ? null : { message: "No file to write over: * asks for one that is there", currentRevision: null };
+  }
   let actual: string;
   try {
     actual = computeRevision(await fs.readFile(target));
