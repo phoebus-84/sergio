@@ -3,8 +3,8 @@
 // that it goes on saying it of a file once that file was replaced by a
 // rename, as an atomic save does (#240).
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, watch as fsWatch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -157,5 +157,33 @@ describe("the library's watcher", () => {
     await pathsUntilSentinel();
     writeFileSync(join(root, "lessons/series/physics/episodes/tides/artifacts/script.md"), "once");
     expect(await pathsUntilSentinel()).toEqual(["lessons/series/physics/episodes/tides/artifacts/script.md written"]);
+  });
+
+  it("says once, and how many, when the system runs out of watches for folders, and still starts", async () => {
+    // A system with no watch to spare below the root: as Linux answers once fs.inotify.max_user_watches is spent.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const spent = new WorkspaceWatcher(bus, {
+      root, debounceMs: 30,
+      watch: ((dir: string, listener: never) => {
+        if (dir !== root) throw Object.assign(new Error("ENOSPC: System limit for number of file watchers reached"), { code: "ENOSPC" });
+        return fsWatch(dir, listener);
+      }) as never,
+    });
+    try {
+      await spent.start();
+      expect(warn).toHaveBeenCalledTimes(1);
+      const message = String(warn.mock.calls[0]![0]);
+      // tide, its scenes and shots, the folders of each, and the series' tree: all below the root.
+      expect(message).toMatch(/\d+ folders? of the library (?:is|are) not watched/);
+      expect(message).toContain("fs.inotify.max_user_watches");
+      expect(Number(/(\d+) folders?/.exec(message)![1])).toBeGreaterThan(5);
+      // The root is still watched.
+      writeFileSync(join(root, "top.md"), "heard");
+      await heard("top.md", "written");
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      await spent.stop();
+      warn.mockRestore();
+    }
   });
 });
