@@ -7,7 +7,7 @@
 import type { EntryId, UnitKey, AgentEntry } from "./agent-session";
 import type { StageState, RenderQuality } from "./library-answers";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | CutChanged | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | ClaudeTurnStarted | ClaudeSessionReady | ClaudeMessage | ClaudeToolStarted | ClaudeToolEnded | ClaudeTurnCancelled | ClaudeTurnEnded | ClaudeError | UiRequest | PiEvent | PiStderr;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | CutChanged | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | ClaudeTurnStarted | ClaudeSessionReady | ClaudeMessage | ClaudeToolStarted | ClaudeToolEnded | ClaudeTurnCancelled | ClaudeTurnEnded | ClaudeError | UiRequest | PiEvent | PiStderr;
 
 export type EventId = string;
 
@@ -66,6 +66,22 @@ export interface ClaimLapsedData {
   expiresAt?: Timestamp;
   /** The stage's state now: `failed` while the lapse is the last word on it. */
   newState: StageState;
+  /** The unit's last position alone, as a stage's event carries it. */
+  episode: string;
+}
+
+export interface TakeSelectedData {
+  unit: UnitKey;
+  /** The stage, as the unit's pipeline names it. */
+  stageId: string;
+  /** The attempt whose outputs the stage now stands on. */
+  attempt: number;
+  /** The one it stood on, null for none. */
+  previousAttempt: number | null;
+  /** Who chose it: `policy` for a completion that selected itself. */
+  origin: "human" | "agent" | "policy";
+  /** The operator chose it: a later attempt is kept as a candidate and does not replace it. */
+  locked: boolean;
   /** The unit's last position alone, as a stage's event carries it. */
   episode: string;
 }
@@ -393,6 +409,17 @@ export interface StageClaimLapsed {
   "type": "stage.claim-lapsed";
   timestamp: Timestamp;
   data: ClaimLapsedData;
+  /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface StageTakeSelected {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "stage.take-selected";
+  timestamp: Timestamp;
+  data: TakeSelectedData;
   /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
   episodeSlug: string;
 }

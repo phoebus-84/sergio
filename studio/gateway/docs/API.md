@@ -138,7 +138,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | Channel | Types |
 |---|---|
 | `workspace` | `connected`, `file-changed`, `artifact-written` |
-| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; with Pi, `state-changed` and Pi's own events as Pi sent them; with Claude, `session-ready`, `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with `backend: "claude"` |
 | `adapter` | `pi-stderr` |
@@ -157,8 +157,11 @@ once, saying nothing; a unit made since has each of its stages said at its
 first reading, from `previousState: "unknown"` (#236). A claim that runs out
 writes nothing: the gateway reads the unit again at the claim's `expiresAt`
 and says `stage.claim-lapsed` (`unit`, `stageId`, `holder`, `expiresAt`,
-`newState`), then the stage's own `stage.failed`. Making a film, a scene or a
-shot publishes no event of its own: its files' `file-changed` say it.
+`newState`), then the stage's own `stage.failed`. A stage that stands on another take, chosen through `POST
+…/stages/:stage/select` or selected by a completion, is said as
+`stage.take-selected` (`unit`, `stageId`, `attempt`, `previousAttempt`,
+`origin`, `locked`) whether or not its state moved (#244). Making a film, a
+scene or a shot publishes no event of its own: its files' `file-changed` say it.
 
 `file-changed` says what is at its `path` when it is said (#231):
 `change` is `written` (with `entry`, `file` or `folder`) or `removed`, and

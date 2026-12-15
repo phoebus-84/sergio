@@ -24,6 +24,10 @@
 // the claim's time runs out, and a claim that was live and is now expired is
 // said as `stage.claim-lapsed`, before the stage's own event (#236).
 //
+// The take a stage stands on is compared too: choosing another take moves no
+// state when the stage has no review gate, and is said as
+// `stage.take-selected` (#244).
+//
 // It used to poll `RuntimeClient.status`, which shells out to `vpr status`,
 // and matched stages across polls with `previous.find(p => p.id === s.id)`.
 // The status report names its stages `stageId`, so `s.id` was `undefined` on
@@ -78,6 +82,8 @@ interface StageState {
   stageId: string;
   state: string;
   lease: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string };
+  /** The take it stands on, null when none: a choice of take moves no state, and is compared too (#244). */
+  take: { attemptNumber: number; origin: "human" | "agent" | "policy"; locked: boolean } | null;
 }
 
 /** The longest a timer can wait: setTimeout's limit, about 24 days. A claim that long is read again then, and timed anew. */
@@ -175,6 +181,7 @@ export class EventPublisher {
         stageId: s.stageId,
         state: s.state,
         lease: s.lease,
+        take: s.take ?? null,
       }));
       const key = `${target.channel}/${target.series}/${target.episode}`;
       const previous = this.knownStages.get(key);
@@ -215,6 +222,19 @@ export class EventPublisher {
               newState: s.state,
               episode: target.episode,
               timestamp: new Date().toISOString(),
+            }, target.episode));
+          }
+          // Another take chosen, by a person, the agent or a completion that
+          // selected itself: said whether or not the state moved (#244).
+          if (prev && s.take && s.take.attemptNumber !== prev.take?.attemptNumber) {
+            this.bus.publish(createEvent("pipeline", "stage.take-selected", {
+              unit: key,
+              stageId: s.stageId,
+              attempt: s.take.attemptNumber,
+              previousAttempt: prev.take?.attemptNumber ?? null,
+              origin: s.take.origin,
+              locked: s.take.locked,
+              episode: target.episode,
             }, target.episode));
           }
         }

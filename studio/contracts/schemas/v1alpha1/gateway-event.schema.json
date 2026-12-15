@@ -31,6 +31,9 @@
           "$ref": "#/$defs/StageClaimLapsed"
         },
         {
+          "$ref": "#/$defs/StageTakeSelected"
+        },
+        {
           "$ref": "#/$defs/CutChanged"
         },
         {
@@ -297,6 +300,64 @@
         "newState": {
           "$ref": "library-answers.schema.json#/$defs/StageState",
           "description": "The stage's state now: `failed` while the lapse is the last word on it."
+        },
+        "episode": {
+          "type": "string",
+          "description": "The unit's last position alone, as a stage's event carries it."
+        }
+      }
+    },
+    "TakeSelectedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "stageId",
+        "attempt",
+        "previousAttempt",
+        "origin",
+        "locked",
+        "episode"
+      ],
+      "description": "The take a stage stands on is another than the gateway last read (#244): chosen by a person or the agent (POST …/stages/:stage/select), or selected by a completion. Said whether or not the stage's state moved.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "stageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The stage, as the unit's pipeline names it."
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The attempt whose outputs the stage now stands on."
+        },
+        "previousAttempt": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The one it stood on, null for none."
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "human",
+            "agent",
+            "policy"
+          ],
+          "description": "Who chose it: `policy` for a completion that selected itself."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "The operator chose it: a later attempt is kept as a candidate and does not replace it."
         },
         "episode": {
           "type": "string",
@@ -1465,6 +1526,48 @@
         },
         "data": {
           "$ref": "#/$defs/ClaimLapsedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as a stage's event carries it; data.unit is the key."
+        }
+      }
+    },
+    "StageTakeSelected": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `stage.take-selected`: a stage stands on another take (#244).",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "stage.take-selected"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/TakeSelectedData"
         },
         "episodeSlug": {
           "type": "string",
