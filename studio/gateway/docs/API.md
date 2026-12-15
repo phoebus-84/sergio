@@ -244,7 +244,7 @@ works on a film's unit.
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
-| `POST …/cut/assemble` | Make the cut from what is under the unit, or bring it in step |
+| `POST …/cut/assemble` | Make the cut from what is under the unit, or bring it in step: `{ media?, in?, seconds?, replace?, transition?, expectedRevision? }`, `CutAssemble` in `film-cut.schema.json` (#250). A body it does not take (a field it does not name, a value of the wrong kind) is `400 bad-input` with its `problems`, and nothing is written. With `expectedRevision`, refused with `409 revision-conflict` when the cut moved on from it; `0` stands for no cut, or one with no revision (its status says `revision: null`), and guards a shot assembled with `replace` from a cut made or mended meanwhile |
 | `POST …/cut/frame` | One composed frame as an image: `{ frame, width? }` |
 | `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`, `quality` `final` or `preview`, left out or `null` it is final; any other quality is `400 bad-input` and starts nothing. Answers `202` at once; one render runs per film |
 | `DELETE /api/films/:film/render` | Stop the film's render in progress |

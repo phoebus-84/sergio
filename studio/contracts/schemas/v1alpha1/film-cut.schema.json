@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/film-cut.schema.json",
+  "title": "A unit's cut, through the gateway",
+  "description": "What a client of the gateway sends to the routes of a film's unit's cut, `/api/films/:film/units/:scene/:shot/cut…` (ADR-0063). The cut itself is cut-timeline.schema.json. The answers of these routes have no schema yet (#190).",
+  "$defs": {
+    "CutRevisionExpected": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The revision of the cut the caller read; the write is refused with 409 `revision-conflict` when the cut moved on since. 0 stands for no cut, or one with no revision a cut can have (none, or not a whole number from 1: its status says `revision: null`)."
+    },
+    "CutAssemble": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "POST …/cut/assemble: make the unit's cut, or bring it in step with what is under it (a shot from its media, a scene from its shots, the film from its scenes). Every field may be left out; a body the schema does not take is refused 400 `bad-input` with its problems, and nothing is written.",
+      "properties": {
+        "transition": {
+          "$ref": "cut-timeline.schema.json#/$defs/Transition",
+          "description": "A scene or the film: join the picture track's clips with this transition instead of a cut."
+        },
+        "media": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A shot only: the media to cut it from, a path in the shot or `project:<path>` for a file of the film (footage/…). Left out: the newest video under the shot's assets/, or failing that its newest image."
+        },
+        "in": {
+          "type": "number",
+          "minimum": 0,
+          "description": "A shot only: where the clip starts in its source, in seconds. Left out: 0."
+        },
+        "seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "A shot only: how long the clip holds, in seconds. Left out: the shot's durationSeconds, or its media's length."
+        },
+        "replace": {
+          "type": "boolean",
+          "description": "A shot only: replace a cut that already has clips. Left out or false, such a cut is refused with 409 `cut-exists`."
+        },
+        "expectedRevision": {
+          "$ref": "#/$defs/CutRevisionExpected",
+          "description": "Left out, the cut is guarded only from what changes while the assemble runs: a cut made or mended since the caller read it is replaced. 0 guards a unit that had no cut, or one with no revision: refused once a cut with a revision is there."
+        }
+      }
+    }
+  }
+}

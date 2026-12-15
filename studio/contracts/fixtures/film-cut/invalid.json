@@ -1,0 +1,11 @@
+[
+  { "name": "a field the route does not take", "definition": "CutAssemble", "base": 3, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/medium", "value": "assets/images/sky.png" }] },
+  { "name": "a revision written as a word", "definition": "CutAssemble", "base": 1, "code": "type", "patch": [{ "op": "replace", "path": "/expectedRevision", "value": "0" }] },
+  { "name": "a revision below none", "definition": "CutAssemble", "base": 1, "code": "minimum", "patch": [{ "op": "replace", "path": "/expectedRevision", "value": -1 }] },
+  { "name": "a revision that is not whole", "definition": "CutAssemble", "base": 2, "code": "type", "patch": [{ "op": "replace", "path": "/expectedRevision", "value": 1.5 }] },
+  { "name": "a replace that is not true or false", "definition": "CutAssemble", "base": 1, "code": "type", "patch": [{ "op": "replace", "path": "/replace", "value": "yes" }] },
+  { "name": "a clip that holds for no time", "definition": "CutAssemble", "base": 2, "code": "exclusiveMinimum", "patch": [{ "op": "replace", "path": "/seconds", "value": 0 }] },
+  { "name": "a clip that starts before its source", "definition": "CutAssemble", "base": 2, "code": "minimum", "patch": [{ "op": "replace", "path": "/in", "value": -1 }] },
+  { "name": "no media named", "definition": "CutAssemble", "base": 3, "code": "minLength", "patch": [{ "op": "replace", "path": "/media", "value": "" }] },
+  { "name": "a transition a cut does not know", "definition": "CutAssemble", "base": 4, "code": "enum", "patch": [{ "op": "replace", "path": "/transition/type", "value": "spin" }] }
+]

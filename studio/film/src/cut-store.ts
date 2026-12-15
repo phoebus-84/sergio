@@ -73,10 +73,21 @@ export interface WriteCutOptions extends CutLockOptions {
   expectedRevision?: number;
 }
 
+/**
+ * The revision a writer names a stored cut by: its own when it is a whole
+ * number from 1, else 0, as for no cut at all. A cut broken from outside may
+ * hold none, or a word; its status says `revision: null` (#249), and a writer
+ * that read it guards its write with 0 (#250).
+ */
+export function revisionOf(cut: CutTimeline | null | undefined): number {
+  const revision: unknown = cut?.revision;
+  return typeof revision === "number" && Number.isInteger(revision) && revision >= 1 ? revision : 0;
+}
+
 /** Check and write a cut. The caller holds the cut's lock. */
 function storeCut(root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void): CutTimeline {
   const stored = readCut(root, ref);
-  const current = stored.cut?.revision ?? 0;
+  const current = revisionOf(stored.cut);
   if (expectedRevision !== undefined && expectedRevision !== current) {
     throw new FilmError(
       `the cut of ${unitLabel(ref)} is at revision ${current}, not ${expectedRevision}: someone changed it since it was read. Read it again and repeat the edit`,
@@ -324,14 +335,15 @@ export function editCut(
   existingUnitDir(root, ref);
   const written = withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => {
     const current = cutOrEmpty(root, ref);
-    if (options.expectedRevision !== undefined && options.expectedRevision !== current.revision) {
+    const at = revisionOf(current);
+    if (options.expectedRevision !== undefined && options.expectedRevision !== at) {
       throw new FilmError(
-        `the cut of ${unitLabel(ref)} is at revision ${current.revision}, not ${options.expectedRevision}: someone changed it since it was read. Read it again and repeat the edit`,
+        `the cut of ${unitLabel(ref)} is at revision ${at}, not ${options.expectedRevision}: someone changed it since it was read. Read it again and repeat the edit`,
         "revision-conflict",
       );
     }
     const edited = applyCutOps(current, ops, options.editor ?? "person");
-    return storeCut(root, ref, edited, current.revision, stillHeld);
+    return storeCut(root, ref, edited, at, stillHeld);
   }, options);
   return { cut: written, problems: validateCutTimeline(written), frames: cutDuration(written) };
 }

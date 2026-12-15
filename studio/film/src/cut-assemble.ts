@@ -26,7 +26,7 @@ import {
 } from "@studio/contracts/src/cut-timeline.mjs";
 import { timecode, type ShotManifest } from "@studio/contracts/src/film.mjs";
 import { readPointer } from "./cut-render.js";
-import { cutOrEmpty, readCut, writeCut } from "./cut-store.js";
+import { cutOrEmpty, readCut, revisionOf, writeCut } from "./cut-store.js";
 import { FilmError, childUnits, existingUnitDir, levelOf, readManifest, unitLabel, type UnitRef } from "./units.js";
 
 const VIDEO = /\.(mp4|mov|mkv|webm|m4v|mxf|avi)$/i;
@@ -73,6 +73,11 @@ export interface AssembleOptions {
   seconds?: number;
   /** A shot only: replace a cut that already has clips. */
   replace?: boolean;
+  /**
+   * The revision of the cut the caller read: the write is refused when the cut
+   * moved on since. 0 stands for no cut, or one with no revision a cut can
+   * have (#250). Default: the cut as it is when the assemble reads it.
+   */
   expectedRevision?: number;
 }
 
@@ -147,7 +152,7 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
     notes.push(`the shot asks for ${seconds.toFixed(2)} s and its media has ${available.toFixed(2)} s from ${start} s: the last frame holds for the rest`);
   }
   track.clips = [{ id: "take", source, at: 0, duration: secondsToFrames(seconds, fps), ...(start > 0 ? { in: start } : {}) }];
-  const written = writeCut(root, ref, cut, { expectedRevision: options.expectedRevision ?? cut.revision });
+  const written = writeCut(root, ref, cut, { expectedRevision: options.expectedRevision ?? revisionOf(cut) });
   notes.unshift(`cut from ${"path" in source ? source.path : `the film's ${source.project}`}: ${seconds.toFixed(2)} s${start > 0 ? ` from ${start} s` : ""}`);
   return { cut: written, notes, frames: cutDuration(written), seconds: cutDuration(written) / fps };
 }
@@ -237,7 +242,7 @@ export async function assembleCut(root: string, ref: UnitRef, options: AssembleO
     laid.push(clip);
   }
   track.clips = laid;
-  const written = writeCut(root, ref, cut, { expectedRevision: options.expectedRevision ?? cut.revision });
+  const written = writeCut(root, ref, cut, { expectedRevision: options.expectedRevision ?? revisionOf(cut) });
   if (notes.length === 0) notes.push(`already in step with its ${order.length} ${what}${order.length === 1 ? "" : "s"}`);
   return { cut: written, notes, frames: cutDuration(written), seconds: cutDuration(written) / fps };
 }
