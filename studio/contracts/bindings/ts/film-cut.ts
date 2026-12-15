@@ -5,7 +5,7 @@
  */
 
 import type { Transition } from "./cut-timeline";
-import type { FilmLevel, UnitRef, CutProblem, RenderQuality, CutStatus } from "./library-answers";
+import type { FilmLevel, UnitRef, CutProblem, RenderQuality, CutStatus, CutDrift } from "./library-answers";
 
 export type CutRevisionExpected = number;
 
@@ -37,6 +37,8 @@ export interface CutAnswer {
   /** artifacts/cut.json is there, usable or not. */
   exists: boolean;
   hash: CutHash;
+  /** How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`). */
+  outside: CutDrift | null;
   status: CutStatus;
 }
 
@@ -47,6 +49,8 @@ export interface CutAssembled {
   /** artifacts/cut.json is there, usable or not. */
   exists: boolean;
   hash: CutHash;
+  /** How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`). */
+  outside: CutDrift | null;
   status: CutStatus;
   /** Sentences about what the assemble did: where a shot was cut from, a media shorter than asked. Empty when there is nothing to say. */
   notes: string[];

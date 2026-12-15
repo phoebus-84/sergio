@@ -286,7 +286,7 @@
     "RenderState": {
       "type": "string",
       "enum": ["no-cut", "invalid-cut", "blocked", "not-rendered", "stale", "preview", "current"],
-      "description": "Where a unit's renders stand: no cut (or one with no clip), a cut that cannot be used, one that cannot be rendered at final quality, ready to render, a final render that is stale, only a preview current, a current final render."
+      "description": "Where a unit's renders stand: no cut (or one with no clip), a cut that cannot be used, one that cannot be rendered at final quality or that is held because it was changed outside the studio's tools against a person's lock (its CutStatus then has `outside` with `held: true`, ADR-0073), ready to render, a final render that is stale, only a preview current, a current final render."
     },
     "RenderPointer": {
       "type": "object",
@@ -345,7 +345,32 @@
         "problems": { "type": "array", "items": { "$ref": "#/$defs/CutProblem" } },
         "final": { "oneOf": [{ "$ref": "#/$defs/RenderPointer" }, { "type": "null" }] },
         "preview": { "oneOf": [{ "$ref": "#/$defs/RenderPointer" }, { "type": "null" }] },
-        "children": { "type": "array", "items": { "$ref": "#/$defs/CutChild" } }
+        "children": { "type": "array", "items": { "$ref": "#/$defs/CutChild" } },
+        "outside": { "$ref": "#/$defs/CutDrift", "description": "How the cut differs from what the studio last stored, when it was changed outside its tools; absent otherwise. While `held`, `state` is `blocked`." }
+      }
+    },
+    "CutDrift": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A unit's artifacts/cut.json that is not the cut the studio last stored (its record, artifacts/cut-record.json): it was changed outside the studio's tools (ADR-0073). Whether the change went against what a person locked, and whether the operator's mode holds the cut for it.",
+      "required": ["hash", "revision", "recorded", "touched", "mode", "held"],
+      "properties": {
+        "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The SHA-256 of the cut file's bytes as found." },
+        "revision": { "type": ["integer", "null"], "minimum": 1, "description": "The revision the found cut carries; null when it has none a cut can have." },
+        "recorded": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["revision", "by", "at"],
+          "description": "What the studio last stored of the cut.",
+          "properties": {
+            "revision": { "type": "integer", "minimum": 0 },
+            "by": { "enum": ["agent", "person", "assemble", "outside", "unknown"], "description": "Who stored it: through the store by a person, the agent or an assembly; `outside` when the studio took note of bytes it did not write; `unknown` for a cut older than the record." },
+            "at": { "type": "string", "format": "date-time" }
+          }
+        },
+        "touched": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "What a person had locked that the change went against (a clip or a track changed, moved or removed; a lock set or lifted), a phrase each; empty when nothing locked was touched." },
+        "mode": { "enum": ["guarded", "free"], "description": "The operator's mode for the unit, from the film's settings.yaml (`agent.mode`)." },
+        "held": { "type": "boolean", "description": "True in guarded mode when the change touched something locked: the cut is not edited by the agent, assembled or rendered until a person keeps it (`POST …/cut/accept`, or a save of the cut by a person) or what was locked is put back." }
       }
     },
     "UnitRender": {

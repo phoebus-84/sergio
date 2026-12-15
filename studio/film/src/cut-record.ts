@@ -141,7 +141,8 @@ export function driftOf(
   const touched = lockedTouched(record.cut, cut);
   const chosen = mode();
   return {
-    hash, revision: cut?.revision ?? null,
+    // Only a revision a cut can have; a word or a fraction found on disk is none (#249).
+    hash, revision: typeof cut?.revision === "number" && Number.isSafeInteger(cut.revision) && cut.revision >= 1 ? cut.revision : null,
     recorded: { revision: record.revision, by: record.by, at: record.at },
     touched, mode: chosen, held: chosen === "guarded" && touched.length > 0,
   };

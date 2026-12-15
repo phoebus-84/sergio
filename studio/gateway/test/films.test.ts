@@ -201,7 +201,11 @@ describe("film routes", () => {
     const check = (await app.inject({ method: "GET", url: `${url}/check` })).json();
     expect(check.problems[0]).toMatchObject({ code: "outside-change", severity: "error" });
 
-    const kept = await app.inject({ method: "POST", url: `${url}/accept` });
+    // Keeping it is a person's: the agent's credential is refused (ADR-0073).
+    const byAgent = await app.inject({ method: "POST", url: `${url}/accept` });
+    expect(byAgent.statusCode).toBe(403);
+    expect(byAgent.json().error).toBe("operator");
+    const kept = await app.inject({ method: "POST", url: `${url}/accept`, headers: { "x-test-principal": "operator" } });
     expect(kept.statusCode).toBe(200);
     expect(kept.json()).toMatchObject({ outside: null, cut: { revision: 1 } });
     expect(kept.json().cut.tracks[0].clips[0].duration).toBe(12);

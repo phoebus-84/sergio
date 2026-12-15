@@ -26,7 +26,7 @@ import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRenderStarted, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
   FilmError, acceptOutsideCut, assembleCut, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
-  nextSteps, readCut, readFootage, readManifest, readRenderLease, renderUnit, renderUnitFrame, setOrder, unitKey, unitLabel, unitOf, updateManifest, writeCut,
+  nextSteps, readCut, readFootage, readManifest, readRenderLease, renderUnit, revisionOf, renderUnitFrame, setOrder, unitKey, unitLabel, unitOf, updateManifest, writeCut,
   annotateFootage, ingestFootage, filmUnit,
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
@@ -52,7 +52,7 @@ const STATUS_OF: Record<string, number> = {
   "bad-slug": 400, "bad-input": 400, "bad-unit": 400, "bad-format": 400, "bad-edit": 400, "bad-manifest": 422, "invalid-cut": 422,
   "no-unit": 404, "not-a-film": 404, "no-footage": 404, "missing-file": 404, "no-cut": 409, "revision-conflict": 409, "cut-exists": 409,
   "name-taken": 409, locked: 409, blocked: 409, "no-media": 409, "no-units": 409, cancelled: 499,
-  "cut-busy": 409, "render-in-progress": 409, "outside-change": 409,
+  "cut-busy": 409, "render-in-progress": 409, "outside-change": 409, operator: 403,
 };
 
 function sendError(reply: FastifyReply, error: unknown): FastifyReply {
@@ -454,11 +454,35 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   });
 
   app.post(`${UNIT}/cut/accept`, {
-    schema: { description: "A person keeps the cut as it is on disk after it was changed outside the studio's tools: what was held for a lock is released, and the change is recorded.", tags: ["films"] } as any,
+    schema: { description: "A person keeps the cut as it is on disk after it was changed outside the studio's tools (ADR-0073): what was held for a lock is released, the change is recorded in the cut's record and the unit's journal says it (`cut-changed`, `change: accept`). Answers CutAnswer. A person's act: refused to the agent's credential, 403 `operator`; a cut that cannot be used is refused 422 `invalid-cut`.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
-      acceptOutsideCut(root, ref, "person");
+      // Keeping what was done against a person's lock is a person's (ADR-0068,
+      // ADR-0070): the gateway's token is the agent's, as for a lock (#229).
+      if (originOf(request) !== "human") {
+        throw new FilmError(`keeping the cut of ${unitLabel(ref)} as it was changed outside the studio's tools is a person's to do: sign in as the operator`, "operator");
+      }
+      const stored = readCut(root, ref);
+      if (stored.exists && (!stored.cut || stored.problems.some((p) => p.severity === "error") || revisionOf(stored.cut) === 0)) {
+        throw new FilmError(`the cut of ${unitLabel(ref)} cannot be used, so it is not kept: write a whole cut with PUT …/cut instead`, "invalid-cut", stored.problems);
+      }
+      const kept = acceptOutsideCut(root, ref, "person");
+      const cut = readCut(root, ref).cut;
+      if (kept && cut) {
+        await journalEdit(root, ref, {
+          type: "cut-changed",
+          data: {
+            change: "accept",
+            revision: revisionOf(cut),
+            previousRevision: kept.recorded.revision,
+            clips: cut.tracks.reduce((count, track) => count + track.clips.length, 0),
+            tracks: cut.tracks.length,
+            touched: kept.touched,
+            origin: originOf(request),
+          },
+        }, request.log);
+      }
       return cutView(ref);
     } catch (error) {
       return sendError(reply, error);
@@ -480,7 +504,9 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       // moves or removes no clip a person locked, nor locks or unlocks one.
       const editor = originOf(request) === "human" ? "person" : "agent";
       if (Array.isArray(body.ops)) written = editCut(root, ref, body.ops, { editor, expectedRevision: body.expectedRevision }).cut;
-      else if (body.cut) written = writeCut(root, ref, body.cut, { expectedRevision: body.expectedRevision });
+      // The whole cut is written as whose credential sent it: the agent's
+      // does not release a cut held for a change against a lock (ADR-0073).
+      else if (body.cut) written = writeCut(root, ref, body.cut, { expectedRevision: body.expectedRevision, by: editor });
       else return reply.status(400).send({ error: "bad-input", message: "give cut or ops" });
       await journalCut(request, ref, "edit", written);
       // Who wrote it is the request's credential, not a constant (#229).

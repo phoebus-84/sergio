@@ -31,6 +31,7 @@ test("each route of a unit's cut names the answer it gives (#190)", () => {
   assert.deepEqual(FILM_CUT_ROUTES, {
     [`GET ${unit}/cut`]: "CutAnswer",
     [`PUT ${unit}/cut`]: "CutAnswer",
+    [`POST ${unit}/cut/accept`]: "CutAnswer",
     [`POST ${unit}/cut/assemble`]: "CutAssembled",
     [`GET ${unit}/cut/check`]: "CutCheck",
     [`POST ${unit}/cut/render`]: "CutRenderStarted",

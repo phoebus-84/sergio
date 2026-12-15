@@ -84,9 +84,10 @@
         "cut",
         "exists",
         "hash",
+        "outside",
         "status"
       ],
-      "description": "GET …/cut, and PUT …/cut once written: the unit's cut, whether its file is there, its file's hash, and where its renders stand. The revision a writer sends back as `expectedRevision` is the cut's own `revision` (`status.cut.revision`, null for none a cut can have: send 0).",
+      "description": "GET …/cut, PUT …/cut once written, and POST …/cut/accept once kept: the unit's cut, whether its file is there, its file's hash, how it differs from what the studio last stored (`outside`), and where its renders stand. The revision a writer sends back as `expectedRevision` is the cut's own `revision` (`status.cut.revision`, null for none a cut can have: send 0).",
       "properties": {
         "unit": {
           "$ref": "library-answers.schema.json#/$defs/UnitRef"
@@ -104,6 +105,10 @@
         "hash": {
           "$ref": "#/$defs/CutHash"
         },
+        "outside": {
+          "oneOf": [{ "$ref": "library-answers.schema.json#/$defs/CutDrift" }, { "type": "null" }],
+          "description": "How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`)."
+        },
         "status": {
           "$ref": "library-answers.schema.json#/$defs/CutStatus"
         }
@@ -118,6 +123,7 @@
         "cut",
         "exists",
         "hash",
+        "outside",
         "status",
         "notes"
       ],
@@ -138,6 +144,10 @@
         },
         "hash": {
           "$ref": "#/$defs/CutHash"
+        },
+        "outside": {
+          "oneOf": [{ "$ref": "library-answers.schema.json#/$defs/CutDrift" }, { "type": "null" }],
+          "description": "How the cut file differs from what the studio last stored, when it was changed outside the studio's tools (ADR-0073); null when it is the cut the studio stored, or none was recorded. A cut held for it reads `status.state: blocked` until a person keeps it with POST …/cut/accept (refused to the agent's credential, 403 `operator`)."
         },
         "status": {
           "$ref": "library-answers.schema.json#/$defs/CutStatus"

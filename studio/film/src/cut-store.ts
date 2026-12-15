@@ -91,7 +91,7 @@ function accepted(drift: CutDrift, by: CutWriter | "render"): OutsideChange {
 /** Write the record of a cut whose bytes are `text`. The caller holds the cut's lock. */
 function record(root: string, ref: UnitRef, cut: CutTimeline, text: string, by: CutRecord["by"], outside: OutsideChange[]): void {
   const next: CutRecord = {
-    revision: cut.revision, hash: sha256(text), by, at: new Date().toISOString(), cut,
+    revision: revisionOf(cut), hash: sha256(text), by, at: new Date().toISOString(), cut,
     ...(outside.length > 0 ? { outside: outside.slice(-20) } : {}),
   };
   writeAtomically(recordPath(root, ref), serialize(next));
@@ -179,6 +179,39 @@ export function acceptOutsideCut(root: string, ref: UnitRef, by: "person" | "ren
     if (sha256(text) !== stored.hash) return null; // it moved again: the next read takes note
     const earlier = known?.outside ?? [];
     record(root, ref, stored.cut, text, known ? "outside" : "unknown", stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
+    return stored.outside;
+  }, options);
+}
+
+/**
+ * Take note of a cut written to its file by a writer the caller knows, not
+ * through the store: the gateway's file routes (a text written, created,
+ * uploaded, moved in or restored, the journal's undo among them), with the
+ * credential that asked. Without this the record would read their write as
+ * a change made outside the tools, and hold a person's legitimate edit.
+ *
+ * A person's write is kept, as a save in the editor is. The agent's is
+ * recorded as the agent's unless it went against a person's lock in guarded
+ * mode: then it is left held, as any change against a lock made outside the
+ * cut's own tools is, and that change is returned. Returns what the write
+ * changed against the record, or null.
+ */
+export function noteCutWritten(root: string, ref: UnitRef, by: "person" | "agent", options: CutLockOptions = {}): CutDrift | null {
+  existingUnitDir(root, ref);
+  const before = readCut(root, ref);
+  if (!before.exists || !before.cut || before.hash === null) return null;
+  if (!before.outside && readCutRecord(root, ref)) return null;
+  return withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => {
+    const stored = readCut(root, ref);
+    if (!stored.cut || stored.hash === null) return null;
+    const known = readCutRecord(root, ref);
+    if (known && !stored.outside) return null;
+    if (stored.outside?.held && by === "agent") return stored.outside;
+    stillHeld();
+    const text = readFileSync(cutPath(root, ref), "utf-8");
+    if (sha256(text) !== stored.hash) return null; // it moved again: the next read takes note
+    const earlier = known?.outside ?? [];
+    record(root, ref, stored.cut, text, by, stored.outside ? [...earlier, accepted(stored.outside, by)] : earlier);
     return stored.outside;
   }, options);
 }

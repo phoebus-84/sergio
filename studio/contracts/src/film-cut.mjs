@@ -27,6 +27,7 @@ export const FILM_CUT_BODIES = Object.freeze({
 export const FILM_CUT_ROUTES = Object.freeze({
   [`GET ${UNIT}/cut`]: "CutAnswer",
   [`PUT ${UNIT}/cut`]: "CutAnswer",
+  [`POST ${UNIT}/cut/accept`]: "CutAnswer",
   [`POST ${UNIT}/cut/assemble`]: "CutAssembled",
   [`GET ${UNIT}/cut/check`]: "CutCheck",
   [`POST ${UNIT}/cut/render`]: "CutRenderStarted",
