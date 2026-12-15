@@ -4,7 +4,9 @@ import { resolve, join } from "node:path";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, BODY_LIMIT, type GatewayInstance } from "../src/server.js";
-import { resolveInside, levelRoot, contentTypeFor } from "../src/routes/workspace-files.js";
+import { resolveInside, levelRoot, contentTypeFor, computeRevision } from "../src/routes/workspace-files.js";
+
+const revisionOf = (text: string) => computeRevision(Buffer.from(text, "utf-8"));
 
 const TMP = resolve(".test-tmp/workspace-files");
 
@@ -512,5 +514,39 @@ describe("file revisions", () => {
     });
     expect(restored.status).toBe(200);
     expect(await fs.readFile(join(TMP2, "acme", "notes", "a.md"), "utf-8")).toBe("one");
+  });
+
+  describe("two writers at one revision (#239)", () => {
+    it("lets one of two writes at the same revision through and refuses the other", async () => {
+      for (let round = 0; round < 3; round++) {
+        const path = `race-${round}.md`;
+        const first = await (await write(path, "base")).json();
+        const answers = await Promise.all([write(path, "mine", first.revision), write(path, "theirs", first.revision)]);
+        const statuses = answers.map((res) => res.status).sort();
+        expect(statuses).toEqual([200, 409]);
+        const winner = answers[0]!.status === 200 ? "mine" : "theirs";
+        expect(await fs.readFile(join(TMP2, "acme", path), "utf-8")).toBe(winner);
+      }
+    });
+
+    it("refuses a restore made on a state the file has moved on from, and takes one made on its own", async () => {
+      const a = await (await write("restore-race.md", "A")).json();
+      const b = await (await write("restore-race.md", "B", a.revision)).json();
+      await write("restore-race.md", "C", b.revision);
+      const oldest = (await revisions("restore-race.md")).at(-1);
+
+      const stale = await fetch(`${ch()}/revisions/restore`, {
+        method: "POST", headers: json(), body: JSON.stringify({ path: "restore-race.md", id: oldest.id, expectedRevision: b.revision }),
+      });
+      expect(stale.status).toBe(409);
+      expect((await stale.json()).error).toBe("CONFLICT");
+      expect(await fs.readFile(join(TMP2, "acme", "restore-race.md"), "utf-8")).toBe("C");
+
+      const fresh = await fetch(`${ch()}/revisions/restore`, {
+        method: "POST", headers: json(), body: JSON.stringify({ path: "restore-race.md", id: oldest.id, expectedRevision: revisionOf("C") }),
+      });
+      expect(fresh.status).toBe(200);
+      expect(await fs.readFile(join(TMP2, "acme", "restore-race.md"), "utf-8")).toBe("A");
+    });
   });
 });

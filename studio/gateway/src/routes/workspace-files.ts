@@ -133,6 +133,40 @@ export function storeKey(levelDir: string, target: string): string {
   return path.relative(path.resolve(levelDir), target).split(path.sep).join("/");
 }
 
+/**
+ * Run `work` while no other write, restore or delete of the same file runs.
+ *
+ * A write compares the file's revision with the one the caller read, records
+ * the earlier content and writes, each after an `await`: two writes at one
+ * revision both passed the check before either wrote, both were answered
+ * 200, and one content was lost (#239). One gateway process serves a
+ * library, so a lock in memory, by absolute path, is enough.
+ */
+const fileLocks = new Map<string, Promise<unknown>>();
+export async function withFileLock<T>(target: string, work: () => Promise<T>): Promise<T> {
+  const before = fileLocks.get(target) ?? Promise.resolve();
+  const run = before.then(work, work);
+  const settled = run.then(() => undefined, () => undefined);
+  fileLocks.set(target, settled);
+  try {
+    return await run;
+  } finally {
+    if (fileLocks.get(target) === settled) fileLocks.delete(target);
+  }
+}
+
+/** A refusal when the file is not at `expected`; null when it is, or nothing is expected. */
+async function staleAgainst(target: string, expected: string | undefined): Promise<string | null> {
+  if (!expected) return null;
+  let actual: string;
+  try {
+    actual = computeRevision(await fs.readFile(target));
+  } catch {
+    return null; // file is new; nothing to conflict with
+  }
+  return actual === expected ? null : `File changed since it was read (expected ${expected}, found ${actual})`;
+}
+
 const fail = (reply: FastifyReply, status: number, error: string, message: string) =>
   reply.status(status).send({ error, message, correlationId: randomUUID() });
 
@@ -379,7 +413,7 @@ export function registerWorkspaceFileRoutes(
   // ── Write, snapshotting the previous content ──────────────────────────
   app.put(`${prefix}/files`, {
     schema: {
-      description: `Write a file at the ${level} level, keeping the previous version.`,
+      description: `Write a file at the ${level} level, keeping the previous version: { path, content, expectedRevision? }, refused with 409 when the file moved on from expectedRevision.`,
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
@@ -393,31 +427,22 @@ export function registerWorkspaceFileRoutes(
     const target = resolveInside(levelDir, body.path);
     if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
 
-    // Optimistic concurrency: refuse a write based on a stale read.
-    if (body.expectedRevision) {
-      try {
-        const current = await fs.readFile(target);
-        const actual = computeRevision(current);
-        if (actual !== body.expectedRevision) {
-          return fail(
-            reply,
-            409,
-            "CONFLICT",
-            `File changed since it was read (expected ${body.expectedRevision}, found ${actual})`,
-          );
-        }
-      } catch { /* file is new; nothing to conflict with */ }
-    }
-
-    if (await isDirectory(target)) return notAFile(reply, body.path);
-    const previous = await recordRevision(levelDir, storeKey(levelDir, target), target, "edit");
+    const relative = body.path;
     const content = Buffer.from(body.content ?? "", "utf-8");
-    if (!(await writeFileAt(target, content))) return notAFile(reply, body.path);
+    return withFileLock(target, async () => {
+      // Optimistic concurrency: refuse a write based on a stale read.
+      const stale = await staleAgainst(target, body.expectedRevision);
+      if (stale) return fail(reply, 409, "CONFLICT", stale);
 
-    return reply.send({
-      path: body.path,
-      revision: computeRevision(content),
-      previousRevision: previous?.id ?? null,
+      if (await isDirectory(target)) return notAFile(reply, relative);
+      const previous = await recordRevision(levelDir, storeKey(levelDir, target), target, "edit");
+      if (!(await writeFileAt(target, content))) return notAFile(reply, relative);
+
+      return reply.send({
+        path: relative,
+        revision: computeRevision(content),
+        previousRevision: previous?.id ?? null,
+      });
     });
   });
 
@@ -458,11 +483,11 @@ export function registerWorkspaceFileRoutes(
 
   app.post(`${prefix}/revisions/restore`, {
     schema: {
-      description: `Restore a stored version over the live file at the ${level} level.`,
+      description: `Restore a stored version over the live file at the ${level} level: { path, id, expectedRevision? }, refused with 409 when the file moved on from expectedRevision.`,
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const body = request.body as { path?: string; id?: string };
+    const body = request.body as { path?: string; id?: string; expectedRevision?: string };
     if (!body?.path || !body?.id) {
       return fail(reply, 400, "BAD_REQUEST", "path and id are required");
     }
@@ -472,11 +497,19 @@ export function registerWorkspaceFileRoutes(
     if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
 
     if (target === path.resolve(levelDir)) return notAFile(reply, body.path);
-    const result = await restoreRevision(levelDir, storeKey(levelDir, target), target, body.id);
-    if (!result) return fail(reply, 404, "NOT_FOUND", `No such revision: ${body.id}`);
+    const { path: relative, id, expectedRevision } = body;
+    return withFileLock(target, async () => {
+      // With `expectedRevision`, the restore is refused as a write is when
+      // the file moved on from the state the caller saw (#239).
+      const stale = await staleAgainst(target, expectedRevision);
+      if (stale) return fail(reply, 409, "CONFLICT", stale);
 
-    // The pre-restore content is itself kept, so this is undoable.
-    return reply.send({ path: body.path, restored: body.id, previous: result.previous?.id ?? null });
+      const result = await restoreRevision(levelDir, storeKey(levelDir, target), target, id);
+      if (!result) return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);
+
+      // The pre-restore content is itself kept, so this is undoable.
+      return reply.send({ path: relative, restored: id, previous: result.previous?.id ?? null });
+    });
   });
 
   // ── Delete ────────────────────────────────────────────────────────────
@@ -518,8 +551,10 @@ export function registerWorkspaceFileRoutes(
       await fs.rm(target, { recursive: true, force: true });
     } else {
       // Keep a copy so a delete is recoverable from the revision history.
-      await recordRevision(levelDir, storeKey(levelDir, target), target, "delete");
-      await fs.rm(target);
+      await withFileLock(target, async () => {
+        await recordRevision(levelDir, storeKey(levelDir, target), target, "delete");
+        await fs.rm(target);
+      });
     }
 
     return reply.send({ path: query.path, deleted: true });
