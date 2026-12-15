@@ -230,15 +230,15 @@
     "FilmSummary": {
       "type": "object",
       "additionalProperties": false,
-      "description": "A film as GET /api/films lists it. Its values are its film.yaml's, copied unchecked.",
+      "description": "A film as GET /api/films lists it: what of its film.yaml the film's schema takes, each value on its own (#202). A film whose film.yaml breaks its schema is listed all the same; its tree says what is wrong with the file.",
       "required": ["slug", "title", "logline", "format"],
       "properties": {
         "slug": { "$ref": "#/$defs/Name" },
-        "title": { "type": "string", "minLength": 1, "description": "The manifest's title, or the slug when it has none." },
-        "logline": { "type": ["string", "null"], "description": "Null when the manifest has none." },
+        "title": { "type": "string", "minLength": 1, "description": "The manifest's title, or the slug when it has none that is a non-empty string." },
+        "logline": { "type": ["string", "null"], "description": "Null when the manifest has none that is a string." },
         "format": {
           "oneOf": [{ "$ref": "film.schema.json#/$defs/FilmFormat" }, { "type": "null" }],
-          "description": "What the film is delivered as; null when the manifest has none or does not parse."
+          "description": "What the film is delivered as; null when the manifest has none that is a FilmFormat, or does not parse."
         }
       }
     },

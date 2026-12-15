@@ -177,11 +177,11 @@ export type EpisodeDetailAnswer = EpisodeDetail | null;
 
 export interface FilmSummary {
   slug: Name;
-  /** The manifest's title, or the slug when it has none. */
+  /** The manifest's title, or the slug when it has none that is a non-empty string. */
   title: string;
-  /** Null when the manifest has none. */
+  /** Null when the manifest has none that is a string. */
   logline: string | null;
-  /** What the film is delivered as; null when the manifest has none or does not parse. */
+  /** What the film is delivered as; null when the manifest has none that is a FilmFormat, or does not parse. */
   format: FilmFormat | null;
 }
 

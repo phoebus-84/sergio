@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   FILM_FORMATS, filmFormat, DEFAULT_FILM_FORMAT, validateFilm, validateScene, validateShot, validateManifest,
-  sceneOrder, shotOrder, runningOrder, compareSlugs, timecode, formatRuntime, SHOT_SOURCES, SHOT_SOURCE_DESCRIPTIONS,
+  sceneOrder, shotOrder, runningOrder, compareSlugs, timecode, formatRuntime, SHOT_SOURCES, SHOT_SOURCE_DESCRIPTIONS, validateFilmFormat,
 } from "../src/film.mjs";
 import { check } from "../src/schema-lite.mjs";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -47,6 +47,14 @@ describe("film manifests", () => {
 
   it("describe every source a shot can have", () => {
     for (const source of SHOT_SOURCES) assert.ok(SHOT_SOURCE_DESCRIPTIONS[source], source);
+  });
+});
+
+describe("a film's format, alone", () => {
+  it("holds a format as the film's schema says, and nothing else (#202)", () => {
+    assert.deepEqual(validateFilmFormat({ id: "hd-24", width: 1920, height: 1080, fps: 24 }), []);
+    assert.deepEqual(validateFilmFormat("hd-24").map((p) => p.code), ["type"]);
+    assert.deepEqual(validateFilmFormat({ id: "mine", width: 160 }).map((p) => [p.code, p.path]), [["required", "$.height"], ["required", "$.fps"]]);
   });
 });
 

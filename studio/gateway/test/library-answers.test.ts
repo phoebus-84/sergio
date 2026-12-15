@@ -273,3 +273,29 @@ describe("a library with a channel and a film", () => {
     throw new Error("the render did not stop");
   }, 30_000);
 });
+
+describe("a film whose film.yaml breaks its schema (#202)", () => {
+  it("is listed under its slug with what of its manifest holds, as GET /api/films' schema says", async () => {
+    const root = mkdtempSync(join(tmpdir(), "gw-library-answers-odd-"));
+    createFilm(root, { slug: "odd-film", title: "Odd", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
+    writeFileSync(join(root, "odd-film", "film.yaml"), "title: 1984\nlogline:\n  - one\n  - two\n");
+    createFilm(root, { slug: "blank-film", title: "Blank", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
+    writeFileSync(join(root, "blank-film", "film.yaml"), "apiVersion: studio.video/v1alpha1\nkind: Film\nslug: blank-film\ntitle: \"\"\nlogline: A line.\nformat: hd-24\n");
+    createFilm(root, { slug: "half-format", title: "Half a format", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
+    writeFileSync(join(root, "half-format", "film.yaml"), "apiVersion: studio.video/v1alpha1\nkind: Film\nslug: half-format\ntitle: Half a format\nformat:\n  id: tiny-24\n  width: 160\n");
+    const gateway = await gatewayOver(root);
+    try {
+      expect(await gateway.answer("GET /api/films", "/api/films")).toEqual([
+        { slug: "blank-film", title: "blank-film", logline: "A line.", format: null },
+        { slug: "half-format", title: "Half a format", logline: null, format: null },
+        { slug: "odd-film", title: "odd-film", logline: null, format: null },
+      ]);
+      // Its tree says what is wrong with it, as before.
+      const tree = await gateway.answer("GET /api/films/:film/tree", "/api/films/odd-film/tree");
+      expect(tree.manifestProblems.length).toBeGreaterThan(0);
+    } finally {
+      await gateway.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

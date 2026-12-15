@@ -19,7 +19,7 @@ import * as path from "node:path";
 import { Document, parseDocument } from "yaml";
 import { DEFAULT_FILM_PIPELINES, defaultPipeline, pipelineOf } from "@studio/runtime";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
-import { FILM_FORMATS } from "@studio/contracts/src/film.mjs";
+import { FILM_FORMATS, validateFilmFormat } from "@studio/contracts/src/film.mjs";
 import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import type { CutAssemble } from "@studio/contracts/bindings/ts/film-cut.ts";
@@ -132,10 +132,20 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   app.get("/api/films", { schema: { description: "The library's films.", tags: ["films"] } as any }, async (): Promise<FilmSummary[]> => {
     return listFilms(root).map((slug) => {
-      // As film.yaml holds them: this list does not check them against the
-      // film's schema, which the tree reports in its manifestProblems.
-      const { manifest } = readManifest<Partial<Pick<FilmSummary, "title" | "logline" | "format">>>(root, filmUnit(slug));
-      return { slug, title: manifest?.title ?? slug, logline: manifest?.logline ?? null, format: manifest?.format ?? null };
+      // What of film.yaml its schema takes, each value on its own: a title
+      // that is a non-empty string (else the slug), a logline that is a
+      // string, a format that is a FilmFormat (else null). The tree reports
+      // what is wrong with the file in its manifestProblems. The list used to
+      // copy the values as the file held them, so one film whose title was a
+      // number broke the whole answer's schema (#202).
+      const { manifest } = readManifest<Record<string, unknown>>(root, filmUnit(slug));
+      const { title, logline, format } = manifest ?? {};
+      return {
+        slug,
+        title: typeof title === "string" && title.length > 0 ? title : slug,
+        logline: typeof logline === "string" ? logline : null,
+        format: format !== undefined && validateFilmFormat(format).length === 0 ? format as FilmSummary["format"] : null,
+      };
     });
   });
 
