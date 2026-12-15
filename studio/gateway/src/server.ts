@@ -23,12 +23,15 @@ import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
 import * as path from "node:path";
 import { realpathSync } from "node:fs";
+import { Socket } from "node:net";
 import { registerOpenApiRoute } from "./contract/index.js";
 import { registerErrorHandler } from "./errors/middleware.js";
 import { configureLogging, gatewayLoggerOptions } from "./logging/index.js";
 import { createAuthMiddleware, createCredentialMatcher } from "./auth/middleware.js";
 import { createLibrarySigner } from "./auth/library-signature.js";
 import { registerLibraryMount } from "./routes/library.js";
+import { configuredHostNames, hostAllowed } from "./auth/host.js";
+import { ErrorCode, GatewayError } from "./errors/index.js";
 import { resolveOperatorKey } from "./auth/token.js";
 import { OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { createRuntimeClient, type RuntimeClient } from "./runtime/client.js";
@@ -119,6 +122,29 @@ export async function createGateway(
 
   // ── Plugins ──────────────────────────────────────────────────────────────
   await app.register(fastifyWebsocket);
+
+  // ── The name the gateway is called by ──────────────────────────────────
+  // Checked before CORS's hook (which answers a preflight in its own), after
+  // the WebSocket's (which marks an upgrade, so that a refused one has its
+  // socket closed), on every request, public routes and the WebSocket's upgrade
+  // included (#221, ADR-0071): a page whose name was pointed at the
+  // gateway's address is still refused under its own name.
+  const hostNames = configuredHostNames(config.host, config.allowedHosts);
+  app.addHook("onRequest", async (request, reply) => {
+    // A request injected by the gateway's own code or tests (`app.inject`)
+    // came over no socket, and names `localhost:80`: its port is not held to
+    // the bound one. Anything from the network came over a socket.
+    const address = app.server.listening && request.raw.socket instanceof Socket ? app.server.address() : null;
+    const port = address && typeof address === "object" ? address.port : null;
+    if (hostAllowed(request.headers.host, { configured: hostNames, port })) return;
+    request.log.info({ refused: { statusCode: 403, reason: "UNKNOWN_HOST" } }, "Request refused");
+    const refusal = new GatewayError({
+      code: ErrorCode.FORBIDDEN,
+      message: "This gateway does not answer under that name: call it by a loopback name at its port, or one its configuration lists in allowedHosts.",
+      details: { reason: "UNKNOWN_HOST" },
+    });
+    return reply.status(403).send(refusal.toJSON());
+  });
 
   await app.register(fastifyCors, {
     origin: config.allowedOrigins.length > 0 ? config.allowedOrigins : ["http://localhost:5173", "http://localhost:5199"],

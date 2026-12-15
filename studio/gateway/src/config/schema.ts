@@ -104,6 +104,14 @@ export const configSchema = z.object({
   token: tokenConfigSchema.default({}),
   operatorKey: operatorKeyConfigSchema.default({}),
   allowedOrigins: allowedOriginsSchema,
+  /**
+   * The names the gateway answers to beside its loopback ones (#221,
+   * ADR-0071): `name` (at the port it bound) or `name:port` (at that port,
+   * for a proxy in front of it). A request under any other `Host` is
+   * refused, which closes a DNS rebinding. The bound host is one when it is
+   * a name and not a wildcard.
+   */
+  allowedHosts: z.array(z.string().regex(/^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$/, "a host name, or name:port")).default([]),
   libraryRoots: libraryRootsSchema,
   logging: loggingConfigSchema.default({}),
   runtime: gatewayRuntimeSchema.default({}),
