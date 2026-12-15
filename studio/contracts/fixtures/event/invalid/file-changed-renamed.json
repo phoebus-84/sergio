@@ -1,0 +1,10 @@
+{
+  "apiVersion": "studio.video/v1alpha1",
+  "kind": "JournalEvent",
+  "id": "evt_01KCAW2Q000000000000000005",
+  "episodeRef": { "channel": "lighthouse", "series": "010-shore", "episode": "020-close" },
+  "at": "2026-12-15T10:01:00.000Z",
+  "actor": "human",
+  "type": "file-changed",
+  "data": { "change": "renamed", "path": "notes.md", "kind": "file", "previous": null, "origin": "human" }
+}

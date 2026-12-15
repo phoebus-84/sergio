@@ -1,0 +1,10 @@
+{
+  "apiVersion": "studio.video/v1alpha1",
+  "kind": "JournalEvent",
+  "id": "evt_01KCAW2Q000000000000000006",
+  "episodeRef": { "channel": "lighthouse", "series": "_", "episode": "_" },
+  "at": "2026-12-15T10:02:00.000Z",
+  "actor": "human",
+  "type": "manifest-changed",
+  "data": { "document": "manifest", "keys": [], "origin": "human" }
+}

@@ -1,0 +1,75 @@
+# ADR-0070: What is edited through the gateway is journaled, with whose credential asked
+
+## Status
+
+Proposed; accepted when the change that implements it (#229, #189) is merged. Decides
+no more than what the code now does. Adds three kinds of journal event, which
+[ADR-0017](0017-contracts-are-versioned-in-a-dedicated-module.md) versions with the
+contracts. Builds on [ADR-0065](0065-a-text-file-is-written-and-read-through-the-gateway-in-one-way.md)
+(how a file is written and its earlier content kept) and
+[ADR-0067](0067-a-claim-given-back-is-recorded-as-released.md) (how a new kind is
+read by an older engine).
+
+## Context
+
+A unit's journal (`journal/events.jsonl`) said which stages ran, what was approved and
+which take was chosen, and nothing of what a person or the agent edited (#229):
+
+- `PUT {unit}/cut` and `POST {unit}/cut/assemble` wrote the cut over the one before and
+  published `cut.changed`, with `by: "person"` whatever the credential of the request;
+- a file written, made, moved, restored or deleted through `{level}/files`,
+  `{level}/file/*`, `{level}/move`, `{level}/upload` and `{level}/revisions/restore`
+  kept, at most, its earlier content in `.revisions/`, with no author;
+- `PUT {unit}/manifest` and `PUT {unit}/control` rewrote `film.yaml` (or the scene's,
+  the shot's) and `pipeline.yaml` in place.
+
+A film's history, built on the journal, could not show any of it, nor say who did it.
+
+## Decision
+
+**Each of these changes, made through the gateway, appends one line to the journal of
+the unit it changed, once it is made: `cut-changed`, `file-changed` or
+`manifest-changed`. Each line's data is closed by its own definition in
+`journal-event.schema.json`, and says whose credential asked, `origin`.**
+
+- **`cut-changed`** (`change`: `edit` or `assemble`; `revision`; `previousRevision`, 0
+  for no cut; `clips`; `tracks`; `origin`). The cut before is not kept by the engine:
+  the line names it by its revision and nothing can put it back.
+- **`file-changed`** (`change`: `created`, `written`, `uploaded`, `moved`, `deleted` or
+  `restored`; `path`, relative to the unit's folder; `kind`, `file` or `directory`;
+  `to` for a move; `revision`, the text's, when one was written; `previous`, the id of
+  the earlier content the gateway kept, which `POST {level}/revisions/restore` takes,
+  or null when none was; `restored`, the id put back; `origin`).
+- **`manifest-changed`** (`document`: `manifest` or `control`; `keys`, the top-level
+  keys whose value changed, was added or removed; `origin`). Written only when a key
+  changed. The values are not kept.
+- **Who.** `origin` is `human` for a request made with the operator's key and `agent`
+  for one made with the gateway's token, never a constant; the line's `actor`, who
+  wrote it, is `human` or `gateway` accordingly, as a render's is.
+- **Where a line about a file goes.** In the journal of the unit whose folder is the
+  level of the route: an episode; a film, a scene or a shot, however the route names it
+  (`/api/channels/<film>` is the film, `…/series/<scene>` the scene). A channel's and a
+  series' own files are in no unit, and no journal is made for them: the engine keeps
+  none at those levels, nothing reads one there, and one would be a second kind of
+  journal with no stages to explain. Their changes are said on the event stream
+  (`file-changed`) and nowhere else. A file of a shot written through the film's route
+  is the film's line, with its path from the film's folder: it is where its earlier
+  content is kept, and where a restore of it is asked.
+- **The journal is never why a change fails.** The line is appended after the change.
+  When it cannot be (a full disk, a journal that is not a file), the change stands, its
+  answer is the one it would have had, and the gateway's log says which line was lost.
+  A line the contracts refuse is said the same way.
+
+## Consequences
+
+- **An older engine reading the same library** (contracts before these kinds) does not
+  know them. Its replay reads execution events only and skips them, so a unit's stages
+  replay to the same states (`fixtures/journal/with-edit-records.jsonl` replays to
+  `before-stage-released.state.json`, as the journal without them does). A journal held
+  to the older `journal-event.schema.json` fails on these lines (its kinds are a closed
+  list), and an older writer cannot write one (`Unknown journal event type`).
+- A cut edited, a file written or a manifest changed by the agent's own tools or the CLI,
+  which write the library directly, is still not journaled: only the gateway writes
+  these lines. Its cut is said on the event stream as `by: "file"`.
+- An upload replaces a file without keeping what it replaced (ADR-0065 left it so):
+  its line says `previous: null`.

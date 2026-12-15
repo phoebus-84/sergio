@@ -22,7 +22,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `workspace.schema.json` | Channel, series, episode profiles; settings, policy, snapshots |
 | `pipeline-manifest.schema.json` | Pipeline definition with editorial/capability stage types |
 | `vocabulary.schema.json` | Canonical capability names and artifact kinds |
-| `journal-event.schema.json` | Append-only execution journal events |
+| `journal-event.schema.json` | Append-only execution journal events; the data of `cut-changed`, `file-changed` and `manifest-changed`, what is edited through the gateway and whose credential asked, is closed by its own definition (ADR-0070); `JOURNAL_EVENTS` and the writer in `src/journal.mjs` |
 | `edit-timeline.schema.json` | Edit timeline. `v1alpha2/`: NLE tracks of kit instances and audio, sections with spec provenance, integer frames, and a copy of its output profile (size, safe zone, loudness; catalog in `src/output-profiles.json`) (ADR-0034), checked by `src/edit-timeline.mjs`. `v1alpha1/`: deprecated segment list |
 | `word-timing.schema.json` | When each word of one audio take is spoken, in seconds of that audio: written words with their spoken form where it differs, lines as word ranges, speech spans, lip-sync energy; provider-neutral; checked by `src/word-timing.mjs` |
 | `face-timeline.schema.json` | How one role's face moves while it says its takes, in seconds of the timeline: studio-9 mouths, how open, feelings, gaze, blinks; one file for every form that draws a face, bound to its takes' audio by hash; checked by `src/face-timeline.mjs` |

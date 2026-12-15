@@ -105,6 +105,11 @@ export const JOURNAL_EVENTS = Object.freeze([
   "spend-released",
   "supersession-recorded",
   "deliverable-current-changed",
+  // What a person or the agent changed through the gateway (ADR-0070, #229):
+  // the cut, a file of the unit, its manifest or its control.
+  "cut-changed",
+  "file-changed",
+  "manifest-changed",
 ]);
 
 /**
@@ -148,6 +153,11 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "spend-reserved": ["reserveId", "capability", "provider", "estimate"],
   "spend-settled": ["reserveId", "cost", "basis"],
   "spend-released": ["reserveId", "reason"],
+  // Edits through the gateway (ADR-0070): not replayed, but a line that does
+  // not say what changed and on whose credential says nothing a history can show.
+  "cut-changed": ["change", "revision", "previousRevision", "clips", "tracks", "origin"],
+  "file-changed": ["change", "path", "kind", "previous", "origin"],
+  "manifest-changed": ["document", "keys", "origin"],
 });
 
 /** Where an episode's journal lives, relative to the episode directory. */

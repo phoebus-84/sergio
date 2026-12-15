@@ -23,7 +23,10 @@ export type JournalEventType =
   | "spend-settled"
   | "spend-released"
   | "supersession-recorded"
-  | "deliverable-current-changed";
+  | "deliverable-current-changed"
+  | "cut-changed"
+  | "file-changed"
+  | "manifest-changed";
 
 export interface EpisodeRef {
   channel: string;
