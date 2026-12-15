@@ -3,10 +3,10 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, open, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
+import { appendJournalEvent, buildJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { JournalReader } from "../src/journal/reader.js";
 
 const roots: string[] = [];
@@ -144,5 +144,90 @@ describe("a film over the reader's bound (#228)", () => {
       expect(c.events).toHaveLength(5);
     }
     await Promise.all(apps.map((app) => app.close()));
+  });
+});
+
+describe("what the reader holds to (#228)", () => {
+  const ref = { channel: "lessons", series: "physics", episode: "tides" };
+  const line = (note: string) => JSON.stringify(buildJournalEvent({ type: "approval-requested", actor: "runtime", episode: ref, data: { stageId: "brief", note } }));
+  const ids = async (reader: JournalReader, file: string) => {
+    const index = (await reader.current(file))!;
+    if (!index.indexed) throw new Error("not indexed");
+    return (await reader.events(index, [...Array(index.count).keys()])).map((e) => e.id);
+  };
+
+  it("counts once a last line that is no event, when the file grows after it", async () => {
+    const { file } = await unitWith(1);
+    await appendFile(file, `{"not":"an event"}`);
+    const reader = new JournalReader();
+    expect((await reader.current(file))!.malformed).toBe(1);
+    await appendFile(file, `\n${line("after")}\n{half`);
+    expect((await reader.current(file))!.malformed).toBe(1);
+    // A last line that does not parse yet is one being written: counted once it ends, once.
+    await appendFile(file, `\n`);
+    const index = (await reader.current(file))!;
+    expect([index.malformed, index.count]).toEqual([2, 2]);
+  });
+
+  it("reads again a journal changed at its size and its mtime, by its ctime", async () => {
+    const { file } = await unitWith(3);
+    // A time a file system keeps exactly, to be put back exactly.
+    const mtime = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000);
+    const atime = mtime;
+    await utimes(file, atime, mtime);
+    const reader = new JournalReader();
+    const before = (await reader.current(file))!;
+    expect(before.malformed).toBe(0);
+    await new Promise((done) => setTimeout(done, 20));
+    // The first line replaced by one of its length that is no event, the mtime put back.
+    const text = await readFile(file, "utf-8");
+    const first = text.slice(0, text.indexOf("\n"));
+    await writeFile(file, `${"{" + "\"x\":\"" + "y".repeat(first.length - 8) + "\"}"}${text.slice(first.length)}`);
+    await utimes(file, atime, mtime);
+    expect([(await stat(file)).size, (await stat(file)).mtimeMs]).toEqual([text.length, mtime.getTime()]);
+    const after = (await reader.current(file))!;
+    expect([after.malformed, after.count]).toEqual([1, 2]);
+  });
+
+  it("reads whole again a last line with no end of line once the file grows, not twice", async () => {
+    const { file, ids: written } = await unitWith(1);
+    const last = line("last");
+    await appendFile(file, last);
+    const reader = new JournalReader();
+    expect(await ids(reader, file)).toEqual([written[0], JSON.parse(last).id]);
+    const next = line("next");
+    await appendFile(file, `\n${next}\n`);
+    expect(await ids(reader, file)).toEqual([written[0], JSON.parse(last).id, JSON.parse(next).id]);
+  });
+
+  it("reads whole again a journal rewritten larger in place, whose old end is no longer an end of line", async () => {
+    const { file } = await unitWith(2);
+    const reader = new JournalReader();
+    expect((await reader.current(file))!.count).toBe(2);
+    const size = (await stat(file)).size;
+    // The same inode, written over: a longer first line moves every end of line.
+    const lines = [line(`a${"z".repeat(40)}`), line("b"), line("c")];
+    const handle = await open(file, "r+");
+    await handle.write(`${lines.join("\n")}\n`, 0);
+    await handle.close();
+    expect((await stat(file)).size).toBeGreaterThan(size);
+    const text = await readFile(file);
+    expect(text[size - 1]).not.toBe(0x0a);
+    expect(await ids(reader, file)).toEqual(lines.map((l) => JSON.parse(l).id));
+    expect((await reader.current(file))!.malformed).toBe(0);
+  });
+
+  it("serves no line that is no longer the one it read: a journal changed between its reading and its page is refused", async () => {
+    const { file } = await unitWith(2);
+    const reader = new JournalReader();
+    const index = (await reader.current(file))!;
+    // Rewritten with other events at the same places.
+    const text = await readFile(file, "utf-8");
+    const other = text.split("\n").filter(Boolean).map((l) => {
+      const event = JSON.parse(l);
+      return JSON.stringify({ ...event, id: buildJournalEvent({ type: "approval-requested", actor: "runtime", episode: ref, data: { stageId: "brief" } }).id });
+    });
+    await writeFile(file, `${other.join("\n")}\n`);
+    await expect(reader.events(index, [0, 1])).rejects.toThrow(/changed while it was read/);
   });
 });
