@@ -1021,7 +1021,7 @@ export class ExecutionService {
       if (input.dryRun || prior) {
         return ok({ stageId, status: input.dryRun ? "would-run" : "retry_granted",
           reason: prior ? "one further attempt is already granted" : "would grant one further attempt",
-          outputs: [], attemptNumber: instance.attempts.length + 1,
+          outputs: [], attemptNumber: retryBinding(stage, instance).nextAttempt,
           durationMs: Date.now() - startedAt, dryRun: input.dryRun });
       }
       const at = this.now().toISOString();
@@ -1034,7 +1034,10 @@ export class ExecutionService {
       });
       if (!written) return blocked("the retry grant could not be written; nothing was granted");
       return ok({ stageId, status: "retry_granted", outputs: [],
-        attemptNumber: instance.attempts.length + 1, durationMs: Date.now() - startedAt,
+        // The try the grant permits, as its signed binding counts it: claims
+        // given back are passed over (#237), so it can be lower than the
+        // attempt number the claim on it is journaled with.
+        attemptNumber: data.binding.nextAttempt, durationMs: Date.now() - startedAt,
         reason: "one further attempt granted; dependencies, attendance, budget and review gates still apply" });
     } finally {
       if (lease?.ok) await lock.release(lease.value);
