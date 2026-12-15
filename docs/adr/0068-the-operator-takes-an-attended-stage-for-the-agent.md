@@ -43,7 +43,7 @@ the agent.**
   `pva_complete_stage` work as they do for any stage, and the agent is handed
   nothing by any other way. A run (`…/execute`) is not answered so: it would
   dispatch the stage here, beside the agent performing it. `vpr run --for-agent`
-  is the same claim from the terminal.
+  (with `--ttl <ms>` for its life) is the same claim from the terminal.
 - **Who closes it.** A claim of a stage that declares `autopilot: false` is
   completed, reported failed or given back by the operator, or by the agent only
   when it is held for the agent; otherwise it is `blocked`, `reasonCode: "holder"`,

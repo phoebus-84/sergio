@@ -578,6 +578,30 @@ describe("vpr run / vpr complete", () => {
       expect(done.json().status).toMatch(/^(completed|awaiting_review)$/);
     });
 
+    // Review fix M4: the terminal could not say how long.
+    it("--for-agent --ttl sets the claim's life, within the same bounds", async () => {
+      const { root, dir } = await episodeFixture();
+      vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      await writeFile(path.join(dir, "artifacts/brief.md"), "a real brief");
+      vpr(["complete", "childrens/fairy-tales/ep", "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const asOperator = { AVG_OPERATOR_KEY_FILE: keyFile };
+      const run = (...extra: string[]) =>
+        vpr(["run", "childrens/fairy-tales/ep", "--stage", "script", "--library", root, "--json", ...extra], asOperator);
+
+      expect(run("--ttl", "3600000").json()).toMatchObject({ status: "blocked" });
+      expect(run("--for-agent", "--ttl", String(9 * 60 * 60 * 1000)).json().reason).toMatch(/between 60000 and 28800000 ms/);
+      expect(run("--for-agent", "--ttl", "soon").status).not.toBe(0);
+
+      const before = Date.now();
+      const taken = run("--for-agent", "--ttl", String(3 * 60 * 60 * 1000)).json();
+      expect(taken).toMatchObject({ status: "claimed", forAgent: true });
+      const life = Date.parse(taken.expiresAt) - before;
+      expect(life).toBeGreaterThan(3 * 60 * 60 * 1000 - 60_000);
+      expect(life).toBeLessThanOrEqual(3 * 60 * 60 * 1000 + 60_000);
+    });
+
     it("an operator's own claim of an attended stage is not the agent's to complete", async () => {
       const { root, dir } = await episodeFixture();
       vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);

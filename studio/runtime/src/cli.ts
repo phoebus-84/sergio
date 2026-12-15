@@ -1678,6 +1678,8 @@ const VALUE_FLAGS = new Set([
   "--note", "--reason",
   // What `approve` and `reject` decide about (#215).
   "--review-of",
+  // How long `run --for-agent` holds the stage for the agent (#216).
+  "--ttl",
   // `template release`'s (avg-dcf.6.10, avg-dcf.6.9).
   "--from", "--theme", "--compiler", "--validator",
   // `template fixture`'s (avg-d1x, phase 5).
@@ -1743,7 +1745,7 @@ async function cmdRun(ctx: CliContext, args: string[]): Promise<number> {
   const { pipeline: pipelineName, remaining } = extractPipeline(args);
   const pathArg = positionalArgs(remaining)[0];
   if (!pathArg) {
-    emit(ctx, { error: "Usage: vpr run <channel>/<series>/<episode> [--stage <id> [--rerun] [--for-agent]] [--pipeline <name>] [--dry-run]" });
+    emit(ctx, { error: "Usage: vpr run <channel>/<series>/<episode> [--stage <id> [--rerun] [--for-agent [--ttl <ms>]]] [--pipeline <name>] [--dry-run]" });
     return EX_USAGE;
   }
   const parsed = parsePath(pathArg);
@@ -1757,6 +1759,18 @@ async function cmdRun(ctx: CliContext, args: string[]): Promise<number> {
   const rerun = remaining.includes("--rerun");
   // The operator takes an attended stage for the agent to perform (#216).
   const forAgent = remaining.includes("--for-agent");
+  // How long a claim taken for the agent lasts (ADR-0068): only with
+  // --for-agent, within the service's bounds, which refuse the rest.
+  const ttlArg = flagValue(remaining, "--ttl");
+  const claimTtl = ttlArg === undefined ? undefined : Number(ttlArg);
+  if (remaining.includes("--ttl") && ttlArg === undefined) {
+    emit(ctx, { error: "--ttl takes a whole number of milliseconds" });
+    return EX_USAGE;
+  }
+  if (ttlArg !== undefined && !Number.isSafeInteger(claimTtl)) {
+    emit(ctx, { error: `--ttl takes a whole number of milliseconds, not "${ttlArg}"` });
+    return EX_USAGE;
+  }
 
   const ttl = claimTtlMs();
   if (!ttl.ok) {
@@ -1787,6 +1801,7 @@ async function cmdRun(ctx: CliContext, args: string[]): Promise<number> {
     principal: credential.principal,
     ...(rerun ? { rerun: true } : {}),
     ...(forAgent ? { forAgent: true } : {}),
+    ...(claimTtl !== undefined ? { ttlMs: claimTtl } : {}),
   });
 
   if (!claimed.ok) {
@@ -2064,7 +2079,7 @@ const COMMANDS: Record<string, CliCommand> = {
   resolve: { name: "resolve", description: "Resolve settings and create an immutable pipeline snapshot", usage: "vpr resolve <channel>/<series>/<episode> [--pipeline <name>] [--json]", examples: ["vpr resolve my-channel/my-series/ep001 --json", "vpr resolve my-channel/my-series/ep001 --pipeline fairy-tale-adaptation"], run: cmdResolve },
   status: { name: "status", description: "Show each stage's state as the journal records it", usage: "vpr status <channel>/<series>/<episode> [--pipeline <name>] [--json]", examples: ["vpr status my-channel/my-series/ep001", "vpr status my-channel/my-series/ep001 --pipeline fairy-tale-adaptation"], run: cmdStatus },
   validate: { name: "validate", description: "Validate pipeline DAG or snapshot integrity", usage: "vpr validate <pipeline|snapshot|library> [path] [--json]", examples: ["vpr validate pipeline my-channel/my-series/ep001", "vpr validate library --library ./library"], run: cmdValidate },
-  run: { name: "run", description: "Claim the next runnable stage for a performer", usage: "vpr run <channel>/<series>/<episode> [--stage <id> [--rerun] [--for-agent]] [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr run my-channel/my-series/ep001", "vpr run my-channel/my-series/ep001 --dry-run", "vpr run my-channel/my-series/ep001 --stage brief --rerun"], run: cmdRun },
+  run: { name: "run", description: "Claim the next runnable stage for a performer", usage: "vpr run <channel>/<series>/<episode> [--stage <id> [--rerun] [--for-agent [--ttl <ms>]]] [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr run my-channel/my-series/ep001", "vpr run my-channel/my-series/ep001 --dry-run", "vpr run my-channel/my-series/ep001 --stage brief --rerun"], run: cmdRun },
   complete: { name: "complete", description: "Close a claimed stage with the outputs it produced", usage: "vpr complete <channel>/<series>/<episode> <stage-id> [--lease <id>] --outputs <path>[,<path>] | --failed [--error <msg>] | --lease <id> --release [--reason <msg>]", examples: ["vpr complete my-channel/my-series/ep001 brief --lease l-7 --outputs artifacts/brief.md", "vpr complete my-channel/my-series/ep001 brief --failed --error 'the model refused'", "vpr complete my-channel/my-series/ep001 brief --lease l-7 --release --reason 'taking it myself'"], run: cmdComplete },
   // The usage line lists every mode the command accepts. `rerun-affected-downstream`
   // used to reach a deliberate refusal here (avg-33r, before staleness

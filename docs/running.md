@@ -1360,7 +1360,8 @@ itself.
 `--for-agent`, run with the operator key, takes a stage that declares
 `autopilot: false` for the agent to perform (#216,
 [ADR-0068](adr/0068-the-operator-takes-an-attended-stage-for-the-agent.md)):
-the claim lasts two hours (never more than `AVG_AGENT_CLAIM_MAX_TTL_MS`), and
+the claim lasts two hours, or `--ttl <ms>` (a minute at least, never more than
+`AVG_AGENT_CLAIM_MAX_TTL_MS`), and
 the agent's own claim of the stage (`pva_claim_stage`, or `vpr run` as the
 agent) is answered with it, so nobody copies an id to the agent. Without the
 key it is refused, `reasonCode: "operator"`.
