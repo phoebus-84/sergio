@@ -22,7 +22,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `workspace.schema.json` | Channel, series, episode profiles; settings, policy, snapshots |
 | `pipeline-manifest.schema.json` | Pipeline definition with editorial/capability stage types |
 | `vocabulary.schema.json` | Canonical capability names and artifact kinds |
-| `journal-event.schema.json` | Append-only execution journal events |
+| `journal-event.schema.json` | Append-only execution journal events; the data of `cut-changed`, `file-changed` and `manifest-changed`, what is edited through the gateway and whose credential asked, is closed by its own definition (ADR-0070); `JOURNAL_EVENTS` and the writer in `src/journal.mjs` |
 | `edit-timeline.schema.json` | Edit timeline. `v1alpha2/`: NLE tracks of kit instances and audio, sections with spec provenance, integer frames, and a copy of its output profile (size, safe zone, loudness; catalog in `src/output-profiles.json`) (ADR-0034), checked by `src/edit-timeline.mjs`. `v1alpha1/`: deprecated segment list |
 | `word-timing.schema.json` | When each word of one audio take is spoken, in seconds of that audio: written words with their spoken form where it differs, lines as word ranges, speech spans, lip-sync energy; provider-neutral; checked by `src/word-timing.mjs` |
 | `face-timeline.schema.json` | How one role's face moves while it says its takes, in seconds of the timeline: studio-9 mouths, how open, feelings, gaze, blinks; one file for every form that draws a face, bound to its takes' audio by hash; checked by `src/face-timeline.mjs` |
@@ -45,6 +45,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196) or reads and changes a unit's manifest (#193), and how the film routes refuse; `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
+| `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
 
 ## The gateway's answers about the library
 
@@ -148,6 +149,27 @@ of its bytes' SHA-256; a stored state's id (`SnapshotId`), which a write
 names `previousRevision`, is another thing: the time of the state and its
 revision. An entry's `presentation` names the viewers and actions of
 `src/presentation.mjs`.
+
+## What the gateway answers when a client reads a journal
+
+`src/journal-answers.mjs` (#228, #189) names the answer of each route that
+reads a journal (`JOURNAL_ROUTES`: `UnitJournal`, `FilmJournal`), the query
+each takes (`JOURNAL_QUERIES`), how both refuse (`JournalRefusal`, with
+`BAD_REQUEST`, `UNIT_NOT_FOUND` or `JOURNAL_UNREADABLE`) and the bounds of a
+page (`JOURNAL_PAGE_LIMIT`: 1 to 200, 50 when the query says none; `0` is not
+"everything"). A page is paged by a cursor (`Cursor`): `before` asks the
+events just before one, and `earlier` names the oldest of a page when there
+are older ones, as its id, its unit (in a film's journal) and where its line
+starts, since a unit copied holds the ids of another and a journal may hold
+an id twice. An event is a line held by `journal-event.schema.json`;
+`isJournalEvent(doc)` says whether a parsed line is one, and a reader counts
+the others (`malformed`) rather than serving or hiding them. A film's entry
+carries its unit, its level and `undo`: the request that puts back what the
+event changed where the engine keeps what was there (a file's earlier
+content, restored by `POST {level}/revisions/restore`; the take a stage stood
+on before, selected by `…/stages/:stage/select`), or null. A cut keeps no
+earlier state, so its entries have none. `validateJournalAnswer(definition,
+doc)` holds a document to one of `JOURNAL_DEFINITIONS`.
 
 ## What the gateway answers about a unit's stages
 

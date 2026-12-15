@@ -905,38 +905,7 @@ export function registerProductionRoutes(
     return outcome.ok ? { ok: true, outcome: outcome.value } satisfies OutcomeAnswer : { ok: false, error: outcome.error } satisfies ProductionRefusal;
   });
 
-  // ── Journal ───────────────────────────────────────────────────────────────
-  app.get("/api/channels/:channel/series/:series/episodes/:episode/journal", {
-    schema: {
-      description: "Read the episode event journal.",
-      tags: ["production"],
-      params: {
-        type: "object",
-        required: ["channel", "series", "episode"],
-        properties: {
-          channel: { type: "string" },
-          series: { type: "string" },
-          episode: { type: "string" },
-        },
-      },
-      querystring: {
-        type: "object",
-        properties: {
-          type: { type: "string" },
-          limit: { type: "number", default: 50 },
-        },
-      },
-    },
-  }, async (request) => {
-    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
-    // Read from workspace events
-    try {
-      const events = await workspace.findEvents(ref, request.query as Record<string, unknown>);
-      return { events, episodeSlug: `${ref.channel}/${ref.series}/${ref.episode}` };
-    } catch {
-      return { events: [], episodeSlug: `${ref.channel}/${ref.series}/${ref.episode}` };
-    }
-  });
+  // The journal's route is in journal.ts (#228): paged by event id, refused when it cannot be read.
 
   // ── Init workspace ────────────────────────────────────────────────────────
   app.post("/api/channels/:channel/series/:series/episodes/:episode/init", {

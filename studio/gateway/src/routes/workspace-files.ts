@@ -29,6 +29,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode } from "../errors/index.js";
 import { temporaryFor } from "../lib/write-temporary.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
+import { journalEdit, originOf, unitOfLevel, type FileChangedData } from "../journal/edits.js";
 import {
   recordRevision,
   listRevisions,
@@ -179,6 +180,23 @@ async function staleAgainst(target: string, expected: string | readonly string[]
     : { message: `File changed since it was read (expected ${expected}, found ${actual})`, currentRevision: actual };
 }
 
+/**
+ * A restore asked over no file (`expectedRevision: null`, the undo of a
+ * delete) refused when something is at the path now: it would replace work
+ * made since the delete.
+ */
+async function presentAt(target: string): Promise<Stale | null> {
+  let stat;
+  try {
+    stat = await fs.lstat(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  const currentRevision = stat.isFile() ? computeRevision(await fs.readFile(target)) : null;
+  return { message: "A file is at this path now: the restore asked that none be", currentRevision };
+}
+
 const fail = (reply: FastifyReply, status: number, error: string, message: string) =>
   reply.status(status).send({ error, message, correlationId: randomUUID() });
 
@@ -190,7 +208,7 @@ const fail = (reply: FastifyReply, status: number, error: string, message: strin
  * currentRevision, path }`, and `{level}/files` had the revisions only inside
  * its message.
  */
-export function refuseStale(reply: FastifyReply, relative: string, expected: string | readonly string[], stale: Stale): FastifyReply {
+export function refuseStale(reply: FastifyReply, relative: string, expected: string | readonly string[] | null, stale: Stale): FastifyReply {
   const error = new GatewayError({
     code: ErrorCode.CONFLICT,
     message: stale.message,
@@ -350,6 +368,11 @@ export function announceWrite(
   bus.publish(createEvent("workspace", "artifact-written", { path: relative, episodeSlug: unit, revision, size }, unit));
 }
 
+/** The id of an earlier content that was kept, to restore it by; null when none was, or it was too large to keep. */
+export function keptId(meta: RevisionMeta | null | undefined): string | null {
+  return meta && meta.contentAvailable ? meta.id : null;
+}
+
 const notAFile = (reply: FastifyReply, relative: string) =>
   fail(reply, 400, "BAD_REQUEST", `Not a file's path: ${relative} names a folder, or goes through a file`);
 
@@ -450,6 +473,18 @@ export function registerWorkspaceFileRoutes(
   const dirFor = (req: FastifyRequest): string =>
     levelRoot(root, level, req.params as { channel: string; series?: string; episode?: string });
 
+  /**
+   * The unit whose journal a change of the level's files is said in (#229,
+   * ADR-0070), read before the change: the level's own folder when it is a
+   * unit in the library, else none (a channel's, a series' own files).
+   */
+  const unitFor = (req: FastifyRequest) =>
+    unitOfLevel(root, level, req.params as { channel: string; series?: string; episode?: string });
+  /** Say a change in the unit's journal, once it is made; nothing for a level that is no unit. */
+  const journalFile = async (req: FastifyRequest, unit: ReturnType<typeof unitFor>, data: Omit<FileChangedData, "origin">) => {
+    if (unit) await journalEdit(root, unit, { type: "file-changed", data: { ...data, origin: originOf(req) } }, req.log);
+  };
+
   // ── List ──────────────────────────────────────────────────────────────
   app.get(`${prefix}/files`, {
     schema: {
@@ -495,6 +530,7 @@ export function registerWorkspaceFileRoutes(
     const target = resolveInside(levelDir, body.path);
     if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
     const exists = () => fail(reply, 409, "CONFLICT", `Already exists: ${body.path}`);
+    const unit = unitFor(request);
 
     // A folder, and a file, are made where the path really leads, and not
     // through a link out of the level: a create wrote through one (#211).
@@ -503,6 +539,7 @@ export function registerWorkspaceFileRoutes(
       if (!where) return refuseOutside(reply, body.path);
       if (await fs.lstat(where.real).then(() => true, () => false)) return exists();
       await fs.mkdir(where.real, { recursive: true });
+      await journalFile(request, unit, { change: "created", path: where.key, kind: "directory", previous: null });
       const made: FileCreated = { path: body.path, kind: "directory" };
       return reply.status(201).send(made);
     }
@@ -513,6 +550,7 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "outside") return refuseOutside(reply, body.path);
     if (result.outcome === "exists") return exists();
     if (result.outcome !== "written") return notAFile(reply, body.path);
+    await journalFile(request, unit, { change: "created", path: result.key, kind: "file", revision: result.revision, previous: null });
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     const made: FileCreated = { path: body.path, kind: "file", revision: result.revision };
     return reply.status(201).send(made);
@@ -530,6 +568,7 @@ export function registerWorkspaceFileRoutes(
     }
 
     const levelDir = dirFor(request);
+    const unit = unitFor(request);
     const written: Array<{ path: string; size: number }> = [];
 
     // A `dir` field may precede the files to place them in a subdirectory.
@@ -550,6 +589,8 @@ export function registerWorkspaceFileRoutes(
       const buffer = await part.toBuffer();
       await fs.writeFile(abs, buffer);
       written.push({ path: rel, size: buffer.length });
+      // What an upload replaces is not kept: nothing to restore.
+      await journalFile(request, unit, { change: "uploaded", path: storeKey(levelDir, abs), kind: "file", previous: null });
     }
 
     if (!written.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
@@ -573,9 +614,11 @@ export function registerWorkspaceFileRoutes(
     const from = resolveInside(levelDir, body.from);
     const to = resolveInside(levelDir, body.to);
     if (!from || !to) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
+    const unit = unitFor(request);
 
+    let moving;
     try {
-      await fs.access(from);
+      moving = await fs.lstat(from);
     } catch {
       return fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
     }
@@ -586,6 +629,9 @@ export function registerWorkspaceFileRoutes(
 
     await fs.mkdir(path.dirname(to), { recursive: true });
     await fs.rename(from, to);
+    await journalFile(request, unit, {
+      change: "moved", path: storeKey(levelDir, from), to: storeKey(levelDir, to), kind: moving.isDirectory() ? "directory" : "file", previous: null,
+    });
     const answer: FileMoved = { from: body.from, to: body.to };
     return reply.send(answer);
   });
@@ -610,11 +656,13 @@ export function registerWorkspaceFileRoutes(
 
     const relative = body.path;
     const content = Buffer.from(body.content ?? "", "utf-8");
+    const unit = unitFor(request);
     const result = await writeText(levelDir, target, content, { expected: body.expectedRevision, limit: textLimit });
     if (result.outcome === "too-large") return refuseTooLarge(reply, relative, result.size, result.limit);
     if (result.outcome === "stale") return refuseStale(reply, relative, body.expectedRevision!, result.stale);
     if (result.outcome === "outside") return refuseOutside(reply, relative);
     if (result.outcome !== "written") return notAFile(reply, relative);
+    await journalFile(request, unit, { change: "written", path: result.key, kind: "file", revision: result.revision, previous: keptId(result.previous) });
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     const answer: FileWritten = { path: relative, revision: result.revision, previousRevision: result.previous?.id ?? null };
     return reply.header("X-Content-Revision", result.revision).send(answer);
@@ -659,13 +707,16 @@ export function registerWorkspaceFileRoutes(
 
   app.post(`${prefix}/revisions/restore`, {
     schema: {
-      description: `Restore a stored version over the live file at the ${level} level: { path, id, expectedRevision? }, refused with 409 when the file moved on from expectedRevision.`,
+      description: `Restore a stored version over the live file at the ${level} level: { path, id, expectedRevision? }, refused with 409 when the file moved on from expectedRevision, or, with expectedRevision null, when a file is there.`,
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const body = request.body as { path?: string; id?: string; expectedRevision?: string };
+    const body = request.body as { path?: string; id?: string; expectedRevision?: string | null };
     if (!body?.path || !body?.id) {
       return fail(reply, 400, "BAD_REQUEST", "path and id are required");
+    }
+    if (body.expectedRevision !== undefined && body.expectedRevision !== null && typeof body.expectedRevision !== "string") {
+      return fail(reply, 400, "BAD_REQUEST", "expectedRevision is a revision, or null for no file");
     }
 
     const levelDir = dirFor(request);
@@ -680,14 +731,21 @@ export function registerWorkspaceFileRoutes(
     const where = await realTargetIn(levelDir, target);
     if (!where) return refuseOutside(reply, relative);
     if (!where.key) return notAFile(reply, relative);
+    const unit = unitFor(request);
     return withFileLock(where.real, async () => {
       // With `expectedRevision`, the restore is refused as a write is when
       // the file moved on from the state the caller saw (#239).
-      const stale = await staleAgainst(where.real, expectedRevision);
+      const stale = expectedRevision === null ? await presentAt(where.real) : await staleAgainst(where.real, expectedRevision);
       if (stale) return refuseStale(reply, relative, expectedRevision!, stale);
 
       const result = await restoreRevision(levelDir, where.key, where.real, id);
       if (!result) return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);
+      const revision = result.restored?.revision;
+      await journalFile(request, unit, {
+        change: "restored", path: where.key, kind: "file",
+        ...(revision && /^[0-9a-f]{16}$/.test(revision) ? { revision } : {}),
+        previous: keptId(result.previous), restored: id,
+      });
 
       // The pre-restore content is itself kept, so this is undoable.
       const answer: RevisionRestored = { path: relative, restored: id, previous: result.previous?.id ?? null };
@@ -719,10 +777,12 @@ export function registerWorkspaceFileRoutes(
     const where = await realTargetIn(levelDir, target);
     if (!where) return refuseOutside(reply, relative);
     if (!where.key) return fail(reply, 403, "FORBIDDEN", "Refusing to delete the workspace root");
+    const unit = unitFor(request);
     return withFileLock(where.real, async () => {
       // A path that is itself a link: the link is removed, never what it names.
       if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
         await fs.rm(target);
+        await journalFile(request, unit, { change: "deleted", path: storeKey(levelDir, target), kind: "file", previous: null });
         return reply.send({ path: relative, deleted: true } satisfies FileDeleted);
       }
       const real = where.real;
@@ -746,10 +806,12 @@ export function registerWorkspaceFileRoutes(
           );
         }
         await fs.rm(real, { recursive: true, force: true });
+        await journalFile(request, unit, { change: "deleted", path: where.key, kind: "directory", previous: null });
       } else {
         // Keep a copy so a delete is recoverable from the revision history.
-        await recordRevision(levelDir, where.key, real, "delete");
+        const kept = await recordRevision(levelDir, where.key, real, "delete");
         await fs.rm(real);
+        await journalFile(request, unit, { change: "deleted", path: where.key, kind: "file", previous: keptId(kept) });
       }
 
       return reply.send({ path: relative, deleted: true } satisfies FileDeleted);

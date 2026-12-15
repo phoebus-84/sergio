@@ -288,6 +288,29 @@
       "episodeSlug": "_"
     }
   ],
+  "JournalAppended": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800040-1-j0urn1",
+      "channel": "pipeline",
+      "type": "journal.appended",
+      "timestamp": "2026-12-10T10:00:14.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "entry": {
+          "apiVersion": "studio.video/v1alpha1",
+          "kind": "JournalEvent",
+          "id": "evt_01KCAW2Q00000000000000000A",
+          "episodeRef": { "channel": "lighthouse", "series": "010-shore", "episode": "020-close" },
+          "at": "2026-12-10T10:00:13.900Z",
+          "actor": "human",
+          "type": "file-changed",
+          "data": { "change": "written", "path": "artifacts/shot-direction.md", "kind": "file", "revision": "0123456789abcdef", "previous": "2026-12-10T09-58-12-301Z__fedcba9876543210", "origin": "human" }
+        }
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
   "CutChanged": [
     {
       "schema": "gateway-event/v1alpha1",
@@ -299,7 +322,8 @@
         "unit": "lighthouse/010-shore/020-close",
         "revision": 4,
         "previousRevision": 3,
-        "by": "person"
+        "by": "human",
+        "change": "edit"
       },
       "episodeSlug": "lighthouse/010-shore/020-close"
     },
@@ -312,7 +336,9 @@
       "data": {
         "unit": "lighthouse/_/_",
         "revision": 1,
-        "by": "assemble"
+        "previousRevision": 0,
+        "by": "agent",
+        "change": "assemble"
       },
       "episodeSlug": "lighthouse/_/_"
     },

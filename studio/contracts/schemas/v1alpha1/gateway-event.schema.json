@@ -43,6 +43,9 @@
           "$ref": "#/$defs/CutChanged"
         },
         {
+          "$ref": "#/$defs/JournalAppended"
+        },
+        {
           "$ref": "#/$defs/UnitManifestChanged"
         },
         {
@@ -467,6 +470,23 @@
         }
       }
     },
+    "JournalAppendedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "entry"
+      ],
+      "description": "A line appended to a unit's journal since the gateway started, by whichever process wrote it (the gateway, the runtime, the CLI, the agent's tools), read from the file and said once, in the order of the journal's lines (#228). A line that is no event this version reads is not said.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "entry": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent"
+        }
+      }
+    },
     "CutChangedData": {
       "type": "object",
       "additionalProperties": false,
@@ -475,7 +495,7 @@
         "revision",
         "by"
       ],
-      "description": "A unit's cut was written: by a person through the gateway, by an assembly, or by another process (`file`, read from the file that changed).",
+      "description": "A unit's cut was written: through the gateway, on the credential `by` names, edited or assembled (`change`); or by another process (`file`, read from the file that changed).",
       "properties": {
         "unit": {
           "$ref": "agent-session.schema.json#/$defs/UnitKey"
@@ -488,17 +508,29 @@
         "previousRevision": {
           "type": "integer",
           "minimum": 0,
-          "description": "The revision it was written on (`person`), or the one this gateway last said (`file`); absent when not known."
+          "description": "The revision it was written on (through the gateway), or the one this gateway last said (`file`); absent when not known."
         },
         "by": {
           "type": "string",
           "enum": [
-            "person",
-            "assemble",
+            "human",
+            "agent",
             "file"
-          ]
+          ],
+          "description": "Whose credential wrote it through the gateway (#229, ADR-0070): `human` the operator's key, `agent` the gateway's token; `file` when another process wrote it (the agent's tools, the CLI). It was `person` for every edit through the gateway and `assemble` for every assembly, whoever asked."
+        },
+        "change": {
+          "type": "string",
+          "enum": [
+            "edit",
+            "assemble"
+          ],
+          "description": "How the gateway wrote it: an edit of the cut, or an assembly from what is under the unit. Absent with `by: \"file\"`."
         }
-      }
+      },
+      "if": { "properties": { "by": { "const": "file" } } },
+      "then": { "properties": { "change": false } },
+      "else": { "properties": { "change": true }, "required": ["change"] }
     },
     "UnitChangedData": {
       "type": "object",
@@ -1788,6 +1820,48 @@
           "type": "string",
           "minLength": 1,
           "description": "The unit's last position alone, as a stage's event carries it; data.unit is the key."
+        }
+      }
+    },
+    "JournalAppended": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `journal.appended`: a line was appended to a unit's journal.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "journal.appended"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/JournalAppendedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
         }
       }
     },

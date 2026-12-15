@@ -72,9 +72,9 @@ describe("what changed in a production, from the files that changed", () => {
 
   it("does not repeat a cut event this gateway already published for that revision", () => {
     const written = editCut(root, sky, [{ op: "set-clip", clip: "sky", set: { opacity: 1 } }], { editor: "person" }).cut;
-    bus.publish(createEvent("pipeline", "cut.changed", { unit: "tide/010-shore/010-sky", by: "person", revision: written.revision }, "tide/010-shore/010-sky"));
+    bus.publish(createEvent("pipeline", "cut.changed", { unit: "tide/010-shore/010-sky", by: "human", change: "edit", revision: written.revision }, "tide/010-shore/010-sky"));
     changed("tide/scenes/010-shore/shots/010-sky/artifacts/cut.json");
-    expect(cutEvents().map((e) => e.data.by)).toEqual(["person"]);
+    expect(cutEvents().map((e) => e.data.by)).toEqual(["human"]);
   });
 
   it("says nothing of a cut whose revision is none a cut can have, as its status says none", () => {

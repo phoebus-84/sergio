@@ -8,6 +8,7 @@ import { canonicalizeRoots } from "../lib/roots.js";
 import { engineVersions } from "../lib/versions.js";
 import { registerWorkspaceRoutes } from "./workspace.js";
 import { registerProductionRoutes } from "./production.js";
+import { registerJournalRoutes } from "./journal.js";
 import { registerSeriesEpisodeRoutes } from "./series-episode.js";
 import type { PiRpcHealth } from "../rpc/health.js";
 import type { AdapterBridge } from "../rpc/adapter-bridge.js";
@@ -143,6 +144,8 @@ export function registerRoutes(
 
   // ── Production orchestration ─────────────────────────────────────────────
   registerProductionRoutes(app, runtime, workspace, { libraryRoot, operatorKey });
+  // A unit's journal and a film's, a page at a time (#228).
+  registerJournalRoutes(app, { root: libraryRoot });
   registerSeriesEpisodeRoutes(app, { libraryRoot, operatorKey });
 
   // ── Pi agent lifecycle ───────────────────────────────────────────────────

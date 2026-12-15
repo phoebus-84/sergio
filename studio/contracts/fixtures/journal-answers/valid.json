@@ -1,0 +1,365 @@
+{
+  "UnitJournal": [
+    {
+      "unit": "lighthouse/010-shore/020-close",
+      "events": [
+        {
+          "apiVersion": "studio.video/v1alpha1",
+          "kind": "JournalEvent",
+          "id": "evt_01KCAW2Q000000000000000001",
+          "episodeRef": {
+            "channel": "lighthouse",
+            "series": "010-shore",
+            "episode": "020-close"
+          },
+          "at": "2026-12-15T10:00:00.000Z",
+          "actor": "runtime",
+          "type": "stage-leased",
+          "data": {
+            "stageId": "shot-direction",
+            "leaseId": "L1",
+            "attemptNumber": 1,
+            "ttlMs": 900000,
+            "expiresAt": "2026-12-15T10:15:00.000Z",
+            "holder": "runtime/1"
+          }
+        },
+        {
+          "apiVersion": "studio.video/v1alpha1",
+          "kind": "JournalEvent",
+          "id": "evt_01KCAW2Q000000000000000002",
+          "episodeRef": {
+            "channel": "lighthouse",
+            "series": "010-shore",
+            "episode": "020-close"
+          },
+          "at": "2026-12-15T10:01:00.000Z",
+          "actor": "human",
+          "type": "file-changed",
+          "data": {
+            "change": "written",
+            "path": "artifacts/shot-direction.md",
+            "kind": "file",
+            "revision": "0123456789abcdef",
+            "previous": "2026-12-15T10-00-30-000Z__fedcba9876543210",
+            "origin": "human"
+          }
+        },
+        {
+          "apiVersion": "studio.video/v1alpha1",
+          "kind": "JournalEvent",
+          "id": "evt_01KCAW2Q000000000000000004",
+          "episodeRef": {
+            "channel": "lighthouse",
+            "series": "010-shore",
+            "episode": "020-close"
+          },
+          "at": "2026-12-15T10:03:00.000Z",
+          "actor": "runtime",
+          "type": "take-selected",
+          "data": {
+            "stageId": "media",
+            "decision": "selected",
+            "origin": "agent",
+            "actor": "runtime",
+            "at": "2026-12-15T10:03:00.000Z",
+            "episode": "lighthouse/010-shore/020-close",
+            "binding": {
+              "attemptNumber": 2,
+              "leaseId": "lease-2",
+              "outputs": [
+                {
+                  "path": "artifacts/shot-takes.json",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            },
+            "previous": 1
+          }
+        }
+      ],
+      "earlier": null,
+      "malformed": 0
+    },
+    {
+      "unit": "lighthouse/010-shore/020-close",
+      "events": [
+        {
+          "apiVersion": "studio.video/v1alpha1",
+          "kind": "JournalEvent",
+          "id": "evt_01KCAW2Q000000000000000002",
+          "episodeRef": {
+            "channel": "lighthouse",
+            "series": "010-shore",
+            "episode": "020-close"
+          },
+          "at": "2026-12-15T10:01:00.000Z",
+          "actor": "human",
+          "type": "file-changed",
+          "data": {
+            "change": "written",
+            "path": "artifacts/shot-direction.md",
+            "kind": "file",
+            "revision": "0123456789abcdef",
+            "previous": "2026-12-15T10-00-30-000Z__fedcba9876543210",
+            "origin": "human"
+          }
+        }
+      ],
+      "earlier": "evt_01KCAW2Q000000000000000002#412",
+      "malformed": 2
+    },
+    {
+      "unit": "lessons/physics/tides",
+      "events": [],
+      "earlier": null,
+      "malformed": 0
+    }
+  ],
+  "FilmJournal": [
+    {
+      "film": "lighthouse",
+      "entries": [
+        {
+          "unit": "lighthouse/_/_",
+          "level": "film",
+          "event": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "JournalEvent",
+            "id": "evt_01KCAW2Q000000000000000005",
+            "episodeRef": {
+              "channel": "lighthouse",
+              "series": "_",
+              "episode": "_"
+            },
+            "at": "2026-12-15T10:04:00.000Z",
+            "actor": "human",
+            "type": "manifest-changed",
+            "data": {
+              "document": "manifest",
+              "keys": [
+                "title"
+              ],
+              "origin": "human"
+            }
+          },
+          "undo": null
+        },
+        {
+          "unit": "lighthouse/010-shore/020-close",
+          "level": "shot",
+          "event": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "JournalEvent",
+            "id": "evt_01KCAW2Q000000000000000004",
+            "episodeRef": {
+              "channel": "lighthouse",
+              "series": "010-shore",
+              "episode": "020-close"
+            },
+            "at": "2026-12-15T10:03:00.000Z",
+            "actor": "runtime",
+            "type": "take-selected",
+            "data": {
+              "stageId": "media",
+              "decision": "selected",
+              "origin": "agent",
+              "actor": "runtime",
+              "at": "2026-12-15T10:03:00.000Z",
+              "episode": "lighthouse/010-shore/020-close",
+              "binding": {
+                "attemptNumber": 2,
+                "leaseId": "lease-2",
+                "outputs": [
+                  {
+                    "path": "artifacts/shot-takes.json",
+                    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ]
+              },
+              "previous": 1
+            }
+          },
+          "undo": {
+            "kind": "select",
+            "method": "POST",
+            "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/stages/media/select",
+            "body": {
+              "attempt": 1,
+              "expected": 2
+            }
+          }
+        },
+        {
+          "unit": "lighthouse/010-shore/_",
+          "level": "scene",
+          "event": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "JournalEvent",
+            "id": "evt_01KCAW2Q000000000000000003",
+            "episodeRef": {
+              "channel": "lighthouse",
+              "series": "010-shore",
+              "episode": "_"
+            },
+            "at": "2026-12-15T10:02:00.000Z",
+            "actor": "gateway",
+            "type": "cut-changed",
+            "data": {
+              "change": "assemble",
+              "revision": 2,
+              "previousRevision": 1,
+              "clips": 4,
+              "tracks": 2,
+              "origin": "agent"
+            }
+          },
+          "undo": null
+        },
+        {
+          "unit": "lighthouse/010-shore/020-close",
+          "level": "shot",
+          "event": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "JournalEvent",
+            "id": "evt_01KCAW2Q000000000000000002",
+            "episodeRef": {
+              "channel": "lighthouse",
+              "series": "010-shore",
+              "episode": "020-close"
+            },
+            "at": "2026-12-15T10:01:00.000Z",
+            "actor": "human",
+            "type": "file-changed",
+            "data": {
+              "change": "written",
+              "path": "artifacts/shot-direction.md",
+              "kind": "file",
+              "revision": "0123456789abcdef",
+              "previous": "2026-12-15T10-00-30-000Z__fedcba9876543210",
+              "origin": "human"
+            }
+          },
+          "undo": {
+            "kind": "restore",
+            "method": "POST",
+            "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/revisions/restore",
+            "body": {
+              "path": "artifacts/shot-direction.md",
+              "id": "2026-12-15T10-00-30-000Z__fedcba9876543210",
+              "expectedRevision": "0123456789abcdef"
+            }
+          }
+        }
+      ],
+      "earlier": "evt_01KCAW2Q000000000000000002@lighthouse/010-shore/020-close#412",
+      "unread": [
+        {
+          "unit": "lighthouse/020-cliff/_",
+          "reason": "its journal is not a file"
+        }
+      ],
+      "malformed": [
+        {
+          "unit": "lighthouse/010-shore/020-close",
+          "lines": 2
+        }
+      ]
+    },
+    {
+      "film": "lighthouse",
+      "entries": [],
+      "earlier": null,
+      "unread": [],
+      "malformed": []
+    }
+  ],
+  "JournalRefusal": [
+    {
+      "error": "UNIT_NOT_FOUND",
+      "message": "There is no film nowhere in the library.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e11"
+    },
+    {
+      "error": "BAD_REQUEST",
+      "message": "The query is not one this route takes.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e12",
+      "details": {
+        "problems": [
+          {
+            "path": "$.limit",
+            "message": "must be >= 1"
+          }
+        ]
+      }
+    },
+    {
+      "error": "JOURNAL_UNREADABLE",
+      "message": "The journal of lighthouse/010-shore/020-close cannot be read: EACCES.",
+      "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e13"
+    }
+  ],
+  "JournalQuery": [
+    {},
+    {
+      "limit": 20,
+      "before": "evt_01KCAW2Q000000000000000002",
+      "type": "stage-leased"
+    }
+  ],
+  "FilmJournalQuery": [
+    {},
+    {
+      "limit": 200,
+      "before": "evt_01KCAW2Q000000000000000002"
+    }
+  ],
+  "FilmJournalEntry": [
+    {
+      "unit": "lighthouse/_/_",
+      "level": "film",
+      "event": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "JournalEvent",
+        "id": "evt_01KCAW2Q000000000000000005",
+        "episodeRef": {
+          "channel": "lighthouse",
+          "series": "_",
+          "episode": "_"
+        },
+        "at": "2026-12-15T10:04:00.000Z",
+        "actor": "human",
+        "type": "manifest-changed",
+        "data": {
+          "document": "manifest",
+          "keys": [
+            "title"
+          ],
+          "origin": "human"
+        }
+      },
+      "undo": null
+    }
+  ],
+  "Undo": [
+    {
+      "kind": "restore",
+      "method": "POST",
+      "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/revisions/restore",
+      "body": {
+        "path": "artifacts/shot-direction.md",
+        "id": "2026-12-15T10-00-30-000Z__fedcba9876543210",
+        "expectedRevision": "0123456789abcdef"
+      }
+    },
+    {
+      "kind": "select",
+      "method": "POST",
+      "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/stages/media/select",
+      "body": {
+        "attempt": 1,
+        "expected": 2
+      }
+    }
+  ]
+}

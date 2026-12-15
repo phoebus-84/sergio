@@ -15,15 +15,16 @@ export type JournalEventType =
   | "approval-granted"
   | "approval-requested"
   | "approval-rejected"
-  | "comment-added"
   | "artifact-written"
   | "staleness-marked"
   | "take-selected"
   | "spend-reserved"
   | "spend-settled"
   | "spend-released"
-  | "supersession-recorded"
-  | "deliverable-current-changed";
+  | "deliverable-current-changed"
+  | "cut-changed"
+  | "file-changed"
+  | "manifest-changed";
 
 export interface EpisodeRef {
   channel: string;

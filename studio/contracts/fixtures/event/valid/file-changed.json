@@ -1,0 +1,17 @@
+{
+  "apiVersion": "studio.video/v1alpha1",
+  "kind": "JournalEvent",
+  "id": "evt_01KCAW2Q000000000000000002",
+  "episodeRef": { "channel": "lighthouse", "series": "010-shore", "episode": "020-close" },
+  "at": "2026-12-15T10:01:00.000Z",
+  "actor": "gateway",
+  "type": "file-changed",
+  "data": {
+    "change": "written",
+    "path": "artifacts/shot-direction.md",
+    "kind": "file",
+    "revision": "0123456789abcdef",
+    "previous": "2026-12-15T09-58-12-301Z__fedcba9876543210",
+    "origin": "agent"
+  }
+}

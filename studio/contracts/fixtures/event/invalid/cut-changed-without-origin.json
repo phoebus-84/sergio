@@ -1,0 +1,10 @@
+{
+  "apiVersion": "studio.video/v1alpha1",
+  "kind": "JournalEvent",
+  "id": "evt_01KCAW2Q000000000000000004",
+  "episodeRef": { "channel": "lighthouse", "series": "010-shore", "episode": "_" },
+  "at": "2026-12-15T10:00:00.000Z",
+  "actor": "gateway",
+  "type": "cut-changed",
+  "data": { "change": "edit", "revision": 4, "previousRevision": 3, "clips": 6, "tracks": 2, "by": "person" }
+}

@@ -144,7 +144,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | Channel | Types |
 |---|---|
 | `workspace` | `connected`, `file-changed`, `artifact-written` |
-| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; with Pi, `state-changed` and Pi's own events as Pi sent them; with Claude, `session-ready`, `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with `backend: "claude"` |
 | `adapter` | `pi-stderr` |
@@ -183,6 +183,28 @@ or not its state moved (#244): when a person or the agent chooses one
 through `POST …/stages/:stage/select`, and also with every completion that
 selects its own take (`origin: "policy"`, `previousAttempt: null` for a
 stage's first).
+
+`journal.appended` (`unit`, `entry`, the whole line as
+`journal-event.schema.json` holds it) is said for each line appended to a
+unit's journal after the start, whoever wrote it: the gateway, the runtime,
+the CLI or the agent's tools (#228). It is read from the file the watcher
+says changed, one reading of a journal at a time, from where the last one
+stopped: once per line, in the order of the lines, and a line still being
+written once it ends. The lines a journal held at the start are not said:
+the gateway takes where each journal ends at once, as it starts, and reads no
+change until it is done; a line appended while it does is said. A line
+that is no event this version reads is not said. A journal made after the
+start is said from its first line; one replaced by another file, cut
+shorter, or rewritten in place (the last line the gateway read is no longer
+where it read it) was not appended to: nothing of it is said, and the lines
+appended after it are. A client that keeps a unit's history reads a page
+again after such a rewrite: it is not told of one. A known limit: a line
+appended within the same half second as such a replacement or rewrite (the
+watcher says both as one change) is taken for part of it and not said; a
+page read again holds it. Telling the two apart would mean keeping every
+journal's ids, or reading every journal whole at the start. A client keeping a
+unit's history reads a page (`GET …/journal`) and adds what this says; a
+line it already holds has the same `id`.
 
 `review.requested` (`unit`, `stageId`, `at`, `origin`, `note?`) and
 `review.answered` (the same with `decision`, `approved` or `rejected`) are
@@ -243,6 +265,7 @@ receives to it with `validateLibraryAnswer` from
 | `GET /api/films` | `FilmList`: each film with what of its `film.yaml` the film's schema takes (#202): `title` when it is a non-empty string (else the slug), `logline` when it is a string, `format` when it is a format the schema takes (else `null`). A film whose `film.yaml` breaks its schema is listed all the same, and its tree says what is wrong; the list used to copy the values unchecked, and one such film broke the whole answer's schema |
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
 | `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the stage's last answer when it is a rejection and no work was completed or take selected for the stage since, so the rejection of the work under review, standing through a request asked again with no new work; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
+| `GET /api/films/:film/journal` | `FilmJournal` (#228, #189): `{ film, entries, earlier, unread, malformed }`, the journals of the film, its scenes and its shots as one list, newest first by event id, each entry with `unit`, `level`, `event` and `undo` (below); `limit` 1 to 200, 50 by default; `before` a cursor; `earlier` the oldest entry's cursor when there are older ones, `<id>@<unit>#<offset>`: an entry is its unit, its id and its line, newest first by id, then unit, then line, so a unit copied from another (with its ids) loses and repeats nothing across pages; a bare id asks the entries of a lower id; `unread`, each unit whose journal cannot be read, with the system's reason; `malformed`, each unit with lines that are no event, and how many; `400 BAD_REQUEST` for a query it does not take; `404 UNIT_NOT_FOUND` for a film that is not there |
 
 ### Films (authenticated)
 
@@ -263,12 +286,29 @@ works on a film's unit.
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry |
 | `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds. Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`). A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`); a film that is not there `404 not-a-film` |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
-| `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read |
+| `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, or to add a track holding a locked clip (#229). A whole `cut` is not held to the locks: it is written as it is sent, by either key, so the gateway token can still replace a person's locked clips that way |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
 | `POST …/cut/assemble` | Make the cut from what is under the unit, or bring it in step: `{ media?, in?, seconds?, replace?, transition?, expectedRevision? }`, `CutAssemble` in `film-cut.schema.json` (#250). A body it does not take (a field it does not name, a value of the wrong kind) is `400 bad-input` with its `problems`, and nothing is written. With `expectedRevision`, refused with `409 revision-conflict` when the cut moved on from it; `0` stands for no cut, or one with no revision (its status says `revision: null`), and guards a shot assembled with `replace` from a cut made or mended meanwhile |
 | `POST …/cut/frame` | One composed frame as an image: `{ frame, width? }` |
 | `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`, `quality` `final` or `preview`, left out or `null` it is final; any other quality is `400 bad-input` and starts nothing. Answers `202` at once; one render runs per film |
 | `DELETE /api/films/:film/render` | Stop the film's render in progress |
+
+An entry of `GET /api/films/:film/journal` carries `undo`, what a client
+asks to put back what its event changed, where the engine keeps what was
+there (#189); no route of its own does it. A `file-changed` line that
+`written`, `restored` or `deleted` a file whose earlier content the gateway
+kept (`previous`) gives `{ kind: "restore", method: "POST", path:
+"…/revisions/restore", body: { path, id, expectedRevision } }`, guarded by
+what the event left: the revision it wrote, or `null` for a file it deleted;
+the restore is refused with `409` when the file is no longer as the event
+left it, a file made again at the path since a delete included, and nothing
+is overwritten (a line with neither has no undo); a
+`take-selected` line with the take the stage stood on before (`previous`)
+gives `{ kind: "select", method: "POST", path: "…/stages/:stage/select",
+body: { attempt, expected } }`, refused when the take changed since. Every
+other entry has `undo: null`: a cut keeps no earlier state (the cut is
+overwritten), an upload and a create keep none, and the other kinds are the
+engine's own records.
 
 Making a film, a scene or a shot answers `201` with `FilmCreated`,
 `SceneCreated` or `ShotCreated` of `film-units.schema.json` (#196): `{ level,
@@ -299,7 +339,16 @@ no revision (it was refused 409, "at revision undefined").
 
 A render reports over the event stream as `render.started`,
 `render.progress`, `render.completed` and `render.failed`; an edit as
-`cut.changed`. `render.completed` and a unit's render pointers in the tree
+`cut.changed` (`unit`, `revision`, `previousRevision`, `by`, `change`): `by`
+is whose credential wrote the cut through the gateway, `human` for the
+operator's key and `agent` for the gateway's token, with `change` `edit` or
+`assemble`; `file` when another process wrote it (the agent's tools, the
+CLI), with no `change` (#229). It was `person` for every edit through the
+gateway and `assemble` for every assembly, whoever asked: a client that
+read `by` reads `change` for how, and `by` for who. `previousRevision` is
+the revision the cut was at before the write; it used to be the request's
+`expectedRevision`, which differs when the cut had none (a cut with no
+revision is 0). `render.completed` and a unit's render pointers in the tree
 (`status.final`, `status.preview`) carry `frames`, `durationSeconds` and,
 for a render made since #245, `fps`, `width` and `height`; a pointer written
 before has none of the three. A refusal carries `{ error, message, problems }`, each problem
@@ -310,6 +359,30 @@ null` in that refusal, and `unit`, `quality` and `startedAt` null in the
 tree's `rendering` (#201; they were `?`, `final` and the empty string): all
 three null, never some. A lease written with less than a unit's key, a
 quality and a start is read the same way.
+
+An edit of the cut (`PUT …/cut`, `POST …/cut/assemble`) and a change of the
+manifest or the control (`PUT …/manifest`, `PUT …/control`) that changed a
+value append a line to the unit's journal once made (#229, ADR-0070):
+`cut-changed` (`change`, `edit` or `assemble`; `revision` and
+`previousRevision`; how many `clips` and `tracks`) or `manifest-changed`
+(`document`, `manifest` or `control`; the `keys` that changed), each with
+`origin`, `human` for the operator's key and `agent` for the gateway's token.
+The cut before is not kept: nothing puts it back. A line that cannot be
+appended is said in the gateway's log; the change stands and its answer is
+the same.
+
+What is not journaled yet (#229): through the gateway, a style's change
+(`POST /api/style/:project/:series`, `PUT …/params/:param`, `PUT …/brief`,
+`POST …/renew`, and a style applied when a film is made), footage taken in
+or annotated (`POST /api/films/:film/footage`, `PATCH
+/api/films/:film/footage/:clip`), a music render (`POST …/music/render`) and
+an asset chosen (`POST …/assets/select`) write no line; outside it, a cut, a
+file or a manifest changed by the agent's own tools or the CLI, which write
+the library directly, writes none either (a cut is said as `cut.changed`
+with `by: "file"`). `origin` is the credential, not a person: a person in the
+web studio who has not given it the operator's key sends the gateway's
+token, and is recorded as `agent`, and two people sharing one operator's key
+are one `human`.
 
 The cut's routes answer as `film-cut.schema.json` says (#190), each named in
 `FILM_CUT_ROUTES` of `@studio/contracts/src/film-cut.mjs`: `GET` and `PUT
@@ -328,6 +401,18 @@ At each level (`/api/channels/:channel`, `…/series/:series`,
 `…/episodes/:episode`), `{level}/files` lists, creates, writes and deletes
 files, and `{level}/revisions` keeps each file's earlier contents, under the
 file's path as resolved inside the level, however it was spelled.
+
+When the level is a unit's folder (an episode; a film or a scene through the
+channel's and the series' routes; a shot), each change made through these
+routes and `…/file/*` appends a `file-changed` line to that unit's journal
+(#229, ADR-0070): `change` (`created`, `written`, `uploaded`, `moved`,
+`deleted`, `restored`), `path` from the unit's folder, `kind`, `to` for a
+move, `revision` when a text was written, `previous` (the id of the earlier
+content kept, which `{level}/revisions/restore` takes; null when none was),
+`restored`, and `origin`. A channel's and a series' own files have no
+journal, and a change of a unit's own `journal/` folder writes no line (it
+would go into the journal it replaced). The line never fails the change:
+one that cannot be appended is said in the gateway's log.
 
 Each answer below, and an episode's assets', is a definition of
 `level-files.schema.json`, named for its route in `LEVEL_FILES_ROUTES` of
@@ -350,7 +435,7 @@ episode's lists a folder, and its write answers more than the others'.
 | `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`, answered `{ path, revision, previousRevision }`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
 | `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does: `{ content }` (the channel's and the series' also take the text as a plain body). `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` (it was a 500). The revision read goes in `If-Match`: bare, quoted (`"…"`, an ETag's form) or weak and quoted (`W/"…"`), all one revision; a list (`"…", "…"`) of which any will do, refused with `details.expectedRevision` the list; one that names nothing (`""`, `W/""`, an empty item) is `400 BAD_REQUEST` and writes nothing (it wrote unguarded); `*` writes over whatever is there and is refused `409 CONFLICT` (`currentRevision: null`) when no file is; none writes or creates. Before, a quoted revision was refused 409 whatever the file held, and `*` created a missing file. In `PUT {level}/files`, an `expectedRevision` of `"*"` means the same. The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
 | `POST {level}/files` | Create a file `{ path, kind?: "file", content? }`, answered `201 { path, kind, revision }`, or a folder `{ path, kind: "directory" }`; `409 CONFLICT` when something is at the path |
-| `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused with `409 CONFLICT` as the write is |
+| `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused with `409 CONFLICT` as the write is; `expectedRevision: null` asks that no file be at the path (the undo of a delete), refused with `409` and the file's revision when one is |
 
 Both write routes write a file's text one way (#211;
 [ADR-0065](../../../docs/adr/0065-a-text-file-is-written-and-read-through-the-gateway-in-one-way.md)): what the file held is
@@ -443,6 +528,39 @@ form: `400 VALIDATION`; a stale one: `409 CONFLICT`; no credential) is
 answered in the gateway's envelope, which has no schema yet (#186). The
 stages, outcomes and takes are closed: a field the runtime adds goes into
 the schema with it. The other routes' answers have no schema yet.
+
+`GET …/journal` answers `UnitJournal` of `journal-answers.schema.json`
+(#228): `{ unit, events, earlier, malformed }`, a page of the unit's journal
+in the order of its lines, oldest first. `limit` is 1 to 200, 50 when the
+query has none; `before`, a cursor, asks the events just before it;
+`earlier` is the cursor of the oldest event when the journal holds older
+ones (with `type`, older ones of that type), null otherwise: `<id>#<offset>`,
+the event's id and where its line starts, since a journal may hold an id
+twice (a bare id is taken too: its last line); `malformed` counts the
+lines that do not parse or are no event this version reads, which are not
+served. `400 BAD_REQUEST` for a `limit` out of bounds (`0` is not
+"everything"), for anything else the query does not take (a parameter it
+does not name, a cache-busting one such as `_` or `t` included: both journal
+routes take `limit` and `before`, and this one `type`), and for a `before`
+the journal does not hold; `404 UNIT_NOT_FOUND` for a unit that is not in
+the library; `500 JOURNAL_UNREADABLE` for a journal that is there and cannot
+be read, with the system's reason and no path; a unit with no journal yet is
+an empty page. It used to answer `{ events }`, the last `limit` lines read
+and parsed whole at each request, `limit=0` all of them, and `200 { events:
+[] }` for a journal it could not read. Each journal is read once and kept
+while its device, inode, size, mtime and ctime are unchanged; what was
+appended is read on its own, and a page reads its own lines alone. The
+gateway keeps the lines of its journals (31 bytes a line, 35 where ids are
+out of the order of the lines) up to 128 MiB, some 4.3 million lines; a
+journal past that bound keeps a summary (a few hundred bytes, and some 2 KB
+a megabyte of journal: where each block of some 64 KiB of lines starts, with
+the lowest and the highest id in it), and its pages are read from its file:
+a unit's backwards from the cursor's line, a film's from the blocks whose ids
+may be on the page. The pages are the same whatever the order of a journal's
+lines (one merged by git holds two branches' lines in blocks, ADR-0045); one
+whose ids are spread across its blocks costs more of them a page. A film read
+again is never read whole again: the lines kept are not dropped for another
+journal before they were left unread for a minute.
 
 `GET …/status` answers `{ ok, data: { pipeline, source, stages } }`, each
 stage as a claim by the caller would see it (#218): with the operator's key, a
@@ -700,7 +818,8 @@ Uploads are multipart and capped on their own.
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
 | `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount |
-| `UNIT_NOT_FOUND` | 404 | A unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
+| `JOURNAL_UNREADABLE` | 500 | `GET …/journal`: the unit's journal is there and cannot be read; `message` has the system's reason (`EISDIR`, `EACCES`…), never a path |
+| `UNIT_NOT_FOUND` | 404 | A film's journal; a unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
 | `AGENT_NOT_WIRED` | 503 | A unit's session routes: the gateway cannot converse with its agent |
 | `GATEWAY_NOT_READY` | 503 | Server not fully initialized |
 | `RUNTIME_UNREACHABLE` | 503 | Video pipeline runtime unavailable |

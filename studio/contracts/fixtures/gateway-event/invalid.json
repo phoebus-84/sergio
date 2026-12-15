@@ -13,6 +13,9 @@
   {"name":"a take chosen by someone the runtime does not name","definition":"StageTakeSelected","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/origin","value":"guest"}]},
   {"name":"a stage event without its stage","definition":"StageCompleted","base":0,"code":"required","patch":[{"op":"remove","path":"/data/stageId"}]},
   {"name":"a cut written by someone the gateway does not name","definition":"CutChanged","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/by","value":"robot"}]},
+  {"name":"a cut written by a constant, not a credential","definition":"CutChanged","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/by","value":"person"}]},
+  {"name":"a cut written through the gateway that does not say how","definition":"CutChanged","base":0,"code":"required","patch":[{"op":"remove","path":"/data/change"}]},
+  {"name":"a cut another process wrote that says how","definition":"CutChanged","base":2,"code":"false schema","patch":[{"op":"add","path":"/data/change","value":"edit"}]},
   {"name":"a unit that is not a key","definition":"UnitManifestChanged","base":0,"code":"pattern","patch":[{"op":"replace","path":"/data/unit","value":"lighthouse"}]},
   {"name":"a render event about no unit","definition":"RenderStarted","base":0,"code":"required","patch":[{"op":"remove","path":"/episodeSlug"}]},
   {"name":"a progress of no unit","definition":"RenderProgress","base":0,"code":"required","patch":[{"op":"remove","path":"/data/unit"}]},
@@ -29,5 +32,8 @@
 ,
   {"name":"an answer that says neither approved nor rejected","definition":"ReviewAnswered","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/decision","value":"requested"}]},
   {"name":"a request that names no unit","definition":"ReviewRequested","base":0,"code":"required","patch":[{"op":"remove","path":"/data/unit"}]},
-  {"name":"a turn's own cost below nothing","definition":"ClaudeTurnEnded","base":0,"code":"minimum","patch":[{"op":"replace","path":"/data/turnCostUsd","value":-0.01}]}
+  {"name":"a turn's own cost below nothing","definition":"ClaudeTurnEnded","base":0,"code":"minimum","patch":[{"op":"replace","path":"/data/turnCostUsd","value":-0.01}]},
+  {"name":"a journal line with no unit","definition":"JournalAppended","base":0,"code":"required","patch":[{"op":"remove","path":"/data/unit"}]},
+  {"name":"a journal line that is no event of the journal","definition":"JournalAppended","base":0,"code":"required","patch":[{"op":"remove","path":"/data/entry/episodeRef"}]},
+  {"name":"a journal line of a kind the journal does not have","definition":"JournalAppended","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/entry/type","value":"file-renamed"}]}
 ]

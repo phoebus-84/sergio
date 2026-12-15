@@ -22,8 +22,10 @@ import {
   refuseOutside,
   refuseTooLarge,
   announceWrite,
+  keptId,
   type TextWrite,
 } from "./workspace-files.js";
+import { journalEdit, originOf, unitOfLevel, type FileLevel } from "../journal/edits.js";
 import { TEXT_LIMIT, FILE_BODY_LIMIT } from "../lib/text-limit.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import type { EventBus } from "../events/bus.js";
@@ -123,6 +125,7 @@ export function revisionInIfMatch(header: string | undefined): string | string[]
  * writes or creates.
  */
 async function putText(
+  request: FastifyRequest,
   reply: FastifyReply,
   levelDir: string,
   absPath: string,
@@ -130,6 +133,7 @@ async function putText(
   content: unknown,
   ifMatch: string | undefined,
   limit: number,
+  journal: { root: string; level: FileLevel; params: { channel: string; series?: string; episode?: string } },
   written: (result: Extract<TextWrite, { outcome: "written" }>) => FastifyReply,
 ): Promise<FastifyReply> {
   if (typeof content !== "string") {
@@ -139,12 +143,20 @@ async function putText(
   if (expected === null) {
     return reply.status(400).send({ error: "BAD_REQUEST", message: `If-Match names no revision: ${JSON.stringify(ifMatch)}. Send the revision read, or none`, correlationId: randomUUID() });
   }
+  // The unit whose journal says the write (#229): read before it, as the folder may be made by it.
+  const unit = unitOfLevel(journal.root, journal.level, journal.params);
   const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), { expected, limit });
   if (result.outcome === "too-large") return refuseTooLarge(reply, filePath, result.size, result.limit);
   if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);
   if (result.outcome === "outside") return refuseOutside(reply, filePath);
   if (result.outcome !== "written") {
     return reply.status(400).send({ error: "BAD_REQUEST", message: `Not a file's path: ${filePath} names a folder, or goes through a file`, correlationId: randomUUID() });
+  }
+  if (unit) {
+    await journalEdit(journal.root, unit, {
+      type: "file-changed",
+      data: { change: "written", path: result.key, kind: "file", revision: result.revision, previous: keptId(result.previous), origin: originOf(request) },
+    }, request.log);
   }
   return written(result);
 }
@@ -279,7 +291,7 @@ export function registerEditorRoutes(
       return reply.status(403).send({ error: "Path traversal not allowed" });
     }
 
-    return putText(reply, levelDir, absPath, filePath, request.body.content, request.headers["if-match"] as string | undefined, textLimit, (result) => {
+    return putText(request, reply, levelDir, absPath, filePath, request.body.content, request.headers["if-match"] as string | undefined, textLimit, { root, level: "episode", params: { channel, series, episode } }, (result) => {
       announceWrite(bus, "episode", { channel, series, episode }, result.key, result.revision, result.size);
       const answer: EpisodeFileWritten = {
         path: filePath,
@@ -560,7 +572,7 @@ export function registerChannelFileRoutes(
     const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
     const content = (request.body as any)?.content ?? (request.body as string);
-    return putText(reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, (result) =>
+    return putText(request, reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, { root, level: "channel", params: { channel } }, (result) =>
       reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath } satisfies LevelFileWritten));
   });
 }
@@ -599,7 +611,7 @@ export function registerSeriesFileRoutes(
     const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
     const content = (request.body as any)?.content ?? (request.body as string);
-    return putText(reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, (result) =>
+    return putText(request, reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, { root, level: "series", params: { channel, series } }, (result) =>
       reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath } satisfies LevelFileWritten));
   });
 }
