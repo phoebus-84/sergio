@@ -133,6 +133,27 @@ export async function listRevisions(
   return metas.sort((a, b) => b.id.localeCompare(a.id));
 }
 
+/**
+ * Where one snapshot's bytes are, with their size; null when there is no such
+ * snapshot, or it was too large to keep. For a reader that streams them
+ * rather than holding them (#234).
+ */
+export async function revisionFile(
+  levelDir: string,
+  relPath: string,
+  id: string,
+): Promise<{ file: string; size: number } | null> {
+  // `id` comes from a caller; keep it to a single path segment.
+  if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
+  const file = path.join(storeFor(levelDir, relPath), id);
+  try {
+    const stat = await fs.stat(file);
+    return stat.isFile() ? { file, size: stat.size } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The bytes of one snapshot, or null when it was too large to keep. */
 export async function readRevision(
   levelDir: string,

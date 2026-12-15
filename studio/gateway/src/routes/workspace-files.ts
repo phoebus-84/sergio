@@ -14,6 +14,7 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -29,7 +30,7 @@ import { GatewayError, ErrorCode } from "../errors/index.js";
 import {
   recordRevision,
   listRevisions,
-  readRevision,
+  revisionFile,
   restoreRevision,
   type RevisionMeta,
 } from "./revisions.js";
@@ -556,14 +557,18 @@ export function registerWorkspaceFileRoutes(
     if (!key) return notAFile(reply, query.path);
 
     // With `id`, return that version's bytes rather than the list.
+    // Streamed, not read whole into memory (#234).
     if (query.id) {
-      const content = await readRevision(levelDir, key, query.id);
-      if (content === null) {
+      const stored = await revisionFile(levelDir, key, query.id);
+      if (stored === null) {
         return fail(reply, 404, "NOT_FOUND", `No such revision: ${query.id}`);
       }
-      const type = contentTypeFor(query.path);
-      if (type) reply.header("content-type", type);
-      return reply.send(isTextFile(query.path) ? content.toString("utf-8") : content);
+      const type = contentTypeFor(query.path)
+        ?? (isTextFile(query.path) ? "text/plain; charset=utf-8" : "application/octet-stream");
+      return reply
+        .header("content-type", type)
+        .header("content-length", String(stored.size))
+        .send(createReadStream(stored.file));
     }
 
     return reply.send({

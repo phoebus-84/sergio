@@ -23,12 +23,31 @@ import {
   storeKey,
   type TextWrite,
 } from "./workspace-files.js";
+import { MAX_SNAPSHOT_BYTES } from "./revisions.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import type { EventBus } from "../events/bus.js";
+import { GatewayError, ErrorCode } from "../errors/index.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
-interface EditorRouteOptions {
+/**
+ * The largest text `file/*` sends whole in its JSON answer, in bytes (#234).
+ *
+ * A text was read whole and sent whole whatever its size: held as bytes, as a
+ * string and inside the JSON at once, a 20 MB log cost the gateway several
+ * times its size for every read. 8 MiB is the most of a text whose earlier
+ * content the revisions keep (MAX_SNAPSHOT_BYTES): what is edited as a text
+ * is read as one. A larger text is refused 413 with its size, and its bytes
+ * are served in ranges, streamed, as a medium's are.
+ */
+export const TEXT_READ_LIMIT = MAX_SNAPSHOT_BYTES;
+
+export interface FileReadOptions {
+  /** The largest text sent whole; TEXT_READ_LIMIT by default. Given small by tests. */
+  textReadLimit?: number;
+}
+
+interface EditorRouteOptions extends FileReadOptions {
   root: string;
   bus?: EventBus;
 }
@@ -116,6 +135,7 @@ export function registerEditorRoutes(
   options: EditorRouteOptions,
 ): void {
   const { root, bus } = options;
+  const textReadLimit = options.textReadLimit ?? TEXT_READ_LIMIT;
 
   // ── GET /api/channels/:c/series/:s/episodes/:e/file/* ───────────────
 
@@ -183,7 +203,7 @@ export function registerEditorRoutes(
       // ── File read ───────────────────────────────────────────────────
       // Shared with the channel and series routes so binary files are served
       // as bytes in exactly one place rather than three.
-      return await serveFile(absPath, filePath, reply, request.headers.range);
+      return await serveFile(absPath, filePath, reply, request.headers.range, textReadLimit);
     } catch (e: any) {
       if (e.code === "ENOENT") {
         return reply.status(404).send({ error: "File not found", path: filePath });
@@ -395,14 +415,16 @@ async function serveFile(
   absPath: string,
   filePath: string,
   reply: FastifyReply,
-  range?: string,
+  range: string | undefined,
+  textReadLimit: number,
 ): Promise<FastifyReply> {
   const stat = await fs.stat(absPath);
 
   reply.header("X-Last-Modified", stat.mtime.toISOString());
 
   /* Text keeps its revision envelope, so it is still read whole — these are
-     manifests and scripts, not media. Binary is streamed and never buffered. */
+     manifests and scripts, not media — up to a limit (#234). Binary is
+     streamed and never buffered. */
   if (!isTextFile(filePath)) {
     /* No revision header on media. The revision is a hash of the bytes, and
        hashing a 40 MB render on every range request would undo the point of
@@ -411,7 +433,8 @@ async function serveFile(
     return sendBinary(absPath, filePath, stat.size, range, reply);
   }
 
-  const content = await fs.readFile(absPath);
+  const content = await readUpTo(absPath, textReadLimit);
+  if (content === null) return refuseLargeText(absPath, filePath, range, textReadLimit, reply);
   const revision = computeRevision(content);
 
   return reply
@@ -420,10 +443,53 @@ async function serveFile(
     .send(JSON.stringify({
       path: filePath,
       revision,
-      size: stat.size,
+      size: content.length,
       mtime: stat.mtime.toISOString(),
       content: content.toString("utf-8"),
     }));
+}
+
+/**
+ * A file's bytes, or null when it holds more than `limit`. Never reads more
+ * than `limit` and one byte: a file that grows after its size was looked at
+ * is bounded all the same.
+ */
+async function readUpTo(absPath: string, limit: number): Promise<Buffer | null> {
+  const handle = await fs.open(absPath, "r");
+  try {
+    const buffer = Buffer.alloc(Math.min((await handle.stat()).size, limit) + 1);
+    let filled = 0;
+    while (filled < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, filled);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    return filled > limit ? null : buffer.subarray(0, filled);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * A text over the limit: its bytes when a range is asked, streamed as a
+ * medium's are (206, or 416 past its end); else 413 with its size and the
+ * limit, in the gateway's envelope.
+ */
+async function refuseLargeText(
+  absPath: string,
+  filePath: string,
+  range: string | undefined,
+  limit: number,
+  reply: FastifyReply,
+): Promise<FastifyReply> {
+  const { size } = await fs.stat(absPath);
+  if (range && parseRange(range, size) !== null) return sendBinary(absPath, filePath, size, range, reply);
+  const error = new GatewayError({
+    code: ErrorCode.PAYLOAD_TOO_LARGE,
+    message: `${filePath} is ${size} bytes: a text is sent whole up to ${limit} bytes. Ask for its bytes in ranges (Range: bytes=start-end).`,
+    details: { size, limit },
+  });
+  return reply.header("Accept-Ranges", "bytes").status(error.statusCode).send(error.toJSON());
 }
 
 // ── Channel-level file routes ──────────────────────────────────────────
@@ -431,7 +497,9 @@ async function serveFile(
 export function registerChannelFileRoutes(
   app: FastifyInstance,
   root: string,
+  options: FileReadOptions = {},
 ): void {
+  const textReadLimit = options.textReadLimit ?? TEXT_READ_LIMIT;
   // GET /api/channels/:channel/file/*
   app.get("/api/channels/:channel/file/*", {
     schema: {
@@ -443,7 +511,7 @@ export function registerChannelFileRoutes(
     const filePath = (request.params as any)["*"] ?? "";
     const absPath = await resolveArtifactPath(root, channel, "", "", filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
-    try { return await serveFile(absPath, filePath, reply, request.headers.range); }
+    try { return await serveFile(absPath, filePath, reply, request.headers.range, textReadLimit); }
     catch (e: any) { reply.status(e.code === "ENOENT" ? 404 : 500).send({ error: e.message }); }
   });
 
@@ -467,7 +535,9 @@ export function registerChannelFileRoutes(
 export function registerSeriesFileRoutes(
   app: FastifyInstance,
   root: string,
+  options: FileReadOptions = {},
 ): void {
+  const textReadLimit = options.textReadLimit ?? TEXT_READ_LIMIT;
   // GET /api/channels/:channel/series/:series/file/*
   app.get("/api/channels/:channel/series/:series/file/*", {
     schema: {
@@ -479,7 +549,7 @@ export function registerSeriesFileRoutes(
     const filePath = (request.params as any)["*"] ?? "";
     const absPath = await resolveArtifactPath(root, channel, series, "", filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
-    try { return await serveFile(absPath, filePath, reply, request.headers.range); }
+    try { return await serveFile(absPath, filePath, reply, request.headers.range, textReadLimit); }
     catch (e: any) { reply.status(e.code === "ENOENT" ? 404 : 500).send({ error: e.message }); }
   });
 
