@@ -37,6 +37,7 @@ export async function main(configPath?: string, options: { relativeTo?: string }
   console.error(`[gateway] Listening on ${addr}`);
   console.error(`[gateway] Health: http://${addr}/health`);
   console.error(`[gateway] Docs:  http://${addr}/docs`);
+  if (config.addressFile) console.error(`[gateway] Address written to ${config.addressFile}`);
 
   // Graceful shutdown
   const shutdown = async (signal: string) => {

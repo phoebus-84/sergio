@@ -23,6 +23,15 @@ The port is printed to stderr at startup:
 [gateway] Listening on http://127.0.0.1:46231
 ```
 
+A program that starts the gateway reads the address from a file instead:
+`addressFile` in the configuration names it (#203). Once the gateway
+listens, it writes `http://127.0.0.1:<port>` there, the port it bound,
+owner-only (`0600`) and whole (written beside it and renamed over it), and
+removes it when it stops, unless another gateway has written its own
+address there since. A file left by a gateway that was killed names a port
+nothing may listen on: ask its `/health` before trusting it. The agents the
+gateway starts are given the same address in `AVG_GATEWAY_URL`.
+
 ## Configuration
 
 Create a `gateway.json` file and pass it as an argument:
@@ -73,6 +82,10 @@ VSG_CONFIG_PATH=./gateway.json bun run start
   // port it bound (#221): "name" (at the bound port) or "name:port". A request
   // under any other Host is refused. Default: []
   "allowedHosts": [],
+
+  // A file the gateway writes its address to once it listens, and removes
+  // when it stops (#203). Relative to the configuration's folder. Default: none
+  // "addressFile": "run/gateway.address",
 
   // Workspace directories the gateway can read from.
   // Default: ["."] (current directory)

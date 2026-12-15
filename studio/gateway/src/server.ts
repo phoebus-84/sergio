@@ -22,7 +22,7 @@ import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
 import * as path from "node:path";
-import { realpathSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { Socket } from "node:net";
 import { registerOpenApiRoute } from "./contract/index.js";
 import { registerErrorHandler } from "./errors/middleware.js";
@@ -249,6 +249,8 @@ export async function createGateway(
   // The agents reach this gateway with its own token: the folders they start
   // in hold none, and a .env may hold an old one (#118).
   const gateway = { url: agentGatewayUrl(config.host, config.port), token };
+  /** The address this gateway wrote to the address file, removed when it stops. */
+  let writtenAddress: string | null = null;
   const piManager: AgentSessionManager = options.agent
     ? options.agent({ libraryRoot, bus: events.bus, gateway })
     : agentBackendFrom() === "claude"
@@ -420,6 +422,14 @@ export async function createGateway(
         port: config.port,
       });
       app.log.info(`File watcher started on ${libraryRoot}`);
+      // The agents are given the port the gateway bound, which port 0 leaves
+      // to the system: they were told port 0 (#203). The managers hold this
+      // object, and read it when they start an agent.
+      gateway.url = agentGatewayUrl(config.host, boundPort(app));
+      if (config.addressFile) {
+        writeAddressFile(config.addressFile, gateway.url);
+        writtenAddress = gateway.url;
+      }
       return addr;
     },
     stop: async () => {
@@ -437,8 +447,46 @@ export async function createGateway(
       // connection has, and a listener would hold it open.
       await events.end();
       await app.close();
+      if (config.addressFile && writtenAddress) removeAddressFile(config.addressFile, writtenAddress);
+      writtenAddress = null;
     },
   };
+}
+
+/** The port the gateway's server is bound to. */
+function boundPort(app: { server: { address(): unknown } }): number {
+  const address = app.server.address();
+  if (address && typeof address === "object" && "port" in address && typeof address.port === "number") return address.port;
+  throw new Error("The gateway is not listening on a port");
+}
+
+/**
+ * Writes the gateway's address where the configuration says (#203): to a
+ * file beside it first, owner-only, renamed over the old one, so a reader
+ * finds the whole address or the one before it, never a part.
+ */
+function writeAddressFile(file: string, address: string): void {
+  const absolute = path.resolve(file);
+  mkdirSync(path.dirname(absolute), { recursive: true });
+  const partial = `${absolute}.${process.pid}.partial`;
+  try {
+    writeFileSync(partial, address, { mode: 0o600 });
+    // The mode is given when the file is made, and not by a umask.
+    chmodSync(partial, 0o600);
+    renameSync(partial, absolute);
+  } catch (err) {
+    rmSync(partial, { force: true });
+    throw err;
+  }
+}
+
+/** Removes the address file, unless another gateway has written its own address there since. */
+function removeAddressFile(file: string, address: string): void {
+  try {
+    if (readFileSync(file, "utf-8") === address) unlinkSync(file);
+  } catch {
+    // Already gone: nothing to remove.
+  }
 }
 
 /**
