@@ -229,6 +229,45 @@ describe("a text file written through either route (#211)", () => {
     });
   });
 
+  describe("a restore and a delete, through a link", () => {
+    const restore = (path: string, id: string, expectedRevision?: string) =>
+      fetch(`${base}${LEVELS.channel.prefix}/revisions/restore`, { method: "POST", headers: json(), body: JSON.stringify({ path, id, expectedRevision }) });
+
+    it("refuses 403 a restore through a link that leads out of the level, and changes nothing", async () => {
+      await ROUTES.files("channel", "away.md", "one");
+      await ROUTES.files("channel", "away.md", "two");
+      const [kept] = await revisions("channel", "away.md");
+      const outside = join(root, "outside-restore.md");
+      await fs.writeFile(outside, "theirs");
+      await fs.rm(onDisk("channel", "away.md"));
+      await fs.symlink(outside, onDisk("channel", "away.md"));
+      const res = await restore("away.md", kept!.id);
+      expect(res.status).toBe(403);
+      expect(await fs.readFile(outside, "utf-8")).toBe("theirs");
+    });
+
+    it("refuses 403 a delete through a link that leads out of the level, and removes nothing", async () => {
+      const outside = await fs.mkdtemp(join(root, "outside-delete-"));
+      await fs.writeFile(join(outside, "theirs.md"), "theirs");
+      await fs.symlink(outside, onDisk("channel", "outdir"));
+      const res = await fetch(`${base}${LEVELS.channel.prefix}/files?path=outdir/theirs.md`, { method: "DELETE", headers: auth() });
+      expect(res.status).toBe(403);
+      expect(await fs.readFile(join(outside, "theirs.md"), "utf-8")).toBe("theirs");
+    });
+
+    it("lets one of a write and a restore of one file at one revision through, whichever spelling each names", async () => {
+      for (let round = 0; round < 8; round++) {
+        await ROUTES.files("channel", "real.md", "A");
+        await ROUTES.files("channel", "real.md", "B");
+        await fs.rm(onDisk("channel", "alias.md"), { force: true });
+        await fs.symlink("real.md", onDisk("channel", "alias.md"));
+        const kept = (await revisions("channel", "real.md")).find((r) => r.revision === revisionOf("A"))!;
+        const answers = await Promise.all([ROUTES.files("channel", "real.md", "mine", revisionOf("B")), restore("alias.md", kept.id, revisionOf("B"))]);
+        expect(answers.map((res) => res.status).sort(), `round ${round}`).toEqual([200, 409]);
+      }
+    });
+  });
+
   describe("If-Match on PUT …/file/*", () => {
     const put = (level: LevelName, path: string, content: string, ifMatch: string) =>
       fetch(`${base}${LEVELS[level].prefix}/file/${path}`, { method: "PUT", headers: { ...json(), "if-match": ifMatch }, body: JSON.stringify({ content }) });

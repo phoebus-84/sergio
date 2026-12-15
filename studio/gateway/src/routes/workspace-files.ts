@@ -687,13 +687,19 @@ export function registerWorkspaceFileRoutes(
 
     if (target === path.resolve(levelDir)) return notAFile(reply, body.path);
     const { path: relative, id, expectedRevision } = body;
-    return withFileLock(target, async () => {
+    // The real file, as a write names it: one lock and one store of earlier
+    // contents however the path is spelled, and no restore through a link
+    // out of the level (#211).
+    const where = await realTargetIn(levelDir, target);
+    if (!where) return refuseOutside(reply, relative);
+    if (!where.key) return notAFile(reply, relative);
+    return withFileLock(where.real, async () => {
       // With `expectedRevision`, the restore is refused as a write is when
       // the file moved on from the state the caller saw (#239).
-      const stale = await staleAgainst(target, expectedRevision);
+      const stale = await staleAgainst(where.real, expectedRevision);
       if (stale) return refuseStale(reply, relative, expectedRevision!, stale);
 
-      const result = await restoreRevision(levelDir, storeKey(levelDir, target), target, id);
+      const result = await restoreRevision(levelDir, where.key, where.real, id);
       if (!result) return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);
 
       // The pre-restore content is itself kept, so this is undoable.
@@ -719,11 +725,22 @@ export function registerWorkspaceFileRoutes(
     }
 
     // The stat under the lock too: a file removed between the two was a 500.
+    // The lock is the real file's, as a write's is; a path that leads out of
+    // the level through a link is refused (#211).
     const relative = query.path;
-    return withFileLock(target, async () => {
+    const where = await realTargetIn(levelDir, target);
+    if (!where) return refuseOutside(reply, relative);
+    if (!where.key) return fail(reply, 403, "FORBIDDEN", "Refusing to delete the workspace root");
+    return withFileLock(where.real, async () => {
+      // A path that is itself a link: the link is removed, never what it names.
+      if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
+        await fs.rm(target);
+        return reply.send({ path: relative, deleted: true });
+      }
+      const real = where.real;
       let stat;
       try {
-        stat = await fs.stat(target);
+        stat = await fs.stat(real);
       } catch {
         return fail(reply, 404, "NOT_FOUND", `No such path: ${relative}`);
       }
@@ -731,7 +748,7 @@ export function registerWorkspaceFileRoutes(
       // A non-empty directory needs explicit intent: deleting an episode's
       // artifacts by accident is not recoverable from here.
       if (stat.isDirectory()) {
-        const contents = await fs.readdir(target);
+        const contents = await fs.readdir(real);
         if (contents.length > 0 && query.recursive !== "true") {
           return fail(
             reply,
@@ -740,11 +757,11 @@ export function registerWorkspaceFileRoutes(
             `Directory is not empty (${contents.length} entries). Pass recursive=true to delete it and everything inside.`,
           );
         }
-        await fs.rm(target, { recursive: true, force: true });
+        await fs.rm(real, { recursive: true, force: true });
       } else {
         // Keep a copy so a delete is recoverable from the revision history.
-        await recordRevision(levelDir, storeKey(levelDir, target), target, "delete");
-        await fs.rm(target);
+        await recordRevision(levelDir, where.key, real, "delete");
+        await fs.rm(real);
       }
 
       return reply.send({ path: relative, deleted: true });
