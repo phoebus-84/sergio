@@ -11,6 +11,7 @@
  */
 
 import type { PieceNote, PiecePart } from "$lib/music";
+import { installLibraryFetch } from "$lib/library-signing.svelte.ts";
 
 interface Session {
   fail(error: unknown): void;
@@ -55,6 +56,9 @@ class StrudelPlayer {
       this.phase = "loading";
       try {
         const [strudel, { createSession }] = await Promise.all([import("@strudel/web"), import("@av/strudel/session")]);
+        // Strudel fetches a piece's samples itself, from the level's folder on
+        // the gateway: those fetches carry the studio's header (#221).
+        installLibraryFetch();
         const session = createSession(strudel) as Session;
         const repl = await strudel.initStrudel({ onEvalError: (error: unknown) => session.fail(error) });
         session.attach(repl);

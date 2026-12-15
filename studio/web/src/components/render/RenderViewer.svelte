@@ -2,6 +2,7 @@
   import { episode } from "$lib/episode-store.svelte.ts";
   import { scenes } from "$lib/scene-store.svelte.ts";
   import { getGatewayClient } from "$lib/gateway.svelte.ts";
+  import { libraryFetch } from "$lib/library-signing.svelte.ts";
   import { reviews as refresh } from "$lib/refresh.svelte.ts";
 
   interface QaFinding {
@@ -59,12 +60,14 @@
       captionsVttUrl = null;
       return;
     }
-    const srtUrl = url.replace(/\/(output|artifacts)\/[^/]+$/, "/artifacts/captions.srt");
+    // The render's address is signed for its own path (#221): the captions
+    // beside it are read with the studio's header instead.
+    const srtUrl = url.split("?")[0]!.replace(/\/(output|artifacts)\/[^/]+$/, "/artifacts/captions.srt");
     let revoked: string | null = null;
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(srtUrl);
+        const res = await libraryFetch(srtUrl);
         if (!res.ok) return;
         const srt = await res.text();
         const vtt = "WEBVTT\n\n" + srt.replace(/\r/g, "").replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");

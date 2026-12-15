@@ -9,6 +9,7 @@
 
 import { getGatewayClient } from "./gateway.svelte.ts";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
+import { libraryFetch, libraryUrl } from "./library-signing.svelte.ts";
 
 export type Level = "channel" | "series" | "episode";
 
@@ -358,10 +359,12 @@ class FilesStore {
    * that URL's lifetime.
    */
   async mediaBytes(filePath: string): Promise<ArrayBuffer | null> {
-    const url = this.mediaUrl(filePath);
-    if (!url) return null;
+    if (!this.ref) return null;
+    const libraryPath = libraryUrlPath(this.ref, filePath);
+    if (!libraryPath) return null;
     try {
-      const res = await fetch(url);
+      // With the studio's header: a fetch needs no signature (#221).
+      const res = await libraryFetch(`${getGatewayClient().baseUrl}${libraryPath}`);
       if (!res.ok) return null;
       return await res.arrayBuffer();
     } catch {
@@ -450,20 +453,30 @@ class FilesStore {
    * ask for part of it, so a 40 MB render had to download completely before the
    * first frame appeared and seeking was impossible.
    *
-   * The gateway already serves the library over `@fastify/static`, which honours
-   * `Range` — so pointing the element straight at that route gives progressive
-   * playback and real seeking for free, and nothing is buffered in memory. That
-   * route is deliberately public (localhost, read-only), which is what makes it
-   * usable from a `<video src>` that cannot carry an Authorization header.
+   * The gateway serves the library under `/library/`, which honours `Range` —
+   * so pointing the element straight at that route gives progressive playback
+   * and real seeking for free, and nothing is buffered in memory. A `<video
+   * src>` cannot carry an Authorization header, so the address is signed for
+   * its one path and a few hours (#221, ADR-0071).
    *
-   * Synchronous, and null when the path escapes the level rather than firing a
-   * request that is certain to fail.
+   * Synchronous: null while the signature is asked (the element is drawn
+   * again when it comes), and when the path escapes the level rather than
+   * firing a request that is certain to fail.
    */
   mediaUrl(path: string): string | null {
     if (!this.ref) return null;
-    const libraryPath = libraryUrlPath(this.ref, path);
-    if (!libraryPath) return null;
-    return `${getGatewayClient().baseUrl}${libraryPath}`;
+    return libraryUrl(libraryUrlPath(this.ref, path));
+  }
+
+  /**
+   * The level's folder under `/library/`, unsigned, ending with `/`: for a
+   * player that loads files by a base and a name it reads from a person's code
+   * (Strudel's samples), which `installLibraryFetch` gives the studio's header.
+   */
+  libraryFolderUrl(dir: string): string | null {
+    if (!this.ref) return null;
+    const libraryPath = libraryUrlPath(this.ref, dir);
+    return libraryPath ? `${getGatewayClient().baseUrl}${libraryPath}/` : null;
   }
 }
 

@@ -1,5 +1,6 @@
 import type { EpisodeWorkspace } from "$lib/episode-types";
 import type { GatewayClient } from "$contracts/client";
+import { signLibraryUrls } from "$lib/library-signing.svelte.ts";
 
 /** Asset paths derived from episode structure — resolved by the gateway. */
 export interface EpisodeAssets {
@@ -30,7 +31,6 @@ class EpisodeStore {
   qaReport = $state<Record<string, any> | null>(null);
   /** Real narration text per scene id (from artifacts/narration-script.json). */
   narrationTexts = $state<Record<string, string>>({});
-  private _gatewayBaseUrl = $state("");
 
   load(episode: EpisodeWorkspace) {
     this.state = { phase: "ready", episode };
@@ -48,25 +48,35 @@ class EpisodeStore {
       const now = new Date().toISOString();
       // Build asset URLs from the gateway's enriched scene data. Never guess
       // URLs: an asset exists only when the gateway found the file on disk.
-      const libraryBase = this._gatewayBaseUrl || "http://127.0.0.1:5198";
-      const abs = (u: string | null | undefined) => (u ? `${libraryBase}${u}` : null);
+      // A library file is shown through an address signed for it (#221):
+      // every one this episode shows is signed in one request.
+      const libraryPaths = [
+        ...(detail.scenes ?? []).flatMap((scene: any) => [scene.asset?.url, scene.narration?.url]),
+        detail.render?.url,
+      ].filter((u): u is string => typeof u === "string" && u.length > 0);
+      const signedUrls = await signLibraryUrls(libraryPaths);
+      const abs = (u: string | null | undefined) => (u ? signedUrls.get(u) ?? null : null);
       const imgUrls: Record<string, string> = {};
       const vidUrls: Record<string, string> = {};
       const narUrls: Record<string, string> = {};
 
       for (const scene of detail.scenes ?? []) {
         if (scene.asset?.kind === "image" && scene.asset.url) {
-          imgUrls[scene.id] = abs(scene.asset.url)!;
+          const url = abs(scene.asset.url);
+          if (url) imgUrls[scene.id] = url;
         }
         if (scene.asset?.kind === "video" && scene.asset.url) {
-          vidUrls[scene.id] = abs(scene.asset.url)!;
+          const url = abs(scene.asset.url);
+          if (url) vidUrls[scene.id] = url;
         }
         if (scene.narration?.status === "completed" && scene.narration.url) {
-          narUrls[scene.id] = abs(scene.narration.url)!;
+          const url = abs(scene.narration.url);
+          if (url) narUrls[scene.id] = url;
         }
       }
 
-      this.render = detail.render ? { ...detail.render, url: abs(detail.render.url)! } : null;
+      const renderUrl = detail.render ? abs(detail.render.url) : null;
+      this.render = detail.render && renderUrl ? { ...detail.render, url: renderUrl } : null;
       this.qaReport = detail.qaReport ?? null;
 
       this.assets = {

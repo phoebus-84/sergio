@@ -13,7 +13,8 @@ import {
   clipEnd, cutDuration, emptyCut, validateCutTimeline,
   type CutClip, type CutEffect, type CutMarker, type CutProblem, type CutTimeline, type CutTrack,
 } from "@studio/contracts/src/cut-timeline.mjs";
-import { filmApi, FilmApiError, gatewayUrl } from "./film-api";
+import { filmApi, FilmApiError } from "./film-api";
+import { signLibraryUrl } from "./library-signing.svelte.ts";
 import { unitPath, type CutStatus } from "./film-types";
 import type { Unit } from "./film-store.svelte.ts";
 
@@ -227,7 +228,11 @@ class CutStore {
     try {
       const at = Math.min(this.playhead, Math.max(0, cutDuration(this.saved) - 1));
       const result = await filmApi<{ url: string; frame: number }>(`${unitPath(unit)}/cut/frame`, { method: "POST", body: { frame: at, width: 960 } });
-      this.frame = { url: `${gatewayUrl(result.url)}?t=${Date.now()}`, frame: result.frame, revision: this.saved.revision };
+      // Signed for the <img> that shows it (#221); `t` makes a frame drawn
+      // again at the same place load again.
+      const signed = await signLibraryUrl(result.url);
+      if (!signed) throw new Error("the frame's address could not be signed");
+      this.frame = { url: `${signed}&t=${Date.now()}`, frame: result.frame, revision: this.saved.revision };
     } catch (error) {
       this.notice = { tone: "error", text: error instanceof Error ? error.message : String(error) };
     } finally {
