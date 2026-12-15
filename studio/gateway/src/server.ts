@@ -391,6 +391,9 @@ export async function createGateway(
       await sessionRecord.close();
       sessionFeed.detach(events.bus);
       await watcher.stop();
+      // The event streams are ended first: the server closes only once every
+      // connection has, and a listener would hold it open.
+      await events.end();
       await app.close();
     },
   };
