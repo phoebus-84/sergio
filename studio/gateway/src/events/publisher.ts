@@ -18,6 +18,7 @@
 // has nothing to compare with when it is first read: that reading publishes
 // each of its stages, from `unknown` (#236). Before `prime` is called (a
 // publisher a test makes) the first reading of any unit publishes nothing.
+// A unit is read once at a time: a reading asked while one runs follows it.
 //
 // A claim that lapses writes nothing in the journal, so no file event wakes
 // the publisher: a reading that finds a live claim reads the unit again when
@@ -41,6 +42,7 @@ import { createEvent } from "./bus.js";
 import type { WorkspaceWatcher } from "./watcher.js";
 import type { EpisodeRef } from "../runtime/client.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
+import type { ExecutionService } from "@studio/runtime";
 
 /** How long after a unit's journal last changed the interval keeps reading it. */
 const WATCH_FOR_MS = 30 * 60_000;
@@ -70,6 +72,8 @@ export interface EventPublisherOptions {
    * forever — and nobody would notice until an operator asked why.
    */
   operatorKey: string | null;
+  /** How a unit's status is read; the execution service's by default. Given by tests that hold a reading. */
+  readStatus?: (ref: EpisodeRef, pipeline: string) => ReturnType<ExecutionService["status"]>;
 }
 
 /**
@@ -92,16 +96,26 @@ const LONGEST_WAIT_MS = 2 ** 31 - 1;
 /** How long after a claim's expiry its unit is read again: the runtime compares with its own clock. */
 const AFTER_EXPIRY_MS = 50;
 
+/** A unit's reading in progress: what it was asked as, and the one asked while it runs. */
+interface ReadingSlot {
+  current: { pipeline?: string };
+  again: { pipeline?: string } | null;
+  done: Promise<void>;
+}
+
 export class EventPublisher {
   private bus: EventBus;
   private pollMs: number;
   private libraryRoot: string;
   private operatorKey: string | null;
+  private readStatus: NonNullable<EventPublisherOptions["readStatus"]>;
   private knownStages = new Map<string, StageState[]>();
   private watched = new Map<string, { ref: EpisodeRef; pipeline?: string; touched: number }>();
   private interval: ReturnType<typeof setInterval> | null = null;
   /** The units there were when `prime` was called; null before. */
   private primed: Set<string> | null = null;
+  /** By unit: the reading in progress, and whether another was asked while it ran (one at a time, coalesced). */
+  private reading = new Map<string, ReadingSlot>();
   /** By unit: the timer that reads it again when its earliest live claim runs out. */
   private expiries = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
   private stopped = false;
@@ -111,6 +125,8 @@ export class EventPublisher {
     this.pollMs = options.pollMs ?? 10_000;
     this.libraryRoot = options.libraryRoot;
     this.operatorKey = options.operatorKey;
+    this.readStatus = options.readStatus
+      ?? ((ref, pipeline) => makeExecutionService(() => {}, this.libraryRoot, this.operatorKey).status(ref, pipeline));
   }
 
   /** Start polling and watch for events. */
@@ -171,10 +187,38 @@ export class EventPublisher {
     }
   }
 
-  private async pollStatus(target: EpisodeRef, pipeline?: string): Promise<void> {
+  /**
+   * Read a unit and say what moved. One reading of a unit at a time: a
+   * reading asked while one runs is run once after it, whatever number were
+   * asked, and every caller is answered when that one is done. Two readings
+   * side by side could say one transition twice, or keep the older reading.
+   */
+  private pollStatus(target: EpisodeRef, pipeline?: string): Promise<void> {
+    const key = `${target.channel}/${target.series}/${target.episode}`;
+    const running = this.reading.get(key);
+    if (running) {
+      running.again = { pipeline: pipeline ?? running.again?.pipeline };
+      return running.done;
+    }
+    const slot: ReadingSlot = { current: { pipeline }, again: null, done: Promise.resolve() };
+    slot.done = (async () => {
+      for (;;) {
+        await this.readOnce(target, slot.current);
+        if (!slot.again) break;
+        slot.current = slot.again;
+        slot.again = null;
+      }
+      this.reading.delete(key);
+    })();
+    this.reading.set(key, slot);
+    return slot.done;
+  }
+
+  /** One reading, and what moved since the last. */
+  private async readOnce(target: EpisodeRef, asked: { pipeline?: string }): Promise<void> {
+    const pipeline = asked.pipeline;
     try {
-      const service = makeExecutionService(() => {}, this.libraryRoot, this.operatorKey);
-      const result = await service.status(target, pipeline ?? DEFAULT_PIPELINE);
+      const result = await this.readStatus(target, pipeline ?? DEFAULT_PIPELINE);
       if (!result.ok) return;
 
       const stages: StageState[] = result.value.stages.map((s) => ({

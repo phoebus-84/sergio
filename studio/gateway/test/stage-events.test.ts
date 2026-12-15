@@ -129,4 +129,39 @@ describe("a stage's event", () => {
       publisher.stop();
     }
   });
+
+  it("reads one unit once at a time: a poll asked during a reading runs once after it", async () => {
+    const tide = filmUnit("tide");
+    const { bus, seen } = capture();
+    const readings: { resolve: (state: string) => void }[] = [];
+    let running = 0;
+    let most = 0;
+    const publisher = new EventPublisher({
+      bus, libraryRoot: "unused", operatorKey: null,
+      readStatus: async () => {
+        running += 1;
+        most = Math.max(most, running);
+        const state = await new Promise<string>((resolve) => readings.push({ resolve }));
+        running -= 1;
+        return { ok: true, value: { stages: [{ stageId: "development", state, lease: { state: "none" } }] } } as never;
+      },
+    });
+    const first = publisher.pollForEpisode(tide);
+    await expect.poll(() => readings.length).toBe(1);
+    readings[0]!.resolve("runnable");
+    await first;
+
+    // Three polls while a reading runs: one more reading after it, not three, never two at once.
+    const a = publisher.pollForEpisode(tide);
+    await expect.poll(() => readings.length).toBe(2);
+    const b = publisher.pollForEpisode(tide);
+    const c = publisher.pollForEpisode(tide);
+    readings[1]!.resolve("running");
+    await expect.poll(() => readings.length).toBe(3);
+    readings[2]!.resolve("running");
+    await Promise.all([a, b, c]);
+    expect(readings).toHaveLength(3);
+    expect(most).toBe(1);
+    expect(seen.map((e) => e.type)).toEqual(["stage.started"]);
+  });
 });
