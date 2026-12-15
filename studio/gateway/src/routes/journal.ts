@@ -92,7 +92,11 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
     };
   }
   if (event.type === "take-selected") {
-    const { stageId, previous, attemptNumber } = data;
+    // As the runtime writes it (buildTakeSelection, takes.mjs): the attempt
+    // selected is the binding's, signed with it; `previous` the one before.
+    const { stageId, previous } = data;
+    const binding = data.binding as Record<string, unknown> | undefined;
+    const attemptNumber = binding && typeof binding === "object" ? binding.attemptNumber : undefined;
     if (typeof stageId !== "string" || stageId.length === 0) return null;
     if (!Number.isSafeInteger(previous) || (previous as number) < 1) return null;
     if (!Number.isSafeInteger(attemptNumber) || (attemptNumber as number) < 1 || attemptNumber === previous) return null;

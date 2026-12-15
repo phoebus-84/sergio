@@ -58,19 +58,23 @@
           "actor": "runtime",
           "type": "take-selected",
           "data": {
-            "stageId": "shot-direction",
-            "decision": "approved",
-            "origin": "human",
+            "stageId": "media",
+            "decision": "selected",
+            "origin": "agent",
             "actor": "runtime",
-            "attemptNumber": 2,
-            "leaseId": "L2",
-            "outputs": [],
+            "at": "2026-12-15T10:03:00.000Z",
             "episode": "lighthouse/010-shore/020-close",
-            "previous": 1,
             "binding": {
-              "inputs": [],
-              "outputs": []
-            }
+              "attemptNumber": 2,
+              "leaseId": "lease-2",
+              "outputs": [
+                {
+                  "path": "artifacts/shot-takes.json",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ]
+            },
+            "previous": 1
           }
         }
       ],
@@ -157,25 +161,29 @@
             "actor": "runtime",
             "type": "take-selected",
             "data": {
-              "stageId": "shot-direction",
-              "decision": "approved",
-              "origin": "human",
+              "stageId": "media",
+              "decision": "selected",
+              "origin": "agent",
               "actor": "runtime",
-              "attemptNumber": 2,
-              "leaseId": "L2",
-              "outputs": [],
+              "at": "2026-12-15T10:03:00.000Z",
               "episode": "lighthouse/010-shore/020-close",
-              "previous": 1,
               "binding": {
-                "inputs": [],
-                "outputs": []
-              }
+                "attemptNumber": 2,
+                "leaseId": "lease-2",
+                "outputs": [
+                  {
+                    "path": "artifacts/shot-takes.json",
+                    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  }
+                ]
+              },
+              "previous": 1
             }
           },
           "undo": {
             "kind": "select",
             "method": "POST",
-            "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/stages/shot-direction/select",
+            "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/stages/media/select",
             "body": {
               "attempt": 1,
               "expected": 2
@@ -347,7 +355,7 @@
     {
       "kind": "select",
       "method": "POST",
-      "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/stages/shot-direction/select",
+      "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/stages/media/select",
       "body": {
         "attempt": 1,
         "expected": 2

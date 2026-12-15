@@ -18,6 +18,12 @@ import { appendJournalEvent, buildJournalEvent } from "@studio/contracts/src/jou
 import { JOURNAL_ROUTES, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { registerJournalRoutes, undoOf } from "../src/routes/journal.js";
 import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
+import { registerProductionRoutes } from "../src/routes/production.js";
+import { registerFilmRoutes } from "../src/routes/films.js";
+import { EventBus } from "../src/events/bus.js";
+import type { RuntimeClient } from "../src/runtime/client.js";
+import type { WorkspaceService } from "../src/workspace/service.js";
+import fixtures from "@studio/contracts/fixtures/journal-answers/valid.json" with { type: "json" };
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -27,7 +33,9 @@ afterEach(async () => {
 const EPISODE = { channel: "lessons", series: "physics", episode: "tides" };
 const EPISODE_URL = "/api/channels/lessons/series/physics/episodes/tides/journal";
 
-async function library() {
+const OPERATOR = { "x-test-principal": "operator" };
+
+async function library(options: { production?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), "gw-journal-"));
   roots.push(root);
   await mkdir(join(root, "lessons", "series", "physics", "episodes", "tides", "journal"), { recursive: true });
@@ -38,7 +46,18 @@ async function library() {
   createShot(root, { film: "tide", scene: "010-shore", slug: "020-sea", title: "The sea", source: "generated" });
   const app: FastifyInstance = Fastify();
   app.decorateRequest("principal", "agent");
+  app.addHook("preHandler", async (request) => {
+    request.principal = request.headers["x-test-principal"] === "operator" ? "operator" : "agent";
+  });
   registerJournalRoutes(app, { root });
+  if (options.production) {
+    const pipelines: Record<string, string> = { "tide/_/_": "film-project" };
+    const workspace = {
+      getEpisode: async (channel: string, series: string, episode: string) => ({ pipeline: pipelines[`${channel}/${series}/${episode}`] }),
+    } as unknown as WorkspaceService;
+    registerProductionRoutes(app, {} as unknown as RuntimeClient, workspace, { libraryRoot: root, operatorKey: "k" });
+    registerFilmRoutes(app, { root, bus: new EventBus() });
+  }
   registerWorkspaceFileRoutes(app, { root, level: "episode", prefix: "/api/channels/:channel/series/:series/episodes/:episode" });
   await app.ready();
   const folder = (ref: { channel: string; series: string; episode: string }) =>
@@ -245,18 +264,64 @@ describe("what a client asks to put back an entry of a film's journal (#189)", (
     }
   });
 
-  it("names the take a stage stood on before a selection, while that selection is still the take; nothing for a cut", () => {
-    const shot = { channel: "tide", series: "010-shore", episode: "010-sky" };
-    const event = (type: string, data: Record<string, unknown>) =>
-      ({ id: "evt_01KCAW2Q000000000000000001", type, data } as unknown as Parameters<typeof undoOf>[1]);
-    expect(undoOf(shot, event("take-selected", { stageId: "render", attemptNumber: 3, previous: 1 }))).toEqual({
-      kind: "select", method: "POST",
-      path: "/api/channels/tide/series/010-shore/episodes/010-sky/stages/render/select",
-      body: { attempt: 1, expected: 3 },
-    });
-    expect(undoOf(shot, event("take-selected", { stageId: "render", attemptNumber: 1, previous: null }))).toBeNull();
-    expect(undoOf(shot, event("take-selected", { stageId: "render", attemptNumber: 2, previous: 2 }))).toBeNull();
-    expect(undoOf(shot, event("cut-changed", { change: "edit", revision: 2, previousRevision: 1, clips: 1, tracks: 2, origin: "human" }))).toBeNull();
-    expect(undoOf(shot, event("file-changed", { change: "created", path: "a.md", kind: "file", previous: null, origin: "agent" }))).toBeNull();
+  it("names, for each kind its real writers put in a film's journal, the undo the engine can do, and each runs", async () => {
+    const { app, root, get } = await library({ production: true });
+    const FILM = "/api/channels/tide/series/_/episodes/_";
+    const post = async (url: string, payload: Record<string, unknown>) => {
+      const response = await app.inject({ method: "POST", url, headers: OPERATOR, payload });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json();
+    };
+    // Two takes of the film's development, made through the gateway, as the runtime records them.
+    for (const text of ["# Treatment one\n", "# Treatment two\n"]) {
+      const claim = await post(`${FILM}/stages/development/claim`, { rerun: true });
+      await writeFile(join(root, "tide", "artifacts", "treatment.md"), text);
+      const done = await post(`${FILM}/stages/development/complete`, { outputs: ["artifacts/treatment.md"], leaseId: claim.outcome.leaseId });
+      expect(done.outcome.status).toBe("awaiting_review");
+    }
+    expect((await post(`${FILM}/stages/development/select`, { attempt: 1, expected: 2 })).outcome).toMatchObject({ status: "selected", attemptNumber: 1 });
+    expect(await readFile(join(root, "tide", "artifacts", "treatment.md"), "utf-8")).toBe("# Treatment one\n");
+    // A cut and a manifest edited, and a file made, through the gateway.
+    const cut = await app.inject({ method: "PUT", url: "/api/films/tide/units/_/_/cut", headers: OPERATOR, payload: { ops: [], expectedRevision: 0 } });
+    expect(cut.statusCode, cut.body).toBe(200);
+    const manifest = await app.inject({ method: "PUT", url: "/api/films/tide/units/_/_/manifest", headers: OPERATOR, payload: { set: { logline: "The sea." } } });
+    expect(manifest.statusCode, manifest.body).toBe(200);
+    const made = await app.inject({ method: "POST", url: `${FILM}/files`, headers: OPERATOR, payload: { path: "notes.md", content: "one\n" } });
+    expect(made.statusCode, made.body).toBe(201);
+
+    const { entries } = await get("/api/films/tide/journal?limit=200", FILM_ROUTE);
+    const byKind = new Map<string, Array<{ event: { type: string; data: Record<string, unknown> }; undo: Record<string, unknown> | null }>>();
+    for (const entry of entries) byKind.set(entry.event.type, [...(byKind.get(entry.event.type) ?? []), entry]);
+    // Every kind but a selection that put back a take has no undo.
+    for (const [type, list] of byKind) {
+      for (const entry of list) {
+        if (type === "take-selected" && entry.event.data.previous !== null) continue;
+        expect(entry.undo, `${type} ${JSON.stringify(entry.event.data)}`).toBeNull();
+      }
+    }
+    expect([...byKind.keys()]).toEqual(expect.arrayContaining(["take-selected", "cut-changed", "manifest-changed", "file-changed", "stage-completed"]));
+
+    // The person's selection of the first take, newest: its undo selects the second again, while the first is still the take.
+    const chosen = byKind.get("take-selected")![0]!;
+    expect(chosen.event.data).toMatchObject({ stageId: "development", previous: 2, binding: { attemptNumber: 1 } });
+    expect(chosen.undo).toEqual({ kind: "select", method: "POST", path: `${FILM}/stages/development/select`, body: { attempt: 2, expected: 1 } });
+    const undone = await app.inject({ method: "POST", url: chosen.undo!.path as string, headers: OPERATOR, payload: chosen.undo!.body as Record<string, unknown> });
+    expect(undone.json().outcome, undone.body).toMatchObject({ status: "selected", attemptNumber: 2 });
+    expect(await readFile(join(root, "tide", "artifacts", "treatment.md"), "utf-8")).toBe("# Treatment two\n");
+    const takes = (await app.inject({ method: "GET", url: `${FILM}/takes`, headers: OPERATOR })).json();
+    expect(takes.stages.find((s: { stageId: string }) => s.stageId === "development").selected.attemptNumber).toBe(2);
+    // Asked again, the take is no longer the one the entry left: refused, nothing changed.
+    const again = await app.inject({ method: "POST", url: chosen.undo!.path as string, headers: OPERATOR, payload: chosen.undo!.body as Record<string, unknown> });
+    expect(again.json().outcome, again.body).toMatchObject({ status: "blocked", reason: expect.stringMatching(/changed since it was read/) });
+    expect(await readFile(join(root, "tide", "artifacts", "treatment.md"), "utf-8")).toBe("# Treatment two\n");
+  });
+
+  it("holds the fixtures' entries to what undoOf makes of their events", () => {
+    for (const answer of fixtures.FilmJournal) {
+      for (const entry of answer.entries) {
+        const [channel, series, episode] = entry.unit.split("/");
+        expect(undoOf({ channel, series, episode }, entry.event), entry.event.id).toEqual(entry.undo);
+      }
+    }
   });
 });
