@@ -206,3 +206,25 @@ describe("film routes", () => {
     await app.close();
   }, 120_000);
 });
+
+describe("a render's quality (#247)", () => {
+  for (const quality of ["draft", "Preview", 2]) {
+    it(`refuses ${JSON.stringify(quality)}, naming final and preview, and starts nothing`, async () => {
+      const { app, events } = await film();
+      const res = await app.inject({ method: "POST", url: "/api/films/tide/units/_/_/cut/render", payload: { quality } });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: "bad-input" });
+      expect(res.json().message).toMatch(/final.*preview/);
+      expect(events.filter((event) => event.type.startsWith("render"))).toEqual([]);
+      const check = await app.inject({ method: "GET", url: `/api/films/tide/units/_/_/cut/check?quality=${quality}` });
+      expect(check.statusCode).toBe(400);
+      expect(check.json()).toMatchObject({ error: "bad-input" });
+    });
+  }
+
+  it("takes an absent quality as final, and preview as preview", async () => {
+    const { app } = await film();
+    expect((await app.inject({ method: "GET", url: "/api/films/tide/units/_/_/cut/check" })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/api/films/tide/units/_/_/cut/check?quality=preview" })).statusCode).toBe(200);
+  });
+});

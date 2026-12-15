@@ -72,6 +72,21 @@ function sendError(reply: FastifyReply, error: unknown): FastifyReply {
  * (manifestProblems says where it does not), so the answer has it as any
  * object, not as the manifest @studio/film types it.
  */
+/**
+ * The quality a render or a check is asked at: absent is final, as the
+ * route's description says; anything but `final` or `preview` is null (#247).
+ * It used to read every value but "preview" as final, so a typo, or a quality
+ * a later version adds, started the slow render that replaces the current one.
+ */
+function qualityOf(value: unknown): "final" | "preview" | null {
+  if (value === undefined || value === "final") return "final";
+  return value === "preview" ? "preview" : null;
+}
+
+function refuseQuality(reply: FastifyReply): FastifyReply {
+  return reply.status(400).send({ error: "bad-input", message: "quality is final or preview; left out, it is final" });
+}
+
 function withUrls<T extends UnitNode<unknown>>(node: T): Omit<T, "manifest"> & { manifest: UnitManifest; url: string; renderUrl: string | null; posterUrl: string | null } {
   const ref = { kind: "film" as const, ...node.ref };
   const inOutput = (file: string | null | undefined) => (file ? libraryUrlPath(ref, `output/${file.split("/output/").pop()}`) : null);
@@ -351,7 +366,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   app.get(`${UNIT}/cut/check`, { schema: { description: "What a render of the unit's cut would refuse or warn about: files and effects included.", tags: ["films"] } as any }, async (request, reply) => {
     try {
-      const quality = (request.query as { quality?: string }).quality === "preview" ? "preview" : "final";
+      const quality = qualityOf((request.query as { quality?: unknown }).quality);
+      if (!quality) return refuseQuality(reply);
       return { problems: await checkUnitCut(root, unitFrom(request), quality) };
     } catch (error) {
       return sendError(reply, error);
@@ -419,8 +435,9 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     } catch (error) {
       return sendError(reply, error);
     }
-    const body = (request.body ?? {}) as { quality?: string; from?: number; to?: number; cascade?: boolean; force?: boolean };
-    const quality = body.quality === "preview" ? "preview" : "final";
+    const body = (request.body ?? {}) as { quality?: unknown; from?: number; to?: number; cascade?: boolean; force?: boolean };
+    const quality = qualityOf(body.quality);
+    if (!quality) return refuseQuality(reply);
     const current = running.get(ref.channel);
     if (current) {
       return reply.status(409).send({ error: "render-in-progress", message: `${current.key} is being rendered (${current.quality}): wait for it, or stop it`, rendering: current.key });
