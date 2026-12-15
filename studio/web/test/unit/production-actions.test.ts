@@ -90,8 +90,8 @@ describe("operator handoff", () => {
       expect(canClaimForAgent({...stage, state}, "journal", true)).toBe(false);
     expect(canClaimForAgent({...stage, state: "runnable"}, "journal", true)).toBe(true);
     // A stage the agent claims itself is not taken for it (#216).
-    const { attended: _attended, ...unattended } = stage;
-    expect(canClaimForAgent({...unattended, state: "runnable"}, "journal", true)).toBe(false);
+    const unattended = { stageId: "script", state: "runnable" as const, dependsOn: [], produces: [] };
+    expect(canClaimForAgent(unattended, "journal", true)).toBe(false);
   });
   it("takes the stage for the agent without forging a principal, and hands over no id (#216)", async () => {
     production.ref = REF;
