@@ -331,11 +331,12 @@ export interface NextStep {
 }
 
 export interface RenderInProgress {
-  /** The key of the unit asked for; `?` while another process has taken the film's lease and not yet written it. */
-  unit: string;
-  quality: RenderQuality;
-  /** When it started; empty while another process has taken the film's lease and not yet written it. */
-  startedAt: string | "";
+  /** The key of the unit asked for, `film/scene/shot` with `_` for a level; null while another process has taken the film's lease and not yet written it. */
+  unit: string | null;
+  /** The quality asked for; null while another process has taken the film's lease and not yet written it. */
+  quality: RenderQuality | null;
+  /** When it started; null while another process has taken the film's lease and not yet written it. */
+  startedAt: string | null;
   /** Null until the renderer reports, and for a render another process started. */
   progress: {
     /** The key of the unit being rendered now: the one asked for, or one under it rendered on the way. */

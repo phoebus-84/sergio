@@ -298,7 +298,10 @@ A render reports over the event stream as `render.started`,
 for a render made since #245, `fps`, `width` and `height`; a pointer written
 before has none of the three. A refusal carries `{ error, message, problems }`, each problem
 with the path of what it is about in the cut; `409 render-in-progress` also
-names the unit being rendered in `rendering`.
+names the unit being rendered in `rendering`. A render another process has
+taken the film's lease for and not yet written is said with null: `rendering:
+null` in that refusal, and `unit`, `quality` and `startedAt` null in the
+tree's `rendering` (#201; they were `?`, `final` and the empty string).
 
 The cut's routes answer as `film-cut.schema.json` says (#190), each named in
 `FILM_CUT_ROUTES` of `@studio/contracts/src/film-cut.mjs`: `GET` and `PUT

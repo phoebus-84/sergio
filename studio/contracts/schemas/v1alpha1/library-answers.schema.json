@@ -424,14 +424,20 @@
     "RenderInProgress": {
       "type": "object",
       "additionalProperties": false,
-      "description": "A render of the film that is running: one the gateway started, with its progress, or one another process holds the film's render lease for (the agent's, a stage's), whose progress is its own.",
+      "description": "A render of the film that is running: one the gateway started, with its progress, or one another process holds the film's render lease for (the agent's, a stage's), whose progress is its own. While another process has taken the lease and not yet written it, the render is held and what it renders is not known: `unit`, `quality` and `startedAt` are null (#201).",
       "required": ["unit", "quality", "startedAt", "progress"],
       "properties": {
-        "unit": { "type": "string", "minLength": 1, "description": "The key of the unit asked for; `?` while another process has taken the film's lease and not yet written it." },
-        "quality": { "$ref": "#/$defs/RenderQuality" },
+        "unit": {
+          "oneOf": [{ "type": "string", "pattern": "^[^/]+/[^/]+/[^/]+$" }, { "type": "null" }],
+          "description": "The key of the unit asked for, `film/scene/shot` with `_` for a level; null while another process has taken the film's lease and not yet written it."
+        },
+        "quality": {
+          "oneOf": [{ "$ref": "#/$defs/RenderQuality" }, { "type": "null" }],
+          "description": "The quality asked for; null while another process has taken the film's lease and not yet written it."
+        },
         "startedAt": {
-          "anyOf": [{ "type": "string", "format": "date-time" }, { "const": "" }],
-          "description": "When it started; empty while another process has taken the film's lease and not yet written it."
+          "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }],
+          "description": "When it started; null while another process has taken the film's lease and not yet written it."
         },
         "progress": {
           "oneOf": [

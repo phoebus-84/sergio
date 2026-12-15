@@ -484,9 +484,12 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }
     const elsewhere = readRenderLease(root, ref.channel);
     if (elsewhere) {
+      // Taken and not yet written, the lease says no unit: the refusal names none (#201).
       return reply.status(409).send({
         error: "render-in-progress", rendering: elsewhere.unit,
-        message: `${elsewhere.unit} is being rendered (${elsewhere.quality}) by another process, the agent's or a stage's: wait for it`,
+        message: elsewhere.unit === null
+          ? "A render of the film is being started by another process, the agent's or a stage's: wait for it"
+          : `${elsewhere.unit} is being rendered (${elsewhere.quality}) by another process, the agent's or a stage's: wait for it`,
       });
     }
     const status = cutStatus(root, ref);

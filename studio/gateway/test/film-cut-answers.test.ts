@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILM_CUT_ROUTES, validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
@@ -112,4 +112,14 @@ describe("a unit's cut", () => {
     await expect.poll(() => events.some((e) => e.type === "render.completed" || e.type === "render.failed"), { timeout: 60_000, interval: 100 }).toBe(true);
     await app.close();
   }, 120_000);
+
+  it("refuses a render while another process is taking the film's lease, naming no unit it does not know (#201)", async () => {
+    const { app, root, refusal } = await gateway();
+    await mkdir(join(root, "tide", ".cut"), { recursive: true });
+    // Half a lease: its writer has created the file and not yet filled it.
+    await writeFile(join(root, "tide", ".cut", "render.lease.json"), "");
+    const refused = await refusal("POST", `${SKY}/render`, {}, 409, "render-in-progress");
+    expect(refused).toEqual({ error: "render-in-progress", rendering: null, message: "A render of the film is being started by another process, the agent's or a stage's: wait for it" });
+    await app.close();
+  });
 });

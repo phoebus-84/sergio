@@ -211,6 +211,11 @@
       "error": "render-in-progress",
       "message": "tide/_/_ is being rendered (final): wait for it, or stop it",
       "rendering": "tide/_/_"
+    },
+    {
+      "error": "render-in-progress",
+      "rendering": null,
+      "message": "A render of the film is being started by another process, the agent's or a stage's: wait for it"
     }
   ]
 }

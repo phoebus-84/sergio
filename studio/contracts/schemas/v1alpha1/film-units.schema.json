@@ -219,9 +219,8 @@
           "description": "What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document."
         },
         "rendering": {
-          "type": "string",
-          "minLength": 1,
-          "description": "With `render-in-progress`: the unit being rendered, as `film/scene/shot` with `_` for a level, so a client can show it or wait for it."
+          "oneOf": [{ "type": "string", "pattern": "^[^/]+/[^/]+/[^/]+$" }, { "type": "null" }],
+          "description": "With `render-in-progress`: the unit being rendered, as `film/scene/shot` with `_` for a level, so a client can show it or wait for it; null while another process has taken the film's render lease and not yet written what it renders (#201)."
         }
       }
     }

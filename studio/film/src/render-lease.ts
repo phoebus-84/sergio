@@ -27,17 +27,32 @@ const LEASE_PATH = join(".cut", "render.lease.json");
 const BEAT_MS = 2_000;
 const LAPSE_MS = 20_000;
 
+/**
+ * A render that holds a film's lease. Each field is null when another process
+ * has taken the lease and not yet written it: it is held, and what it renders
+ * is not known yet (#201).
+ */
 export interface RenderLease {
   /** The unit being rendered, as `film/scene/shot`. */
-  unit: string;
-  quality: "final" | "preview";
-  startedAt: string;
-  pid: number;
-  host: string;
+  unit: string | null;
+  quality: "final" | "preview" | null;
+  startedAt: string | null;
+  pid: number | null;
+  host: string | null;
 }
 
 interface Held extends RenderLease {
   token: string;
+}
+
+/** A lease another process has taken and not yet written. */
+const TAKING: Held = { token: "", unit: null, quality: null, startedAt: null, pid: null, host: null };
+
+/** What is being rendered, for a sentence: the unit and its quality, or that one is being started. */
+function described(lease: RenderLease, who: string): string {
+  return lease.unit === null
+    ? `A render of the film is being started by ${who}`
+    : `${lease.unit} is being rendered (${lease.quality}) by ${who} since ${lease.startedAt ?? "a moment ago"}`;
 }
 
 const leaseFile = (root: string, film: string): string => join(filmPath(root, film), LEASE_PATH);
@@ -63,7 +78,7 @@ function held(file: string): Held | null {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     // Half a lease: its writer is between creating it and filling it, or crashed there.
     try {
-      return Date.now() - statSync(file).mtimeMs < LAPSE_MS ? { token: "", unit: "?", quality: "final", startedAt: "", pid: 0, host: "" } : null;
+      return Date.now() - statSync(file).mtimeMs < LAPSE_MS ? { ...TAKING } : null;
     } catch {
       return null;
     }
@@ -110,11 +125,8 @@ export async function withRenderLease<T>(root: string, ref: UnitRef, quality: "f
   if (!take()) {
     const other = held(file);
     if (other) {
-      const who = other.pid === process.pid ? "this process" : `another process (${other.pid})`;
-      throw new FilmError(
-        `${other.unit} is being rendered (${other.quality}) by ${who} since ${other.startedAt || "a moment ago"}: ${unitLabel(ref)} is not rendered beside it. Wait for it, or stop it`,
-        "render-in-progress",
-      );
+      const who = other.pid === null ? "another process" : other.pid === process.pid ? "this process" : `another process (${other.pid})`;
+      throw new FilmError(`${described(other, who)}: ${unitLabel(ref)} is not rendered beside it. Wait for it, or stop it`, "render-in-progress");
     }
     // Left behind by a crash. Of the renders that find it so, one wins the next `wx`.
     try {

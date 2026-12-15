@@ -37,15 +37,17 @@ test("an episode that is not there is answered null, and only that answer may be
   assert.notDeepEqual(validateLibraryAnswer("ChannelList", null), []);
 });
 
-test("a render another process is taking the film's lease for names no unit and no time yet, and only then", () => {
-  const taking = valid.FilmTree.find((tree) => tree.rendering?.unit === "?");
-  assert.deepEqual(taking?.rendering, { unit: "?", quality: "final", startedAt: "", progress: null });
+test("a render another process is taking the film's lease for says null of what it does not know, and nothing else does (#201)", () => {
+  const taking = valid.FilmTree.find((tree) => tree.rendering && tree.rendering.unit === null);
+  assert.deepEqual(taking?.rendering, { unit: null, quality: null, startedAt: null, progress: null });
   assert.deepEqual(validateLibraryAnswer("FilmTree", taking), []);
   const tree = structuredClone(valid.FilmTree[0]);
-  tree.rendering.startedAt = "";
-  assert.deepEqual(validateLibraryAnswer("FilmTree", tree), []);
-  tree.rendering.startedAt = "this morning";
-  assert.deepEqual(validateLibraryAnswer("FilmTree", tree).map((p) => [p.code, p.path]).filter(([code]) => code === "anyOf"), [["anyOf", "$.rendering.startedAt"]]);
+  for (const [field, placeholder] of [["unit", "?"], ["startedAt", ""], ["startedAt", "this morning"], ["quality", "draft"]]) {
+    const held = structuredClone(tree);
+    held.rendering[field] = placeholder;
+    const problems = validateLibraryAnswer("FilmTree", held).map((p) => [p.code, p.path]);
+    assert.ok(problems.some(([code, path]) => code === "oneOf" && path === `$.rendering.${field}`), `${field}: ${placeholder} ${JSON.stringify(problems)}`);
+  }
 });
 
 test("a field the gateway copies whole from a library file is open; one it builds is closed", () => {

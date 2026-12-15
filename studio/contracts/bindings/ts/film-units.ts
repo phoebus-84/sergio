@@ -60,6 +60,6 @@ export interface FilmRefusal {
   message: string;
   /** What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document. */
   problems?: (ManifestProblem | CutProblem)[];
-  /** With `render-in-progress`: the unit being rendered, as `film/scene/shot` with `_` for a level, so a client can show it or wait for it. */
-  rendering?: string;
+  /** With `render-in-progress`: the unit being rendered, as `film/scene/shot` with `_` for a level, so a client can show it or wait for it; null while another process has taken the film's render lease and not yet written what it renders (#201). */
+  rendering?: string | null;
 }

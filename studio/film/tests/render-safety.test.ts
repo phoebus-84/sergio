@@ -53,6 +53,20 @@ describe("rendering a film safely", () => {
     expect(readRenderLease(root, "tide")).toBeNull();
   });
 
+  it("says of a lease another process is taking, and has not yet written, that it does not know what it renders (#201)", async () => {
+    mkdirSync(join(root, "tide", ".cut"), { recursive: true });
+    // Half a lease: its writer has created the file and not yet filled it.
+    writeFileSync(lease(), "");
+    try {
+      expect(readRenderLease(root, "tide")).toEqual({ unit: null, quality: null, startedAt: null, pid: null, host: null });
+      const refused = withRenderLease(root, sea, "final", async () => "should not run");
+      await expect(refused).rejects.toMatchObject({ code: "render-in-progress" });
+      await expect(refused).rejects.toThrow(/^A render of the film is being started by another process: tide\/010-shore\/020-sea is not rendered beside it\. Wait for it, or stop it$/);
+    } finally {
+      rmSync(lease(), { force: true });
+    }
+  });
+
   it("takes over a lease its holder left behind", async () => {
     mkdirSync(join(root, "tide", ".cut"), { recursive: true });
     const left = { token: "gone", unit: "tide/010-shore/010-sky", quality: "final", startedAt: new Date().toISOString(), host: hostname() };

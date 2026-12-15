@@ -253,7 +253,7 @@ describe("a library with a channel and a film", () => {
       expect((await gateway.answer("GET /api/films/:film/tree", `/api/films/${FILM}/tree`)).rendering).toMatchObject({ unit: `${FILM}/010-car-park/_`, progress: null });
       // Half a lease: its writer has created the file and not yet filled it.
       writeFileSync(lease, "");
-      expect((await gateway.answer("GET /api/films/:film/tree", `/api/films/${FILM}/tree`)).rendering).toMatchObject({ unit: "?", progress: null });
+      expect((await gateway.answer("GET /api/films/:film/tree", `/api/films/${FILM}/tree`)).rendering).toEqual({ unit: null, quality: null, startedAt: null, progress: null });
     } finally {
       rmSync(lease, { force: true });
     }

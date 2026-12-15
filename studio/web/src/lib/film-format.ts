@@ -47,3 +47,13 @@ export function renderWork(work: unknown): string {
     ? `picture: ${total} of ${total} ${windows} rendered`
     : `picture: ${total - kept} of ${total} ${windows} rendered, ${kept} kept as ${kept === 1 ? "it was" : "they were"}`;
 }
+
+/**
+ * What the cut's bar says of a render of another unit of the film: its scene
+ * and shot, or the film. A render another process has taken the film's lease
+ * for and not yet said what it renders has no unit (#201).
+ */
+export function renderingElsewhere(unit: string | null): string {
+  if (unit === null) return "A render is starting";
+  return `Rendering ${unit.split("/").filter((part) => part !== "_").slice(1).join(" / ") || "the film"}`;
+}
