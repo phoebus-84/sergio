@@ -18,11 +18,14 @@ longer be started, though no work on it had failed (#237).
 ## Decision
 
 **A claim is given back with `stage-released` (`stageId`, `leaseId`,
-`attemptNumber`, `reason?`, `durationMs?`), by its holder only, and a released
-attempt is not a try.**
+`attemptNumber`, `reason?`, `durationMs?`), naming the claim's lease id, and a
+released attempt is not a try.**
 
-- Only the holder gives a claim back: the release names the open claim's lease id;
-  one that names none, or another, is refused and frees nothing.
+- A release names the open claim's lease id; one that names none, or another, is
+  refused and frees nothing. The id is no secret: the refusal of a wrong one names
+  the open claim's id (a sentence shared with completion and failure), so anyone
+  holding the gateway's token can learn it and give the claim back. That the lease
+  id should not be told to whoever asks is #216's, not decided here.
 - Replay closes the attempt with the outcome `released` and puts the stage back in
   the status the previous attempt left it in (`pending` with none, `completed`,
   `failed`); the transition table is unchanged.

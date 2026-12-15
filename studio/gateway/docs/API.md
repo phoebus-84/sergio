@@ -433,7 +433,10 @@ gives a claim back when nothing failed (#237): the outcome is `released`, the
 journal records `stage-released`, the stage is left as it was before the
 claim (`pending` for a first run, `completed` for a rerun, `failed` for a
 retry), and the stage's retry limit does not count it. `{ failed: true }`
-still records a failure, which counts. A gateway from before #237 reads a
+still records a failure, which counts. A release needs the claim's
+`leaseId` (a body with none is `400`, a wrong one `blocked`); the id is not a
+secret from a holder of the gateway's token, since the refusal of a wrong one
+names the open claim's (#216). A gateway from before #237 reads a
 `stage-released` it does not know as an attempt left open, failed once its
 lease lapses.
 
