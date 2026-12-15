@@ -1,0 +1,66 @@
+// ---------------------------------------------------------------------------
+// The providers' keys the engine reads (#238)
+// ---------------------------------------------------------------------------
+// One list of the names, each with the provider it is for and what it is
+// used for: the agent's readers take their names from here (config.ts's
+// ARCHIVE_ENV_KEYS, the ElevenLabs and fal readers), and the gateway lists
+// them at GET /api/keys, saying only whether each is set. A reusable package
+// (`packages/*`) cannot import this module and names its own; the gateway's
+// test test/provider-keys.test.ts reads the engine's source and fails when
+// it reads a key's name this list lacks.
+//
+// Only names: a key's value is never kept, answered or logged.
+// ---------------------------------------------------------------------------
+
+/** The archives' and stock libraries' keys, in the order the archive client is given them (ADR-0046). */
+export const ARCHIVE_KEY_NAMES = Object.freeze([
+  "FREESOUND_API_KEY",
+  "FREESOUND_API_TOKEN",
+  "PEXELS_API_KEY",
+  "PIXABAY_API_KEY",
+  "UNSPLASH_ACCESS_KEY",
+  "COVERR_KEY",
+  "SMITHSONIAN_KEY",
+  "JAMENDO_CLIENT_ID",
+  "MAPILLARY_TOKEN",
+]);
+
+/** fal.ai's key, as the agent's tools read it. */
+export const FAL_KEY_NAME = "FAL_KEY";
+/** ElevenLabs' key. */
+export const ELEVENLABS_KEY_NAME = "ELEVENLABS_API_KEY";
+/** World Labs Atlas' key (ADR-0057). */
+export const ATLAS_KEY_NAME = "WLT_API_KEY";
+
+const archive = (name, provider, purpose) => ({ name, provider, purpose });
+
+/**
+ * Every key the engine reads, by name. `provider` names whose key it is;
+ * `purpose` says what the engine does with it, for a person to read.
+ */
+export const PROVIDER_KEYS = Object.freeze([
+  { name: FAL_KEY_NAME, provider: "fal", purpose: "Images, video, 3D models, rigs and motion generated on fal.ai" },
+  { name: "FAL_API_KEY", provider: "fal", purpose: "fal.ai's key under its other name: read by the fal client when FAL_KEY is not set" },
+  { name: ELEVENLABS_KEY_NAME, provider: "elevenlabs", purpose: "Speech synthesised by ElevenLabs, and the words of a take aligned by it" },
+  { name: "OPENAI_API_KEY", provider: "openai", purpose: "Images generated or edited through the OpenAI Images API, when the ChatGPT subscription is not used" },
+  { name: "AVG_CODEX_TOKEN", provider: "openai-codex", purpose: "The ChatGPT/Codex subscription's token, for images outside Pi" },
+  { name: ATLAS_KEY_NAME, provider: "worldlabs", purpose: "A film location's 3D set, built by World Labs Atlas" },
+  { name: "RUNPOD_API_KEY", provider: "runpod", purpose: "Renting a RunPod machine for a batch of work" },
+  { name: "Runpod_Api_Key", provider: "runpod", purpose: "RunPod's key under the name RunPod's own tools use: read before RUNPOD_API_KEY" },
+  archive("FREESOUND_API_KEY", "freesound", "Sounds searched and downloaded from Freesound"),
+  archive("FREESOUND_API_TOKEN", "freesound", "Freesound's key under its other name: read when FREESOUND_API_KEY is not set"),
+  archive("PEXELS_API_KEY", "pexels", "Stock photographs and video searched on Pexels"),
+  archive("PIXABAY_API_KEY", "pixabay", "Stock pictures, video and sound searched on Pixabay"),
+  archive("UNSPLASH_ACCESS_KEY", "unsplash", "Stock photographs searched on Unsplash"),
+  archive("COVERR_KEY", "coverr", "Stock video searched on Coverr"),
+  archive("SMITHSONIAN_KEY", "smithsonian", "Open-access pictures searched in the Smithsonian's collections"),
+  archive("JAMENDO_CLIENT_ID", "jamendo", "Music searched on Jamendo"),
+  archive("MAPILLARY_TOKEN", "mapillary", "Street-level pictures and sequences from Mapillary"),
+  { name: "ANTHROPIC_API_KEY", provider: "anthropic", purpose: "The model the agent runs on, when it is Claude: read by the agent's runtime (the Claude Agent SDK, Pi), not by Sergio's own code" },
+].map((entry) => Object.freeze(entry)));
+
+/** The names of PROVIDER_KEYS, in its order. */
+export const PROVIDER_KEY_NAMES = Object.freeze(PROVIDER_KEYS.map((entry) => entry.name));
+
+/** The providers whose key the gateway can check without the provider doing any work: fal alone. */
+export const CHECKABLE_PROVIDERS = Object.freeze(["fal"]);

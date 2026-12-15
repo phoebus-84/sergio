@@ -52,6 +52,37 @@ export interface HealthReport {
   runtime: ComponentHealth;
   /** The agent the gateway runs. */
   pi: ComponentHealth;
-  /** The providers the stages call: fal, the speech worker, ffmpeg. */
+  /** The providers the stages call: fal, the speech worker, ffmpeg. Of fal it says whether its key is set, never whether fal accepts it: /health sends no key anywhere (#238); POST /api/keys/fal/check asks. */
   adapter: ComponentHealth;
+}
+
+export interface ProviderKey {
+  /** The environment variable. */
+  name: string;
+  /** Whose key it is. */
+  provider: string;
+  /** What the engine does with it, for a person to read. */
+  purpose: string;
+  /** Whether the variable is set, and not empty, in the gateway's environment, which the agents it starts inherit. An agent may also read keys from the .env SERGIO_ENV_FILE names, which this does not. */
+  set: boolean;
+  /** Whether POST /api/keys/{provider}/check can ask the provider whether it accepts the key: true only for a provider with a request that checks a key without doing work. */
+  checkable: boolean;
+}
+
+export interface ProviderKeys {
+  keys: ProviderKey[];
+}
+
+export interface ProviderKeyCheck {
+  provider: string;
+  /** The name of the key that was checked; null when none of the provider's keys is set, or when nothing was checked. */
+  key: string | null;
+  /** `accepted`: the provider took the key. `refused`: it does not know it. `account`: it knows it but refuses to work for it (a locked account, no balance). `unset`: no key to check. `unreachable`: the provider did not answer, or answered something else; not kept. `uncheckable`: the provider offers no request that checks a key without doing work, so nothing can be said and nothing was sent. */
+  result: "accepted" | "refused" | "account" | "unset" | "unreachable" | "uncheckable";
+  /** Why, for a person to read: the provider's own words when it gave some. Never the key. */
+  detail: string;
+  /** When the provider was asked; null when it was not. */
+  checkedAt: string | null;
+  /** Until when this result is answered without asking again; null when it is not kept. */
+  keptUntil: string | null;
 }
