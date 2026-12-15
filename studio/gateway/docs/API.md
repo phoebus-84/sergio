@@ -194,8 +194,11 @@ written once it ends. The lines a journal held at the start are not said:
 the gateway takes where each journal ends at once, as it starts, and reads no
 change until it is done; a line appended while it does is said. A line
 that is no event this version reads is not said. A journal made after the
-start is said from its first line; one replaced by another file or cut
-shorter was not appended to, and nothing of it is said. A client keeping a
+start is said from its first line; one replaced by another file, cut
+shorter, or rewritten in place (the last line the gateway read is no longer
+where it read it) was not appended to: nothing of it is said, and the lines
+appended after it are. A client that keeps a unit's history reads a page
+again after such a rewrite: it is not told of one. A client keeping a
 unit's history reads a page (`GET …/journal`) and adds what this says; a
 line it already holds has the same `id`.
 

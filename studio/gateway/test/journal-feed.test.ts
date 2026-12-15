@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import { appendFileSync } from "node:fs";
-import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdtemp, open, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -152,6 +152,32 @@ describe("JournalFeed", () => {
     changed("tide/scenes/010-shore/shots/020-sea/journal/events.jsonl");
     await feed.settled();
     expect(appended().at(-1)!.data).toEqual({ unit: "tide/010-shore/020-sea", entry: first });
+  });
+
+  it("says nothing old twice of a journal rewritten in place, at its inode and longer, and says what is appended after", async () => {
+    const { root, bus, skyDir, appended, changed } = await library();
+    const file = join(skyDir, "journal", "events.jsonl");
+    await writeFile(file, "");
+    const feed = new JournalFeed({ bus, root }).start();
+    await feed.prime(unitsWithJournal(root));
+    const line = (note: string) => JSON.stringify(buildJournalEvent({ type: "approval-requested", actor: "runtime", episode: SKY, data: { stageId: "plan", note } }));
+    const [a, b] = [line("a"), line("b")];
+    await appendFile(file, `${a}\n${b}\n`);
+    changed(SKY_JOURNAL);
+    await feed.settled();
+    expect(appended()).toHaveLength(2);
+    // The same inode written over, longer: where the feed stopped is now the start of b again.
+    const handle = await open(file, "r+");
+    await handle.write(`${b}\n${a}\n${b}\n`, 0);
+    await handle.close();
+    changed(SKY_JOURNAL);
+    await feed.settled();
+    expect(appended()).toHaveLength(2);
+    const c = line("c");
+    await appendFile(file, `${c}\n`);
+    changed(SKY_JOURNAL);
+    await feed.settled();
+    expect(appended().map((e) => (e.data.entry as { id: string }).id)).toEqual([a, b, c].map((l) => JSON.parse(l).id));
   });
 
   it("hears a line another writer appends through the workspace watcher", async () => {

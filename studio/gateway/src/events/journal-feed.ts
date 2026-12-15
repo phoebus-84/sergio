@@ -16,8 +16,10 @@
 //   its last whole line (a line still being written is read when it ends).
 // - A line that is no event this version reads (isJournalEvent) is not said.
 // - A journal made after the start is read from its first line. One replaced
-//   in place by another file (a checkout, a copy over it) or cut shorter was
-//   not appended to: its end is taken and nothing of it is said.
+//   by another file (a checkout, a copy over it), cut shorter, or rewritten
+//   in place (the last line read is no longer just before where it was read
+//   to) was not appended to: its end is taken and nothing of it is said; the
+//   lines appended after are.
 // ---------------------------------------------------------------------------
 
 import { statSync } from "node:fs";
@@ -35,11 +37,20 @@ const JOURNAL = posix(JOURNAL_RELATIVE_PATH);
 const CHUNK = 1 << 20;
 const NEWLINE = 0x0a;
 
-/** Where a journal was last read to: the file, and the byte after its last whole line. */
+/** How much of the last line read is kept, to know the file is still the one read. */
+const TAIL_BYTES = 4096;
+
+/**
+ * Where a journal was last read to: the file, the byte after its last whole
+ * line, and that line's last bytes (up to TAIL_BYTES, its end of line
+ * included): a file rewritten in place, at the same inode and as long or
+ * longer, no longer has them there, and was not appended to.
+ */
 interface Place {
   dev: number;
   ino: number;
   offset: number;
+  tail: Buffer;
 }
 
 export interface JournalFeedOptions {
@@ -49,8 +60,8 @@ export interface JournalFeedOptions {
   warn?: (message: string) => void;
 }
 
-/** The byte after the last newline of the file's first `size` bytes; 0 when it has none. */
-async function lastLineEnd(file: string, size: number): Promise<number> {
+/** The byte after the last newline of the file's first `size` bytes (0 when it has none), and the last bytes of that line. */
+async function lastLineEnd(file: string, size: number): Promise<{ offset: number; tail: Buffer }> {
   const handle = await open(file, "r");
   try {
     const buffer = Buffer.alloc(Math.min(CHUNK, size));
@@ -58,13 +69,27 @@ async function lastLineEnd(file: string, size: number): Promise<number> {
       const start = Math.max(0, end - buffer.length);
       const { bytesRead } = await handle.read(buffer, 0, end - start, start);
       const at = buffer.subarray(0, bytesRead).lastIndexOf(NEWLINE);
-      if (at >= 0) return start + at + 1;
+      if (at >= 0) {
+        const offset = start + at + 1;
+        return { offset, tail: await bytesBefore(handle, offset) };
+      }
       end = start;
     }
-    return 0;
+    return { offset: 0, tail: Buffer.alloc(0) };
   } finally {
     await handle.close();
   }
+}
+
+/** The last bytes of the line that ends just before `offset`, its end of line included. */
+async function bytesBefore(handle: Awaited<ReturnType<typeof open>>, offset: number): Promise<Buffer> {
+  const start = Math.max(0, offset - TAIL_BYTES);
+  const bytes = Buffer.alloc(offset - start);
+  const { bytesRead } = await handle.read(bytes, 0, bytes.length, start);
+  const read = bytes.subarray(0, bytesRead);
+  // From the end of line before it, when it is there.
+  const before = read.subarray(0, Math.max(0, read.length - 1)).lastIndexOf(NEWLINE);
+  return Buffer.from(before >= 0 ? read.subarray(before + 1) : read);
 }
 
 export class JournalFeed implements EventSubscriber {
@@ -111,7 +136,7 @@ export class JournalFeed implements EventSubscriber {
     const work = (async () => {
       for (const { file, dev, ino, size } of taken) {
         try {
-          this.places.set(file, { dev, ino, offset: await lastLineEnd(file, size) });
+          this.places.set(file, { dev, ino, ...(await lastLineEnd(file, size)) });
         } catch { /* a journal that cannot be read now is taken as it is when it next changes */ }
       }
     })();
@@ -173,14 +198,15 @@ export class JournalFeed implements EventSubscriber {
     }
     if (!now.isFile()) return;
     const place = this.places.get(file);
-    if (place && (place.dev !== now.dev || place.ino !== now.ino || now.size < place.offset)) {
-      // Replaced or cut shorter: not appended to. Its lines are not said.
-      this.places.set(file, { dev: now.dev, ino: now.ino, offset: await lastLineEnd(file, now.size) });
+    if (place && (place.dev !== now.dev || place.ino !== now.ino || now.size < place.offset || !(await this.stillThere(file, place)))) {
+      // Replaced, cut shorter, or rewritten in place: not appended to. Its lines are not said.
+      this.places.set(file, { dev: now.dev, ino: now.ino, ...(await lastLineEnd(file, now.size)) });
       return;
     }
     let offset = place?.offset ?? 0;
+    let tail = place?.tail ?? Buffer.alloc(0);
     if (now.size <= offset) {
-      this.places.set(file, { dev: now.dev, ino: now.ino, offset });
+      this.places.set(file, { dev: now.dev, ino: now.ino, offset, tail });
       return;
     }
     const key = unitKey(ref);
@@ -197,6 +223,7 @@ export class JournalFeed implements EventSubscriber {
         let start = 0;
         for (let at = text.indexOf(NEWLINE); at >= 0; at = text.indexOf(NEWLINE, start)) {
           this.publishLine(key, text.subarray(start, at).toString("utf-8"));
+          tail = Buffer.from(text.subarray(Math.max(start, at + 1 - TAIL_BYTES), at + 1));
           start = at + 1;
         }
         offset += start;
@@ -204,7 +231,20 @@ export class JournalFeed implements EventSubscriber {
       }
     } finally {
       await handle.close();
-      this.places.set(file, { dev: now.dev, ino: now.ino, offset });
+      this.places.set(file, { dev: now.dev, ino: now.ino, offset, tail });
+    }
+  }
+
+  /** Whether the bytes before where the journal was read to are the last line read: the file is still the one read. */
+  private async stillThere(file: string, place: Place): Promise<boolean> {
+    if (place.tail.length === 0) return true;
+    const handle = await open(file, "r");
+    try {
+      const bytes = Buffer.alloc(place.tail.length);
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, place.offset - place.tail.length);
+      return bytesRead === bytes.length && bytes.equals(place.tail);
+    } finally {
+      await handle.close();
     }
   }
 
