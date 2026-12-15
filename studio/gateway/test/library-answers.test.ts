@@ -289,9 +289,9 @@ describe("a film whose film.yaml breaks its schema (#202)", () => {
     const gateway = await gatewayOver(root);
     try {
       expect(await gateway.answer("GET /api/films", "/api/films")).toEqual([
-        { slug: "blank-film", title: "blank-film", logline: "A line.", format: null },
+        { slug: "blank-film", title: null, logline: "A line.", format: null },
         { slug: "half-format", title: "Half a format", logline: null, format: null },
-        { slug: "odd-film", title: "odd-film", logline: null, format: null },
+        { slug: "odd-film", title: null, logline: null, format: null },
       ]);
       // Its tree says what is wrong with it, as before.
       const tree = await gateway.answer("GET /api/films/:film/tree", "/api/films/odd-film/tree");

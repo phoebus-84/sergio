@@ -20,7 +20,7 @@
       "required": ["slug", "title", "seriesCount", "kind"],
       "properties": {
         "slug": { "$ref": "#/$defs/Name" },
-        "title": { "type": "string", "minLength": 1, "description": "A film's title from its film.yaml; otherwise the slug in words." },
+        "title": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "A channel's title from its channel.json, a film's from its film.yaml; null when it has none, and a client shows the slug (unitTitle and unitName, src/unit-title.mjs, #207)." },
         "seriesCount": { "type": "integer", "minimum": 0, "description": "A channel's series; a film's scenes in its running order." },
         "kind": { "$ref": "#/$defs/ProjectKind" }
       }
@@ -36,7 +36,7 @@
       "required": ["slug", "title", "episodeCount"],
       "properties": {
         "slug": { "$ref": "#/$defs/Name" },
-        "title": { "type": "string", "minLength": 1, "description": "A scene's title from its scene.yaml; otherwise the slug in words." },
+        "title": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "A series' title from its series.json, a scene's from its scene.yaml; null when it has none, and a client shows the slug (#207)." },
         "episodeCount": { "type": "integer", "minimum": 0, "description": "A series' episodes; a scene's shots." },
         "sequence": { "type": ["string", "null"], "description": "A film's scene only: the sequence its film places it in, null when none does. Absent for a channel's series." },
         "act": { "type": ["string", "null"], "description": "A film's scene only: the act of that sequence, null when it names none. Absent for a channel's series." }
@@ -58,7 +58,7 @@
       "required": ["slug", "title", "status", "pipeline", "updatedAt"],
       "properties": {
         "slug": { "$ref": "#/$defs/Name" },
-        "title": { "type": "string", "minLength": 1, "description": "A shot's title from its shot.yaml; otherwise the slug in words." },
+        "title": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "An episode's title from its episode.json, a shot's from its shot.yaml; null when it has none, and a client shows the slug (#207)." },
         "status": { "$ref": "#/$defs/EpisodeStatus" },
         "pipeline": { "type": "string", "minLength": 1, "description": "The pipeline it runs: the one its library declares, else the default of what it is (an episode, a film's shot)." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "When the gateway answered, not when the episode last changed." },
@@ -199,7 +199,7 @@
       "required": ["slug", "title", "status", "pipeline", "updatedAt"],
       "properties": {
         "slug": { "$ref": "#/$defs/Name" },
-        "title": { "type": "string", "minLength": 1 },
+        "title": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "The unit's title from its manifest (episode.json; film.yaml, scene.yaml, shot.yaml); null when it has none, and a client shows the slug (#207)." },
         "status": { "$ref": "#/$defs/EpisodeStatus" },
         "pipeline": { "type": "string", "minLength": 1 },
         "updatedAt": { "type": "string", "format": "date-time", "description": "When the gateway answered." },
@@ -234,7 +234,7 @@
       "required": ["slug", "title", "logline", "format"],
       "properties": {
         "slug": { "$ref": "#/$defs/Name" },
-        "title": { "type": "string", "minLength": 1, "description": "The manifest's title, or the slug when it has none that is a non-empty string." },
+        "title": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "The film.yaml's title; null when it has none, and a client shows the slug (#207)." },
         "logline": { "type": ["string", "null"], "description": "Null when the manifest has none that is a string." },
         "format": {
           "oneOf": [{ "$ref": "film.schema.json#/$defs/FilmFormat" }, { "type": "null" }],
@@ -375,7 +375,7 @@
         "ref": { "$ref": "#/$defs/UnitRef" },
         "key": { "type": "string", "minLength": 1, "description": "`film/scene/shot`: what the routes and the agent's tools take." },
         "slug": { "$ref": "#/$defs/Name" },
-        "title": { "type": "string", "minLength": 1, "description": "The manifest's title, else the slug." },
+        "title": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "The manifest's title; null when it has none, and a client shows the slug (#207)." },
         "path": { "type": "string", "minLength": 1, "description": "The unit's directory, relative to the library." },
         "manifest": { "$ref": "#/$defs/UnitManifest" },
         "manifestProblems": { "type": "array", "items": { "$ref": "#/$defs/ManifestProblem" } },
@@ -395,7 +395,7 @@
         "ref": { "$ref": "#/$defs/UnitRef" },
         "key": { "type": "string", "minLength": 1 },
         "slug": { "$ref": "#/$defs/Name" },
-        "title": { "type": "string", "minLength": 1 },
+        "title": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "The manifest's title; null when it has none, and a client shows the slug (#207)." },
         "path": { "type": "string", "minLength": 1 },
         "manifest": { "$ref": "#/$defs/UnitManifest" },
         "manifestProblems": { "type": "array", "items": { "$ref": "#/$defs/ManifestProblem" } },
@@ -524,7 +524,7 @@
         "ref": { "$ref": "#/$defs/UnitRef" },
         "key": { "type": "string", "minLength": 1 },
         "slug": { "$ref": "#/$defs/Name" },
-        "title": { "type": "string", "minLength": 1 },
+        "title": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "The manifest's title; null when it has none, and a client shows the slug (#207)." },
         "path": { "type": "string", "minLength": 1 },
         "manifest": { "$ref": "#/$defs/UnitManifest" },
         "manifestProblems": { "type": "array", "items": { "$ref": "#/$defs/ManifestProblem" } },

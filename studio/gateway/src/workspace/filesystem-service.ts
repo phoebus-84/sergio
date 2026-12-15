@@ -20,6 +20,7 @@ import {
 } from "@studio/contracts/src/layout.mjs";
 import { projectKind, unitLevel } from "@studio/contracts/src/layout.mjs";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
+import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import { cutStatus, filmUnit, listScenes, listShots, readManifest, sceneUnit, shotUnit, type RenderState } from "@studio/film";
 import { defaultPipeline, pipelineOf } from "@studio/runtime";
 import { materializeSceneSpine, readSceneSpine } from "./scene-spine.js";
@@ -46,6 +47,18 @@ const FILM_STATUS: Record<RenderState, EpisodeStatus> = {
  * `episodes/`. The denylist of "names that are not a series" this replaces
  * meant adding a `characters/` folder to a channel invented a phantom series.
  */
+/**
+ * A channel's, a series' or an episode's title, from its channel.json,
+ * series.json or episode.json: null when the file holds none (#207).
+ */
+async function jsonTitle(file: string): Promise<string | null> {
+  try {
+    return unitTitle(JSON.parse(await fs.readFile(file, "utf-8")));
+  } catch {
+    return null;
+  }
+}
+
 function isContentDirectory(entry: import("node:fs").Dirent): boolean {
   return entry.isDirectory()
     && !entry.name.startsWith(".")
@@ -71,7 +84,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
             const manifest = readManifest<{ title?: string }>(root, filmUnit(entry.name)).manifest;
             channels.push({
               slug: entry.name,
-              title: typeof manifest?.title === "string" && manifest.title ? manifest.title : this.titleFromSlug(entry.name),
+              title: unitTitle(manifest),
               seriesCount: listScenes(root, entry.name).scenes.length,
               kind: "film",
             });
@@ -81,7 +94,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
 
           channels.push({
             slug: entry.name,
-            title: this.titleFromSlug(entry.name),
+            title: await jsonTitle(path.join(root, entry.name, "channel.json")),
             seriesCount: seriesList.length,
             kind: "channel",
           });
@@ -102,7 +115,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
           const manifest = readManifest<{ title?: string }>(root, sceneUnit(channel, scene)).manifest;
           series.push({
             slug: scene,
-            title: typeof manifest?.title === "string" && manifest.title ? manifest.title : this.titleFromSlug(scene),
+            title: unitTitle(manifest),
             episodeCount: listShots(root, channel, scene).order.length,
             sequence,
             act,
@@ -122,7 +135,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
 
           series.push({
             slug: entry.name,
-            title: this.titleFromSlug(entry.name),
+            title: await jsonTitle(path.join(seriesPath, "series.json")),
             episodeCount: epCount,
           });
         }
@@ -144,7 +157,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
           const state = cutStatus(root, ref).state;
           episodes.push({
             slug: shot,
-            title: typeof manifest?.title === "string" && manifest.title ? manifest.title : this.titleFromSlug(shot),
+            title: unitTitle(manifest),
             status: FILM_STATUS[state],
             currentDeliverable: state === "current",
             blocked: state === "blocked" || state === "invalid-cut",
@@ -166,7 +179,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
           const pipeline = this.resolvePipeline(root, channel, series, entry.name);
           episodes.push({
             slug: entry.name,
-            title: this.titleFromSlug(entry.name),
+            title: await jsonTitle(path.join(epPath, "episode.json")),
             status: await this.detectStatus(epPath),
             pipeline,
             updatedAt: new Date().toISOString(),
@@ -194,7 +207,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
         const pipeline = this.resolvePipeline(root, channel, series, episode);
         const base: EpisodeDetail = {
           slug: episode,
-          title: this.titleFromSlug(episode),
+          title: await jsonTitle(path.join(epPath, "episode.json")),
           status,
           pipeline,
           updatedAt: new Date().toISOString(),
@@ -222,7 +235,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
           }
           return {
             ...base,
-            title: typeof manifest?.title === "string" && manifest.title ? manifest.title : base.title,
+            title: unitTitle(manifest),
             status: FILM_STATUS[film.state],
             blocked: film.state === "blocked" || film.state === "invalid-cut",
             ...(film.state === "blocked" || film.state === "invalid-cut" ? { blockedReason: film.reason } : {}),
@@ -519,12 +532,6 @@ export class FileSystemWorkspaceService implements WorkspaceService {
       try { await fs.access(path.join(epPath, "artifacts", marker)); return "running"; } catch {}
     }
     return "idle";
-  }
-
-  private titleFromSlug(slug: string): string {
-    return slug
-      .replace(/-/g, " ")
-      .replace(/\b\w/g, (c) => c.toUpperCase());
   }
 
   /**

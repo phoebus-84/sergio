@@ -13,6 +13,7 @@
 // same one twice, and so that a person can stop one.
 // ---------------------------------------------------------------------------
 
+import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { readFileSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
@@ -152,16 +153,16 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   app.get("/api/films", { schema: { description: "The library's films.", tags: ["films"] } as any }, async (): Promise<FilmSummary[]> => {
     return listFilms(root).map((slug) => {
       // What of film.yaml its schema takes, each value on its own: a title
-      // that is a non-empty string (else the slug), a logline that is a
+      // by the one rule every route answers a title by (else null, #207), a logline that is a
       // string, a format that is a FilmFormat (else null). The tree reports
       // what is wrong with the file in its manifestProblems. The list used to
       // copy the values as the file held them, so one film whose title was a
       // number broke the whole answer's schema (#202).
       const { manifest } = readManifest<Record<string, unknown>>(root, filmUnit(slug));
-      const { title, logline, format } = manifest ?? {};
+      const { logline, format } = manifest ?? {};
       return {
         slug,
-        title: typeof title === "string" && title.length > 0 ? title : slug,
+        title: unitTitle(manifest),
         logline: typeof logline === "string" ? logline : null,
         format: format !== undefined && validateFilmFormat(format).length === 0 ? format as FilmSummary["format"] : null,
       };

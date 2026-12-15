@@ -1,5 +1,6 @@
 [
   { "name": "a project that does not say what it is", "answer": "ChannelList", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/0/kind" }] },
+  { "name": "an empty title: a unit with none says null (#207)", "answer": "ChannelList", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/1/title", "value": "" }] },
   { "name": "a project of an unknown kind", "answer": "ChannelList", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/2/kind", "value": "series" }] },
   { "name": "a series counting less than nothing", "answer": "SeriesList", "base": 0, "code": "minimum", "patch": [{ "op": "replace", "path": "/0/episodeCount", "value": -1 }] },
   { "name": "an episode in a word the listing does not speak", "answer": "EpisodeList", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/2/status", "value": "in-progress" }] },

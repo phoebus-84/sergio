@@ -60,6 +60,12 @@ builds is closed; what it copies whole from a library file without reading it
 (a QA report, a manifest in the tree, the curated fields of an episode's
 scenes) is open.
 
+A unit's `title` in every one of these answers is taken by one rule,
+`unitTitle` in `src/unit-title.mjs` (#207): the title its manifest holds
+(`film.yaml`, `scene.yaml`, `shot.yaml`; `channel.json`, `series.json`,
+`episode.json`) when it is a string with something in it, else `null`. A
+client shows `unitName`: the title, or the slug when there is none.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request

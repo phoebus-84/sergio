@@ -49,7 +49,7 @@ describe("a film in the library listing", () => {
     const { root } = await film();
     const workspace = new FileSystemWorkspaceService([root]);
     expect(await workspace.listChannels()).toEqual([
-      { slug: "lessons", title: "Lessons", seriesCount: 1, kind: "channel" },
+      { slug: "lessons", title: null, seriesCount: 1, kind: "channel" },
       { slug: "tide", title: "Tide", seriesCount: 2, kind: "film" },
     ]);
     expect(await workspace.listSeries("tide")).toEqual([

@@ -12,8 +12,8 @@ export type ProjectKind = "channel" | "film";
 
 export interface ChannelSummary {
   slug: Name;
-  /** A film's title from its film.yaml; otherwise the slug in words. */
-  title: string;
+  /** A channel's title from its channel.json, a film's from its film.yaml; null when it has none, and a client shows the slug (unitTitle and unitName, src/unit-title.mjs, #207). */
+  title: string | null;
   /** A channel's series; a film's scenes in its running order. */
   seriesCount: number;
   kind: ProjectKind;
@@ -23,8 +23,8 @@ export type ChannelList = ChannelSummary[];
 
 export interface SeriesSummary {
   slug: Name;
-  /** A scene's title from its scene.yaml; otherwise the slug in words. */
-  title: string;
+  /** A series' title from its series.json, a scene's from its scene.yaml; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
   /** A series' episodes; a scene's shots. */
   episodeCount: number;
   /** A film's scene only: the sequence its film places it in, null when none does. Absent for a channel's series. */
@@ -39,8 +39,8 @@ export type EpisodeStatus = "idle" | "running" | "awaiting_review" | "blocked" |
 
 export interface EpisodeSummary {
   slug: Name;
-  /** A shot's title from its shot.yaml; otherwise the slug in words. */
-  title: string;
+  /** An episode's title from its episode.json, a shot's from its shot.yaml; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
   status: EpisodeStatus;
   /** The pipeline it runs: the one its library declares, else the default of what it is (an episode, a film's shot). */
   pipeline: string;
@@ -152,7 +152,8 @@ export interface EpisodeRender {
 
 export interface EpisodeDetail {
   slug: Name;
-  title: string;
+  /** The unit's title from its manifest (episode.json; film.yaml, scene.yaml, shot.yaml); null when it has none, and a client shows the slug (#207). */
+  title: string | null;
   status: EpisodeStatus;
   pipeline: string;
   /** When the gateway answered. */
@@ -177,8 +178,8 @@ export type EpisodeDetailAnswer = EpisodeDetail | null;
 
 export interface FilmSummary {
   slug: Name;
-  /** The manifest's title, or the slug when it has none that is a non-empty string. */
-  title: string;
+  /** The film.yaml's title; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
   /** Null when the manifest has none that is a string. */
   logline: string | null;
   /** What the film is delivered as; null when the manifest has none that is a FilmFormat, or does not parse. */
@@ -283,8 +284,8 @@ export interface ShotNode {
   /** `film/scene/shot`: what the routes and the agent's tools take. */
   key: string;
   slug: Name;
-  /** The manifest's title, else the slug. */
-  title: string;
+  /** The manifest's title; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
   /** The unit's directory, relative to the library. */
   path: string;
   manifest: UnitManifest;
@@ -304,7 +305,8 @@ export interface SceneNode {
   ref: UnitRef;
   key: string;
   slug: Name;
-  title: string;
+  /** The manifest's title; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
   path: string;
   manifest: UnitManifest;
   manifestProblems: ManifestProblem[];
@@ -361,7 +363,8 @@ export interface FilmTree {
   ref: UnitRef;
   key: string;
   slug: Name;
-  title: string;
+  /** The manifest's title; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
   path: string;
   manifest: UnitManifest;
   manifestProblems: ManifestProblem[];
