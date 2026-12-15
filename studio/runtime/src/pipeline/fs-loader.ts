@@ -7,7 +7,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { load as loadYaml } from "js-yaml";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -25,7 +25,7 @@ import type {
   PipelineExtends,
 } from "./types.js";
 import { contractToKind } from "../artifacts/kinds.js";
-import { channelPath, seriesPath, SELF } from "@studio/contracts/src/layout.mjs";
+import { channelPath, projectKind, seriesPath, SELF } from "@studio/contracts/src/layout.mjs";
 
 // ── YAML schema types ───────────────────────────────────────────────────────
 
@@ -305,4 +305,94 @@ export function createDefaultLoader(
     ...libraryPipelineFolders(libraryRoot, scope),
   ];
   return new FileSystemPipelineLoader(paths);
+}
+
+/** A pipeline manifest of the library that no unit reads, and where it would be read (#253, ADR-0066). */
+export interface MisplacedPipeline {
+  /** The manifest, relative to the library. */
+  file: string;
+  /** Its `pipeline.id`. */
+  id: string;
+  /** The `pipelines/` folder, relative to the library, nearest to where it lies: where to move it. */
+  moveTo: string;
+}
+
+/**
+ * The `pipelines/` folder nearest to a file of the library: its series' (or
+ * scene's) when it lies in one, else its project's (a channel's or a film's),
+ * else the library's. Where a manifest there would be read, by the units
+ * nearest to it.
+ */
+function nearestPipelinesFolder(root: string, relative: string): string {
+  const parts = relative.split(path.sep);
+  if (parts.length < 2 || parts[0] === LIBRARY_PIPELINES_FOLDER) return LIBRARY_PIPELINES_FOLDER;
+  const project = parts[0]!;
+  if (!existsDir(path.join(root, project))) return LIBRARY_PIPELINES_FOLDER;
+  const container = projectKind(root, project) === "film" ? "scenes" : "series";
+  if (parts[1] === container && parts.length >= 4) {
+    return path.join(path.relative(root, seriesPath(root, project, parts[2]!)), LIBRARY_PIPELINES_FOLDER);
+  }
+  return path.join(path.relative(root, channelPath(root, project)), LIBRARY_PIPELINES_FOLDER);
+}
+
+function existsDir(dir: string): boolean {
+  try {
+    return statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every pipeline manifest of the library that lies outside the folders a
+ * unit's pipeline is read from (#253, ADR-0066): before, the loader read
+ * the whole library, so a manifest anywhere was a pipeline every unit saw;
+ * now only `pipelines/` folders are read, and one left elsewhere would make
+ * its unit read "pipeline not found", or a built-in of the same id, with
+ * nothing saying why. Counted as a pipeline as the loader counted one: a
+ * YAML file with a `pipeline.id` that meets the pipeline schema.
+ *
+ * Walks the whole library once, as the loader used to at every reading: for
+ * the gateway's start and `vpr validate`, never for a status reading.
+ * Skips `node_modules` and folders whose name starts with a dot, as the
+ * loader did.
+ */
+export async function misplacedPipelines(libraryRoot: string): Promise<MisplacedPipeline[]> {
+  const root = path.resolve(libraryRoot);
+  const found: MisplacedPipeline[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules" && !entry.name.startsWith(".")) await walk(full);
+        continue;
+      }
+      if (!entry.isFile() || !/\.ya?ml$/.test(entry.name)) continue;
+      const relative = path.relative(root, full);
+      const moveTo = nearestPipelinesFolder(root, relative);
+      if (relative.startsWith(moveTo + path.sep)) continue;
+      let raw: YamlPipeline | undefined;
+      try {
+        raw = loadYaml(await fs.readFile(full, "utf-8")) as YamlPipeline;
+      } catch {
+        continue;
+      }
+      if (!raw?.pipeline?.id || validateYamlPipeline(raw)) continue;
+      found.push({ file: relative, id: raw.pipeline.id, moveTo });
+    }
+  };
+  await walk(root);
+  return found.sort((a, b) => a.file.localeCompare(b.file));
+}
+
+/** A warning for each misplaced manifest: what it is and where to move it. */
+export function misplacedPipelineWarnings(misplaced: readonly MisplacedPipeline[]): string[] {
+  return misplaced.map(({ file, id, moveTo }) =>
+    `pipeline "${id}" in ${file} is not read: a library's pipelines are read from pipelines/ folders only (ADR-0066); move it to ${moveTo}/`);
 }

@@ -40,7 +40,10 @@ A library's own manifests live in `pipelines/` folders: the library's
 folder and then the `pipelines/` folders on the unit's own path, from the
 library's to its series'; the nearest declaration of an id wins. Nothing else in
 the library is read for pipelines, and nothing is kept between two readings, so
-an edited manifest is the one the next `status` or claim reads (#253).
+an edited manifest is the one the next `status` or claim reads (#253,
+[ADR-0066](adr/0066-a-librarys-pipelines-are-read-from-its-pipelines-folders.md)).
+A manifest left anywhere else is not read: `vpr validate library` and the
+gateway's start name each one, with the folder to move it to.
 
 Editorial stages use `type: editorial` without a capability. Capabilities describe
 what is requested, not which vendor/tool executes it. Versioned series overrides

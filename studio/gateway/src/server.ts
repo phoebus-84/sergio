@@ -64,6 +64,12 @@ export interface GatewayInstance {
   start: () => Promise<string>;
   /** Gracefully shut down the server. */
   stop: () => Promise<void>;
+  /**
+   * The warnings, logged once at the start, for each pipeline manifest of
+   * the library that no unit reads (#253, ADR-0066). Found in the background:
+   * a walk of the whole library, never repeated at a status reading.
+   */
+  misplacedPipelines: Promise<string[]>;
 }
 
 export interface GatewayOptions {
@@ -276,6 +282,22 @@ export async function createGateway(
   // since has its first states said (#236).
   void publisher.prime(unitsWithJournal(libraryRoot), pipelineOf).catch(() => { /* a unit that cannot be read is read when it changes */ });
 
+  // A library made before #253 may keep a pipeline where none is read any
+  // more (an episode's own folder, a loose YAML): its unit would read
+  // "pipeline not found", or a built-in of the same id, with nothing saying
+  // why. Said once, at the start, with the folder to move it to.
+  const { misplacedPipelines, misplacedPipelineWarnings } = await import("@studio/runtime");
+  const misplaced = misplacedPipelines(libraryRoot)
+    .then((found) => {
+      const warnings = misplacedPipelineWarnings(found);
+      for (const warning of warnings) app.log.warn(warning);
+      return warnings;
+    })
+    .catch((error: unknown) => {
+      app.log.warn(`the library's pipeline manifests could not be checked: ${error instanceof Error ? error.message : String(error)}`);
+      return [] as string[];
+    });
+
   // ── Serve library assets as static files ─────────────────────────────
   // Uploads are capped so a stray request cannot fill the library's disk.
   await app.register(fastifyMultipart, {
@@ -345,6 +367,7 @@ export async function createGateway(
     token,
     events,
     runtime,
+    misplacedPipelines: misplaced,
     start: async () => {
       await watcher.start();
       const addr = await app.listen({

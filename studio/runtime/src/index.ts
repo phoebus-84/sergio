@@ -124,6 +124,8 @@ export {
   InMemoryPipelineLoader,
   FileSystemPipelineLoader,
   createDefaultLoader,
+  misplacedPipelines,
+  misplacedPipelineWarnings,
   declaredPipeline,
   defaultPipeline,
   pipelineOf,
@@ -139,6 +141,7 @@ export {
 } from "./pipeline/index.js";
 export type {
   DeclaredPipeline,
+  MisplacedPipeline,
   ResolveOptions,
   CapabilityRequest,
   ArtifactRef,

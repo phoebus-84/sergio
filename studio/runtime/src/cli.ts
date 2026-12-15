@@ -16,6 +16,8 @@ import {
   InMemoryPipelineLoader,
   createDefaultLoader,
   createSnapshot,
+  misplacedPipelines,
+  misplacedPipelineWarnings,
 } from "./pipeline/index.js";
 import type { PipelineLoader } from "./pipeline/types.js";
 import { doctor } from "./workspace/doctor.js";
@@ -568,10 +570,33 @@ async function cmdBudget(ctx: CliContext, args: string[]): Promise<number> {
 
 async function cmdValidate(ctx: CliContext, args: string[]): Promise<number> {
   if (args.length < 1) {
-    emit(ctx, { error: "Usage: vpr validate <pipeline|snapshot> [path]" });
+    emit(ctx, { error: "Usage: vpr validate <pipeline|snapshot|library> [path]" });
     return EX_USAGE;
   }
   const type = args[0];
+
+  // The library's pipeline manifests no unit reads (#253, ADR-0066): asked
+  // by `validate library`, and said beside a pipeline's validation. A walk
+  // of the whole library, so here and at the gateway's start only.
+  const misplaced = async () => {
+    const root = libraryFrom(args);
+    return root ? misplacedPipelineWarnings(await misplacedPipelines(root)) : [];
+  };
+
+  if (type === "library") {
+    if (!libraryFrom(args)) {
+      emit(ctx, { error: "vpr validate library needs the library: --library <path> or AVG_LIBRARY_ROOT" });
+      return EX_USAGE;
+    }
+    const warnings = await misplaced();
+    emit(ctx, {
+      message: warnings.length === 0
+        ? "Every pipeline manifest of the library is where it is read"
+        : `${warnings.length} pipeline manifest(s) are not read:\n${warnings.join("\n")}`,
+      warnings,
+    });
+    return EX_OK;
+  }
 
   if (type === "pipeline") {
     if (!args[1]) {
@@ -589,11 +614,15 @@ async function cmdValidate(ctx: CliContext, args: string[]): Promise<number> {
       const pipelineId = pipelineFor(ctx, args, parsed, extractPipeline(args).pipeline);
       if (typeof pipelineId === "number") return pipelineId;
       const pipeline = await resolvePipeline(loader, pipelineId);
+      const warnings = await misplaced();
       emit(ctx, {
-        message: "Pipeline validation passed",
+        message: warnings.length === 0
+          ? "Pipeline validation passed"
+          : `Pipeline validation passed; ${warnings.length} pipeline manifest(s) of the library are not read:\n${warnings.join("\n")}`,
         valid: true,
         name: pipeline.name,
         stages: pipeline.stages.length,
+        ...(warnings.length > 0 ? { warnings } : {}),
       });
       return EX_OK;
     } catch (e) {
@@ -602,7 +631,7 @@ async function cmdValidate(ctx: CliContext, args: string[]): Promise<number> {
     }
   }
 
-  emit(ctx, { error: `Unknown validation type: ${type}. Valid: pipeline, snapshot` });
+  emit(ctx, { error: `Unknown validation type: ${type}. Valid: pipeline, snapshot, library` });
   return EX_USAGE;
 }
 
@@ -1979,7 +2008,7 @@ const COMMANDS: Record<string, CliCommand> = {
   init: { name: "init", description: "Initialize a new episode workspace", usage: "vpr init <channel>/<series>/<episode> [--json] [--dry-run]", examples: ["vpr init my-channel/my-series/ep001"], run: cmdInit },
   resolve: { name: "resolve", description: "Resolve settings and create an immutable pipeline snapshot", usage: "vpr resolve <channel>/<series>/<episode> [--pipeline <name>] [--json]", examples: ["vpr resolve my-channel/my-series/ep001 --json", "vpr resolve my-channel/my-series/ep001 --pipeline fairy-tale-adaptation"], run: cmdResolve },
   status: { name: "status", description: "Show each stage's state as the journal records it", usage: "vpr status <channel>/<series>/<episode> [--pipeline <name>] [--json]", examples: ["vpr status my-channel/my-series/ep001", "vpr status my-channel/my-series/ep001 --pipeline fairy-tale-adaptation"], run: cmdStatus },
-  validate: { name: "validate", description: "Validate pipeline DAG or snapshot integrity", usage: "vpr validate <pipeline|snapshot> [path] [--json]", examples: ["vpr validate pipeline my-channel/my-series/ep001"], run: cmdValidate },
+  validate: { name: "validate", description: "Validate pipeline DAG or snapshot integrity", usage: "vpr validate <pipeline|snapshot|library> [path] [--json]", examples: ["vpr validate pipeline my-channel/my-series/ep001", "vpr validate library --library ./library"], run: cmdValidate },
   run: { name: "run", description: "Claim the next runnable stage for a performer", usage: "vpr run <channel>/<series>/<episode> [--stage <id> [--rerun]] [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr run my-channel/my-series/ep001", "vpr run my-channel/my-series/ep001 --dry-run", "vpr run my-channel/my-series/ep001 --stage brief --rerun"], run: cmdRun },
   complete: { name: "complete", description: "Close a claimed stage with the outputs it produced", usage: "vpr complete <channel>/<series>/<episode> <stage-id> [--lease <id>] --outputs <path>[,<path>] | --failed [--error <msg>] | --lease <id> --release [--reason <msg>]", examples: ["vpr complete my-channel/my-series/ep001 brief --lease l-7 --outputs artifacts/brief.md", "vpr complete my-channel/my-series/ep001 brief --failed --error 'the model refused'", "vpr complete my-channel/my-series/ep001 brief --lease l-7 --release --reason 'taking it myself'"], run: cmdComplete },
   // The usage line lists every mode the command accepts. `rerun-affected-downstream`
