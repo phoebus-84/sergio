@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/film-cut.schema.json",
   "title": "A unit's cut, through the gateway",
-  "description": "What a client of the gateway sends to the routes of a film's unit's cut, `/api/films/:film/units/:scene/:shot/cut…` (ADR-0063). The cut itself is cut-timeline.schema.json. The answers of these routes have no schema yet (#190).",
+  "description": "What a client of the gateway sends to the routes of a film's unit's cut, `/api/films/:film/units/:scene/:shot/cut…`, and what they answer (ADR-0063, #250, #190). The cut itself is cut-timeline.schema.json, where its renders stand library-answers.schema.json's CutStatus. A render's progress and its end are said on the event stream (gateway-event.schema.json: render.started, render.progress, render.completed, render.failed).",
   "$defs": {
     "CutRevisionExpected": {
       "type": "integer",
@@ -40,6 +40,170 @@
         "expectedRevision": {
           "$ref": "#/$defs/CutRevisionExpected",
           "description": "Left out, the cut is guarded only from what changes while the assemble runs: a cut made or mended since the caller read it is replaced. 0 guards a unit that had no cut, or one with no revision: refused once a cut with a revision is there."
+        }
+      }
+    },
+    "StoredCut": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": true,
+          "required": [
+            "tracks"
+          ],
+          "properties": {
+            "tracks": {
+              "type": "array"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The unit's artifacts/cut.json as its file holds it, copied whole and open: cut-timeline.schema.json's CutTimeline when the status' problems hold no error. Null when there is no cut, or the file is not JSON, or holds no list of tracks."
+    },
+    "CutHash": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The SHA-256 of the cut file's bytes, in hexadecimal; null when there is no file. It changes with any write, the cut's revision only with one through the film package."
+    },
+    "CutAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "level",
+        "cut",
+        "exists",
+        "hash",
+        "status"
+      ],
+      "description": "GET …/cut, and PUT …/cut once written: the unit's cut, whether its file is there, its file's hash, and where its renders stand. The revision a writer sends back as `expectedRevision` is the cut's own `revision` (`status.cut.revision`, null for none a cut can have: send 0).",
+      "properties": {
+        "unit": {
+          "$ref": "library-answers.schema.json#/$defs/UnitRef"
+        },
+        "level": {
+          "$ref": "library-answers.schema.json#/$defs/FilmLevel"
+        },
+        "cut": {
+          "$ref": "#/$defs/StoredCut"
+        },
+        "exists": {
+          "type": "boolean",
+          "description": "artifacts/cut.json is there, usable or not."
+        },
+        "hash": {
+          "$ref": "#/$defs/CutHash"
+        },
+        "status": {
+          "$ref": "library-answers.schema.json#/$defs/CutStatus"
+        }
+      }
+    },
+    "CutAssembled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "level",
+        "cut",
+        "exists",
+        "hash",
+        "status",
+        "notes"
+      ],
+      "description": "POST …/cut/assemble: the cut as the assemble left it, as CutAnswer says, with what the assemble wants a person to know.",
+      "properties": {
+        "unit": {
+          "$ref": "library-answers.schema.json#/$defs/UnitRef"
+        },
+        "level": {
+          "$ref": "library-answers.schema.json#/$defs/FilmLevel"
+        },
+        "cut": {
+          "$ref": "#/$defs/StoredCut"
+        },
+        "exists": {
+          "type": "boolean",
+          "description": "artifacts/cut.json is there, usable or not."
+        },
+        "hash": {
+          "$ref": "#/$defs/CutHash"
+        },
+        "status": {
+          "$ref": "library-answers.schema.json#/$defs/CutStatus"
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Sentences about what the assemble did: where a shot was cut from, a media shorter than asked. Empty when there is nothing to say."
+        }
+      }
+    },
+    "CutCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "problems"
+      ],
+      "description": "GET …/cut/check: what a render of the unit's cut at the quality asked would refuse (`severity: error`) or warn about, files and effects included. Empty when it would render as it is.",
+      "properties": {
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "library-answers.schema.json#/$defs/CutProblem"
+          }
+        }
+      }
+    },
+    "CutRenderStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rendering",
+        "quality",
+        "startedAt"
+      ],
+      "description": "POST …/cut/render, 202: the render has started; its progress and its end are said on the event stream, and the film's tree shows it while it runs.",
+      "properties": {
+        "rendering": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key of the unit being rendered, `film/scene/shot` with `_` for a level itself."
+        },
+        "quality": {
+          "$ref": "library-answers.schema.json#/$defs/RenderQuality"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "RenderStopping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stopping"
+      ],
+      "description": "DELETE /api/films/:film/render: the render the gateway started of the film is being stopped; 404 `no-render` when it started none that runs.",
+      "properties": {
+        "stopping": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key of the unit whose render is being stopped."
         }
       }
     }

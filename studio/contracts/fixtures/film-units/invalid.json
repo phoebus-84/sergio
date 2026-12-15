@@ -13,5 +13,7 @@
   {"name": "a level there is not", "definition": "UnitManifestAnswer", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/level", "value": "episode"}]},
   {"name": "a field the gateway does not send", "definition": "UnitManifestAnswer", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/path", "value": "/srv/library/tide/scenes/010-shore/shots/010-sky/shot.yaml"}]},
   {"name": "a refusal with no code", "definition": "FilmRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/error"}]},
-  {"name": "a refusal that says nothing", "definition": "FilmRefusal", "base": 2, "code": "minLength", "patch": [{"op": "replace", "path": "/message", "value": ""}]}
+  {"name": "a refusal that says nothing", "definition": "FilmRefusal", "base": 2, "code": "minLength", "patch": [{"op": "replace", "path": "/message", "value": ""}]},
+  {"name": "a render in progress that names no unit", "definition": "FilmRefusal", "base": 5, "code": "minLength", "patch": [{"op": "replace", "path": "/rendering", "value": ""}]},
+  {"name": "a render in progress that names its unit by number", "definition": "FilmRefusal", "base": 5, "code": "type", "patch": [{"op": "replace", "path": "/rendering", "value": 3}]}
 ]

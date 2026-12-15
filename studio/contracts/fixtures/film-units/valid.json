@@ -206,6 +206,11 @@
           "severity": "error"
         }
       ]
+    },
+    {
+      "error": "render-in-progress",
+      "message": "tide/_/_ is being rendered (final): wait for it, or stop it",
+      "rendering": "tide/_/_"
     }
   ]
 }

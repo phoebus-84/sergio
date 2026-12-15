@@ -297,7 +297,19 @@ A render reports over the event stream as `render.started`,
 (`status.final`, `status.preview`) carry `frames`, `durationSeconds` and,
 for a render made since #245, `fps`, `width` and `height`; a pointer written
 before has none of the three. A refusal carries `{ error, message, problems }`, each problem
-with the path of what it is about in the cut.
+with the path of what it is about in the cut; `409 render-in-progress` also
+names the unit being rendered in `rendering`.
+
+The cut's routes answer as `film-cut.schema.json` says (#190), each named in
+`FILM_CUT_ROUTES` of `@studio/contracts/src/film-cut.mjs`: `GET` and `PUT
+…/cut` `CutAnswer`, `{ unit, level, cut, exists, hash, status }` (`cut` as
+its file holds it, null when there is none or it is not a cut; `hash` the
+SHA-256 of the stored file, null with no file; `status` where its renders
+stand, `CutStatus` of `library-answers.schema.json`); `POST …/cut/assemble`
+`CutAssembled`, the same with `notes`; `GET …/cut/check` `CutCheck`, `{
+problems }`; `POST …/cut/render` `CutRenderStarted`, `{ rendering, quality,
+startedAt }`; `DELETE /api/films/:film/render` `RenderStopping`, `{ stopping
+}`.
 
 ### A level's files (authenticated)
 

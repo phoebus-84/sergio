@@ -22,7 +22,7 @@ import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { FILM_FORMATS, validateFilmFormat } from "@studio/contracts/src/film.mjs";
 import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
-import type { CutAssemble } from "@studio/contracts/bindings/ts/film-cut.ts";
+import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRenderStarted, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
   FilmError, assembleCut, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
   nextSteps, readCut, readFootage, readManifest, readRenderLease, renderUnit, renderUnitFrame, setOrder, unitKey, unitLabel, unitOf, updateManifest, writeCut,
@@ -380,12 +380,13 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   // ── A unit's cut ───────────────────────────────────────────────────────
 
-  const cutView = (ref: UnitRef) => {
+  /** A unit's cut as its routes answer it: CutAnswer in film-cut.schema.json (#190). */
+  const cutView = (ref: UnitRef): CutAnswer => {
     const stored = readCut(root, ref);
     return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, status: cutStatus(root, ref) };
   };
 
-  app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand.", tags: ["films"] } as any }, async (request, reply) => {
+  app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand: CutAnswer in film-cut.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       return cutView(unitFrom(request));
     } catch (error) {
@@ -397,7 +398,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       const quality = qualityOf((request.query as { quality?: unknown }).quality);
       if (!quality) return refuseQuality(reply);
-      return { problems: await checkUnitCut(root, unitFrom(request), quality) };
+      const answer: CutCheck = { problems: await checkUnitCut(root, unitFrom(request), quality) };
+      return answer;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -438,7 +440,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       }
       const result = await assembleCut(root, ref, body as CutAssemble);
       publish("cut.changed", ref, { by: "assemble", revision: result.cut.revision });
-      return { ...cutView(ref), notes: result.notes };
+      const answer: CutAssembled = { ...cutView(ref), notes: result.notes };
+      return answer;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -536,7 +539,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }).finally(() => {
       if (running.get(ref.channel) === job) running.delete(ref.channel);
     });
-    return reply.status(202).send({ rendering: job.key, quality, startedAt: job.startedAt });
+    const started: CutRenderStarted = { rendering: job.key, quality, startedAt: job.startedAt };
+    return reply.status(202).send(started);
   });
 
   app.delete("/api/films/:film/render", { schema: { description: "Stop the film's render in progress.", tags: ["films"] } as any }, async (request, reply) => {
@@ -544,7 +548,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     const job = running.get(film);
     if (!job) return reply.status(404).send({ error: "no-render", message: "nothing of this film is being rendered" });
     job.controller.abort();
-    return { stopping: job.key };
+    const answer: RenderStopping = { stopping: job.key };
+    return answer;
   });
 }
 
