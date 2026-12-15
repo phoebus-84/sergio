@@ -39,7 +39,7 @@ import { FileSystemWorkspaceService } from "./workspace/filesystem-service.js";
  * Fastify's own default, written here on purpose. A body is read before the
  * token is checked, so this is what any caller, without a token, can make the
  * gateway buffer. The two routes that write a file's text take more
- * (`FILE_BODY_LIMIT` in routes/workspace-files.ts). A larger body is answered
+ * (`FILE_BODY_LIMIT` in lib/text-limit.ts). A larger body is answered
  * 413 with the refusing route's limit in `details.limit`.
  */
 export const DEFAULT_BODY_LIMIT = 1024 * 1024;

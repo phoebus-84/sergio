@@ -28,6 +28,7 @@ import { isSessionRecord } from "../agent/session-record.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode } from "../errors/index.js";
 import { temporaryFor } from "../lib/write-temporary.js";
+import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import {
   recordRevision,
   listRevisions,
@@ -96,17 +97,8 @@ export function computeRevision(content: Buffer): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 16);
 }
 
-/**
- * The largest body the routes that write a file's text take, in bytes (#242).
- *
- * The gateway's default (1 MiB) is less than a text it serves can come to once
- * its line ends and quotes are escaped as JSON: a text read could not always be
- * written back. 16 MiB holds any text the editor is meant for (the earlier
- * content is kept up to 8 MiB). Only these routes take it: a body is read
- * before the token is checked, so a global limit this size would let any
- * caller make the gateway buffer 16 MiB.
- */
-export const FILE_BODY_LIMIT = 16 * 1024 * 1024;
+/** The largest body a route that writes a text takes (#242), derived from the one limit of a text. */
+export { FILE_BODY_LIMIT, TEXT_LIMIT };
 
 // ── Path safety ─────────────────────────────────────────────────────────────
 
@@ -269,7 +261,8 @@ export type TextWrite =
   | { outcome: "written"; revision: string; previous: RevisionMeta | null; size: number; mtime: Date; key: string }
   | { outcome: "stale"; stale: Stale }
   | { outcome: "not-a-file" }
-  | { outcome: "outside" };
+  | { outcome: "outside" }
+  | { outcome: "too-large"; size: number; limit: number };
 
 /**
  * Write a file's text, the one way every route that writes one does (#211):
@@ -282,7 +275,14 @@ export type TextWrite =
  * (`outside`): the earlier contents are kept by level, and a link must not
  * carry a write anywhere on the machine.
  */
-export async function writeText(levelDir: string, target: string, content: Buffer, expected?: string): Promise<TextWrite> {
+export async function writeText(
+  levelDir: string,
+  target: string,
+  content: Buffer,
+  expected?: string,
+  limit: number = TEXT_LIMIT,
+): Promise<TextWrite> {
+  if (content.length > limit) return { outcome: "too-large", size: content.length, limit };
   const realLevel = await realPathOf(path.resolve(levelDir));
   const real = await realPathOf(target);
   if (real !== realLevel && !real.startsWith(realLevel + path.sep)) return { outcome: "outside" };
@@ -296,6 +296,16 @@ export async function writeText(levelDir: string, target: string, content: Buffe
     const stat = await fs.stat(real);
     return { outcome: "written", revision: computeRevision(content), previous, size: stat.size, mtime: stat.mtime, key };
   });
+}
+
+/** A text over the limit, refused: nothing is written. */
+export function refuseTooLarge(reply: FastifyReply, relative: string, size: number, limit: number): FastifyReply {
+  const error = new GatewayError({
+    code: ErrorCode.PAYLOAD_TOO_LARGE,
+    message: `${relative} would be ${size} bytes: a text is at most ${limit} bytes. It is not written.`,
+    details: { size, limit },
+  });
+  return reply.status(error.statusCode).send(error.toJSON());
 }
 
 /** A write refused because its path leads out of the level through a link. */
@@ -405,6 +415,8 @@ export interface FileRoutesOptions {
   prefix: string;
   /** Where a unit's file written is said (#211). */
   bus?: EventBus;
+  /** The largest text written; TEXT_LIMIT by default. Given small by tests. */
+  textLimit?: number;
 }
 
 export function registerWorkspaceFileRoutes(
@@ -412,6 +424,7 @@ export function registerWorkspaceFileRoutes(
   options: FileRoutesOptions,
 ): void {
   const { root, level, prefix, bus } = options;
+  const textLimit = options.textLimit ?? TEXT_LIMIT;
 
   const dirFor = (req: FastifyRequest): string =>
     levelRoot(root, level, req.params as { channel: string; series?: string; episode?: string });
@@ -471,6 +484,7 @@ export function registerWorkspaceFileRoutes(
     }
 
     const content = Buffer.from(body.content ?? "", "utf-8");
+    if (content.length > textLimit) return refuseTooLarge(reply, body.path, content.length, textLimit);
     if (!(await writeFileAt(target, content))) return notAFile(reply, body.path);
     return reply.status(201).send({
       path: body.path,
@@ -569,7 +583,8 @@ export function registerWorkspaceFileRoutes(
 
     const relative = body.path;
     const content = Buffer.from(body.content ?? "", "utf-8");
-    const result = await writeText(levelDir, target, content, body.expectedRevision);
+    const result = await writeText(levelDir, target, content, body.expectedRevision, textLimit);
+    if (result.outcome === "too-large") return refuseTooLarge(reply, relative, result.size, result.limit);
     if (result.outcome === "stale") return refuseStale(reply, relative, body.expectedRevision!, result.stale);
     if (result.outcome === "not-a-file") return notAFile(reply, relative);
     if (result.outcome === "outside") return refuseOutside(reply, relative);

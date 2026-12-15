@@ -49,7 +49,7 @@ describe("a ranged read of a large text (#234)", () => {
     writeFileSync(join(dir, "log.jsonl"), "x".repeat(LIMIT * 4));
     writeFileSync(join(dir, "small.jsonl"), "y".repeat(LIMIT));
     app = Fastify();
-    registerEditorRoutes(app, { root, textReadLimit: LIMIT });
+    registerEditorRoutes(app, { root, textLimit: LIMIT });
     await app.ready();
   });
 

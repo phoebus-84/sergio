@@ -11,9 +11,11 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { TEXT_READ_LIMIT, registerChannelFileRoutes, registerEditorRoutes, registerSeriesFileRoutes } from "../src/routes/editor.js";
-import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
+import { FILE_BODY_LIMIT, registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 import { MAX_SNAPSHOT_BYTES } from "../src/routes/revisions.js";
+import { TEXT_LIMIT } from "../src/lib/text-limit.js";
 
 const LIMIT = 1024;
 
@@ -34,10 +36,10 @@ describe("a text read through file/* (#234)", () => {
       writeFileSync(join(root, ...dir, "over-limit.jsonl"), `${"b".repeat(LIMIT)}c`);
     }
     app = Fastify();
-    registerEditorRoutes(app, { root, textReadLimit: LIMIT });
-    registerChannelFileRoutes(app, root, { textReadLimit: LIMIT });
-    registerSeriesFileRoutes(app, root, { textReadLimit: LIMIT });
-    registerWorkspaceFileRoutes(app, { root, level: "channel", prefix: "/api/channels/:channel" });
+    registerEditorRoutes(app, { root, textLimit: LIMIT });
+    registerChannelFileRoutes(app, root, { textLimit: LIMIT });
+    registerSeriesFileRoutes(app, root, { textLimit: LIMIT });
+    registerWorkspaceFileRoutes(app, { root, level: "channel", prefix: "/api/channels/:channel", textLimit: LIMIT });
     await app.ready();
   });
 
@@ -81,7 +83,7 @@ describe("a text read through file/* (#234)", () => {
   });
 
   it("streams a revision read by its id, saying its length and type", async () => {
-    const text = `${"d".repeat(LIMIT)}\n`;
+    const text = `${"d".repeat(LIMIT - 1)}\n`;
     for (const content of [text, "short"]) {
       await app.inject({ method: "PUT", url: "/api/channels/acme/files", payload: { path: "log.md", content } });
     }
@@ -95,7 +97,43 @@ describe("a text read through file/* (#234)", () => {
     expect(unknown.statusCode).toBe(404);
   });
 
-  it("holds by default a text whose earlier content the revisions keep", () => {
-    expect(TEXT_READ_LIMIT).toBe(MAX_SNAPSHOT_BYTES);
+  it("has one limit for a text, 8 MiB, read, kept and written, and a body that holds it escaped", () => {
+    expect(TEXT_LIMIT).toBe(8 * 1024 * 1024);
+    expect(TEXT_READ_LIMIT).toBe(TEXT_LIMIT);
+    expect(MAX_SNAPSHOT_BYTES).toBe(TEXT_LIMIT);
+    expect(FILE_BODY_LIMIT).toBe(2 * TEXT_LIMIT);
+  });
+
+  const WRITES = {
+    "PUT /api/channels/:channel/files": (content: string) => ({ method: "PUT" as const, url: "/api/channels/acme/files", payload: { path: "big.md", content } }),
+    "POST /api/channels/:channel/files": (content: string) => ({ method: "POST" as const, url: "/api/channels/acme/files", payload: { path: "big.md", content } }),
+    "PUT /api/channels/:channel/file/*": (content: string) => ({ method: "PUT" as const, url: "/api/channels/acme/file/big.md", payload: { content } }),
+    "PUT …/series/:series/file/*": (content: string) => ({ method: "PUT" as const, url: "/api/channels/acme/series/s1/file/big.md", payload: { content } }),
+    "PUT …/episodes/:episode/file/*": (content: string) => ({ method: "PUT" as const, url: "/api/channels/acme/series/s1/episodes/ep-01/file/big.md", payload: { content } }),
+  };
+
+  for (const [route, ask] of Object.entries(WRITES)) {
+    it(`${route} refuses a text over the limit 413 with its size and the limit, and writes nothing`, async () => {
+      const over = await app.inject(ask("é".repeat(LIMIT / 2 + 1)));
+      expect(over.statusCode).toBe(413);
+      expect(over.json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE", details: { size: LIMIT + 2, limit: LIMIT } });
+      for (const { dir } of Object.values(LEVELS)) expect(existsSync(join(root, ...dir, "big.md"))).toBe(false);
+      const at = await app.inject(ask("é".repeat(LIMIT / 2)));
+      expect(at.statusCode).toBeLessThan(300);
+      for (const { dir } of Object.values(LEVELS)) rmSync(join(root, ...dir, "big.md"), { force: true });
+    });
+  }
+
+  it("takes through every file/* a body over the gateway's default, as {level}/files does", async () => {
+    const big = Fastify();
+    registerEditorRoutes(big, { root });
+    registerChannelFileRoutes(big, root);
+    registerSeriesFileRoutes(big, root);
+    await big.ready();
+    const content = "z".repeat(1536 * 1024);
+    for (const url of ["/api/channels/acme/file/wide.md", "/api/channels/acme/series/s1/file/wide.md", "/api/channels/acme/series/s1/episodes/ep-01/file/wide.md"]) {
+      expect((await big.inject({ method: "PUT", url, payload: { content } })).statusCode, url).toBe(200);
+    }
+    await big.close();
   });
 });

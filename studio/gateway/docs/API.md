@@ -266,7 +266,7 @@ file's path as resolved inside the level, however it was spelled.
 
 | Route | |
 |---|---|
-| `GET {level}/file/*` | A file: a text as `{ path, revision, size, mtime, content }`, anything else as its bytes, streamed, with `Range`; a folder as its entries. A text is sent whole up to 8 MiB (`TEXT_READ_LIMIT` in `src/routes/editor.ts`, the most of a text whose earlier content the revisions keep; #234). A larger one is answered `413 PAYLOAD_TOO_LARGE` with `details: { size, limit }` and `Accept-Ranges: bytes`, and asked with a `Range` its bytes come as a medium's do: `206` with `Content-Range`, `416` past its end, its own `Content-Type`, no revision. Below the limit a `Range` is not read: the text comes whole, in JSON |
+| `GET {level}/file/*` | A file: a text as `{ path, revision, size, mtime, content }`, anything else as its bytes, streamed, with `Range`; a folder as its entries. A text is sent whole up to the limit of a text (below). A larger one is answered `413 PAYLOAD_TOO_LARGE` with `details: { size, limit }` and `Accept-Ranges: bytes`, and asked with a `Range` its bytes come as a medium's do: `206` with `Content-Range`, `416` past its end, its own `Content-Type`, no revision. Below the limit a `Range` is not read: the text comes whole, in JSON |
 | `GET {level}/revisions?path=&id=` | One earlier content's bytes, streamed with its `Content-Length` and its file's type; `404 NOT_FOUND` for an id there is not |
 | `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`, answered `{ path, revision, previousRevision }`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
 | `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does: `{ content }`, with the revision read in `If-Match` (`*`, or none, writes whatever is there). The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
@@ -288,6 +288,18 @@ wrote it (a channel's or a series' file only by the watcher's
 `file-changed`). Writes, restores and deletes of one file run one at a time:
 of two writes at the same revision, one is written and the other is
 answered 409.
+
+**One limit for a text: 8 MiB of its bytes** (`TEXT_LIMIT` in
+`src/lib/text-limit.ts`). A read through `file/*` sends a text whole up to
+it, and beyond it in ranges only (#234). A write of a longer text, by any
+route (`PUT` and `POST {level}/files`, every `PUT …/file/*`), is answered
+`413 PAYLOAD_TOO_LARGE` with `details: { size, limit }`, its size in bytes
+once decoded, and nothing is written. What a write replaces is kept as an
+earlier content up to it. Each of those routes takes a body of up to twice
+the limit, 16 MiB (`FILE_BODY_LIMIT`): a text of the limit fits once its
+quotes, backslashes and line ends are escaped as JSON. Before, a text
+between 8 and 16 MiB could be written and not read back whole, and
+`PUT …/file/*` took no body over 1 MiB.
 
 A page of another origin that `allowedOrigins` holds reads these headers
 too: every answer names `X-Content-Revision`, `X-Last-Modified`,
@@ -394,9 +406,9 @@ All errors follow a consistent envelope:
 ```
 
 A request body is taken up to 1 MiB (`DEFAULT_BODY_LIMIT` in
-`src/server.ts`), except by `PUT` and `POST {level}/files`, which write a
-file's text and take up to 16 MiB (`FILE_BODY_LIMIT` in
-`src/routes/workspace-files.ts`). A larger body is answered 413
+`src/server.ts`), except by the routes that write a file's text (`PUT` and `POST
+{level}/files`, every `PUT …/file/*`), which take up to 16 MiB
+(`FILE_BODY_LIMIT` in `src/lib/text-limit.ts`, twice the limit of a text). A larger body is answered 413
 `PAYLOAD_TOO_LARGE` with the refusing route's limit in `details.limit`.
 Uploads are multipart and capped on their own.
 

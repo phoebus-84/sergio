@@ -17,9 +17,10 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
+import { TEXT_LIMIT } from "../lib/text-limit.js";
 
-/** Files larger than this are recorded as metadata only, never copied. */
-export const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
+/** Files larger than this are recorded as metadata only, never copied: the one limit of a text. */
+export const MAX_SNAPSHOT_BYTES = TEXT_LIMIT;
 
 export interface RevisionMeta {
   /** Sortable identifier: ISO timestamp + short content hash. */

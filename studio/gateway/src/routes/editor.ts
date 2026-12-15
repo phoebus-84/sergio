@@ -20,10 +20,11 @@ import {
   writeText,
   refuseStale,
   refuseOutside,
+  refuseTooLarge,
   announceWrite,
   type TextWrite,
 } from "./workspace-files.js";
-import { MAX_SNAPSHOT_BYTES } from "./revisions.js";
+import { TEXT_LIMIT, FILE_BODY_LIMIT } from "../lib/text-limit.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import type { EventBus } from "../events/bus.js";
 import { GatewayError, ErrorCode } from "../errors/index.js";
@@ -31,20 +32,20 @@ import { GatewayError, ErrorCode } from "../errors/index.js";
 // ── Types ───────────────────────────────────────────────────────────────────
 
 /**
- * The largest text `file/*` sends whole in its JSON answer, in bytes (#234).
+ * The largest text `file/*` sends whole in its JSON answer, in bytes (#234):
+ * the one limit of a text (TEXT_LIMIT), which is also the most a write takes
+ * and the most of a text whose earlier content the revisions keep.
  *
  * A text was read whole and sent whole whatever its size: held as bytes, as a
  * string and inside the JSON at once, a 20 MB log cost the gateway several
- * times its size for every read. 8 MiB is the most of a text whose earlier
- * content the revisions keep (MAX_SNAPSHOT_BYTES): what is edited as a text
- * is read as one. A larger text is refused 413 with its size, and its bytes
- * are served in ranges, streamed, as a medium's are.
+ * times its size for every read. A larger text is refused 413 with its size,
+ * and its bytes are served in ranges, streamed, as a medium's are.
  */
-export const TEXT_READ_LIMIT = MAX_SNAPSHOT_BYTES;
+export const TEXT_READ_LIMIT = TEXT_LIMIT;
 
 export interface FileReadOptions {
-  /** The largest text sent whole; TEXT_READ_LIMIT by default. Given small by tests. */
-  textReadLimit?: number;
+  /** The largest text read whole or written; TEXT_LIMIT by default. Given small by tests. */
+  textLimit?: number;
 }
 
 interface EditorRouteOptions extends FileReadOptions {
@@ -103,13 +104,15 @@ async function putText(
   filePath: string,
   content: unknown,
   ifMatch: string | undefined,
+  limit: number,
   written: (result: Extract<TextWrite, { outcome: "written" }>) => FastifyReply,
 ): Promise<FastifyReply> {
   if (typeof content !== "string") {
     return reply.status(400).send({ error: "BAD_REQUEST", message: "content is a string: the file's text", correlationId: randomUUID() });
   }
   const expected = ifMatch && ifMatch !== "*" ? ifMatch : undefined;
-  const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), expected);
+  const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), expected, limit);
+  if (result.outcome === "too-large") return refuseTooLarge(reply, filePath, result.size, result.limit);
   if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);
   if (result.outcome === "outside") return refuseOutside(reply, filePath);
   if (result.outcome === "not-a-file") {
@@ -136,7 +139,7 @@ export function registerEditorRoutes(
   options: EditorRouteOptions,
 ): void {
   const { root, bus } = options;
-  const textReadLimit = options.textReadLimit ?? TEXT_READ_LIMIT;
+  const textLimit = options.textLimit ?? TEXT_LIMIT;
 
   // ── GET /api/channels/:c/series/:s/episodes/:e/file/* ───────────────
 
@@ -204,7 +207,7 @@ export function registerEditorRoutes(
       // ── File read ───────────────────────────────────────────────────
       // Shared with the channel and series routes so binary files are served
       // as bytes in exactly one place rather than three.
-      return await serveFile(absPath, filePath, reply, request.headers.range, textReadLimit);
+      return await serveFile(absPath, filePath, reply, request.headers.range, textLimit);
     } catch (e: any) {
       if (e.code === "ENOENT") {
         return reply.status(404).send({ error: "File not found", path: filePath });
@@ -216,6 +219,7 @@ export function registerEditorRoutes(
   // ── PUT /api/channels/:c/series/:s/episodes/:e/file/* ───────────────
 
   app.put("/api/channels/:channel/series/:series/episodes/:episode/file/*", {
+    bodyLimit: FILE_BODY_LIMIT,
     schema: {
       description: "Write an artifact file atomically. Conflicts detected via If-Match revision header.",
       tags: ["editor"],
@@ -249,7 +253,7 @@ export function registerEditorRoutes(
       return reply.status(403).send({ error: "Path traversal not allowed" });
     }
 
-    return putText(reply, levelDir, absPath, filePath, request.body.content, request.headers["if-match"] as string | undefined, (result) => {
+    return putText(reply, levelDir, absPath, filePath, request.body.content, request.headers["if-match"] as string | undefined, textLimit, (result) => {
       announceWrite(bus, "episode", { channel, series, episode }, result.key, result.revision, result.size);
       return reply
         .header("X-Content-Revision", result.revision)
@@ -417,7 +421,7 @@ async function serveFile(
   filePath: string,
   reply: FastifyReply,
   range: string | undefined,
-  textReadLimit: number,
+  textLimit: number,
 ): Promise<FastifyReply> {
   const stat = await fs.stat(absPath);
 
@@ -437,9 +441,9 @@ async function serveFile(
   // Decided by the size in hand: a ranged read of a large text reads its
   // range, and a 413 reads nothing (#234). readUpTo bounds the read of a file
   // that grew since its stat.
-  if (stat.size > textReadLimit) return refuseLargeText(stat.size, absPath, filePath, range, textReadLimit, reply);
-  const content = await readUpTo(absPath, textReadLimit);
-  if (content === null) return refuseLargeText((await fs.stat(absPath)).size, absPath, filePath, range, textReadLimit, reply);
+  if (stat.size > textLimit) return refuseLargeText(stat.size, absPath, filePath, range, textLimit, reply);
+  const content = await readUpTo(absPath, textLimit);
+  if (content === null) return refuseLargeText((await fs.stat(absPath)).size, absPath, filePath, range, textLimit, reply);
   const revision = computeRevision(content);
 
   return reply
@@ -504,7 +508,7 @@ export function registerChannelFileRoutes(
   root: string,
   options: FileReadOptions = {},
 ): void {
-  const textReadLimit = options.textReadLimit ?? TEXT_READ_LIMIT;
+  const textLimit = options.textLimit ?? TEXT_LIMIT;
   // GET /api/channels/:channel/file/*
   app.get("/api/channels/:channel/file/*", {
     schema: {
@@ -516,12 +520,13 @@ export function registerChannelFileRoutes(
     const filePath = (request.params as any)["*"] ?? "";
     const absPath = await resolveArtifactPath(root, channel, "", "", filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
-    try { return await serveFile(absPath, filePath, reply, request.headers.range, textReadLimit); }
+    try { return await serveFile(absPath, filePath, reply, request.headers.range, textLimit); }
     catch (e: any) { reply.status(e.code === "ENOENT" ? 404 : 500).send({ error: e.message }); }
   });
 
   // PUT /api/channels/:channel/file/*
   app.put("/api/channels/:channel/file/*", {
+    bodyLimit: FILE_BODY_LIMIT,
     schema: { description: "Write a file at the channel level.", tags: ["editor"] },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const { channel } = request.params as { channel: string };
@@ -530,7 +535,7 @@ export function registerChannelFileRoutes(
     const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
     const content = (request.body as any)?.content ?? (request.body as string);
-    return putText(reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, (result) =>
+    return putText(reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, (result) =>
       reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath }));
   });
 }
@@ -542,7 +547,7 @@ export function registerSeriesFileRoutes(
   root: string,
   options: FileReadOptions = {},
 ): void {
-  const textReadLimit = options.textReadLimit ?? TEXT_READ_LIMIT;
+  const textLimit = options.textLimit ?? TEXT_LIMIT;
   // GET /api/channels/:channel/series/:series/file/*
   app.get("/api/channels/:channel/series/:series/file/*", {
     schema: {
@@ -554,12 +559,13 @@ export function registerSeriesFileRoutes(
     const filePath = (request.params as any)["*"] ?? "";
     const absPath = await resolveArtifactPath(root, channel, series, "", filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
-    try { return await serveFile(absPath, filePath, reply, request.headers.range, textReadLimit); }
+    try { return await serveFile(absPath, filePath, reply, request.headers.range, textLimit); }
     catch (e: any) { reply.status(e.code === "ENOENT" ? 404 : 500).send({ error: e.message }); }
   });
 
   // PUT /api/channels/:channel/series/:series/file/*
   app.put("/api/channels/:channel/series/:series/file/*", {
+    bodyLimit: FILE_BODY_LIMIT,
     schema: { description: "Write a file at the series level.", tags: ["editor"] },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const { channel, series } = request.params as { channel: string; series: string };
@@ -568,7 +574,7 @@ export function registerSeriesFileRoutes(
     const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
     const content = (request.body as any)?.content ?? (request.body as string);
-    return putText(reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, (result) =>
+    return putText(reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, (result) =>
       reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath }));
   });
 }
