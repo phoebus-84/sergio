@@ -107,6 +107,10 @@ async function film(root: string): Promise<void> {
     ["020-ward", "010-door", "The door", "footage"],
     ["020-ward", "020-bed", "The bed", "footage"],
     ["020-ward", "030-broken", "Broken cut", "footage"],
+    ["030-corridor", "010-word", "A revision in words", "footage"],
+    ["030-corridor", "020-half", "Half a revision", "footage"],
+    ["030-corridor", "030-none", "No revision", "footage"],
+    ["030-corridor", "040-zero", "Revision zero", "footage"],
   ] as const) createShot(root, { film: FILM, scene, slug: shot, title, source });
   const color = (id: string, hex: string, duration = 12) => [{ op: "add-clip" as const, track: "v1", clip: { id, source: { color: hex }, duration } }];
   editCut(root, shotUnit(FILM, "010-car-park", "010-wide"), color("c", "#203050"));
@@ -114,6 +118,10 @@ async function film(root: string): Promise<void> {
   editCut(root, shotUnit(FILM, "010-car-park", "030-insert"), color("c", "#502030"));
   editCut(root, shotUnit(FILM, "020-ward", "010-door"), color("c", "#505050"));
   writeFileSync(join(root, FILM, "scenes", "020-ward", "shots", "030-broken", "artifacts", "cut.json"), "{ not json");
+  // Cuts broken from outside that are still read, their tracks being a list (#249).
+  for (const [shot, revision] of [["010-word", "two"], ["020-half", 1.5], ["030-none", undefined], ["040-zero", 0]] as const) {
+    writeFileSync(join(root, FILM, "scenes", "030-corridor", "shots", shot, "artifacts", "cut.json"), JSON.stringify({ revision, tracks: [] }));
+  }
   if (hasFfmpeg) {
     await renderUnit(root, shotUnit(FILM, "010-car-park", "010-wide"), { quality: "final", cascade: false });
     await renderUnit(root, shotUnit(FILM, "010-car-park", "020-close"), { quality: "final", cascade: false });
@@ -222,6 +230,13 @@ describe("a library with a channel and a film", () => {
     expect(tree.scenes[1].missingShots).toEqual(["040-gone"]);
     expect(tree.scenes[1].shots[1].manifestProblems.length).toBeGreaterThan(0);
     if (hasFfmpeg) expect(states).toEqual(expect.arrayContaining(["current", "stale", "preview"]));
+  });
+
+  it("says no revision for a cut that cannot be used and holds none that is a whole number, as the tree's schema says (#249)", async () => {
+    const tree = await gateway.answer("GET /api/films/:film/tree", `/api/films/${FILM}/tree`);
+    const corridor = tree.scenes.find((scene: { slug: string }) => scene.slug === "030-corridor");
+    expect(corridor.shots.map((shot: { slug: string; status: { state: string; cut: { exists: boolean; revision: unknown } } }) => [shot.slug, shot.status.state, shot.status.cut.exists, shot.status.cut.revision]))
+      .toEqual([["010-word", "invalid-cut", true, null], ["020-half", "invalid-cut", true, null], ["030-none", "invalid-cut", true, null], ["040-zero", "invalid-cut", true, null]]);
   });
 
   it("draws the tree while another process renders the film, or is taking its lease, as the tree's schema says", async () => {

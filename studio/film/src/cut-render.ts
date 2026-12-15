@@ -297,7 +297,12 @@ export interface CutStatus {
 export function cutStatus(root: string, ref: UnitRef): CutStatus {
   const stored = readCut(root, ref);
   const pointers = { final: readPointer(root, ref, "final"), preview: readPointer(root, ref, "preview") };
-  const empty = { exists: stored.exists, revision: stored.cut?.revision ?? null, frames: 0, seconds: 0, clips: 0, tracks: 0 };
+  // A cut broken from outside is still read when its tracks are a list, its
+  // revision as it is: a word or a fraction was echoed, and one such shot
+  // made the whole film's tree break its schema (#249). Only a revision a
+  // cut can have (a whole number from 1) is said; otherwise null.
+  const revision = stored.cut?.revision;
+  const empty = { exists: stored.exists, revision: Number.isInteger(revision) && (revision as number) >= 1 ? (revision as number) : null, frames: 0, seconds: 0, clips: 0, tracks: 0 };
   if (!stored.exists) {
     return { state: "no-cut", reason: `${unitLabel(ref)} has no cut yet (${CUT_TIMELINE_PATH})`, cut: empty, problems: [], final: null, preview: null, children: [] };
   }
