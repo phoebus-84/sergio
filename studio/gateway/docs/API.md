@@ -272,7 +272,8 @@ file's path as resolved inside the level, however it was spelled.
 | `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does: `{ content }`, with the revision read in `If-Match`: bare, quoted (`"…"`, an ETag's form) or weak and quoted (`W/"…"`), all one revision; `*` writes over whatever is there and is refused `409 CONFLICT` (`currentRevision: null`) when no file is; none writes or creates. Before, a quoted revision was refused 409 whatever the file held, and `*` created a missing file. In `PUT {level}/files`, an `expectedRevision` of `"*"` means the same. The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
 | `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused with `409 CONFLICT` as the write is |
 
-Both write routes write a file's text one way (#211): what the file held is
+Both write routes write a file's text one way (#211;
+[ADR-0065](../../../docs/adr/0065-a-text-file-is-written-and-read-through-the-gateway-in-one-way.md)): what the file held is
 kept first as a revision (`reason: "edit"`, listed by `{level}/revisions` and
 put back by its restore); the text is written to a temporary file beside it,
 then renamed over it, keeping the replaced file's mode (a new file takes the
@@ -289,7 +290,7 @@ wrote it (a channel's or a series' file only by the watcher's
 of two writes at the same revision, one is written and the other is
 answered 409.
 
-**One limit for a text: 8 MiB of its bytes** (`TEXT_LIMIT` in
+**One limit for a text: 8 MiB of its bytes** (ADR-0065) (`TEXT_LIMIT` in
 `src/lib/text-limit.ts`). A read through `file/*` sends a text whole up to
 it, and beyond it in ranges only (#234). A write of a longer text, by any
 route (`PUT` and `POST {level}/files`, every `PUT …/file/*`), is answered
