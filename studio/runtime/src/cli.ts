@@ -345,8 +345,16 @@ async function cmdStatus(ctx: CliContext, args: string[]): Promise<number> {
     return EX_USAGE;
   }
 
-  const operatorKey = cliOperatorKey(ctx);
-  if (typeof operatorKey === "number") return operatorKey;
+  // Who asks, as `vpr claim` resolves it: status answers as that claim
+  // would (#218), so the operator reads an attended stage `runnable`.
+  let credential;
+  try {
+    credential = resolveCliCredential();
+  } catch (e) {
+    emit(ctx, { error: `${e instanceof Error ? e.message : String(e)}. Nothing was recorded.` });
+    return EX_RUNTIME;
+  }
+  const operatorKey = credential.operatorKey;
   const pipeline = pipelineFor(ctx, args, parsed, pipelineName);
   if (typeof pipeline === "number") return pipeline;
   // Only status reads a series episode's stages from its files: the bridge loads the composer, which nothing else here needs.
@@ -355,7 +363,7 @@ async function cmdStatus(ctx: CliContext, args: string[]): Promise<number> {
     ctx.logger.warn(`this episode's stages are read from its files, but the studio's reader could not be loaded (${unloaded}): showing the journal's`);
   }
   const service = makeService(args, ttl.value, operatorKey);
-  const status = await service.status(parsed, pipeline);
+  const status = await service.status(parsed, pipeline, { principal: credential.principal });
   if (!status.ok) {
     emit(ctx, { error: `${status.error.code}: ${status.error.message}` });
     return exitCodeFor(status.error);

@@ -352,6 +352,33 @@ and wrote a file gone since it was read; `PUT {level}/files` and the restore
 had the two revisions only in `message`. The channel's and the series' `PUT
 …/file/*` took no `If-Match` at all, and answered with `text/plain`.
 
+### A unit's pipeline (authenticated)
+
+A unit's stages are read and moved under
+`/api/channels/:channel/series/:series/episodes/:episode` (a film's unit with
+`_` for a level itself): `GET …/status`, `…/journal`, `…/takes`, and `POST
+…/stages/:stage/claim`, `…/complete`, `…/approve`, `…/reject`, `…/select`,
+`…/execute`. Their answers have no schema in `@studio/contracts` yet (#195).
+
+`GET …/status` answers `{ ok, data: { pipeline, source, stages } }`, each
+stage as a claim by the caller would see it (#218): with the operator's key, a
+stage that declares `autopilot: false` and has nothing else holding it reads
+`runnable`; with the gateway's token (the agent's) it reads `blocked` by
+attendance. It used to answer for the agent whoever asked. Beside the
+sentence `stateReason`, a stage carries:
+
+- `stateReasonCode`, what holds it: `dependencies` (a stage it depends on
+  has not completed), `attendance` (a person has to take it), `review` (a
+  review is outstanding, on a stage it depends on or on its own work, or the
+  review gate could not be asked), `budget` (no budget guard, or the guard
+  refuses), `stale` (what it was built on changed after it ran). Absent when
+  nothing holds it, and when the stages follow a series episode's files
+  (`source: "files"`).
+- `attended: true` on a stage that declares `autopilot: false`, whoever asks.
+
+A claim's `blocked` outcome carries the same code as `reasonCode` when its
+refusal is one of these. The event stream reads stages as the agent does.
+
 ### A unit's session with the agent (authenticated)
 
 What a person and the agent said and did about a unit — an episode, or a

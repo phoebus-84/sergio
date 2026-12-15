@@ -454,7 +454,10 @@ export function registerProductionRoutes(
   // ── Status ────────────────────────────────────────────────────────────────
   app.get("/api/channels/:channel/series/:series/episodes/:episode/status", {
     schema: {
-      description: "Show pipeline status, stages, and projections.",
+      description:
+        "Show pipeline status, stages, and projections, as a claim by the caller would see them: " +
+        "a stage that declares autopilot: false reads runnable to the operator and blocked by " +
+        "attendance to the agent.",
       tags: ["production"],
       params: {
         type: "object",
@@ -471,7 +474,10 @@ export function registerProductionRoutes(
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
-    const status = await service.status(ref, pipeline);
+    // For who asks, as a claim is (#218): to the operator, a stage that
+    // declares `autopilot: false` and has nothing else holding it is
+    // `runnable`; to the agent's token it stays `blocked` by attendance.
+    const status = await service.status(ref, pipeline, { principal: request.principal ?? "agent" });
     if (!status.ok) return { ok: false, error: status.error };
     // The `data` envelope stays: the studio reads `res.data.stages`
     // (studio/web/src/lib/production-store.svelte.ts). Returning the

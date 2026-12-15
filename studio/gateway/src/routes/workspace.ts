@@ -132,7 +132,10 @@ export function registerWorkspaceRoutes(
         try {
           const pipelineName = epData.pipeline || DEFAULT_PIPELINE;
           const service = makeExecutionService((message) => request.log.info(message), libraryRoot, operatorKey);
-          const status = await service.status({ channel, series, episode: epSlug }, pipelineName);
+          // For who asks, as the /status route answers (#218).
+          const status = await service.status(
+            { channel, series, episode: epSlug }, pipelineName, { principal: request.principal ?? "agent" },
+          );
           if (status.ok) {
             epData.pipeline = status.value.pipeline ?? epData.pipeline;
             epData.stages = status.value.stages.map((s): PipelineStage => ({

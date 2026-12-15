@@ -293,7 +293,7 @@ export {
 export type {
   BudgetReport,
   DispatchContext, StageDispatcher, BudgetGuard, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
-  OutcomeStatus, StageOutcome, StageStatusReport, StageState, EpisodeStatus,
+  OutcomeStatus, StageOutcome, StageStatusReport, StageState, StageReasonCode, EpisodeStatus,
   ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict,
   TakeSummary, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes,
 } from "./execution/index.js";

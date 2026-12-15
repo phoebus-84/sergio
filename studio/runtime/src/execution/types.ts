@@ -197,6 +197,11 @@ export interface StageOutcome {
   status: OutcomeStatus;
   /** Why, in a form worth putting in front of a person. */
   reason?: string;
+  /**
+   * On `blocked`, when the refusal is one `status` reports too: its code, as
+   * `StageStatusReport.stateReasonCode` gives it (#218).
+   */
+  reasonCode?: StageReasonCode;
   outputs: string[];
   attemptNumber?: number;
   leaseId?: string;
@@ -266,6 +271,20 @@ export type StageState =
    */
   | "stale";
 
+/**
+ * What holds a stage, beside the sentence that says it (#218): what a client
+ * switches on, where `stateReason` is what it shows.
+ *
+ * - `dependencies`: a stage it depends on has not completed.
+ * - `attendance`: it declares `autopilot: false` and the caller is not the
+ *   operator: a person has to take it.
+ * - `review`: a review is outstanding, on a stage it depends on or on its
+ *   own work, or the review gate could not be asked.
+ * - `budget`: no budget guard is configured, or the guard refuses.
+ * - `stale`: what it was built on changed after it ran.
+ */
+export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale";
+
 /** One stage's place in the episode, as the journal records it. */
 export interface StageStatusReport {
   stageId: string;
@@ -293,6 +312,17 @@ export interface StageStatusReport {
    * defect this module exists to remove.
    */
   stateReason?: string;
+  /**
+   * What `stateReason` says, as a code (#218). Present when the journal is
+   * what the stages follow and `stateReason` names one of the conditions of
+   * `StageReasonCode`; absent when there is nothing to say.
+   */
+  stateReasonCode?: StageReasonCode;
+  /**
+   * Present, and true, on a stage that declares `autopilot: false`: a person
+   * has to take it, whoever asks (#218). Absent otherwise.
+   */
+  attended?: true;
   /** The stage ids this stage is built on, as the manifest declares them. */
   dependsOn: string[];
   /**
