@@ -344,6 +344,40 @@ describe("what an action reports back", () => {
   });
 });
 
+describe("what a decision is about (#215)", () => {
+  it("sends the reviewOf the page showed with approve and with reject", async () => {
+    production.ref = REF;
+    production.stages = [{ stageId: "script", state: "awaiting_review", dependsOn: [], produces: [], reviewOf: `2:${"a".repeat(64)}` }];
+    fetchJSON
+      .mockResolvedValueOnce({ ok: true, outcome: { stageId: "script", status: "approved" } })
+      .mockResolvedValueOnce(statusOf("completed"));
+    await production.approveStage("script");
+    expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({ reviewOf: `2:${"a".repeat(64)}` });
+
+    production.stages = [{ stageId: "script", state: "awaiting_review", dependsOn: [], produces: [], reviewOf: `2:${"b".repeat(64)}` }];
+    fetchJSON.mockReset();
+    fetchJSON
+      .mockResolvedValueOnce({ ok: true, outcome: { stageId: "script", status: "rejected" } })
+      .mockResolvedValueOnce(statusOf("failed"));
+    await production.rejectStage("script", "too dark");
+    expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({ note: "too dark", reviewOf: `2:${"b".repeat(64)}` });
+  });
+
+  it("shows the stage again as it is now when it changed since it was shown", async () => {
+    const { GatewayClientError } = await import("$contracts/client");
+    production.ref = REF;
+    production.stages = [{ stageId: "script", state: "awaiting_review", dependsOn: [], produces: [], reviewOf: `2:${"a".repeat(64)}` }];
+    fetchJSON
+      .mockRejectedValueOnce(new GatewayClientError(409, "CONFLICT", '"script" changed since it was shown', "c1"))
+      .mockResolvedValueOnce(statusOf("awaiting_review", { reviewOf: `3:${"c".repeat(64)}` }));
+    await production.approveStage("script");
+    expect(fetchJSON.mock.calls[1]![0]).toMatch(/\/status$/);
+    expect(production.stages[0]!.reviewOf).toBe(`3:${"c".repeat(64)}`);
+    expect(production.error).toContain("changed since it was shown");
+    expect(production.lastMessage).toBeNull();
+  });
+});
+
 describe("what a run asks for (#235)", () => {
   // The service runs finished work again (a completed, stale or
   // review-waiting stage) only when the request says `rerun: true`. The

@@ -11,6 +11,7 @@
  */
 
 import { getGatewayClient } from "./gateway.svelte.ts";
+import { GatewayClientError } from "$contracts/client";
 
 /**
  * A stage's place in its pipeline, as the execution service reports it.
@@ -60,6 +61,13 @@ export interface StageStatus {
    * before it, and while the stage runs.
    */
   claimKind?: "first" | "retry" | "rerun";
+  /**
+   * What a decision about this stage is about (#215): its selected take's
+   * attempt and its files' bytes, opaque. Sent back with approve and reject,
+   * so a take that changed after the page showed it is not decided unseen.
+   * Absent where there is nothing to decide, and from a gateway before it.
+   */
+  reviewOf?: string;
 }
 
 export interface EpisodeRef {
@@ -327,10 +335,25 @@ class ProductionStore {
         this.lastMessage = said;
       }
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? err.message : String(err);
+      // #215: the stage is no longer what the page showed when the decision
+      // was made, and nothing was recorded. Show it as it is now, so the
+      // next click is about what the person sees.
+      if (err instanceof GatewayClientError && err.code === "CONFLICT" && this.ref) {
+        await this.load(this.ref);
+        this.error = `${message}\n\nThe stage is shown again as it is now.`;
+      } else {
+        this.error = message;
+      }
     } finally {
       this.busyStage = null;
     }
+  }
+
+  /** What a decision about the stage is about, as the page shows it (#215). */
+  #reviewOf(stageId: string): { reviewOf?: string } {
+    const reviewOf = this.stages.find((s) => s.stageId === stageId)?.reviewOf;
+    return reviewOf ? { reviewOf } : {};
   }
 
   /** Freeze the pipeline this episode is produced under. */
@@ -361,12 +384,12 @@ class ProductionStore {
 
   /** Approve a stage waiting at a gate. */
   approveStage(stageId: string): Promise<void> {
-    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/approve`);
+    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/approve`, this.#reviewOf(stageId));
   }
 
   /** Reject a stage's output. The note is what the next attempt has to fix. */
   rejectStage(stageId: string, note: string): Promise<void> {
-    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/reject`, { note });
+    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/reject`, { note, ...this.#reviewOf(stageId) });
   }
 
   /**
