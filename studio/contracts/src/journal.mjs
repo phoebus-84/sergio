@@ -90,6 +90,7 @@ export const JOURNAL_EVENTS = Object.freeze([
   "stage-started",
   "stage-completed",
   "stage-failed",
+  "stage-released",
   "stage-retry-granted",
   "attempt-recorded",
   "approval-granted",
@@ -133,6 +134,8 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "stage-started": ["stageId", "leaseId", "attemptNumber"],
   "stage-completed": ["stageId", "leaseId", "attemptNumber", "outputs"],
   "stage-failed": ["stageId", "leaseId", "attemptNumber", "error"],
+  // A claim given back (#237): closes its attempt like a failure, and is not one.
+  "stage-released": ["stageId", "leaseId", "attemptNumber"],
   "attempt-recorded": ["stageId", "leaseId", "attemptNumber", "outcome"],
   "stage-retry-granted": ["stageId", "decision", "origin", "episode", "at", "note", "binding", "signature"],
   // Not replayed by execution state, but a selection that names no attempt

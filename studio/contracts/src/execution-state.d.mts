@@ -7,8 +7,11 @@ export interface StageAttempt {
   leaseId: string;
   startedAt: string;
   endedAt?: string;
-  outcome?: "success" | "failure" | "timeout";
+  /** `released`: the claim was given back (#237); not a failure, and not counted toward the retry limit. */
+  outcome?: "success" | "failure" | "timeout" | "released";
   error?: string;
+  /** Why the claim was given back, when its holder said (`released` only). */
+  reason?: string;
   retryable?: boolean;
   ttlMs?: number;
   expiresAt?: string;

@@ -94,6 +94,15 @@ export interface StageFailed {
   durationMs?: number;
 }
 
+export interface StageReleased {
+  stageId: string;
+  leaseId: string;
+  attemptNumber: number;
+  /** Why it was given back, when the holder said. */
+  reason?: string;
+  durationMs?: number;
+}
+
 export interface AttemptRecorded {
   stageId: string;
   leaseId: string;

@@ -1803,7 +1803,7 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
   if (positional.length < 2) {
     emit(ctx, {
       error: "Usage: vpr complete <channel>/<series>/<episode> <stage-id> " +
-        "[--lease <id>] --outputs <path>[,<path>...] | --failed [--error <message>]",
+        "[--lease <id>] --outputs <path>[,<path>...] | --failed [--error <message>] | --release [--reason <message>]",
     });
     return EX_USAGE;
   }
@@ -1821,11 +1821,17 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
     return i >= 0 ? remaining[i + 1] : undefined;
   };
   const failed = remaining.includes("--failed");
+  // Giving the claim back is not a failure (#237): the retry limit does not count it.
+  const released = remaining.includes("--release");
   const outputs = flag("--outputs")?.split(",").map((s) => s.trim()).filter(Boolean) ?? [];
 
-  if (!failed && outputs.length === 0) {
+  if (failed && released) {
+    emit(ctx, { error: "--failed and --release say two things: a claim is either given back or reported failed" });
+    return EX_USAGE;
+  }
+  if (!failed && !released && outputs.length === 0) {
     emit(ctx, {
-      error: "--outputs is required: name the files you wrote, or pass --failed. " +
+      error: "--outputs is required: name the files you wrote, or pass --failed, or --release to give the claim back. " +
         "The performer is the only party that knows what it produced.",
     });
     return EX_USAGE;
@@ -1841,11 +1847,13 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
   const service = makeService(args, ttl.value, operatorKey);
 
   if (ctx.dryRun) {
-    return completeDryRun(ctx, service, args, parsed, pipeline, stageId, failed, outputs);
+    return completeDryRun(ctx, service, args, parsed, pipeline, stageId, failed, outputs, released);
   }
 
   const done = await service.complete(parsed, pipeline, stageId, {
-    ...(failed ? { failed: true, error: flag("--error") } : { outputs }),
+    ...(released
+      ? { released: true, ...(flag("--reason") ? { reason: flag("--reason") } : {}) }
+      : failed ? { failed: true, error: flag("--error") } : { outputs }),
     ...(flag("--lease") ? { leaseId: flag("--lease") } : {}),
   });
 
@@ -1909,6 +1917,7 @@ async function completeDryRun(
   stageId: string,
   failed: boolean,
   outputs: string[],
+  released = false,
 ): Promise<number> {
   const status = await service.status(ref, pipeline);
   if (!status.ok) {
@@ -1939,6 +1948,9 @@ async function completeDryRun(
       reason: `"${stageId}" has no open claim to complete`,
     });
   }
+  if (released) {
+    return would("released", `Would give back the claim on "${stageId}"; its retry limit does not count it`);
+  }
   if (failed) {
     return would("failed", `Would record "${stageId}" as failed and release its claim`);
   }
@@ -1965,7 +1977,7 @@ const COMMANDS: Record<string, CliCommand> = {
   status: { name: "status", description: "Show each stage's state as the journal records it", usage: "vpr status <channel>/<series>/<episode> [--pipeline <name>] [--json]", examples: ["vpr status my-channel/my-series/ep001", "vpr status my-channel/my-series/ep001 --pipeline fairy-tale-adaptation"], run: cmdStatus },
   validate: { name: "validate", description: "Validate pipeline DAG or snapshot integrity", usage: "vpr validate <pipeline|snapshot> [path] [--json]", examples: ["vpr validate pipeline my-channel/my-series/ep001"], run: cmdValidate },
   run: { name: "run", description: "Claim the next runnable stage for a performer", usage: "vpr run <channel>/<series>/<episode> [--stage <id> [--rerun]] [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr run my-channel/my-series/ep001", "vpr run my-channel/my-series/ep001 --dry-run", "vpr run my-channel/my-series/ep001 --stage brief --rerun"], run: cmdRun },
-  complete: { name: "complete", description: "Close a claimed stage with the outputs it produced", usage: "vpr complete <channel>/<series>/<episode> <stage-id> [--lease <id>] --outputs <path>[,<path>] | --failed [--error <msg>]", examples: ["vpr complete my-channel/my-series/ep001 brief --lease l-7 --outputs artifacts/brief.md", "vpr complete my-channel/my-series/ep001 brief --failed --error 'the model refused'"], run: cmdComplete },
+  complete: { name: "complete", description: "Close a claimed stage with the outputs it produced", usage: "vpr complete <channel>/<series>/<episode> <stage-id> [--lease <id>] --outputs <path>[,<path>] | --failed [--error <msg>] | --release [--reason <msg>]", examples: ["vpr complete my-channel/my-series/ep001 brief --lease l-7 --outputs artifacts/brief.md", "vpr complete my-channel/my-series/ep001 brief --failed --error 'the model refused'", "vpr complete my-channel/my-series/ep001 brief --lease l-7 --release --reason 'taking it myself'"], run: cmdComplete },
   // The usage line lists every mode the command accepts. `rerun-affected-downstream`
   // used to reach a deliberate refusal here (avg-33r, before staleness
   // propagation existed); avg-qr4.3 task 9 gave the service a `StalenessReport`

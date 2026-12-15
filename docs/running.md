@@ -1366,7 +1366,14 @@ node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
   --library "$PWD/library" --lease l-7 --outputs artifacts/brief.md
 node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
   --library "$PWD/library" --failed --error "the model refused"
+node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
+  --library "$PWD/library" --lease l-7 --release --reason "taking it myself"
 ```
+
+`--release` gives the claim back when nothing failed (#237): the journal
+records `stage-released`, the stage is left as it was before the claim
+(pending, completed or failed), and the retry limit does not count it. A
+claim given back with `--failed`, as before, counts as a failure.
 
 Outputs must exist and must live inside the episode directory. A stage whose
 pipeline declares a review gate completes as `awaiting_review`, and exits 0 —

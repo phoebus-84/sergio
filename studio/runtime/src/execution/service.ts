@@ -1229,6 +1229,31 @@ export class ExecutionService {
     // instance whose attempt is already open.
     if (instance.status === "pending") instance.status = "running";
 
+    if (input.released) {
+      // A claim given back (#237): not a failure, so `stage-released`, which
+      // the retry limit does not count and which leaves the stage as it was
+      // before the claim. Only the lease is released.
+      if (input.failed) {
+        return ok({
+          stageId, status: "blocked", reason: "a claim is either given back or reported failed, not both",
+          outputs: [], durationMs: Date.now() - startedAt,
+        });
+      }
+      if (!held()) return lapsed(open);
+      const reason = input.reason?.trim();
+      const written = await appendJournalEvent(episodeDir, {
+        type: "stage-released", actor: "runtime", episode: ref,
+        data: { stageId, leaseId, attemptNumber, ...(reason ? { reason } : {}) },
+      });
+      if (!written) return unrecorded("was given back");
+      await sm.releaseAll();
+      return ok({
+        stageId, status: "released",
+        reason: reason ? `"${stageId}" was given back: ${reason}` : `"${stageId}" was given back`,
+        outputs: [], attemptNumber, leaseId, durationMs: Date.now() - startedAt,
+      });
+    }
+
     if (input.failed) {
       const message = input.error ?? "the performer reported failure without saying why";
       if (!held()) return lapsed(open);

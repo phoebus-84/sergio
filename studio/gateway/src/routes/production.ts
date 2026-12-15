@@ -348,6 +348,14 @@ export function registerProductionRoutes(
           leaseId: { type: "string" },
           failed: { type: "boolean", default: false },
           error: { type: "string" },
+          released: {
+            type: "boolean",
+            default: false,
+            description:
+              "Give the claim back without the work having failed (#237): the stage is left as it " +
+              "was before the claim, and its retry limit does not count it. Needs no outputs.",
+          },
+          reason: { type: "string", description: "Why the claim is given back." },
         },
       },
     },
@@ -355,7 +363,7 @@ export function registerProductionRoutes(
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
     const body = (request.body ?? {}) as {
-      outputs?: string[]; leaseId?: string; failed?: boolean; error?: string;
+      outputs?: string[]; leaseId?: string; failed?: boolean; error?: string; released?: boolean; reason?: string;
     };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
@@ -363,10 +371,10 @@ export function registerProductionRoutes(
     // A completion with neither outputs nor a failure report is the caller
     // asking the gateway to infer which files count, which is the inference
     // this whole path exists to remove.
-    if (!body.failed && (body.outputs ?? []).length === 0) {
+    if (!body.failed && !body.released && (body.outputs ?? []).length === 0) {
       throw new GatewayError({
         code: ErrorCode.VALIDATION,
-        message: "outputs is required: name the files the performer wrote, or set failed",
+        message: "outputs is required: name the files the performer wrote, or set failed, or released to give the claim back",
       });
     }
 
@@ -393,7 +401,9 @@ export function registerProductionRoutes(
 
     const service = serviceFor(request);
     const outcome = await service.complete(ref, pipeline, stageId, {
-      ...(body.failed ? { failed: true, error: body.error } : { outputs: body.outputs }),
+      ...(body.released
+        ? { released: true, ...(body.failed ? { failed: true } : {}), ...(body.reason ? { reason: body.reason } : {}) }
+        : body.failed ? { failed: true, error: body.error } : { outputs: body.outputs }),
       leaseId: body.leaseId,
     });
     return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };

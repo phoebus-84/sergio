@@ -195,9 +195,11 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "without it: completing with no lease id closes whatever open claim it finds, which could " +
       "close a different holder's live claim if yours had already lapsed. Name the files you " +
       "wrote — the runtime checks they exist and are non-empty, and records them; outputs is " +
-      "required unless failed is set. Pass failed with an error instead if the work did not " +
-      "succeed. A claim that has already expired is refused: take the stage again with " +
-      "pva_claim_stage before redoing the work.",
+      "required unless failed or released is set. Pass failed with an error instead if the work " +
+      "did not succeed. Pass released (with a reason) to give the claim back when you are not " +
+      "going to do the work and nothing failed — the stage is left as it was and its retry " +
+      "limit does not count it. A claim that has already expired is refused: take the stage " +
+      "again with pva_claim_stage before redoing the work.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
@@ -207,10 +209,14 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
         description: "The lease id returned by pva_claim_stage for this stage. Required on every call.",
       }),
       outputs: Type.Optional(Type.Array(Type.String(), {
-        description: "Paths written, relative to the episode directory. Required unless failed.",
+        description: "Paths written, relative to the episode directory. Required unless failed or released.",
       })),
       failed: Type.Optional(Type.Boolean({ description: "The work did not succeed" })),
       error: Type.Optional(Type.String({ description: "Why, when failed" })),
+      released: Type.Optional(Type.Boolean({
+        description: "Give the claim back without the work having failed; not counted toward the retry limit",
+      })),
+      reason: Type.Optional(Type.String({ description: "Why, when released" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
@@ -225,6 +231,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
               leaseId: params.leaseId,
               failed: params.failed ?? false,
               error: params.error,
+              ...(params.released ? { released: true, ...(params.reason ? { reason: params.reason } : {}) } : {}),
             }),
           },
         );

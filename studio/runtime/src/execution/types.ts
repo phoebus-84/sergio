@@ -189,7 +189,13 @@ export type OutcomeStatus =
   /** `select()` put a take in place, or found it already there (avg-qr4.6). */
   | "selected"
   /** The operator permitted one next attempt without accepting any outputs. */
-  | "retry_granted";
+  | "retry_granted"
+  /**
+   * `complete` with `released`: the claim was given back (#237). Not a
+   * failure, so it does not count toward the stage's retry limit; the stage
+   * is left as it was before the claim.
+   */
+  | "released";
 
 export interface StageOutcome {
   /** Null when nothing was selected. */
@@ -239,6 +245,14 @@ export interface CompleteInput {
   failed?: boolean;
   /** Why, when `failed`. */
   error?: string;
+  /**
+   * The holder gives the claim back without the work having failed (#237):
+   * a change of mind, a stage handed to someone else. Nothing is validated
+   * or recorded as produced; the retry limit does not count it.
+   */
+  released?: boolean;
+  /** Why, when `released`. */
+  reason?: string;
 }
 
 /**
