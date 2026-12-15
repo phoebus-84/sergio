@@ -236,7 +236,7 @@ receives to it with `validateLibraryAnswer` from
 | `GET /api/channels/:channel/series/:series/episodes/:episode` | `EpisodeDetailAnswer`: an episode or a film's unit in detail; `200 null` for one that is not there |
 | `GET /api/films` | `FilmList` |
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
-| `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the last answer, when it was a rejection; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
+| `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the stage's last review record when it is a rejection, so the rejection of the work under review; null otherwise, and once the work done again is asked anew); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
 
 ### Films (authenticated)
 

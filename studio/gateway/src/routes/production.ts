@@ -571,7 +571,11 @@ export function registerProductionRoutes(
         for (const stage of stages) {
           const own = records.filter((r) => r.stageId === stage.stageId);
           const lastRequest = own.filter((r) => r.decision === "requested").at(-1);
-          const lastAnswer = own.filter((r) => r.decision !== "requested").at(-1);
+          // The rejection of the work under review only: one written before the
+          // last request answered earlier work, since done again and asked anew.
+          // Compared by place in the journal, which only grows, not by `at`.
+          const last = own.at(-1);
+          const lastAnswer = last && last.decision !== "requested" ? last : undefined;
           const entry: WaitingReview = {
             unit,
             ref: { ...ref },

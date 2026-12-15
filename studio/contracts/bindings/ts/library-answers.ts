@@ -408,7 +408,7 @@ export interface WaitingReview {
   outputArtifacts: string[];
   /** The stage's last request for a review; null when its journal holds none. */
   request: ReviewRecord | null;
-  /** The stage's last answer when it was a rejection, with its note; null when it has no answer, or its last answer was an approval. */
+  /** The rejection of the work under review, with its note: the stage's last review record when it is a rejection. Null when it has no answer, when its last answer was an approval, and when a request came after the last answer (the work was done again and asked anew). */
   rejection: ReviewRecord | null;
 }
 

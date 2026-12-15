@@ -101,6 +101,20 @@ describe("GET /api/films/:film/reviews/waiting and review.* events (#209)", () =
     expect(list.waiting).toHaveLength(1);
     expect(list.waiting[0].rejection).toMatchObject({ at: rejected[0]!.data.at, origin: "human", note: "the coverage is thin" });
 
+    // The work done again after the rejection is asked a new review: the old
+    // rejection is not shown beside it.
+    const again = await post("/stages/direction/claim", { rerun: true });
+    expect(again.outcome.status).toBe("claimed");
+    await writeFile(join(root, "a-film", "scenes", "010-shore", "artifacts", "scene-direction.md"), "# Direction, covered\n");
+    const redone = await post("/stages/direction/complete", { outputs: ["artifacts/scene-direction.md"], leaseId: again.outcome.leaseId });
+    expect(redone.outcome.status).toBe("awaiting_review");
+    const asked = await read();
+    expect(asked).toMatchObject([{ type: "review.requested", data: { stageId: "direction", origin: "policy" } }]);
+    list = await waiting();
+    expect(list.waiting).toHaveLength(1);
+    expect(list.waiting[0].request).toMatchObject({ at: asked[0]!.data.at });
+    expect(list.waiting[0].rejection).toBeNull();
+
     expect((await post("/stages/direction/approve", {})).ok).toBe(true);
     const approved = await read();
     expect(approved).toHaveLength(1);
