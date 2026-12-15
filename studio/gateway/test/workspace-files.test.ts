@@ -319,6 +319,17 @@ describe("workspace file API", () => {
     expect((await episode.json()).level).toBe("episode");
   });
 
+  it("answers an upload over the multipart caps 413 with the plugin's own message, and no body limit (#243)", async () => {
+    const form = new FormData();
+    for (let i = 0; i < 21; i++) form.append("file", new Blob(["x"]), `f${i}.txt`);
+    const res = await fetch(`${ch()}/upload`, { method: "POST", headers: auth(), body: form });
+    expect(res.status).toBe(413);
+    const body = await res.json();
+    expect(body.error).toBe("PAYLOAD_TOO_LARGE");
+    expect(body.message).toMatch(/files limit/i);
+    expect(body.details?.limit).toBeUndefined();
+  });
+
   it("requires authentication", async () => {
     const res = await fetch(`${ch()}/files`);
     expect(res.status).toBe(401);

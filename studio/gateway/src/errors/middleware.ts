@@ -58,13 +58,16 @@ export function registerErrorHandler(app: FastifyInstance): void {
     const status = error.statusCode;
     if (typeof status === "number" && status >= 400 && status < 500) {
       request.log.info({ err: { message: error.message, code: error.code, statusCode: status }, correlationId }, "Request refused");
+      // Only Fastify's own body limit is said in bytes, the refusing route's;
+      // a plugin's 413 (multipart's file count or size) keeps its own message.
+      const overBodyLimit = error.code === "FST_ERR_CTP_BODY_TOO_LARGE";
       const limit = request.routeOptions?.bodyLimit ?? app.initialConfig.bodyLimit;
       const gwErr = new GatewayError({
         code: CODE_FOR_STATUS[status] ?? ErrorCode.BAD_REQUEST,
-        message: status === 413 ? `The body is larger than this route takes: at most ${limit} bytes.` : error.message,
+        message: overBodyLimit ? `The body is larger than this route takes: at most ${limit} bytes.` : error.message,
         correlationId,
         statusCode: status,
-        ...(status === 413 ? { details: { limit } } : {}),
+        ...(overBodyLimit ? { details: { limit } } : {}),
       });
       return reply.status(status).send(gwErr.toJSON());
     }
