@@ -26,7 +26,9 @@ import { realpathSync } from "node:fs";
 import { registerOpenApiRoute } from "./contract/index.js";
 import { registerErrorHandler } from "./errors/middleware.js";
 import { configureLogging, gatewayLoggerOptions } from "./logging/index.js";
-import { createAuthMiddleware } from "./auth/middleware.js";
+import { createAuthMiddleware, createCredentialMatcher } from "./auth/middleware.js";
+import { createLibrarySigner } from "./auth/library-signature.js";
+import { registerLibraryMount } from "./routes/library.js";
 import { resolveOperatorKey } from "./auth/token.js";
 import { OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { createRuntimeClient, type RuntimeClient } from "./runtime/client.js";
@@ -117,6 +119,7 @@ export async function createGateway(
 
   // ── Plugins ──────────────────────────────────────────────────────────────
   await app.register(fastifyWebsocket);
+
   await app.register(fastifyCors, {
     origin: config.allowedOrigins.length > 0 ? config.allowedOrigins : ["http://localhost:5173", "http://localhost:5199"],
     credentials: false,
@@ -153,11 +156,12 @@ export async function createGateway(
   // it matches the `.gateway-token` convention — this only adds the same
   // override the CLI already honours.
   const operatorKeyFile = process.env[OPERATOR_KEY_ENV] || config.operatorKey.file;
-  // /library/ is served without authentication (avg-qr4.3 final review, M6):
-  // a credential file inside it is one unauthenticated GET from anyone who
-  // can reach the port — and from Pi, which is pointed at the library. The
-  // mount also denies dotfiles, but a key named `operator-key` is not one.
-  // Checked BEFORE resolving the operator key, which would create the file.
+  // A credential file inside the library (avg-qr4.3 final review, M6) is
+  // one GET from whoever may read the library's files: the agent, which
+  // holds the token and so can sign any path of it (#221), and Pi, which is
+  // pointed at the library. The mount also refuses dot files, but a key
+  // named `operator-key` is not one. Checked BEFORE resolving the operator
+  // key, which would create the file.
   refuseInsideLibrary(libraryRoot, [
     ...(config.token.preShared ? [] : [{ what: "token file", file: config.token.file }]),
     { what: "operator key file", file: operatorKeyFile },
@@ -166,7 +170,10 @@ export async function createGateway(
   const authMiddleware = createAuthMiddleware(token, operatorKey, config.token.allowDevToken);
 
   const PUBLIC_PATHS = new Set(["/health", "/openapi.json", "/ws"]);
-  const PUBLIC_PREFIXES = ["/library/"];
+  // The library's files take a signed address beside the Authorization
+  // header (#221, ADR-0071): the mount checks either itself, in
+  // routes/library.ts. It is no longer public.
+  const OWN_CREDENTIAL_PREFIXES = ["/library/"];
 
   // Global preHandler: all routes require auth except public paths.
   // This is more reliable than onRoute which has ordering issues with plugins.
@@ -175,8 +182,8 @@ export async function createGateway(
     if (request.method === "OPTIONS") return;
 
     const url = request.url.split("?")[0]!;
-    if (PUBLIC_PATHS.has(url) || PUBLIC_PREFIXES.some((p) => url.startsWith(p))) {
-      return; // public endpoint
+    if (PUBLIC_PATHS.has(url) || OWN_CREDENTIAL_PREFIXES.some((p) => url.startsWith(p))) {
+      return; // public, or checked by the route itself
     }
     await authMiddleware(request, reply);
   });
@@ -313,18 +320,14 @@ export async function createGateway(
     limits: { fileSize: 512 * 1024 * 1024, files: 20 },
   });
 
-  await app.register(fastifyStatic, {
+  // The library's files, to a signed address or the Authorization header
+  // (#221, ADR-0071). @fastify/static only sends the file the mount has
+  // checked: it serves no route of its own.
+  await app.register(fastifyStatic, { root: libraryRoot, serve: false });
+  registerLibraryMount(app, {
     root: libraryRoot,
-    prefix: "/library/",
-    decorateReply: false,
-    maxAge: 0,  // Disable browser caching — assets regenerate frequently
-    // This mount is public. A dotfile — `.gateway-token`, `.operator-key`,
-    // `.env` — is never media the studio shows, and serving one handed a
-    // credential to anything that could reach the port (avg-qr4.3 final
-    // review, M6). `ignore` answers 404 — covering dot directories too —
-    // rather than `deny`'s 403, which confirms the file exists and logs an
-    // unhandled error for every probe.
-    dotfiles: "ignore",
+    signer: createLibrarySigner(token),
+    principalOf: createCredentialMatcher(token, operatorKey, config.token.allowDevToken),
   });
 
   registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager);
@@ -429,7 +432,7 @@ function refuseInsideLibrary(libraryRoot: string, files: { what: string; file: s
     if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
       throw new Error(
         `Refusing to start: the ${what} "${path.resolve(file)}" is inside the library root "${libraryRoot}", ` +
-        `which /library/ serves without authentication. Move it outside the library.`,
+        `whose files /library/ serves to the agent's token. Move it outside the library.`,
       );
     }
   }
