@@ -502,8 +502,17 @@ one of: `person` (`text`, `references`); `turn-start` (`origin`:
 `message`, `review` or `request`; `answers`, the person's entry, when the
 origin is a message); `agent` (`text`, `subagent`); `tool` (`name`,
 `toolUseId`); `tool-end` (`toolUseId`, `failed`); `turn-end` (`outcome`:
-`done`, `failed` or `stopped`; `costUsd` and `turns` when the agent says
-them; `error` when it failed; `answers` when it is a message not taken).
+`done`, `failed` or `stopped`; `costUsd`, `turnCostUsd` and `turns` when
+they are known; `error` when it failed; `answers` when it is a message not
+taken). `costUsd` is the backend's running total for the live session the
+turn ran in (Claude's `total_cost_usd`, which the SDK keeps over the
+session), not the turn's cost: `turnCostUsd` is that, the difference from
+the total at the session's turn before. A client shows a turn's cost from
+`turnCostUsd` and the session's from the latest `costUsd`, subtracting
+nothing; `turnCostUsd` is absent when the total before is not known (a
+resumed session's first turn, a total missing before it, or one that
+went down), and is then never worked out from an older one. Both are
+estimates, not a bill.
 A `turn-end` without `answers` ends the first turn open; one with
 `answers` ends none (#217). A record written before `answers` was said
 holds a message not taken as a failed `turn-end` without it, right after

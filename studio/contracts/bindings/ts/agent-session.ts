@@ -89,8 +89,10 @@ export interface TurnEndEntry {
   outcome: TurnOutcome;
   /** The person's entry that was not taken: present when, and only when, handing that message to the agent failed. Its outcome is then `failed`, and it carries no cost and no count of turns: no turn ran. */
   answers?: EntryId;
-  /** What the agent's backend says the session has cost so far, in US dollars, when it says. An estimate, not a bill. */
+  /** The running total the agent's backend gives at the turn's end, in US dollars, when it gives one: what the live session the turn ran in has cost so far, this turn included. Not this turn's cost: that is `turnCostUsd`. With Claude, the result's total_cost_usd, which the SDK keeps over the session (its query() call): a session resumed after the gateway closed it may continue from the total its transcript saved, or start again; a /clear resets it; a crash may report zero. An estimate, not a bill. */
   costUsd?: number;
+  /** What this turn cost, in US dollars: `costUsd` less the running total the backend gave at the end of the turn before it in the same live session (0 before a new session's first turn). Absent when that is not known: the backend gave no total for this turn or the one before it, the session was resumed and this is its first turn, or the total went down (reset or zeroed). It is then never worked out from an older total, since the difference would span more than one turn. An estimate, not a bill. */
+  turnCostUsd?: number;
   /** The model's round trips in the turn, when the backend says. */
   turns?: number;
   /** Why it failed. Present when, and only when, the outcome is `failed`. */

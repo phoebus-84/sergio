@@ -413,6 +413,77 @@ describe("a unit's session, as its routes see it", () => {
   });
 });
 
+/**
+ * A query() whose results carry the SDK's running total, `totals[n]` for the
+ * nth turn of every run, as the SDK documents total_cost_usd: cumulative over
+ * the query() call.
+ */
+function costedQuery(totals: number[]) {
+  const runs: Array<{ options: Record<string, unknown> }> = [];
+  const fn: QueryFn = ({ prompt, options }) => {
+    runs.push({ options: options as Record<string, unknown> });
+    const n = runs.length;
+    async function* messages(): AsyncGenerator<SDKMessage> {
+      yield { type: "system", subtype: "init", session_id: `cs-${n}`, model: "claude-test", tools: [], mcp_servers: [] } as unknown as SDKMessage;
+      let turn = 0;
+      for await (const _message of prompt as AsyncIterable<SDKUserMessage>) {
+        yield { type: "result", subtype: "success", is_error: false, result: "done", num_turns: 1, total_cost_usd: totals[turn++] } as unknown as SDKMessage;
+      }
+    }
+    return Object.assign(messages(), { interrupt: vi.fn(async () => undefined) });
+  };
+  return { fn, runs };
+}
+
+describe("what a turn cost, beside what the session has cost (#214)", () => {
+  /** The cost each turn's end says, in the order the turns ended. */
+  async function costs(totals: number[], turns: number, between?: (manager: ClaudeSessionManager) => Promise<void>) {
+    const bus = new EventBus();
+    const events = collect(bus);
+    const query = costedQuery(totals);
+    manager = new ClaudeSessionManager({ libraryRoot: "/lib", bus, repoRoot: "/repo", queryFn: query.fn, env: { PATH: "/usr/bin" } });
+    manager.start();
+    for (let i = 0; i < turns; i++) {
+      if (i > 0 && between) await between(manager);
+      const ends = events.filter((e) => e.type === "agent_end").length;
+      await (await manager.session(SLUG)).request("pva_steer", { guidance: `Turn ${i + 1}` });
+      await settle(() => events.filter((e) => e.type === "agent_end").length > ends);
+    }
+    return {
+      ends: events.filter((e) => e.type === "agent_end").map((e) => ({ costUsd: e.data.costUsd, turnCostUsd: e.data.turnCostUsd })),
+      runs: query.runs,
+    };
+  }
+
+  it("says the session's running total, as the SDK gives it, and the turn's own: its difference from the total before it", async () => {
+    const { ends } = await costs([0.1, 0.25, 0.25], 3);
+    expect(ends.map((end) => end.costUsd)).toEqual([0.1, 0.25, 0.25]);
+    expect(ends.map((end) => end.turnCostUsd)).toEqual([0.1, expect.closeTo(0.15, 12), 0]);
+  });
+
+  it("says no turn's cost when the total went down: it was reset or zeroed, and the turn's own is not known", async () => {
+    const { ends } = await costs([0.3, 0, 0.05], 3);
+    expect(ends).toEqual([
+      { costUsd: 0.3, turnCostUsd: 0.3 },
+      { costUsd: 0, turnCostUsd: undefined },
+      { costUsd: 0.05, turnCostUsd: undefined },
+    ]);
+  });
+
+  it("says no cost for the first turn of a resumed session: its total may carry the turns before the resume", async () => {
+    const { ends, runs } = await costs([0.2, 0.3], 2, async (manager) => {
+      await manager.shutdownSession(SLUG);
+    });
+    expect(runs).toHaveLength(2);
+    expect(runs[1]!.options.resume).toBe("cs-1");
+    // Each run's own totals: the resumed one starts its own list again.
+    expect(ends).toEqual([
+      { costUsd: 0.2, turnCostUsd: 0.2 },
+      { costUsd: 0.2, turnCostUsd: undefined },
+    ]);
+  });
+});
+
 describe("what the agent runs with", () => {
   it("serves the studio's MCP tools to a headless agent on the gateway's library", () => {
     const { manager } = make(new EventBus(), {

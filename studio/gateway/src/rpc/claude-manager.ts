@@ -250,6 +250,15 @@ class ClaudeSession {
   private pending = 0;
   /** The turn in progress was interrupted: its result ends it as cancelled. */
   private stopping = false;
+  /**
+   * The SDK's running total at the last result, from which the next turn's
+   * own cost is its difference; null when it is not known. The SDK's
+   * total_cost_usd is cumulative over the query() call (its own types say
+   * so), which is this session: 0 before a new one's first turn, and not
+   * known before a resumed one's, whose total may continue from what its
+   * transcript saved (#214).
+   */
+  private lastTotal: number | null = 0;
   private readonly input = new InputQueue();
   private readonly abort = new AbortController();
   private query: AgentQuery | null = null;
@@ -271,6 +280,7 @@ class ClaudeSession {
   }
 
   start(queryFn: QueryFn, options: Options, onEnd: () => void): void {
+    this.lastTotal = options.resume ? null : 0;
     this.query = queryFn({ prompt: this.input, options: { ...options, abortController: this.abort } });
     void this.consume(this.query).finally(onEnd);
   }
@@ -347,6 +357,20 @@ class ClaudeSession {
     }
   }
 
+  /**
+   * What the turn that just ended cost: the session's running total less the
+   * one before it, when both are known and it did not go down. A total that
+   * went down was reset (/clear) or zeroed (a crash's result), and one that
+   * is missing says nothing: then no turn's cost is said, and the next turn's
+   * is not either, since its difference would span more than one turn.
+   */
+  private turnCost(total: unknown): { turnCostUsd?: number } {
+    const known = typeof total === "number" && Number.isFinite(total) && total >= 0 ? total : null;
+    const before = this.lastTotal;
+    this.lastTotal = known !== null && (before === null || known >= before) ? known : null;
+    return known !== null && before !== null && known >= before ? { turnCostUsd: known - before } : {};
+  }
+
   /** The agent says or does something: a turn is open, whatever the last result counted. */
   private speaking(): void {
     if (this.pending === 0) this.pending = 1;
@@ -398,7 +422,7 @@ class ClaudeSession {
         // then each result ends one. Sends it folds into one turn end with it.
         const queued = typeof message.queued_turn_count === "number" ? message.queued_turn_count : null;
         this.pending = queued ?? Math.max(0, this.pending - 1);
-        const spent = { costUsd: message.total_cost_usd, turns: message.num_turns, ...(queued === null ? {} : { queued }) };
+        const spent = { costUsd: message.total_cost_usd, ...this.turnCost(message.total_cost_usd), turns: message.num_turns, ...(queued === null ? {} : { queued }) };
         if (this.stopping) {
           this.stopping = false;
           this.emit("agent_cancelled", spent);

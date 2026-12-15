@@ -103,6 +103,20 @@ test("a turn-end that answers a message ends no turn: a message not taken, faile
   assert.match(schemaSays, /with `answers` ends no turn/);
 });
 
+test("a turn's end says the session's running cost and the turn's own, each when it is known; an end from before says only the first (#214)", () => {
+  const both = valid.AgentEntry.find((entry) => entry.kind === "turn-end" && entry.turnCostUsd !== undefined);
+  assert.ok(both.costUsd >= both.turnCostUsd);
+  const { costUsd: _, ...turnOnly } = both;
+  assert.deepEqual(validateAgentSession("AgentEntry", turnOnly), []);
+  const { turnCostUsd: __, ...before } = both;
+  assert.deepEqual(validateAgentSession("AgentEntry", before), []);
+  const { costUsd, turnCostUsd } = schema.$defs.TurnEndEntry.properties;
+  assert.match(costUsd.description, /running total/);
+  assert.match(costUsd.description, /Not this turn's cost/);
+  assert.match(turnCostUsd.description, /never worked out from an older total/);
+  for (const description of [costUsd.description, turnCostUsd.description]) assert.match(description, /An estimate, not a bill\./);
+});
+
 test("a message is said in words, about the unit or a path inside it", () => {
   assert.deepEqual(validateAgentSession("AgentMessage", { text: "Shorter, please." }), []);
   for (const text of ["", "   ", "\n\t"]) assert.notDeepEqual(validateAgentSession("AgentMessage", { text }), [], JSON.stringify(text));

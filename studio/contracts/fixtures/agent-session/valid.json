@@ -14,7 +14,7 @@
         { "id": "01M9FPAPJC0000000000000005", "at": "2026-12-10T10:00:07.500Z", "kind": "tool", "name": "mcp__pva__pva_journal", "toolUseId": "toolu_02" },
         { "id": "01M9FPAR180000000000000006", "at": "2026-12-10T10:00:09.000Z", "kind": "tool-end", "toolUseId": "toolu_02", "failed": true },
         { "id": "01M9FPASG40000000000000007", "at": "2026-12-10T10:00:10.500Z", "kind": "agent", "text": "The opening is now two sentences.", "subagent": false },
-        { "id": "01M9FPATZ00000000000000008", "at": "2026-12-10T10:00:12.000Z", "kind": "turn-end", "outcome": "done", "costUsd": 0.0123, "turns": 4 }
+        { "id": "01M9FPATZ00000000000000008", "at": "2026-12-10T10:00:12.000Z", "kind": "turn-end", "outcome": "done", "costUsd": 0.0123, "turnCostUsd": 0.0123, "turns": 4 }
       ],
       "earlier": null
     },
@@ -90,7 +90,8 @@
     { "id": "01M9FPAPJC0000000000000005", "at": "2026-12-10T10:00:07.500Z", "kind": "turn-end", "outcome": "done", "costUsd": 0.01, "turns": 2 },
     { "id": "01M9FPAR180000000000000006", "at": "2026-12-10T10:00:09.000Z", "kind": "turn-end", "outcome": "failed", "error": "error_during_execution" },
     { "id": "01M9FPASG40000000000000007", "at": "2026-12-10T10:00:10.500Z", "kind": "turn-end", "outcome": "stopped" },
-    { "id": "01M9FPATZ00000000000000008", "at": "2026-12-10T10:00:12.000Z", "kind": "turn-end", "outcome": "failed", "answers": "01M9FPAF800000000000000000", "error": "Claude did not take the message: the session's queue refused it" }
+    { "id": "01M9FPATZ00000000000000008", "at": "2026-12-10T10:00:12.000Z", "kind": "turn-end", "outcome": "failed", "answers": "01M9FPAF800000000000000000", "error": "Claude did not take the message: the session's queue refused it" },
+    { "id": "01M9FPAWDW0000000000000009", "at": "2026-12-10T10:00:13.500Z", "kind": "turn-end", "outcome": "done", "costUsd": 0.25, "turnCostUsd": 0.15, "turns": 3 }
   ],
   "AgentSessionError": [
     { "error": "UNIT_NOT_FOUND", "message": "There is no episode nowhere/runtime-guides/missing in the library.", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c11" },

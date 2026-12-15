@@ -312,10 +312,17 @@ async function lastIdIn(file: string): Promise<string | null> {
 
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
 
-/** What a turn cost and how many model turns it took, when the event says so. */
-function spent(data: Record<string, unknown>): { costUsd?: number; turns?: number } {
+const usd = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+/**
+ * What the backend says of a turn's end, when it says it: the session's
+ * running cost (`costUsd`), the turn's own (`turnCostUsd`), and how many
+ * model round trips the turn took (#214).
+ */
+function spent(data: Record<string, unknown>): { costUsd?: number; turnCostUsd?: number; turns?: number } {
   return {
-    ...(typeof data.costUsd === "number" && Number.isFinite(data.costUsd) && data.costUsd >= 0 ? { costUsd: data.costUsd } : {}),
+    ...(usd(data.costUsd) ? { costUsd: data.costUsd } : {}),
+    ...(usd(data.turnCostUsd) ? { turnCostUsd: data.turnCostUsd } : {}),
     ...(Number.isInteger(data.turns) && (data.turns as number) >= 0 ? { turns: data.turns as number } : {}),
   };
 }

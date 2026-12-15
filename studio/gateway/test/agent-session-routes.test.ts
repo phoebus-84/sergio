@@ -326,7 +326,8 @@ describe("a unit's session with the agent, on the Claude backend", () => {
       ]);
       expect(idle.entries[0]).toEqual(sent.body.entry);
       expect(idle.entries[1]).toMatchObject({ kind: "turn-start", origin: "message", answers: sent.body.entry.id });
-      expect(idle.entries.at(-1)).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01 * turn, turns: 3 });
+      // The unit's session is new: its running total is this turn's own cost (#214).
+      expect(idle.entries.at(-1)).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01 * turn, turnCostUsd: 0.01 * turn, turns: 3 });
       const ids = idle.entries.map((entry) => entry.id);
       expect([...ids].sort()).toEqual(ids);
 
