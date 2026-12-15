@@ -69,6 +69,11 @@ VSG_CONFIG_PATH=./gateway.json bun run start
   // CORS allowed origins. Default: [] (loopback only, no CORS)
   "allowedOrigins": [],
 
+  // Names the gateway answers to beside 127.0.0.1, localhost and [::1] at the
+  // port it bound (#221): "name" (at the bound port) or "name:port". A request
+  // under any other Host is refused. Default: []
+  "allowedHosts": [],
+
   // Workspace directories the gateway can read from.
   // Default: ["."] (current directory)
   "libraryRoots": ["."],

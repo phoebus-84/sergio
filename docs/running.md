@@ -1872,9 +1872,9 @@ Without it:
 - `vpr` defaults to `studio/gateway/.operator-key`.
 
 The gateway refuses to start when its token file or operator key file lies
-inside the library root it serves: `/library/` is served without
-authentication, so a credential there is one GET away from anything that can
-reach the port.
+inside the library root it serves: `/library/` serves a file to whoever holds
+the token (or a signature made with it, ADR-0071), the agent included, so the
+operator's key there would be one GET away from the agent.
 
 Those two defaults only agree when the gateway is started from
 `studio/gateway/`. If you start it elsewhere, set `AVG_OPERATOR_KEY_FILE` to

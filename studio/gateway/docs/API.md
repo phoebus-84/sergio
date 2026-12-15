@@ -15,7 +15,8 @@ clients, the Pi coding agent RPC, and filesystem production state.
 ## Authentication
 
 All endpoints except `/health` and `/openapi.json` require a Bearer token
-in the `Authorization` header:
+(the gateway's token, or the operator's key) in the `Authorization` header;
+a library file takes a signed address instead (below):
 
 ```
 Authorization: Bearer <token>
@@ -28,6 +29,51 @@ WebSocket connections pass the token as a query parameter:
 ```
 ws://127.0.0.1:{port}/ws?token=<token>
 ```
+
+**The name the gateway is called by** (#221, ADR-0071). Every request, the
+public routes, a preflight and the WebSocket's upgrade included, is refused
+`403 FORBIDDEN` with `details.reason: "UNKNOWN_HOST"` unless its `Host` is
+`127.0.0.1`, `localhost` or `[::1]` at the port the gateway bound, the host
+it is bound to when that is a name, or a name of the `allowedHosts` setting
+(`name` at the bound port, `name:port` at that port). This closes a DNS
+rebinding: a page whose own name was pointed at the gateway's address still
+sends its own name.
+
+### The library's files: `GET /library/<path>` (signed address or token)
+
+A file of the library, with `Range` (`206`, `Content-Range`; `416` past its
+end), to a request that carries one of (#221, ADR-0071):
+
+- **a signed address**, for one path until its time, which a `<video>`, an
+  `<img>` or an `<audio>` can carry: `/library/<path>?exp=<unix
+  seconds>&sig=<signature>`. The path signed is the address's, each segment
+  percent-decoded once; the key is `HMAC-SHA256(token,
+  "sergio/library-signature/v1")`, the gateway's token's; the signature is
+  `base64url(HMAC-SHA256(key, exp + "\n" + path))` without padding. A client
+  that holds the token signs itself (`signLibraryPath` in
+  `@studio/contracts/src/library-signature.mjs`; ADR-0071 has a worked
+  example); any other asks the route below;
+- **the token or the operator's key** in the `Authorization` header, for a
+  client that reads a file with `fetch`.
+
+`401 UNAUTHORIZED` without either (the token in the address, `?token=`, is
+none). `403 FORBIDDEN` for a signature that does not open the path
+(`details.reason: "SIGNATURE_INVALID"`), one past its time
+(`"SIGNATURE_EXPIRED"`), one whose `exp` is more than twelve hours ahead
+(`"SIGNATURE_TOO_LONG"`), and for an address with `..`, `.`, an empty segment
+(a doubled or trailing slash) or a slash, a backslash or a NUL inside a
+segment. `404 NOT_FOUND`, once the credential holds, for no such file, a
+folder, a dot file or a file in a dot folder, a link that leads out of the
+library or to a dot file, and a file a disk that folds case found under
+another case than the one signed. The log shows `exp` and hides `sig`.
+
+| Route | Answer |
+|---|---|
+| `POST /api/library/signatures` | `LibrarySignatures` of `library-answers.schema.json`: `{ paths, life? }` in, up to 1000 `/library/…` paths as the answers give them, signed for `life` seconds (3600 unless asked, at most 43200); `{ expires, signed: [{ path, url }] }` out, `url` the path then `?exp=…&sig=…`. A path the mount would serve nothing at refuses the request, `400 BAD_REQUEST` with `details.index` |
+
+The paths the other answers give (`url`, `renderUrl`, `posterUrl`, a
+footage's `url`, a frame's or a render's `url`) are unsigned: a client signs
+the ones it shows.
 
 ## Endpoints
 
@@ -809,12 +855,12 @@ Uploads are multipart and capped on their own.
 
 | Code | HTTP | Meaning |
 |------|------|---------|
-| `UNAUTHORIZED` | 401 | Missing or invalid Bearer token |
+| `UNAUTHORIZED` | 401 | Missing or invalid Bearer token; a library file asked without a signed address or a token |
 | `NOT_FOUND` | 404 | Unknown route |
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
 | `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details`; and a stage's approval or rejection whose `reviewOf` no longer names what is there (#215), with `details.stageId`, `details.reviewOf`, `details.currentReviewOf` and `details.attemptNumber` |
-| `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`) |
+| `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
 | `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount |
@@ -848,3 +894,8 @@ Uploads are multipart and capped on their own.
   provider secrets, or unrestricted filesystem access.
 - **Library root confinement.** File access is restricted to configured
   library roots. Symlink traversal is resolved before comparison.
+- **No file without a credential.** `/library/` serves a file to a signed
+  address for that one path until its time, or to the token in the header
+  (ADR-0071); a link out of the library is not followed.
+- **Only under its own names.** A request whose `Host` is not a loopback name
+  at the bound port, nor one `allowedHosts` lists, is refused.
