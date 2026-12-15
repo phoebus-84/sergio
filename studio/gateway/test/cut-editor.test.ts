@@ -41,6 +41,15 @@ describe("an edit of a cut, by its credential", () => {
       { op: "add-clip", track: "v1", clip: { id: "mine", source: { color: "#203050" }, duration: 24, locked: true } },
       { op: "add-clip", track: "v1", clip: { id: "open", source: { color: "#305020" }, duration: 24 } },
     ], { editor: "person" });
+    // A shot whose cut a ripple of the agent's would move a locked clip in.
+    createShot(root, { film: "tide", scene: "010-shore", slug: "020-sea", title: "The sea", source: "generated" });
+    editCut(root, shotUnit("tide", "010-shore", "020-sea"), [
+      { op: "add-clip", track: "v1", clip: { id: "a", source: { color: "#203050" }, duration: 24, locked: true, at: 0 } },
+      { op: "add-clip", track: "v1", clip: { id: "b", source: { color: "#305020" }, duration: 24, at: 24 } },
+      { op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#502030" }, duration: 24, locked: true, at: 72 } },
+      { op: "add-track", track: { id: "v2", kind: "video" } },
+      { op: "add-clip", track: "v2", clip: { id: "e", source: { color: "#505050" }, duration: 12, at: 0 } },
+    ], { editor: "person" });
     const config = loadConfig();
     config.port = 0;
     config.host = "127.0.0.1";
@@ -61,8 +70,8 @@ describe("an edit of a cut, by its credential", () => {
     if (savedRoot !== undefined) process.env.AVG_LIBRARY_ROOT = savedRoot;
   });
 
-  const put = async (key: string, body: unknown) => {
-    const response = await fetch(`${base}${CUT}`, {
+  const put = async (key: string, body: unknown, url = CUT) => {
+    const response = await fetch(`${base}${url}`, {
       method: "PUT",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -89,5 +98,39 @@ describe("an edit of a cut, by its credential", () => {
     expect(edited.status).toBe(200);
     expect(edited.body.cut?.revision).toBe(3);
     expect(clip("mine")).toMatchObject({ duration: 12, locked: true });
+  });
+
+  it("moves no clip a person locked by a ripple of the gateway token's, and makes no locked clip in a track it adds", async () => {
+    const SEA = "/api/films/tide/units/010-shore/020-sea/cut";
+    const sea = () => readCut(root, shotUnit("tide", "010-shore", "020-sea")).cut!;
+    const where = () => Object.fromEntries(sea().tracks.flatMap((track) => track.clips.map((c) => [c.id, `${track.id}@${c.at}`])));
+    const before = where();
+    const revision = sea().revision!;
+    const clip = (id: string, extra: Record<string, unknown> = {}) => ({ id, source: { color: "#101010" }, duration: 24, ...extra });
+    const refusals: Array<[unknown, RegExp]> = [
+      // A clip put in at frame 0, rippling what follows: the locked a would move.
+      [{ op: "add-clip", track: "v1", clip: clip("n", { at: 0 }), ripple: true }, /clip "a" is locked by a person/],
+      // b taken out, closing its gap: the locked c would move back.
+      [{ op: "remove-clip", clip: "b", ripple: true }, /clip "c" is locked by a person/],
+      // b moved, rippling the track it leaves: c would move back.
+      [{ op: "move-clip", clip: "b", at: 200, ripple: true }, /clip "c" is locked by a person/],
+      // e moved onto v1 at 48, rippling the track it goes to: c would move on.
+      [{ op: "move-clip", clip: "e", track: "v1", at: 48, ripple: true }, /clip "c" is locked by a person/],
+      // A track added with a locked clip in it.
+      [{ op: "add-track", track: { id: "v3", kind: "video", clips: [clip("m", { at: 0, locked: true })] } }, /only a person locks or unlocks/],
+    ];
+    for (const [op, message] of refusals) {
+      const refused = await put(token, { expectedRevision: revision, ops: [op] }, SEA);
+      expect([refused.status, refused.body.message], JSON.stringify(op)).toEqual([400, expect.stringMatching(message)]);
+    }
+    expect(where()).toEqual(before);
+    expect(sea().revision).toBe(revision);
+    // A ripple that moves no locked clip is the agent's to make.
+    const after = await put(token, { expectedRevision: revision, ops: [{ op: "add-clip", track: "v1", clip: clip("late", { at: 100 }), ripple: true }] }, SEA);
+    expect(after.status).toBe(200);
+    // The operator key ripples a person's locked clip.
+    const person = await put(operatorKey, { expectedRevision: revision + 1, ops: [{ op: "add-clip", track: "v1", clip: clip("n", { at: 0 }), ripple: true }] }, SEA);
+    expect(person.status).toBe(200);
+    expect(where()).toMatchObject({ a: "v1@24", c: "v1@96" });
   });
 });
