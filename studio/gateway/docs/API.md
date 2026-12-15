@@ -160,16 +160,31 @@ works on a film's unit.
 | `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read |
-| `GET …/cut/check` | What a render would refuse or warn about, files and effects included |
+| `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
 | `POST …/cut/assemble` | Make the cut from what is under the unit, or bring it in step |
 | `POST …/cut/frame` | One composed frame as an image: `{ frame, width? }` |
-| `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`. Answers `202` at once; one render runs per film |
+| `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`, `quality` `final` or `preview`, left out or `null` it is final; any other quality is `400 bad-input` and starts nothing. Answers `202` at once; one render runs per film |
 | `DELETE /api/films/:film/render` | Stop the film's render in progress |
 
 A render reports over the event stream as `render.started`,
 `render.progress`, `render.completed` and `render.failed`; an edit as
 `cut.changed`. A refusal carries `{ error, message, problems }`, each problem
 with the path of what it is about in the cut.
+
+### A level's files (authenticated)
+
+At each level (`/api/channels/:channel`, `…/series/:series`,
+`…/episodes/:episode`), `{level}/files` lists, creates, writes and deletes
+files, and `{level}/revisions` keeps each file's earlier contents, under the
+file's path as resolved inside the level, however it was spelled.
+
+| Route | |
+|---|---|
+| `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
+| `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused with `409 CONFLICT` as the write is |
+
+Writes, restores and deletes of one file run one at a time: of two writes at
+the same revision, one is written and the other is answered 409.
 
 ### A unit's session with the agent (authenticated)
 
@@ -264,9 +279,9 @@ Uploads are multipart and capped on their own.
 | `UNAUTHORIZED` | 401 | Missing or invalid Bearer token |
 | `NOT_FOUND` | 404 | Unknown route |
 | `VALIDATION` | 400 | Request body/param validation failure |
-| `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON); also any other 4xx a refusal carries, with that status |
+| `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`) |
-| `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit; `details.limit` is the limit in bytes |
+| `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
 | `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount |
 | `UNIT_NOT_FOUND` | 404 | A unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
