@@ -16,7 +16,8 @@ import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { appendJournalEvent, buildJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { JOURNAL_ROUTES, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
-import { registerJournalRoutes } from "../src/routes/journal.js";
+import { registerJournalRoutes, undoOf } from "../src/routes/journal.js";
+import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -36,7 +37,9 @@ async function library() {
   createShot(root, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
   createShot(root, { film: "tide", scene: "010-shore", slug: "020-sea", title: "The sea", source: "generated" });
   const app: FastifyInstance = Fastify();
+  app.decorateRequest("principal", "agent");
   registerJournalRoutes(app, { root });
+  registerWorkspaceFileRoutes(app, { root, level: "episode", prefix: "/api/channels/:channel/series/:series/episodes/:episode" });
   await app.ready();
   const folder = (ref: { channel: string; series: string; episode: string }) =>
     ref.channel === "lessons" ? join(root, "lessons", "series", ref.series, "episodes", ref.episode)
@@ -199,5 +202,61 @@ describe("GET /api/films/:film/journal (#228, #189)", () => {
     } finally {
       await chmod(file, 0o644);
     }
+  });
+});
+
+describe("what a client asks to put back an entry of a film's journal (#189)", () => {
+  it("names the restore of a file's earlier content, and the restore puts it back; nothing where none was kept", async () => {
+    const { app, root, get } = await library();
+    for (const [level, folder] of [
+      ["/api/channels/tide/series/_/episodes/_", join(root, "tide")],
+      ["/api/channels/tide/series/010-shore/episodes/010-sky", join(root, "tide", "scenes", "010-shore", "shots", "010-sky")],
+    ] as const) {
+      const made = await app.inject({ method: "POST", url: `${level}/files`, payload: { path: "notes.md", content: "one\n" } });
+      expect(made.statusCode, made.body).toBe(201);
+      const written = await app.inject({ method: "PUT", url: `${level}/files`, payload: { path: "notes.md", content: "two\n", expectedRevision: made.json().revision } });
+      expect(written.statusCode, written.body).toBe(200);
+
+      const [last, first] = (await get("/api/films/tide/journal?limit=2", FILM_ROUTE)).entries;
+      expect(first.event.data.change).toBe("created");
+      expect(first.undo).toBeNull();
+      expect(last.event.data.change).toBe("written");
+      expect(last.undo).toEqual({
+        kind: "restore", method: "POST", path: `${level}/revisions/restore`,
+        body: { path: "notes.md", id: written.json().previousRevision, expectedRevision: written.json().revision },
+      });
+
+      const undone = await app.inject({ method: last.undo.method, url: last.undo.path, payload: last.undo.body });
+      expect(undone.statusCode, undone.body).toBe(200);
+      expect(await readFile(join(folder, "notes.md"), "utf-8")).toBe("one\n");
+      // Asked again, the file is no longer as the entry left it: refused, nothing overwritten.
+      const again = await app.inject({ method: last.undo.method, url: last.undo.path, payload: last.undo.body });
+      expect(again.statusCode).toBe(409);
+
+      // A file deleted is put back from the content kept as it went.
+      const gone = await app.inject({ method: "DELETE", url: `${level}/files?path=notes.md` });
+      expect(gone.statusCode, gone.body).toBe(200);
+      const [deleted] = (await get("/api/films/tide/journal?limit=1", FILM_ROUTE)).entries;
+      expect(deleted.event.data.change).toBe("deleted");
+      expect(deleted.undo).toMatchObject({ kind: "restore", body: { path: "notes.md", id: expect.any(String) } });
+      const back = await app.inject({ method: deleted.undo.method, url: deleted.undo.path, payload: deleted.undo.body });
+      expect(back.statusCode, back.body).toBe(200);
+      expect(await readFile(join(folder, "notes.md"), "utf-8")).toBe("one\n");
+    }
+  });
+
+  it("names the take a stage stood on before a selection, while that selection is still the take; nothing for a cut", () => {
+    const shot = { channel: "tide", series: "010-shore", episode: "010-sky" };
+    const event = (type: string, data: Record<string, unknown>) =>
+      ({ id: "evt_01KCAW2Q000000000000000001", type, data } as unknown as Parameters<typeof undoOf>[1]);
+    expect(undoOf(shot, event("take-selected", { stageId: "render", attemptNumber: 3, previous: 1 }))).toEqual({
+      kind: "select", method: "POST",
+      path: "/api/channels/tide/series/010-shore/episodes/010-sky/stages/render/select",
+      body: { attempt: 1, expected: 3 },
+    });
+    expect(undoOf(shot, event("take-selected", { stageId: "render", attemptNumber: 1, previous: null }))).toBeNull();
+    expect(undoOf(shot, event("take-selected", { stageId: "render", attemptNumber: 2, previous: 2 }))).toBeNull();
+    expect(undoOf(shot, event("cut-changed", { change: "edit", revision: 2, previousRevision: 1, clips: 1, tracks: 2, origin: "human" }))).toBeNull();
+    expect(undoOf(shot, event("file-changed", { change: "created", path: "a.md", kind: "file", previous: null, origin: "agent" }))).toBeNull();
   });
 });

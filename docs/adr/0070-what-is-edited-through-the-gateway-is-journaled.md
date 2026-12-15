@@ -70,6 +70,23 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   one of the six events replay closes an attempt with, `execution-event.schema.json`
   defines it and the writer holds its fields, so it is the execution contract's, not
   the history's, to keep or drop.
+- **Who is a credential, not a person (#189).** The engine knows two credentials: the
+  operator's key, one per library, and the gateway's token, the agent's. A receipt is an
+  HMAC with the operator's key (`receipt.mjs`), with no key id and no fingerprint, so
+  nothing in a request tells one person from another holding the same key. `origin`
+  says which credential asked and nothing more: no name, no id is made up. For a
+  library shared by two people, a key per person (an id beside each key, written on the
+  line and the receipt) is left open.
+- **Putting a change back is asked of routes that exist (#189).** The engine already
+  restores a file's earlier content (`POST {level}/revisions/restore`) and selects a
+  stage's earlier take (`…/stages/:stage/select`). An entry of the film's journal
+  (`GET /api/films/:film/journal`) carries `undo`, the request that does it: a
+  `file-changed` line that wrote, restored or deleted a file whose earlier content was
+  kept gives the restore of `previous`, with the revision the line left as
+  `expectedRevision`, so a file changed since is refused (409), not overwritten; a
+  `take-selected` line with the take before gives the selection of that take, with the
+  line's take as `expected`. No undo route is added. A cut keeps no earlier state (it
+  is written over), so a `cut-changed` entry has none; nor does a create or an upload.
 - **The journal is never why a change fails.** The line is appended after the change.
   When it cannot be (a full disk, a journal that is not a file), the change stands, its
   answer is the one it would have had, and the gateway's log says which line was lost.
@@ -87,4 +104,6 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   which write the library directly, is still not journaled: only the gateway writes
   these lines. Its cut is said on the event stream as `by: "file"`.
 - An upload replaces a file without keeping what it replaced (ADR-0065 left it so):
-  its line says `previous: null`.
+  its line says `previous: null`, and its entry has no `undo`.
+- An edit of the cut cannot be undone until the engine keeps the cut it replaced.
+- Two people sharing a library with one operator's key are one `human` in the journal.

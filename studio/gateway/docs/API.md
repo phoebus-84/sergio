@@ -243,7 +243,7 @@ receives to it with `validateLibraryAnswer` from
 | `GET /api/films` | `FilmList`: each film with what of its `film.yaml` the film's schema takes (#202): `title` when it is a non-empty string (else the slug), `logline` when it is a string, `format` when it is a format the schema takes (else `null`). A film whose `film.yaml` breaks its schema is listed all the same, and its tree says what is wrong; the list used to copy the values unchecked, and one such film broke the whole answer's schema |
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
 | `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the stage's last answer when it is a rejection and no work was completed or take selected for the stage since, so the rejection of the work under review, standing through a request asked again with no new work; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
-| `GET /api/films/:film/journal` | `FilmJournal` (#228, #189): `{ film, entries, earlier, unread, malformed }`, the journals of the film, its scenes and its shots as one list, newest first by event id, each entry with `unit`, `level`, `event` and `undo`, null; `limit` 1 to 200, 50 by default; `before` an event id; `earlier` the oldest entry's id when there are older ones; `unread`, each unit whose journal cannot be read, with the system's reason; `malformed`, each unit with lines that are no event, and how many; `400 BAD_REQUEST` for a query it does not take; `404 UNIT_NOT_FOUND` for a film that is not there |
+| `GET /api/films/:film/journal` | `FilmJournal` (#228, #189): `{ film, entries, earlier, unread, malformed }`, the journals of the film, its scenes and its shots as one list, newest first by event id, each entry with `unit`, `level`, `event` and `undo` (below); `limit` 1 to 200, 50 by default; `before` an event id; `earlier` the oldest entry's id when there are older ones; `unread`, each unit whose journal cannot be read, with the system's reason; `malformed`, each unit with lines that are no event, and how many; `400 BAD_REQUEST` for a query it does not take; `404 UNIT_NOT_FOUND` for a film that is not there |
 
 ### Films (authenticated)
 
@@ -270,6 +270,20 @@ works on a film's unit.
 | `POST …/cut/frame` | One composed frame as an image: `{ frame, width? }` |
 | `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`, `quality` `final` or `preview`, left out or `null` it is final; any other quality is `400 bad-input` and starts nothing. Answers `202` at once; one render runs per film |
 | `DELETE /api/films/:film/render` | Stop the film's render in progress |
+
+An entry of `GET /api/films/:film/journal` carries `undo`, what a client
+asks to put back what its event changed, where the engine keeps what was
+there (#189); no route of its own does it. A `file-changed` line that
+`written`, `restored` or `deleted` a file whose earlier content the gateway
+kept (`previous`) gives `{ kind: "restore", method: "POST", path:
+"…/revisions/restore", body: { path, id, expectedRevision? } }`, the restore
+refused with `409` when the file is no longer as the event left it; a
+`take-selected` line with the take the stage stood on before (`previous`)
+gives `{ kind: "select", method: "POST", path: "…/stages/:stage/select",
+body: { attempt, expected } }`, refused when the take changed since. Every
+other entry has `undo: null`: a cut keeps no earlier state (the cut is
+overwritten), an upload and a create keep none, and the other kinds are the
+engine's own records.
 
 Making a film, a scene or a shot answers `201` with `FilmCreated`,
 `SceneCreated` or `ShotCreated` of `film-units.schema.json` (#196): `{ level,

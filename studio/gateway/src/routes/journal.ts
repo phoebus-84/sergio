@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// A unit's journal and a film's, read a page at a time (#228)
+// A unit's journal and a film's, read a page at a time (#228, #189)
 // ---------------------------------------------------------------------------
 //   GET …/episodes/:episode/journal   ?limit=&before=&type=
 //   GET /api/films/:film/journal      ?limit=&before=
@@ -15,7 +15,8 @@
 // the query says none) and `earlier` names its oldest when there are older
 // ones, to ask `before` with. A unit's page is in the order of its journal's
 // lines, oldest first; a film's is every event of the film, its scenes and
-// its shots, newest first by id, each with its unit. A
+// its shots, newest first by id, each with its unit and, where the engine
+// keeps what was there, what a client asks to put it back (`undo`). A
 // journal is read through JournalReader, which indexes each once and reads a
 // page's lines alone. A unit not in the library is 404; a journal that cannot
 // be read is an error for the unit's route and is named with why in the
@@ -30,7 +31,7 @@ import { JOURNAL_PAGE_LIMIT, validateJournalAnswer } from "@studio/contracts/src
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { unitLevel } from "@studio/contracts/src/layout.mjs";
 import type {
-  FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, UnitJournal,
+  FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, Undo, UnitJournal,
 } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import type { UnitLevel } from "@studio/contracts/bindings/ts/agent-session.ts";
 import { FilmError, existingUnitDir, filmUnit, listScenes, listShots, sceneUnit, shotUnit, unitOf } from "@studio/film";
@@ -59,6 +60,51 @@ function queryOf(raw: Record<string, unknown>): Record<string, unknown> {
 
 const problems = (found: Array<{ path: string; message: string }>) =>
   ({ problems: found.map(({ path, message }) => ({ path, message })) });
+
+const segment = encodeURIComponent;
+
+/** The unit's own routes, as `/api/channels/…/episodes/…`. */
+const unitRoute = (ref: UnitRef) =>
+  `/api/channels/${segment(ref.channel)}/series/${segment(ref.series)}/episodes/${segment(ref.episode)}`;
+
+/**
+ * What a client asks to put back what an event changed, where the engine
+ * keeps what was there (#189): a file's earlier content kept by the gateway
+ * (`file-changed` with `previous`), restored over the file as the event
+ * left it; the take a stage stood on before (`take-selected` with
+ * `previous`), selected while the event's take is still the one. Nothing
+ * for a cut, whose earlier state is overwritten, nor for anything else.
+ */
+export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
+  const data = event.data as Record<string, unknown>;
+  if (event.type === "file-changed") {
+    if (typeof data.previous !== "string" || typeof data.path !== "string") return null;
+    if (!["written", "restored", "deleted"].includes(String(data.change))) return null;
+    return {
+      kind: "restore",
+      method: "POST",
+      path: `${unitRoute(ref)}/revisions/restore`,
+      body: {
+        path: data.path,
+        id: data.previous,
+        ...(typeof data.revision === "string" ? { expectedRevision: data.revision } : {}),
+      },
+    };
+  }
+  if (event.type === "take-selected") {
+    const { stageId, previous, attemptNumber } = data;
+    if (typeof stageId !== "string" || stageId.length === 0) return null;
+    if (!Number.isSafeInteger(previous) || (previous as number) < 1) return null;
+    if (!Number.isSafeInteger(attemptNumber) || (attemptNumber as number) < 1 || attemptNumber === previous) return null;
+    return {
+      kind: "select",
+      method: "POST",
+      path: `${unitRoute(ref)}/stages/${segment(stageId)}/select`,
+      body: { attempt: previous as number, expected: attemptNumber as number },
+    };
+  }
+  return null;
+}
 
 export function registerJournalRoutes(app: FastifyInstance, options: JournalRouteOptions): void {
   const { root } = options;
@@ -227,7 +273,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       const event = events.get(id);
       if (!event) continue;
       const ref = read[unit]!.ref;
-      const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, undo: null };
+      const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, undo: undoOf(ref, event) };
       answer.entries.push(entry);
     }
     answer.earlier = remaining > page.length && answer.entries.length > 0 ? answer.entries.at(-1)!.event.id : null;
