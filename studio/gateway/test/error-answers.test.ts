@@ -86,3 +86,21 @@ describe("an error that carries its own status (#243)", () => {
     expect(res.json().correlationId).toBeTruthy();
   });
 });
+
+describe("a film's shot named without its scene (#233)", () => {
+  // `_` for the scene and a shot's name: the layout refuses to guess the scene.
+  const unit = "/api/channels/tide/series/_/episodes/010-wave";
+
+  for (const [what, url] of [
+    ["a file's read", `${unit}/file/notes.md`],
+    ["the files' listing", `${unit}/files`],
+    ["the pipeline's status", `${unit}/status`],
+  ] as const) {
+    it(`${what} answers 400 BAD_REQUEST`, async () => {
+      const res = await gateway.app.inject({ method: "GET", url, headers: auth });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: "BAD_REQUEST" });
+      expect(res.json().message).toMatch(/inside a scene/);
+    });
+  }
+});

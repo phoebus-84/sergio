@@ -42,6 +42,11 @@ export declare function channelPath(root: string, channel: string): string;
 export declare function seriesContainerPath(root: string, channel: string): string;
 export declare function seriesPath(root: string, channel: string, series: string): string;
 export declare function episodesContainerPath(root: string, channel: string, series: string): string;
+/** A unit named in a way the layout cannot place: a caller's mistake, not a fault. */
+export declare class UnitNameError extends RangeError {
+    constructor(code: string, message: string);
+    readonly code: string;
+}
 export declare function episodePath(root: string, channel: string, series: string, episode: string): string;
 export declare function seriesTemplatePath(root: string, channel: string, series: string, id: string, version: string): string;
 export declare function seriesReferencePath(root: string, channel: string, series: string, templateId: string, referenceId: string): string;

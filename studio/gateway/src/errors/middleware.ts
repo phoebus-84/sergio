@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { UnitNameError } from "@studio/contracts/src/layout.mjs";
 import { GatewayError, ErrorCode, type ErrorCodeType } from "./index.js";
 
 /** The code for a status a refusal already carries; any other 4xx is a BAD_REQUEST that keeps its status. */
@@ -20,6 +21,8 @@ const CODE_FOR_STATUS: Record<number, ErrorCodeType> = {
  *   a path with `..`) is the caller's mistake: it keeps its status, is
  *   answered in the envelope with a code for it, and is not logged as a
  *   fault (#243, #198).
+ * - A unit the layout cannot place (a film's shot named without its scene)
+ *   is the caller's mistake too, wherever a route resolved it: 400 (#233).
  * - Unknown errors are wrapped and logged; the client sees a generic
  *   INTERNAL error to avoid leaking internals.
  */
@@ -41,6 +44,16 @@ export function registerErrorHandler(app: FastifyInstance): void {
 
     const correlationId =
       (request.headers["x-correlation-id"] as string) ?? undefined;
+
+    if (error instanceof UnitNameError) {
+      const gwErr = new GatewayError({
+        code: ErrorCode.BAD_REQUEST,
+        message: error.message,
+        correlationId,
+        details: { reason: error.code },
+      });
+      return reply.status(gwErr.statusCode).send(gwErr.toJSON());
+    }
 
     const status = error.statusCode;
     if (typeof status === "number" && status >= 400 && status < 500) {
