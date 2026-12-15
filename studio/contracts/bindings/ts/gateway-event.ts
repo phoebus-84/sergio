@@ -337,7 +337,7 @@ export interface ClaudeTurnCancelledData {
   episodeSlug: string;
   /** The SDK's total_cost_usd: the running total of the session (its query() call), not the turn's cost. An estimate, not a bill. */
   costUsd: number;
-  /** The turn's own cost: costUsd less the total at the session's turn before it. Absent when that total is not known (a resumed session's first turn, a total that went down, or one missing before it). */
+  /** The turn's own cost, to the billionth of a dollar: costUsd less the total at the session's turn before it; for a turn the SDK folded several sends into, all of them together. Absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. */
   turnCostUsd?: number;
   /** The model's round trips in the turn (num_turns). */
   turns: number;
@@ -355,7 +355,7 @@ export interface ClaudeTurnEndedData {
   result?: string;
   /** The SDK's total_cost_usd: the running total of the session (its query() call), not the turn's cost. An estimate, not a bill. */
   costUsd: number;
-  /** The turn's own cost: costUsd less the total at the session's turn before it. Absent when that total is not known (a resumed session's first turn, a total that went down, or one missing before it). */
+  /** The turn's own cost, to the billionth of a dollar: costUsd less the total at the session's turn before it; for a turn the SDK folded several sends into, all of them together. Absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. */
   turnCostUsd?: number;
   /** The model's round trips in the turn (num_turns). */
   turns: number;

@@ -510,9 +510,13 @@ turn ran in (Claude's `total_cost_usd`, which the SDK keeps over the
 session), not the turn's cost: `turnCostUsd` is that, the difference from
 the total at the session's turn before. A client shows a turn's cost from
 `turnCostUsd` and the session's from the latest `costUsd`, subtracting
-nothing; `turnCostUsd` is absent when the total before is not known (a
-resumed session's first turn, a total missing before it, or one that
-went down), and is then never worked out from an older one. Both are
+nothing. `turnCostUsd` is to the billionth of a dollar, and when the agent
+folded several messages into one turn it is that turn's cost for all of
+them, not the first's alone. It is absent when it is not known: a resumed
+session's first turn; a result that is a startup failure, or an error
+whose total is zero (the SDK may zero such a total); a total that went
+down (reset or zeroed); and the turn right after any of these, or after a
+turn with no total. It is never worked out from an older total. Both are
 estimates, not a bill.
 A `turn-end` without `answers` ends the first turn open; one with
 `answers` ends none (#217). A record written before `answers` was said
