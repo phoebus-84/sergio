@@ -109,7 +109,7 @@ describe("vpr approve / vpr reject", () => {
    * `review: none` — that stage IS the mastered narration, not a checkpoint
    * on it. These tests need a stage a human decision actually applies to, so
    * this shadows the built-in under the same pipeline id at the library
-   * root, which `createDefaultLoader` scans without needing
+   * root's `pipelines/`, which `createDefaultLoader` reads without needing
    * `AVG_BUILTIN_PIPELINES` at all.
    */
   async function writeReviewedNarrationPipeline(root: string) {

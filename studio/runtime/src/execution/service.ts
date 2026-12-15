@@ -131,11 +131,15 @@ export class ExecutionService {
   }
 
   /** Resolve the pipeline, failing rather than guessing when it cannot be read. */
-  protected async resolve(pipeline: string): Promise<Result<ResolvedPipeline, ExecutionError>> {
+  protected async resolve(pipeline: string, ref: EpisodeRef): Promise<Result<ResolvedPipeline, ExecutionError>> {
     try {
+      // A loader per call, reading only the folders where pipelines live for
+      // this unit (#253): nothing is kept, so a pipeline edited in the
+      // library is the one the next call reads.
       const loader = createDefaultLoader(
         this.options.libraryRoot,
         this.options.builtinPipelines || undefined,
+        ref,
       );
       const resolved = await resolvePipeline(loader, pipeline);
       if (!resolved || resolved.stages.length === 0) {
@@ -188,7 +192,7 @@ export class ExecutionService {
   }
 
   async status(ref: EpisodeRef, pipeline: string): Promise<Result<EpisodeStatus, ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 
     const episodeDir = this.episodeDir(ref);
@@ -382,7 +386,7 @@ export class ExecutionService {
     ref: EpisodeRef, pipeline: string,
     input: { id: string; source: SourceRef; usedBy: string[]; paths?: string[] },
   ): Promise<Result<{ ok: true; pin: SourcePin } | { ok: false; refusal: PinRefusal }, ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     return ok(await addPin(this.options.libraryRoot, ref, this.episodeDir(ref), resolved.value, { ...input, now: this.now() }));
   }
@@ -399,7 +403,7 @@ export class ExecutionService {
   async renewPin(
     ref: EpisodeRef, pipeline: string, id: string, actor: PinActor,
   ): Promise<Result<{ ok: true; changed: PinChange[]; affected: string[] } | { ok: false; refusal: PinRefusal }, ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     return ok(await renewPin(this.options.libraryRoot, ref, this.episodeDir(ref), resolved.value, { id, actor, now: this.now() }));
   }
@@ -600,7 +604,7 @@ export class ExecutionService {
     const startedAt = Date.now();
     const log = this.options.log ?? (() => {});
 
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 
     const episodeDir = this.episodeDir(ref);
@@ -869,7 +873,7 @@ export class ExecutionService {
     if (!input.note?.trim() || !Number.isInteger(input.afterAttempt) || input.afterAttempt < 1) {
       return blocked("a reason and the positive attempt number just inspected are required");
     }
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     const stage = resolved.value.stages.find((s) => s.definition.id === stageId);
     if (!stage) return err({ code: "STAGE_UNKNOWN", message: `Pipeline "${pipeline}" declares no stage "${stageId}"` });
@@ -950,7 +954,7 @@ export class ExecutionService {
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
 
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 
     const stage = resolved.value.stages.find((s) => s.definition.id === stageId);
@@ -1343,7 +1347,7 @@ export class ExecutionService {
     input: ReviewInput,
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     const stage = resolved.value.stages.find((s) => s.definition.id === stageId);
     if (!stage) {
@@ -1543,7 +1547,7 @@ export class ExecutionService {
     input: SelectInput,
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     const stage = resolved.value.stages.find((s) => s.definition.id === stageId);
     if (!stage) {
@@ -1705,7 +1709,7 @@ export class ExecutionService {
    * This hashes; `status()`, which is polled, does not.
    */
   async takes(ref: EpisodeRef, pipeline: string): Promise<Result<EpisodeTakes, ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     const episodeDir = this.episodeDir(ref);
     const events = await this.readJournal(episodeDir);
@@ -1846,7 +1850,7 @@ export class ExecutionService {
     pipeline: string,
     stageIds: string[],
   ): Promise<Result<StageOutcome[], ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 
     const declared = new Set(resolved.value.stages.map((s) => s.definition.id));
@@ -1890,7 +1894,7 @@ export class ExecutionService {
     mode: RerunMode,
     selectedStages: string[] = [],
   ): Promise<Result<RerunPlan, ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 
     // Validated before anything else — including before the journal is read

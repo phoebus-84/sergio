@@ -123,10 +123,10 @@ function makeSnapshotStore(libraryRoot: string): FileSystemSnapshotStore {
   });
 }
 
-function makeLoader(args: string[] = []): PipelineLoader {
+function makeLoader(args: string[] = [], unit?: { channel: string; series: string; episode: string }): PipelineLoader {
   const libraryRoot = libraryFrom(args);
   if (libraryRoot) {
-    return createDefaultLoader(libraryRoot, builtinPipelines()) as unknown as PipelineLoader;
+    return createDefaultLoader(libraryRoot, builtinPipelines(), unit) as unknown as PipelineLoader;
   }
   return new InMemoryPipelineLoader() as unknown as PipelineLoader;
 }
@@ -287,7 +287,7 @@ async function cmdResolve(ctx: CliContext, args: string[]): Promise<number> {
       series: emptyLayer(),
       episode: emptyLayer(),
     });
-    const loader = makeLoader(args);
+    const loader = makeLoader(args, parsed);
     const pipeline = await resolvePipeline(loader, pipelineId);
     const episodeSlug = `${parsed.channel}/${parsed.series}/${parsed.episode}`;
     const libraryRoot = libraryFrom(args);
@@ -577,7 +577,7 @@ async function cmdValidate(ctx: CliContext, args: string[]): Promise<number> {
     }
     try {
       resolveSettings({ channel: emptyLayer(), series: emptyLayer(), episode: emptyLayer() });
-      const loader = makeLoader(args);
+      const loader = makeLoader(args, parsed);
       const pipelineId = pipelineFor(ctx, args, parsed, extractPipeline(args).pipeline);
       if (typeof pipelineId === "number") return pipelineId;
       const pipeline = await resolvePipeline(loader, pipelineId);
@@ -1491,10 +1491,11 @@ function makeService(args: string[], leaseTtlMs: number, operatorKey: string | n
  * Composed from the same two inputs `makeService` passes, so the CLI cannot
  * read one pipeline while the service runs another.
  */
-function serviceLoader(args: string[]): PipelineLoader {
+function serviceLoader(args: string[], unit: { channel: string; series: string; episode: string }): PipelineLoader {
   return createDefaultLoader(
     libraryFrom(args) || ".",
     builtinPipelines(),
+    unit,
   ) as unknown as PipelineLoader;
 }
 
@@ -1852,9 +1853,11 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
 }
 
 /** Whether the manifest puts this stage behind a review. */
-async function declaresReview(args: string[], pipeline: string, stageId: string): Promise<boolean> {
+async function declaresReview(
+  args: string[], ref: { channel: string; series: string; episode: string }, pipeline: string, stageId: string,
+): Promise<boolean> {
   try {
-    const resolved = await resolvePipeline(serviceLoader(args), pipeline);
+    const resolved = await resolvePipeline(serviceLoader(args, ref), pipeline);
     const stage = resolved?.stages.find((st) => st.definition.id === stageId);
     return stage ? stage.definition.gates.review !== "none" : false;
   } catch {
@@ -1932,7 +1935,7 @@ async function completeDryRun(
   // said `completed` would mispredict exactly the stages a person is waiting
   // on. The manifest is the only place that says which those are, so it is
   // read rather than guessed.
-  const needsReview = await declaresReview(args, pipeline, stageId);
+  const needsReview = await declaresReview(args, ref, pipeline, stageId);
   return would(
     needsReview ? "awaiting_review" : "completed",
     `Would complete "${stageId}" with ${outputs.length} output(s)` +

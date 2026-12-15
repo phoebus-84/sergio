@@ -2,7 +2,8 @@
 // Filesystem pipeline loader
 // ---------------------------------------------------------------------------
 // Reads YAML pipeline definitions from the filesystem.
-// Searches built-in pipelines first, then channel/series-level overrides.
+// Searches built-in pipelines first, then the library's `pipelines/` folders
+// on the unit's path (library, project, series).
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -24,6 +25,7 @@ import type {
   PipelineExtends,
 } from "./types.js";
 import { contractToKind } from "../artifacts/kinds.js";
+import { channelPath, seriesPath, SELF } from "@studio/contracts/src/layout.mjs";
 
 // ── YAML schema types ───────────────────────────────────────────────────────
 
@@ -243,7 +245,39 @@ export class FileSystemPipelineLoader implements PipelineLoader {
   }
 }
 
-/** Create a loader that searches both built-in and library paths. */
+/** The production unit whose pipeline is asked: a channel's episode, or a film, scene or shot. */
+export interface PipelineScope {
+  channel: string;
+  series: string;
+  episode?: string;
+}
+
+/** The name of the folder a library keeps its own pipelines in, at any level. */
+export const LIBRARY_PIPELINES_FOLDER = "pipelines";
+
+/**
+ * Where a library keeps pipelines for one unit, from the farthest to the
+ * nearest: the library's `pipelines/`, its project's (a channel or a film),
+ * and its series' (a scene's, in a film). Read in this order, so the nearest
+ * declaration of an id wins, as a `settings.yaml` does.
+ *
+ * Only these are read (#253). The loader used to be given the library's root
+ * and scanned all of it — every folder of every unit, every YAML file in them
+ * parsed — at each status reading, so one reading cost as much as the
+ * library was large. The folders here do not grow with the units a library
+ * holds. A pipeline file anywhere else in the library is not a pipeline.
+ */
+export function libraryPipelineFolders(libraryRoot: string, scope?: PipelineScope): string[] {
+  const root = path.resolve(libraryRoot);
+  const folders = [path.join(root, LIBRARY_PIPELINES_FOLDER)];
+  if (!scope?.channel) return folders;
+  folders.push(path.join(channelPath(root, scope.channel), LIBRARY_PIPELINES_FOLDER));
+  if (scope.series && scope.series !== SELF) {
+    folders.push(path.join(seriesPath(root, scope.channel, scope.series), LIBRARY_PIPELINES_FOLDER));
+  }
+  return folders;
+}
+
 /**
  * Loader searching the built-in pipelines and then the library.
  *
@@ -257,14 +291,18 @@ export class FileSystemPipelineLoader implements PipelineLoader {
  * a lookup would be the wrong trade. Callers that know where the built-ins
  * live pass the path, and AVG_BUILTIN_PIPELINES covers the operator case.
  *
- * A series may also carry its own `pipelines/` directory, which is why the
- * library root is always searched too.
+ * In the library, the `pipelines/` folders of `libraryPipelineFolders` are
+ * searched: the library's own, and those of the unit's project and series
+ * when the caller names the unit (`scope`). Nothing is kept between loaders,
+ * so a pipeline edited in the library is read by the next loader made.
  */
-export function createDefaultLoader(libraryRoot: string, builtinPath?: string): FileSystemPipelineLoader {
+export function createDefaultLoader(
+  libraryRoot: string, builtinPath?: string, scope?: PipelineScope,
+): FileSystemPipelineLoader {
   const builtin = builtinPath ?? process.env.AVG_BUILTIN_PIPELINES;
   const paths = [
     ...(builtin ? [path.resolve(builtin)] : []),
-    path.resolve(libraryRoot),
+    ...libraryPipelineFolders(libraryRoot, scope),
   ];
   return new FileSystemPipelineLoader(paths);
 }
