@@ -1062,6 +1062,16 @@ export class ExecutionService {
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
 
+    // A claim is given back by its holder only (#237): a release that names
+    // no lease would free whatever claim is open, another holder's included.
+    if (input.released && !input.leaseId) {
+      return ok({
+        stageId, status: "blocked",
+        reason: `a claim on "${stageId}" is given back by its holder: name its leaseId`,
+        outputs: [], durationMs: Date.now() - startedAt,
+      });
+    }
+
     const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 

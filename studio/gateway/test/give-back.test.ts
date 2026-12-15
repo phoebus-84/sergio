@@ -44,4 +44,25 @@ describe("POST …/complete with released (#237)", () => {
     expect(status.data.stages.find((s: { stageId: string }) => s.stageId === "brief").state).toBe("runnable");
     expect((await post("/stages/brief/claim", {})).outcome.status).toBe("claimed");
   });
+
+  it("gives a claim back only to the holder that names its lease", async () => {
+    const root = await mkdtemp(join(tmpdir(), "gw-give-back-"));
+    roots.push(root);
+    await mkdir(join(root, "childrens", "series", "fairy-tales", "episodes", "ep", "artifacts"), { recursive: true });
+    const app = Fastify();
+    const workspace = { getEpisode: async () => null } as unknown as WorkspaceService;
+    registerProductionRoutes(app, {} as unknown as RuntimeClient, workspace, { libraryRoot: root, operatorKey: "k" });
+    await app.ready();
+    const post = (path: string, payload: Record<string, unknown>) => app.inject({ method: "POST", url: `${BASE}${path}`, payload });
+
+    const claim = (await post("/stages/brief/claim", {})).json();
+    expect(claim.outcome.status).toBe("claimed");
+    const anonymous = await post("/stages/brief/complete", { released: true });
+    expect(anonymous.statusCode).toBe(400);
+    expect(anonymous.json().message).toMatch(/leaseId is required/);
+    const wrong = (await post("/stages/brief/complete", { leaseId: "not-the-lease", released: true })).json();
+    expect(wrong.outcome.status).toBe("blocked");
+    const status = (await app.inject({ method: "GET", url: `${BASE}/status` })).json();
+    expect(status.data.stages.find((s: { stageId: string }) => s.stageId === "brief").state).toBe("running");
+  });
 });

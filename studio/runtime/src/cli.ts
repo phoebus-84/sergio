@@ -1803,7 +1803,7 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
   if (positional.length < 2) {
     emit(ctx, {
       error: "Usage: vpr complete <channel>/<series>/<episode> <stage-id> " +
-        "[--lease <id>] --outputs <path>[,<path>...] | --failed [--error <message>] | --release [--reason <message>]",
+        "[--lease <id>] --outputs <path>[,<path>...] | --failed [--error <message>] | --lease <id> --release [--reason <message>]",
     });
     return EX_USAGE;
   }
@@ -1827,6 +1827,10 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
 
   if (failed && released) {
     emit(ctx, { error: "--failed and --release say two things: a claim is either given back or reported failed" });
+    return EX_USAGE;
+  }
+  if (released && !flag("--lease")) {
+    emit(ctx, { error: "--release gives a claim back to its holder only: name it with --lease <id>, the id its claim printed" });
     return EX_USAGE;
   }
   if (!failed && !released && outputs.length === 0) {
@@ -1977,7 +1981,7 @@ const COMMANDS: Record<string, CliCommand> = {
   status: { name: "status", description: "Show each stage's state as the journal records it", usage: "vpr status <channel>/<series>/<episode> [--pipeline <name>] [--json]", examples: ["vpr status my-channel/my-series/ep001", "vpr status my-channel/my-series/ep001 --pipeline fairy-tale-adaptation"], run: cmdStatus },
   validate: { name: "validate", description: "Validate pipeline DAG or snapshot integrity", usage: "vpr validate <pipeline|snapshot> [path] [--json]", examples: ["vpr validate pipeline my-channel/my-series/ep001"], run: cmdValidate },
   run: { name: "run", description: "Claim the next runnable stage for a performer", usage: "vpr run <channel>/<series>/<episode> [--stage <id> [--rerun]] [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr run my-channel/my-series/ep001", "vpr run my-channel/my-series/ep001 --dry-run", "vpr run my-channel/my-series/ep001 --stage brief --rerun"], run: cmdRun },
-  complete: { name: "complete", description: "Close a claimed stage with the outputs it produced", usage: "vpr complete <channel>/<series>/<episode> <stage-id> [--lease <id>] --outputs <path>[,<path>] | --failed [--error <msg>] | --release [--reason <msg>]", examples: ["vpr complete my-channel/my-series/ep001 brief --lease l-7 --outputs artifacts/brief.md", "vpr complete my-channel/my-series/ep001 brief --failed --error 'the model refused'", "vpr complete my-channel/my-series/ep001 brief --lease l-7 --release --reason 'taking it myself'"], run: cmdComplete },
+  complete: { name: "complete", description: "Close a claimed stage with the outputs it produced", usage: "vpr complete <channel>/<series>/<episode> <stage-id> [--lease <id>] --outputs <path>[,<path>] | --failed [--error <msg>] | --lease <id> --release [--reason <msg>]", examples: ["vpr complete my-channel/my-series/ep001 brief --lease l-7 --outputs artifacts/brief.md", "vpr complete my-channel/my-series/ep001 brief --failed --error 'the model refused'", "vpr complete my-channel/my-series/ep001 brief --lease l-7 --release --reason 'taking it myself'"], run: cmdComplete },
   // The usage line lists every mode the command accepts. `rerun-affected-downstream`
   // used to reach a deliberate refusal here (avg-33r, before staleness
   // propagation existed); avg-qr4.3 task 9 gave the service a `StalenessReport`

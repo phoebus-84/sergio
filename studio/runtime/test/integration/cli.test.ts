@@ -673,6 +673,20 @@ describe("vpr run / vpr complete", () => {
       expect(result.json().error).toMatch(/--outputs/);
     });
 
+    it("gives a claim back only with the lease it names (#237)", async () => {
+      const { root, dir } = await episodeFixture();
+      const leaseId = vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]).json().leaseId;
+
+      const anonymous = vpr(["complete", "childrens/fairy-tales/ep", "brief", "--release", "--library", root, "--json"]);
+      expect(anonymous.status).toBe(1);
+      expect(anonymous.json().error).toMatch(/--lease/);
+
+      const given = vpr(["complete", "childrens/fairy-tales/ep", "brief", "--lease", leaseId, "--release", "--library", root, "--json"]);
+      expect(given.status).toBe(0);
+      expect(given.json().status).toBe("released");
+      expect((await readJournal(dir)).map((e) => e.type)).toEqual(["stage-leased", "stage-started", "stage-released"]);
+    });
+
     it("records a reported failure", async () => {
       const { root, dir } = await episodeFixture();
       vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);

@@ -112,6 +112,16 @@ describe("giving a claim back (#237)", () => {
     expect(dry.ok && dry.value.claimKind).toBe("first");
   });
 
+  it("gives back a claim only to its holder: a release that names no lease is refused (#237)", async () => {
+    const { svc } = await setup();
+    const claimed = await svc.claim(REF, NIV, { stage: "brief" });
+    if (!claimed.ok) throw new Error("claim failed");
+    const anonymous = await svc.complete(REF, NIV, "brief", { released: true });
+    expect(anonymous.ok && anonymous.value.status).toBe("blocked");
+    expect(anonymous.ok && anonymous.value.reason).toMatch(/leaseId/);
+    expect((await brief(svc)).state).toBe("running");
+  });
+
   it("refuses to give back a claim that is not the open one", async () => {
     const { svc } = await setup();
     const claimed = await svc.claim(REF, NIV, { stage: "brief" });

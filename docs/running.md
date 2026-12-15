@@ -1373,7 +1373,9 @@ node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
 `--release` gives the claim back when nothing failed (#237): the journal
 records `stage-released`, the stage is left as it was before the claim
 (pending, completed or failed), and the retry limit does not count it. A
-claim given back with `--failed`, as before, counts as a failure.
+claim given back with `--failed`, as before, counts as a failure. A claim is
+given back by its holder only: `--release` needs the claim's `--lease`, and a
+release that names none, or another claim's, is refused and frees nothing.
 
 Outputs must exist and must live inside the episode directory. A stage whose
 pipeline declares a review gate completes as `awaiting_review`, and exits 0 —
