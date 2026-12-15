@@ -107,8 +107,11 @@
         {#if !signedIn}
           <p class="sd-feedback">Claim for agent is disabled: this browser is not signed in as operator. Use “sign in as operator” in this window's header and save your key. Signing in in another window or at another address does not sign in here.</p>
         {:else}
-          <p class="sd-feedback">For creative work without an automatic handler, use Claim for agent, then give the returned leaseId to the agent. The lease expires; completion and review remain separate.</p>
+          <p class="sd-feedback">A person has to take this stage. Claim for agent takes it for the agent for two hours: ask the agent to claim the stage, and it finds this claim itself. Completion and review remain separate.</p>
         {/if}
+      {/if}
+      {#if liveStage?.lease?.state === "live" && liveStage.lease.forAgent}
+        <p class="sd-feedback" role="status">Taken for the agent until {liveStage.lease.expiresAt}: the agent's claim of this stage finds it.</p>
       {/if}
       {#if statusIsCurrent && production.error}
         <p class="sd-feedback sd-error" role="alert">{production.error}</p>

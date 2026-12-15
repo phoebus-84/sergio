@@ -79,28 +79,32 @@ describe("what the studio offers for each state", () => {
 });
 
 describe("operator handoff", () => {
-  const stage = { stageId: "script", state: "blocked" as const, dependsOn: [], produces: [],
-    stateReason: '"script" declares autopilot: false and may not run unattended' };
-  it("offers only authenticated journal claims for runnable or attendance-blocked stages", () => {
+  const stage = { stageId: "script", state: "blocked" as const, dependsOn: [], produces: [], attended: true as const,
+    stateReasonCode: "attendance", stateReason: '"script" declares autopilot: false and may not run unattended' };
+  it("offers only authenticated journal claims of attended stages, runnable or attendance-blocked", () => {
     expect(canClaimForAgent(stage, "journal", true)).toBe(true);
     expect(canClaimForAgent(stage, "journal", false)).toBe(false);
     expect(canClaimForAgent(stage, "files", true)).toBe(false);
-    expect(canClaimForAgent({...stage, stateReason: "dependency not completed"}, "journal", true)).toBe(false);
+    expect(canClaimForAgent({...stage, stateReasonCode: "dependencies", stateReason: "dependency not completed"}, "journal", true)).toBe(false);
     for (const state of ["pending", "running", "awaiting_review", "completed", "stale", "failed"] as const)
       expect(canClaimForAgent({...stage, state}, "journal", true)).toBe(false);
     expect(canClaimForAgent({...stage, state: "runnable"}, "journal", true)).toBe(true);
+    // A stage the agent claims itself is not taken for it (#216).
+    const { attended: _attended, ...unattended } = stage;
+    expect(canClaimForAgent({...unattended, state: "runnable"}, "journal", true)).toBe(false);
   });
-  it("posts a claim without forging a principal and displays the exact lease", async () => {
+  it("takes the stage for the agent without forging a principal, and hands over no id (#216)", async () => {
     production.ref = REF;
-    fetchJSON.mockResolvedValueOnce({ok: true, outcome: {stageId: "script", status: "claimed",
+    fetchJSON.mockResolvedValueOnce({ok: true, outcome: {stageId: "script", status: "claimed", forAgent: true,
       leaseId: "lease-123", expiresAt: "2026-10-23T23:00:00Z"}})
       .mockResolvedValueOnce(statusOf("running"));
     await production.claimStage("script");
     expect(fetchJSON.mock.calls[0]![0]).toBe("/api/channels/childrens/series/fairy-tales/episodes/ep-01/stages/script/claim");
-    expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({});
-    expect(production.lastMessage).toContain("lease-123");
+    expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({ forAgent: true });
+    expect(production.lastMessage).not.toContain("lease-123");
     expect(production.lastMessage).toContain("2026-10-23T23:00:00Z");
     expect(production.lastMessage).toContain("no work has run yet");
+    expect(production.lastMessage).toContain("claim the stage");
     expect(production.error).toBeNull();
   });
   it("does not turn a refused claim into a handoff", async () => {

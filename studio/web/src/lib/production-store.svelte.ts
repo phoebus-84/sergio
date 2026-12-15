@@ -68,6 +68,12 @@ export interface StageStatus {
    * Absent where there is nothing to decide, and from a gateway before it.
    */
   reviewOf?: string;
+  /** What holds it, as a code (#218): `attendance` when a person has to take it. */
+  stateReasonCode?: string;
+  /** Present, and true, on a stage that declares `autopilot: false` (#218). */
+  attended?: true;
+  /** Its claim, while one is held: `forAgent` when the operator took it for the agent (#216). */
+  lease?: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string; forAgent?: true };
 }
 
 export interface EpisodeRef {
@@ -113,6 +119,8 @@ interface StageOutcomeView {
   attemptNumber?: number;
   leaseId?: string;
   expiresAt?: string;
+  /** The operator took the stage for the agent (#216). */
+  forAgent?: true;
 }
 
 /**
@@ -155,6 +163,13 @@ function describeOutcome(outcome: StageOutcomeView): string {
   }
   if (outcome.status === "awaiting_review") return `${who} completed and is awaiting review`;
   if (outcome.status === "would-run") return `${who} would run — nothing was written`;
+  // Taken for the agent (#216): the agent's own claim of the stage is
+  // answered with this one, so there is no id to hand over.
+  if (outcome.status === "claimed" && outcome.forAgent) {
+    return `${who} is taken for the agent until ${outcome.expiresAt ?? "it lapses"} — no work has run yet. ` +
+      `Ask the agent to claim the stage, perform it and complete it; it finds this claim itself. ` +
+      `Review is still yours where the stage asks for one.`;
+  }
   if (outcome.status === "claimed") return `${who} is claimed — no work has run yet. Give the agent this leaseId: ${outcome.leaseId ?? "missing (do not complete)"}. Expires: ${outcome.expiresAt ?? "unknown"}. Perform the work, then complete this exact lease; review is still required where configured.`;
   if (outcome.status === "approved") return `${who} approved`;
   if (outcome.status === "rejected") return `${who} rejected`;
@@ -201,11 +216,14 @@ export function actionsFor(state: string, source: "journal" | "files" = "journal
   }
 }
 
-/** Only an operator may offer an attended handoff. The server still checks every gate. */
+/**
+ * Only an operator may take a stage for the agent, and only one a person has
+ * to take (#216): the agent claims any other itself. The server still checks
+ * every gate.
+ */
 export function canClaimForAgent(stage: StageStatus | undefined, source: "journal" | "files", operator: boolean): boolean {
-  if (!operator || source !== "journal" || !stage) return false;
-  return stage.state === "runnable" || (stage.state === "blocked" &&
-    Boolean(stage.stateReason?.includes('declares autopilot: false')));
+  if (!operator || source !== "journal" || !stage || !stage.attended) return false;
+  return stage.state === "runnable" || (stage.state === "blocked" && stage.stateReasonCode === "attendance");
 }
 
 class ProductionStore {
@@ -377,9 +395,12 @@ class ProductionStore {
     return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/execute`, this.#runBody(stageId));
   }
 
-  /** Lease work for an external performer; does not execute or approve it. */
+  /**
+   * Take an attended stage for the agent (#216): the agent's own claim of it
+   * is then answered with this one. Does not execute or approve it.
+   */
   claimStage(stageId: string): Promise<void> {
-    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/claim`, this.#runBody(stageId));
+    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/claim`, { ...this.#runBody(stageId), forAgent: true });
   }
 
   /** Approve a stage waiting at a gate. */
