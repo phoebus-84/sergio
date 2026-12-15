@@ -92,17 +92,17 @@ class EpisodeStore {
         imageUrl: imgUrls[s.id] ?? null,
       }));
 
-      // Real staleness from the gateway/runtime. Pending or runnable stages
-      // are NOT stale; stale means previously produced inputs changed.
+      // The stages the unit's status says are stale (#212): stale means
+      // something a stage read changed since it ran. Pending or runnable
+      // stages are not stale. A staleness route was asked here, and always
+      // answered that nothing was.
       let realStale: string[] = [];
-      let realAffected: string[] = [];
       try {
         const st = await client.fetchJSON(
-          `/api/channels/${channel}/series/${series}/episodes/${epSlug}/staleness`
-        ) as { stale?: string[]; affected?: string[] };
-        realStale = st.stale ?? [];
-        realAffected = st.affected ?? [];
-      } catch { /* staleness endpoint unavailable; report none */ }
+          `/api/channels/${channel}/series/${series}/episodes/${epSlug}/status`
+        ) as { ok?: boolean; data?: { stages?: { stageId: string; state: string }[] } };
+        if (st.ok === true) realStale = (st.data?.stages ?? []).filter((s) => s.state === "stale").map((s) => s.stageId);
+      } catch { /* the status cannot be read: no stage is shown stale */ }
 
       // Build stages with staleness from API
       const enrichedStages = (detail.stages ?? []).map((s: any) => {
@@ -139,7 +139,8 @@ class EpisodeStore {
         scenes: augmentedScenes,
         budget: detail.budget,
         reviews: detail.reviews ?? [],
-        staleness: { stale: realStale, affected: realAffected },
+        // A stage downstream of a stale one is stale itself in the status: none is only "affected".
+        staleness: { stale: realStale, affected: [] },
         blockers: detail.blockers ?? [],
       };
       this.load(workspace);

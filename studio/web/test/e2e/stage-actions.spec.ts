@@ -44,7 +44,6 @@ async function setup(page: Page, options: { operator?: boolean; state?: string; 
       { stageId: "preparation", state, produces: ["script.md"], dependsOn: [],
         ...(state === "blocked" ? { stateReason: "Upstream input is missing" } : {}) },
     ] } });
-    if (path.endsWith("/staleness")) return respond({ stale: [], affected: [] });
     return respond({ error: "NOT_FOUND", message: "Not needed by this isolated fixture" }, 404);
   });
   await page.goto("/");
