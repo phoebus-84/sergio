@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -62,6 +62,7 @@ async function library() {
 }
 
 const UNIT_ROUTE = "GET /api/channels/:channel/series/:series/episodes/:episode/journal" as const;
+const FILM_ROUTE = "GET /api/films/:film/journal" as const;
 
 describe("GET …/episodes/:episode/journal (#228)", () => {
   it("pages a unit's journal by event id, oldest first in a page, with an earlier cursor", async () => {
@@ -141,5 +142,62 @@ describe("GET …/episodes/:episode/journal (#228)", () => {
     // Truncated: the index does not serve what is gone.
     await writeFile(file, `${JSON.stringify(a)}\n`);
     expect((await get(EPISODE_URL, UNIT_ROUTE)).events.map((e: { id: string }) => e.id)).toEqual([a.id]);
+  });
+});
+
+describe("GET /api/films/:film/journal (#228, #189)", () => {
+  it("reads the film's, its scenes' and its shots' journals as one list, newest first, each event with its unit, paged", async () => {
+    const { note, get } = await library();
+    const film = { channel: "tide", series: "_", episode: "_" };
+    const scene = { channel: "tide", series: "010-shore", episode: "_" };
+    const sky = { channel: "tide", series: "010-shore", episode: "010-sky" };
+    const sea = { channel: "tide", series: "010-shore", episode: "020-sea" };
+    const order = [film, sky, scene, sea, sky, film, sea];
+    const written = [];
+    for (const [n, ref] of order.entries()) written.push({ ref, event: await note(ref, n) });
+    const newest = [...written].reverse();
+
+    const page = await get("/api/films/tide/journal?limit=4", FILM_ROUTE);
+    expect(page.film).toBe("tide");
+    expect(page.entries.map((e: { event: { id: string } }) => e.event.id)).toEqual(newest.slice(0, 4).map((w) => w.event.id));
+    expect(page.entries.map((e: { unit: string; level: string }) => [e.unit, e.level])).toEqual([
+      ["tide/010-shore/020-sea", "shot"], ["tide/_/_", "film"], ["tide/010-shore/010-sky", "shot"], ["tide/010-shore/020-sea", "shot"],
+    ]);
+    expect(page.earlier).toBe(newest[3]!.event.id);
+    expect(page.unread).toEqual([]);
+
+    const rest = await get(`/api/films/tide/journal?limit=4&before=${page.earlier}`, FILM_ROUTE);
+    expect(rest.entries.map((e: { event: { id: string } }) => e.event.id)).toEqual(newest.slice(4).map((w) => w.event.id));
+    expect(rest.earlier).toBeNull();
+  });
+
+  it("names a unit whose journal cannot be read, with why, and the lines it could not read; 404 for a film that is not there", async () => {
+    const { root, note, get } = await library();
+    await note({ channel: "tide", series: "_", episode: "_" }, 0);
+    const sky = join(root, "tide", "scenes", "010-shore", "shots", "010-sky", "journal", "events.jsonl");
+    await rm(sky);
+    await mkdir(sky);
+    await appendFile(join(root, "tide", "scenes", "010-shore", "journal", "events.jsonl"), "garbage\n");
+    const page = await get("/api/films/tide/journal", FILM_ROUTE);
+    expect(page.entries).toHaveLength(1);
+    expect(page.unread).toEqual([{ unit: "tide/010-shore/010-sky", reason: expect.stringMatching(/folder|not a file/) }]);
+    expect(page.malformed).toEqual([{ unit: "tide/010-shore/_", lines: 1 }]);
+    expect(JSON.stringify(page)).not.toContain(root);
+
+    expect((await get("/api/films/nowhere/journal", FILM_ROUTE, 404)).error).toBe("UNIT_NOT_FOUND");
+    expect((await get("/api/films/tide/journal?limit=0", FILM_ROUTE, 400)).error).toBe("BAD_REQUEST");
+  });
+
+  it("names a journal it may not read as unread, with the system's reason", async () => {
+    if (process.getuid?.() === 0) return; // root reads every file: there is nothing to refuse it.
+    const { root, get } = await library();
+    const file = join(root, "tide", "journal", "events.jsonl");
+    await chmod(file, 0o000);
+    try {
+      const page = await get("/api/films/tide/journal", FILM_ROUTE);
+      expect(page.unread).toEqual([{ unit: "tide/_/_", reason: expect.stringMatching(/EACCES/) }]);
+    } finally {
+      await chmod(file, 0o644);
+    }
   });
 });

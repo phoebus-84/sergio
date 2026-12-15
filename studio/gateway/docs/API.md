@@ -243,6 +243,7 @@ receives to it with `validateLibraryAnswer` from
 | `GET /api/films` | `FilmList`: each film with what of its `film.yaml` the film's schema takes (#202): `title` when it is a non-empty string (else the slug), `logline` when it is a string, `format` when it is a format the schema takes (else `null`). A film whose `film.yaml` breaks its schema is listed all the same, and its tree says what is wrong; the list used to copy the values unchecked, and one such film broke the whole answer's schema |
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
 | `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the stage's last answer when it is a rejection and no work was completed or take selected for the stage since, so the rejection of the work under review, standing through a request asked again with no new work; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
+| `GET /api/films/:film/journal` | `FilmJournal` (#228, #189): `{ film, entries, earlier, unread, malformed }`, the journals of the film, its scenes and its shots as one list, newest first by event id, each entry with `unit`, `level`, `event` and `undo`, null; `limit` 1 to 200, 50 by default; `before` an event id; `earlier` the oldest entry's id when there are older ones; `unread`, each unit whose journal cannot be read, with the system's reason; `malformed`, each unit with lines that are no event, and how many; `400 BAD_REQUEST` for a query it does not take; `404 UNIT_NOT_FOUND` for a film that is not there |
 
 ### Films (authenticated)
 
@@ -747,7 +748,7 @@ Uploads are multipart and capped on their own.
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
 | `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount |
 | `JOURNAL_UNREADABLE` | 500 | `GET …/journal`: the unit's journal is there and cannot be read; `message` has the system's reason (`EISDIR`, `EACCES`…), never a path |
-| `UNIT_NOT_FOUND` | 404 | A unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
+| `UNIT_NOT_FOUND` | 404 | A film's journal; a unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
 | `AGENT_NOT_WIRED` | 503 | A unit's session routes: the gateway cannot converse with its agent |
 | `GATEWAY_NOT_READY` | 503 | Server not fully initialized |
 | `RUNTIME_UNREACHABLE` | 503 | Video pipeline runtime unavailable |
