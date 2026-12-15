@@ -53,6 +53,13 @@ export interface StageStatus {
    * action has to offer a reader, so the panel shows it.
    */
   stateReason?: string;
+  /**
+   * What a claim of it would be (#235): `first`, `retry`, or `rerun` for
+   * finished work (completed, stale, waiting for its review), which the
+   * service runs again only when asked for a rerun. Absent from a gateway
+   * before it, and while the stage runs.
+   */
+  claimKind?: "first" | "retry" | "rerun";
 }
 
 export interface EpisodeRef {
@@ -167,7 +174,8 @@ export function actionsFor(state: string, source: "journal" | "files" = "journal
     // Runnable now; completed and failed are reruns, which the service
     // supports for an explicitly named stage. `stale` (avg-qr4.3, task 11)
     // is a completed stage an upstream decision has outrun — re-running it
-    // is the same action as any other rerun.
+    // is the same action as any other rerun. A run of finished work asks
+    // for it (`rerun: true`, #235): see `runStage`.
     case "runnable":
     case "completed":
     case "failed":
@@ -330,14 +338,25 @@ class ProductionStore {
     return this.#act(null, "/snapshot");
   }
 
+  /**
+   * What a run or a claim of the stage asks for: a rerun where the status
+   * says a claim of it would be one (#235). The service refuses to run
+   * finished work again unless asked; the button that offers "run" on a
+   * completed or stale stage, and "regenerate" on one waiting for review,
+   * means exactly that. Nothing more for a first run or a retry.
+   */
+  #runBody(stageId: string): Record<string, unknown> {
+    return this.stages.find((s) => s.stageId === stageId)?.claimKind === "rerun" ? { rerun: true } : {};
+  }
+
   /** Run one stage. */
   runStage(stageId: string): Promise<void> {
-    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/execute`);
+    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/execute`, this.#runBody(stageId));
   }
 
   /** Lease work for an external performer; does not execute or approve it. */
   claimStage(stageId: string): Promise<void> {
-    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/claim`);
+    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/claim`, this.#runBody(stageId));
   }
 
   /** Approve a stage waiting at a gate. */

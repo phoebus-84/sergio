@@ -1349,6 +1349,14 @@ and the stage becomes runnable again.
 
 `--dry-run` says which stage it *would* claim and takes no lease.
 
+A stage named with `--stage` that has completed, or waits for its review, is
+not claimed again unless `--rerun` says so (#235): without it the answer is
+`blocked` with `reasonCode: "completed"` (`"stale"` for a stale stage, which
+a rerun brings up to date), and nothing is written. A claim and
+its dry run say what the claim is as `claimKind`: `first`, `retry` (the stage
+failed, or its claim lapsed) or `rerun`. `vpr rerun` asks for its reruns
+itself.
+
 **`vpr complete`** closes a claimed stage. `--outputs` is required unless you
 pass `--failed`: the performer is the only party that knows what it produced,
 and a completion with no outputs named is a claim that a stage ran with nothing
@@ -1359,7 +1367,18 @@ node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
   --library "$PWD/library" --lease l-7 --outputs artifacts/brief.md
 node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
   --library "$PWD/library" --failed --error "the model refused"
+node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
+  --library "$PWD/library" --lease l-7 --release --reason "taking it myself"
 ```
+
+`--release` gives the claim back when nothing failed (#237): the journal
+records `stage-released`, the stage is left as it was before the claim
+(pending, completed or failed), and the retry limit does not count it. A
+claim given back with `--failed`, as before, counts as a failure. `--release`
+needs the claim's `--lease`: a release that names none, or another claim's, is
+refused and frees nothing. The id is not a secret (the refusal of a wrong one
+names the open claim's id, #216), so this guards against a mistake, not against
+someone who means to give another's claim back.
 
 Outputs must exist and must live inside the episode directory. A stage whose
 pipeline declares a review gate completes as `awaiting_review`, and exits 0 —

@@ -4,6 +4,7 @@
 
 ```text
 library/
+├── pipelines/                          # the library's own pipelines, for every unit (ADR-0066)
 └── channel-slug/
     ├── channel.md
     ├── settings.yaml                   # `budget:` caps paid calls (avg-91o); nearest level wins
@@ -13,6 +14,7 @@ library/
     ├── skills/
     ├── sources/                        # shared material episodes pin (ADR-0035)
     ├── voices/
+    ├── pipelines/                      # the channel's pipelines, for its episodes (ADR-0066)
     └── series/                         # explicit container
         └── series-slug/
             ├── series.md
@@ -21,7 +23,7 @@ library/
             ├── skills/
             ├── templates/              # <id>/<version>/ + <id>/references/ (ADR-0037)
             ├── sources/
-            ├── pipelines/
+            ├── pipelines/              # the series' pipelines, for its episodes; nearest wins (ADR-0066)
             └── episodes/               # explicit container
                 └── episode-slug/
                     ├── episode.yaml
@@ -74,12 +76,14 @@ library/
     ├── voices/
     ├── footage/                        # catalog.json · media/ · proxies/ · sheets/
     ├── music/
+    ├── pipelines/                      # the film's pipelines, for the film and every unit under it (ADR-0066)
     ├── artifacts/                      # cut.json: the film's cut, of its scenes' renders
     ├── output/                         # the film's renders
     └── scenes/                         # explicit container
         └── scene-slug/
             ├── scene.yaml
             ├── references/  skills/  sources/
+            ├── pipelines/              # the scene's pipelines, for it and its shots; nearest wins (ADR-0066)
             ├── artifacts/              # cut.json: the scene's cut, of its shots' renders
             ├── output/
             └── shots/                  # explicit container
@@ -166,6 +170,15 @@ system defaults -> channel -> series -> episode
 ```
 
 The resolved values, provider bindings, contract versions, pipeline definition, and relevant skill identities are frozen in `pipeline.snapshot.yaml`.
+
+A pipeline a library defines itself is a YAML file with a `pipeline.id` in a
+`pipelines/` folder, and only there (ADR-0066). A unit's pipeline is looked
+for, farthest first and nearest winning, in the built-in pipelines, then
+`library/pipelines/`, its project's (`<channel>/pipelines/` or
+`<film>/pipelines/`) and its series' (`<channel>/series/<series>/pipelines/`,
+or `<film>/scenes/<scene>/pipelines/` for a scene and its shots). A manifest
+anywhere else is not read: `vpr validate` and the gateway's start name each
+one, with the folder to move it to.
 
 ## Series template releases
 

@@ -385,3 +385,38 @@ export interface FilmTree {
   next: NextStep[];
   rendering: RenderInProgress | null;
 }
+
+export type ReviewOrigin = "human" | "agent" | "policy";
+
+export interface ReviewRecord {
+  /** When it was written, as the record says (ISO-8601). */
+  at: string;
+  origin: ReviewOrigin;
+  /** What it says to the person or the agent; null when it says nothing. */
+  note: string | null;
+}
+
+export interface WaitingReview {
+  /** The unit's key, `film/scene/shot` with `_` for the level itself. */
+  unit: string;
+  ref: UnitRef;
+  level: FilmLevel;
+  stageId: string;
+  /** The stage's name in its pipeline. */
+  name: string;
+  /** What its last attempt wrote, relative to the unit: what the review is of. */
+  outputArtifacts: string[];
+  /** The stage's last request for a review; null when its journal holds none. */
+  request: ReviewRecord | null;
+  /** The rejection of the work under review, with its note: the stage's last answer when it is a rejection and no work was completed or selected for the stage after it (a request asked again with no new work leaves it standing). Null when it has no answer, when its last answer was an approval, and once other work is under review. */
+  rejection: ReviewRecord | null;
+}
+
+export interface ReviewsWaiting {
+  waiting: WaitingReview[];
+  /** The units whose stages could not be read, and why: what waits in them is not in `waiting`. */
+  unread: {
+    unit: string;
+    reason: string;
+  }[];
+}

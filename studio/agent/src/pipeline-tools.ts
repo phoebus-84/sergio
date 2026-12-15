@@ -95,13 +95,19 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "Run a single pipeline stage through the studio's stage adapter for it — today the " +
       "illustrations, captions, timing and qa stages of the narrated pipelines. Returns when the " +
       "stage has finished. Stages no adapter performs come back blocked rather than running: " +
-      "claim those with pva_claim_stage and perform them yourself.",
+      "claim those with pva_claim_stage and perform them yourself. A stage that has completed, " +
+      "or waits for its review, comes back blocked (reasonCode completed) unless you pass " +
+      "rerun: true to run it again; a stale stage likewise (reasonCode stale): rerun: true is " +
+      "what brings it up to date.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
       stageId: Type.String({ description: "Stage ID to execute" }),
       dryRun: Type.Optional(Type.Boolean({ description: "Preview execution without running" })),
+      rerun: Type.Optional(Type.Boolean({
+        description: "Run a stage that has completed, waits for its review, or is stale, again",
+      })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
@@ -111,7 +117,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ dryRun: params.dryRun ?? false }),
+            body: JSON.stringify({ dryRun: params.dryRun ?? false, ...(params.rerun ? { rerun: true } : {}) }),
           },
         );
 
@@ -139,13 +145,20 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "has started, and returns a leaseId and a deadline. Use this for stages the gateway has no " +
       "automated handler for — brief, script, art-direction — then do the work and call " +
       "pva_complete_stage with the leaseId this returns. The claim expires on its own if you " +
-      "abandon it.",
+      "abandon it. A stage that has completed, or waits for its review, is not taken again " +
+      "(blocked, reasonCode completed) unless you pass rerun: true: redo finished work only " +
+      "when that is what you mean to do. A stale stage needs rerun: true too (blocked, " +
+      "reasonCode stale): a rerun is what brings it up to date. The answer's claimKind says " +
+      "what the claim is: first, retry or rerun.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
       stageId: Type.String({ description: "Stage ID to claim" }),
       dryRun: Type.Optional(Type.Boolean({ description: "Preview the claim without leasing" })),
+      rerun: Type.Optional(Type.Boolean({
+        description: "Take a stage that has completed, waits for its review, or is stale, to do it again",
+      })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
@@ -155,7 +168,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ dryRun: params.dryRun ?? false }),
+            body: JSON.stringify({ dryRun: params.dryRun ?? false, ...(params.rerun ? { rerun: true } : {}) }),
           },
         );
 
@@ -184,9 +197,11 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "without it: completing with no lease id closes whatever open claim it finds, which could " +
       "close a different holder's live claim if yours had already lapsed. Name the files you " +
       "wrote — the runtime checks they exist and are non-empty, and records them; outputs is " +
-      "required unless failed is set. Pass failed with an error instead if the work did not " +
-      "succeed. A claim that has already expired is refused: take the stage again with " +
-      "pva_claim_stage before redoing the work.",
+      "required unless failed or released is set. Pass failed with an error instead if the work " +
+      "did not succeed. Pass released (with a reason) to give the claim back when you are not " +
+      "going to do the work and nothing failed — the stage is left as it was and its retry " +
+      "limit does not count it. A claim that has already expired is refused: take the stage " +
+      "again with pva_claim_stage before redoing the work.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
@@ -196,10 +211,14 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
         description: "The lease id returned by pva_claim_stage for this stage. Required on every call.",
       }),
       outputs: Type.Optional(Type.Array(Type.String(), {
-        description: "Paths written, relative to the episode directory. Required unless failed.",
+        description: "Paths written, relative to the episode directory. Required unless failed or released.",
       })),
       failed: Type.Optional(Type.Boolean({ description: "The work did not succeed" })),
       error: Type.Optional(Type.String({ description: "Why, when failed" })),
+      released: Type.Optional(Type.Boolean({
+        description: "Give the claim back without the work having failed; not counted toward the retry limit",
+      })),
+      reason: Type.Optional(Type.String({ description: "Why, when released" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
@@ -214,6 +233,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
               leaseId: params.leaseId,
               failed: params.failed ?? false,
               error: params.error,
+              ...(params.released ? { released: true, ...(params.reason ? { reason: params.reason } : {}) } : {}),
             }),
           },
         );

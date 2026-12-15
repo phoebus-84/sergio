@@ -419,3 +419,64 @@ describe("lease liveness", () => {
     assert.equal(leaseState(inst, later).state, "expired");
   });
 });
+
+describe("a claim given back (#237)", () => {
+  const start = (stageId, leaseId, attemptNumber) => evt("stage-started", { stageId, leaseId, attemptNumber });
+  const release = (stageId, leaseId, attemptNumber) => evt("stage-released", { stageId, leaseId, attemptNumber, reason: "taken back" });
+
+  it("closes the attempt as released and leaves a stage that never ran pending", () => {
+    const inst = deriveExecutionState([lease("brief", "L1", 1), start("brief", "L1", 1), release("brief", "L1", 1)], ["brief"], NOW).get("brief");
+    assert.equal(inst.status, "pending");
+    assert.equal(inst.attempts[0].outcome, "released");
+    assert.equal(inst.attempts[0].reason, "taken back");
+    assert.equal(leaseState(inst, NOW).state, "none");
+  });
+
+  it("leaves a completed stage completed, with its outputs, when its rerun is given back", () => {
+    const events = [
+      lease("brief", "L1", 1), start("brief", "L1", 1),
+      evt("stage-completed", { stageId: "brief", leaseId: "L1", attemptNumber: 1, outputs: ["a.md"] }),
+      lease("brief", "L2", 2), start("brief", "L2", 2), release("brief", "L2", 2),
+    ];
+    const inst = deriveExecutionState(events, ["brief"], NOW).get("brief");
+    assert.equal(inst.status, "completed");
+    assert.deepEqual(inst.outputArtifacts, ["a.md"]);
+  });
+
+  it("leaves a failed stage failed when its retry is given back, passing over earlier releases", () => {
+    const events = [
+      lease("brief", "L1", 1), start("brief", "L1", 1),
+      evt("stage-failed", { stageId: "brief", leaseId: "L1", attemptNumber: 1, error: "broke" }),
+      lease("brief", "L2", 2), start("brief", "L2", 2), release("brief", "L2", 2),
+      lease("brief", "L3", 3), start("brief", "L3", 3), release("brief", "L3", 3),
+    ];
+    assert.equal(deriveExecutionState(events, ["brief"], NOW).get("brief").status, "failed");
+  });
+
+  it("gives back a claim whose start never landed, and records the gap", () => {
+    const inst = deriveExecutionState([lease("brief", "L1", 1), release("brief", "L1", 1)], ["brief"], NOW).get("brief");
+    assert.equal(inst.status, "pending");
+    assert.equal(inst.attempts[0].startRecorded, false);
+  });
+
+  it("fails closed on giving back an attempt a later lease superseded", () => {
+    const events = [
+      lease("brief", "L1", 1, "2026-09-16T11:00:00Z"), start("brief", "L1", 1),
+      lease("brief", "L2", 2), start("brief", "L2", 2),
+      release("brief", "L1", 1),
+    ];
+    assert.throws(() => deriveExecutionState(events, ["brief"], NOW), /only the open attempt/);
+  });
+
+  it("replays a journal written before stage-released to the states it replayed to then", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { parseJournal } = await import("../src/journal.mjs");
+    const here = new URL("../fixtures/journal/", import.meta.url);
+    const events = parseJournal(await readFile(new URL("before-stage-released.jsonl", here), "utf-8"), { strict: true });
+    const expected = JSON.parse(await readFile(new URL("before-stage-released.state.json", here), "utf-8"));
+    const now = new Date("2026-09-01T11:00:00.000Z");
+    const state = deriveExecutionState(events, Object.keys(expected), now);
+    const actual = Object.fromEntries([...state].map(([id, s]) => [id, { ...s, lease: leaseState(s, now) }]));
+    assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected);
+  });
+});

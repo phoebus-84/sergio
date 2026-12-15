@@ -9,6 +9,7 @@ export type JournalEventType =
   | "stage-started"
   | "stage-completed"
   | "stage-failed"
+  | "stage-released"
   | "stage-retry-granted"
   | "attempt-recorded"
   | "approval-granted"

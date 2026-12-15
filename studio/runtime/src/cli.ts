@@ -16,6 +16,8 @@ import {
   InMemoryPipelineLoader,
   createDefaultLoader,
   createSnapshot,
+  misplacedPipelines,
+  misplacedPipelineWarnings,
 } from "./pipeline/index.js";
 import type { PipelineLoader } from "./pipeline/types.js";
 import { doctor } from "./workspace/doctor.js";
@@ -123,10 +125,10 @@ function makeSnapshotStore(libraryRoot: string): FileSystemSnapshotStore {
   });
 }
 
-function makeLoader(args: string[] = []): PipelineLoader {
+function makeLoader(args: string[] = [], unit?: { channel: string; series: string; episode: string }): PipelineLoader {
   const libraryRoot = libraryFrom(args);
   if (libraryRoot) {
-    return createDefaultLoader(libraryRoot, builtinPipelines()) as unknown as PipelineLoader;
+    return createDefaultLoader(libraryRoot, builtinPipelines(), unit) as unknown as PipelineLoader;
   }
   return new InMemoryPipelineLoader() as unknown as PipelineLoader;
 }
@@ -287,7 +289,7 @@ async function cmdResolve(ctx: CliContext, args: string[]): Promise<number> {
       series: emptyLayer(),
       episode: emptyLayer(),
     });
-    const loader = makeLoader(args);
+    const loader = makeLoader(args, parsed);
     const pipeline = await resolvePipeline(loader, pipelineId);
     const episodeSlug = `${parsed.channel}/${parsed.series}/${parsed.episode}`;
     const libraryRoot = libraryFrom(args);
@@ -345,8 +347,16 @@ async function cmdStatus(ctx: CliContext, args: string[]): Promise<number> {
     return EX_USAGE;
   }
 
-  const operatorKey = cliOperatorKey(ctx);
-  if (typeof operatorKey === "number") return operatorKey;
+  // Who asks, as `vpr claim` resolves it: status answers as that claim
+  // would (#218), so the operator reads an attended stage `runnable`.
+  let credential;
+  try {
+    credential = resolveCliCredential();
+  } catch (e) {
+    emit(ctx, { error: `${e instanceof Error ? e.message : String(e)}. Nothing was recorded.` });
+    return EX_RUNTIME;
+  }
+  const operatorKey = credential.operatorKey;
   const pipeline = pipelineFor(ctx, args, parsed, pipelineName);
   if (typeof pipeline === "number") return pipeline;
   // Only status reads a series episode's stages from its files: the bridge loads the composer, which nothing else here needs.
@@ -355,7 +365,7 @@ async function cmdStatus(ctx: CliContext, args: string[]): Promise<number> {
     ctx.logger.warn(`this episode's stages are read from its files, but the studio's reader could not be loaded (${unloaded}): showing the journal's`);
   }
   const service = makeService(args, ttl.value, operatorKey);
-  const status = await service.status(parsed, pipeline);
+  const status = await service.status(parsed, pipeline, { principal: credential.principal });
   if (!status.ok) {
     emit(ctx, { error: `${status.error.code}: ${status.error.message}` });
     return exitCodeFor(status.error);
@@ -560,10 +570,33 @@ async function cmdBudget(ctx: CliContext, args: string[]): Promise<number> {
 
 async function cmdValidate(ctx: CliContext, args: string[]): Promise<number> {
   if (args.length < 1) {
-    emit(ctx, { error: "Usage: vpr validate <pipeline|snapshot> [path]" });
+    emit(ctx, { error: "Usage: vpr validate <pipeline|snapshot|library> [path]" });
     return EX_USAGE;
   }
   const type = args[0];
+
+  // The library's pipeline manifests no unit reads (#253, ADR-0066): asked
+  // by `validate library`, and said beside a pipeline's validation. A walk
+  // of the whole library, so here and at the gateway's start only.
+  const misplaced = async () => {
+    const root = libraryFrom(args);
+    return root ? misplacedPipelineWarnings(await misplacedPipelines(root)) : [];
+  };
+
+  if (type === "library") {
+    if (!libraryFrom(args)) {
+      emit(ctx, { error: "vpr validate library needs the library: --library <path> or AVG_LIBRARY_ROOT" });
+      return EX_USAGE;
+    }
+    const warnings = await misplaced();
+    emit(ctx, {
+      message: warnings.length === 0
+        ? "Every pipeline manifest of the library is where it is read"
+        : `${warnings.length} pipeline manifest(s) are not read:\n${warnings.join("\n")}`,
+      warnings,
+    });
+    return EX_OK;
+  }
 
   if (type === "pipeline") {
     if (!args[1]) {
@@ -577,15 +610,19 @@ async function cmdValidate(ctx: CliContext, args: string[]): Promise<number> {
     }
     try {
       resolveSettings({ channel: emptyLayer(), series: emptyLayer(), episode: emptyLayer() });
-      const loader = makeLoader(args);
+      const loader = makeLoader(args, parsed);
       const pipelineId = pipelineFor(ctx, args, parsed, extractPipeline(args).pipeline);
       if (typeof pipelineId === "number") return pipelineId;
       const pipeline = await resolvePipeline(loader, pipelineId);
+      const warnings = await misplaced();
       emit(ctx, {
-        message: "Pipeline validation passed",
+        message: warnings.length === 0
+          ? "Pipeline validation passed"
+          : `Pipeline validation passed; ${warnings.length} pipeline manifest(s) of the library are not read:\n${warnings.join("\n")}`,
         valid: true,
         name: pipeline.name,
         stages: pipeline.stages.length,
+        ...(warnings.length > 0 ? { warnings } : {}),
       });
       return EX_OK;
     } catch (e) {
@@ -594,7 +631,7 @@ async function cmdValidate(ctx: CliContext, args: string[]): Promise<number> {
     }
   }
 
-  emit(ctx, { error: `Unknown validation type: ${type}. Valid: pipeline, snapshot` });
+  emit(ctx, { error: `Unknown validation type: ${type}. Valid: pipeline, snapshot, library` });
   return EX_USAGE;
 }
 
@@ -1491,10 +1528,11 @@ function makeService(args: string[], leaseTtlMs: number, operatorKey: string | n
  * Composed from the same two inputs `makeService` passes, so the CLI cannot
  * read one pipeline while the service runs another.
  */
-function serviceLoader(args: string[]): PipelineLoader {
+function serviceLoader(args: string[], unit: { channel: string; series: string; episode: string }): PipelineLoader {
   return createDefaultLoader(
     libraryFrom(args) || ".",
     builtinPipelines(),
+    unit,
   ) as unknown as PipelineLoader;
 }
 
@@ -1663,6 +1701,8 @@ function outcomeFields(outcome: StageOutcome): Record<string, unknown> {
     stage: outcome.stageId,
     status: outcome.status,
     ...(outcome.reason ? { reason: outcome.reason } : {}),
+    ...(outcome.reasonCode ? { reasonCode: outcome.reasonCode } : {}),
+    ...(outcome.claimKind ? { claimKind: outcome.claimKind } : {}),
     ...(outcome.outputs.length > 0 ? { outputs: outcome.outputs } : {}),
     ...(outcome.leaseId ? { leaseId: outcome.leaseId } : {}),
     ...(outcome.expiresAt ? { expiresAt: outcome.expiresAt } : {}),
@@ -1675,7 +1715,7 @@ async function cmdRun(ctx: CliContext, args: string[]): Promise<number> {
   const { pipeline: pipelineName, remaining } = extractPipeline(args);
   const pathArg = positionalArgs(remaining)[0];
   if (!pathArg) {
-    emit(ctx, { error: "Usage: vpr run <channel>/<series>/<episode> [--stage <id>] [--pipeline <name>] [--dry-run]" });
+    emit(ctx, { error: "Usage: vpr run <channel>/<series>/<episode> [--stage <id> [--rerun]] [--pipeline <name>] [--dry-run]" });
     return EX_USAGE;
   }
   const parsed = parsePath(pathArg);
@@ -1685,6 +1725,8 @@ async function cmdRun(ctx: CliContext, args: string[]): Promise<number> {
   }
   const stageIdx = remaining.indexOf("--stage");
   const stage = stageIdx >= 0 ? remaining[stageIdx + 1] : undefined;
+  // A completed stage named with --stage runs again only with --rerun (#235).
+  const rerun = remaining.includes("--rerun");
 
   const ttl = claimTtlMs();
   if (!ttl.ok) {
@@ -1713,6 +1755,7 @@ async function cmdRun(ctx: CliContext, args: string[]): Promise<number> {
     ...(stage ? { stage } : {}),
     dryRun: ctx.dryRun,
     principal: credential.principal,
+    ...(rerun ? { rerun: true } : {}),
   });
 
   if (!claimed.ok) {
@@ -1789,7 +1832,7 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
   if (positional.length < 2) {
     emit(ctx, {
       error: "Usage: vpr complete <channel>/<series>/<episode> <stage-id> " +
-        "[--lease <id>] --outputs <path>[,<path>...] | --failed [--error <message>]",
+        "[--lease <id>] --outputs <path>[,<path>...] | --failed [--error <message>] | --lease <id> --release [--reason <message>]",
     });
     return EX_USAGE;
   }
@@ -1807,11 +1850,21 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
     return i >= 0 ? remaining[i + 1] : undefined;
   };
   const failed = remaining.includes("--failed");
+  // Giving the claim back is not a failure (#237): the retry limit does not count it.
+  const released = remaining.includes("--release");
   const outputs = flag("--outputs")?.split(",").map((s) => s.trim()).filter(Boolean) ?? [];
 
-  if (!failed && outputs.length === 0) {
+  if (failed && released) {
+    emit(ctx, { error: "--failed and --release say two things: a claim is either given back or reported failed" });
+    return EX_USAGE;
+  }
+  if (released && !flag("--lease")) {
+    emit(ctx, { error: "--release gives a claim back to its holder only: name it with --lease <id>, the id its claim printed" });
+    return EX_USAGE;
+  }
+  if (!failed && !released && outputs.length === 0) {
     emit(ctx, {
-      error: "--outputs is required: name the files you wrote, or pass --failed. " +
+      error: "--outputs is required: name the files you wrote, or pass --failed, or --release to give the claim back. " +
         "The performer is the only party that knows what it produced.",
     });
     return EX_USAGE;
@@ -1827,11 +1880,13 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
   const service = makeService(args, ttl.value, operatorKey);
 
   if (ctx.dryRun) {
-    return completeDryRun(ctx, service, args, parsed, pipeline, stageId, failed, outputs);
+    return completeDryRun(ctx, service, args, parsed, pipeline, stageId, failed, outputs, released);
   }
 
   const done = await service.complete(parsed, pipeline, stageId, {
-    ...(failed ? { failed: true, error: flag("--error") } : { outputs }),
+    ...(released
+      ? { released: true, ...(flag("--reason") ? { reason: flag("--reason") } : {}) }
+      : failed ? { failed: true, error: flag("--error") } : { outputs }),
     ...(flag("--lease") ? { leaseId: flag("--lease") } : {}),
   });
 
@@ -1852,9 +1907,11 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
 }
 
 /** Whether the manifest puts this stage behind a review. */
-async function declaresReview(args: string[], pipeline: string, stageId: string): Promise<boolean> {
+async function declaresReview(
+  args: string[], ref: { channel: string; series: string; episode: string }, pipeline: string, stageId: string,
+): Promise<boolean> {
   try {
-    const resolved = await resolvePipeline(serviceLoader(args), pipeline);
+    const resolved = await resolvePipeline(serviceLoader(args, ref), pipeline);
     const stage = resolved?.stages.find((st) => st.definition.id === stageId);
     return stage ? stage.definition.gates.review !== "none" : false;
   } catch {
@@ -1893,6 +1950,7 @@ async function completeDryRun(
   stageId: string,
   failed: boolean,
   outputs: string[],
+  released = false,
 ): Promise<number> {
   const status = await service.status(ref, pipeline);
   if (!status.ok) {
@@ -1923,6 +1981,9 @@ async function completeDryRun(
       reason: `"${stageId}" has no open claim to complete`,
     });
   }
+  if (released) {
+    return would("released", `Would give back the claim on "${stageId}"; its retry limit does not count it`);
+  }
   if (failed) {
     return would("failed", `Would record "${stageId}" as failed and release its claim`);
   }
@@ -1932,7 +1993,7 @@ async function completeDryRun(
   // said `completed` would mispredict exactly the stages a person is waiting
   // on. The manifest is the only place that says which those are, so it is
   // read rather than guessed.
-  const needsReview = await declaresReview(args, pipeline, stageId);
+  const needsReview = await declaresReview(args, ref, pipeline, stageId);
   return would(
     needsReview ? "awaiting_review" : "completed",
     `Would complete "${stageId}" with ${outputs.length} output(s)` +
@@ -1947,9 +2008,9 @@ const COMMANDS: Record<string, CliCommand> = {
   init: { name: "init", description: "Initialize a new episode workspace", usage: "vpr init <channel>/<series>/<episode> [--json] [--dry-run]", examples: ["vpr init my-channel/my-series/ep001"], run: cmdInit },
   resolve: { name: "resolve", description: "Resolve settings and create an immutable pipeline snapshot", usage: "vpr resolve <channel>/<series>/<episode> [--pipeline <name>] [--json]", examples: ["vpr resolve my-channel/my-series/ep001 --json", "vpr resolve my-channel/my-series/ep001 --pipeline fairy-tale-adaptation"], run: cmdResolve },
   status: { name: "status", description: "Show each stage's state as the journal records it", usage: "vpr status <channel>/<series>/<episode> [--pipeline <name>] [--json]", examples: ["vpr status my-channel/my-series/ep001", "vpr status my-channel/my-series/ep001 --pipeline fairy-tale-adaptation"], run: cmdStatus },
-  validate: { name: "validate", description: "Validate pipeline DAG or snapshot integrity", usage: "vpr validate <pipeline|snapshot> [path] [--json]", examples: ["vpr validate pipeline my-channel/my-series/ep001"], run: cmdValidate },
-  run: { name: "run", description: "Claim the next runnable stage for a performer", usage: "vpr run <channel>/<series>/<episode> [--stage <id>] [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr run my-channel/my-series/ep001", "vpr run my-channel/my-series/ep001 --dry-run"], run: cmdRun },
-  complete: { name: "complete", description: "Close a claimed stage with the outputs it produced", usage: "vpr complete <channel>/<series>/<episode> <stage-id> [--lease <id>] --outputs <path>[,<path>] | --failed [--error <msg>]", examples: ["vpr complete my-channel/my-series/ep001 brief --lease l-7 --outputs artifacts/brief.md", "vpr complete my-channel/my-series/ep001 brief --failed --error 'the model refused'"], run: cmdComplete },
+  validate: { name: "validate", description: "Validate pipeline DAG or snapshot integrity", usage: "vpr validate <pipeline|snapshot|library> [path] [--json]", examples: ["vpr validate pipeline my-channel/my-series/ep001", "vpr validate library --library ./library"], run: cmdValidate },
+  run: { name: "run", description: "Claim the next runnable stage for a performer", usage: "vpr run <channel>/<series>/<episode> [--stage <id> [--rerun]] [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr run my-channel/my-series/ep001", "vpr run my-channel/my-series/ep001 --dry-run", "vpr run my-channel/my-series/ep001 --stage brief --rerun"], run: cmdRun },
+  complete: { name: "complete", description: "Close a claimed stage with the outputs it produced", usage: "vpr complete <channel>/<series>/<episode> <stage-id> [--lease <id>] --outputs <path>[,<path>] | --failed [--error <msg>] | --lease <id> --release [--reason <msg>]", examples: ["vpr complete my-channel/my-series/ep001 brief --lease l-7 --outputs artifacts/brief.md", "vpr complete my-channel/my-series/ep001 brief --failed --error 'the model refused'", "vpr complete my-channel/my-series/ep001 brief --lease l-7 --release --reason 'taking it myself'"], run: cmdComplete },
   // The usage line lists every mode the command accepts. `rerun-affected-downstream`
   // used to reach a deliberate refusal here (avg-33r, before staleness
   // propagation existed); avg-qr4.3 task 9 gave the service a `StalenessReport`

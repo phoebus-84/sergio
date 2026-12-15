@@ -34,6 +34,12 @@
           "$ref": "#/$defs/StageTakeSelected"
         },
         {
+          "$ref": "#/$defs/ReviewRequested"
+        },
+        {
+          "$ref": "#/$defs/ReviewAnswered"
+        },
+        {
           "$ref": "#/$defs/CutChanged"
         },
         {
@@ -358,6 +364,102 @@
         "locked": {
           "type": "boolean",
           "description": "The operator chose it: a later attempt is kept as a candidate and does not replace it."
+        },
+        "episode": {
+          "type": "string",
+          "description": "The unit's last position alone, as a stage's event carries it."
+        }
+      }
+    },
+    "ReviewRequestedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "stageId",
+        "at",
+        "origin",
+        "episode"
+      ],
+      "description": "A review of a stage was asked for (#209): an `approval-requested` record was added to the unit's journal, by the stage's own gate when it completed (`policy`), by the agent, or by a person. Read when the unit's journal changes, as a stage's state is. A unit read for the first time since the gateway started says the last review record of each of its stages.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "stageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The stage, as the unit's pipeline names it."
+        },
+        "at": {
+          "type": "string",
+          "minLength": 1,
+          "description": "When it was asked, as the record says (ISO-8601)."
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "human",
+            "agent",
+            "policy"
+          ],
+          "description": "Who asked."
+        },
+        "note": {
+          "type": "string",
+          "description": "What the request says; absent when it says nothing."
+        },
+        "episode": {
+          "type": "string",
+          "description": "The unit's last position alone, as a stage's event carries it."
+        }
+      }
+    },
+    "ReviewAnsweredData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "stageId",
+        "decision",
+        "at",
+        "origin",
+        "episode"
+      ],
+      "description": "A review of a stage was answered (#209): an `approval-granted` or `approval-rejected` record was added to the unit's journal. Said whether or not the stage's state moved: a rejection leaves it `awaiting_review`. The record as written: the gate verifies a person's decision against the operator's key, and the stage's state (`stage.*`) is what it concluded.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "stageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The stage, as the unit's pipeline names it."
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "rejected"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "minLength": 1,
+          "description": "When it was answered, as the record says (ISO-8601)."
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "human",
+            "agent",
+            "policy"
+          ],
+          "description": "Who answered."
+        },
+        "note": {
+          "type": "string",
+          "description": "What the answer says; a rejection's reason. Absent when it says nothing."
         },
         "episode": {
           "type": "string",
@@ -1583,6 +1685,90 @@
         },
         "data": {
           "$ref": "#/$defs/TakeSelectedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as a stage's event carries it; data.unit is the key."
+        }
+      }
+    },
+    "ReviewRequested": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `review.requested`: a review of a stage was asked for (#209).",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "review.requested"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ReviewRequestedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as a stage's event carries it; data.unit is the key."
+        }
+      }
+    },
+    "ReviewAnswered": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `review.answered`: a review of a stage was answered, approved or rejected (#209).",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "review.answered"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ReviewAnsweredData"
         },
         "episodeSlug": {
           "type": "string",

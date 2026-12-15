@@ -1186,5 +1186,33 @@
         "progress": null
       }
     }
+  ],
+  "ReviewsWaiting": [
+    {
+      "waiting": [
+        {
+          "unit": "lighthouse/010-shore/_",
+          "ref": { "channel": "lighthouse", "series": "010-shore", "episode": "_" },
+          "level": "scene",
+          "stageId": "direction",
+          "name": "Scene Direction",
+          "outputArtifacts": ["artifacts/scene-direction.md"],
+          "request": { "at": "2026-12-10T10:00:00.000Z", "origin": "policy", "note": "\"direction\" declares human review" },
+          "rejection": { "at": "2026-12-10T10:05:00.000Z", "origin": "human", "note": "the coverage is thin" }
+        },
+        {
+          "unit": "lighthouse/010-shore/020-gull",
+          "ref": { "channel": "lighthouse", "series": "010-shore", "episode": "020-gull" },
+          "level": "shot",
+          "stageId": "take",
+          "name": "Take",
+          "outputArtifacts": [],
+          "request": null,
+          "rejection": null
+        }
+      ],
+      "unread": [{ "unit": "lighthouse/030-cliff/_", "reason": "pipeline \"film-scene-x\" not found" }]
+    },
+    { "waiting": [], "unread": [] }
   ]
 }

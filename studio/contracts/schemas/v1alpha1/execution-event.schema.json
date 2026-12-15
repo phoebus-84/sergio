@@ -154,6 +154,19 @@
         "durationMs": { "type": "integer", "minimum": 0 }
       }
     },
+    "StageReleased": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A claim given back by whoever held it (#237): its attempt closes as released, which the retry limit does not count, and the stage is left as it was before the claim. Written in place of a stage-failed for work that did not fail.",
+      "required": ["stageId", "leaseId", "attemptNumber"],
+      "properties": {
+        "stageId": { "type": "string", "minLength": 1 },
+        "leaseId": { "type": "string", "minLength": 1 },
+        "attemptNumber": { "type": "integer", "minimum": 1 },
+        "reason": { "type": "string", "minLength": 1, "description": "Why it was given back, when the holder said." },
+        "durationMs": { "type": "integer", "minimum": 0 }
+      }
+    },
     "AttemptRecorded": {
       "type": "object",
       "additionalProperties": false,

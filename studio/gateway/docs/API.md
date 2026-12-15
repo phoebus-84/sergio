@@ -138,7 +138,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | Channel | Types |
 |---|---|
 | `workspace` | `connected`, `file-changed`, `artifact-written` |
-| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; with Pi, `state-changed` and Pi's own events as Pi sent them; with Claude, `session-ready`, `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with `backend: "claude"` |
 | `adapter` | `pi-stderr` |
@@ -176,7 +176,20 @@ That reading is an ordinary one: it says any transition it finds.
 or not its state moved (#244): when a person or the agent chooses one
 through `POST …/stages/:stage/select`, and also with every completion that
 selects its own take (`origin: "policy"`, `previousAttempt: null` for a
-stage's first). Making a film, a scene or a shot publishes no event of its
+stage's first).
+
+`review.requested` (`unit`, `stageId`, `at`, `origin`, `note?`) and
+`review.answered` (the same with `decision`, `approved` or `rejected`) are
+new (#209): a client kept no list of what waits for a person, and learnt of
+a rejection by nothing, since a rejected stage stays `awaiting_review` and
+only its `stateReason` changes. They are read with a unit's stages, from the
+review records its journal gains (`approval-requested`, `approval-granted`,
+`approval-rejected`, whoever wrote them: the stage's own gate when it
+completes, `origin: "policy"`, the agent, a person through `…/approve`,
+`…/reject` or `vpr`), one event per record, in order. They say the record as
+written; whether a person's decision holds is the gate's, and the stage's
+`stage.*` event says what it concluded. A unit read for the first time since
+the start says the last record of each of its stages. Making a film, a scene or a shot publishes no event of its
 own: its files' `file-changed` say it.
 
 `file-changed` (#231) has `unit`, the key of the unit the path is in (absent
@@ -223,6 +236,7 @@ receives to it with `validateLibraryAnswer` from
 | `GET /api/channels/:channel/series/:series/episodes/:episode` | `EpisodeDetailAnswer`: an episode or a film's unit in detail; `200 null` for one that is not there |
 | `GET /api/films` | `FilmList` |
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
+| `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the stage's last answer when it is a rejection and no work was completed or take selected for the stage since, so the rejection of the work under review, standing through a request asked again with no new work; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
 
 ### Films (authenticated)
 
@@ -239,6 +253,7 @@ works on a film's unit.
 | `GET /api/film-formats` · `GET /api/cut-effects` | The delivery formats a film can choose · the picture and sound effects a cut can use, with their parameters |
 | `POST /api/films/:film/scenes` · `POST /api/films/:film/scenes/:scene/shots` | Create a scene · a shot |
 | `GET /api/films/:film/tree` | The film in running order: every scene and shot with its manifest, its cut, where its renders stand, what to do next, and the render in progress |
+| `GET /api/films/:film/reviews/waiting` | What waits for a person's review in the film, with the request and the last rejection of each stage (#209); kept current by `review.requested`, `review.answered` and the stages' events |
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry |
 | `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
@@ -351,6 +366,80 @@ been modified since last read", expectedRevision, currentRevision, path }`
 and wrote a file gone since it was read; `PUT {level}/files` and the restore
 had the two revisions only in `message`. The channel's and the series' `PUT
 …/file/*` took no `If-Match` at all, and answered with `text/plain`.
+
+### A unit's pipeline (authenticated)
+
+A unit's stages are read and moved under
+`/api/channels/:channel/series/:series/episodes/:episode` (a film's unit with
+`_` for a level itself): `GET …/status`, `…/journal`, `…/takes`, and `POST
+…/stages/:stage/claim`, `…/complete`, `…/approve`, `…/reject`, `…/select`,
+`…/execute`. Their answers have no schema in `@studio/contracts` yet (#195).
+
+`GET …/status` answers `{ ok, data: { pipeline, source, stages } }`, each
+stage as a claim by the caller would see it (#218): with the operator's key, a
+stage that declares `autopilot: false` and has nothing else holding it reads
+`runnable`; with the gateway's token (the agent's) it reads `blocked` by
+attendance. It used to answer for the agent whoever asked. Beside the
+sentence `stateReason`, a stage carries:
+
+- `stateReasonCode`, what holds it: `dependencies` (a stage it depends on
+  has not completed), `attendance` (a person has to take it), `review` (a
+  review is outstanding, on a stage it depends on or on its own work, or the
+  review gate could not be asked), `budget` (no budget guard, or the guard
+  refuses), `stale` (what it was built on changed after it ran),
+  `retry-limit` (a failed stage that may not be retried). Absent when
+  nothing holds it, and when the stages follow a series episode's files
+  (`source: "files"`).
+- `attended: true` on a stage that declares `autopilot: false`, whoever asks.
+
+A failed stage keeps the state `failed`, and carries the code a claim by the
+caller would be refused with: to the agent, `attendance` for an attended
+stage; to whoever asks, `budget` when the budget guard refuses its next
+attempt, and `retry-limit` at its limit.
+
+A claim's `blocked` outcome carries the same code as `reasonCode` when its
+refusal is one of these.
+
+**The event stream reads stages as the agent sees them**, whoever listens:
+an operator's client reads an attended stage `runnable` from `/status` and
+`blocked` in its `stage.*` event (`newState`), and an event says nothing when
+the stage moves only for the operator. Read `/status` for what the operator
+may do; take an event as the sign to read it again.
+
+A claim (`…/claim`) or a run (`…/stages/:stage/execute`) of a stage that has
+completed, or waits for its review, is refused unless the body says `rerun:
+true` (#235): the outcome is `blocked` with `reasonCode: "completed"` (for a
+stale stage, `reasonCode: "stale"`, as `/status` says it, with a sentence
+saying a rerun brings it up to date), and nothing is leased or written. It used to reset the stage and run it again,
+dry run included. A dry run (`would-run`) and a claim (`claimed`) say what the
+claim is as `claimKind`: `first`, `retry` (the stage failed, or its claim
+lapsed; a claim given back is not a try, so a stage whose only claims were
+given back is `first`) or `rerun`; `status` says the same of each stage as `claimKind`
+(absent while it runs). A failed stage at its retry limit reads `failed` with
+`stateReasonCode: "retry-limit"` and the claim's sentence, and its claim is
+`blocked` with the same code.
+
+A take whose files are no longer as recorded (#232): `GET …/takes` gives each
+stage's `drifted` (the paths, as before) and `drift`, the same files each with
+its `kind`, `changed` (its bytes differ) or `missing` (it cannot be read); it
+hashes every file. `GET …/status` gives the stage's `take.drift` in the same
+shape when there is any, found cheaply enough to poll: each file is stat-ed,
+and hashed only when it was modified after the take was recorded or selected
+(an edit that sets its time back before then is seen by `…/takes` alone). No
+event of its own says a drift: the edit's `file-changed`, which names its
+`unit`, is when to read the status again.
+
+`POST …/stages/:stage/complete` with `{ leaseId, released: true, reason? }`
+gives a claim back when nothing failed (#237): the outcome is `released`, the
+journal records `stage-released`, the stage is left as it was before the
+claim (`pending` for a first run, `completed` for a rerun, `failed` for a
+retry), and the stage's retry limit does not count it. `{ failed: true }`
+still records a failure, which counts. A release needs the claim's
+`leaseId` (a body with none is `400`, a wrong one `blocked`); the id is not a
+secret from a holder of the gateway's token, since the refusal of a wrong one
+names the open claim's (#216). A gateway from before #237 reads a
+`stage-released` it does not know as an attempt left open, failed once its
+lease lapses.
 
 ### A unit's session with the agent (authenticated)
 

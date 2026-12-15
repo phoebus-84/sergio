@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -109,7 +109,7 @@ describe("vpr approve / vpr reject", () => {
    * `review: none` — that stage IS the mastered narration, not a checkpoint
    * on it. These tests need a stage a human decision actually applies to, so
    * this shadows the built-in under the same pipeline id at the library
-   * root, which `createDefaultLoader` scans without needing
+   * root's `pipelines/`, which `createDefaultLoader` reads without needing
    * `AVG_BUILTIN_PIPELINES` at all.
    */
   async function writeReviewedNarrationPipeline(root: string) {
@@ -630,6 +630,35 @@ describe("vpr run / vpr complete", () => {
     });
   });
 
+  describe("vpr validate names the pipeline manifests no unit reads (#253)", () => {
+    it("lists each with the folder to move it to, and validates a pipeline beside them", async () => {
+      const { root, dir } = await episodeFixture();
+      const own = {
+        pipeline: {
+          id: "own", version: "1.0.0", description: "kept in the episode",
+          stages: [{ id: "brief", name: "Brief", type: "editorial", description: "Brief", inputs: [], outputs: [],
+            gates: { autopilot: true, review: "none", retry_on_failure: 0 }, depends_on: [] }],
+        },
+      };
+      await writeFile(path.join(dir, "own.yaml"), JSON.stringify(own));
+
+      const library = vpr(["validate", "library", "--library", root, "--json"]);
+      expect(library.status).toBe(0);
+      expect(library.json().warnings).toEqual([
+        `pipeline "own" in ${path.join("childrens", "series", "fairy-tales", "episodes", "ep", "own.yaml")} is not read: ` +
+        `a library's pipelines are read from pipelines/ folders only (ADR-0066); move it to ${path.join("childrens", "series", "fairy-tales", "pipelines")}/`,
+      ]);
+
+      const pipeline = vpr(["validate", "pipeline", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      expect(pipeline.status).toBe(0);
+      expect(pipeline.json()).toMatchObject({ valid: true, warnings: [expect.stringContaining('pipeline "own"')] });
+
+      await mkdir(path.join(root, "childrens", "series", "fairy-tales", "pipelines"), { recursive: true });
+      await rename(path.join(dir, "own.yaml"), path.join(root, "childrens", "series", "fairy-tales", "pipelines", "own.yaml"));
+      expect(vpr(["validate", "library", "--library", root, "--json"]).json().warnings).toEqual([]);
+    });
+  });
+
   describe("vpr complete closes a claim", () => {
     it("records the outputs the performer names", async () => {
       const { root, dir } = await episodeFixture();
@@ -671,6 +700,20 @@ describe("vpr run / vpr complete", () => {
 
       expect(result.status).toBe(1);
       expect(result.json().error).toMatch(/--outputs/);
+    });
+
+    it("gives a claim back only with the lease it names (#237)", async () => {
+      const { root, dir } = await episodeFixture();
+      const leaseId = vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]).json().leaseId;
+
+      const anonymous = vpr(["complete", "childrens/fairy-tales/ep", "brief", "--release", "--library", root, "--json"]);
+      expect(anonymous.status).toBe(1);
+      expect(anonymous.json().error).toMatch(/--lease/);
+
+      const given = vpr(["complete", "childrens/fairy-tales/ep", "brief", "--lease", leaseId, "--release", "--library", root, "--json"]);
+      expect(given.status).toBe(0);
+      expect(given.json().status).toBe("released");
+      expect((await readJournal(dir)).map((e) => e.type)).toEqual(["stage-leased", "stage-started", "stage-released"]);
     });
 
     it("records a reported failure", async () => {
@@ -1155,7 +1198,8 @@ describe("vpr takes / vpr select (avg-qr4.6)", () => {
     const dir = path.join(root, "childrens", "series", "fairy-tales", "episodes", "ep");
     await mkdir(path.join(dir, "artifacts"), { recursive: true });
     for (const text of ["first brief", "second brief"]) {
-      vpr(["run", EP, "--stage", "brief", "--library", root, "--json"]);
+      // The second claim of a completed stage is a rerun, asked for (#235).
+      vpr(["run", EP, "--stage", "brief", "--rerun", "--library", root, "--json"]);
       await writeFile(path.join(dir, "artifacts/brief.md"), text);
       const done = vpr(["complete", EP, "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
       expect(done.json().status).toBe("completed");

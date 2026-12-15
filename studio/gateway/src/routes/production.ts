@@ -13,6 +13,9 @@ import type { RerunMode } from "@studio/runtime";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { isName, unitFolder } from "../agent/session-record.js";
+import { FilmError, existingUnitDir, filmUnit, levelOf, listScenes, listShots, sceneUnit, shotUnit, unitKey, unitOf } from "@studio/film";
+import type { ReviewsWaiting, WaitingReview } from "../contracts/types.js";
+import { readReviewRecords, readStandingRejections, type UnitReviewRecord } from "../runtime/reviews.js";
 
 /** A single execute call advances at most this many stages before returning. */
 const MAX_STAGES_PER_EXECUTE = 20;
@@ -222,7 +225,9 @@ export function registerProductionRoutes(
   // ── Execute stage ─────────────────────────────────────────────────────────
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/execute", {
     schema: {
-      description: "Execute a single pipeline stage.",
+      description:
+        "Execute a single pipeline stage. A stage that has completed (or waits for its review) " +
+        "runs again only with rerun: true; without it the outcome is blocked, reasonCode completed.",
       tags: ["production"],
       params: {
         type: "object",
@@ -238,18 +243,23 @@ export function registerProductionRoutes(
         type: "object",
         properties: {
           dryRun: { type: "boolean", default: false },
+          rerun: {
+            type: "boolean",
+            default: false,
+            description: "Run a stage that has completed, or waits for its review, again. Without it such a stage is refused (#235).",
+          },
         },
       },
     },
   }, async (request) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { dryRun } = request.body as { dryRun?: boolean };
+    const { dryRun, rerun } = request.body as { dryRun?: boolean; rerun?: boolean };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
     const outcome = await service.run(ref, pipeline, {
-      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent",
+      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
     });
 
     // `ok` means the service reached a verdict. A `blocked` outcome is
@@ -269,7 +279,9 @@ export function registerProductionRoutes(
       description:
         "Lease a stage and record that it has started, for a performer that is not this process. " +
         "The caller must close it with the matching complete call, passing back the leaseId this " +
-        "returns; an abandoned claim expires on its own.",
+        "returns; an abandoned claim expires on its own. A stage that has completed (or waits for " +
+        "its review) is claimed again only with rerun: true; without it the outcome is blocked, " +
+        "reasonCode completed. A dry run and a claim say claimKind: first, retry or rerun.",
       tags: ["production"],
       params: {
         type: "object",
@@ -285,18 +297,23 @@ export function registerProductionRoutes(
         type: "object",
         properties: {
           dryRun: { type: "boolean", default: false },
+          rerun: {
+            type: "boolean",
+            default: false,
+            description: "Run a stage that has completed, or waits for its review, again. Without it such a stage is refused (#235).",
+          },
         },
       },
     },
   }, async (request) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { dryRun } = request.body as { dryRun?: boolean };
+    const { dryRun, rerun } = request.body as { dryRun?: boolean; rerun?: boolean };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
     const outcome = await service.claim(ref, pipeline, {
-      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent",
+      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
     });
     return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
   });
@@ -334,6 +351,14 @@ export function registerProductionRoutes(
           leaseId: { type: "string" },
           failed: { type: "boolean", default: false },
           error: { type: "string" },
+          released: {
+            type: "boolean",
+            default: false,
+            description:
+              "Give the claim back without the work having failed (#237): the stage is left as it " +
+              "was before the claim, and its retry limit does not count it. Needs no outputs.",
+          },
+          reason: { type: "string", description: "Why the claim is given back." },
         },
       },
     },
@@ -341,7 +366,7 @@ export function registerProductionRoutes(
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
     const body = (request.body ?? {}) as {
-      outputs?: string[]; leaseId?: string; failed?: boolean; error?: string;
+      outputs?: string[]; leaseId?: string; failed?: boolean; error?: string; released?: boolean; reason?: string;
     };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
@@ -349,10 +374,10 @@ export function registerProductionRoutes(
     // A completion with neither outputs nor a failure report is the caller
     // asking the gateway to infer which files count, which is the inference
     // this whole path exists to remove.
-    if (!body.failed && (body.outputs ?? []).length === 0) {
+    if (!body.failed && !body.released && (body.outputs ?? []).length === 0) {
       throw new GatewayError({
         code: ErrorCode.VALIDATION,
-        message: "outputs is required: name the files the performer wrote, or set failed",
+        message: "outputs is required: name the files the performer wrote, or set failed, or released to give the claim back",
       });
     }
 
@@ -379,7 +404,9 @@ export function registerProductionRoutes(
 
     const service = serviceFor(request);
     const outcome = await service.complete(ref, pipeline, stageId, {
-      ...(body.failed ? { failed: true, error: body.error } : { outputs: body.outputs }),
+      ...(body.released
+        ? { released: true, ...(body.failed ? { failed: true } : {}), ...(body.reason ? { reason: body.reason } : {}) }
+        : body.failed ? { failed: true, error: body.error } : { outputs: body.outputs }),
       leaseId: body.leaseId,
     });
     return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
@@ -454,7 +481,10 @@ export function registerProductionRoutes(
   // ── Status ────────────────────────────────────────────────────────────────
   app.get("/api/channels/:channel/series/:series/episodes/:episode/status", {
     schema: {
-      description: "Show pipeline status, stages, and projections.",
+      description:
+        "Show pipeline status, stages, and projections, as a claim by the caller would see them: " +
+        "a stage that declares autopilot: false reads runnable to the operator and blocked by " +
+        "attendance to the agent.",
       tags: ["production"],
       params: {
         type: "object",
@@ -471,7 +501,10 @@ export function registerProductionRoutes(
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
-    const status = await service.status(ref, pipeline);
+    // For who asks, as a claim is (#218): to the operator, a stage that
+    // declares `autopilot: false` and has nothing else holding it is
+    // `runnable`; to the agent's token it stays `blocked` by attendance.
+    const status = await service.status(ref, pipeline, { principal: request.principal ?? "agent" });
     if (!status.ok) return { ok: false, error: status.error };
     // The `data` envelope stays: the studio reads `res.data.stages`
     // (studio/web/src/lib/production-store.svelte.ts). Returning the
@@ -482,6 +515,82 @@ export function registerProductionRoutes(
     // `stateReason`, which is what a caller switches on.
     // `source`: whether the stages were read from the episode's files (a spec-driven series episode, avg-qwc) or the journal.
     return { ok: true, data: { pipeline: status.value.pipeline, source: status.value.source ?? "journal", stages: status.value.stages } };
+  });
+
+  // ── What waits for a review (#209) ───────────────────────────────────────
+  // A client that shows what waits for a person asked every unit's status in
+  // turn and matched the journal's approval records to its stages by hand.
+  // This reads them all, the film's, its scenes' and its shots', in running
+  // order, as the status route does (for the caller), and says beside each
+  // stage that waits the request it waits on and, when its last answer was a
+  // rejection, that rejection. `review.requested` and `review.answered` say
+  // when either changes.
+  app.get("/api/films/:film/reviews/waiting", {
+    schema: {
+      description:
+        "The stages of a film, its scenes and its shots that wait for a person's review: each with its unit, " +
+        "what it produced, the last request for its review and, when its last answer was a rejection, that rejection.",
+      tags: ["production"],
+      params: { type: "object", required: ["film"], properties: { film: { type: "string" } } },
+    },
+  }, async (request): Promise<ReviewsWaiting> => {
+    const { film } = request.params as { film: string };
+    let units: { channel: string; series: string; episode: string }[];
+    try {
+      unitOf(film);
+      existingUnitDir(options.libraryRoot, filmUnit(film));
+      units = [filmUnit(film)];
+      for (const { scene } of listScenes(options.libraryRoot, film).scenes) {
+        units.push(sceneUnit(film, scene));
+        for (const shot of listShots(options.libraryRoot, film, scene).order) units.push(shotUnit(film, scene, shot));
+      }
+    } catch (error) {
+      if (!(error instanceof FilmError)) throw error;
+      throw new GatewayError({
+        code: error.code === "bad-slug" ? ErrorCode.BAD_REQUEST : ErrorCode.UNIT_NOT_FOUND,
+        message: error.code === "bad-slug" ? error.message : `There is no film ${film} in the library.`,
+      });
+    }
+
+    const service = serviceFor(request);
+    const answer: ReviewsWaiting = { waiting: [], unread: [] };
+    const recordOf = (record: UnitReviewRecord | undefined) =>
+      record ? { at: record.at, origin: record.origin, note: record.note ?? null } : null;
+    for (const ref of units) {
+      const unit = unitKey(ref);
+      try {
+        const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
+        const status = await service.status(ref, pipeline, { principal: request.principal ?? "agent" });
+        if (!status.ok) {
+          answer.unread.push({ unit, reason: status.error.message });
+          continue;
+        }
+        const stages = status.value.stages.filter((s) => s.state === "awaiting_review");
+        if (stages.length === 0) continue;
+        const records = await readReviewRecords(options.libraryRoot, ref);
+        // The rejection of the work under review only: not one of earlier work
+        // since completed again or replaced by another take.
+        const rejections = await readStandingRejections(options.libraryRoot, ref);
+        for (const stage of stages) {
+          const own = records.filter((r) => r.stageId === stage.stageId);
+          const lastRequest = own.filter((r) => r.decision === "requested").at(-1);
+          const entry: WaitingReview = {
+            unit,
+            ref: { ...ref },
+            level: levelOf(ref),
+            stageId: stage.stageId,
+            name: stage.name || stage.stageId,
+            outputArtifacts: stage.outputArtifacts,
+            request: recordOf(lastRequest),
+            rejection: recordOf(rejections.get(stage.stageId)),
+          };
+          answer.waiting.push(entry);
+        }
+      } catch (error) {
+        answer.unread.push({ unit, reason: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return answer;
   });
 
   // ── Staleness ─────────────────────────────────────────────────────────────

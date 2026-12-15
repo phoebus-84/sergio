@@ -124,6 +124,8 @@ export {
   InMemoryPipelineLoader,
   FileSystemPipelineLoader,
   createDefaultLoader,
+  misplacedPipelines,
+  misplacedPipelineWarnings,
   declaredPipeline,
   defaultPipeline,
   pipelineOf,
@@ -139,6 +141,7 @@ export {
 } from "./pipeline/index.js";
 export type {
   DeclaredPipeline,
+  MisplacedPipeline,
   ResolveOptions,
   CapabilityRequest,
   ArtifactRef,
@@ -293,9 +296,9 @@ export {
 export type {
   BudgetReport,
   DispatchContext, StageDispatcher, BudgetGuard, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
-  OutcomeStatus, StageOutcome, StageStatusReport, StageState, EpisodeStatus,
+  OutcomeStatus, StageOutcome, StageStatusReport, StageState, StageReasonCode, ClaimKind, EpisodeStatus,
   ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict,
-  TakeSummary, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes,
+  TakeSummary, TakeDriftEntry, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes,
 } from "./execution/index.js";
 
 // Package version (kept in sync with package.json by convention)

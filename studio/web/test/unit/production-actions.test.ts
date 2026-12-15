@@ -343,3 +343,36 @@ describe("what an action reports back", () => {
     );
   });
 });
+
+describe("what a run asks for (#235)", () => {
+  // The service runs finished work again (a completed, stale or
+  // review-waiting stage) only when the request says `rerun: true`. The
+  // studio asks for it where the status says a claim would be a rerun
+  // (`claimKind`), and keeps no list of states of its own.
+  async function bodyOfRun(state: string, claimKind?: string) {
+    fetchJSON.mockResolvedValueOnce(statusOf(state, claimKind ? { claimKind } : {}));
+    await production.load(REF);
+    fetchJSON
+      .mockResolvedValueOnce({ ok: true, outcome: { stageId: "script", status: "completed", outputs: ["script.md"], durationMs: 1 } })
+      .mockResolvedValueOnce(statusOf("completed", { claimKind: "rerun" }));
+    await production.runStage("script");
+    const call = fetchJSON.mock.calls.find(([url]) => String(url).endsWith("/stages/script/execute"));
+    return JSON.parse(String(call![1].body));
+  }
+
+  it("asks for a rerun of finished, stale or review-waiting work", async () => {
+    expect(await bodyOfRun("completed", "rerun")).toEqual({ rerun: true });
+    fetchJSON.mockReset();
+    expect(await bodyOfRun("stale", "rerun")).toEqual({ rerun: true });
+    fetchJSON.mockReset();
+    expect(await bodyOfRun("awaiting_review", "rerun")).toEqual({ rerun: true });
+  });
+
+  it("asks for nothing more for a first run or a retry, or when the status says no kind", async () => {
+    expect(await bodyOfRun("runnable", "first")).toEqual({});
+    fetchJSON.mockReset();
+    expect(await bodyOfRun("failed", "retry")).toEqual({});
+    fetchJSON.mockReset();
+    expect(await bodyOfRun("completed")).toEqual({});
+  });
+});

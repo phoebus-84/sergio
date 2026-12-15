@@ -26,4 +26,7 @@
   {"name":"a Pi process in a state there is not","definition":"PiStateChanged","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/state","value":"asleep"}]},
   {"name":"a kind the gateway does not publish","definition":"Connected","base":0,"code":"unknown-event","patch":[{"op":"replace","path":"/type","value":"disconnected"}]},
   {"name":"a request to show what the browser cannot","definition":"UiRequest","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/action","value":"play-sound"}]}
+,
+  {"name":"an answer that says neither approved nor rejected","definition":"ReviewAnswered","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/decision","value":"requested"}]},
+  {"name":"a request that names no unit","definition":"ReviewRequested","base":0,"code":"required","patch":[{"op":"remove","path":"/data/unit"}]}
 ]

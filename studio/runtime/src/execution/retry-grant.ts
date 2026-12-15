@@ -5,13 +5,21 @@ import { planHashOf, verifyReceipt } from "@studio/contracts/src/receipt.mjs";
 import type { StageInstance } from "../engine/types.js";
 import type { ResolvedStage } from "../pipeline/types.js";
 
+/**
+ * What a grant is bound to: the last try and the number of the next.
+ *
+ * A claim given back (#237) is not a try: it is passed over, so it neither
+ * moves the binding nor uses the grant up. `nextAttempt` counts tries, which
+ * is the attempt number itself in a journal with no claim given back.
+ */
 export function retryBinding(stage: ResolvedStage, instance: StageInstance) {
-  const last = instance.attempts[instance.attempts.length - 1]!;
+  const tries = instance.attempts.filter((a) => a.outcome !== "released");
+  const last = tries[tries.length - 1]!;
   return {
     planHash: planHashOf(stage.definition),
     afterAttempt: last.number,
     afterLeaseId: last.leaseId,
-    nextAttempt: instance.attempts.length + 1,
+    nextAttempt: tries.length + 1,
   };
 }
 
@@ -20,7 +28,7 @@ export function currentRetryGrant(
   events: JournalEvent[], episode: string, stage: ResolvedStage,
   instance: StageInstance, key: string | null | undefined,
 ): JournalEvent | undefined {
-  if (!key || instance.status !== "failed" || !instance.attempts.length) return undefined;
+  if (!key || instance.status !== "failed" || !instance.attempts.some((a) => a.outcome !== "released")) return undefined;
   const expected = retryBinding(stage, instance);
   return events.find((event) => {
     if (event.type !== "stage-retry-granted" || event.actor !== "human") return false;

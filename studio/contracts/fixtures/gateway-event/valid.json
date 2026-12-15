@@ -220,6 +220,74 @@
       "episodeSlug": "pipeline-runtime-tour"
     }
   ],
+  "ReviewRequested": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800101-101-k3x9qa",
+      "channel": "pipeline",
+      "type": "review.requested",
+      "timestamp": "2026-12-10T10:01:01.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/_",
+        "stageId": "direction",
+        "at": "2026-12-10T10:00:00.000Z",
+        "origin": "policy",
+        "note": "\"direction\" declares human review",
+        "episode": "_"
+      },
+      "episodeSlug": "_"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800102-102-k3x9qa",
+      "channel": "pipeline",
+      "type": "review.requested",
+      "timestamp": "2026-12-10T10:01:02.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/_",
+        "stageId": "direction",
+        "at": "2026-12-10T10:02:00.000Z",
+        "origin": "agent",
+        "episode": "_"
+      },
+      "episodeSlug": "_"
+    }
+  ],
+  "ReviewAnswered": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800103-103-k3x9qa",
+      "channel": "pipeline",
+      "type": "review.answered",
+      "timestamp": "2026-12-10T10:01:03.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/_",
+        "stageId": "direction",
+        "decision": "rejected",
+        "at": "2026-12-10T10:05:00.000Z",
+        "origin": "human",
+        "note": "the coverage is thin",
+        "episode": "_"
+      },
+      "episodeSlug": "_"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800104-104-k3x9qa",
+      "channel": "pipeline",
+      "type": "review.answered",
+      "timestamp": "2026-12-10T10:01:04.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/_",
+        "stageId": "direction",
+        "decision": "approved",
+        "at": "2026-12-10T10:09:00.000Z",
+        "origin": "human",
+        "episode": "_"
+      },
+      "episodeSlug": "_"
+    }
+  ],
   "CutChanged": [
     {
       "schema": "gateway-event/v1alpha1",

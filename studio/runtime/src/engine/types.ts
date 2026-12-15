@@ -21,8 +21,8 @@ export interface StageAttempt {
   startedAt: string;
   /** When this attempt ended (if completed or failed). */
   endedAt?: string;
-  /** Outcome: succeeded, failed, or timed out. */
-  outcome?: "success" | "failure" | "timeout";
+  /** Outcome: succeeded, failed, timed out, or given back by its holder (#237). */
+  outcome?: "success" | "failure" | "timeout" | "released";
   /** Error details if failed. */
   error?: string;
   /** Whether this failure is retryable. */

@@ -30,6 +30,13 @@
 // state when the stage has no review gate, and is said as
 // `stage.take-selected` (#244).
 //
+// A review asked for or answered is said as `review.requested` or
+// `review.answered` (#209): the unit's review records are read with its
+// status, and each one added since the last reading is said, in order. A
+// rejection moves no state (the stage still waits for its review), so it was
+// said by nothing before. A unit's first reading outside priming says the
+// last review record of each of its stages, as it says its stages.
+//
 // It used to poll `RuntimeClient.status`, which shells out to `vpr status`,
 // and matched stages across polls with `previous.find(p => p.id === s.id)`.
 // The status report names its stages `stageId`, so `s.id` was `undefined` on
@@ -44,6 +51,7 @@ import type { WorkspaceWatcher } from "./watcher.js";
 import type { EpisodeRef } from "../runtime/client.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import type { ExecutionService } from "@studio/runtime";
+import { readReviewRecords, type UnitReviewRecord } from "../runtime/reviews.js";
 
 /** How long after a unit's journal last changed the interval keeps reading it. */
 const WATCH_FOR_MS = 30 * 60_000;
@@ -75,6 +83,8 @@ export interface EventPublisherOptions {
   operatorKey: string | null;
   /** How a unit's status is read; the execution service's by default. Given by tests that hold a reading. */
   readStatus?: (ref: EpisodeRef, pipeline: string) => ReturnType<ExecutionService["status"]>;
+  /** How a unit's review records are read; its journal's by default (#209). */
+  readReviews?: (ref: EpisodeRef) => Promise<UnitReviewRecord[]>;
 }
 
 /**
@@ -111,6 +121,9 @@ export class EventPublisher {
   private operatorKey: string | null;
   private readStatus: NonNullable<EventPublisherOptions["readStatus"]>;
   private knownStages = new Map<string, StageState[]>();
+  private readReviews: NonNullable<EventPublisherOptions["readReviews"]>;
+  /** By unit: how many review records its journal held at the last reading (#209). */
+  private knownReviews = new Map<string, number>();
   private watched = new Map<string, { ref: EpisodeRef; pipeline?: string; touched: number }>();
   private interval: ReturnType<typeof setInterval> | null = null;
   /** Whether `prime` was called: from then on, a unit read for the first time outside priming says its stages. */
@@ -128,6 +141,7 @@ export class EventPublisher {
     this.operatorKey = options.operatorKey;
     this.readStatus = options.readStatus
       ?? ((ref, pipeline) => makeExecutionService(() => {}, this.libraryRoot, this.operatorKey).status(ref, pipeline));
+    this.readReviews = options.readReviews ?? ((ref) => readReviewRecords(this.libraryRoot, ref));
   }
 
   /** Start polling and watch for events. */
@@ -296,7 +310,44 @@ export class EventPublisher {
 
       this.knownStages.set(key, stages);
       this.timeExpiry(key, target, pipeline, stages);
+      await this.sayReviews(key, target, announce);
     } catch { /* the episode could not be read */ }
+  }
+
+  /**
+   * Say the review records added since the unit's last reading (#209). The
+   * journal is only appended to: one that holds fewer than were read is
+   * another file (restored, rewritten), and is kept as it is, unsaid. A
+   * unit read for the first time says the last record of each stage when its
+   * stages are said, and nothing when they are not.
+   */
+  private async sayReviews(key: string, target: EpisodeRef, announce: boolean): Promise<void> {
+    let records: UnitReviewRecord[];
+    try {
+      records = await this.readReviews(target);
+    } catch {
+      return; // unread: the next reading compares with what was read before.
+    }
+    const known = this.knownReviews.get(key);
+    this.knownReviews.set(key, records.length);
+    if (!announce) return;
+    let added: UnitReviewRecord[];
+    if (known === undefined) {
+      const last = new Map<string, UnitReviewRecord>();
+      for (const record of records) last.set(record.stageId, record);
+      added = records.filter((record) => last.get(record.stageId) === record);
+    } else {
+      added = records.length > known ? records.slice(known) : [];
+    }
+    for (const record of added) {
+      const common = { unit: key, stageId: record.stageId };
+      const said = { at: record.at, origin: record.origin, ...(record.note !== undefined ? { note: record.note } : {}), episode: target.episode };
+      if (record.decision === "requested") {
+        this.bus.publish(createEvent("pipeline", "review.requested", { ...common, ...said }, target.episode));
+      } else {
+        this.bus.publish(createEvent("pipeline", "review.answered", { ...common, decision: record.decision, ...said }, target.episode));
+      }
+    }
   }
 
   /** Read the unit again when its earliest live claim runs out; forget the timer when it has none. */

@@ -7,7 +7,7 @@
 import type { EntryId, UnitKey, AgentEntry } from "./agent-session";
 import type { StageState, RenderQuality } from "./library-answers";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | CutChanged | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | ClaudeTurnStarted | ClaudeSessionReady | ClaudeMessage | ClaudeToolStarted | ClaudeToolEnded | ClaudeTurnCancelled | ClaudeTurnEnded | ClaudeError | UiRequest | PiEvent | PiStderr;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | ClaudeTurnStarted | ClaudeSessionReady | ClaudeMessage | ClaudeToolStarted | ClaudeToolEnded | ClaudeTurnCancelled | ClaudeTurnEnded | ClaudeError | UiRequest | PiEvent | PiStderr;
 
 export type EventId = string;
 
@@ -82,6 +82,35 @@ export interface TakeSelectedData {
   origin: "human" | "agent" | "policy";
   /** The operator chose it: a later attempt is kept as a candidate and does not replace it. */
   locked: boolean;
+  /** The unit's last position alone, as a stage's event carries it. */
+  episode: string;
+}
+
+export interface ReviewRequestedData {
+  unit: UnitKey;
+  /** The stage, as the unit's pipeline names it. */
+  stageId: string;
+  /** When it was asked, as the record says (ISO-8601). */
+  at: string;
+  /** Who asked. */
+  origin: "human" | "agent" | "policy";
+  /** What the request says; absent when it says nothing. */
+  note?: string;
+  /** The unit's last position alone, as a stage's event carries it. */
+  episode: string;
+}
+
+export interface ReviewAnsweredData {
+  unit: UnitKey;
+  /** The stage, as the unit's pipeline names it. */
+  stageId: string;
+  decision: "approved" | "rejected";
+  /** When it was answered, as the record says (ISO-8601). */
+  at: string;
+  /** Who answered. */
+  origin: "human" | "agent" | "policy";
+  /** What the answer says; a rejection's reason. Absent when it says nothing. */
+  note?: string;
   /** The unit's last position alone, as a stage's event carries it. */
   episode: string;
 }
@@ -426,6 +455,28 @@ export interface StageTakeSelected {
   "type": "stage.take-selected";
   timestamp: Timestamp;
   data: TakeSelectedData;
+  /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface ReviewRequested {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "review.requested";
+  timestamp: Timestamp;
+  data: ReviewRequestedData;
+  /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface ReviewAnswered {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "review.answered";
+  timestamp: Timestamp;
+  data: ReviewAnsweredData;
   /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
   episodeSlug: string;
 }

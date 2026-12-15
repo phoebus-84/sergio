@@ -129,6 +129,15 @@ describe("pipeline tools — wire calls", () => {
     expect(JSON.parse(init.body)).toEqual({ dryRun: false });
   });
 
+  it("pva_claim_stage asks for a rerun only when told to (#235)", async () => {
+    const fetchMock = stubFetch({ ok: true, outcome: { stageId: "brief", status: "claimed", claimKind: "rerun" } });
+    const tool = register().get("pva_claim_stage");
+
+    await tool.execute("call-1", { ...ref, stageId: "brief", rerun: true }, undefined, vi.fn(), undefined);
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ dryRun: false, rerun: true });
+  });
+
   it("pva_claim_stage's URL breaks if the path segment is wrong (guards against a route typo)", async () => {
     const fetchMock = stubFetch({ ok: true, outcome: {} });
     const tool = register().get("pva_claim_stage");

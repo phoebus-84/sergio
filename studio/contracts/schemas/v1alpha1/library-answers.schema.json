@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/library-answers.schema.json",
   "title": "The library as the gateway serves it: its listing, and a film's tree (ADR-0063)",
-  "description": "What the gateway answers when a client lists a library or draws a film. One definition per route: GET /api/channels is a ChannelList, GET /api/channels/{channel}/series a SeriesList, GET …/series/{series}/episodes an EpisodeList, GET …/episodes/{episode} an EpisodeDetailAnswer, GET /api/films a FilmList and GET /api/films/{film}/tree a FilmTree (src/library-answers.mjs: LIBRARY_ROUTES). A film is listed beside the channels, its scenes as series and its shots as episodes, `_` naming a level itself (ADR-0050). These are answers, not records a library keeps: they carry no apiVersion or kind, and are versioned by the contracts version the gateway reports at GET / (ADR-0062). What the gateway builds is a closed record. What it copies whole from a library file without reading it (a QA report, a manifest in the tree, the curated fields of an episode's scenes) is an open object and says so; a single value it copies unchecked is typed as that file's own schema has it, so a file that breaks its schema can make an answer break this one.",
+  "description": "What the gateway answers when a client lists a library or draws a film. One definition per route: GET /api/channels is a ChannelList, GET /api/channels/{channel}/series a SeriesList, GET …/series/{series}/episodes an EpisodeList, GET …/episodes/{episode} an EpisodeDetailAnswer, GET /api/films a FilmList, GET /api/films/{film}/tree a FilmTree and GET /api/films/{film}/reviews/waiting a ReviewsWaiting (src/library-answers.mjs: LIBRARY_ROUTES). A film is listed beside the channels, its scenes as series and its shots as episodes, `_` naming a level itself (ADR-0050). These are answers, not records a library keeps: they carry no apiVersion or kind, and are versioned by the contracts version the gateway reports at GET / (ADR-0062). What the gateway builds is a closed record. What it copies whole from a library file without reading it (a QA report, a manifest in the tree, the curated fields of an episode's scenes) is an open object and says so; a single value it copies unchecked is typed as that file's own schema has it, so a file that breaks its schema can make an answer break this one.",
   "$defs": {
     "Name": {
       "type": "string",
@@ -500,6 +500,66 @@
         },
         "next": { "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/NextStep" }, "description": "The first twelve units in the way of the film's final render." },
         "rendering": { "oneOf": [{ "$ref": "#/$defs/RenderInProgress" }, { "type": "null" }] }
+      }
+    },
+    "ReviewOrigin": {
+      "type": "string",
+      "enum": ["human", "agent", "policy"],
+      "description": "Who wrote a review record: a person with the operator's key, the agent, or the pipeline's own gate (a stage that declares a review asks for it when it completes)."
+    },
+    "ReviewRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A review record of the unit's journal (`approval-requested`, `approval-rejected`), as it is written there: the gate verifies a person's decision against the operator's key, and the stage's `state` is what it concluded.",
+      "required": ["at", "origin", "note"],
+      "properties": {
+        "at": { "type": "string", "minLength": 1, "description": "When it was written, as the record says (ISO-8601)." },
+        "origin": { "$ref": "#/$defs/ReviewOrigin" },
+        "note": { "type": ["string", "null"], "description": "What it says to the person or the agent; null when it says nothing." }
+      }
+    },
+    "WaitingReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A stage of a unit of the film whose `state` is `awaiting_review`.",
+      "required": ["unit", "ref", "level", "stageId", "name", "outputArtifacts", "request", "rejection"],
+      "properties": {
+        "unit": { "type": "string", "minLength": 1, "description": "The unit's key, `film/scene/shot` with `_` for the level itself." },
+        "ref": { "$ref": "#/$defs/UnitRef" },
+        "level": { "$ref": "#/$defs/FilmLevel" },
+        "stageId": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1, "description": "The stage's name in its pipeline." },
+        "outputArtifacts": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "What its last attempt wrote, relative to the unit: what the review is of." },
+        "request": {
+          "oneOf": [{ "$ref": "#/$defs/ReviewRecord" }, { "type": "null" }],
+          "description": "The stage's last request for a review; null when its journal holds none."
+        },
+        "rejection": {
+          "oneOf": [{ "$ref": "#/$defs/ReviewRecord" }, { "type": "null" }],
+          "description": "The rejection of the work under review, with its note: the stage's last answer when it is a rejection and no work was completed or selected for the stage after it (a request asked again with no new work leaves it standing). Null when it has no answer, when its last answer was an approval, and once other work is under review."
+        }
+      }
+    },
+    "ReviewsWaiting": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GET /api/films/{film}/reviews/waiting: the stages of the film, its scenes and its shots that wait for a person's review (#209). Units in running order, each one's stages in its pipeline's order. A film that is not in the library is answered 404.",
+      "required": ["waiting", "unread"],
+      "properties": {
+        "waiting": { "type": "array", "items": { "$ref": "#/$defs/WaitingReview" } },
+        "unread": {
+          "type": "array",
+          "description": "The units whose stages could not be read, and why: what waits in them is not in `waiting`.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["unit", "reason"],
+            "properties": {
+              "unit": { "type": "string", "minLength": 1 },
+              "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
       }
     }
   }
