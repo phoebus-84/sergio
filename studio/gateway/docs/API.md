@@ -341,7 +341,10 @@ operator's key and `agent` for the gateway's token, with `change` `edit` or
 `assemble`; `file` when another process wrote it (the agent's tools, the
 CLI), with no `change` (#229). It was `person` for every edit through the
 gateway and `assemble` for every assembly, whoever asked: a client that
-read `by` reads `change` for how, and `by` for who. `render.completed` and a unit's render pointers in the tree
+read `by` reads `change` for how, and `by` for who. `previousRevision` is
+the revision the cut was at before the write; it used to be the request's
+`expectedRevision`, which differs when the cut had none (a cut with no
+revision is 0). `render.completed` and a unit's render pointers in the tree
 (`status.final`, `status.preview`) carry `frames`, `durationSeconds` and,
 for a render made since #245, `fps`, `width` and `height`; a pointer written
 before has none of the three. A refusal carries `{ error, message, problems }`, each problem
@@ -363,6 +366,19 @@ value append a line to the unit's journal once made (#229, ADR-0070):
 The cut before is not kept: nothing puts it back. A line that cannot be
 appended is said in the gateway's log; the change stands and its answer is
 the same.
+
+What is not journaled yet (#229): through the gateway, a style's change
+(`POST /api/style/:project/:series`, `PUT …/params/:param`, `PUT …/brief`,
+`POST …/renew`, and a style applied when a film is made), footage taken in
+or annotated (`POST /api/films/:film/footage`, `PATCH
+/api/films/:film/footage/:clip`), a music render (`POST …/music/render`) and
+an asset chosen (`POST …/assets/select`) write no line; outside it, a cut, a
+file or a manifest changed by the agent's own tools or the CLI, which write
+the library directly, writes none either (a cut is said as `cut.changed`
+with `by: "file"`). `origin` is the credential, not a person: a person in the
+web studio who has not given it the operator's key sends the gateway's
+token, and is recorded as `agent`, and two people sharing one operator's key
+are one `human`.
 
 The cut's routes answer as `film-cut.schema.json` says (#190), each named in
 `FILM_CUT_ROUTES` of `@studio/contracts/src/film-cut.mjs`: `GET` and `PUT
@@ -519,7 +535,9 @@ the event's id and where its line starts, since a journal may hold an id
 twice (a bare id is taken too: its last line); `malformed` counts the
 lines that do not parse or are no event this version reads, which are not
 served. `400 BAD_REQUEST` for a `limit` out of bounds (`0` is not
-"everything"), for anything else the query does not take, and for a `before`
+"everything"), for anything else the query does not take (a parameter it
+does not name, a cache-busting one such as `_` or `t` included: both journal
+routes take `limit` and `before`, and this one `type`), and for a `before`
 the journal does not hold; `404 UNIT_NOT_FOUND` for a unit that is not in
 the library; `500 JOURNAL_UNREADABLE` for a journal that is there and cannot
 be read, with the system's reason and no path; a unit with no journal yet is

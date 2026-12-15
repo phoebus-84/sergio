@@ -106,9 +106,26 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   `before-stage-released.state.json`, as the journal without them does). A journal held
   to the older `journal-event.schema.json` fails on these lines (its kinds are a closed
   list), and an older writer cannot write one (`Unknown journal event type`).
+- **What is left.** Not every edit made through the gateway writes a line yet. At a
+  film's levels and beside them: a style's change (`POST /api/style/:project/:series`,
+  its `params`, its `brief`, its `renew`, and a style applied when a film is made), the
+  footage log (`POST /api/films/:film/footage`, `PATCH …/footage/:clip`), a music render
+  (`POST …/music/render`) and an asset chosen (`POST …/assets/select`). Each is a change
+  a film's history should show and does not; each needs its own kind or a `file-changed`
+  line, and is left to a later change.
 - A cut edited, a file written or a manifest changed by the agent's own tools or the CLI,
   which write the library directly, is still not journaled: only the gateway writes
   these lines. Its cut is said on the event stream as `by: "file"`.
+- **Who an edit is said to be by is the credential's.** A person in the web studio who has
+  not given it the operator's key sends the gateway's token, and is recorded as `agent`.
+  The same credential decides who edits a cut through `PUT {unit}/cut` with operations:
+  with the gateway's token they are the agent's, held to the clips and tracks a person
+  locked as the agent's own tools are; a whole cut sent with either key is written as
+  sent, its locks included.
+- **The journal's routes take only the query they name** (`limit`, `before`, and `type`
+  on a unit's): any other parameter, a cache-busting one included, is `400`.
+- **`cut.changed`'s `previousRevision` is the revision the cut was at before the write**,
+  not the request's `expectedRevision`, which it used to echo.
 - An upload replaces a file without keeping what it replaced (ADR-0065 left it so):
   its line says `previous: null`, and its entry has no `undo`.
 - An edit of the cut cannot be undone until the engine keeps the cut it replaced.
