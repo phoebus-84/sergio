@@ -202,6 +202,8 @@ export interface StageOutcome {
    * `StageStatusReport.stateReasonCode` gives it (#218).
    */
   reasonCode?: StageReasonCode;
+  /** On `would-run` and `claimed`: what the claim is, a first run, a retry or a rerun (#235). */
+  claimKind?: ClaimKind;
   outputs: string[];
   attemptNumber?: number;
   leaseId?: string;
@@ -282,8 +284,19 @@ export type StageState =
  *   own work, or the review gate could not be asked.
  * - `budget`: no budget guard is configured, or the guard refuses.
  * - `stale`: what it was built on changed after it ran.
+ * - `completed`: a claim's alone: the stage has completed (it may wait for
+ *   its review), and a claim runs it again only when asked for a rerun (#235).
+ * - `retry-limit`: it failed as many times in a row as its retry limit
+ *   allows, and no further attempt is granted (#235).
  */
-export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale";
+export type StageReasonCode =
+  | "dependencies" | "attendance" | "review" | "budget" | "stale" | "completed" | "retry-limit";
+
+/**
+ * What a claim of a stage would be, if it is taken (#235): its first run, a
+ * retry of a failed or lapsed attempt, or a rerun of work that completed.
+ */
+export type ClaimKind = "first" | "retry" | "rerun";
 
 /** One stage's place in the episode, as the journal records it. */
 export interface StageStatusReport {
@@ -303,8 +316,9 @@ export interface StageStatusReport {
   /**
    * Why the stage is in the `state` it is in, when there is something to say.
    *
-   * Set for `blocked` (the gate that refuses) and for `pending` (what it is
-   * still waiting on); absent otherwise. Both come from the same refusal the
+   * Set for `blocked` (the gate that refuses), for `pending` (what it is
+   * still waiting on), and for `failed` at its retry limit (#235); absent
+   * otherwise. Both come from the same refusal the
    * run path would give, so this is the sentence a caller can show verbatim.
    *
    * Not `blockedReason`: it is populated for stages that are not blocked, and
@@ -323,6 +337,14 @@ export interface StageStatusReport {
    * has to take it, whoever asks (#218). Absent otherwise.
    */
   attended?: true;
+  /**
+   * What a claim of this stage would be if it were taken (#235): `first`,
+   * `retry` (it failed, or its claim lapsed) or `rerun` (it completed, waits
+   * for its review, or is stale: a claim takes it only when asked for a
+   * rerun). Absent while it runs. Whether a claim is taken at all is
+   * `state`'s, and why not `stateReasonCode`'s.
+   */
+  claimKind?: ClaimKind;
   /** The stage ids this stage is built on, as the manifest declares them. */
   dependsOn: string[];
   /**

@@ -222,7 +222,9 @@ export function registerProductionRoutes(
   // ── Execute stage ─────────────────────────────────────────────────────────
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/execute", {
     schema: {
-      description: "Execute a single pipeline stage.",
+      description:
+        "Execute a single pipeline stage. A stage that has completed (or waits for its review) " +
+        "runs again only with rerun: true; without it the outcome is blocked, reasonCode completed.",
       tags: ["production"],
       params: {
         type: "object",
@@ -238,18 +240,23 @@ export function registerProductionRoutes(
         type: "object",
         properties: {
           dryRun: { type: "boolean", default: false },
+          rerun: {
+            type: "boolean",
+            default: false,
+            description: "Run a stage that has completed, or waits for its review, again. Without it such a stage is refused (#235).",
+          },
         },
       },
     },
   }, async (request) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { dryRun } = request.body as { dryRun?: boolean };
+    const { dryRun, rerun } = request.body as { dryRun?: boolean; rerun?: boolean };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
     const outcome = await service.run(ref, pipeline, {
-      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent",
+      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
     });
 
     // `ok` means the service reached a verdict. A `blocked` outcome is
@@ -269,7 +276,9 @@ export function registerProductionRoutes(
       description:
         "Lease a stage and record that it has started, for a performer that is not this process. " +
         "The caller must close it with the matching complete call, passing back the leaseId this " +
-        "returns; an abandoned claim expires on its own.",
+        "returns; an abandoned claim expires on its own. A stage that has completed (or waits for " +
+        "its review) is claimed again only with rerun: true; without it the outcome is blocked, " +
+        "reasonCode completed. A dry run and a claim say claimKind: first, retry or rerun.",
       tags: ["production"],
       params: {
         type: "object",
@@ -285,18 +294,23 @@ export function registerProductionRoutes(
         type: "object",
         properties: {
           dryRun: { type: "boolean", default: false },
+          rerun: {
+            type: "boolean",
+            default: false,
+            description: "Run a stage that has completed, or waits for its review, again. Without it such a stage is refused (#235).",
+          },
         },
       },
     },
   }, async (request) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { dryRun } = request.body as { dryRun?: boolean };
+    const { dryRun, rerun } = request.body as { dryRun?: boolean; rerun?: boolean };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
     const outcome = await service.claim(ref, pipeline, {
-      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent",
+      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
     });
     return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
   });

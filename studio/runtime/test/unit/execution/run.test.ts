@@ -214,8 +214,8 @@ describe("ExecutionService.run", () => {
       dispatcher: writingDispatcher(dir), budget: permissiveBudget, holder: "test/1",
     });
 
-    await svc.run(REF, "narrated-illustrated-video", { stage: "brief" });
-    const second = await svc.run(REF, "narrated-illustrated-video", { stage: "brief" });
+    await svc.run(REF, "narrated-illustrated-video", { stage: "brief", rerun: true });
+    const second = await svc.run(REF, "narrated-illustrated-video", { stage: "brief", rerun: true });
 
     expect(second.ok).toBe(true);
     if (!second.ok) return;
@@ -394,19 +394,19 @@ describe("ExecutionService.run", () => {
     });
 
     for (let i = 0; i < DEFAULT_ENGINE_CONFIG.maxAttempts; i++) {
-      const done = await svc.run(REF, "narrated-illustrated-video", { stage: "brief" });
+      const done = await svc.run(REF, "narrated-illustrated-video", { stage: "brief", rerun: true });
       expect(done.ok).toBe(true);
       if (!done.ok) return;
       expect(done.value.status).toBe("completed");
     }
 
-    const failed = await svc.run(REF, "narrated-illustrated-video", { stage: "brief" });
+    const failed = await svc.run(REF, "narrated-illustrated-video", { stage: "brief", rerun: true });
     expect(failed.ok).toBe(true);
     if (!failed.ok) return;
     expect(failed.value.status).toBe("failed");
 
     // One failure, three successes: this stage is nowhere near its limit.
-    const retry = await svc.run(REF, "narrated-illustrated-video", { stage: "brief" });
+    const retry = await svc.run(REF, "narrated-illustrated-video", { stage: "brief", rerun: true });
     expect(retry.ok).toBe(true);
     if (!retry.ok) return;
     expect(retry.value.status).toBe("completed");
@@ -423,19 +423,19 @@ describe("ExecutionService.run", () => {
       dispatcher, budget: permissiveBudget, holder: "test/1",
     });
 
-    const first = await svc.run(REF, "narrated-illustrated-video", { stage: "brief" });
+    const first = await svc.run(REF, "narrated-illustrated-video", { stage: "brief", rerun: true });
     expect(first.ok).toBe(true);
     if (!first.ok) return;
     expect(first.value.status).toBe("completed");
 
     for (let i = 0; i < DEFAULT_ENGINE_CONFIG.maxAttempts; i++) {
-      const failed = await svc.run(REF, "narrated-illustrated-video", { stage: "brief" });
+      const failed = await svc.run(REF, "narrated-illustrated-video", { stage: "brief", rerun: true });
       expect(failed.ok).toBe(true);
       if (!failed.ok) return;
       expect(failed.value.status).toBe("failed");
     }
 
-    const overLimit = await svc.run(REF, "narrated-illustrated-video", { stage: "brief" });
+    const overLimit = await svc.run(REF, "narrated-illustrated-video", { stage: "brief", rerun: true });
     expect(overLimit.ok).toBe(true);
     if (!overLimit.ok) return;
     expect(overLimit.value.status).toBe("blocked");

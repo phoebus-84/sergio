@@ -371,13 +371,25 @@ sentence `stateReason`, a stage carries:
   has not completed), `attendance` (a person has to take it), `review` (a
   review is outstanding, on a stage it depends on or on its own work, or the
   review gate could not be asked), `budget` (no budget guard, or the guard
-  refuses), `stale` (what it was built on changed after it ran). Absent when
+  refuses), `stale` (what it was built on changed after it ran),
+  `retry-limit` (a failed stage that may not be retried). Absent when
   nothing holds it, and when the stages follow a series episode's files
   (`source: "files"`).
 - `attended: true` on a stage that declares `autopilot: false`, whoever asks.
 
 A claim's `blocked` outcome carries the same code as `reasonCode` when its
 refusal is one of these. The event stream reads stages as the agent does.
+
+A claim (`…/claim`) or a run (`…/stages/:stage/execute`) of a stage that has
+completed, or waits for its review, is refused unless the body says `rerun:
+true` (#235): the outcome is `blocked` with `reasonCode: "completed"`, and
+nothing is leased or written. It used to reset the stage and run it again,
+dry run included. A dry run (`would-run`) and a claim (`claimed`) say what the
+claim is as `claimKind`: `first`, `retry` (the stage failed, or its claim
+lapsed) or `rerun`; `status` says the same of each stage as `claimKind`
+(absent while it runs). A failed stage at its retry limit reads `failed` with
+`stateReasonCode: "retry-limit"` and the claim's sentence, and its claim is
+`blocked` with the same code.
 
 ### A unit's session with the agent (authenticated)
 

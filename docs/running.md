@@ -1349,6 +1349,13 @@ and the stage becomes runnable again.
 
 `--dry-run` says which stage it *would* claim and takes no lease.
 
+A stage named with `--stage` that has completed, or waits for its review, is
+not claimed again unless `--rerun` says so (#235): without it the answer is
+`blocked` with `reasonCode: "completed"`, and nothing is written. A claim and
+its dry run say what the claim is as `claimKind`: `first`, `retry` (the stage
+failed, or its claim lapsed) or `rerun`. `vpr rerun` asks for its reruns
+itself.
+
 **`vpr complete`** closes a claimed stage. `--outputs` is required unless you
 pass `--failed`: the performer is the only party that knows what it produced,
 and a completion with no outputs named is a claim that a stage ran with nothing

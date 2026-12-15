@@ -1155,7 +1155,8 @@ describe("vpr takes / vpr select (avg-qr4.6)", () => {
     const dir = path.join(root, "childrens", "series", "fairy-tales", "episodes", "ep");
     await mkdir(path.join(dir, "artifacts"), { recursive: true });
     for (const text of ["first brief", "second brief"]) {
-      vpr(["run", EP, "--stage", "brief", "--library", root, "--json"]);
+      // The second claim of a completed stage is a rerun, asked for (#235).
+      vpr(["run", EP, "--stage", "brief", "--rerun", "--library", root, "--json"]);
       await writeFile(path.join(dir, "artifacts/brief.md"), text);
       const done = vpr(["complete", EP, "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
       expect(done.json().status).toBe("completed");

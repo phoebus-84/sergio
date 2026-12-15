@@ -70,7 +70,8 @@ async function appWithTwoTakes() {
     // previous frame goes first — as it would for a fresh render.
     await rm(join(dir, "artifacts", "frames", "s1.png"), { force: true });
     await writeFile(join(dir, "assets", "images", "s1.png"), bytes);
-    const res = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, payload: {} });
+    // The second is a rerun of a stage that waits for its review, asked for (#235).
+    const res = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, payload: { rerun: true } });
     if (res.json().outcome?.status !== "awaiting_review") {
       throw new Error(`setup failed: ${res.body}`);
     }

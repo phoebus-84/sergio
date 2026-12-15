@@ -95,13 +95,18 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "Run a single pipeline stage through the studio's stage adapter for it — today the " +
       "illustrations, captions, timing and qa stages of the narrated pipelines. Returns when the " +
       "stage has finished. Stages no adapter performs come back blocked rather than running: " +
-      "claim those with pva_claim_stage and perform them yourself.",
+      "claim those with pva_claim_stage and perform them yourself. A stage that has completed, " +
+      "or waits for its review, comes back blocked (reasonCode completed) unless you pass " +
+      "rerun: true to run it again.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
       stageId: Type.String({ description: "Stage ID to execute" }),
       dryRun: Type.Optional(Type.Boolean({ description: "Preview execution without running" })),
+      rerun: Type.Optional(Type.Boolean({
+        description: "Run a stage that has completed, or waits for its review, again",
+      })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
@@ -111,7 +116,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ dryRun: params.dryRun ?? false }),
+            body: JSON.stringify({ dryRun: params.dryRun ?? false, ...(params.rerun ? { rerun: true } : {}) }),
           },
         );
 
@@ -139,13 +144,19 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "has started, and returns a leaseId and a deadline. Use this for stages the gateway has no " +
       "automated handler for — brief, script, art-direction — then do the work and call " +
       "pva_complete_stage with the leaseId this returns. The claim expires on its own if you " +
-      "abandon it.",
+      "abandon it. A stage that has completed, or waits for its review, is not taken again " +
+      "(blocked, reasonCode completed) unless you pass rerun: true: redo finished work only " +
+      "when that is what you mean to do. The answer's claimKind says what the claim is: " +
+      "first, retry or rerun.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
       stageId: Type.String({ description: "Stage ID to claim" }),
       dryRun: Type.Optional(Type.Boolean({ description: "Preview the claim without leasing" })),
+      rerun: Type.Optional(Type.Boolean({
+        description: "Take a stage that has completed, or waits for its review, to do it again",
+      })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
@@ -155,7 +166,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ dryRun: params.dryRun ?? false }),
+            body: JSON.stringify({ dryRun: params.dryRun ?? false, ...(params.rerun ? { rerun: true } : {}) }),
           },
         );
 

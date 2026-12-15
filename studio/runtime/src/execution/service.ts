@@ -43,7 +43,7 @@ import { propagate } from "../staleness/index.js";
 import type {
   EpisodeRef, EpisodeStatus, ExecutionError, ExecutionServiceOptions, StageStatusReport,
   StageState, CompleteInput, DispatchContext, StageOutcome, ReviewVerdict, ReviewInput, Principal, ReviewContext,
-  OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode,
+  OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, ClaimKind,
 } from "./types.js";
 
 /** Why a stage may not run: the sentence, and its code (#218). */
@@ -75,6 +75,25 @@ function noBudgetGuardRefusal(stageId: string): string {
 /** The refusal a budget guard's "no" becomes — the same sentence from `claim` and `status`. */
 function budgetRefusal(stageId: string, message: string): string {
   return `budget refused "${stageId}": ${message}`;
+}
+
+/** The refusal a stage at its retry limit earns — the same sentence from `claim` and `status`. */
+function retryLimitRefusal(stageId: string, failures: number, limit: number): string {
+  return `"${stageId}" has failed ${failures} time(s) in a row, ` +
+    `reaching its retry limit of ${limit}; it will not be retried ` +
+    `automatically. An operator may grant one further attempt with vpr retry; ` +
+    `only a successful attempt clears the failure count`;
+}
+
+/**
+ * What a claim of a stage in this replayed state would be (#235): its first
+ * run, a retry of an attempt that failed or lapsed, or a rerun of finished
+ * work. Null while it runs.
+ */
+function claimKindOf(instance: { status: string; attempts: unknown[] }): ClaimKind | null {
+  if (instance.status === "running") return null;
+  if (instance.status === "completed") return "rerun";
+  return instance.attempts.length === 0 ? "first" : "retry";
 }
 
 /** How long `select()` holds a stage's lock: enough to verify and copy a large take. */
@@ -370,6 +389,15 @@ export class ExecutionService {
         state = "running";
       } else if (instance.status === "failed") {
         state = "failed";
+        // At its retry limit a claim is refused: say so here too (#235),
+        // with the sentence the claim gives.
+        const engine = this.toEngineInstance(instance, stage);
+        const failures = attemptsSinceLastSuccess(engine).length;
+        if (failures >= DEFAULT_ENGINE_CONFIG.maxAttempts &&
+            !currentRetryGrant(events.value, episodeSlug(ref), stage, engine, this.options.operatorKey)) {
+          stateReason = retryLimitRefusal(stage.definition.id, failures, DEFAULT_ENGINE_CONFIG.maxAttempts);
+          stateReasonCode = "retry-limit";
+        }
       } else if (!depsMet) {
         // Waiting its turn, not stuck. `blocked` is reserved for a refusal
         // somebody has to clear — an outstanding review, `autopilot: false` —
@@ -381,6 +409,7 @@ export class ExecutionService {
       }
 
       const take = takes.get(stage.definition.id)!.selected;
+      const claimKind = claimKindOf(instance);
       const gaps = instance.attempts
         .filter((a) => a.startRecorded === false)
         .map((a) => `attempt ${a.number} has no recorded start`);
@@ -404,6 +433,7 @@ export class ExecutionService {
         ...(stateReason ? { stateReason } : {}),
         ...(stateReason && stateReasonCode ? { stateReasonCode } : {}),
         ...(stage.definition.gates.autopilot ? {} : { attended: true as const }),
+        ...(claimKind ? { claimKind } : {}),
         ...(take ? { take: { attemptNumber: take.attemptNumber, origin: take.origin, locked: take.locked } } : {}),
       });
     }
@@ -637,7 +667,7 @@ export class ExecutionService {
   private async claimInternal(
     ref: EpisodeRef,
     pipeline: string,
-    opts: { stage?: string; dryRun?: boolean; principal?: Principal } = {},
+    opts: { stage?: string; dryRun?: boolean; principal?: Principal; rerun?: boolean } = {},
     precheck?: (stage: ResolvedStage) => string | null,
   ): Promise<Result<ClaimInternal, ExecutionError>> {
     const startedAt = Date.now();
@@ -693,6 +723,32 @@ export class ExecutionService {
         episodeDir,
       });
 
+    // ── Finished work ─────────────────────────────────────────────────────
+    // A completed stage — one that waits for its review is one — is run
+    // again only when the caller asks for a rerun in so many words (#235).
+    // It used to be reset and run whatever the caller meant: a claim sent
+    // twice, or from a view a moment out of date, ran finished work again,
+    // with what it spends, or a stage a person was about to approve. Asked
+    // before every gate, so a dry run says it too and nothing is spent.
+    const kind = claimKindOf(derived.get(stageId)!);
+    if (kind === "rerun" && !opts.rerun) {
+      let waits = false;
+      if (stage.definition.gates.review !== "none") {
+        try {
+          waits = this.options.review
+            ? (await this.options.review.isOutstanding(stageId, episodeDir, stage, { episode: episodeSlug(ref) })).state !== "approved"
+            : true;
+        } catch {
+          waits = true;
+        }
+      }
+      return blocked(
+        `"${stageId}" has completed${waits ? " and waits for its review" : ""}; ` +
+        `a claim runs it again only when a rerun is asked for`,
+        "completed",
+      );
+    }
+
     // ── Gate ──────────────────────────────────────────────────────────────
     // Dependencies, attendance and review, answered by the same code `status`
     // uses, so the two cannot report different things about one stage.
@@ -744,10 +800,8 @@ export class ExecutionService {
     const retryGrant = currentRetryGrant(events.value, episodeSlug(ref), stage, instance, this.options.operatorKey);
     if (instance.status === "failed" && !sm.canRetry(instance) && !retryGrant) {
       return blocked(
-        `"${stageId}" has failed ${attemptsSinceLastSuccess(instance).length} time(s) in a row, ` +
-        `reaching its retry limit of ${engineConfig.maxAttempts}; it will not be retried ` +
-        `automatically. An operator may grant one further attempt with vpr retry; ` +
-        `only a successful attempt clears the failure count`,
+        retryLimitRefusal(stageId, attemptsSinceLastSuccess(instance).length, engineConfig.maxAttempts),
+        "retry-limit",
       );
     }
     // A completed stage named explicitly is a rerun: reset it before leasing.
@@ -775,6 +829,7 @@ export class ExecutionService {
       return ok({
         outcome: {
           stageId, status: "would-run", reason: "dry run — would have dispatched",
+          ...(kind ? { claimKind: kind } : {}),
           outputs: [], durationMs: Date.now() - startedAt, dryRun: true,
         },
         episodeDir, stage, ctx,
@@ -890,6 +945,7 @@ export class ExecutionService {
     return ok({
       outcome: {
         stageId, status: "claimed", outputs: [],
+        ...(kind ? { claimKind: kind } : {}),
         attemptNumber, leaseId, expiresAt,
         durationMs: Date.now() - startedAt,
       },
@@ -974,7 +1030,7 @@ export class ExecutionService {
   async claim(
     ref: EpisodeRef,
     pipeline: string,
-    opts: { stage?: string; dryRun?: boolean; principal?: Principal } = {},
+    opts: { stage?: string; dryRun?: boolean; principal?: Principal; rerun?: boolean } = {},
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const claimed = await this.claimInternal(ref, pipeline, opts);
     return claimed.ok ? ok(claimed.value.outcome) : claimed;
@@ -1791,7 +1847,7 @@ export class ExecutionService {
   async run(
     ref: EpisodeRef,
     pipeline: string,
-    opts: { stage?: string; dryRun?: boolean; principal?: Principal } = {},
+    opts: { stage?: string; dryRun?: boolean; principal?: Principal; rerun?: boolean } = {},
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
 
@@ -1904,7 +1960,8 @@ export class ExecutionService {
 
     const outcomes: StageOutcome[] = [];
     for (const stageId of stageIds) {
-      const outcome = await this.run(ref, pipeline, { stage: stageId });
+      // A rerun is what this asks for, in so many words (#235).
+      const outcome = await this.run(ref, pipeline, { stage: stageId, rerun: true });
       if (!outcome.ok) return err({ ...outcome.error, partialOutcomes: outcomes });
       outcomes.push(outcome.value);
       if (outcome.value.status !== "completed") break;

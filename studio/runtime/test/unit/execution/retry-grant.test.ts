@@ -127,11 +127,11 @@ describe("operator-authorized one-attempt retry", () => {
   it("a successful authorized attempt still awaits human review; it is not an approval", async () => {
     const { svc, dir } = await fixture();
     await svc.grantRetry(REF, PIPELINE, "animatic", operator);
-    const claim = value(await svc.claim(REF, PIPELINE, { stage: "animatic" }));
+    const claim = value(await svc.claim(REF, PIPELINE, { stage: "animatic", rerun: true }));
     await writeFile(join(dir, "artifacts/preview.txt"), "test output, not a real episode video");
     expect(value(await svc.complete(REF, PIPELINE, "animatic", { leaseId: claim.leaseId!, outputs: ["artifacts/preview.txt"] })).status).toBe("awaiting_review");
     expect((await journal(dir)).some((e) => e.type === "approval-granted")).toBe(false);
-    const next = value(await svc.claim(REF, PIPELINE, { stage: "animatic" }));
+    const next = value(await svc.claim(REF, PIPELINE, { stage: "animatic", rerun: true }));
     expect(next.status).toBe("claimed"); // Success alone legitimately resets the normal failure cap.
     await fail(svc, next);
     expect(value(await svc.grantRetry(REF, PIPELINE, "animatic", { ...operator, afterAttempt: 5 })).reason).toMatch(/ordinary retries/);
