@@ -248,16 +248,21 @@ export async function createGateway(
   publisher.start(watcher);
   // A cut or a journal written by another process (the agent, the CLI) is
   // said on the event stream too: see events/production-watch.ts.
-  const { ProductionWatch } = await import("./events/production-watch.js");
+  const { ProductionWatch, unitsWithJournal } = await import("./events/production-watch.js");
+  const pipelineOf = async (ref: { channel: string; series: string; episode: string }) => {
+    const pipeline = (await ws.getEpisode(ref.channel, ref.series, ref.episode))?.pipeline;
+    return typeof pipeline === "string" && pipeline.length > 0 ? pipeline : undefined;
+  };
   const productionWatch = new ProductionWatch({
     bus: events.bus,
     root: libraryRoot,
     publisher,
-    pipelineOf: async (ref) => {
-      const pipeline = (await ws.getEpisode(ref.channel, ref.series, ref.episode))?.pipeline;
-      return typeof pipeline === "string" && pipeline.length > 0 ? pipeline : undefined;
-    },
+    pipelineOf,
   }).start();
+  // What each unit's stages are now, read once in the background: the first
+  // change of a unit after the start is compared with it, and a unit made
+  // since has its first states said (#236).
+  void publisher.prime(unitsWithJournal(libraryRoot), pipelineOf).catch(() => { /* a unit that cannot be read is read when it changes */ });
 
   // ── Serve library assets as static files ─────────────────────────────
   // Uploads are capped so a stray request cannot fill the library's disk.

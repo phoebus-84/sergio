@@ -482,7 +482,12 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         [...r.cascaded.flatMap(flatten), { unit: unitKey(r.unit), renderId: r.renderId, reused: r.reused }];
       publish("render.completed", ref, {
         quality, renderId: render.renderId, path: render.path, current: render.current, reused: render.reused,
-        frames: render.frames, durationSeconds: render.durationSeconds, units: flatten(render),
+        frames: render.frames, durationSeconds: render.durationSeconds,
+        // Frames a second and size, when the render's pointer keeps them (#245).
+        ...(render.fps !== undefined ? { fps: render.fps } : {}),
+        ...(render.width !== undefined ? { width: render.width } : {}),
+        ...(render.height !== undefined ? { height: render.height } : {}),
+        units: flatten(render),
         warnings: render.warnings.map((warning) => warning.message),
         url: `/library/${render.path.split("/").map(encodeURIComponent).join("/")}`,
         // What the render did: the windows of picture it drew and those it kept from before. Null when it rendered nothing.

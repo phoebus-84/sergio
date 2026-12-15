@@ -300,6 +300,9 @@
         "fingerprint": { "type": "string", "minLength": 1, "description": "What the render depended on: its cut and the files it read." },
         "frames": { "type": "integer", "minimum": 0 },
         "durationSeconds": { "type": "number", "minimum": 0 },
+        "fps": { "type": "number", "exclusiveMinimum": 0, "description": "Frames a second, as the pointer keeps it (#245); absent from a pointer written before it was kept." },
+        "width": { "type": "integer", "minimum": 1, "description": "The picture's width in pixels; absent as fps is." },
+        "height": { "type": "integer", "minimum": 1, "description": "The picture's height in pixels; absent as fps is." },
         "createdAt": { "type": "string", "description": "As the pointer says; empty when it says nothing." },
         "mix": { "type": "string", "minLength": 1, "description": "The lossless mix beside the video, relative to output/, when one was kept and is there." },
         "fresh": { "type": "boolean", "description": "The cut and every file it read are as they were." }

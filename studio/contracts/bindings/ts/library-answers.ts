@@ -221,6 +221,12 @@ export interface RenderPointer {
   fingerprint: string;
   frames: number;
   durationSeconds: number;
+  /** Frames a second, as the pointer keeps it (#245); absent from a pointer written before it was kept. */
+  fps?: number;
+  /** The picture's width in pixels; absent as fps is. */
+  width?: number;
+  /** The picture's height in pixels; absent as fps is. */
+  height?: number;
   /** As the pointer says; empty when it says nothing. */
   createdAt: string;
   /** The lossless mix beside the video, relative to output/, when one was kept and is there. */

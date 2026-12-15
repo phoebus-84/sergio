@@ -20,7 +20,7 @@
 // said twice: its routes name the revision they wrote.
 // ---------------------------------------------------------------------------
 
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join, sep } from "node:path";
 import { CUT_TIMELINE_PATH } from "@studio/contracts/src/cut-timeline.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
@@ -52,6 +52,71 @@ export function unitAt(root: string, folder: string): UnitRef | null {
   if (projectKind(root, project) === "film") return filmUnitAt(parts);
   if (container !== SERIES_CONTAINER || !series || episodes !== EPISODES_CONTAINER || !episode || rest.length > 0) return null;
   return { channel: project, series, episode };
+}
+
+/**
+ * The production unit a library-relative path is in: the deepest folder of
+ * it that is a unit, the path itself included. Null outside every unit (a
+ * channel's or a series' own files, a film's footage is the film's).
+ */
+export function unitContaining(root: string, path: string): UnitRef | null {
+  const parts = posix(path).split("/").filter(Boolean);
+  for (let end = parts.length; end > 0; end -= 1) {
+    try {
+      const ref = unitAt(root, parts.slice(0, end).join("/"));
+      if (ref) return ref;
+    } catch { /* a project that cannot be read is no unit */ }
+  }
+  return null;
+}
+
+/** The folders directly inside a folder of the library, by name, in name order; none when it cannot be read. */
+function folders(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .map((entry) => entry.name)
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Every unit of the library that keeps a journal: each episode of each
+ * channel's series, and each film, scene and shot. Read from the folders, in
+ * name order; what the publisher reads once when the gateway starts (#236).
+ */
+export function unitsWithJournal(root: string): UnitRef[] {
+  const found: UnitRef[] = [];
+  const keep = (folder: string[]) => {
+    try {
+      const ref = unitAt(root, folder.join("/"));
+      if (ref && existsSync(join(root, ...folder, JOURNAL_RELATIVE_PATH))) found.push(ref);
+    } catch { /* a project that cannot be read has no unit to keep */ }
+  };
+  for (const project of folders(root)) {
+    let film = false;
+    try {
+      film = projectKind(root, project) === "film";
+    } catch { /* not a project */ }
+    if (film) {
+      keep([project]);
+      for (const scene of folders(join(root, project, SCENES_CONTAINER))) {
+        keep([project, SCENES_CONTAINER, scene]);
+        for (const shot of folders(join(root, project, SCENES_CONTAINER, scene, SHOTS_CONTAINER))) {
+          keep([project, SCENES_CONTAINER, scene, SHOTS_CONTAINER, shot]);
+        }
+      }
+      continue;
+    }
+    for (const series of folders(join(root, project, SERIES_CONTAINER))) {
+      for (const episode of folders(join(root, project, SERIES_CONTAINER, series, EPISODES_CONTAINER))) {
+        keep([project, SERIES_CONTAINER, series, EPISODES_CONTAINER, episode]);
+      }
+    }
+  }
+  return found;
 }
 
 export interface ProductionWatchOptions {

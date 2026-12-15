@@ -15,6 +15,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { registerProductionRoutes } from "../src/routes/production.js";
+import { EventPublisher } from "../src/events/publisher.js";
+import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 import type { RuntimeClient } from "../src/runtime/client.js";
 import type { WorkspaceService } from "../src/workspace/service.js";
 
@@ -126,5 +128,32 @@ describe("POST /stages/:stage/select", () => {
     const res = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/select`, payload: {} });
     await app.close();
     expect(res.statusCode).toBe(400);
+  });
+});
+
+describe("the event stream, when a take is chosen (#244)", () => {
+  it("says which take a stage now stands on, though its state did not move", async () => {
+    const { app, dir } = await appWithTwoTakes();
+    const root = dir.slice(0, dir.length - join(REF.channel, "series", REF.series, "episodes", REF.episode).length - 1);
+    const bus = new EventBus();
+    const seen: GatewayEvent[] = [];
+    bus.subscribe({ send: (e) => void seen.push(e), close: () => {}, isAlive: () => true });
+    const publisher = new EventPublisher({ bus, libraryRoot: root, operatorKey: KEY });
+    await publisher.pollForEpisode(REF);
+
+    const chosen = await app.inject({
+      method: "POST", url: `${BASE}/stages/${STAGE}/select`,
+      headers: { "x-test-principal": "operator" }, payload: { attempt: 1, expected: 2 },
+    });
+    await app.close();
+    expect(chosen.json().outcome.status).toBe("selected");
+    await publisher.pollForEpisode(REF);
+
+    expect(seen.filter((e) => e.data.stageId === STAGE && e.type !== "stage.take-selected")).toEqual([]);
+    const taken = seen.find((e) => e.type === "stage.take-selected");
+    expect(taken).toMatchObject({
+      channel: "pipeline", episodeSlug: REF.episode,
+      data: { unit: "childrens/fairy-tales/ep", stageId: STAGE, attempt: 1, previousAttempt: 2, origin: "human", locked: true },
+    });
   });
 });

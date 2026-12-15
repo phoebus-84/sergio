@@ -1,0 +1,2822 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/gateway-event.schema.json",
+  "title": "The gateway's event stream, as a client receives it (ADR-0063, #183)",
+  "description": "Each message of GET /events (server-sent events, one `data:` line a message) and of GET /ws (WebSocket, one JSON document a line) is a GatewayEvent: an envelope (`schema`, `id`, `channel`, `type`, `timestamp`, `data`, `episodeSlug` when the event is about one unit) whose `data` is defined by its channel and type, one definition per kind (src/gateway-events.mjs: GATEWAY_EVENTS). What the gateway builds is closed; what Pi sends is forwarded open (PiEvent). Not resumable: the gateway keeps no event once sent, and neither route takes a `since` or a `Last-Event-ID`; a client that reconnects reads again what it shows (a unit's status, its cut, its session with `?after=`) instead of asking for what it missed. `review` `intent-received` and `intent-failed`, and `pi` `ui-request`, are described as the gateway's code publishes them, though no route mounts that code today. Versioned by the contracts version the gateway reports at GET / (ADR-0062).",
+  "$defs": {
+    "GatewayEvent": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/Connected"
+        },
+        {
+          "$ref": "#/$defs/FileChanged"
+        },
+        {
+          "$ref": "#/$defs/ArtifactWritten"
+        },
+        {
+          "$ref": "#/$defs/StageStarted"
+        },
+        {
+          "$ref": "#/$defs/StageCompleted"
+        },
+        {
+          "$ref": "#/$defs/StageFailed"
+        },
+        {
+          "$ref": "#/$defs/StageChanged"
+        },
+        {
+          "$ref": "#/$defs/StageClaimLapsed"
+        },
+        {
+          "$ref": "#/$defs/StageTakeSelected"
+        },
+        {
+          "$ref": "#/$defs/CutChanged"
+        },
+        {
+          "$ref": "#/$defs/UnitManifestChanged"
+        },
+        {
+          "$ref": "#/$defs/UnitControlChanged"
+        },
+        {
+          "$ref": "#/$defs/RenderStarted"
+        },
+        {
+          "$ref": "#/$defs/RenderProgress"
+        },
+        {
+          "$ref": "#/$defs/RenderCompleted"
+        },
+        {
+          "$ref": "#/$defs/RenderFailed"
+        },
+        {
+          "$ref": "#/$defs/StyleRenewed"
+        },
+        {
+          "$ref": "#/$defs/ThreadCreated"
+        },
+        {
+          "$ref": "#/$defs/MessageAdded"
+        },
+        {
+          "$ref": "#/$defs/MessageUpdated"
+        },
+        {
+          "$ref": "#/$defs/ThreadResolved"
+        },
+        {
+          "$ref": "#/$defs/IntentReceived"
+        },
+        {
+          "$ref": "#/$defs/IntentFailed"
+        },
+        {
+          "$ref": "#/$defs/SessionEntry"
+        },
+        {
+          "$ref": "#/$defs/SessionCreated"
+        },
+        {
+          "$ref": "#/$defs/SessionClosed"
+        },
+        {
+          "$ref": "#/$defs/PiStateChanged"
+        },
+        {
+          "$ref": "#/$defs/ClaudeTurnStarted"
+        },
+        {
+          "$ref": "#/$defs/ClaudeSessionReady"
+        },
+        {
+          "$ref": "#/$defs/ClaudeMessage"
+        },
+        {
+          "$ref": "#/$defs/ClaudeToolStarted"
+        },
+        {
+          "$ref": "#/$defs/ClaudeToolEnded"
+        },
+        {
+          "$ref": "#/$defs/ClaudeTurnCancelled"
+        },
+        {
+          "$ref": "#/$defs/ClaudeTurnEnded"
+        },
+        {
+          "$ref": "#/$defs/ClaudeError"
+        },
+        {
+          "$ref": "#/$defs/UiRequest"
+        },
+        {
+          "$ref": "#/$defs/PiEvent"
+        },
+        {
+          "$ref": "#/$defs/PiStderr"
+        }
+      ],
+      "description": "Any message of the stream."
+    },
+    "EventId": {
+      "type": "string",
+      "pattern": "^evt-[0-9]+-[0-9]+-[0-9a-z]*$",
+      "description": "An event's id: `evt-` then the milliseconds of the gateway's clock when it was made, a counter of the gateway's process and a few random characters. Unique, and increasing by its counter within one run of the gateway; it restarts with the gateway, so it is not ordered across a restart and is not a cursor: the stream cannot be resumed from it (#183)."
+    },
+    "Timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the event was made, ISO-8601 in UTC."
+    },
+    "ClaudeBackend": {
+      "type": "string",
+      "const": "claude",
+      "description": "Said by the Claude backend's events, which the gateway builds; Pi's are forwarded as Pi sent them and do not say it."
+    },
+    "ConnectedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "protocol"
+      ],
+      "description": "The connection is open: sent to this client alone, first.",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "enum": [
+            "sse",
+            "websocket"
+          ],
+          "description": "`sse` on GET /events, `websocket` on GET /ws."
+        }
+      }
+    },
+    "FileChangedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "absolute"
+      ],
+      "description": "A file or a folder under the library changed. Changes of one path within about half a second are one event.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Relative to the library root, with the separator of the gateway's system."
+        },
+        "absolute": {
+          "type": "string",
+          "description": "The same path on the gateway's machine."
+        },
+        "change": {
+          "type": "string",
+          "enum": [
+            "written",
+            "removed"
+          ],
+          "description": "What is at the path when the event is said (#231): `written`, something is there (made, written or renamed to it); `removed`, nothing is. Optional for a client of a gateway before it; this gateway always sends it."
+        },
+        "entry": {
+          "type": "string",
+          "enum": [
+            "file",
+            "folder"
+          ],
+          "description": "What was written: a file or a folder. Absent when removed."
+        },
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey",
+          "description": "The key of the unit the path is in, its deepest (#231); absent outside every unit."
+        }
+      }
+    },
+    "ArtifactWrittenData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "episodeSlug",
+        "revision",
+        "size"
+      ],
+      "description": "PUT …/file/* wrote a file of an episode (the route's own write, said at once).",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Inside the episode."
+        },
+        "episodeSlug": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "The written text's revision: the first 16 hex digits of its SHA-256."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Bytes."
+        }
+      }
+    },
+    "StageTransitionData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stageId",
+        "previousState",
+        "newState",
+        "episode",
+        "timestamp"
+      ],
+      "description": "A stage's state is not the one the gateway last read: read again when the unit's journal changed, when a claim it found live ran out, or every 10 s for a unit whose journal changed in the last half hour. A unit the gateway did not find when it started has each of its stages said at its first reading, from `unknown` (#236).",
+      "properties": {
+        "stageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The stage, as the unit's pipeline names it."
+        },
+        "previousState": {
+          "oneOf": [
+            {
+              "$ref": "library-answers.schema.json#/$defs/StageState"
+            },
+            {
+              "type": "string",
+              "const": "unknown"
+            }
+          ],
+          "description": "The state last read; `unknown` for a stage the last reading did not have, or at a unit's first reading."
+        },
+        "newState": {
+          "$ref": "library-answers.schema.json#/$defs/StageState"
+        },
+        "episode": {
+          "type": "string",
+          "description": "The unit's last position alone: the episode's slug, or a shot's, or `_` for a film or a scene. Not enough to tell two units apart: `unit` does."
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey",
+          "description": "The unit whose stage it is, by its key (#208). Optional for a client of a gateway before it; this gateway always sends it."
+        }
+      }
+    },
+    "ClaimLapsedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "stageId",
+        "newState",
+        "episode"
+      ],
+      "description": "A stage's claim ran out with nothing recorded (#236): the claim was live when the unit was last read and is expired now. Nothing is written in the journal when a claim lapses; the gateway reads the unit again when the claim's time runs out.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "stageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The stage, as the unit's pipeline names it."
+        },
+        "holder": {
+          "type": "string",
+          "description": "Who held the claim."
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the claim ran out."
+        },
+        "newState": {
+          "$ref": "library-answers.schema.json#/$defs/StageState",
+          "description": "The stage's state now: `failed` while the lapse is the last word on it."
+        },
+        "episode": {
+          "type": "string",
+          "description": "The unit's last position alone, as a stage's event carries it."
+        }
+      }
+    },
+    "TakeSelectedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "stageId",
+        "attempt",
+        "previousAttempt",
+        "origin",
+        "locked",
+        "episode"
+      ],
+      "description": "The take a stage stands on is another than the gateway last read (#244): chosen by a person or the agent (POST …/stages/:stage/select), or selected by a completion. Said whether or not the stage's state moved.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "stageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The stage, as the unit's pipeline names it."
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The attempt whose outputs the stage now stands on."
+        },
+        "previousAttempt": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The one it stood on, null for none."
+        },
+        "origin": {
+          "type": "string",
+          "enum": [
+            "human",
+            "agent",
+            "policy"
+          ],
+          "description": "Who chose it: `policy` for a completion that selected itself."
+        },
+        "locked": {
+          "type": "boolean",
+          "description": "The operator chose it: a later attempt is kept as a candidate and does not replace it."
+        },
+        "episode": {
+          "type": "string",
+          "description": "The unit's last position alone, as a stage's event carries it."
+        }
+      }
+    },
+    "CutChangedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "revision",
+        "by"
+      ],
+      "description": "A unit's cut was written: by a person through the gateway, by an assembly, or by another process (`file`, read from the file that changed).",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The cut's revision now."
+        },
+        "previousRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The revision it was written on (`person`), or the one this gateway last said (`file`); absent when not known."
+        },
+        "by": {
+          "type": "string",
+          "enum": [
+            "person",
+            "assemble",
+            "file"
+          ]
+        }
+      }
+    },
+    "UnitChangedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit"
+      ],
+      "description": "A unit's manifest, or its control (the pipelines it runs and declares), was written through the gateway.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        }
+      }
+    },
+    "RenderStartedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "quality"
+      ],
+      "description": "The gateway started a render of the unit.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "quality": {
+          "$ref": "library-answers.schema.json#/$defs/RenderQuality"
+        }
+      }
+    },
+    "RenderProgressData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "phase",
+        "done",
+        "total",
+        "quality"
+      ],
+      "description": "How far the render is: at most four a second, and always the last of a phase.",
+      "properties": {
+        "unit": {
+          "type": "string",
+          "description": "The unit being rendered now, as a person names it (`film`, `film/scene`, `film/scene/shot`): the one asked for, or a unit under it rendered on the way. Not a key: the envelope's episodeSlug is the key of the unit asked for."
+        },
+        "phase": {
+          "type": "string",
+          "description": "What it is doing."
+        },
+        "done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "quality": {
+          "$ref": "library-answers.schema.json#/$defs/RenderQuality"
+        }
+      }
+    },
+    "RenderedUnit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "renderId",
+        "reused"
+      ],
+      "description": "A unit the render made or kept, deepest first, the one asked for last.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "renderId": {
+          "type": "string"
+        },
+        "reused": {
+          "type": "boolean",
+          "description": "It had a fresh render and nothing was rendered."
+        }
+      }
+    },
+    "RenderWork": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pictureChunks",
+        "pictureReused",
+        "soundChunks",
+        "soundReused"
+      ],
+      "description": "The windows of picture and sound the render drew, and those it kept from before.",
+      "properties": {
+        "pictureChunks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pictureReused": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "soundChunks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "soundReused": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "RenderCompletedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "quality",
+        "renderId",
+        "path",
+        "current",
+        "reused",
+        "frames",
+        "durationSeconds",
+        "units",
+        "warnings",
+        "url",
+        "work"
+      ],
+      "description": "The render finished.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "quality": {
+          "$ref": "library-answers.schema.json#/$defs/RenderQuality"
+        },
+        "renderId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "The video, relative to the library root."
+        },
+        "current": {
+          "type": "boolean",
+          "description": "The unit's pointer for this quality now points at it."
+        },
+        "reused": {
+          "type": "boolean",
+          "description": "The unit had a fresh render and nothing was rendered."
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "durationSeconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fps": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Frames a second (#245). Absent for a render kept from before the unit's pointer recorded it, and from a gateway before it."
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The picture's width in pixels; absent as fps is."
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The picture's height in pixels; absent as fps is."
+        },
+        "units": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RenderedUnit"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "url": {
+          "type": "string",
+          "description": "Where the gateway serves the video: `/library/` and the path."
+        },
+        "work": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RenderWork"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when it rendered nothing."
+        }
+      }
+    },
+    "RenderProblem": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "code",
+        "message"
+      ],
+      "description": "A problem the render was refused or failed for, copied whole from the film's error (open).",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "RenderFailedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "quality",
+        "code",
+        "message",
+        "problems"
+      ],
+      "description": "The render failed, or was stopped.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "quality": {
+          "$ref": "library-answers.schema.json#/$defs/RenderQuality"
+        },
+        "code": {
+          "type": "string",
+          "description": "`render-failed` when the error named none."
+        },
+        "message": {
+          "type": "string"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RenderProblem"
+          }
+        }
+      }
+    },
+    "StyleRenewedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "style"
+      ],
+      "description": "A unit that reads a style accepted the style's change.",
+      "properties": {
+        "unit": {
+          "type": "string",
+          "description": "The unit as a person names it: `film`, `film/scene`, `film/scene/shot`, or an episode's `channel/series/episode`."
+        },
+        "style": {
+          "type": "string",
+          "description": "The style's target, as a person names it."
+        }
+      }
+    },
+    "ThreadCreatedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "threadId",
+        "anchor"
+      ],
+      "description": "A review thread was opened on an episode.",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "anchor": {
+          "type": "string",
+          "description": "Where in the episode it is anchored."
+        }
+      }
+    },
+    "MessageAddedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "threadId",
+        "messageId",
+        "author"
+      ],
+      "description": "A message was added to a review thread.",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "author": {
+          "type": "string",
+          "enum": [
+            "operator",
+            "pi"
+          ]
+        }
+      }
+    },
+    "MessageUpdatedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "threadId",
+        "messageId"
+      ],
+      "description": "A message of a review thread was changed.",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        }
+      }
+    },
+    "ThreadResolvedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "threadId"
+      ],
+      "description": "A review thread was resolved.",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        }
+      }
+    },
+    "SessionEntryData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entry"
+      ],
+      "description": "An entry the gateway appended to a unit's session with the agent (ADR-0064).",
+      "properties": {
+        "entry": {
+          "$ref": "agent-session.schema.json#/$defs/AgentEntry"
+        }
+      }
+    },
+    "SessionCreatedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "episodeSlug",
+        "sessionId",
+        "pid"
+      ],
+      "description": "The gateway started a session with the agent for a unit.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/ClaudeBackend"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "description": "The unit's key the session is kept under."
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "pid": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Pi's process; null for Claude, which runs in the gateway's."
+        }
+      }
+    },
+    "SessionClosedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "episodeSlug",
+        "sessionId"
+      ],
+      "description": "A unit's session with the agent ended.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/ClaudeBackend"
+        },
+        "episodeSlug": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      }
+    },
+    "PiStateChangedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "episodeSlug",
+        "sessionId",
+        "state"
+      ],
+      "description": "Pi's process changed state.",
+      "properties": {
+        "episodeSlug": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "disconnected",
+            "starting",
+            "connected",
+            "degraded",
+            "reconnecting",
+            "shutdown"
+          ]
+        }
+      }
+    },
+    "PiEventData": {
+      "type": "object",
+      "description": "An event Pi sent, forwarded as Pi sent it (open): its fields are Pi's.",
+      "not": {
+        "required": [
+          "backend"
+        ],
+        "properties": {
+          "backend": {
+            "const": "claude"
+          }
+        }
+      }
+    },
+    "IntentReceivedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "intent",
+        "episodeSlug"
+      ],
+      "description": "handleIntent took an intent of the web studio's agent bar.",
+      "properties": {
+        "intent": {
+          "type": "string"
+        },
+        "episodeSlug": {
+          "type": "string"
+        },
+        "stageId": {
+          "type": "string"
+        },
+        "correlationId": {
+          "type": "string"
+        }
+      }
+    },
+    "IntentFailedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "intent",
+        "episodeSlug",
+        "error"
+      ],
+      "description": "handleIntent could not carry an intent out.",
+      "properties": {
+        "intent": {
+          "type": "string"
+        },
+        "episodeSlug": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "UiRequestData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requestId",
+        "action",
+        "episodeSlug",
+        "title",
+        "description",
+        "payload",
+        "createdAt"
+      ],
+      "description": "UiBridge asks the browser to show something and answer.",
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "ask-approval",
+            "ask-options",
+            "show-preview",
+            "show-error",
+            "request-input",
+            "display-choice"
+          ]
+        },
+        "episodeSlug": {
+          "type": "string"
+        },
+        "stageId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "payload": {
+          "type": "object",
+          "description": "The action's own fields (open)."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Timestamp"
+        }
+      }
+    },
+    "PiStderrData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "episodeSlug",
+        "sessionId",
+        "line"
+      ],
+      "description": "A line Pi wrote to its standard error.",
+      "properties": {
+        "episodeSlug": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        }
+      }
+    },
+    "ClaudeTurnStartedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "episodeSlug",
+        "origin"
+      ],
+      "description": "A turn was handed to the agent.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/ClaudeBackend"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "description": "The unit's key the session is kept under."
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What handed it over: `message` (a person's message), `review` (review activity), or the request's method."
+        },
+        "answers": {
+          "$ref": "agent-session.schema.json#/$defs/EntryId",
+          "description": "The person's entry it answers, when a message started it."
+        }
+      }
+    },
+    "ClaudeSessionReadyData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "episodeSlug",
+        "claudeSessionId",
+        "model",
+        "tools",
+        "pva"
+      ],
+      "description": "The agent's session is ready.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/ClaudeBackend"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "description": "The unit's key the session is kept under."
+        },
+        "claudeSessionId": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many tools it has."
+        },
+        "pva": {
+          "type": "string",
+          "description": "The status of the `pva` server's connection, `missing` when there is none."
+        }
+      }
+    },
+    "ClaudeMessageData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "episodeSlug",
+        "text",
+        "subagent"
+      ],
+      "description": "What the agent said.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/ClaudeBackend"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "description": "The unit's key the session is kept under."
+        },
+        "text": {
+          "type": "string"
+        },
+        "subagent": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ClaudeToolStartedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "episodeSlug",
+        "toolName",
+        "toolUseId"
+      ],
+      "description": "The agent called a tool. Its input is not said.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/ClaudeBackend"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "description": "The unit's key the session is kept under."
+        },
+        "toolName": {
+          "type": "string"
+        },
+        "toolUseId": {
+          "type": "string"
+        }
+      }
+    },
+    "ClaudeToolEndedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "episodeSlug",
+        "toolUseId",
+        "isError"
+      ],
+      "description": "A tool ended. What it answered is not said.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/ClaudeBackend"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "description": "The unit's key the session is kept under."
+        },
+        "toolUseId": {
+          "type": "string"
+        },
+        "isError": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ClaudeTurnCancelledData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "episodeSlug",
+        "costUsd",
+        "turns"
+      ],
+      "description": "The turn was stopped.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/ClaudeBackend"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "description": "The unit's key the session is kept under."
+        },
+        "costUsd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queued": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Sends still waiting, when the SDK counts them."
+        }
+      }
+    },
+    "ClaudeTurnEndedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "episodeSlug",
+        "isError",
+        "subtype",
+        "costUsd",
+        "turns"
+      ],
+      "description": "The turn ended.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/ClaudeBackend"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "description": "The unit's key the session is kept under."
+        },
+        "isError": {
+          "type": "boolean"
+        },
+        "subtype": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string",
+          "description": "What the agent answered, when it succeeded."
+        },
+        "costUsd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "turns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "queued": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Sends still waiting, when the SDK counts them."
+        }
+      }
+    },
+    "ClaudeErrorData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "episodeSlug",
+        "error"
+      ],
+      "description": "The agent's session failed.",
+      "properties": {
+        "backend": {
+          "$ref": "#/$defs/ClaudeBackend"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "description": "The unit's key the session is kept under."
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "Connected": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data"
+      ],
+      "description": "`workspace` `connected`: the first message of a connection, to that client alone.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "workspace"
+        },
+        "type": {
+          "type": "string",
+          "const": "connected"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ConnectedData"
+        }
+      }
+    },
+    "FileChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data"
+      ],
+      "description": "`workspace` `file-changed`: the library's watcher saw a path change. A unit's session record (journal/agent-session.jsonl) is never named.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "workspace"
+        },
+        "type": {
+          "type": "string",
+          "const": "file-changed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/FileChangedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The path's first three parts, when it has three, kept so for the clients that read it: not a unit's key. data.unit is (#231)."
+        }
+      }
+    },
+    "ArtifactWritten": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`workspace` `artifact-written`: PUT …/episodes/:episode/file/* wrote a file.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "workspace"
+        },
+        "type": {
+          "type": "string",
+          "const": "artifact-written"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ArtifactWrittenData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "StageStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `stage.started`: a stage's state changed to started.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "stage.started"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/StageTransitionData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key."
+        }
+      }
+    },
+    "StageCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `stage.completed`: a stage's state changed to completed.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "stage.completed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/StageTransitionData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key."
+        }
+      }
+    },
+    "StageFailed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `stage.failed`: a stage's state changed to failed.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "stage.failed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/StageTransitionData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key."
+        }
+      }
+    },
+    "StageChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `stage.changed`: a stage's state changed to one that is not running, completed or failed.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "stage.changed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/StageTransitionData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key."
+        }
+      }
+    },
+    "StageClaimLapsed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `stage.claim-lapsed`: a stage's claim ran out, said before the stage's own event (`stage.failed`) (#236).",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "stage.claim-lapsed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ClaimLapsedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as a stage's event carries it; data.unit is the key."
+        }
+      }
+    },
+    "StageTakeSelected": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `stage.take-selected`: a stage stands on another take (#244).",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "stage.take-selected"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/TakeSelectedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as a stage's event carries it; data.unit is the key."
+        }
+      }
+    },
+    "CutChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `cut.changed`: a unit's cut was written.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "cut.changed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/CutChangedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "UnitManifestChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `unit.manifest-changed`: PUT …/manifest wrote a unit's manifest.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "unit.manifest-changed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/UnitChangedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "UnitControlChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `unit.control-changed`: PUT …/control wrote what a unit runs.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "unit.control-changed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/UnitChangedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "RenderStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `render.started`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "render.started"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/RenderStartedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "RenderProgress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `render.progress`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "render.progress"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/RenderProgressData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "RenderCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `render.completed`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "render.completed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/RenderCompletedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "RenderFailed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `render.failed`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "render.failed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/RenderFailedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "StyleRenewed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `style.renewed`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "style.renewed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/StyleRenewedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "As data.unit."
+        }
+      }
+    },
+    "ThreadCreated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`review` `thread-created`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "review"
+        },
+        "type": {
+          "type": "string",
+          "const": "thread-created"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ThreadCreatedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "MessageAdded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`review` `message-added`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "review"
+        },
+        "type": {
+          "type": "string",
+          "const": "message-added"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/MessageAddedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "MessageUpdated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`review` `message-updated`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "review"
+        },
+        "type": {
+          "type": "string",
+          "const": "message-updated"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/MessageUpdatedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "ThreadResolved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`review` `thread-resolved`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "review"
+        },
+        "type": {
+          "type": "string",
+          "const": "thread-resolved"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ThreadResolvedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "IntentReceived": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`review` `intent-received`: published by handleIntent, which no route of the gateway mounts today (POST /api/intent answers 404).",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "review"
+        },
+        "type": {
+          "type": "string",
+          "const": "intent-received"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/IntentReceivedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "IntentFailed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`review` `intent-failed`: published by handleIntent, which no route of the gateway mounts today.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "review"
+        },
+        "type": {
+          "type": "string",
+          "const": "intent-failed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/IntentFailedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "SessionEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `session-entry`: an entry of a unit's session with the agent, once written (ADR-0064).",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "session-entry"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/SessionEntryData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "SessionCreated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `session-created`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "session-created"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/SessionCreatedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "SessionClosed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `session-closed`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "session-closed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/SessionClosedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "PiStateChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `state-changed`: Pi's process (Pi backend).",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "state-changed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/PiStateChangedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "ClaudeTurnStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `agent_start` from the Claude backend.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "agent_start"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ClaudeTurnStartedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "ClaudeSessionReady": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `session-ready` from the Claude backend.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "session-ready"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ClaudeSessionReadyData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "ClaudeMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `message_end` from the Claude backend.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "message_end"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ClaudeMessageData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "ClaudeToolStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `tool_execution_start` from the Claude backend.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "tool_execution_start"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ClaudeToolStartedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "ClaudeToolEnded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `tool_execution_end` from the Claude backend.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "tool_execution_end"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ClaudeToolEndedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "ClaudeTurnCancelled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `agent_cancelled` from the Claude backend.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "agent_cancelled"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ClaudeTurnCancelledData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "ClaudeTurnEnded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `agent_end` from the Claude backend.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "agent_end"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ClaudeTurnEndedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "ClaudeError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `agent_error` from the Claude backend.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "agent_error"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ClaudeErrorData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "UiRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `ui-request`: published by UiBridge, which no route of the gateway mounts today.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "ui-request"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/UiRequestData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "PiEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi`, any other type: an event Pi sent, forwarded with Pi's type and data (Pi backend).",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "enum": [
+              "session-entry",
+              "session-created",
+              "session-closed",
+              "state-changed",
+              "ui-request"
+            ]
+          }
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/PiEventData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "PiStderr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`adapter` `pi-stderr`: a line of Pi's standard error.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "adapter"
+        },
+        "type": {
+          "type": "string",
+          "const": "pi-stderr"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/PiStderrData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    }
+  }
+}

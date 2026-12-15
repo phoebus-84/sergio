@@ -1,0 +1,750 @@
+/**
+ * TypeScript bindings generated from gateway-event.schema.json
+ * Schema: https://schemas.studio.video/v1alpha1/gateway-event.schema.json
+ * Auto-generated — do not edit directly.
+ */
+
+import type { EntryId, UnitKey, AgentEntry } from "./agent-session";
+import type { StageState, RenderQuality } from "./library-answers";
+
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | CutChanged | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | ClaudeTurnStarted | ClaudeSessionReady | ClaudeMessage | ClaudeToolStarted | ClaudeToolEnded | ClaudeTurnCancelled | ClaudeTurnEnded | ClaudeError | UiRequest | PiEvent | PiStderr;
+
+export type EventId = string;
+
+export type Timestamp = string;
+
+export type ClaudeBackend = "claude";
+
+export interface ConnectedData {
+  /** `sse` on GET /events, `websocket` on GET /ws. */
+  protocol: "sse" | "websocket";
+}
+
+export interface FileChangedData {
+  /** Relative to the library root, with the separator of the gateway's system. */
+  path: string;
+  /** The same path on the gateway's machine. */
+  absolute: string;
+  /** What is at the path when the event is said (#231): `written`, something is there (made, written or renamed to it); `removed`, nothing is. Optional for a client of a gateway before it; this gateway always sends it. */
+  change?: "written" | "removed";
+  /** What was written: a file or a folder. Absent when removed. */
+  entry?: "file" | "folder";
+  /** The key of the unit the path is in, its deepest (#231); absent outside every unit. */
+  unit?: UnitKey;
+}
+
+export interface ArtifactWrittenData {
+  /** Inside the episode. */
+  path: string;
+  episodeSlug: UnitKey;
+  /** The written text's revision: the first 16 hex digits of its SHA-256. */
+  revision: string;
+  /** Bytes. */
+  size: number;
+}
+
+export interface StageTransitionData {
+  /** The stage, as the unit's pipeline names it. */
+  stageId: string;
+  /** The state last read; `unknown` for a stage the last reading did not have, or at a unit's first reading. */
+  previousState: StageState | "unknown";
+  newState: StageState;
+  /** The unit's last position alone: the episode's slug, or a shot's, or `_` for a film or a scene. Not enough to tell two units apart: `unit` does. */
+  episode: string;
+  timestamp: Timestamp;
+  /** The unit whose stage it is, by its key (#208). Optional for a client of a gateway before it; this gateway always sends it. */
+  unit?: UnitKey;
+}
+
+export interface ClaimLapsedData {
+  unit: UnitKey;
+  /** The stage, as the unit's pipeline names it. */
+  stageId: string;
+  /** Who held the claim. */
+  holder?: string;
+  /** When the claim ran out. */
+  expiresAt?: Timestamp;
+  /** The stage's state now: `failed` while the lapse is the last word on it. */
+  newState: StageState;
+  /** The unit's last position alone, as a stage's event carries it. */
+  episode: string;
+}
+
+export interface TakeSelectedData {
+  unit: UnitKey;
+  /** The stage, as the unit's pipeline names it. */
+  stageId: string;
+  /** The attempt whose outputs the stage now stands on. */
+  attempt: number;
+  /** The one it stood on, null for none. */
+  previousAttempt: number | null;
+  /** Who chose it: `policy` for a completion that selected itself. */
+  origin: "human" | "agent" | "policy";
+  /** The operator chose it: a later attempt is kept as a candidate and does not replace it. */
+  locked: boolean;
+  /** The unit's last position alone, as a stage's event carries it. */
+  episode: string;
+}
+
+export interface CutChangedData {
+  unit: UnitKey;
+  /** The cut's revision now. */
+  revision: number;
+  /** The revision it was written on (`person`), or the one this gateway last said (`file`); absent when not known. */
+  previousRevision?: number;
+  by: "person" | "assemble" | "file";
+}
+
+export interface UnitChangedData {
+  unit: UnitKey;
+}
+
+export interface RenderStartedData {
+  unit: UnitKey;
+  quality: RenderQuality;
+}
+
+export interface RenderProgressData {
+  /** The unit being rendered now, as a person names it (`film`, `film/scene`, `film/scene/shot`): the one asked for, or a unit under it rendered on the way. Not a key: the envelope's episodeSlug is the key of the unit asked for. */
+  unit: string;
+  /** What it is doing. */
+  phase: string;
+  done: number;
+  total: number;
+  quality: RenderQuality;
+}
+
+export interface RenderedUnit {
+  unit: UnitKey;
+  renderId: string;
+  /** It had a fresh render and nothing was rendered. */
+  reused: boolean;
+}
+
+export interface RenderWork {
+  pictureChunks: number;
+  pictureReused: number;
+  soundChunks: number;
+  soundReused: number;
+}
+
+export interface RenderCompletedData {
+  unit: UnitKey;
+  quality: RenderQuality;
+  renderId: string;
+  /** The video, relative to the library root. */
+  path: string;
+  /** The unit's pointer for this quality now points at it. */
+  current: boolean;
+  /** The unit had a fresh render and nothing was rendered. */
+  reused: boolean;
+  frames: number;
+  durationSeconds: number;
+  /** Frames a second (#245). Absent for a render kept from before the unit's pointer recorded it, and from a gateway before it. */
+  fps?: number;
+  /** The picture's width in pixels; absent as fps is. */
+  width?: number;
+  /** The picture's height in pixels; absent as fps is. */
+  height?: number;
+  units: RenderedUnit[];
+  warnings: string[];
+  /** Where the gateway serves the video: `/library/` and the path. */
+  url: string;
+  /** Null when it rendered nothing. */
+  work: RenderWork | null;
+}
+
+export interface RenderProblem {
+  code: string;
+  path?: string;
+  message: string;
+}
+
+export interface RenderFailedData {
+  unit: UnitKey;
+  quality: RenderQuality;
+  /** `render-failed` when the error named none. */
+  code: string;
+  message: string;
+  problems: RenderProblem[];
+}
+
+export interface StyleRenewedData {
+  /** The unit as a person names it: `film`, `film/scene`, `film/scene/shot`, or an episode's `channel/series/episode`. */
+  unit: string;
+  /** The style's target, as a person names it. */
+  style: string;
+}
+
+export interface ThreadCreatedData {
+  threadId: string;
+  /** Where in the episode it is anchored. */
+  anchor: string;
+}
+
+export interface MessageAddedData {
+  threadId: string;
+  messageId: string;
+  author: "operator" | "pi";
+}
+
+export interface MessageUpdatedData {
+  threadId: string;
+  messageId: string;
+}
+
+export interface ThreadResolvedData {
+  threadId: string;
+}
+
+export interface SessionEntryData {
+  entry: AgentEntry;
+}
+
+export interface SessionCreatedData {
+  backend?: ClaudeBackend;
+  /** The unit's key the session is kept under. */
+  episodeSlug: string;
+  sessionId: string;
+  /** Pi's process; null for Claude, which runs in the gateway's. */
+  pid: number | null;
+}
+
+export interface SessionClosedData {
+  backend?: ClaudeBackend;
+  episodeSlug: string;
+  sessionId: string;
+}
+
+export interface PiStateChangedData {
+  episodeSlug: string;
+  sessionId: string;
+  state: "disconnected" | "starting" | "connected" | "degraded" | "reconnecting" | "shutdown";
+}
+
+export type PiEventData = Record<string, unknown>;
+
+export interface IntentReceivedData {
+  intent: string;
+  episodeSlug: string;
+  stageId?: string;
+  correlationId?: string;
+}
+
+export interface IntentFailedData {
+  intent: string;
+  episodeSlug: string;
+  error: string;
+}
+
+export interface UiRequestData {
+  requestId: string;
+  action: "ask-approval" | "ask-options" | "show-preview" | "show-error" | "request-input" | "display-choice";
+  episodeSlug: string;
+  stageId?: string;
+  title: string;
+  description: string;
+  /** The action's own fields (open). */
+  payload: Record<string, unknown>;
+  timeoutMs?: number;
+  createdAt: Timestamp;
+}
+
+export interface PiStderrData {
+  episodeSlug: string;
+  sessionId: string;
+  line: string;
+}
+
+export interface ClaudeTurnStartedData {
+  backend: ClaudeBackend;
+  /** The unit's key the session is kept under. */
+  episodeSlug: string;
+  /** What handed it over: `message` (a person's message), `review` (review activity), or the request's method. */
+  origin: string;
+  /** The person's entry it answers, when a message started it. */
+  answers?: EntryId;
+}
+
+export interface ClaudeSessionReadyData {
+  backend: ClaudeBackend;
+  /** The unit's key the session is kept under. */
+  episodeSlug: string;
+  claudeSessionId: string;
+  model: string;
+  /** How many tools it has. */
+  tools: number;
+  /** The status of the `pva` server's connection, `missing` when there is none. */
+  pva: string;
+}
+
+export interface ClaudeMessageData {
+  backend: ClaudeBackend;
+  /** The unit's key the session is kept under. */
+  episodeSlug: string;
+  text: string;
+  subagent: boolean;
+}
+
+export interface ClaudeToolStartedData {
+  backend: ClaudeBackend;
+  /** The unit's key the session is kept under. */
+  episodeSlug: string;
+  toolName: string;
+  toolUseId: string;
+}
+
+export interface ClaudeToolEndedData {
+  backend: ClaudeBackend;
+  /** The unit's key the session is kept under. */
+  episodeSlug: string;
+  toolUseId: string;
+  isError: boolean;
+}
+
+export interface ClaudeTurnCancelledData {
+  backend: ClaudeBackend;
+  /** The unit's key the session is kept under. */
+  episodeSlug: string;
+  costUsd: number;
+  turns: number;
+  /** Sends still waiting, when the SDK counts them. */
+  queued?: number;
+}
+
+export interface ClaudeTurnEndedData {
+  backend: ClaudeBackend;
+  /** The unit's key the session is kept under. */
+  episodeSlug: string;
+  isError: boolean;
+  subtype: string;
+  /** What the agent answered, when it succeeded. */
+  result?: string;
+  costUsd: number;
+  turns: number;
+  /** Sends still waiting, when the SDK counts them. */
+  queued?: number;
+}
+
+export interface ClaudeErrorData {
+  backend: ClaudeBackend;
+  /** The unit's key the session is kept under. */
+  episodeSlug: string;
+  error: string;
+}
+
+export interface Connected {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "workspace";
+  "type": "connected";
+  timestamp: Timestamp;
+  data: ConnectedData;
+}
+
+export interface FileChanged {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "workspace";
+  "type": "file-changed";
+  timestamp: Timestamp;
+  data: FileChangedData;
+  /** The path's first three parts, when it has three, kept so for the clients that read it: not a unit's key. data.unit is (#231). */
+  episodeSlug?: string;
+}
+
+export interface ArtifactWritten {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "workspace";
+  "type": "artifact-written";
+  timestamp: Timestamp;
+  data: ArtifactWrittenData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface StageStarted {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "stage.started";
+  timestamp: Timestamp;
+  data: StageTransitionData;
+  /** The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface StageCompleted {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "stage.completed";
+  timestamp: Timestamp;
+  data: StageTransitionData;
+  /** The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface StageFailed {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "stage.failed";
+  timestamp: Timestamp;
+  data: StageTransitionData;
+  /** The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface StageChanged {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "stage.changed";
+  timestamp: Timestamp;
+  data: StageTransitionData;
+  /** The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface StageClaimLapsed {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "stage.claim-lapsed";
+  timestamp: Timestamp;
+  data: ClaimLapsedData;
+  /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface StageTakeSelected {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "stage.take-selected";
+  timestamp: Timestamp;
+  data: TakeSelectedData;
+  /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface CutChanged {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "cut.changed";
+  timestamp: Timestamp;
+  data: CutChangedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface UnitManifestChanged {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "unit.manifest-changed";
+  timestamp: Timestamp;
+  data: UnitChangedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface UnitControlChanged {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "unit.control-changed";
+  timestamp: Timestamp;
+  data: UnitChangedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface RenderStarted {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "render.started";
+  timestamp: Timestamp;
+  data: RenderStartedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface RenderProgress {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "render.progress";
+  timestamp: Timestamp;
+  data: RenderProgressData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface RenderCompleted {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "render.completed";
+  timestamp: Timestamp;
+  data: RenderCompletedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface RenderFailed {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "render.failed";
+  timestamp: Timestamp;
+  data: RenderFailedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface StyleRenewed {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "style.renewed";
+  timestamp: Timestamp;
+  data: StyleRenewedData;
+  /** As data.unit. */
+  episodeSlug: string;
+}
+
+export interface ThreadCreated {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "review";
+  "type": "thread-created";
+  timestamp: Timestamp;
+  data: ThreadCreatedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface MessageAdded {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "review";
+  "type": "message-added";
+  timestamp: Timestamp;
+  data: MessageAddedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface MessageUpdated {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "review";
+  "type": "message-updated";
+  timestamp: Timestamp;
+  data: MessageUpdatedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface ThreadResolved {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "review";
+  "type": "thread-resolved";
+  timestamp: Timestamp;
+  data: ThreadResolvedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface IntentReceived {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "review";
+  "type": "intent-received";
+  timestamp: Timestamp;
+  data: IntentReceivedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface IntentFailed {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "review";
+  "type": "intent-failed";
+  timestamp: Timestamp;
+  data: IntentFailedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface SessionEntry {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "session-entry";
+  timestamp: Timestamp;
+  data: SessionEntryData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface SessionCreated {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "session-created";
+  timestamp: Timestamp;
+  data: SessionCreatedData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface SessionClosed {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "session-closed";
+  timestamp: Timestamp;
+  data: SessionClosedData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface PiStateChanged {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "state-changed";
+  timestamp: Timestamp;
+  data: PiStateChangedData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface ClaudeTurnStarted {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "agent_start";
+  timestamp: Timestamp;
+  data: ClaudeTurnStartedData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface ClaudeSessionReady {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "session-ready";
+  timestamp: Timestamp;
+  data: ClaudeSessionReadyData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface ClaudeMessage {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "message_end";
+  timestamp: Timestamp;
+  data: ClaudeMessageData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface ClaudeToolStarted {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "tool_execution_start";
+  timestamp: Timestamp;
+  data: ClaudeToolStartedData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface ClaudeToolEnded {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "tool_execution_end";
+  timestamp: Timestamp;
+  data: ClaudeToolEndedData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface ClaudeTurnCancelled {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "agent_cancelled";
+  timestamp: Timestamp;
+  data: ClaudeTurnCancelledData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface ClaudeTurnEnded {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "agent_end";
+  timestamp: Timestamp;
+  data: ClaudeTurnEndedData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface ClaudeError {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "agent_error";
+  timestamp: Timestamp;
+  data: ClaudeErrorData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface UiRequest {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "ui-request";
+  timestamp: Timestamp;
+  data: UiRequestData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface PiEvent {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": string;
+  timestamp: Timestamp;
+  data: PiEventData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface PiStderr {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "adapter";
+  "type": "pi-stderr";
+  timestamp: Timestamp;
+  data: PiStderrData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}

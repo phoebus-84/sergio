@@ -104,12 +104,10 @@ and the bearer token security definition.
 
 ### `GET /ws` — WebSocket (authenticated via query param)
 
-Real-time event stream. Messages are JSON-encoded, newline-delimited (JSONL).
-
-Initial message after connection:
-```json
-{"type": "connected", "timestamp": "..."}
-```
+Real-time event stream. Messages are JSON-encoded, newline-delimited (JSONL),
+each an event as below; the first is `workspace` `connected` with
+`{ protocol: "websocket" }`. A client may send `{"type": "subscribe",
+"channels": [...]}` to receive only those channels.
 
 Client-initiated ping/pong:
 ```json
@@ -120,9 +118,94 @@ Client-initiated ping/pong:
 ### `GET /events` — Server-Sent Events (authenticated via Bearer header)
 
 SSE stream for simpler clients. Requires `Authorization: Bearer <token>`.
-A page of another origin is answered as on every other route:
-`Access-Control-Allow-Origin` with its origin when `allowedOrigins` holds it,
-and `Vary: Origin` whatever the origin.
+Each message is one `data:` line holding an event as below; the first is
+`workspace` `connected` with `{ protocol: "sse" }`, and a `: heartbeat`
+comment comes every 30 s. A page of another origin is answered as on every
+other route: `Access-Control-Allow-Origin` with its origin when
+`allowedOrigins` holds it, and `Vary: Origin` whatever the origin.
+
+### The events
+
+Every message of both streams has a schema in `@studio/contracts`,
+`gateway-event.schema.json` (#183): the envelope `{ schema:
+"gateway-event/v1alpha1", id, channel, type, timestamp, data, episodeSlug? }`
+and, for each channel and type, its `data`, one definition per kind. A client
+holds what it receives to it with `validateGatewayEvent` from
+`@studio/contracts/src/gateway-events.mjs`; the gateway's tests hold every
+event it publishes to it (`test/support/hold-events.ts`). What the gateway
+builds is closed; what Pi sends is forwarded open, with Pi's type and data.
+
+| Channel | Types |
+|---|---|
+| `workspace` | `connected`, `file-changed`, `artifact-written` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
+| `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
+| `pi` | `session-entry`, `session-created`, `session-closed`; with Pi, `state-changed` and Pi's own events as Pi sent them; with Claude, `session-ready`, `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with `backend: "claude"` |
+| `adapter` | `pi-stderr` |
+
+`episodeSlug` is the unit's key (`channel/series/episode`, `film/scene/shot`
+with `_` for a level itself) on every event about a unit, with two
+exceptions the schema states: a stage's event carries the unit's last
+position alone (as its `data.episode`, `_` for every film), so its
+`data.unit` is the key (#208); and `file-changed` the path's first three
+parts.
+A stage's event is said when a unit's stages are read again and one is not
+in the state last read: when the unit's journal changes, when a claim found
+live runs out, and every 10 s for half an hour after the journal last
+changed. A unit is read once at a time; a reading asked while one runs is
+done once after it.
+
+At its start the gateway reads every unit that keeps a journal once, saying
+nothing (for hundreds of units this takes minutes). After that, a unit read
+for the first time says one event per stage, from `previousState:
+"unknown"` (#236). A client receives that burst:
+
+- for a unit made after the start;
+- for a unit that had no journal at the start, at its first journal write;
+- for a unit changed before the start's reading reached it, or whose
+  reading then failed;
+- once for each unit of a tree copied into the library.
+
+A claim that runs out writes nothing: the gateway reads the unit again at
+the claim's `expiresAt` and says `stage.claim-lapsed` (`unit`, `stageId`,
+`holder`, `expiresAt`, `newState`), then the stage's own `stage.failed`.
+That reading is an ordinary one: it says any transition it finds.
+
+`stage.take-selected` (`unit`, `stageId`, `attempt`, `previousAttempt`,
+`origin`, `locked`) is said whenever a stage stands on another take, whether
+or not its state moved (#244): when a person or the agent chooses one
+through `POST …/stages/:stage/select`, and also with every completion that
+selects its own take (`origin: "policy"`, `previousAttempt: null` for a
+stage's first). Making a film, a scene or a shot publishes no event of its
+own: its files' `file-changed` say it.
+
+`file-changed` (#231) has `unit`, the key of the unit the path is in (absent
+outside every unit), and `change`, which describes the path when the
+watcher flushes, about half a second after the last change of it: `written`
+(with `entry`, `file` or `folder`) when something is there, `removed` when
+nothing is. Changes of one path within that window are one event, so a
+write then a removal within it is only `removed`. A file replaced by a
+rename (an atomic save, as `PUT …/file/*` makes) goes on being heard
+(#240). On Linux the gateway watches each folder of the library (links are
+not followed). A folder moved in gives one event per path inside it; a
+folder removed gives `removed` for it and, as far as they were heard before
+its watch closed, for the paths in it: read a folder's removal as the
+removal of everything under it; a folder
+moved out or renamed gives one `removed` for the folder itself (and,
+renamed within the library, `written` for its new name and each path in
+it).
+When the system has no watch to spare, the gateway warns once with how many
+folders go unheard. On macOS and Windows the system watches the tree.
+`render.progress` names in `data.unit` the unit being rendered as a person
+names it (`film/scene`), which is a unit under the one asked for during a
+cascade.
+
+**The stream is not resumable.** An event's `id` is unique and increases
+within one run of the gateway, but starts again with it, and the gateway
+keeps no event once sent: neither route takes a `since` or a
+`Last-Event-ID`, and SSE messages carry no `id:` field. A client that
+reconnects reads again what it shows: a unit's status and its tree, its cut,
+and its session with the agent with `?after=` its last entry.
 
 ### The library (authenticated)
 
@@ -168,7 +251,10 @@ works on a film's unit.
 
 A render reports over the event stream as `render.started`,
 `render.progress`, `render.completed` and `render.failed`; an edit as
-`cut.changed`. A refusal carries `{ error, message, problems }`, each problem
+`cut.changed`. `render.completed` and a unit's render pointers in the tree
+(`status.final`, `status.preview`) carry `frames`, `durationSeconds` and,
+for a render made since #245, `fps`, `width` and `height`; a pointer written
+before has none of the three. A refusal carries `{ error, message, problems }`, each problem
 with the path of what it is about in the cut.
 
 ### A level's files (authenticated)
