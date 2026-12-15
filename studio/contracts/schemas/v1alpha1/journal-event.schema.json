@@ -20,6 +20,7 @@
     },
     "EventType": {
       "type": "string",
+      "description": "The kinds a journal may hold. `comment-added` and `supersession-recorded` are no longer written (ADR-0070), and the dotted kinds are an older writer's: each is kept so that a journal holding one still holds to this schema.",
       "enum": [
         "stage-leased",
         "stage-started",

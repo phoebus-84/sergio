@@ -355,7 +355,7 @@ describe("execution event payloads", () => {
       data: { stageId: "narration", decision: "requested" },
     }));
     assert.doesNotThrow(() => buildJournalEvent({
-      type: "comment-added", actor: "human", episode: ref, data: { body: "looks good" },
+      type: "artifact-written", actor: "pi", episode: ref, data: { path: "artifacts/brief.md" },
     }));
   });
 });
@@ -427,5 +427,45 @@ describe("the journal's lines for an edit through the gateway (ADR-0070)", () =>
     });
     const refused = lines.filter((line) => !older(line)).map((line) => line.type);
     assert.deepEqual(refused, ["file-changed", "cut-changed", "manifest-changed", "file-changed"]);
+  });
+});
+
+/**
+ * ADR-0070: `comment-added` and `supersession-recorded` were listed as kinds
+ * this project writes, and nothing wrote them (#229): a review's comments are
+ * its thread's file, a take replaced is `take-selected`. They are no longer
+ * written; a journal that holds one is read, held to the schema and replayed
+ * as it was.
+ */
+describe("the kinds nothing writes (ADR-0070)", () => {
+  const ref = { channel: "c", series: "s", episode: "e" };
+
+  it("refuses to write comment-added and supersession-recorded", () => {
+    for (const type of ["comment-added", "supersession-recorded"]) {
+      assert.throws(() => buildJournalEvent({ type, actor: "human", episode: ref, data: { stageId: "brief" } }), /Unknown journal event type/);
+    }
+  });
+
+  it("reads, holds to the schema and replays a journal that holds one, as before", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { readFileSync } = await import("node:fs");
+    const Ajv2020 = (await import("ajv/dist/2020.js")).default;
+    const addFormats = (await import("ajv-formats")).default;
+    const { deriveExecutionState, leaseState } = await import("../src/execution-state.mjs");
+    const schema = JSON.parse(readFileSync(new URL("../schemas/v1alpha1/journal-event.schema.json", import.meta.url), "utf-8"));
+    const ajv = new Ajv2020({ allErrors: true, strict: true });
+    addFormats(ajv);
+    ajv.addSchema(schema);
+    const validate = ajv.getSchema(`${schema.$id}#/$defs/JournalEvent`);
+
+    const here = new URL("../fixtures/journal/", import.meta.url);
+    const events = parseJournal(await readFile(new URL("with-unwritten-kinds.jsonl", here), "utf-8"), { strict: true });
+    assert.deepEqual(events.filter((e) => ["comment-added", "supersession-recorded"].includes(e.type)).map((e) => e.type), ["comment-added", "supersession-recorded"]);
+    for (const event of events) assert.equal(validate(event), true, `${event.type}: ${JSON.stringify(validate.errors)}`);
+    const expected = JSON.parse(await readFile(new URL("before-stage-released.state.json", here), "utf-8"));
+    const now = new Date("2026-09-01T11:00:00.000Z");
+    const state = deriveExecutionState(events, Object.keys(expected), now);
+    const actual = Object.fromEntries([...state].map(([id, s]) => [id, { ...s, lease: leaseState(s, now) }]));
+    assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected);
   });
 });

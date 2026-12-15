@@ -83,7 +83,10 @@ export const JOURNAL_ACTORS = Object.freeze([
  * Event types this project writes.
  *
  * The schema's enum is broader — it also carries a dotted set kept for older
- * records. New events use the hyphenated names.
+ * records, and `comment-added` and `supersession-recorded`, which were listed
+ * here and never written (ADR-0070): a review's comments are its thread's
+ * file, a take replaced is `take-selected`. A journal that holds one is read
+ * as before. New events use the hyphenated names.
  */
 export const JOURNAL_EVENTS = Object.freeze([
   "stage-leased",
@@ -96,14 +99,12 @@ export const JOURNAL_EVENTS = Object.freeze([
   "approval-granted",
   "approval-requested",
   "approval-rejected",
-  "comment-added",
   "artifact-written",
   "staleness-marked",
   "take-selected",
   "spend-reserved",
   "spend-settled",
   "spend-released",
-  "supersession-recorded",
   "deliverable-current-changed",
   // What a person or the agent changed through the gateway (ADR-0070, #229):
   // the cut, a file of the unit, its manifest or its control.

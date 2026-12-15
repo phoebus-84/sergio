@@ -59,6 +59,17 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   (`file-changed`) and nowhere else. A file of a shot written through the film's route
   is the film's line, with its path from the film's folder: it is where its earlier
   content is kept, and where a restore of it is asked.
+- **Two kinds listed and never written are no longer written.** `comment-added`: a
+  review thread's comments are its own file (`reviews/<id>.json`), and copying each
+  into the journal would be a second record of one fact that can disagree with the
+  first. `supersession-recorded`: a take replaced is said by `take-selected` (with the
+  take it replaced) and a current render by `deliverable-current-changed`. Both stay in
+  the schema's list of kinds, so a journal that holds one still holds to it, reads and
+  replays as before (`fixtures/journal/with-unwritten-kinds.jsonl`); the writer
+  refuses them. `attempt-recorded`, also never written by this project, is kept: it is
+  one of the six events replay closes an attempt with, `execution-event.schema.json`
+  defines it and the writer holds its fields, so it is the execution contract's, not
+  the history's, to keep or drop.
 - **The journal is never why a change fails.** The line is appended after the change.
   When it cannot be (a full disk, a journal that is not a file), the change stands, its
   answer is the one it would have had, and the gateway's log says which line was lost.
