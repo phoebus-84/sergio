@@ -3,7 +3,8 @@
 // The configuration's default port is 0, and nothing said which port the
 // system gave: a desktop client that started the gateway had to read it from
 // the banner, the agents the gateway starts were told port 0
-// (AVG_GATEWAY_URL=http://127.0.0.1:0). Now the configuration can name an address
+// (AVG_GATEWAY_URL=http://127.0.0.1:0), and the banner doubled its scheme
+// (`http://http://127.0.0.1:…`). Now the configuration can name an address
 // file, which the gateway writes once it listens and removes when it stops,
 // and the agents are given the address it is bound to.
 
@@ -16,6 +17,7 @@ import { loadConfig, resolveConfigPaths, type Config } from "../src/config/index
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { piSpawnEnv, type AgentGateway } from "../src/rpc/client.js";
+import { startBanner } from "../src/main.js";
 import { PiProcessManager } from "../src/rpc/process-manager.js";
 
 let dir: string;
@@ -124,5 +126,15 @@ describe("the address file (#203)", () => {
   it("without one, an agent is still given the bound port, never 0", async () => {
     const { agents } = await start(configWith(0));
     expect(agents.url).toMatch(/^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
+  });
+});
+
+describe("the banner (#203)", () => {
+  it("names each address once, with one scheme", () => {
+    expect(startBanner("http://127.0.0.1:5198")).toEqual([
+      "[gateway] Listening on http://127.0.0.1:5198",
+      "[gateway] Health: http://127.0.0.1:5198/health",
+      "[gateway] Docs:   http://127.0.0.1:5198/docs",
+    ]);
   });
 });
