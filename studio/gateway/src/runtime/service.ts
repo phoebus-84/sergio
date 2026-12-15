@@ -81,6 +81,11 @@ export function makeExecutionService(
     // The engine's 5-minute default was sized for a synchronous dispatcher;
     // the claim routes hand stages to Pi, which thinks for minutes.
     leaseTtlMs: Number(process.env.AVG_CLAIM_TTL_MS ?? 15 * 60 * 1000),
+    // A claim the operator takes for the agent lasts longer (#216, ADR-0068):
+    // two hours unless the claim says, never more than this.
+    ...(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS
+      ? { agentClaimMaxTtlMs: Number(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS) }
+      : {}),
     log,
     operatorKey,
   });

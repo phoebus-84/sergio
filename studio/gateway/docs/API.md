@@ -456,11 +456,37 @@ journal records `stage-released`, the stage is left as it was before the
 claim (`pending` for a first run, `completed` for a rerun, `failed` for a
 retry), and the stage's retry limit does not count it. `{ failed: true }`
 still records a failure, which counts. A release needs the claim's
-`leaseId` (a body with none is `400`, a wrong one `blocked`); the id is not a
-secret from a holder of the gateway's token, since the refusal of a wrong one
-names the open claim's (#216). A gateway from before #237 reads a
-`stage-released` it does not know as an attempt left open, failed once its
-lease lapses.
+`leaseId` (a body with none is `400`, a wrong one `blocked`, `reasonCode:
+"holder"`). The refusal of a wrong id names the open claim's to the operator
+only (#216); it used to name it to whoever asked. A gateway from before #237
+reads a `stage-released` it does not know as an attempt left open, failed once
+its lease lapses.
+
+**The operator takes an attended stage for the agent** (#216,
+[ADR-0068](../../../docs/adr/0068-the-operator-takes-an-attended-stage-for-the-agent.md)).
+`POST …/stages/:stage/claim` with `{ forAgent: true, ttlMs? }` and the operator's
+key takes a stage that declares `autopilot: false` for the agent to perform: the
+outcome is `claimed` with `forAgent: true`, the journal's `stage-leased` carries
+`forAgent: true` beside `attended: true`, and `/status` gives the stage's
+`lease.forAgent: true` while it is open. It lasts `ttlMs` (at least 60000) or two
+hours, never more than `AVG_AGENT_CLAIM_MAX_TTL_MS` (eight hours when unset); a
+longer one is `blocked`, and `ttlMs` without `forAgent` is `400`. With the
+gateway's token `forAgent` is refused (`blocked`, `reasonCode: "operator"`), and
+on a stage that does not declare `autopilot: false` it is `blocked` too.
+
+The agent's claim of a stage held for it (`…/claim` with the gateway's token) is
+answered with that claim, `claimed`, `forAgent: true`, its `leaseId` and
+`expiresAt`, and writes nothing; it used to be refused by attendance. A run
+(`…/execute`) is not answered so. The agent then completes it with that
+`leaseId`, as any claim. When the claim lapses, the agent's claim is refused by
+attendance again.
+
+**Who closes a claim on a stage that declares `autopilot: false`**: the
+operator; the agent only a claim taken for the agent. Otherwise `…/complete`
+(outputs, `failed` or `released`) is `blocked`, `reasonCode: "holder"`, and
+nothing is written. This is new: the gateway's token completed or gave back the
+operator's own claim of such a stage with its id. A claim renewal is not
+offered; take a longer `ttlMs`.
 
 ### A unit's session with the agent (authenticated)
 

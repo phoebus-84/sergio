@@ -313,7 +313,10 @@ export function registerProductionRoutes(
         "The caller must close it with the matching complete call, passing back the leaseId this " +
         "returns; an abandoned claim expires on its own. A stage that has completed (or waits for " +
         "its review) is claimed again only with rerun: true; without it the outcome is blocked, " +
-        "reasonCode completed. A dry run and a claim say claimKind: first, retry or rerun.",
+        "reasonCode completed. A dry run and a claim say claimKind: first, retry or rerun. " +
+        "With forAgent: true the operator takes a stage that declares autopilot: false for the agent " +
+        "(#216, ADR-0068), for ttlMs or two hours; the agent's own claim of it is then answered with " +
+        "that lease, and writes nothing.",
       tags: ["production"],
       params: {
         type: "object",
@@ -334,18 +337,42 @@ export function registerProductionRoutes(
             default: false,
             description: "Run a stage that has completed, or waits for its review, again. Without it such a stage is refused (#235).",
           },
+          forAgent: {
+            type: "boolean",
+            default: false,
+            description:
+              "The operator takes a stage that declares autopilot: false for the agent to perform (#216). " +
+              "Refused to another credential (blocked, reasonCode operator) and on any other stage.",
+          },
+          ttlMs: {
+            type: "integer",
+            minimum: 60000,
+            description:
+              "How long a claim taken for the agent lasts, at most AVG_AGENT_CLAIM_MAX_TTL_MS (eight hours " +
+              "when unset); two hours when absent. Only with forAgent.",
+          },
         },
       },
     },
   }, async (request) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { dryRun, rerun } = request.body as { dryRun?: boolean; rerun?: boolean };
+    const { dryRun, rerun, forAgent, ttlMs } = request.body as {
+      dryRun?: boolean; rerun?: boolean; forAgent?: boolean; ttlMs?: number;
+    };
+    if (ttlMs !== undefined && !forAgent) {
+      throw new GatewayError({
+        code: ErrorCode.VALIDATION,
+        message: "ttlMs is said only with forAgent: a claim's length is the operator's to choose when taking a stage for the agent",
+      });
+    }
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
     const outcome = await service.claim(ref, pipeline, {
       stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
+      ...(forAgent ? { forAgent: true } : {}),
+      ...(ttlMs !== undefined ? { ttlMs } : {}),
     });
     return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
   });
@@ -360,6 +387,9 @@ export function registerProductionRoutes(
         "second holder's claim. Pass the one the matching claim returned — a caller over HTTP " +
         "has the claim response in hand and has no excuse to omit it. " +
         "outputs is required too, unless failed is set. " +
+        "On a stage that declares autopilot: false only the operator closes the operator's own claim; " +
+        "the agent closes one only when it was taken for the agent (blocked, reasonCode holder; #216). " +
+        "A wrong leaseId is refused naming the open claim's id to the operator only. " +
         "Both are enforced by the handler rather than by this schema, so the refusal arrives " +
         "as a sentence explaining why; a client generated from this spec must still send them.",
       tags: ["production"],
@@ -440,6 +470,8 @@ export function registerProductionRoutes(
         ? { released: true, ...(body.failed ? { failed: true } : {}), ...(body.reason ? { reason: body.reason } : {}) }
         : body.failed ? { failed: true, error: body.error } : { outputs: body.outputs }),
       leaseId: body.leaseId,
+      // Who closes the claim (#216): the token's principal, never the body's.
+      principal: request.principal ?? "agent",
     });
     return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
   });
