@@ -419,6 +419,13 @@ given back is `first`) or `rerun`; `status` says the same of each stage as `clai
 `stateReasonCode: "retry-limit"` and the claim's sentence, and its claim is
 `blocked` with the same code.
 
+`POST …/stages/:stage/approve` and `…/reject` decide a stage that waits for its
+review. With the operator's key the decision is signed. With the gateway's token
+(the agent's), an approval of a stage under human review is recorded as a request
+for the operator (`outcome.status: "requested"`), and a rejection of one is refused:
+`outcome.status: "blocked"`, `reasonCode: "operator"`, and nothing is recorded
+(#210). It used to be recorded as a request to approve, and answered as one.
+
 A take whose files are no longer as recorded (#232): `GET …/takes` gives each
 stage's `drifted` (the paths, as before) and `drift`, the same files each with
 its `kind`, `changed` (its bytes differ) or `missing` (it cannot be read); it

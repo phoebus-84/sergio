@@ -273,6 +273,21 @@ describe("vpr approve / vpr reject", () => {
     expect((rej.data as { note?: string }).note).toBe("too quiet");
   });
 
+  // #210: run as the agent, a rejection was written as a request to approve.
+  it("vpr reject as the agent is refused with its code, exits non-zero and writes nothing", async () => {
+    const { root, dir } = await completedEpisode();
+    const before = await events(dir);
+
+    const r = vpr(
+      ["reject", "childrens/fairy-tales/ep", "narration", "--note", "too quiet", "--library", root, "--json"],
+      { AVG_HEADLESS: "1" },
+    );
+
+    expect(r.status).not.toBe(0);
+    expect(r.json()).toMatchObject({ status: "blocked", reasonCode: "operator" });
+    expect(await events(dir)).toEqual(before);
+  });
+
   it("vpr reject without --note is a usage error and writes nothing", async () => {
     const { root, dir } = await completedEpisode();
     const keyFile = await operatorKeyFile(root);

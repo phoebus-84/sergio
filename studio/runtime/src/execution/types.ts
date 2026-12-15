@@ -302,9 +302,12 @@ export type StageState =
  *   its review), and a claim runs it again only when asked for a rerun (#235).
  * - `retry-limit`: it failed as many times in a row as its retry limit
  *   allows, and no further attempt is granted (#235).
+ * - `operator`: an outcome's alone: what was asked is the operator's to do,
+ *   and the caller is not the operator (#210: the rejection of a human gate).
  */
 export type StageReasonCode =
-  | "dependencies" | "attendance" | "review" | "budget" | "stale" | "completed" | "retry-limit";
+  | "dependencies" | "attendance" | "review" | "budget" | "stale" | "completed" | "retry-limit"
+  | "operator";
 
 /**
  * What a claim of a stage would be, if it is taken (#235): its first run, a

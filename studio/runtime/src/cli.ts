@@ -812,7 +812,11 @@ async function cmdReview(ctx: CliContext, args: string[], decision: "approved" |
     return EX_RUNTIME;
   }
   const o = out.value;
-  emit(ctx, { message: o.reason ?? `Stage "${stageId}" ${o.status} for ${pathArg}`, path: pathArg, stageId, status: o.status });
+  emit(ctx, {
+    message: o.reason ?? `Stage "${stageId}" ${o.status} for ${pathArg}`, path: pathArg, stageId, status: o.status,
+    // A refusal's code (#210: an agent's rejection of a human gate is `operator`).
+    ...(o.reasonCode ? { reasonCode: o.reasonCode } : {}),
+  });
   return o.status === decision ? EX_OK : EX_RUNTIME;
 }
 

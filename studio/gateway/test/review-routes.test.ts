@@ -244,4 +244,24 @@ describe("POST /stages/:stage/reject", () => {
     expect(rejection).toBeDefined();
     expect((rejection!.data as { note?: string }).note).toBe("no");
   });
+
+  // #210: the agent's rejection of a human gate was written as a request to
+  // approve, and answered `ok: true` with `requested`.
+  it("refuses a rejection with the agent's credential on a human gate, and writes nothing", async () => {
+    const { app, dir } = await appWithEpisode();
+    await toAwaitingReview(app, dir);
+    const before = await journal(dir);
+
+    const res = await app.inject({
+      method: "POST", url: `${BASE}/stages/${STAGE}/reject`, payload: { note: "no" },
+    });
+    await app.close();
+
+    expect(res.statusCode).toBe(200);
+    const { outcome } = res.json();
+    expect(outcome.status).toBe("blocked");
+    expect(outcome.reasonCode).toBe("operator");
+    expect(outcome.reason).toMatch(/only the operator rejects/);
+    expect(await journal(dir)).toEqual(before);
+  });
 });

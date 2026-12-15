@@ -1827,9 +1827,11 @@ the operator key file, so treat that file the way you would treat a password.
   same guard. What this does **not** stop is a same-user process that
   deliberately reads the key file, or unsets `AVG_HEADLESS` first — that is
   outside this issue's boundary and is avg-qr4.8's OS-isolation work.
-- Without it, `vpr approve`/`vpr reject` still run: the decision is recorded
-  as a **request** rather than a grant, and the command exits non-zero — the
-  same downgrade an unauthenticated gateway caller gets.
+- Without it, `vpr approve` still runs: the decision is recorded as a
+  **request** rather than a grant, and the command exits non-zero — the same
+  downgrade an unauthenticated gateway caller gets. `vpr reject` of a stage
+  under human review is refused (`reasonCode: "operator"`), records nothing
+  and exits non-zero (#210): a rejection is not a request to approve.
 - **Rotation:** stop the gateway, delete the key file, start the gateway
   again, and paste the new key into the studio. This is not a maintenance
   no-op: every existing signed human decision on every episode now reads

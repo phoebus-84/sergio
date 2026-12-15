@@ -1489,9 +1489,11 @@ export class ExecutionService {
    *
    * Origin comes from the principal, never from the request: an `operator`
    * decides as `human` and the receipt is signed; an `agent` decides as
-   * `agent`. An agent asking to approve or reject a `review: human` stage is
-   * not refused — it is downgraded to a request, so a headless caller stops
-   * with an explicit ask instead of assuming yes (harness review, P0).
+   * `agent`. An agent asking to approve a `review: human` stage is not
+   * refused — it is downgraded to a request, so a headless caller stops
+   * with an explicit ask instead of assuming yes (harness review, P0). An
+   * agent's rejection of one is refused (`reasonCode: "operator"`) and writes
+   * nothing (#210): a rejection is not a request to approve.
    *
    * `decision: "requested"` always writes a request, whatever the principal
    * and level (M1). An agent's request — explicit or downgraded — writes
@@ -1516,6 +1518,17 @@ export class ExecutionService {
 
     const level = stage.definition.gates.review;
     if (level === "none") return blocked(`"${stageId}" declares no review, so there is nothing to decide`);
+
+    // #210: a rejection of a human gate by anyone but the operator is refused,
+    // and writes nothing. It used to be downgraded, as an approval is, to a
+    // request to approve: the opposite of what was sent, answered as taken.
+    // An approval stays a request (below): asking is what the agent may do.
+    if (input.principal !== "operator" && level === "human" && input.decision === "rejected") {
+      return ok({
+        stageId, status: "blocked", reasonCode: "operator", outputs: [], durationMs: Date.now() - startedAt,
+        reason: `"${stageId}" declares human review: only the operator rejects it; nothing was recorded`,
+      });
+    }
 
     const episodeDir = this.episodeDir(ref);
     const events = await this.readJournal(episodeDir);
@@ -1550,7 +1563,8 @@ export class ExecutionService {
       return blocked(`"${stageId}" cannot be reviewed: ${e instanceof Error ? e.message : String(e)}`);
     }
 
-    const asAgentOnHumanGate = input.principal !== "operator" && level === "human" && input.decision !== "requested";
+    // Only an approval reaches here as an agent's decision on a human gate: its rejection was refused above.
+    const asAgentOnHumanGate = input.principal !== "operator" && level === "human" && input.decision === "approved";
     const decision = asAgentOnHumanGate ? "requested" : input.decision;
     const origin = input.principal === "operator" ? "human" : "agent";
     if (origin === "human" && decision !== "requested" && !this.options.operatorKey) {

@@ -724,7 +724,10 @@ export function registerProductionRoutes(
   // having to reject its own refusal.
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/reject", {
     schema: {
-      description: "Reject a manual gate for a stage, with a note explaining why.",
+      description:
+        "Reject a manual gate for a stage, with a note explaining why. On a stage that declares " +
+        "human review only the operator rejects: with another credential the outcome is blocked, " +
+        "reasonCode operator, and nothing is recorded (#210).",
       tags: ["production"],
       params: {
         type: "object",
