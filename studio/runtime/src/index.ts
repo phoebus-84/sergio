@@ -290,7 +290,7 @@ export type {
 
 // Execution (one meaning for run/status/rerun)
 export {
-  ExecutionService, dependenciesMet, JournalReviewGate, REVIEW_SATISFIED_BY,
+  ExecutionService, dependenciesMet, agentClaimMaxTtl, JournalReviewGate, REVIEW_SATISFIED_BY,
   JournalBudgetGuard, readEpisodeBudget, ledgerDirOf, declaresPaidCapability,
 } from "./execution/index.js";
 export type {
@@ -298,7 +298,7 @@ export type {
   DispatchContext, StageDispatcher, BudgetGuard, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
   OutcomeStatus, StageOutcome, StageStatusReport, StageState, StageReasonCode, ClaimKind, EpisodeStatus,
   ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict,
-  TakeSummary, TakeDriftEntry, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes,
+  TakeSummary, TakeDriftEntry, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes, ClaimOptions,
 } from "./execution/index.js";
 
 // Package version (kept in sync with package.json by convention)

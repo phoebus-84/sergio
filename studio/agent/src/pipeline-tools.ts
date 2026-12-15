@@ -149,7 +149,12 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "(blocked, reasonCode completed) unless you pass rerun: true: redo finished work only " +
       "when that is what you mean to do. A stale stage needs rerun: true too (blocked, " +
       "reasonCode stale): a rerun is what brings it up to date. The answer's claimKind says " +
-      "what the claim is: first, retry or rerun.",
+      "what the claim is: first, retry or rerun. A stage that declares autopilot: false (most of " +
+      "a film: development, screenplay…) is a person's to take: your claim is refused (blocked, " +
+      "reasonCode attendance) until the operator takes it for you. Then the same call answers " +
+      "with that claim (claimed, forAgent: true, its leaseId and expiresAt) and writes nothing: " +
+      "nobody hands you an id. So, in order: ask for the stage, the person takes it for you, " +
+      "you do the work, you complete it, and the person reviews it.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
@@ -201,7 +206,9 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "did not succeed. Pass released (with a reason) to give the claim back when you are not " +
       "going to do the work and nothing failed — the stage is left as it was and its retry " +
       "limit does not count it. A claim that has already expired is refused: take the stage " +
-      "again with pva_claim_stage before redoing the work.",
+      "again with pva_claim_stage before redoing the work. On a stage that declares autopilot: " +
+      "false you close only a claim the operator took for you (forAgent); the operator's own " +
+      "claim is theirs to close (blocked, reasonCode holder).",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),

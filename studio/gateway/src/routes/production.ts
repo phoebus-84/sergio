@@ -4,11 +4,11 @@
 // All POST/DELETE operations require authentication.
 // GET operations are read-only projections.
 
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import type { RuntimeClient, EpisodeRef } from "../runtime/client.js";
 import type { WorkspaceService } from "../workspace/service.js";
 import { ErrorCode, GatewayError } from "../errors/index.js";
-import type { StageOutcome } from "@studio/runtime";
+import type { ExecutionError, Result, StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -131,6 +131,44 @@ function existingUnit(root: string, params: Record<string, string>): EpisodeRef 
     });
   }
   return ref;
+}
+
+/** `reviewOf` in the body of `…/approve` and `…/reject` (#215). */
+const REVIEW_OF_BODY = {
+  type: "string",
+  pattern: "^[0-9]+:[0-9a-f]{64}$",
+  description:
+    "What the decision is about: the stage's reviewOf, as the status or the takes' listing gave it, " +
+    "of the form <attempt>:<64 hex digits>; another form is 400. " +
+    "Without it, the decision is made on the files as they are when it arrives, and its record says so.",
+} as const;
+
+/**
+ * The answer to a decision (#215): a decision about a stage that is no longer
+ * as the caller was shown it is a conflict, in the gateway's envelope, with
+ * what is there now; anything else is the service's outcome, as before.
+ */
+function decided(reply: FastifyReply, stageId: string, sent: string | undefined, outcome: Result<StageOutcome, ExecutionError>) {
+  if (!outcome.ok && outcome.error.code === "INPUT_INVALID") {
+    // The service's own check of a reviewOf's form, behind the schema's (#215).
+    const invalid = new GatewayError({ code: ErrorCode.VALIDATION, message: outcome.error.message });
+    return reply.status(invalid.statusCode).send(invalid.toJSON());
+  }
+  if (!outcome.ok) return { ok: false, error: outcome.error };
+  if (outcome.value.status === "blocked" && outcome.value.reasonCode === "changed") {
+    const conflict = new GatewayError({
+      code: ErrorCode.CONFLICT,
+      message: outcome.value.reason ?? `"${stageId}" changed since it was shown`,
+      details: {
+        stageId,
+        reviewOf: sent ?? null,
+        currentReviewOf: outcome.value.reviewOf ?? null,
+        attemptNumber: outcome.value.attemptNumber ?? null,
+      },
+    });
+    return reply.status(conflict.statusCode).send(conflict.toJSON());
+  }
+  return { ok: true, outcome: outcome.value };
 }
 
 async function inheritedPipeline(workspace: WorkspaceService, ref: EpisodeRef, explicit?: string): Promise<string | undefined> {
@@ -281,7 +319,10 @@ export function registerProductionRoutes(
         "The caller must close it with the matching complete call, passing back the leaseId this " +
         "returns; an abandoned claim expires on its own. A stage that has completed (or waits for " +
         "its review) is claimed again only with rerun: true; without it the outcome is blocked, " +
-        "reasonCode completed. A dry run and a claim say claimKind: first, retry or rerun.",
+        "reasonCode completed. A dry run and a claim say claimKind: first, retry or rerun. " +
+        "With forAgent: true the operator takes a stage that declares autopilot: false for the agent " +
+        "(#216, ADR-0068), for ttlMs or two hours; the agent's own claim of it is then answered with " +
+        "that lease, and writes nothing.",
       tags: ["production"],
       params: {
         type: "object",
@@ -302,18 +343,42 @@ export function registerProductionRoutes(
             default: false,
             description: "Run a stage that has completed, or waits for its review, again. Without it such a stage is refused (#235).",
           },
+          forAgent: {
+            type: "boolean",
+            default: false,
+            description:
+              "The operator takes a stage that declares autopilot: false for the agent to perform (#216). " +
+              "Refused to another credential (blocked, reasonCode operator) and on any other stage.",
+          },
+          ttlMs: {
+            type: "integer",
+            minimum: 60000,
+            description:
+              "How long a claim taken for the agent lasts, at most AVG_AGENT_CLAIM_MAX_TTL_MS (eight hours " +
+              "when unset); two hours when absent. Only with forAgent.",
+          },
         },
       },
     },
   }, async (request) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { dryRun, rerun } = request.body as { dryRun?: boolean; rerun?: boolean };
+    const { dryRun, rerun, forAgent, ttlMs } = request.body as {
+      dryRun?: boolean; rerun?: boolean; forAgent?: boolean; ttlMs?: number;
+    };
+    if (ttlMs !== undefined && !forAgent) {
+      throw new GatewayError({
+        code: ErrorCode.VALIDATION,
+        message: "ttlMs is said only with forAgent: a claim's length is the operator's to choose when taking a stage for the agent",
+      });
+    }
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
     const outcome = await service.claim(ref, pipeline, {
       stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
+      ...(forAgent ? { forAgent: true } : {}),
+      ...(ttlMs !== undefined ? { ttlMs } : {}),
     });
     return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
   });
@@ -328,6 +393,9 @@ export function registerProductionRoutes(
         "second holder's claim. Pass the one the matching claim returned — a caller over HTTP " +
         "has the claim response in hand and has no excuse to omit it. " +
         "outputs is required too, unless failed is set. " +
+        "On a stage that declares autopilot: false only the operator closes the operator's own claim; " +
+        "the agent closes one only when it was taken for the agent (blocked, reasonCode holder; #216). " +
+        "A wrong leaseId is refused naming the open claim's id to the operator only. " +
         "Both are enforced by the handler rather than by this schema, so the refusal arrives " +
         "as a sentence explaining why; a client generated from this spec must still send them.",
       tags: ["production"],
@@ -408,6 +476,8 @@ export function registerProductionRoutes(
         ? { released: true, ...(body.failed ? { failed: true } : {}), ...(body.reason ? { reason: body.reason } : {}) }
         : body.failed ? { failed: true, error: body.error } : { outputs: body.outputs }),
       leaseId: body.leaseId,
+      // Who closes the claim (#216): the token's principal, never the body's.
+      principal: request.principal ?? "agent",
     });
     return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
   });
@@ -675,7 +745,10 @@ export function registerProductionRoutes(
   // default in server.ts) only requests one.
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/approve", {
     schema: {
-      description: "Approve a manual gate for a stage. Signed when the caller holds the operator key; otherwise recorded as a request for an operator to decide.",
+      description:
+        "Approve a manual gate for a stage. Signed when the caller holds the operator key; otherwise recorded as a request " +
+        "for an operator to decide. With reviewOf, the value the status or the takes' listing gave for the stage, it is " +
+        "recorded only when the stage is still as it was shown; otherwise 409 CONFLICT, with what is there now (#215).",
       tags: ["production"],
       params: {
         type: "object",
@@ -700,20 +773,22 @@ export function registerProductionRoutes(
             type: "boolean",
             description: "Ask an operator to decide, rather than approve. Always writes a request, whoever the caller is.",
           },
+          reviewOf: REVIEW_OF_BODY,
         },
       },
     },
-  }, async (request) => {
+  }, async (request, reply) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { note, request: asking } = (request.body ?? {}) as { note?: string; request?: boolean };
+    const { note, request: asking, reviewOf } = (request.body ?? {}) as { note?: string; request?: boolean; reviewOf?: string };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const outcome = await serviceFor(request).review(ref, pipeline, stageId, {
       decision: asking ? "requested" : "approved",
       principal: request.principal ?? "agent",
       ...(note !== undefined ? { note } : {}),
+      ...(reviewOf !== undefined ? { reviewOf } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return decided(reply, stageId, reviewOf, outcome);
   });
 
   // ── Reject stage ──────────────────────────────────────────────────────────
@@ -724,7 +799,11 @@ export function registerProductionRoutes(
   // having to reject its own refusal.
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/reject", {
     schema: {
-      description: "Reject a manual gate for a stage, with a note explaining why.",
+      description:
+        "Reject a manual gate for a stage, with a note explaining why. On a stage that declares " +
+        "human review only the operator rejects: with another credential the outcome is blocked, " +
+        "reasonCode operator, and nothing is recorded (#210). With reviewOf, as for approve: 409 CONFLICT " +
+        "when the stage is no longer as it was shown (#215).",
       tags: ["production"],
       params: {
         type: "object",
@@ -741,18 +820,20 @@ export function registerProductionRoutes(
         required: ["note"],
         properties: {
           note: { type: "string", minLength: 1 },
+          reviewOf: REVIEW_OF_BODY,
         },
       },
     },
-  }, async (request) => {
+  }, async (request, reply) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { note } = request.body as { note: string };
+    const { note, reviewOf } = request.body as { note: string; reviewOf?: string };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const outcome = await serviceFor(request).review(ref, pipeline, stageId, {
       decision: "rejected", principal: request.principal ?? "agent", note,
+      ...(reviewOf !== undefined ? { reviewOf } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return decided(reply, stageId, reviewOf, outcome);
   });
 
   // ── Takes (avg-qr4.6) ─────────────────────────────────────────────────────

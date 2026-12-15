@@ -273,6 +273,47 @@ describe("vpr approve / vpr reject", () => {
     expect((rej.data as { note?: string }).note).toBe("too quiet");
   });
 
+  // #210: run as the agent, a rejection was written as a request to approve.
+  it("vpr reject as the agent is refused with its code, exits non-zero and writes nothing", async () => {
+    const { root, dir } = await completedEpisode();
+    const before = await events(dir);
+
+    const r = vpr(
+      ["reject", "childrens/fairy-tales/ep", "narration", "--note", "too quiet", "--library", root, "--json"],
+      { AVG_HEADLESS: "1" },
+    );
+
+    expect(r.status).not.toBe(0);
+    expect(r.json()).toMatchObject({ status: "blocked", reasonCode: "operator" });
+    expect(await events(dir)).toEqual(before);
+  });
+
+  // #215: a decision names what it is about; one about other bytes writes nothing.
+  it("vpr approve --review-of naming another take is refused with what is there now, and writes nothing", async () => {
+    const { root, dir } = await completedEpisode();
+    const keyFile = await operatorKeyFile(root);
+    const before = await events(dir);
+
+    const r = vpr(
+      ["approve", "childrens/fairy-tales/ep", "narration", "--review-of", `1:${"0".repeat(64)}`, "--library", root, "--json"],
+      { AVG_OPERATOR_KEY_FILE: keyFile },
+    );
+
+    expect(r.status).not.toBe(0);
+    const out = r.json() as { status: string; reasonCode: string; reviewOf: string; attemptNumber: number };
+    expect(out).toMatchObject({ status: "blocked", reasonCode: "changed", attemptNumber: 1 });
+    expect(out.reviewOf).toMatch(/^1:[0-9a-f]{64}$/);
+    expect(await events(dir)).toEqual(before);
+
+    // Sent back, what it said is there now is what gets approved.
+    const again = vpr(
+      ["approve", "childrens/fairy-tales/ep", "narration", "--review-of", out.reviewOf, "--library", root, "--json"],
+      { AVG_OPERATOR_KEY_FILE: keyFile },
+    );
+    expect(again.status).toBe(0);
+    expect(again.json()).toMatchObject({ status: "approved" });
+  });
+
   it("vpr reject without --note is a usage error and writes nothing", async () => {
     const { root, dir } = await completedEpisode();
     const keyFile = await operatorKeyFile(root);
@@ -503,6 +544,88 @@ describe("vpr run / vpr complete", () => {
       const out = result.json();
       expect(out.status).toBe("blocked");
       expect(out.reason).toMatch(/autopilot/);
+    });
+
+    // #216, ADR-0068: the operator takes an attended stage for the agent.
+    it("--for-agent: the operator takes an attended stage the agent then claims and completes, never handed its id", async () => {
+      const { root, dir } = await episodeFixture();
+      vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      await writeFile(path.join(dir, "artifacts/brief.md"), "a real brief");
+      vpr(["complete", "childrens/fairy-tales/ep", "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const agent = { AVG_HEADLESS: "1" };
+
+      const refused = vpr(["run", "childrens/fairy-tales/ep", "--stage", "script", "--for-agent", "--library", root, "--json"], agent);
+      expect(refused.json()).toMatchObject({ status: "blocked", reasonCode: "operator" });
+
+      const taken = vpr(
+        ["run", "childrens/fairy-tales/ep", "--stage", "script", "--for-agent", "--library", root, "--json"],
+        { AVG_OPERATOR_KEY_FILE: keyFile },
+      );
+      expect(taken.json()).toMatchObject({ status: "claimed", forAgent: true });
+      expect(taken.json().message).toMatch(/for the agent/);
+
+      const claimed = vpr(["run", "childrens/fairy-tales/ep", "--stage", "script", "--library", root, "--json"], agent);
+      expect(claimed.json()).toMatchObject({ status: "claimed", forAgent: true, leaseId: taken.json().leaseId });
+
+      await writeFile(path.join(dir, "artifacts/script.md"), "a real script");
+      const done = vpr(
+        ["complete", "childrens/fairy-tales/ep", "script", "--outputs", "artifacts/script.md", "--library", root, "--json"],
+        agent,
+      );
+      expect(done.status).toBe(0);
+      expect(done.json().status).toMatch(/^(completed|awaiting_review)$/);
+    });
+
+    // Review fix M4: the terminal could not say how long.
+    it("--for-agent --ttl sets the claim's life, within the same bounds", async () => {
+      const { root, dir } = await episodeFixture();
+      vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      await writeFile(path.join(dir, "artifacts/brief.md"), "a real brief");
+      vpr(["complete", "childrens/fairy-tales/ep", "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const asOperator = { AVG_OPERATOR_KEY_FILE: keyFile };
+      const run = (...extra: string[]) =>
+        vpr(["run", "childrens/fairy-tales/ep", "--stage", "script", "--library", root, "--json", ...extra], asOperator);
+
+      expect(run("--ttl", "3600000").json()).toMatchObject({ status: "blocked" });
+      expect(run("--for-agent", "--ttl", String(9 * 60 * 60 * 1000)).json().reason).toMatch(/between 60000 and 28800000 ms/);
+      expect(run("--for-agent", "--ttl", "soon").status).not.toBe(0);
+
+      const before = Date.now();
+      const taken = run("--for-agent", "--ttl", String(3 * 60 * 60 * 1000)).json();
+      expect(taken).toMatchObject({ status: "claimed", forAgent: true });
+      const life = Date.parse(taken.expiresAt) - before;
+      expect(life).toBeGreaterThan(3 * 60 * 60 * 1000 - 60_000);
+      expect(life).toBeLessThanOrEqual(3 * 60 * 60 * 1000 + 60_000);
+    });
+
+    it("an operator's own claim of an attended stage is not the agent's to complete", async () => {
+      const { root, dir } = await episodeFixture();
+      vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      await writeFile(path.join(dir, "artifacts/brief.md"), "a real brief");
+      vpr(["complete", "childrens/fairy-tales/ep", "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const taken = vpr(
+        ["run", "childrens/fairy-tales/ep", "--stage", "script", "--library", root, "--json"],
+        { AVG_OPERATOR_KEY_FILE: keyFile },
+      );
+      expect(taken.json().status).toBe("claimed");
+      await writeFile(path.join(dir, "artifacts/script.md"), "a real script");
+      const before = await readJournal(dir);
+
+      for (const dry of [["--dry-run"], []]) {
+        const r = vpr(
+          ["complete", "childrens/fairy-tales/ep", "script", "--lease", taken.json().leaseId,
+           "--outputs", "artifacts/script.md", "--library", root, "--json", ...dry],
+          { AVG_HEADLESS: "1" },
+        );
+        expect(r.json()).toMatchObject({ status: "blocked", reasonCode: "holder" });
+      }
+      expect(await readJournal(dir)).toEqual(before);
     });
 
     it("passes --stage through to the service", async () => {
@@ -783,7 +906,17 @@ describe("vpr run / vpr complete", () => {
 
       expect(result.json().status).toBe("blocked");
       expect(result.json().reason).toContain("bogus-id");
-      expect(result.json().reason).toContain(leaseId);
+      // Not to the agent: the open claim's id is the means to close it (#216).
+      expect(result.json().reason).not.toContain(leaseId);
+      // To the operator, yes.
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const asOperator = vpr([
+        "complete", "childrens/fairy-tales/ep", "brief", "--lease", "bogus-id",
+        "--outputs", "artifacts/brief.md", "--library", root, "--json",
+      ], { AVG_OPERATOR_KEY_FILE: keyFile });
+      expect(asOperator.json().status).toBe("blocked");
+      expect(asOperator.json().reason).toContain(leaseId);
       // Refused, not recorded: the open claim is still open.
       expect((await readJournal(dir)).map((e) => e.type)).toEqual(["stage-leased", "stage-started"]);
     });

@@ -79,29 +79,53 @@ describe("what the studio offers for each state", () => {
 });
 
 describe("operator handoff", () => {
-  const stage = { stageId: "script", state: "blocked" as const, dependsOn: [], produces: [],
-    stateReason: '"script" declares autopilot: false and may not run unattended' };
-  it("offers only authenticated journal claims for runnable or attendance-blocked stages", () => {
+  const stage = { stageId: "script", state: "blocked" as const, dependsOn: [], produces: [], attended: true as const,
+    stateReasonCode: "attendance", stateReason: '"script" declares autopilot: false and may not run unattended' };
+  it("offers only authenticated journal claims of attended stages, runnable or attendance-blocked", () => {
     expect(canClaimForAgent(stage, "journal", true)).toBe(true);
     expect(canClaimForAgent(stage, "journal", false)).toBe(false);
     expect(canClaimForAgent(stage, "files", true)).toBe(false);
-    expect(canClaimForAgent({...stage, stateReason: "dependency not completed"}, "journal", true)).toBe(false);
+    expect(canClaimForAgent({...stage, stateReasonCode: "dependencies", stateReason: "dependency not completed"}, "journal", true)).toBe(false);
     for (const state of ["pending", "running", "awaiting_review", "completed", "stale", "failed"] as const)
       expect(canClaimForAgent({...stage, state}, "journal", true)).toBe(false);
     expect(canClaimForAgent({...stage, state: "runnable"}, "journal", true)).toBe(true);
+    // A stage the agent claims itself is not taken for it (#216).
+    const unattended = { stageId: "script", state: "runnable" as const, dependsOn: [], produces: [] };
+    expect(canClaimForAgent(unattended, "journal", true)).toBe(false);
   });
-  it("posts a claim without forging a principal and displays the exact lease", async () => {
+  it("takes the stage for the agent without forging a principal, and hands over no id (#216)", async () => {
     production.ref = REF;
-    fetchJSON.mockResolvedValueOnce({ok: true, outcome: {stageId: "script", status: "claimed",
+    fetchJSON.mockResolvedValueOnce({ok: true, outcome: {stageId: "script", status: "claimed", forAgent: true,
       leaseId: "lease-123", expiresAt: "2026-10-23T23:00:00Z"}})
       .mockResolvedValueOnce(statusOf("running"));
     await production.claimStage("script");
     expect(fetchJSON.mock.calls[0]![0]).toBe("/api/channels/childrens/series/fairy-tales/episodes/ep-01/stages/script/claim");
-    expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({});
-    expect(production.lastMessage).toContain("lease-123");
+    expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({ forAgent: true });
+    expect(production.lastMessage).not.toContain("lease-123");
     expect(production.lastMessage).toContain("2026-10-23T23:00:00Z");
     expect(production.lastMessage).toContain("no work has run yet");
+    expect(production.lastMessage).toContain("claim the stage");
     expect(production.error).toBeNull();
+  });
+  it("takes back a claim taken for the agent with the id from the operator's status (#216)", async () => {
+    production.ref = REF;
+    production.stages = [{ stageId: "script", state: "running", dependsOn: [], produces: [], attended: true,
+      lease: { state: "live", forAgent: true, expiresAt: "2026-10-23T23:00:00Z", leaseId: "lease-123" } }];
+    fetchJSON.mockResolvedValueOnce({ ok: true, outcome: { stageId: "script", status: "released" } })
+      .mockResolvedValueOnce(statusOf("runnable"));
+    await production.takeBack("script");
+    expect(fetchJSON.mock.calls[0]![0]).toBe("/api/channels/childrens/series/fairy-tales/episodes/ep-01/stages/script/complete");
+    expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({ leaseId: "lease-123", released: true, reason: "taken back by the operator" });
+    expect(production.error).toBeNull();
+    expect(production.lastMessage).toMatch(/given back/);
+  });
+  it("says what is missing rather than give back nothing when the status carries no id", async () => {
+    production.ref = REF;
+    production.stages = [{ stageId: "script", state: "running", dependsOn: [], produces: [], attended: true,
+      lease: { state: "live", forAgent: true, expiresAt: "2026-10-23T23:00:00Z" } }];
+    await production.takeBack("script");
+    expect(fetchJSON).not.toHaveBeenCalled();
+    expect(production.error).toMatch(/does not carry the claim's id/);
   });
   it("does not turn a refused claim into a handoff", async () => {
     production.ref = REF;
@@ -341,6 +365,55 @@ describe("what an action reports back", () => {
     expect(production.lastMessage).toBe(
       '"script" declares human review; approval requested — an operator must approve it',
     );
+  });
+});
+
+describe("what a decision is about (#215)", () => {
+  it("sends the reviewOf the page showed with approve and with reject", async () => {
+    production.ref = REF;
+    production.stages = [{ stageId: "script", state: "awaiting_review", dependsOn: [], produces: [], reviewOf: `2:${"a".repeat(64)}` }];
+    fetchJSON
+      .mockResolvedValueOnce({ ok: true, outcome: { stageId: "script", status: "approved" } })
+      .mockResolvedValueOnce(statusOf("completed"));
+    await production.approveStage("script");
+    expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({ reviewOf: `2:${"a".repeat(64)}` });
+
+    production.stages = [{ stageId: "script", state: "awaiting_review", dependsOn: [], produces: [], reviewOf: `2:${"b".repeat(64)}` }];
+    fetchJSON.mockReset();
+    fetchJSON
+      .mockResolvedValueOnce({ ok: true, outcome: { stageId: "script", status: "rejected" } })
+      .mockResolvedValueOnce(statusOf("failed"));
+    await production.rejectStage("script", "too dark");
+    expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({ note: "too dark", reviewOf: `2:${"b".repeat(64)}` });
+  });
+
+  it("shows the stage again as it is now when it changed since it was shown", async () => {
+    const { GatewayClientError } = await import("$contracts/client");
+    production.ref = REF;
+    production.stages = [{ stageId: "script", state: "awaiting_review", dependsOn: [], produces: [], reviewOf: `2:${"a".repeat(64)}` }];
+    fetchJSON
+      .mockRejectedValueOnce(new GatewayClientError(409, "CONFLICT", '"script" changed since it was shown', "c1",
+        { stageId: "script", reviewOf: `2:${"a".repeat(64)}`, currentReviewOf: `3:${"c".repeat(64)}`, attemptNumber: 3 }))
+      .mockResolvedValueOnce(statusOf("awaiting_review", { reviewOf: `3:${"c".repeat(64)}` }));
+    await production.approveStage("script");
+    expect(fetchJSON.mock.calls[1]![0]).toMatch(/\/status$/);
+    expect(production.stages[0]!.reviewOf).toBe(`3:${"c".repeat(64)}`);
+    expect(production.error).toContain("changed since it was shown");
+    expect(production.error).toContain("shown again as it is now");
+    expect(production.lastMessage).toBeNull();
+  });
+
+  it("says so when the status read again still disagrees with what the gateway says is there now", async () => {
+    const { GatewayClientError } = await import("$contracts/client");
+    production.ref = REF;
+    production.stages = [{ stageId: "script", state: "awaiting_review", dependsOn: [], produces: [], reviewOf: `2:${"a".repeat(64)}` }];
+    fetchJSON
+      .mockRejectedValueOnce(new GatewayClientError(409, "CONFLICT", '"script" changed since it was shown', "c1",
+        { stageId: "script", reviewOf: `2:${"a".repeat(64)}`, currentReviewOf: `2:${"d".repeat(64)}`, attemptNumber: 2 }))
+      .mockResolvedValueOnce(statusOf("awaiting_review", { reviewOf: `2:${"a".repeat(64)}` }));
+    await production.approveStage("script");
+    expect(production.error).toContain("does not yet show what is there now");
+    expect(production.error).not.toContain("shown again as it is now");
   });
 });
 

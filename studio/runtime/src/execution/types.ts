@@ -144,6 +144,15 @@ export interface ReviewInput {
   principal: Principal;
   /** Required for a rejection. */
   note?: string;
+  /**
+   * What the caller was shown and decides about (#215): the `reviewOf` the
+   * status or the takes' listing gave. The decision is recorded only when it
+   * is what the service is about to sign, compared under the stage's lock;
+   * otherwise nothing is written and the outcome is `blocked`, `changed`,
+   * with what is there now. Omitted, the decision is made on the files as
+   * they are, as before, and its record says `reviewOf: null`.
+   */
+  reviewOf?: string;
 }
 
 /** Why a call ended the way it did. */
@@ -210,6 +219,11 @@ export interface StageOutcome {
   reasonCode?: StageReasonCode;
   /** On `would-run` and `claimed`: what the claim is, a first run, a retry or a rerun (#235). */
   claimKind?: ClaimKind;
+  /**
+   * On a decision refused as `changed` (#215): what a review of the stage is
+   * about now, to show and send back. `attemptNumber` is then its take's.
+   */
+  reviewOf?: string;
   outputs: string[];
   attemptNumber?: number;
   leaseId?: string;
@@ -218,6 +232,12 @@ export interface StageOutcome {
    * its deadline and `complete` can refuse a claim that has passed it.
    */
   expiresAt?: string;
+  /**
+   * On `claimed`: the operator took this attended stage for the agent (#216,
+   * ADR-0068). To the operator, the claim they took; to the agent, the claim
+   * held for it, answered without writing anything.
+   */
+  forAgent?: true;
   durationMs: number;
   /** True when this was a dry run: nothing was leased, dispatched or written. */
   dryRun?: boolean;
@@ -253,6 +273,33 @@ export interface CompleteInput {
   released?: boolean;
   /** Why, when `released`. */
   reason?: string;
+  /**
+   * Who closes the claim (#216, ADR-0068). On a stage that declares
+   * `autopilot: false`, only the operator closes a claim the operator took
+   * for themselves; the agent closes one only when it was taken for the
+   * agent. Absent means the agent.
+   */
+  principal?: Principal;
+}
+
+/** What a claim asks for, beside the stage. */
+export interface ClaimOptions {
+  stage?: string;
+  dryRun?: boolean;
+  principal?: Principal;
+  rerun?: boolean;
+  /**
+   * The operator takes an attended stage for the agent to perform (#216,
+   * ADR-0068). The operator's alone, and only on a stage that declares
+   * `autopilot: false`.
+   */
+  forAgent?: boolean;
+  /**
+   * How long a claim taken for the agent lasts, within the service's bounds
+   * (`agentClaimTtlMs` by default, at most `agentClaimMaxTtlMs`). Only with
+   * `forAgent`.
+   */
+  ttlMs?: number;
 }
 
 /**
@@ -302,9 +349,17 @@ export type StageState =
  *   its review), and a claim runs it again only when asked for a rerun (#235).
  * - `retry-limit`: it failed as many times in a row as its retry limit
  *   allows, and no further attempt is granted (#235).
+ * - `operator`: an outcome's alone: what was asked is the operator's to do,
+ *   and the caller is not the operator (#210: the rejection of a human gate).
+ * - `changed`: a decision's alone (#215): what it says it is about is not
+ *   what is there now; nothing was recorded.
+ * - `holder`: a completion's or a release's alone (#216, ADR-0068): the
+ *   claim is not the caller's to close: the operator took the attended
+ *   stage for themselves, or the lease named is not the open one.
  */
 export type StageReasonCode =
-  | "dependencies" | "attendance" | "review" | "budget" | "stale" | "completed" | "retry-limit";
+  | "dependencies" | "attendance" | "review" | "budget" | "stale" | "completed" | "retry-limit"
+  | "operator" | "changed" | "holder";
 
 /**
  * What a claim of a stage would be, if it is taken (#235): its first run, a
@@ -319,7 +374,12 @@ export interface StageStatusReport {
   status: "pending" | "running" | "completed" | "failed";
   attempts: number;
   outputArtifacts: string[];
-  lease: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string };
+  /**
+   * `forAgent` when the operator took the stage for the agent (#216), and
+   * `leaseId`, the open claim's, in the operator's status only: what gives
+   * the claim back.
+   */
+  lease: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string; forAgent?: true; leaseId?: string };
   /** True when every stage it depends on has completed. */
   dependenciesMet: boolean;
   /**
@@ -359,6 +419,14 @@ export interface StageStatusReport {
    * `state`'s, and why not `stateReasonCode`'s.
    */
   claimKind?: ClaimKind;
+  /**
+   * What a review of this stage is about now (#215): its take's attempt and
+   * the digest of its files, as one opaque value a decision sends back. On a
+   * completed stage that declares a review; absent when a file of its take
+   * is missing, and for a take from before candidates were kept (`takes()`
+   * gives that one).
+   */
+  reviewOf?: string;
   /** The stage ids this stage is built on, as the manifest declares them. */
   dependsOn: string[];
   /**
@@ -455,6 +523,12 @@ export interface StageTakesReport {
   drifted: string[];
   /** The same files, each with what is wrong with it: `changed` or `missing` (#232). */
   drift: TakeDriftEntry[];
+  /**
+   * What a review of the stage is about now (#215), as `status()` names it:
+   * for a stage that declares a review and has a take whose files can all be
+   * read. Absent otherwise.
+   */
+  reviewOf?: string;
 }
 
 export interface EpisodeTakes {
@@ -495,7 +569,9 @@ export interface ExecutionError {
      */
     | "MODE_UNSUPPORTED"
     /** An episode whose stages follow its files, and the files could not be read (avg-qwc). */
-    | "EVIDENCE_UNREADABLE";
+    | "EVIDENCE_UNREADABLE"
+    /** The caller sent a value not of the form it must have (a `reviewOf`, #215); nothing was written. */
+    | "INPUT_INVALID";
   message: string;
   /**
    * Set only when a hard error interrupts `rerun` partway through its list.
@@ -560,6 +636,14 @@ export interface ExecutionServiceOptions {
   operatorKey?: string | null;
   /** How long a lease lasts. Defaults to the engine's default. */
   leaseTtlMs?: number;
+  /**
+   * How long a claim the operator takes for the agent lasts when the claim
+   * does not say (#216, ADR-0068): the agent's work on an attended stage is
+   * longer than a run's. Default two hours.
+   */
+  agentClaimTtlMs?: number;
+  /** The longest such a claim may ask for. Default eight hours. */
+  agentClaimMaxTtlMs?: number;
   /** Injected so tests can control time. */
   now?: () => Date;
   log?: (message: string) => void;

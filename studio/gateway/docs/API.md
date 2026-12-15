@@ -419,13 +419,51 @@ given back is `first`) or `rerun`; `status` says the same of each stage as `clai
 `stateReasonCode: "retry-limit"` and the claim's sentence, and its claim is
 `blocked` with the same code.
 
+`POST …/stages/:stage/approve` and `…/reject` decide a stage that waits for its
+review. With the operator's key the decision is signed. With the gateway's token
+(the agent's), an approval of a stage under human review is recorded as a request
+for the operator (`outcome.status: "requested"`), and a rejection of one is refused:
+`outcome.status: "blocked"`, `reasonCode: "operator"`, and nothing is recorded
+(#210). It used to be recorded as a request to approve, and answered as one.
+
+A decision says what it is about (#215). `GET …/status` gives a stage that
+waits for its review (`awaiting_review`) a `reviewOf`, and `GET …/takes` gives
+each stage with a selected take one: an opaque string naming the selected
+take's attempt and its files' bytes. They differ on a stage already approved:
+`/takes` names its take (it hashes every file anyway), `/status` does not,
+since no decision is made on it there and naming it would mean reading its
+files at every poll. Send it back as `reviewOf` in the body of `…/approve` or
+`…/reject`. If the stage's take is another, or its files are not those bytes,
+by the time the decision is made, nothing is written and the answer is `409
+CONFLICT` with `details: { stageId, reviewOf, currentReviewOf, attemptNumber
+}`: what was sent, and what is there now. The comparison is made under the
+stage's lock, with every file hashed, so a change `…/status` did not see is
+still caught. A `reviewOf` not of the form `<attempt>:<64 hex digits>` is a
+request got wrong: `400 VALIDATION`, and nothing is written (it was a 409).
+Without `reviewOf` the decision is made as before, and its
+record says so (`reviewOf: null`); a request to approve names nothing. A stage
+whose completion predates recorded digests has no `reviewOf` in `…/status`
+(its files would have to be hashed on every read); `…/takes` gives one.
+
+A decision recorded by this gateway cannot be read by an older one
+([ADR-0069](../../../docs/adr/0069-a-decision-names-what-it-is-about.md)):
+`reviewOf` is signed, even when `null`, so an older engine reading the same
+library finds the signature wrong, reads the decision as invalid, and the stage
+waits for its review again, with the stages after it held. Older contracts
+refuse the field in the gate review schema. Nothing is approved that was not;
+the only way back is to decide again with the older engine.
+
 A take whose files are no longer as recorded (#232): `GET …/takes` gives each
 stage's `drifted` (the paths, as before) and `drift`, the same files each with
 its `kind`, `changed` (its bytes differ) or `missing` (it cannot be read); it
 hashes every file. `GET …/status` gives the stage's `take.drift` in the same
 shape when there is any, found cheaply enough to poll: each file is stat-ed,
 and hashed only when it was modified after the take was recorded or selected
-(an edit that sets its time back before then is seen by `…/takes` alone). No
+(an edit that sets its time back before then is seen by `…/takes` alone).
+A stage that waits for its review is the exception: every file of its
+take is read, as a decision about it would read it, hashed once and again only
+when its stamp (time, size, change time, inode) moves, so its `take.drift` and
+its `reviewOf` see every edit (#215). No
 event of its own says a drift: the edit's `file-changed`, which names its
 `unit`, is when to read the status again.
 
@@ -435,11 +473,40 @@ journal records `stage-released`, the stage is left as it was before the
 claim (`pending` for a first run, `completed` for a rerun, `failed` for a
 retry), and the stage's retry limit does not count it. `{ failed: true }`
 still records a failure, which counts. A release needs the claim's
-`leaseId` (a body with none is `400`, a wrong one `blocked`); the id is not a
-secret from a holder of the gateway's token, since the refusal of a wrong one
-names the open claim's (#216). A gateway from before #237 reads a
-`stage-released` it does not know as an attempt left open, failed once its
-lease lapses.
+`leaseId` (a body with none is `400`, a wrong one `blocked`, `reasonCode:
+"holder"`). The refusal of a wrong id names the open claim's to the operator
+only (#216); it used to name it to whoever asked. A gateway from before #237
+reads a `stage-released` it does not know as an attempt left open, failed once
+its lease lapses.
+
+**The operator takes an attended stage for the agent** (#216,
+[ADR-0068](../../../docs/adr/0068-the-operator-takes-an-attended-stage-for-the-agent.md)).
+`POST …/stages/:stage/claim` with `{ forAgent: true, ttlMs? }` and the operator's
+key takes a stage that declares `autopilot: false` for the agent to perform: the
+outcome is `claimed` with `forAgent: true`, the journal's `stage-leased` carries
+`forAgent: true` beside `attended: true`, and `/status` gives the stage's
+`lease.forAgent: true` while it is open. To the operator alone, `/status` gives
+the open claim's `lease.leaseId`, which gives it back (`…/complete` with
+`released: true`; the studio's "Take it back"). It lasts `ttlMs` (at least 60000) or two
+hours, never more than `AVG_AGENT_CLAIM_MAX_TTL_MS` (eight hours when unset); a
+longer one is `blocked`, and `ttlMs` without `forAgent` is `400`. With the
+gateway's token `forAgent` is refused (`blocked`, `reasonCode: "operator"`), and
+on a stage that does not declare `autopilot: false` it is `blocked` too.
+
+The agent's claim of a stage held for it (`…/claim` with the gateway's token) is
+answered with that claim, `claimed`, `forAgent: true`, its `leaseId` and
+`expiresAt`, and writes nothing (a dry run answers `would-run`, `dryRun: true`,
+without the id); it used to be refused by attendance. A run
+(`…/execute`) is not answered so. The agent then completes it with that
+`leaseId`, as any claim. When the claim lapses, the agent's claim is refused by
+attendance again.
+
+**Who closes a claim on a stage that declares `autopilot: false`**: the
+operator; the agent only a claim taken for the agent. Otherwise `…/complete`
+(outputs, `failed` or `released`) is `blocked`, `reasonCode: "holder"`, and
+nothing is written. This is new: the gateway's token completed or gave back the
+operator's own claim of such a stage with its id. A claim renewal is not
+offered; take a longer `ttlMs`.
 
 ### A unit's session with the agent (authenticated)
 
@@ -559,7 +626,7 @@ Uploads are multipart and capped on their own.
 | `NOT_FOUND` | 404 | Unknown route |
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
-| `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details` |
+| `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details`; and a stage's approval or rejection whose `reviewOf` no longer names what is there (#215), with `details.stageId`, `details.reviewOf`, `details.currentReviewOf` and `details.attemptNumber` |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`) |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |

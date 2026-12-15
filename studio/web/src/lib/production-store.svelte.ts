@@ -11,6 +11,7 @@
  */
 
 import { getGatewayClient } from "./gateway.svelte.ts";
+import { GatewayClientError } from "$contracts/client";
 
 /**
  * A stage's place in its pipeline, as the execution service reports it.
@@ -60,6 +61,19 @@ export interface StageStatus {
    * before it, and while the stage runs.
    */
   claimKind?: "first" | "retry" | "rerun";
+  /**
+   * What a decision about this stage is about (#215): its selected take's
+   * attempt and its files' bytes, opaque. Sent back with approve and reject,
+   * so a take that changed after the page showed it is not decided unseen.
+   * Absent where there is nothing to decide, and from a gateway before it.
+   */
+  reviewOf?: string;
+  /** What holds it, as a code (#218): `attendance` when a person has to take it. */
+  stateReasonCode?: string;
+  /** Present, and true, on a stage that declares `autopilot: false` (#218). */
+  attended?: true;
+  /** Its claim, while one is held: `forAgent` when the operator took it for the agent (#216). */
+  lease?: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string; forAgent?: true; leaseId?: string };
 }
 
 export interface EpisodeRef {
@@ -105,6 +119,8 @@ interface StageOutcomeView {
   attemptNumber?: number;
   leaseId?: string;
   expiresAt?: string;
+  /** The operator took the stage for the agent (#216). */
+  forAgent?: true;
 }
 
 /**
@@ -135,6 +151,8 @@ interface StageOutcomeView {
  */
 const ADVANCED = new Set([
   "completed", "awaiting_review", "would-run", "claimed", "approved", "rejected", "requested", "selected",
+  // A claim given back (#237), which is what Take it back asks for (#216).
+  "released",
 ]);
 
 /** What happened, for an outcome that carries no reason of its own. */
@@ -147,7 +165,15 @@ function describeOutcome(outcome: StageOutcomeView): string {
   }
   if (outcome.status === "awaiting_review") return `${who} completed and is awaiting review`;
   if (outcome.status === "would-run") return `${who} would run — nothing was written`;
+  // Taken for the agent (#216): the agent's own claim of the stage is
+  // answered with this one, so there is no id to hand over.
+  if (outcome.status === "claimed" && outcome.forAgent) {
+    return `${who} is taken for the agent until ${outcome.expiresAt ?? "it lapses"} — no work has run yet. ` +
+      `Ask the agent to claim the stage, perform it and complete it; it finds this claim itself. ` +
+      `Review is still yours where the stage asks for one.`;
+  }
   if (outcome.status === "claimed") return `${who} is claimed — no work has run yet. Give the agent this leaseId: ${outcome.leaseId ?? "missing (do not complete)"}. Expires: ${outcome.expiresAt ?? "unknown"}. Perform the work, then complete this exact lease; review is still required where configured.`;
+  if (outcome.status === "released") return `${who}: the claim was given back; the stage is as it was before it`;
   if (outcome.status === "approved") return `${who} approved`;
   if (outcome.status === "rejected") return `${who} rejected`;
   if (outcome.status === "selected") {
@@ -193,11 +219,14 @@ export function actionsFor(state: string, source: "journal" | "files" = "journal
   }
 }
 
-/** Only an operator may offer an attended handoff. The server still checks every gate. */
+/**
+ * Only an operator may take a stage for the agent, and only one a person has
+ * to take (#216): the agent claims any other itself. The server still checks
+ * every gate.
+ */
 export function canClaimForAgent(stage: StageStatus | undefined, source: "journal" | "files", operator: boolean): boolean {
-  if (!operator || source !== "journal" || !stage) return false;
-  return stage.state === "runnable" || (stage.state === "blocked" &&
-    Boolean(stage.stateReason?.includes('declares autopilot: false')));
+  if (!operator || source !== "journal" || !stage || !stage.attended) return false;
+  return stage.state === "runnable" || (stage.state === "blocked" && stage.stateReasonCode === "attendance");
 }
 
 class ProductionStore {
@@ -327,10 +356,33 @@ class ProductionStore {
         this.lastMessage = said;
       }
     } catch (err) {
-      this.error = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? err.message : String(err);
+      // #215: the stage is no longer what the page showed when the decision
+      // was made, and nothing was recorded. Show it as it is now, so the
+      // next click is about what the person sees.
+      if (err instanceof GatewayClientError && err.code === "CONFLICT" && this.ref) {
+        await this.load(this.ref);
+        // The status read again should name what the gateway says is there
+        // now. If it does not, another click would be refused the same way:
+        // say so, rather than offer a decision that cannot land.
+        const current = err.details?.currentReviewOf;
+        const shownNow = stageId ? this.stages.find((s) => s.stageId === stageId)?.reviewOf : undefined;
+        this.error = typeof current === "string" && shownNow !== current
+          ? `${message}\n\nThe stage's status does not yet show what is there now, so a decision from this page ` +
+            `would be refused again. Read the stage again in a moment; if this stays, report it.`
+          : `${message}\n\nThe stage is shown again as it is now.`;
+      } else {
+        this.error = message;
+      }
     } finally {
       this.busyStage = null;
     }
+  }
+
+  /** What a decision about the stage is about, as the page shows it (#215). */
+  #reviewOf(stageId: string): { reviewOf?: string } {
+    const reviewOf = this.stages.find((s) => s.stageId === stageId)?.reviewOf;
+    return reviewOf ? { reviewOf } : {};
   }
 
   /** Freeze the pipeline this episode is produced under. */
@@ -354,19 +406,40 @@ class ProductionStore {
     return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/execute`, this.#runBody(stageId));
   }
 
-  /** Lease work for an external performer; does not execute or approve it. */
+  /**
+   * Take an attended stage for the agent (#216): the agent's own claim of it
+   * is then answered with this one. Does not execute or approve it.
+   */
   claimStage(stageId: string): Promise<void> {
-    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/claim`, this.#runBody(stageId));
+    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/claim`, { ...this.#runBody(stageId), forAgent: true });
+  }
+
+  /**
+   * Give back a claim the operator took for the agent (#216): the release
+   * a holder makes (#237), with the claim's id from the operator's own
+   * status, which is the only place the page reads it.
+   */
+  takeBack(stageId: string): Promise<void> {
+    const leaseId = this.stages.find((s) => s.stageId === stageId)?.lease?.leaseId;
+    if (!leaseId) {
+      this.lastMessage = null;
+      this.error = "This status does not carry the claim's id, which giving it back needs: sign in as operator, " +
+        "or read the stage again. Nothing was given back.";
+      return Promise.resolve();
+    }
+    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/complete`, {
+      leaseId, released: true, reason: "taken back by the operator",
+    });
   }
 
   /** Approve a stage waiting at a gate. */
   approveStage(stageId: string): Promise<void> {
-    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/approve`);
+    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/approve`, this.#reviewOf(stageId));
   }
 
   /** Reject a stage's output. The note is what the next attempt has to fix. */
   rejectStage(stageId: string, note: string): Promise<void> {
-    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/reject`, { note });
+    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/reject`, { note, ...this.#reviewOf(stageId) });
   }
 
   /**

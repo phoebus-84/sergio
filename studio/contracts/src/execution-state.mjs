@@ -237,6 +237,9 @@ export function deriveExecutionState(events, stageIds, now = new Date()) {
         ttlMs: data.ttlMs,
         expiresAt: data.expiresAt,
         holder: data.holder,
+        // The operator took it for the agent to perform (#216). Only when
+        // the record says so: an attempt from an older lease is as it was.
+        ...(data.forAgent === true ? { forAgent: true } : {}),
       });
       continue;
     }
@@ -326,10 +329,11 @@ export function leaseState(instance, now = new Date()) {
     // a caller can ask leaseState with a later clock than the one the replay
     // used, and an attempt open-but-past-expiry at THAT moment is expired
     // regardless of what deriveExecutionState decided at its own `now`.
+    const forAgent = open.forAgent ? { forAgent: true } : {};
     if (new Date(open.expiresAt).getTime() > now.getTime()) {
-      return { state: "live", holder: open.holder, expiresAt: open.expiresAt };
+      return { state: "live", holder: open.holder, expiresAt: open.expiresAt, ...forAgent };
     }
-    return { state: "expired", holder: open.holder, expiresAt: open.expiresAt };
+    return { state: "expired", holder: open.holder, expiresAt: open.expiresAt, ...forAgent };
   }
 
   // An attempt timed out by the replay is closed, not live — a stage whose

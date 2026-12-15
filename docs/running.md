@@ -1357,6 +1357,15 @@ its dry run say what the claim is as `claimKind`: `first`, `retry` (the stage
 failed, or its claim lapsed) or `rerun`. `vpr rerun` asks for its reruns
 itself.
 
+`--for-agent`, run with the operator key, takes a stage that declares
+`autopilot: false` for the agent to perform (#216,
+[ADR-0068](adr/0068-the-operator-takes-an-attended-stage-for-the-agent.md)):
+the claim lasts two hours, or `--ttl <ms>` (a minute at least, never more than
+`AVG_AGENT_CLAIM_MAX_TTL_MS`), and
+the agent's own claim of the stage (`pva_claim_stage`, or `vpr run` as the
+agent) is answered with it, so nobody copies an id to the agent. Without the
+key it is refused, `reasonCode: "operator"`.
+
 **`vpr complete`** closes a claimed stage. `--outputs` is required unless you
 pass `--failed`: the performer is the only party that knows what it produced,
 and a completion with no outputs named is a claim that a stage ran with nothing
@@ -1376,9 +1385,13 @@ records `stage-released`, the stage is left as it was before the claim
 (pending, completed or failed), and the retry limit does not count it. A
 claim given back with `--failed`, as before, counts as a failure. `--release`
 needs the claim's `--lease`: a release that names none, or another claim's, is
-refused and frees nothing. The id is not a secret (the refusal of a wrong one
-names the open claim's id, #216), so this guards against a mistake, not against
-someone who means to give another's claim back.
+refused and frees nothing. On a stage that declares `autopilot: false` the
+operator closes a claim the operator took for themselves, and the agent closes
+one only when it was taken for the agent (`--for-agent`); otherwise the answer
+is `blocked`, `reasonCode: "holder"`, whatever id is given (#216). The refusal
+of a wrong id names the open claim's only to the operator. On another stage the
+id guards against a mistake, not against someone who means to give another's
+claim back: it is in the journal.
 
 Outputs must exist and must live inside the episode directory. A stage whose
 pipeline declares a review gate completes as `awaiting_review`, and exits 0 —
@@ -1405,6 +1418,11 @@ decide a stage that completed with `gates.review: human` — the same call the g
 `/approve` and `/reject` routes and the browser studio make
 (avg-qr4.3). Whether either one actually grants anything depends on who is
 running it: see "The operator key" below.
+`--review-of <reviewOf>` says what the decision is about (#215): the
+`reviewOf` that `vpr status --json` or `vpr takes --json` shows for the stage.
+If the stage's take, or its files, changed since, nothing is recorded and the
+answer is `blocked` with `reasonCode: "changed"` and the `reviewOf` of what is
+there now. Without it the decision is recorded as made without it.
 
 ### Takes
 
@@ -1827,9 +1845,11 @@ the operator key file, so treat that file the way you would treat a password.
   same guard. What this does **not** stop is a same-user process that
   deliberately reads the key file, or unsets `AVG_HEADLESS` first — that is
   outside this issue's boundary and is avg-qr4.8's OS-isolation work.
-- Without it, `vpr approve`/`vpr reject` still run: the decision is recorded
-  as a **request** rather than a grant, and the command exits non-zero — the
-  same downgrade an unauthenticated gateway caller gets.
+- Without it, `vpr approve` still runs: the decision is recorded as a
+  **request** rather than a grant, and the command exits non-zero — the same
+  downgrade an unauthenticated gateway caller gets. `vpr reject` of a stage
+  under human review is refused (`reasonCode: "operator"`), records nothing
+  and exits non-zero (#210): a rejection is not a request to approve.
 - **Rotation:** stop the gateway, delete the key file, start the gateway
   again, and paste the new key into the studio. This is not a maintenance
   no-op: every existing signed human decision on every episode now reads
@@ -1866,6 +1886,7 @@ the same absolute path for every process that needs to be the operator.
 |---|---|---|
 | `AVG_LIBRARY_ROOT` | `./library` | Where channels and episodes live |
 | `AVG_CLAIM_TTL_MS` | 900000 (15 min) | How long a `vpr run` claim holds its lease |
+| `AVG_AGENT_CLAIM_MAX_TTL_MS` | 28800000 (8 h) | The longest a claim the operator takes for the agent may last (gateway and `vpr`); such a claim lasts two hours unless it says, at least a minute. A value that is not a whole number of milliseconds between 60000 and 2147483647 (about 24.8 days) is said once, at the start, and the default used |
 | `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to |
 | `AVG_GATEWAY_TOKEN` | `library/.gateway-token` | Gateway auth |
 | `AVG_OPERATOR_KEY_FILE` | gateway: `.operator-key` in its cwd; `vpr`: `studio/gateway/.operator-key` | Which file makes a caller the operator — see "The operator key" above |

@@ -26,10 +26,10 @@ import { SystemClock } from "./ports/clock.js";
 import { FileSystemSnapshotStore } from "./pipeline/fs-snapshot-store.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { initChannel, initSeries, initEpisode } from "./workspace/init.js";
-import { ExecutionService, JournalReviewGate, JournalBudgetGuard, readEpisodeBudget, ledgerDirOf } from "./execution/index.js";
+import { ExecutionService, agentClaimMaxTtl, JournalReviewGate, JournalBudgetGuard, readEpisodeBudget, ledgerDirOf } from "./execution/index.js";
 import { releaseSpend } from "@studio/contracts/src/budget.mjs";
 import type { SourceRef } from "@studio/contracts/src/source-pins.mjs";
-import type { ExecutionError, StageEvidence, StageOutcome } from "./execution/index.js";
+import type { ExecutionError, Principal, StageEvidence, StageOutcome } from "./execution/index.js";
 import { resolveCliCredential } from "./execution/principal.js";
 import { approveReference, listReferences, withdrawReference } from "./references.js";
 import { reviewSheet, sheetReviewStatus } from "./sheet-review.js";
@@ -771,6 +771,9 @@ async function cmdReview(ctx: CliContext, args: string[], decision: "approved" |
   const pathArg = args[0]!;
   const stageId = args[1]!;
   const note = flagValue(args, "--note");
+  // What the decision is about (#215): the `reviewOf` that `vpr status --json`
+  // showed. Optional; without it the decision is recorded as made without it.
+  const reviewOf = flagValue(args, "--review-of");
   if (decision === "rejected" && !note) {
     emit(ctx, { error: "vpr reject needs --note: a rejection nobody can act on is noise" });
     return EX_USAGE;
@@ -806,13 +809,21 @@ async function cmdReview(ctx: CliContext, args: string[], decision: "approved" |
   const { pipeline: pipelineName } = extractPipeline(args);
   const pipeline = pipelineFor(ctx, args, parsed, pipelineName);
   if (typeof pipeline === "number") return pipeline;
-  const out = await service.review(parsed, pipeline, stageId, { decision, principal: credential.principal, note });
+  const out = await service.review(parsed, pipeline, stageId, {
+    decision, principal: credential.principal, note, ...(reviewOf !== undefined ? { reviewOf } : {}),
+  });
   if (!out.ok) {
     emit(ctx, { error: out.error.message, code: out.error.code });
     return EX_RUNTIME;
   }
   const o = out.value;
-  emit(ctx, { message: o.reason ?? `Stage "${stageId}" ${o.status} for ${pathArg}`, path: pathArg, stageId, status: o.status });
+  emit(ctx, {
+    message: o.reason ?? `Stage "${stageId}" ${o.status} for ${pathArg}`, path: pathArg, stageId, status: o.status,
+    // A refusal's code (#210: an agent's rejection of a human gate is `operator`).
+    ...(o.reasonCode ? { reasonCode: o.reasonCode } : {}),
+    // #215: what is there now, when the stage changed since it was shown.
+    ...(o.reasonCode === "changed" ? { reviewOf: o.reviewOf ?? null, attemptNumber: o.attemptNumber ?? null } : {}),
+  });
   return o.status === decision ? EX_OK : EX_RUNTIME;
 }
 
@@ -1494,6 +1505,17 @@ async function loadStageEvidence(): Promise<string | null> {
   }
 }
 
+let agentClaimMaxTtlRead: number | undefined;
+/** `AVG_AGENT_CLAIM_MAX_TTL_MS`, read once per process; a bad value is said once and the default used. */
+function agentClaimMaxTtlOnce(): number {
+  if (agentClaimMaxTtlRead === undefined) {
+    const read = agentClaimMaxTtl(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS);
+    if (read.warning) process.stderr.write(`warning: ${read.warning}\n`);
+    agentClaimMaxTtlRead = read.ms;
+  }
+  return agentClaimMaxTtlRead;
+}
+
 function makeService(args: string[], leaseTtlMs: number, operatorKey: string | null): ExecutionService {
   return new ExecutionService({
     ...(stageEvidence ? { stageEvidence } : {}),
@@ -1510,6 +1532,9 @@ function makeService(args: string[], leaseTtlMs: number, operatorKey: string | n
     holder: `cli/pid-${process.pid}`,
     // Stated, not inherited; see `claimTtlMs`.
     leaseTtlMs,
+    // The gateway's bound on a claim taken for the agent (#216), read alike;
+    // a value that is not a length is said once, on stderr, and not used.
+    agentClaimMaxTtlMs: agentClaimMaxTtlOnce(),
     // The key a human decision is signed with, and verified with (avg-qr4.3).
     // Every caller passes what `resolveCliCredential` resolved from the
     // filesystem — `cmdReview` to sign, the rest so the gate below can verify.
@@ -1651,6 +1676,10 @@ const VALUE_FLAGS = new Set([
   "--source", "--used-by", "--path",
   // `reference`'s (avg-jao.6), and the notes `approve`, `reject` and `budget` take.
   "--note", "--reason",
+  // What `approve` and `reject` decide about (#215).
+  "--review-of",
+  // How long `run --for-agent` holds the stage for the agent (#216).
+  "--ttl",
   // `template release`'s (avg-dcf.6.10, avg-dcf.6.9).
   "--from", "--theme", "--compiler", "--validator",
   // `template fixture`'s (avg-d1x, phase 5).
@@ -1708,6 +1737,7 @@ function outcomeFields(outcome: StageOutcome): Record<string, unknown> {
     ...(outcome.expiresAt ? { expiresAt: outcome.expiresAt } : {}),
     ...(outcome.attemptNumber ? { attemptNumber: outcome.attemptNumber } : {}),
     ...(outcome.dryRun ? { dryRun: true } : {}),
+    ...(outcome.forAgent ? { forAgent: true } : {}),
   };
 }
 
@@ -1715,7 +1745,7 @@ async function cmdRun(ctx: CliContext, args: string[]): Promise<number> {
   const { pipeline: pipelineName, remaining } = extractPipeline(args);
   const pathArg = positionalArgs(remaining)[0];
   if (!pathArg) {
-    emit(ctx, { error: "Usage: vpr run <channel>/<series>/<episode> [--stage <id> [--rerun]] [--pipeline <name>] [--dry-run]" });
+    emit(ctx, { error: "Usage: vpr run <channel>/<series>/<episode> [--stage <id> [--rerun] [--for-agent [--ttl <ms>]]] [--pipeline <name>] [--dry-run]" });
     return EX_USAGE;
   }
   const parsed = parsePath(pathArg);
@@ -1727,6 +1757,20 @@ async function cmdRun(ctx: CliContext, args: string[]): Promise<number> {
   const stage = stageIdx >= 0 ? remaining[stageIdx + 1] : undefined;
   // A completed stage named with --stage runs again only with --rerun (#235).
   const rerun = remaining.includes("--rerun");
+  // The operator takes an attended stage for the agent to perform (#216).
+  const forAgent = remaining.includes("--for-agent");
+  // How long a claim taken for the agent lasts (ADR-0068): only with
+  // --for-agent, within the service's bounds, which refuse the rest.
+  const ttlArg = flagValue(remaining, "--ttl");
+  const claimTtl = ttlArg === undefined ? undefined : Number(ttlArg);
+  if (remaining.includes("--ttl") && ttlArg === undefined) {
+    emit(ctx, { error: "--ttl takes a whole number of milliseconds" });
+    return EX_USAGE;
+  }
+  if (ttlArg !== undefined && !Number.isSafeInteger(claimTtl)) {
+    emit(ctx, { error: `--ttl takes a whole number of milliseconds, not "${ttlArg}"` });
+    return EX_USAGE;
+  }
 
   const ttl = claimTtlMs();
   if (!ttl.ok) {
@@ -1756,6 +1800,8 @@ async function cmdRun(ctx: CliContext, args: string[]): Promise<number> {
     dryRun: ctx.dryRun,
     principal: credential.principal,
     ...(rerun ? { rerun: true } : {}),
+    ...(forAgent ? { forAgent: true } : {}),
+    ...(claimTtl !== undefined ? { ttlMs: claimTtl } : {}),
   });
 
   if (!claimed.ok) {
@@ -1766,6 +1812,15 @@ async function cmdRun(ctx: CliContext, args: string[]): Promise<number> {
   const outcome = claimed.value;
   if (outcome.status === "idle") {
     emit(ctx, { message: "Nothing to run: every stage is complete or none is runnable", ...outcomeFields(outcome) });
+    return EX_OK;
+  }
+  if (outcome.status === "claimed" && outcome.forAgent && credential.principal === "operator") {
+    emit(ctx, {
+      message:
+        `Took "${outcome.stageId}" for the agent until ${outcome.expiresAt}. The agent's claim of it is ` +
+        `answered with this one: tell it to claim the stage, perform it and complete it.`,
+      ...outcomeFields(outcome),
+    });
     return EX_OK;
   }
   if (outcome.status === "claimed") {
@@ -1875,12 +1930,19 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
     emit(ctx, { error: ttl.error });
     return EX_USAGE;
   }
-  const operatorKey = cliOperatorKey(ctx);
-  if (typeof operatorKey === "number") return operatorKey;
-  const service = makeService(args, ttl.value, operatorKey);
+  // Who closes the claim (#216): on an attended stage the operator closes
+  // the operator's own, and the agent only one taken for it.
+  let credential;
+  try {
+    credential = resolveCliCredential();
+  } catch (e) {
+    emit(ctx, { error: `${e instanceof Error ? e.message : String(e)}. Nothing was recorded.` });
+    return EX_RUNTIME;
+  }
+  const service = makeService(args, ttl.value, credential.operatorKey);
 
   if (ctx.dryRun) {
-    return completeDryRun(ctx, service, args, parsed, pipeline, stageId, failed, outputs, released);
+    return completeDryRun(ctx, service, args, parsed, pipeline, stageId, failed, outputs, released, credential.principal);
   }
 
   const done = await service.complete(parsed, pipeline, stageId, {
@@ -1888,6 +1950,7 @@ async function cmdComplete(ctx: CliContext, args: string[]): Promise<number> {
       ? { released: true, ...(flag("--reason") ? { reason: flag("--reason") } : {}) }
       : failed ? { failed: true, error: flag("--error") } : { outputs }),
     ...(flag("--lease") ? { leaseId: flag("--lease") } : {}),
+    principal: credential.principal,
   });
 
   if (!done.ok) {
@@ -1951,6 +2014,7 @@ async function completeDryRun(
   failed: boolean,
   outputs: string[],
   released = false,
+  principal: Principal = "agent",
 ): Promise<number> {
   const status = await service.status(ref, pipeline);
   if (!status.ok) {
@@ -1981,6 +2045,12 @@ async function completeDryRun(
       reason: `"${stageId}" has no open claim to complete`,
     });
   }
+  // The same refusal the real call makes (#216).
+  if (principal !== "operator" && report.attended && !report.lease.forAgent) {
+    const reason = `the operator holds "${stageId}" and closes it; the agent closes a claim on it ` +
+      `only when the operator took it for the agent. Nothing was recorded`;
+    return would("blocked", reason, { reason, reasonCode: "holder" });
+  }
   if (released) {
     return would("released", `Would give back the claim on "${stageId}"; its retry limit does not count it`);
   }
@@ -2009,7 +2079,7 @@ const COMMANDS: Record<string, CliCommand> = {
   resolve: { name: "resolve", description: "Resolve settings and create an immutable pipeline snapshot", usage: "vpr resolve <channel>/<series>/<episode> [--pipeline <name>] [--json]", examples: ["vpr resolve my-channel/my-series/ep001 --json", "vpr resolve my-channel/my-series/ep001 --pipeline fairy-tale-adaptation"], run: cmdResolve },
   status: { name: "status", description: "Show each stage's state as the journal records it", usage: "vpr status <channel>/<series>/<episode> [--pipeline <name>] [--json]", examples: ["vpr status my-channel/my-series/ep001", "vpr status my-channel/my-series/ep001 --pipeline fairy-tale-adaptation"], run: cmdStatus },
   validate: { name: "validate", description: "Validate pipeline DAG or snapshot integrity", usage: "vpr validate <pipeline|snapshot|library> [path] [--json]", examples: ["vpr validate pipeline my-channel/my-series/ep001", "vpr validate library --library ./library"], run: cmdValidate },
-  run: { name: "run", description: "Claim the next runnable stage for a performer", usage: "vpr run <channel>/<series>/<episode> [--stage <id> [--rerun]] [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr run my-channel/my-series/ep001", "vpr run my-channel/my-series/ep001 --dry-run", "vpr run my-channel/my-series/ep001 --stage brief --rerun"], run: cmdRun },
+  run: { name: "run", description: "Claim the next runnable stage for a performer", usage: "vpr run <channel>/<series>/<episode> [--stage <id> [--rerun] [--for-agent [--ttl <ms>]]] [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr run my-channel/my-series/ep001", "vpr run my-channel/my-series/ep001 --dry-run", "vpr run my-channel/my-series/ep001 --stage brief --rerun"], run: cmdRun },
   complete: { name: "complete", description: "Close a claimed stage with the outputs it produced", usage: "vpr complete <channel>/<series>/<episode> <stage-id> [--lease <id>] --outputs <path>[,<path>] | --failed [--error <msg>] | --lease <id> --release [--reason <msg>]", examples: ["vpr complete my-channel/my-series/ep001 brief --lease l-7 --outputs artifacts/brief.md", "vpr complete my-channel/my-series/ep001 brief --failed --error 'the model refused'", "vpr complete my-channel/my-series/ep001 brief --lease l-7 --release --reason 'taking it myself'"], run: cmdComplete },
   // The usage line lists every mode the command accepts. `rerun-affected-downstream`
   // used to reach a deliberate refusal here (avg-33r, before staleness
@@ -2017,8 +2087,8 @@ const COMMANDS: Record<string, CliCommand> = {
   // to compute for it, so it plans like any other mode now — given `--stages`.
   rerun: { name: "rerun", description: "Plan targeted reruns: which stages re-run, which are preserved", usage: "vpr rerun <channel>/<series>/<episode> [--mode retry-current|rerun-selected|rerun-affected-downstream|full-rebuild] [--stages a,b] [--json] [--dry-run]", examples: ["vpr rerun my-channel/my-series/ep001 --mode full-rebuild"], run: cmdRerun },
   retry: { name: "retry", description: "Operator: grant one additional attempt after the retry cap, preserving history and gates", usage: "vpr retry <channel>/<series>/<episode> <stage-id> --after-attempt <n> --note <reason> [--json] [--dry-run]", examples: ["vpr retry my-channel/my-series/ep001 animatic --after-attempt 5 --note 'generation repaired; resume the approved pose'"], run: cmdRetry },
-  approve: { name: "approve", description: "Approve a manual gate for a stage", usage: "vpr approve <channel>/<series>/<episode> <stage-id> [--json] [--dry-run]", examples: ["vpr approve my-channel/my-series/ep001 render-outro --dry-run"], run: cmdApprove },
-  reject: { name: "reject", description: "Reject a stage's output, with a reason", usage: "vpr reject <channel>/<series>/<episode> <stage-id> --note <text> [--json] [--dry-run]", examples: ["vpr reject my-channel/my-series/ep001 script --note 'the wolf is too frightening'"], run: cmdReject },
+  approve: { name: "approve", description: "Approve a manual gate for a stage", usage: "vpr approve <channel>/<series>/<episode> <stage-id> [--review-of <reviewOf>] [--json] [--dry-run]", examples: ["vpr approve my-channel/my-series/ep001 render-outro --dry-run"], run: cmdApprove },
+  reject: { name: "reject", description: "Reject a stage's output, with a reason", usage: "vpr reject <channel>/<series>/<episode> <stage-id> --note <text> [--review-of <reviewOf>] [--json] [--dry-run]", examples: ["vpr reject my-channel/my-series/ep001 script --note 'the wolf is too frightening'"], run: cmdReject },
   pin: { name: "pin", description: "Pin shared material (a channel source or another episode), verify it, or renew it to accept a new version", usage: "vpr pin add <channel>/<series>/<episode> <id> --source channel:<name>|episode:<series>/<episode> --used-by <stage>[,<stage>...] [--path <p>]... | vpr pin verify <channel>/<series>/<episode> | vpr pin renew <channel>/<series>/<episode> <id> [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr pin add my-channel/my-series/ep001 source --source channel:my-source --used-by narration", "vpr pin verify my-channel/my-series/ep001", "vpr pin renew my-channel/my-series/ep001 source"], run: cmdPin },
   budget: { name: "budget", description: "Show the episode's spend ledger; the operator can release an open reservation", usage: "vpr budget <channel>/<series>/<episode> [release <reservation-id> [--note <why>]] [--json] [--dry-run]", examples: ["vpr budget my-channel/my-series/ep001", "vpr budget my-channel/my-series/ep001 release rsv_01J9Z… --note 'fal dashboard shows no charge'"], run: cmdBudget },
   sheet: { name: "sheet", description: "Review an episode's layout sheet: approve it, reject it with a note, or see its review; a spec-driven episode renders only with an approval of its current sheet", usage: "vpr sheet approve <channel>/<series>/<episode> [--note <text>] [--dry-run] | vpr sheet reject <channel>/<series>/<episode> --note <text> | vpr sheet status <channel>/<series>/<episode>", examples: ["vpr sheet approve my-channel/my-series/ep001", "vpr sheet reject my-channel/my-series/ep001 --note 'the verse bar covers the hand at 0:12'", "vpr sheet status my-channel/my-series/ep001"], run: cmdSheet },

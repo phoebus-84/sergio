@@ -39,6 +39,13 @@
   const showClaim = $derived(canClaimForAgent(liveStage, production.source, true));
   const canClaim = $derived(showClaim && signedIn);
 
+  const heldForAgent = $derived(liveStage?.lease?.state === "live" && liveStage.lease.forAgent === true);
+
+  async function takeBack(): Promise<void> {
+    if (!stage || busy || !statusIsCurrent || !signedIn) return;
+    await production.takeBack(stage.id);
+  }
+
   async function claim(): Promise<void> {
     if (!stage || busy || !statusIsCurrent || !canClaim) return;
     await production.claimStage(stage.id);
@@ -93,6 +100,12 @@
               {busy ? "Working…" : "Claim for agent"}
             </button>
           {/if}
+          {#if heldForAgent && signedIn}
+            <button class="sd-primary" onclick={takeBack} disabled={busy}
+              title="Give back the claim taken for the agent. Nothing it wrote is recorded; the stage is as it was before.">
+              {busy ? "Working…" : "Take it back"}
+            </button>
+          {/if}
           {#if primaryAction}
             <button class="sd-primary" onclick={act} disabled={busy}>
               {busy ? "Working…" : primaryAction === "approve" ? "Approve stage"
@@ -107,8 +120,11 @@
         {#if !signedIn}
           <p class="sd-feedback">Claim for agent is disabled: this browser is not signed in as operator. Use “sign in as operator” in this window's header and save your key. Signing in in another window or at another address does not sign in here.</p>
         {:else}
-          <p class="sd-feedback">For creative work without an automatic handler, use Claim for agent, then give the returned leaseId to the agent. The lease expires; completion and review remain separate.</p>
+          <p class="sd-feedback">A person has to take this stage. Claim for agent takes it for the agent, until the time shown once it is taken: ask the agent to claim the stage, and it finds this claim itself. Completion and review remain separate.</p>
         {/if}
+      {/if}
+      {#if heldForAgent && liveStage?.lease}
+        <p class="sd-feedback" role="status">Taken for the agent until {liveStage.lease.expiresAt}: the agent's claim of this stage finds it.</p>
       {/if}
       {#if statusIsCurrent && production.error}
         <p class="sd-feedback sd-error" role="alert">{production.error}</p>

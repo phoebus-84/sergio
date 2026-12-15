@@ -232,8 +232,60 @@ export async function quickDriftOf(episodeDir: string, outputs: ArtifactHash[], 
   return drift;
 }
 
-/** How many files' digests `quickDriftOf` remembers: a few hundred entries of a path and a hash. */
-const REMEMBERED_DIGESTS = 512;
+/**
+ * Every file of a take as it is now, for a reading that names what a review
+ * is about (#215): what `review()` would hash, so the two cannot disagree.
+ * Each file is hashed once, and again only when its stamp moves (see
+ * `rememberedDigest`), whatever its modification time says: an edit made in
+ * the instant of the take, or with its time set back, is seen at the next
+ * reading. `files` is null when one cannot be hashed (missing, not a file, or
+ * empty, which `hashArtifacts` refuses): no decision can be signed on it.
+ */
+export async function currentFilesOf(
+  episodeDir: string, outputs: ArtifactHash[],
+): Promise<{ drift: TakeDrift[]; files: ArtifactHash[] | null }> {
+  const drift: TakeDrift[] = [];
+  const files: ArtifactHash[] = [];
+  let signable = true;
+  for (const { path: relative, sha256 } of outputs) {
+    let absolute: string;
+    let info: FileStamp & { size: number };
+    try {
+      absolute = inside(episodeDir, relative);
+      const found = await stat(absolute);
+      if (!found.isFile()) throw new Error("not a file");
+      info = found;
+    } catch {
+      drift.push({ path: relative, kind: "missing" });
+      signable = false;
+      continue;
+    }
+    let actual: string;
+    try {
+      actual = await rememberedDigest(absolute, info);
+    } catch {
+      drift.push({ path: relative, kind: "missing" });
+      signable = false;
+      continue;
+    }
+    if (actual !== sha256) drift.push({ path: relative, kind: "changed" });
+    if (info.size === 0) signable = false;
+    files.push({ path: relative, sha256: actual });
+  }
+  return { drift, files: signable ? files : null };
+}
+
+/**
+ * How many files' digests are remembered, for one process (one gateway)
+ * across every unit of its library. The status reads every file of every
+ * take that waits for its review (#215), at every reading, and a bound
+ * smaller than the files in play hashes them all at every reading: 512 did,
+ * from 513 files. A film of a few hundred shots, each waiting with a take of
+ * a few files, and its scenes and episodes beside it, is some thousands; an
+ * entry is a path, a hash and four numbers, a few hundred bytes, so 20,000
+ * cost a few megabytes. The least recently used goes first beyond it.
+ */
+const REMEMBERED_DIGESTS = 20_000;
 
 /**
  * What says a file is the one hashed before: its modification time and size,

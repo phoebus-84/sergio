@@ -27,6 +27,7 @@ let failures = 0;
 // Test valid fixtures
 const validFixtures = [
   { path: "fixtures/execution-event/valid/stage-leased.json", def: "StageLeased" },
+  { path: "fixtures/execution-event/valid/stage-leased-for-agent.json", def: "StageLeased" },
   { path: "fixtures/execution-event/valid/stage-completed.json", def: "StageCompleted" },
   { path: "fixtures/execution-event/valid/stage-completed-candidate.json", def: "StageCompleted" },
   { path: "fixtures/execution-event/valid/take-selected.json", def: "TakeSelected" },
@@ -55,6 +56,7 @@ for (const { path, def } of validFixtures) {
 // Test invalid fixtures
 const invalidFixtures = [
   { path: "fixtures/execution-event/invalid/leased-without-lease.json", def: "StageLeased" },
+  { path: "fixtures/execution-event/invalid/leased-for-agent-unattended.json", def: "StageLeased" },
   { path: "fixtures/execution-event/invalid/negative-attempt.json", def: "StageStarted" },
   { path: "fixtures/execution-event/invalid/take-selected-without-hashes.json", def: "TakeSelected" },
   { path: "fixtures/execution-event/invalid/spend-reserved-fractional-micros.json", def: "SpendReserved" },

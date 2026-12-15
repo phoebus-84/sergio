@@ -1,0 +1,9 @@
+{
+  "stageId": "development",
+  "leaseId": "lease_01HZY8K3M4N5P6Q7R8S9T0V1W3",
+  "attemptNumber": 1,
+  "ttlMs": 7200000,
+  "expiresAt": "2026-09-16T14:00:00Z",
+  "holder": "gateway/pid-4821",
+  "forAgent": true
+}

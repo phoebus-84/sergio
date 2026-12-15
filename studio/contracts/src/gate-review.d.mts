@@ -44,6 +44,12 @@ export interface GateReview {
   note?: string;
   /** The "channel/series/episode" slug. Required on approved and rejected; signed. */
   episode?: string;
+  /**
+   * What a decision was made about, as the caller was shown it (#215): see
+   * `reviewOfTake`. Null when the caller said nothing; absent from a request
+   * and from a decision recorded before it was said. Signed.
+   */
+  reviewOf?: string | null;
   /** Present exactly when `origin: "human"` and the decision is approved or rejected. */
   signature?: string;
 }
@@ -65,6 +71,8 @@ export interface BuildGateReviewInput {
   at?: string;
   /** The "channel/series/episode" slug the decision is about. Required unless requested. */
   episode?: string;
+  /** What the decision was made about (#215), or null for a caller that said nothing. */
+  reviewOf?: string | null;
 }
 
 /**
@@ -98,9 +106,19 @@ export declare function hashArtifacts(
 
 export declare function buildGateReview(input: BuildGateReviewInput): GateReview;
 
+/**
+ * The one value that names a stage's take as it is for a review (#215): its
+ * attempt and the digest of its files, `<attempt>:<sha256>`. Opaque to a
+ * client, which sends back what it was shown.
+ */
+export declare function reviewOfTake(attemptNumber: number, outputs: readonly ArtifactHash[]): string;
+
 export declare function deriveGateState(
   events: unknown[],
   stageId: string,
   episodeDir: string,
   opts?: { key?: string | null; planHash?: string; episode?: string },
 ): Promise<GateState>;
+
+/** The form of a `reviewOf` (#215): `<attempt>:<64 hex digits>`. */
+export declare const REVIEW_OF_PATTERN: RegExp;

@@ -480,3 +480,26 @@ describe("a claim given back (#237)", () => {
     assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected);
   });
 });
+
+// #216, ADR-0068: the operator takes an attended stage for the agent.
+describe("a lease taken for the agent", () => {
+  it("is said by the open attempt and by its lease, and only when the record says so", () => {
+    const forAgent = evt("stage-leased", {
+      stageId: "development", leaseId: "L1", attemptNumber: 1, ttlMs: 7_200_000,
+      expiresAt: "2999-01-01T00:00:00Z", holder: "gateway/1", attended: true, forAgent: true,
+    });
+    const state = deriveExecutionState([forAgent], ["development"], NOW).get("development");
+    assert.equal(state.attempts[0].forAgent, true);
+    assert.deepEqual(leaseState(state, NOW), {
+      state: "live", holder: "gateway/1", expiresAt: "2999-01-01T00:00:00Z", forAgent: true,
+    });
+
+    const attended = evt("stage-leased", {
+      stageId: "development", leaseId: "L2", attemptNumber: 1, ttlMs: 300000,
+      expiresAt: "2999-01-01T00:00:00Z", holder: "gateway/1", attended: true,
+    });
+    const own = deriveExecutionState([attended], ["development"], NOW).get("development");
+    assert.equal("forAgent" in own.attempts[0], false);
+    assert.deepEqual(leaseState(own, NOW), { state: "live", holder: "gateway/1", expiresAt: "2999-01-01T00:00:00Z" });
+  });
+});
