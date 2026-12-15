@@ -25,7 +25,15 @@ export const ErrorCode = {
   INTERNAL: "INTERNAL",
   VALIDATION: "VALIDATION",
   NOT_FOUND: "NOT_FOUND",
+  /** A route names a unit (channel, series, episode) that is not in the library. */
+  UNIT_NOT_FOUND: "UNIT_NOT_FOUND",
   BAD_REQUEST: "BAD_REQUEST",
+
+  // A request Fastify or one of its plugins refused with a status of its own
+  FORBIDDEN: "FORBIDDEN",
+  PAYLOAD_TOO_LARGE: "PAYLOAD_TOO_LARGE",
+  UNSUPPORTED_MEDIA_TYPE: "UNSUPPORTED_MEDIA_TYPE",
+  RANGE_NOT_SATISFIABLE: "RANGE_NOT_SATISFIABLE",
 } as const;
 
 export type ErrorCodeType = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -76,8 +84,17 @@ function statusForCode(code: ErrorCodeType): number {
   switch (code) {
     case ErrorCode.UNAUTHORIZED:
       return 401;
+    case ErrorCode.FORBIDDEN:
+      return 403;
     case ErrorCode.NOT_FOUND:
+    case ErrorCode.UNIT_NOT_FOUND:
       return 404;
+    case ErrorCode.PAYLOAD_TOO_LARGE:
+      return 413;
+    case ErrorCode.UNSUPPORTED_MEDIA_TYPE:
+      return 415;
+    case ErrorCode.RANGE_NOT_SATISFIABLE:
+      return 416;
     case ErrorCode.VALIDATION:
     case ErrorCode.BAD_REQUEST:
       return 400;

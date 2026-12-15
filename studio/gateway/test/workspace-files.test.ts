@@ -4,7 +4,9 @@ import { resolve, join } from "node:path";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
-import { resolveInside, levelRoot, contentTypeFor } from "../src/routes/workspace-files.js";
+import { resolveInside, levelRoot, contentTypeFor, computeRevision, FILE_BODY_LIMIT } from "../src/routes/workspace-files.js";
+
+const revisionOf = (text: string) => computeRevision(Buffer.from(text, "utf-8"));
 
 const TMP = resolve(".test-tmp/workspace-files");
 
@@ -317,6 +319,17 @@ describe("workspace file API", () => {
     expect((await episode.json()).level).toBe("episode");
   });
 
+  it("answers an upload over the multipart caps 413 with the plugin's own message, and no body limit (#243)", async () => {
+    const form = new FormData();
+    for (let i = 0; i < 21; i++) form.append("file", new Blob(["x"]), `f${i}.txt`);
+    const res = await fetch(`${ch()}/upload`, { method: "POST", headers: auth(), body: form });
+    expect(res.status).toBe(413);
+    const body = await res.json();
+    expect(body.error).toBe("PAYLOAD_TOO_LARGE");
+    expect(body.message).toMatch(/files limit/i);
+    expect(body.details?.limit).toBeUndefined();
+  });
+
   it("requires authentication", async () => {
     const res = await fetch(`${ch()}/files`);
     expect(res.status).toBe(401);
@@ -456,5 +469,129 @@ describe("file revisions", () => {
     await write("guard.md", "x");
     expect((await fetch(`${ch()}/revisions?path=guard.md&id=nope`, { headers: auth() })).status).toBe(404);
     expect((await fetch(`${ch()}/revisions?path=guard.md&id=../../etc/passwd`, { headers: auth() })).status).toBe(404);
+  });
+
+  describe("a write the caller got wrong (#242)", () => {
+    it("takes a text of more than 1 MiB, as the read gives it", async () => {
+      const text = "line\n".repeat(300_000); // 1.5 MB, and more once its line ends are escaped
+      const res = await write("long.md", text);
+      expect(res.status).toBe(200);
+      expect(await fs.readFile(join(TMP2, "acme", "long.md"), "utf-8")).toBe(text);
+    });
+
+    it("answers a body over the limit 413, with the limit", async () => {
+      expect(FILE_BODY_LIMIT).toBe(16 * 1024 * 1024);
+      const res = await write("huge.md", "x".repeat(FILE_BODY_LIMIT + 1));
+      expect(res.status).toBe(413);
+      expect(await res.json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE", details: { limit: FILE_BODY_LIMIT } });
+    });
+
+    it("answers a content that is not a string 400", async () => {
+      const res = await fetch(`${ch()}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path: "n.md", content: 42 }) });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("BAD_REQUEST");
+      const created = await fetch(`${ch()}/files`, { method: "POST", headers: json(), body: JSON.stringify({ path: "m.md", content: 42 }) });
+      expect(created.status).toBe(400);
+      for (const name of ["n.md", "m.md"]) await expect(fs.stat(join(TMP2, "acme", name))).rejects.toThrow();
+    });
+
+    it("answers a path that names a folder, or goes through a file, 400", async () => {
+      await fs.mkdir(join(TMP2, "acme", "folder"), { recursive: true });
+      await write("plain.md", "x");
+      for (const path of ["folder", "plain.md/inside.md"]) {
+        const res = await write(path, "text");
+        expect(res.status, path).toBe(400);
+        expect((await res.json()).error).toBe("BAD_REQUEST");
+      }
+      // Nothing written: the folder is as it was, and the file still a file.
+      expect(await fs.readdir(join(TMP2, "acme", "folder"))).toEqual([]);
+      expect(await fs.readFile(join(TMP2, "acme", "plain.md"), "utf-8")).toBe("x");
+      expect(await revisions("folder")).toEqual([]);
+    });
+  });
+
+  it("keeps a file's earlier contents under one spelling of its path (#241)", async () => {
+    // Out of the level by `..` and back in by its own name: the same file.
+    const odd = "x/../../acme/notes/a.md";
+    await write("notes/a.md", "one");
+    await write(odd, "two");
+    await write(odd, "three");
+
+    expect(await fs.readFile(join(TMP2, "acme", "notes", "a.md"), "utf-8")).toBe("three");
+    // Nothing of the history lands among the channel's own files.
+    await expect(fs.stat(join(TMP2, "acme", "acme"))).rejects.toThrow();
+    const listed = await (await fetch(`${ch()}/files?recursive=true`, { headers: auth() })).json();
+    expect(listed.entries.map((e: any) => e.path).filter((p: string) => p.startsWith("acme"))).toEqual([]);
+
+    const plain = await revisions("notes/a.md");
+    expect(plain).toHaveLength(2);
+    expect(await revisions(odd)).toEqual(plain);
+    const restored = await fetch(`${ch()}/revisions/restore`, {
+      method: "POST", headers: json(), body: JSON.stringify({ path: "notes/./a.md", id: plain[1].id }),
+    });
+    expect(restored.status).toBe(200);
+    expect(await fs.readFile(join(TMP2, "acme", "notes", "a.md"), "utf-8")).toBe("one");
+  });
+
+  describe("two writers at one revision (#239)", () => {
+    it("lets one of two writes at the same revision through and refuses the other", async () => {
+      for (let round = 0; round < 3; round++) {
+        const path = `race-${round}.md`;
+        const first = await (await write(path, "base")).json();
+        const answers = await Promise.all([write(path, "mine", first.revision), write(path, "theirs", first.revision)]);
+        const statuses = answers.map((res) => res.status).sort();
+        expect(statuses).toEqual([200, 409]);
+        const winner = answers[0]!.status === 200 ? "mine" : "theirs";
+        expect(await fs.readFile(join(TMP2, "acme", path), "utf-8")).toBe(winner);
+      }
+    });
+
+    it("answers one of two deletes of a file 200 and the other 404, never 500", async () => {
+      for (let round = 0; round < 5; round++) {
+        await write(`twice-${round}.md`, "x");
+        const del = () => fetch(`${ch()}/files?path=twice-${round}.md`, { method: "DELETE", headers: auth() });
+        const statuses = (await Promise.all([del(), del()])).map((res) => res.status).sort();
+        expect(statuses).toEqual([200, 404]);
+      }
+    });
+
+    it("refuses a write, or a restore, at a revision of a file that is gone, and does not bring it back", async () => {
+      const read = await (await write("gone.md", "X")).json();
+      await write("gone.md", "Y", read.revision);
+      const [earlier] = await revisions("gone.md");
+      expect((await fetch(`${ch()}/files?path=gone.md`, { method: "DELETE", headers: auth() })).status).toBe(200);
+
+      const res = await write("gone.md", "mine", read.revision);
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe("CONFLICT");
+      const restore = await fetch(`${ch()}/revisions/restore`, {
+        method: "POST", headers: json(), body: JSON.stringify({ path: "gone.md", id: earlier.id, expectedRevision: revisionOf("Y") }),
+      });
+      expect(restore.status).toBe(409);
+      await expect(fs.stat(join(TMP2, "acme", "gone.md"))).rejects.toThrow();
+
+      // With no expectedRevision, a write still creates the file.
+      expect((await write("gone.md", "new")).status).toBe(200);
+    });
+
+    it("refuses a restore made on a state the file has moved on from, and takes one made on its own", async () => {
+      const a = await (await write("restore-race.md", "A")).json();
+      const b = await (await write("restore-race.md", "B", a.revision)).json();
+      await write("restore-race.md", "C", b.revision);
+      const oldest = (await revisions("restore-race.md")).at(-1);
+
+      const stale = await fetch(`${ch()}/revisions/restore`, {
+        method: "POST", headers: json(), body: JSON.stringify({ path: "restore-race.md", id: oldest.id, expectedRevision: b.revision }),
+      });
+      expect(stale.status).toBe(409);
+      expect((await stale.json()).error).toBe("CONFLICT");
+      expect(await fs.readFile(join(TMP2, "acme", "restore-race.md"), "utf-8")).toBe("C");
+
+      const fresh = await fetch(`${ch()}/revisions/restore`, {
+        method: "POST", headers: json(), body: JSON.stringify({ path: "restore-race.md", id: oldest.id, expectedRevision: revisionOf("C") }),
+      });
+      expect(fresh.status).toBe(200);
+      expect(await fs.readFile(join(TMP2, "acme", "restore-race.md"), "utf-8")).toBe("A");
+    });
   });
 });

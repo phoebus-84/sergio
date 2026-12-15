@@ -34,6 +34,16 @@ import type { WorkspaceService } from "./workspace/service.js";
 import { FixtureWorkspaceService } from "./workspace/fixture-service.js";
 import { FileSystemWorkspaceService } from "./workspace/filesystem-service.js";
 
+/**
+ * The largest request body a route takes unless it says otherwise, in bytes:
+ * Fastify's own default, written here on purpose. A body is read before the
+ * token is checked, so this is what any caller, without a token, can make the
+ * gateway buffer. The two routes that write a file's text take more
+ * (`FILE_BODY_LIMIT` in routes/workspace-files.ts). A larger body is answered
+ * 413 with the refusing route's limit in `details.limit`.
+ */
+export const DEFAULT_BODY_LIMIT = 1024 * 1024;
+
 export interface GatewayInstance {
   app: ReturnType<typeof Fastify>;
   config: Config;
@@ -83,6 +93,7 @@ export async function createGateway(
   const libraryRoot = path.resolve(configuredLibrary);
 
   const app = Fastify({
+    bodyLimit: DEFAULT_BODY_LIMIT,
     // Built in logging/index.ts, which also keeps a `?token=` value out of
     // every logged URL (avg-qr4.3 final review, I2).
     logger: gatewayLoggerOptions(config.logging),

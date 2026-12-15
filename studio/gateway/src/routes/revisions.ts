@@ -40,9 +40,19 @@ function hashOf(content: Buffer): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 16);
 }
 
-/** Directory holding one file's snapshots. */
+/**
+ * Directory holding one file's snapshots.
+ *
+ * `relPath` is the file's path relative to the level, already resolved (the
+ * routes pass `storeKey`). One that would leave the store is refused rather
+ * than joined: a `..` in it put a file's history among the level's own files
+ * (#241).
+ */
 function storeFor(levelDir: string, relPath: string): string {
-  return path.join(levelDir, REVISIONS_DIR, relPath);
+  const store = path.resolve(levelDir, REVISIONS_DIR);
+  const dir = path.resolve(store, relPath);
+  if (!dir.startsWith(store + path.sep)) throw new RangeError(`Not a file's path inside the level: ${relPath}`);
+  return dir;
 }
 
 /** A filename-safe, chronologically sortable revision id. */

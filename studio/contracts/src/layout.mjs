@@ -217,6 +217,20 @@ export function episodesContainerPath(root, channel, series) {
 }
 
 /**
+ * A unit named in a way the layout cannot place: a caller's mistake, not a
+ * fault. A RangeError still, so what caught one before catches this; `code`
+ * says which mistake, for whoever answers the caller (the gateway: 400).
+ */
+export class UnitNameError extends RangeError {
+  /** @param {string} code @param {string} message */
+  constructor(code, message) {
+    super(message);
+    this.name = "UnitNameError";
+    this.code = code;
+  }
+}
+
+/**
  * `<root>/<channel>/series/<series>/episodes/<episode>`, or
  * `<root>/<film>/scenes/<scene>/shots/<shot>`.
  *
@@ -227,7 +241,7 @@ export function episodesContainerPath(root, channel, series) {
 export function episodePath(root, channel, series, episode) {
   if (projectKind(root, channel) === "film") {
     if (series === SELF) {
-      if (episode !== SELF) throw new RangeError(`A film's shot is inside a scene: ${channel}/_/${episode} names none`);
+      if (episode !== SELF) throw new UnitNameError("SHOT_OUTSIDE_SCENE", `A film's shot is inside a scene: ${channel}/_/${episode} names none`);
       return channelPath(root, channel);
     }
     if (episode === SELF) return seriesPath(root, channel, series);
