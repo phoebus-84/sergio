@@ -180,6 +180,23 @@ async function staleAgainst(target: string, expected: string | readonly string[]
     : { message: `File changed since it was read (expected ${expected}, found ${actual})`, currentRevision: actual };
 }
 
+/**
+ * A restore asked over no file (`expectedRevision: null`, the undo of a
+ * delete) refused when something is at the path now: it would replace work
+ * made since the delete.
+ */
+async function presentAt(target: string): Promise<Stale | null> {
+  let stat;
+  try {
+    stat = await fs.lstat(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  const currentRevision = stat.isFile() ? computeRevision(await fs.readFile(target)) : null;
+  return { message: "A file is at this path now: the restore asked that none be", currentRevision };
+}
+
 const fail = (reply: FastifyReply, status: number, error: string, message: string) =>
   reply.status(status).send({ error, message, correlationId: randomUUID() });
 
@@ -191,7 +208,7 @@ const fail = (reply: FastifyReply, status: number, error: string, message: strin
  * currentRevision, path }`, and `{level}/files` had the revisions only inside
  * its message.
  */
-export function refuseStale(reply: FastifyReply, relative: string, expected: string | readonly string[], stale: Stale): FastifyReply {
+export function refuseStale(reply: FastifyReply, relative: string, expected: string | readonly string[] | null, stale: Stale): FastifyReply {
   const error = new GatewayError({
     code: ErrorCode.CONFLICT,
     message: stale.message,
@@ -690,13 +707,16 @@ export function registerWorkspaceFileRoutes(
 
   app.post(`${prefix}/revisions/restore`, {
     schema: {
-      description: `Restore a stored version over the live file at the ${level} level: { path, id, expectedRevision? }, refused with 409 when the file moved on from expectedRevision.`,
+      description: `Restore a stored version over the live file at the ${level} level: { path, id, expectedRevision? }, refused with 409 when the file moved on from expectedRevision, or, with expectedRevision null, when a file is there.`,
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const body = request.body as { path?: string; id?: string; expectedRevision?: string };
+    const body = request.body as { path?: string; id?: string; expectedRevision?: string | null };
     if (!body?.path || !body?.id) {
       return fail(reply, 400, "BAD_REQUEST", "path and id are required");
+    }
+    if (body.expectedRevision !== undefined && body.expectedRevision !== null && typeof body.expectedRevision !== "string") {
+      return fail(reply, 400, "BAD_REQUEST", "expectedRevision is a revision, or null for no file");
     }
 
     const levelDir = dirFor(request);
@@ -715,7 +735,7 @@ export function registerWorkspaceFileRoutes(
     return withFileLock(where.real, async () => {
       // With `expectedRevision`, the restore is refused as a write is when
       // the file moved on from the state the caller saw (#239).
-      const stale = await staleAgainst(where.real, expectedRevision);
+      const stale = expectedRevision === null ? await presentAt(where.real) : await staleAgainst(where.real, expectedRevision);
       if (stale) return refuseStale(reply, relative, expectedRevision!, stale);
 
       const result = await restoreRevision(levelDir, where.key, where.real, id);

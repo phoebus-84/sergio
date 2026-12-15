@@ -74,7 +74,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "method", "path", "body"],
-      "description": "Put a file's earlier content back: the restore of the unit's level, with the id of the content the gateway kept. With `expectedRevision`, refused 409 when the file moved on from what the entry wrote.",
+      "description": "Put a file's earlier content back: the restore of the unit's level, with the id of the content the gateway kept, guarded by what the entry left: `expectedRevision` the revision it wrote (refused 409 when the file moved on), or null for a file it deleted (refused 409 when a file is there again).",
       "properties": {
         "kind": { "const": "restore" },
         "method": { "const": "POST" },
@@ -82,11 +82,11 @@
         "body": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["path", "id"],
+          "required": ["path", "id", "expectedRevision"],
           "properties": {
             "path": { "type": "string", "minLength": 1 },
             "id": { "type": "string", "minLength": 1 },
-            "expectedRevision": { "type": "string", "pattern": "^[0-9a-f]{16}$" }
+            "expectedRevision": { "oneOf": [{ "type": "string", "pattern": "^[0-9a-f]{16}$" }, { "type": "null" }] }
           }
         }
       }

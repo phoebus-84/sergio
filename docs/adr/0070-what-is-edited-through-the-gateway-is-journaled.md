@@ -82,8 +82,10 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   stage's earlier take (`…/stages/:stage/select`). An entry of the film's journal
   (`GET /api/films/:film/journal`) carries `undo`, the request that does it: a
   `file-changed` line that wrote, restored or deleted a file whose earlier content was
-  kept gives the restore of `previous`, with the revision the line left as
-  `expectedRevision`, so a file changed since is refused (409), not overwritten; a
+  kept gives the restore of `previous`, guarded by what the line left: its revision as
+  `expectedRevision`, or `null` for a delete (the restore then asks that no file be at
+  the path), so a file changed or made again since is refused (409), not overwritten;
+  a line with no such guard has no undo; a
   `take-selected` line with the take before gives the selection of that take, with the
   line's take as `expected`. No undo route is added. A cut keeps no earlier state (it
   is written over), so a `cut-changed` entry has none; nor does a create or an upload.

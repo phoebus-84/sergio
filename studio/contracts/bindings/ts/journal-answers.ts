@@ -55,7 +55,7 @@ export interface RestoreFile {
   body: {
     path: string;
     id: string;
-    expectedRevision?: string;
+    expectedRevision: string | null;
   };
 }
 

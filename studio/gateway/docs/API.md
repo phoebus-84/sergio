@@ -290,8 +290,11 @@ asks to put back what its event changed, where the engine keeps what was
 there (#189); no route of its own does it. A `file-changed` line that
 `written`, `restored` or `deleted` a file whose earlier content the gateway
 kept (`previous`) gives `{ kind: "restore", method: "POST", path:
-"…/revisions/restore", body: { path, id, expectedRevision? } }`, the restore
-refused with `409` when the file is no longer as the event left it; a
+"…/revisions/restore", body: { path, id, expectedRevision } }`, guarded by
+what the event left: the revision it wrote, or `null` for a file it deleted;
+the restore is refused with `409` when the file is no longer as the event
+left it, a file made again at the path since a delete included, and nothing
+is overwritten (a line with neither has no undo); a
 `take-selected` line with the take the stage stood on before (`previous`)
 gives `{ kind: "select", method: "POST", path: "…/stages/:stage/select",
 body: { attempt, expected } }`, refused when the take changed since. Every
@@ -407,7 +410,7 @@ episode's lists a folder, and its write answers more than the others'.
 | `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`, answered `{ path, revision, previousRevision }`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
 | `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does: `{ content }` (the channel's and the series' also take the text as a plain body). `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` (it was a 500). The revision read goes in `If-Match`: bare, quoted (`"…"`, an ETag's form) or weak and quoted (`W/"…"`), all one revision; a list (`"…", "…"`) of which any will do, refused with `details.expectedRevision` the list; one that names nothing (`""`, `W/""`, an empty item) is `400 BAD_REQUEST` and writes nothing (it wrote unguarded); `*` writes over whatever is there and is refused `409 CONFLICT` (`currentRevision: null`) when no file is; none writes or creates. Before, a quoted revision was refused 409 whatever the file held, and `*` created a missing file. In `PUT {level}/files`, an `expectedRevision` of `"*"` means the same. The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
 | `POST {level}/files` | Create a file `{ path, kind?: "file", content? }`, answered `201 { path, kind, revision }`, or a folder `{ path, kind: "directory" }`; `409 CONFLICT` when something is at the path |
-| `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused with `409 CONFLICT` as the write is |
+| `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused with `409 CONFLICT` as the write is; `expectedRevision: null` asks that no file be at the path (the undo of a delete), refused with `409` and the file's revision when one is |
 
 Both write routes write a file's text one way (#211;
 [ADR-0065](../../../docs/adr/0065-a-text-file-is-written-and-read-through-the-gateway-in-one-way.md)): what the file held is

@@ -317,6 +317,16 @@ describe("what a client asks to put back an entry of a film's journal (#189)", (
       const [deleted] = (await get("/api/films/tide/journal?limit=1", FILM_ROUTE)).entries;
       expect(deleted.event.data.change).toBe("deleted");
       expect(deleted.undo).toMatchObject({ kind: "restore", body: { path: "notes.md", id: expect.any(String) } });
+      expect(deleted.undo.body.expectedRevision).toBeNull();
+      // A file made again at the path since: the delete's undo is refused, the new text kept.
+      const anew = await app.inject({ method: "POST", url: `${level}/files`, payload: { path: "notes.md", content: "newer work\n" } });
+      expect(anew.statusCode, anew.body).toBe(201);
+      const over = await app.inject({ method: deleted.undo.method, url: deleted.undo.path, payload: deleted.undo.body });
+      expect(over.statusCode, over.body).toBe(409);
+      expect(over.json().details).toMatchObject({ path: "notes.md", expectedRevision: null, currentRevision: anew.json().revision });
+      expect(await readFile(join(folder, "notes.md"), "utf-8")).toBe("newer work\n");
+      // Gone again: the undo puts back what the delete took.
+      expect((await app.inject({ method: "DELETE", url: `${level}/files?path=notes.md` })).statusCode).toBe(200);
       const back = await app.inject({ method: deleted.undo.method, url: deleted.undo.path, payload: deleted.undo.body });
       expect(back.statusCode, back.body).toBe(200);
       expect(await readFile(join(folder, "notes.md"), "utf-8")).toBe("one\n");

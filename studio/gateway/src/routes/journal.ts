@@ -80,6 +80,9 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
   if (event.type === "file-changed") {
     if (typeof data.previous !== "string" || typeof data.path !== "string") return null;
     if (!["written", "restored", "deleted"].includes(String(data.change))) return null;
+    // Offered only with a guard that holds: what the entry left, so that work
+    // made since is refused, never overwritten.
+    if (data.change !== "deleted" && typeof data.revision !== "string") return null;
     return {
       kind: "restore",
       method: "POST",
@@ -87,7 +90,8 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
       body: {
         path: data.path,
         id: data.previous,
-        ...(typeof data.revision === "string" ? { expectedRevision: data.revision } : {}),
+        // What the entry left: its revision, or, for a delete, no file at all.
+        expectedRevision: data.change === "deleted" ? null : (data.revision as string),
       },
     };
   }
