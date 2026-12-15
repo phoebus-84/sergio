@@ -43,7 +43,7 @@ import { propagate } from "../staleness/index.js";
 import type {
   EpisodeRef, EpisodeStatus, ExecutionError, ExecutionServiceOptions, StageStatusReport,
   StageState, CompleteInput, DispatchContext, StageOutcome, ReviewVerdict, ReviewInput, Principal, ReviewContext,
-  OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, ClaimKind,
+  OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, ClaimKind, ClaimOptions,
 } from "./types.js";
 
 /** Why a stage may not run: the sentence, and its code (#218). */
@@ -129,6 +129,16 @@ const SELECT_LOCK_TTL_MS = 10 * 60_000;
  * it (#215), and a take can be a rendered video.
  */
 const REVIEW_LOCK_TTL_MS = SELECT_LOCK_TTL_MS;
+
+/**
+ * How long a claim the operator takes for the agent lasts (#216, ADR-0068):
+ * the agent's work on an attended stage (a film's development, say) runs
+ * longer than a dispatch, and no claim is renewed yet. Bounded both ways: a
+ * claim nobody finishes still lapses, the same day.
+ */
+export const DEFAULT_AGENT_CLAIM_TTL_MS = 2 * 60 * 60 * 1000;
+export const DEFAULT_AGENT_CLAIM_MAX_TTL_MS = 8 * 60 * 60 * 1000;
+export const MIN_AGENT_CLAIM_TTL_MS = 60 * 1000;
 
 /**
  * What a review of a take is about now (#215), from the digests its record
@@ -596,6 +606,20 @@ export class ExecutionService {
    * artifact changes mid-loop. `claimInternal` passes none: a claim asks
    * about one stage, once.
    */
+  /**
+   * How long a claim taken for the agent lasts: what it asks for, within
+   * bounds, or the default. A sentence when what it asks for is out of them.
+   */
+  private agentClaimTtl(asked: number | undefined): number | string {
+    const max = this.options.agentClaimMaxTtlMs ?? DEFAULT_AGENT_CLAIM_MAX_TTL_MS;
+    const ttl = asked ?? Math.min(this.options.agentClaimTtlMs ?? DEFAULT_AGENT_CLAIM_TTL_MS, max);
+    if (!Number.isInteger(ttl) || ttl < MIN_AGENT_CLAIM_TTL_MS || ttl > max) {
+      return `a claim taken for the agent lasts between ${MIN_AGENT_CLAIM_TTL_MS} and ${max} ms, ` +
+        `not ${asked ?? ttl}; nothing was claimed`;
+    }
+    return ttl;
+  }
+
   private async whyBlocked(
     stage: ResolvedStage,
     stages: ResolvedStage[],
@@ -721,8 +745,9 @@ export class ExecutionService {
   private async claimInternal(
     ref: EpisodeRef,
     pipeline: string,
-    opts: { stage?: string; dryRun?: boolean; principal?: Principal; rerun?: boolean } = {},
+    opts: ClaimOptions = {},
     precheck?: (stage: ResolvedStage) => string | null,
+    answerHeld = false,
   ): Promise<Result<ClaimInternal, ExecutionError>> {
     const startedAt = Date.now();
     const log = this.options.log ?? (() => {});
@@ -777,6 +802,51 @@ export class ExecutionService {
         episodeDir,
       });
 
+    const principal = opts.principal ?? "agent";
+    const attended = !stage.definition.gates.autopilot;
+
+    // ── Taken for the agent (#216, ADR-0068) ──────────────────────────────
+    // The operator takes an attended stage for the agent to perform: a
+    // person at the controls hands it over, and the lease says so. Only the
+    // operator hands over, and only what a person has to take: anything else
+    // the agent claims itself.
+    if (opts.forAgent && principal !== "operator") {
+      return blocked(
+        `only the operator takes "${stageId}" for the agent; nothing was claimed`,
+        "operator",
+      );
+    }
+    if (opts.forAgent && !attended) {
+      return blocked(
+        `"${stageId}" does not declare autopilot: false, so the agent claims it itself; nothing was claimed`,
+      );
+    }
+    if (opts.ttlMs !== undefined && !opts.forAgent) {
+      return blocked(`a claim's length is said only when the operator takes "${stageId}" for the agent; nothing was claimed`);
+    }
+    const agentTtl = this.agentClaimTtl(opts.ttlMs);
+    if (opts.forAgent && typeof agentTtl === "string") return blocked(agentTtl);
+
+    // The agent's claim of a stage the operator took for it is answered with
+    // that claim: the agent is not handed an id by anyone, and nothing is
+    // written, since nothing new was taken. A run is not answered so.
+    if (answerHeld && principal !== "operator") {
+      const open = derived.get(stageId)!.attempts.find((a) => a.outcome === undefined);
+      if (open?.forAgent && open.expiresAt && Date.parse(open.expiresAt) > now.getTime()) {
+        return ok({
+          outcome: {
+            stageId, status: "claimed", outputs: [], forAgent: true,
+            attemptNumber: open.number, leaseId: open.leaseId, expiresAt: open.expiresAt,
+            reason:
+              `the operator took "${stageId}" for the agent: this is that claim, until ${open.expiresAt}; ` +
+              `perform the stage and complete it`,
+            durationMs: Date.now() - startedAt,
+          },
+          episodeDir,
+        });
+      }
+    }
+
     // ── Finished work ─────────────────────────────────────────────────────
     // A completed stage — one that waits for its review is one — is run
     // again only when the caller asks for a rerun in so many words (#235).
@@ -810,7 +880,6 @@ export class ExecutionService {
     // ── Gate ──────────────────────────────────────────────────────────────
     // Dependencies, attendance and review, answered by the same code `status`
     // uses, so the two cannot report different things about one stage.
-    const principal = opts.principal ?? "agent";
     const refusal = await this.whyBlocked(stage, stages, derived, episodeDir, { episode: episodeSlug(ref) }, undefined, principal);
     if (refusal) return blocked(refusal.reason, refusal.code);
 
@@ -842,7 +911,9 @@ export class ExecutionService {
     // another process is holding it right now — answers a different question
     // and is worse than no dry run at all. Only the lease acquisition and the
     // writes belong below the return.
-    const ttlMs = this.options.leaseTtlMs ?? DEFAULT_ENGINE_CONFIG.leaseTtlMs;
+    const ttlMs = opts.forAgent && typeof agentTtl === "number"
+      ? agentTtl
+      : this.options.leaseTtlMs ?? DEFAULT_ENGINE_CONFIG.leaseTtlMs;
     const engineConfig = { ...DEFAULT_ENGINE_CONFIG, leaseTtlMs: ttlMs };
     const sm = new StageStateMachine(this.lock(episodeDir), engineConfig);
 
@@ -966,6 +1037,9 @@ export class ExecutionService {
           // agent's ordinary lease must not carry it, even as `false`
           // (avg-qr4.3).
           ...(principal === "operator" ? { attended: true as const } : {}),
+          // The operator took it for the agent (#216): the agent's claim is
+          // answered with this lease, and the agent may close it.
+          ...(opts.forAgent ? { forAgent: true as const } : {}),
         },
       });
     } catch (e) {
@@ -1004,6 +1078,7 @@ export class ExecutionService {
       outcome: {
         stageId, status: "claimed", outputs: [],
         ...(kind ? { claimKind: kind } : {}),
+        ...(opts.forAgent ? { forAgent: true as const } : {}),
         attemptNumber, leaseId, expiresAt,
         durationMs: Date.now() - startedAt,
       },
@@ -1092,9 +1167,11 @@ export class ExecutionService {
   async claim(
     ref: EpisodeRef,
     pipeline: string,
-    opts: { stage?: string; dryRun?: boolean; principal?: Principal; rerun?: boolean } = {},
+    opts: ClaimOptions = {},
   ): Promise<Result<StageOutcome, ExecutionError>> {
-    const claimed = await this.claimInternal(ref, pipeline, opts);
+    // Only a claim is answered with a lease held for the agent (#216): a run
+    // would dispatch the stage here, beside the agent performing it.
+    const claimed = await this.claimInternal(ref, pipeline, opts, undefined, true);
     return claimed.ok ? ok(claimed.value.outcome) : claimed;
   }
 
@@ -1235,10 +1312,29 @@ export class ExecutionService {
       });
     }
 
-    if (input.leaseId && input.leaseId !== open.leaseId) {
+    // Who closes a claim on a stage a person has to take (#216, ADR-0068):
+    // the operator, always; the agent, only a claim the operator took for it.
+    // The agent used to complete the operator's own claim with its id, or
+    // with none at all, since the open attempt stands in for a missing id.
+    const principal = input.principal ?? "agent";
+    if (principal !== "operator" && !stage.definition.gates.autopilot && !open.forAgent) {
       return ok({
-        stageId, status: "blocked",
-        reason: `the open claim on "${stageId}" is "${open.leaseId}", not "${input.leaseId}"`,
+        stageId, status: "blocked", reasonCode: "holder",
+        reason:
+          `the operator holds "${stageId}" and closes it; the agent closes a claim on it ` +
+          `only when the operator took it for the agent. Nothing was recorded`,
+        outputs: [], durationMs: Date.now() - startedAt,
+      });
+    }
+
+    if (input.leaseId && input.leaseId !== open.leaseId) {
+      // The open claim's id only to the operator (#216): to anyone else it
+      // is the means to close a claim that is not theirs.
+      return ok({
+        stageId, status: "blocked", reasonCode: "holder",
+        reason: principal === "operator"
+          ? `the open claim on "${stageId}" is "${open.leaseId}", not "${input.leaseId}"`
+          : `the open claim on "${stageId}" is not "${input.leaseId}"; nothing was recorded`,
         outputs: [], durationMs: Date.now() - startedAt,
       });
     }
@@ -2044,7 +2140,9 @@ export class ExecutionService {
       // lapsed claim writes nothing at all. Either way the caller hears what
       // its dispatcher actually did, which is the one thing `complete`
       // cannot read back out of the journal.
-      const failed = await this.complete(ref, pipeline, stageId, { leaseId, failed: true, error: message });
+      const failed = await this.complete(ref, pipeline, stageId, {
+        leaseId, failed: true, error: message, ...(opts.principal ? { principal: opts.principal } : {}),
+      });
       if (!failed.ok) return failed;
       const reason = failed.value.reason === message
         ? message
@@ -2052,7 +2150,11 @@ export class ExecutionService {
       return ok({ ...failed.value, reason, durationMs: Date.now() - startedAt });
     }
 
-    const done = await this.complete(ref, pipeline, stageId, { outputs, leaseId });
+    // The claimer closes its own claim: an operator's run of an attended
+    // stage is the operator's to complete (#216).
+    const done = await this.complete(ref, pipeline, stageId, {
+      outputs, leaseId, ...(opts.principal ? { principal: opts.principal } : {}),
+    });
     return done.ok ? ok({ ...done.value, durationMs: Date.now() - startedAt }) : done;
   }
 

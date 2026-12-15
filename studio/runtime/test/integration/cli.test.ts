@@ -546,6 +546,64 @@ describe("vpr run / vpr complete", () => {
       expect(out.reason).toMatch(/autopilot/);
     });
 
+    // #216, ADR-0068: the operator takes an attended stage for the agent.
+    it("--for-agent: the operator takes an attended stage the agent then claims and completes, never handed its id", async () => {
+      const { root, dir } = await episodeFixture();
+      vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      await writeFile(path.join(dir, "artifacts/brief.md"), "a real brief");
+      vpr(["complete", "childrens/fairy-tales/ep", "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const agent = { AVG_HEADLESS: "1" };
+
+      const refused = vpr(["run", "childrens/fairy-tales/ep", "--stage", "script", "--for-agent", "--library", root, "--json"], agent);
+      expect(refused.json()).toMatchObject({ status: "blocked", reasonCode: "operator" });
+
+      const taken = vpr(
+        ["run", "childrens/fairy-tales/ep", "--stage", "script", "--for-agent", "--library", root, "--json"],
+        { AVG_OPERATOR_KEY_FILE: keyFile },
+      );
+      expect(taken.json()).toMatchObject({ status: "claimed", forAgent: true });
+      expect(taken.json().message).toMatch(/for the agent/);
+
+      const claimed = vpr(["run", "childrens/fairy-tales/ep", "--stage", "script", "--library", root, "--json"], agent);
+      expect(claimed.json()).toMatchObject({ status: "claimed", forAgent: true, leaseId: taken.json().leaseId });
+
+      await writeFile(path.join(dir, "artifacts/script.md"), "a real script");
+      const done = vpr(
+        ["complete", "childrens/fairy-tales/ep", "script", "--outputs", "artifacts/script.md", "--library", root, "--json"],
+        agent,
+      );
+      expect(done.status).toBe(0);
+      expect(done.json().status).toMatch(/^(completed|awaiting_review)$/);
+    });
+
+    it("an operator's own claim of an attended stage is not the agent's to complete", async () => {
+      const { root, dir } = await episodeFixture();
+      vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      await writeFile(path.join(dir, "artifacts/brief.md"), "a real brief");
+      vpr(["complete", "childrens/fairy-tales/ep", "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const taken = vpr(
+        ["run", "childrens/fairy-tales/ep", "--stage", "script", "--library", root, "--json"],
+        { AVG_OPERATOR_KEY_FILE: keyFile },
+      );
+      expect(taken.json().status).toBe("claimed");
+      await writeFile(path.join(dir, "artifacts/script.md"), "a real script");
+      const before = await readJournal(dir);
+
+      for (const dry of [["--dry-run"], []]) {
+        const r = vpr(
+          ["complete", "childrens/fairy-tales/ep", "script", "--lease", taken.json().leaseId,
+           "--outputs", "artifacts/script.md", "--library", root, "--json", ...dry],
+          { AVG_HEADLESS: "1" },
+        );
+        expect(r.json()).toMatchObject({ status: "blocked", reasonCode: "holder" });
+      }
+      expect(await readJournal(dir)).toEqual(before);
+    });
+
     it("passes --stage through to the service", async () => {
       // A `claim()` that never receives `stage` leaves every other test in
       // this file green: after `brief` completes, unnamed selection picks
@@ -824,7 +882,17 @@ describe("vpr run / vpr complete", () => {
 
       expect(result.json().status).toBe("blocked");
       expect(result.json().reason).toContain("bogus-id");
-      expect(result.json().reason).toContain(leaseId);
+      // Not to the agent: the open claim's id is the means to close it (#216).
+      expect(result.json().reason).not.toContain(leaseId);
+      // To the operator, yes.
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const asOperator = vpr([
+        "complete", "childrens/fairy-tales/ep", "brief", "--lease", "bogus-id",
+        "--outputs", "artifacts/brief.md", "--library", root, "--json",
+      ], { AVG_OPERATOR_KEY_FILE: keyFile });
+      expect(asOperator.json().status).toBe("blocked");
+      expect(asOperator.json().reason).toContain(leaseId);
       // Refused, not recorded: the open claim is still open.
       expect((await readJournal(dir)).map((e) => e.type)).toEqual(["stage-leased", "stage-started"]);
     });
