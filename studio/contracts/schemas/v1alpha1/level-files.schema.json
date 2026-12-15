@@ -239,9 +239,9 @@
     "AssetList": {
       "type": "object",
       "required": ["assets"],
-      "description": "`GET …/episodes/:episode/assets`: the episode's assets/manifest.json copied whole, so open (asset.schema.json's AssetManifest when the file holds it); `{ assets: [], updatedAt: null }` when there is none, or it is not JSON, or holds no list of assets.",
+      "description": "`GET …/episodes/:episode/assets`: the episode's assets/manifest.json copied whole, so open; `{ assets: [], updatedAt: null }` when there is none, or it is not JSON, or holds no list of assets. What an item of `assets` is, is not settled, and this schema does not say: asset.schema.json's AssetManifest lists attempts flat (`assets: AssetAttempt[]`), while `POST …/assets/select` reads each item as a group of a scene's attempts, `{ sceneId, sceneTitle, attempts }`. Until the two agree, the items are untyped here.",
       "properties": {
-        "assets": { "type": "array", "description": "As the file holds them: the route that selects reads each as a group, `{ sceneId, sceneTitle, attempts }`." },
+        "assets": { "type": "array", "description": "As the file holds them, untyped: asset.schema.json says an attempt each, the select route reads a group of attempts each." },
         "updatedAt": { "oneOf": [{ "type": "string" }, { "type": "null" }] }
       }
     },

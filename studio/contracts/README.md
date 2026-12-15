@@ -139,8 +139,10 @@ level's files (`LEVEL_FILES_ROUTES`), where `{level}` stands for each of
 answer is the same at the three. `validateLevelFiles(definition, doc)` holds
 a document to one of `LEVEL_FILES_DEFINITIONS`. The gateway builds each
 answer and it is closed, but for two it copies whole from a file: an
-episode's asset manifest (`AssetList`, asset.schema.json's AssetManifest
-when the file holds it) and a stored state's record (`RevisionMeta`). A
+episode's asset manifest (`AssetList`, whose items are untyped: asset.schema.json's
+AssetManifest lists attempts flat, while the select route reads groups of a
+scene's attempts, and the two do not agree yet) and a stored state's record
+(`RevisionMeta`). A
 file's text revision (`ContentRevision`) is the first 16 hexadecimal digits
 of its bytes' SHA-256; a stored state's id (`SnapshotId`), which a write
 names `previousRevision`, is another thing: the time of the state and its

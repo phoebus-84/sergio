@@ -138,7 +138,7 @@ export interface LevelFileWritten {
 }
 
 export interface AssetList {
-  /** As the file holds them: the route that selects reads each as a group, `{ sceneId, sceneTitle, attempts }`. */
+  /** As the file holds them, untyped: asset.schema.json says an attempt each, the select route reads a group of attempts each. */
   assets: unknown[];
   updatedAt?: string | null;
 }

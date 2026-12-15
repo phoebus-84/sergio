@@ -338,7 +338,8 @@ write `FileWritten`, a delete `FileDeleted`, the earlier states
 `FileText`, the episode's read of a folder `FolderListing`, the episode's
 write `EpisodeFileWritten` and the channel's and the series'
 `LevelFileWritten`; `GET …/episodes/:episode/assets` `AssetList` (the
-manifest copied whole, open) and `POST …/assets/select` `AssetSelected`. The
+manifest copied whole, open; its items untyped, since asset.schema.json's
+flat attempts and the groups the select route reads do not agree yet) and `POST …/assets/select` `AssetSelected`. The
 answers are the same at the three levels, but for `…/file/*`: only the
 episode's lists a folder, and its write answers more than the others'.
 
