@@ -55,6 +55,22 @@ describe("auditCutRender", () => {
     expect(expected.loudness).toBeUndefined();
   });
 
+  it("holds a look at part of a film, and a film too short to have a level, to no loudness", async () => {
+    // A range is a look at an edit: it may be three frames, or a stretch where nothing sounds.
+    const range = await auditCutRender("/out.mp4", rendered({ frames: 3, durationSeconds: 0.125 }), "film", { range: true });
+    expect(expected).toEqual({ width: 160, height: 90, fps: 24, frames: 3, audio: {} });
+    expect(range.warnings).toEqual([]);
+    // Integrated loudness is measured over blocks of 400 ms: a film shorter than one has none, and is not called silent.
+    const short = await auditCutRender("/out.mp4", rendered({ frames: 9, durationSeconds: 0.375 }), "film");
+    expect(expected).toEqual({ width: 160, height: 90, fps: 24, frames: 9, audio: {} });
+    expect(short.blocking).toEqual([]);
+    expect(short.warnings).toEqual([{ code: "loudness-not-held", path: "$", severity: "warning",
+      message: "the film lasts 0.375 s, under the 0.4 s a loudness is measured over: it is held to no level" }]);
+    // At 400 ms it is held again.
+    await auditCutRender("/out.mp4", rendered({ frames: 10, durationSeconds: 10 / 24 }), "film");
+    expect(expected.loudness).toEqual({ integrated: -18, truePeak: -1 });
+  });
+
   it("passes a render with nothing found, and says nothing", async () => {
     const audited = await auditCutRender("/out.mp4", rendered(), "film");
     expect(audited.audit).toEqual({ passed: true, checks: ["decode", "streams", "duration", "loudness"] });

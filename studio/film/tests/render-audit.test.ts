@@ -117,6 +117,14 @@ describe.skipIf(!hasFfmpeg)("a render is audited before it becomes the unit's", 
     expect(readPointer(root, film, "final")!.renderId).toBe(render.renderId);
   }, 120_000);
 
+  it("renders a look at three frames of a film with sound, and holds it to no loudness", async () => {
+    const before = readPointer(root, film, "final")!.renderId;
+    const render = await renderUnit(root, film, { range: { from: 10, to: 13 } });
+    expect(render.current).toBe(false);
+    expect(report(render.reportPath).audit).toEqual({ passed: true, checks: ["decode", "streams", "duration"] });
+    expect(readPointer(root, film, "final")!.renderId).toBe(before);
+  }, 60_000);
+
   it("holds a shot to no loudness: it keeps the level it was mixed at", async () => {
     spoil = quieter;
     const render = await renderUnit(root, voice);

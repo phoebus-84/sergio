@@ -58,7 +58,8 @@ and held to what its cut promised: it decodes without an error, it is H.264
 and when the cut has sound it carries AAC at 48 kHz as long as the picture.
 The film, which alone is brought to a delivery loudness, is also held to that
 level (± 1 LU); a shot and a scene keep the levels they were mixed at and may
-be silent. A render that fails is kept with its report, `renderUnit` throws
+be silent, and a range of the film, or a film under 400 ms, is held to none.
+A render that fails is kept with its report, `renderUnit` throws
 `FilmError` `render-audit` with the findings, no pointer moves and nothing
 above is rendered from it. An audit that cannot run fails the same way.
 

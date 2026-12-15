@@ -108,7 +108,11 @@ character". Identity needs a learned embedder, bound at the same point.
 | film only | integrated loudness within 1 LU of the film's delivery loudness; a silent mix where a loudness is promised | |
 
 A shot and a scene are held to no loudness: they keep the levels they were
-mixed at, and a shot may be silent. A film's true peak is reported and not
+mixed at, and a shot may be silent. Neither is a range of a film, which is
+a look at part of it and never its render, nor a film shorter than the
+400 ms an integrated loudness is read over (it gets the warning
+`loudness-not-held`): there is no level to read, and the file is not
+silent. A film's true peak is reported and not
 held, because the cut renderer's limiter holds sample peaks and an encoded
 film can pass its ceiling by design of that limiter (#117); when that is
 fixed the report becomes a block by deleting one condition.

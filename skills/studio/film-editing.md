@@ -222,9 +222,13 @@ new revisions. Always read before you write.
 - **Defects** measured in the file come back as warnings and are listed
   with their times under `defects` in the report: black, a picture that
   does not change while the sound goes on, a hole in the sound, samples at
-  full scale, and a true peak over its ceiling. They stop nothing. A held
-  still or a second of black the script asks for is not a fault; one it
-  does not ask for is, at the timecode given.
+  full scale. A film's true peak over its ceiling, with the level on
+  target, is a warning too (`true-peak-over`; in the report under
+  `audit.reported`). They stop nothing. A held still or a second of black
+  the script asks for is not a fault; one it does not ask for is, at the
+  timecode given.
+- A **range** (`from`, `to`) is held to no loudness, and neither is a film
+  shorter than 0.4 s (`loudness-not-held`): there is no level to read.
 
 `pva_check_cut` before a final render tells you what it would refuse — a
 missing file, an unknown effect, a parameter out of range — without

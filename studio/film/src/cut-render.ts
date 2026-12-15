@@ -465,7 +465,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   await extractStill(output, result.durationSeconds / 2, join(outputDir, `${renderId}.jpg`), { width: 640 }).catch(() => undefined);
 
   // The file is read back before it can become the unit's render: is it what the renderer says it made?
-  const audited = await auditCutRender(output, result, levelOf(ref));
+  const audited = await auditCutRender(output, result, levelOf(ref), { range: options.range !== undefined });
 
   const createdAt = new Date().toISOString();
   const reportPath = join(outputDir, `${renderId}.report.json`);
