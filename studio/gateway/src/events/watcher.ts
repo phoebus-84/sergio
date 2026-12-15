@@ -11,6 +11,8 @@ import * as path from "node:path";
 import type { EventBus } from "./bus.js";
 import { createEvent } from "./bus.js";
 import { isSessionRecord } from "../agent/session-record.js";
+import { unitKey } from "@studio/film";
+import { unitContaining } from "./production-watch.js";
 
 export interface WatcherOptions {
   /** Library root directory to watch. */
@@ -91,12 +93,25 @@ export class WorkspaceWatcher {
 
     for (const relPath of paths) {
       const episodeSlug = this.inferEpisodeSlug(relPath);
+      const absolute = path.join(this.root, relPath);
+      // What is there now, when the event is said (#231): several changes of
+      // one path within the pause are one event, and say where it ended up.
+      let what: { change: "written"; entry: "file" | "folder" } | { change: "removed" };
+      try {
+        const stat = await fs.promises.stat(absolute);
+        what = { change: "written", entry: stat.isDirectory() ? "folder" : "file" };
+      } catch {
+        what = { change: "removed" };
+      }
+      const unit = unitContaining(this.root, relPath);
       const event = createEvent(
         "workspace",
         "file-changed",
         {
           path: relPath,
-          absolute: path.join(this.root, relPath),
+          absolute,
+          ...what,
+          ...(unit ? { unit: unitKey(unit) } : {}),
         },
         episodeSlug,
       );

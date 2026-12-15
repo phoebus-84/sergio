@@ -166,6 +166,26 @@
         "absolute": {
           "type": "string",
           "description": "The same path on the gateway's machine."
+        },
+        "change": {
+          "type": "string",
+          "enum": [
+            "written",
+            "removed"
+          ],
+          "description": "What is at the path when the event is said (#231): `written`, something is there (made, written or renamed to it); `removed`, nothing is. Optional for a client of a gateway before it; this gateway always sends it."
+        },
+        "entry": {
+          "type": "string",
+          "enum": [
+            "file",
+            "folder"
+          ],
+          "description": "What was written: a file or a folder. Absent when removed."
+        },
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey",
+          "description": "The key of the unit the path is in, its deepest (#231); absent outside every unit."
         }
       }
     },
@@ -1157,7 +1177,7 @@
         "episodeSlug": {
           "type": "string",
           "minLength": 1,
-          "description": "The path's first three parts, when it has three; not a unit's key (#231)."
+          "description": "The path's first three parts, when it has three, kept so for the clients that read it: not a unit's key. data.unit is (#231)."
         }
       }
     },

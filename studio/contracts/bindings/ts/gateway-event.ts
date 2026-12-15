@@ -25,6 +25,12 @@ export interface FileChangedData {
   path: string;
   /** The same path on the gateway's machine. */
   absolute: string;
+  /** What is at the path when the event is said (#231): `written`, something is there (made, written or renamed to it); `removed`, nothing is. Optional for a client of a gateway before it; this gateway always sends it. */
+  change?: "written" | "removed";
+  /** What was written: a file or a folder. Absent when removed. */
+  entry?: "file" | "folder";
+  /** The key of the unit the path is in, its deepest (#231); absent outside every unit. */
+  unit?: UnitKey;
 }
 
 export interface ArtifactWrittenData {
@@ -307,7 +313,7 @@ export interface FileChanged {
   "type": "file-changed";
   timestamp: Timestamp;
   data: FileChangedData;
-  /** The path's first three parts, when it has three; not a unit's key (#231). */
+  /** The path's first three parts, when it has three, kept so for the clients that read it: not a unit's key. data.unit is (#231). */
   episodeSlug?: string;
 }
 

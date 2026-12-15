@@ -54,6 +54,22 @@ export function unitAt(root: string, folder: string): UnitRef | null {
   return { channel: project, series, episode };
 }
 
+/**
+ * The production unit a library-relative path is in: the deepest folder of
+ * it that is a unit, the path itself included. Null outside every unit (a
+ * channel's or a series' own files, a film's footage is the film's).
+ */
+export function unitContaining(root: string, path: string): UnitRef | null {
+  const parts = posix(path).split("/").filter(Boolean);
+  for (let end = parts.length; end > 0; end -= 1) {
+    try {
+      const ref = unitAt(root, parts.slice(0, end).join("/"));
+      if (ref) return ref;
+    } catch { /* a project that cannot be read is no unit */ }
+  }
+  return null;
+}
+
 export interface ProductionWatchOptions {
   bus: EventBus;
   root: string;

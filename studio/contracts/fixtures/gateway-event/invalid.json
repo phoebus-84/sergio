@@ -5,6 +5,7 @@
   {"name":"a timestamp that is not a time","definition":"Connected","base":0,"code":"format","patch":[{"op":"replace","path":"/timestamp","value":"yesterday"}]},
   {"name":"a connection over a protocol there is not","definition":"Connected","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/protocol","value":"poll"}]},
   {"name":"a file event with a field the gateway does not send","definition":"FileChanged","base":0,"code":"additionalProperties","patch":[{"op":"add","path":"/data/size","value":3}]},
+  {"name":"a file event that says neither written nor removed","definition":"FileChanged","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/change","value":"renamed"}]},
   {"name":"a write with a revision that is not one","definition":"ArtifactWritten","base":0,"code":"pattern","patch":[{"op":"replace","path":"/data/revision","value":"abc"}]},
   {"name":"a stage in a state there is not","definition":"StageChanged","base":0,"code":"oneOf","patch":[{"op":"replace","path":"/data/previousState","value":"queued"}]},
   {"name":"a stage's unit that is not a key","definition":"StageChanged","base":0,"code":"pattern","patch":[{"op":"replace","path":"/data/unit","value":"_"}]},

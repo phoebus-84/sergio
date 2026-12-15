@@ -149,6 +149,10 @@ exceptions the schema states: a stage's event carries the unit's last
 position alone (as its `data.episode`, `_` for every film), so its
 `data.unit` is the key (#208); and `file-changed` the path's first three
 parts.
+`file-changed` says what is at its `path` when it is said (#231):
+`change` is `written` (with `entry`, `file` or `folder`) or `removed`, and
+`unit` is the key of the unit the path is in, absent outside every unit.
+Changes of one path within half a second are one event.
 `render.progress` names in `data.unit` the unit being rendered as a person
 names it (`film/scene`), which is a unit under the one asked for during a
 cascade.
