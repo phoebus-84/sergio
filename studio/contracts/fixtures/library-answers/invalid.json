@@ -22,5 +22,7 @@
   { "name": "a render in progress of the unit ?, which is no unit's key (#201)", "answer": "FilmTree", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/rendering/unit", "value": "?" }] },
   { "name": "a waiting review that does not say who asked for it", "answer": "ReviewsWaiting", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/waiting/0/request/origin" }] },
   { "name": "a review asked for by someone the gate does not know", "answer": "ReviewsWaiting", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/waiting/0/rejection/origin", "value": "director" }] },
-  { "name": "a waiting review with a field the gateway does not build", "answer": "ReviewsWaiting", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/waiting/0/decision", "value": "rejected" }] }
+  { "name": "a waiting review with a field the gateway does not build", "answer": "ReviewsWaiting", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/waiting/0/decision", "value": "rejected" }] },
+  { "name": "a signed address that gives the token away", "answer": "LibrarySignatures", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/signed/0/url", "value": "/library/tide/output/first%20cut.mp4?token=abc" }] },
+  { "name": "a signed address without its time", "answer": "LibrarySignatures", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/expires" }] }
 ]

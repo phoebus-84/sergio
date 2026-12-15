@@ -429,3 +429,14 @@ export interface ReviewsWaiting {
     reason: string;
   }[];
 }
+
+export interface LibrarySignatures {
+  /** When every address given stops opening its file, in Unix seconds: the `exp` in each address. */
+  expires: number;
+  signed: {
+    /** The path as asked. */
+    path: string;
+    /** The path asked, then `?exp=` and `&sig=`: an address relative to the gateway. */
+    url: string;
+  }[];
+}

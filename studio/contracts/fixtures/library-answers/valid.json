@@ -1214,5 +1214,14 @@
       "unread": [{ "unit": "lighthouse/030-cliff/_", "reason": "pipeline \"film-scene-x\" not found" }]
     },
     { "waiting": [], "unread": [] }
+  ],
+  "LibrarySignatures": [
+    {
+      "expires": 1767225600,
+      "signed": [
+        { "path": "/library/tide/output/first%20cut.mp4", "url": "/library/tide/output/first%20cut.mp4?exp=1767225600&sig=SQueUAx86x14IQuIcu7ptryqCvNQMOZyx8_nCvEu1X8" }
+      ]
+    },
+    { "expires": 1767225600, "signed": [] }
   ]
 }

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/library-answers.schema.json",
   "title": "The library as the gateway serves it: its listing, and a film's tree (ADR-0063)",
-  "description": "What the gateway answers when a client lists a library or draws a film. One definition per route: GET /api/channels is a ChannelList, GET /api/channels/{channel}/series a SeriesList, GET …/series/{series}/episodes an EpisodeList, GET …/episodes/{episode} an EpisodeDetailAnswer, GET /api/films a FilmList, GET /api/films/{film}/tree a FilmTree and GET /api/films/{film}/reviews/waiting a ReviewsWaiting (src/library-answers.mjs: LIBRARY_ROUTES). A film is listed beside the channels, its scenes as series and its shots as episodes, `_` naming a level itself (ADR-0050). These are answers, not records a library keeps: they carry no apiVersion or kind, and are versioned by the contracts version the gateway reports at GET / (ADR-0062). What the gateway builds is a closed record. What it copies whole from a library file without reading it (a QA report, a manifest in the tree, the curated fields of an episode's scenes) is an open object and says so; a single value it copies unchecked is typed as that file's own schema has it, so a file that breaks its schema can make an answer break this one.",
+  "description": "What the gateway answers when a client lists a library or draws a film. One definition per route: GET /api/channels is a ChannelList, GET /api/channels/{channel}/series a SeriesList, GET …/series/{series}/episodes an EpisodeList, GET …/episodes/{episode} an EpisodeDetailAnswer, GET /api/films a FilmList, GET /api/films/{film}/tree a FilmTree, GET /api/films/{film}/reviews/waiting a ReviewsWaiting and POST /api/library/signatures a LibrarySignatures (src/library-answers.mjs: LIBRARY_ROUTES). A film is listed beside the channels, its scenes as series and its shots as episodes, `_` naming a level itself (ADR-0050). These are answers, not records a library keeps: they carry no apiVersion or kind, and are versioned by the contracts version the gateway reports at GET / (ADR-0062). What the gateway builds is a closed record. What it copies whole from a library file without reading it (a QA report, a manifest in the tree, the curated fields of an episode's scenes) is an open object and says so; a single value it copies unchecked is typed as that file's own schema has it, so a file that breaks its schema can make an answer break this one.",
   "$defs": {
     "Name": {
       "type": "string",
@@ -619,6 +619,27 @@
             "properties": {
               "unit": { "type": "string", "minLength": 1 },
               "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "LibrarySignatures": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "POST /api/library/signatures: an address of each path asked, signed for one path until `expires` (ADR-0071, #221). Asked with the token or the operator's key, for a <video>, an <img> or an <audio> that cannot send a header. The paths in the order asked; a path the mount would serve no file at refuses the whole request (400).",
+      "required": ["expires", "signed"],
+      "properties": {
+        "expires": { "type": "integer", "minimum": 1, "description": "When every address given stops opening its file, in Unix seconds: the `exp` in each address." },
+        "signed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "url"],
+            "properties": {
+              "path": { "type": "string", "pattern": "^/library/", "description": "The path as asked." },
+              "url": { "type": "string", "pattern": "^/library/[^?#]+\\?exp=[1-9][0-9]*&sig=[A-Za-z0-9_-]{43}$", "description": "The path asked, then `?exp=` and `&sig=`: an address relative to the gateway." }
             }
           }
         }

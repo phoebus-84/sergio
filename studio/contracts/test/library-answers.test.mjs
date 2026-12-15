@@ -17,6 +17,7 @@ test("each route that lists the library or draws a film names the answer it give
     "GET /api/films",
     "GET /api/films/:film/tree",
     "GET /api/films/:film/reviews/waiting",
+    "POST /api/library/signatures",
   ]);
   assert.deepEqual(Object.values(LIBRARY_ROUTES), [...LIBRARY_ANSWERS]);
   const schema = read("../schemas/v1alpha1/library-answers.schema.json");

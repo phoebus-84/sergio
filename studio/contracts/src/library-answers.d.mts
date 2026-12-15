@@ -1,7 +1,7 @@
 // Type declarations for the library as the gateway serves it (ADR-0063).
 // The answers' types are generated from the schema into bindings/ts/library.ts.
 
-export type LibraryAnswer = "ChannelList" | "SeriesList" | "EpisodeList" | "EpisodeDetailAnswer" | "FilmList" | "FilmTree" | "ReviewsWaiting";
+export type LibraryAnswer = "ChannelList" | "SeriesList" | "EpisodeList" | "EpisodeDetailAnswer" | "FilmList" | "FilmTree" | "ReviewsWaiting" | "LibrarySignatures";
 
 /** Each route's answer, by the definition of library-answers.schema.json that describes it. */
 export declare const LIBRARY_ROUTES: Readonly<{
@@ -12,6 +12,7 @@ export declare const LIBRARY_ROUTES: Readonly<{
   "GET /api/films": "FilmList";
   "GET /api/films/:film/tree": "FilmTree";
   "GET /api/films/:film/reviews/waiting": "ReviewsWaiting";
+  "POST /api/library/signatures": "LibrarySignatures";
 }>;
 
 /** The definitions that are a route's whole answer. */
