@@ -113,7 +113,7 @@ export class WorkspaceWatcher {
     let watch: fs.FSWatcher;
     let inode: number | null = null;
     try {
-      inode = fs.statSync(dir).ino;
+      inode = fs.lstatSync(dir).ino;
     } catch { /* gone already: fs.watch says so below */ }
     try {
       watch = fs.watch(dir, (eventType, filename) => {
@@ -152,7 +152,7 @@ export class WorkspaceWatcher {
   /** Whether the folder that was watched is still at its path: the same folder, not one made in its place. */
   private isFolder(relDir: string, inode: number | null): boolean {
     try {
-      const stat = fs.statSync(path.join(this.root, relDir));
+      const stat = fs.lstatSync(path.join(this.root, relDir));
       return stat.isDirectory() && (inode === null || stat.ino === inode);
     } catch {
       return false;
@@ -163,7 +163,9 @@ export class WorkspaceWatcher {
   private renamed(rel: string): void {
     let isFolder = false;
     try {
-      isFolder = fs.statSync(path.join(this.root, rel)).isDirectory();
+      // lstat: a link to a folder is not followed. A link to the root would
+      // watch the library twice, and say each write again under the link.
+      isFolder = fs.lstatSync(path.join(this.root, rel)).isDirectory();
     } catch { /* gone */ }
     if (!isFolder) {
       this.unwatchTree(rel);

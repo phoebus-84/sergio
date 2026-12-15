@@ -4,7 +4,7 @@
 // rename, as an atomic save does (#240).
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -149,5 +149,13 @@ describe("the library's watcher", () => {
     await heard(`${folder}/sketches`, "written");
     writeFileSync(join(root, folder, "sketches"), "again");
     await heard(`${folder}/sketches`, "written");
+  });
+
+  it("does not follow a link to a folder: a write is heard once, under its own path", async () => {
+    symlinkSync(root, join(root, "tide", "alias"), "dir");
+    await heard("tide/alias", "written");
+    await pathsUntilSentinel();
+    writeFileSync(join(root, "lessons/series/physics/episodes/tides/artifacts/script.md"), "once");
+    expect(await pathsUntilSentinel()).toEqual(["lessons/series/physics/episodes/tides/artifacts/script.md written"]);
   });
 });
