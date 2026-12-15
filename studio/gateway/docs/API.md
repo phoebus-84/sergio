@@ -446,7 +446,11 @@ its `kind`, `changed` (its bytes differ) or `missing` (it cannot be read); it
 hashes every file. `GET …/status` gives the stage's `take.drift` in the same
 shape when there is any, found cheaply enough to poll: each file is stat-ed,
 and hashed only when it was modified after the take was recorded or selected
-(an edit that sets its time back before then is seen by `…/takes` alone). No
+(an edit that sets its time back before then is seen by `…/takes` alone).
+A completed stage that has a review gate is the exception: every file of its
+take is read, as a decision about it would read it, hashed once and again only
+when its stamp (time, size, change time, inode) moves, so its `take.drift` and
+its `reviewOf` see every edit (#215). No
 event of its own says a drift: the edit's `file-changed`, which names its
 `unit`, is when to read the status again.
 

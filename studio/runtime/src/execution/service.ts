@@ -25,7 +25,7 @@ import { buildGateReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR } from "
 import { signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
 import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
-import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, driftOf, quickDriftOf } from "./takes.js";
+import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, driftOf, quickDriftOf, currentFilesOf } from "./takes.js";
 import { resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import type { ResolvedPipeline, ResolvedStage } from "../pipeline/types.js";
@@ -323,7 +323,8 @@ export class ExecutionService {
 
     // Which take each stage stands on (avg-qr4.6). Polled, so its files are
     // compared by `quickDriftOf` (#232): stat-ed, and hashed only when
-    // modified since the take was recorded.
+    // modified since the take was recorded; except a completed stage with a
+    // review, whose every file is read through its remembered digest (#215).
     const takes = deriveTakes(events.value, stageIds, {
       key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
     });
@@ -460,13 +461,18 @@ export class ExecutionService {
       }
 
       const take = takes.get(stage.definition.id)!.selected;
-      const drift = take?.outputs ? await quickDriftOf(episodeDir, take.outputs, new Date(take.at)) : [];
       // What a decision about it would be about (#215), for a stage a person
-      // or the agent decides on. A file the quick reading missed is caught by
-      // `review()`, which hashes every one: the worst it costs is a conflict.
-      const reviewOf = instance.status === "completed" && stage.definition.gates.review !== "none" && take?.outputs
-        ? await reviewOfNow(episodeDir, { attemptNumber: take.attemptNumber, outputs: take.outputs }, drift)
-        : null;
+      // or the agent decides on: every file of its take as it is now, as
+      // `review()` hashes them, so what the status names is what a decision
+      // with it is compared with. The quick reading (#232) skipped a file not
+      // modified after the take, and named a value `review()` refused for
+      // ever. Each file is hashed once, then again only when its stamp moves.
+      const decided = instance.status === "completed" && stage.definition.gates.review !== "none" && take?.outputs;
+      const current = decided ? await currentFilesOf(episodeDir, take.outputs!) : null;
+      const drift = current
+        ? current.drift
+        : take?.outputs ? await quickDriftOf(episodeDir, take.outputs, new Date(take.at)) : [];
+      const reviewOf = current?.files ? reviewOfTake(take!.attemptNumber, current.files) : null;
       const claimKind = claimKindOf(instance);
       const gaps = instance.attempts
         .filter((a) => a.startRecorded === false)

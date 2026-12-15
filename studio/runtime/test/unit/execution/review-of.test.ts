@@ -81,9 +81,8 @@ async function shown(svc: ExecutionService): Promise<string | undefined> {
 }
 
 /**
- * The agent writes the take's file again. Its time is put a little ahead: an
- * edit made within the same instant as the take's record is not seen by the
- * status's quick reading (#232), only by `review()`, which hashes every file.
+ * The agent writes the take's file again, its time a little ahead. The status
+ * sees an edit whatever its time says (the cases below the first ones).
  */
 async function rewrite(dir: string, text: string) {
   const file = join(dir, "artifacts", "gated.md");
@@ -167,7 +166,7 @@ describe("what a review is about (#215)", () => {
     expect(verifyReceipt(grant.data as object, KEY)).toBe(true);
   });
 
-  it("refuses a file written again in the instant of its take, which the status's quick reading misses", async () => {
+  it("refuses a file written again in the instant of its take", async () => {
     const { svc, dir } = await waiting();
     const seen = await shown(svc);
     await writeFile(join(dir, "artifacts", "gated.md"), "written again at once");
@@ -175,6 +174,44 @@ describe("what a review is about (#215)", () => {
     expect(out.ok && out.value.reasonCode).toBe("changed");
     expect(out.ok && out.value.reviewOf).not.toBe(seen);
   });
+
+  // Review fix S1: the status named what `review()` refused, for ever, when
+  // its quick reading missed an edit; a page that reads it could never approve.
+  for (const [how, edit] of [
+    ["in the instant of its take", async (file: string, takeAt: Date) => {
+      await writeFile(file, "written again at once");
+      await utimes(file, takeAt, takeAt);
+    }],
+    ["with its time set back", async (file: string) => {
+      const { mtime } = await import("node:fs/promises").then((fs) => fs.stat(file));
+      await writeFile(file, "written again, time set back");
+      await utimes(file, mtime, mtime);
+    }],
+  ] as const) {
+    it(`names, after a file is written again ${how}, what review() decides on, and an approval with it is signed`, async () => {
+      const { svc, dir } = await waiting();
+      const seen = await shown(svc);
+      const takes = await svc.takes(REF, PIPELINE);
+      if (!takes.ok) throw new Error(JSON.stringify(takes.error));
+      await edit(join(dir, "artifacts", "gated.md"), new Date(takes.value.stages.find((s) => s.stageId === "gated")!.selected!.at));
+
+      const refused = await svc.review(REF, PIPELINE, "gated", { decision: "approved", principal: "operator", reviewOf: seen });
+      expect(refused.ok && refused.value.reasonCode).toBe("changed");
+
+      const next = await shown(svc);
+      expect(next).not.toBe(seen);
+      expect(next).toBe(refused.ok ? refused.value.reviewOf : undefined);
+      const status = await svc.status(REF, PIPELINE, { principal: "operator" });
+      const gated = status.ok ? status.value.stages.find((s) => s.stageId === "gated") : undefined;
+      expect(gated?.take?.drift).toEqual([{ path: "artifacts/gated.md", kind: "changed" }]);
+
+      const approved = await svc.review(REF, PIPELINE, "gated", { decision: "approved", principal: "operator", reviewOf: next });
+      expect(approved.ok && approved.value.status).toBe("approved");
+      const grant = (await journal(dir)).filter((e) => e.type === "approval-granted").at(-1)!;
+      expect((grant.data as { reviewOf?: string }).reviewOf).toBe(next);
+      expect(verifyReceipt(grant.data as object, KEY)).toBe(true);
+    });
+  }
 
   it("compares an agent's request too, and leaves a request without reviewOf", async () => {
     const { svc, dir } = await waiting();
