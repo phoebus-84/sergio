@@ -73,18 +73,19 @@ function sendError(reply: FastifyReply, error: unknown): FastifyReply {
  * object, not as the manifest @studio/film types it.
  */
 /**
- * The quality a render or a check is asked at: absent is final, as the
+ * The quality a render or a check is asked at: absent or null is final, as the
  * route's description says; anything but `final` or `preview` is null (#247).
  * It used to read every value but "preview" as final, so a typo, or a quality
  * a later version adds, started the slow render that replaces the current one.
  */
 function qualityOf(value: unknown): "final" | "preview" | null {
-  if (value === undefined || value === "final") return "final";
+  // null is a client's way to say "the default": final, as when left out.
+  if (value === undefined || value === null || value === "final") return "final";
   return value === "preview" ? "preview" : null;
 }
 
 function refuseQuality(reply: FastifyReply): FastifyReply {
-  return reply.status(400).send({ error: "bad-input", message: "quality is final or preview; left out, it is final" });
+  return reply.status(400).send({ error: "bad-input", message: "quality is final or preview; left out or null, it is final" });
 }
 
 function withUrls<T extends UnitNode<unknown>>(node: T): Omit<T, "manifest"> & { manifest: UnitManifest; url: string; renderUrl: string | null; posterUrl: string | null } {
