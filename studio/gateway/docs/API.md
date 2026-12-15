@@ -198,7 +198,11 @@ start is said from its first line; one replaced by another file, cut
 shorter, or rewritten in place (the last line the gateway read is no longer
 where it read it) was not appended to: nothing of it is said, and the lines
 appended after it are. A client that keeps a unit's history reads a page
-again after such a rewrite: it is not told of one. A client keeping a
+again after such a rewrite: it is not told of one. A known limit: a line
+appended within the same half second as such a replacement or rewrite (the
+watcher says both as one change) is taken for part of it and not said; a
+page read again holds it. Telling the two apart would mean keeping every
+journal's ids, or reading every journal whole at the start. A client keeping a
 unit's history reads a page (`GET …/journal`) and adds what this says; a
 line it already holds has the same `id`.
 

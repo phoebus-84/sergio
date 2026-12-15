@@ -20,6 +20,12 @@
 //   in place (the last line read is no longer just before where it was read
 //   to) was not appended to: its end is taken and nothing of it is said; the
 //   lines appended after are.
+// - A known limit: a line appended in the same watcher window as such a
+//   replacement or rewrite (the watcher says both as one change) is taken for
+//   part of it and not said. Telling the two apart needs what the file held
+//   before, line by line (every journal's ids kept, or every journal read
+//   whole at the start), which this does not keep: a client that keeps a
+//   unit's history reads a page again after a rewrite in any case.
 // ---------------------------------------------------------------------------
 
 import { statSync } from "node:fs";
