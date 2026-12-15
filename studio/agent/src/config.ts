@@ -7,6 +7,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME, FAL_KEY_NAME } from "@studio/contracts/src/provider-keys.mjs";
 
 // ── Configuration types ─────────────────────────────────────────────────────
 
@@ -59,12 +60,15 @@ export interface EnvOverrides {
   WLT_API_BASE_URL?: string;
 }
 
-/** Stock keys only; never pass gateway/provider-generation credentials to the archive client. */
-export const ARCHIVE_ENV_KEYS = ["FREESOUND_API_KEY", "FREESOUND_API_TOKEN", "PEXELS_API_KEY", "PIXABAY_API_KEY",
-  "UNSPLASH_ACCESS_KEY", "COVERR_KEY", "SMITHSONIAN_KEY", "JAMENDO_CLIENT_ID", "MAPILLARY_TOKEN"] as const;
+/**
+ * Stock keys only; never pass gateway/provider-generation credentials to the
+ * archive client. The names are the contracts' list of the keys the engine
+ * reads, which the gateway answers at GET /api/keys (#238).
+ */
+export const ARCHIVE_ENV_KEYS = ARCHIVE_KEY_NAMES;
 
 /** World Labs Atlas: the names its own CLI and client read. Only the location tools pass them on. */
-export const ATLAS_ENV_KEYS = ["WLT_API_KEY", "WLT_API_BASE_URL"] as const;
+export const ATLAS_ENV_KEYS = [ATLAS_KEY_NAME, "WLT_API_BASE_URL"] as const;
 
 // ── Client types ────────────────────────────────────────────────────────────
 
@@ -73,7 +77,20 @@ export interface ServiceClients {
   healthy: boolean;
   /** Per-service health status. */
   health: Record<string, ServiceHealth>;
+  /**
+   * The providers' keys the gateway reads, by name and whether each is set
+   * (GET /api/keys, #238). Not part of `healthy`: a key the work does not
+   * need is not a fault. Set says set, never that a provider takes the key.
+   */
+  keys?: ProviderKeysReport;
 }
+
+export interface ProviderKeysReport {
+  listed: { name: string; provider: string; set: boolean }[];
+  note: string;
+}
+
+const KEYS_NOTE = "Whether each key is set in the gateway's environment, not that the provider takes it: POST /api/keys/fal/check asks fal, the one provider with a check that does no work.";
 
 export interface ServiceHealth {
   available: boolean;
@@ -112,7 +129,7 @@ export async function readEnv(): Promise<EnvOverrides> {
       "AVG_LIBRARY_ROOT",
       "AVG_GATEWAY_URL",
       "AVG_GATEWAY_TOKEN",
-      "FAL_KEY",
+      FAL_KEY_NAME,
       "AVG_TTS_WORKER_URL",
       ...ARCHIVE_ENV_KEYS,
       ...ATLAS_ENV_KEYS,
@@ -347,10 +364,31 @@ export async function checkServiceHealth(
     health["tts-worker"] = { available: false, message: "Unreachable", checkedAt: now };
   }
 
+  const keys = health["gateway"]?.available ? await listGatewayKeys(config) : undefined;
   const allHealthy = Object.values(health).every((h) => h.available);
 
   return {
     healthy: allHealthy,
     health,
+    ...(keys ? { keys } : {}),
   };
+}
+
+/** The gateway's GET /api/keys: names and whether each is set; no value is ever in it. */
+async function listGatewayKeys(config: StudioConfig): Promise<ProviderKeysReport> {
+  try {
+    const res = await fetch(`${config.gatewayUrl}/api/keys`, {
+      headers: config.gatewayToken ? { Authorization: `Bearer ${config.gatewayToken}` } : {},
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!res.ok) return { listed: [], note: `The gateway did not list the keys: HTTP ${res.status}` };
+    const body = (await res.json()) as { keys?: unknown };
+    const listed = (Array.isArray(body.keys) ? body.keys : [])
+      .filter((k): k is { name: string; provider: string; set: boolean } =>
+        typeof k === "object" && k !== null && typeof k.name === "string" && typeof k.provider === "string" && typeof k.set === "boolean")
+      .map(({ name, provider, set }) => ({ name, provider, set }));
+    return { listed, note: KEYS_NOTE };
+  } catch {
+    return { listed: [], note: "The gateway did not list the keys: unreachable" };
+  }
 }
