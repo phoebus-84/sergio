@@ -374,8 +374,12 @@ export interface StageStatusReport {
   status: "pending" | "running" | "completed" | "failed";
   attempts: number;
   outputArtifacts: string[];
-  /** `forAgent` when the operator took the stage for the agent (#216). */
-  lease: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string; forAgent?: true };
+  /**
+   * `forAgent` when the operator took the stage for the agent (#216), and
+   * `leaseId`, the open claim's, in the operator's status only: what gives
+   * the claim back.
+   */
+  lease: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string; forAgent?: true; leaseId?: string };
   /** True when every stage it depends on has completed. */
   dependenciesMet: boolean;
   /**

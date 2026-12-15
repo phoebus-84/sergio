@@ -129,6 +129,25 @@ describe("the operator takes an attended stage for the agent (#216)", () => {
     expect(await journal(dir)).toBe(before);
   });
 
+  // Review fix M3: the operator could not give back a claim taken for the
+  // agent from a page that no longer shows its id.
+  it("gives the open claim's id in the operator's status, and to no one else", async () => {
+    const { svc } = await newFilm();
+    const taken = await svc.claim(FILM, "film-project", { stage: "development", principal: "operator", forAgent: true });
+    if (!taken.ok || taken.value.status !== "claimed") throw new Error(JSON.stringify(taken));
+
+    const asOperator = await svc.status(FILM, "film-project", { principal: "operator" });
+    const operatorSees = asOperator.ok && asOperator.value.stages.find((s) => s.stageId === "development")!.lease;
+    expect(operatorSees).toMatchObject({ state: "live", forAgent: true, leaseId: taken.value.leaseId });
+    const asAgent = await svc.status(FILM, "film-project");
+    expect(JSON.stringify(asAgent)).not.toContain(taken.value.leaseId!);
+
+    const back = await svc.complete(FILM, "film-project", "development", {
+      leaseId: taken.value.leaseId, released: true, reason: "taken back", principal: "operator",
+    });
+    expect(back.ok && back.value.status).toBe("released");
+  });
+
   it("lets the operator say how long, within bounds", async () => {
     const now = new Date("2026-12-01T10:00:00Z");
     const { svc } = await newFilm({ now: () => now, agentClaimMaxTtlMs: 4 * 60 * 60 * 1000 });

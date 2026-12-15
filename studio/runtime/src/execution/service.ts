@@ -378,7 +378,13 @@ export class ExecutionService {
     const reports: StageStatusReport[] = [];
     for (const stage of stages) {
       const instance = derived.get(stage.definition.id)!;
-      const lease = leaseState(instance, now);
+      const held = leaseState(instance, now);
+      // The open claim's id, to the operator alone (#216): it is what gives a
+      // claim back, and the operator closes any claim of an attended stage.
+      const openId = principal === "operator" && held.state === "live"
+        ? instance.attempts.find((a) => a.outcome === undefined)?.leaseId
+        : undefined;
+      const lease = openId ? { ...held, leaseId: openId } : held;
       const depsMet = dependenciesMet(stage, derived);
       // Only a stage that has not run yet has a question to ask: the rest are
       // described by what the journal already recorded.

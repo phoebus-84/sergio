@@ -480,7 +480,9 @@ its lease lapses.
 key takes a stage that declares `autopilot: false` for the agent to perform: the
 outcome is `claimed` with `forAgent: true`, the journal's `stage-leased` carries
 `forAgent: true` beside `attended: true`, and `/status` gives the stage's
-`lease.forAgent: true` while it is open. It lasts `ttlMs` (at least 60000) or two
+`lease.forAgent: true` while it is open. To the operator alone, `/status` gives
+the open claim's `lease.leaseId`, which gives it back (`…/complete` with
+`released: true`; the studio's "Take it back"). It lasts `ttlMs` (at least 60000) or two
 hours, never more than `AVG_AGENT_CLAIM_MAX_TTL_MS` (eight hours when unset); a
 longer one is `blocked`, and `ttlMs` without `forAgent` is `400`. With the
 gateway's token `forAgent` is refused (`blocked`, `reasonCode: "operator"`), and
@@ -488,7 +490,8 @@ on a stage that does not declare `autopilot: false` it is `blocked` too.
 
 The agent's claim of a stage held for it (`…/claim` with the gateway's token) is
 answered with that claim, `claimed`, `forAgent: true`, its `leaseId` and
-`expiresAt`, and writes nothing; it used to be refused by attendance. A run
+`expiresAt`, and writes nothing (a dry run answers `would-run`, `dryRun: true`,
+without the id); it used to be refused by attendance. A run
 (`…/execute`) is not answered so. The agent then completes it with that
 `leaseId`, as any claim. When the claim lapses, the agent's claim is refused by
 attendance again.

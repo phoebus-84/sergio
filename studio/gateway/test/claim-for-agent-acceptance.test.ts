@@ -108,6 +108,9 @@ describe("the operator takes an attended stage for the agent (#216)", () => {
     expect(taken.body.outcome).toMatchObject({ status: "claimed", forAgent: true });
     expect(Date.parse(taken.body.outcome.expiresAt) - before).toBeGreaterThanOrEqual(2 * 60 * MINUTE - MINUTE);
     expect((await development(agentToken)).lease).toMatchObject({ state: "live", forAgent: true });
+    // The claim's id is in the operator's status, which is what gives it back, and in no one else's.
+    expect((await development(operatorKey)).lease.leaseId).toBe(taken.body.outcome.leaseId);
+    expect((await development(agentToken)).lease.leaseId).toBeUndefined();
 
     // The agent claims it as any stage, and is answered with that claim.
     const claimed = await post("/stages/development/claim", agentToken);
