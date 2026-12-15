@@ -10,7 +10,7 @@
 // test that supplied its own manifests.
 // ---------------------------------------------------------------------------
 
-import { ExecutionService, JournalReviewGate, JournalBudgetGuard } from "@studio/runtime";
+import { ExecutionService, JournalReviewGate, JournalBudgetGuard, agentClaimMaxTtl } from "@studio/runtime";
 import { createStudioDispatcher, createStudioStageEvidence } from "@studio/adapters";
 import { builtinPipelinesPath } from "./client.js";
 
@@ -83,9 +83,8 @@ export function makeExecutionService(
     leaseTtlMs: Number(process.env.AVG_CLAIM_TTL_MS ?? 15 * 60 * 1000),
     // A claim the operator takes for the agent lasts longer (#216, ADR-0068):
     // two hours unless the claim says, never more than this.
-    ...(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS
-      ? { agentClaimMaxTtlMs: Number(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS) }
-      : {}),
+    // A value that is not a length is not used (the server says so at its start).
+    agentClaimMaxTtlMs: agentClaimMaxTtl(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS).ms,
     log,
     operatorKey,
   });

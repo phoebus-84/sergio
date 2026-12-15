@@ -26,7 +26,7 @@ import { SystemClock } from "./ports/clock.js";
 import { FileSystemSnapshotStore } from "./pipeline/fs-snapshot-store.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { initChannel, initSeries, initEpisode } from "./workspace/init.js";
-import { ExecutionService, JournalReviewGate, JournalBudgetGuard, readEpisodeBudget, ledgerDirOf } from "./execution/index.js";
+import { ExecutionService, agentClaimMaxTtl, JournalReviewGate, JournalBudgetGuard, readEpisodeBudget, ledgerDirOf } from "./execution/index.js";
 import { releaseSpend } from "@studio/contracts/src/budget.mjs";
 import type { SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import type { ExecutionError, Principal, StageEvidence, StageOutcome } from "./execution/index.js";
@@ -1505,6 +1505,17 @@ async function loadStageEvidence(): Promise<string | null> {
   }
 }
 
+let agentClaimMaxTtlRead: number | undefined;
+/** `AVG_AGENT_CLAIM_MAX_TTL_MS`, read once per process; a bad value is said once and the default used. */
+function agentClaimMaxTtlOnce(): number {
+  if (agentClaimMaxTtlRead === undefined) {
+    const read = agentClaimMaxTtl(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS);
+    if (read.warning) process.stderr.write(`warning: ${read.warning}\n`);
+    agentClaimMaxTtlRead = read.ms;
+  }
+  return agentClaimMaxTtlRead;
+}
+
 function makeService(args: string[], leaseTtlMs: number, operatorKey: string | null): ExecutionService {
   return new ExecutionService({
     ...(stageEvidence ? { stageEvidence } : {}),
@@ -1521,10 +1532,9 @@ function makeService(args: string[], leaseTtlMs: number, operatorKey: string | n
     holder: `cli/pid-${process.pid}`,
     // Stated, not inherited; see `claimTtlMs`.
     leaseTtlMs,
-    // The gateway's bound on a claim taken for the agent (#216), read alike.
-    ...(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS
-      ? { agentClaimMaxTtlMs: Number(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS) }
-      : {}),
+    // The gateway's bound on a claim taken for the agent (#216), read alike;
+    // a value that is not a length is said once, on stderr, and not used.
+    agentClaimMaxTtlMs: agentClaimMaxTtlOnce(),
     // The key a human decision is signed with, and verified with (avg-qr4.3).
     // Every caller passes what `resolveCliCredential` resolved from the
     // filesystem — `cmdReview` to sign, the rest so the gate below can verify.

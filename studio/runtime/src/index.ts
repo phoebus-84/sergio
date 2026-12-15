@@ -290,7 +290,7 @@ export type {
 
 // Execution (one meaning for run/status/rerun)
 export {
-  ExecutionService, dependenciesMet, JournalReviewGate, REVIEW_SATISFIED_BY,
+  ExecutionService, dependenciesMet, agentClaimMaxTtl, JournalReviewGate, REVIEW_SATISFIED_BY,
   JournalBudgetGuard, readEpisodeBudget, ledgerDirOf, declaresPaidCapability,
 } from "./execution/index.js";
 export type {

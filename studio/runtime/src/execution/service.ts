@@ -139,6 +139,32 @@ const REVIEW_LOCK_TTL_MS = SELECT_LOCK_TTL_MS;
 export const DEFAULT_AGENT_CLAIM_TTL_MS = 2 * 60 * 60 * 1000;
 export const DEFAULT_AGENT_CLAIM_MAX_TTL_MS = 8 * 60 * 60 * 1000;
 export const MIN_AGENT_CLAIM_TTL_MS = 60 * 1000;
+/** The longest a timer waits, and so the longest any claim may last: about 24.8 days. */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** Whether `ms` is a claim's life this service can keep: whole milliseconds, a minute at least, a timer's at most. */
+const isClaimLength = (ms: number): boolean =>
+  Number.isSafeInteger(ms) && ms >= MIN_AGENT_CLAIM_TTL_MS && ms <= MAX_TIMER_MS;
+
+/**
+ * The longest a claim taken for the agent may last, read from its setting
+ * (`AVG_AGENT_CLAIM_MAX_TTL_MS`, gateway and CLI alike). A value that is not
+ * a whole number of milliseconds, of a minute at least and a timer's at most,
+ * is not used: the default is, and `warning` says why, for the caller to say
+ * once.
+ */
+export function agentClaimMaxTtl(raw: string | undefined): { ms: number; warning?: string } {
+  if (raw === undefined || raw.trim() === "") return { ms: DEFAULT_AGENT_CLAIM_MAX_TTL_MS };
+  const ms = Number(raw);
+  if (isClaimLength(ms)) return { ms };
+  return {
+    ms: DEFAULT_AGENT_CLAIM_MAX_TTL_MS,
+    warning:
+      `AVG_AGENT_CLAIM_MAX_TTL_MS is "${raw}", which is not a whole number of milliseconds between ` +
+      `${MIN_AGENT_CLAIM_TTL_MS} and ${MAX_TIMER_MS}; a claim taken for the agent lasts at most ` +
+      `${DEFAULT_AGENT_CLAIM_MAX_TTL_MS} ms instead`,
+  };
+}
 
 /**
  * What a review of a take is about now (#215), from the digests its record
@@ -617,9 +643,14 @@ export class ExecutionService {
    * bounds, or the default. A sentence when what it asks for is out of them.
    */
   private agentClaimTtl(asked: number | undefined): number | string {
-    const max = this.options.agentClaimMaxTtlMs ?? DEFAULT_AGENT_CLAIM_MAX_TTL_MS;
-    const ttl = asked ?? Math.min(this.options.agentClaimTtlMs ?? DEFAULT_AGENT_CLAIM_TTL_MS, max);
-    if (!Number.isInteger(ttl) || ttl < MIN_AGENT_CLAIM_TTL_MS || ttl > max) {
+    // A bound or a default that is not a claim's length is not used: the
+    // composition says so where it reads them (`agentClaimMaxTtl`).
+    const configuredMax = this.options.agentClaimMaxTtlMs;
+    const max = configuredMax !== undefined && isClaimLength(configuredMax) ? configuredMax : DEFAULT_AGENT_CLAIM_MAX_TTL_MS;
+    const configured = this.options.agentClaimTtlMs;
+    const fallback = configured !== undefined && isClaimLength(configured) ? configured : DEFAULT_AGENT_CLAIM_TTL_MS;
+    const ttl = asked ?? Math.min(fallback, max);
+    if (!Number.isSafeInteger(ttl) || ttl < MIN_AGENT_CLAIM_TTL_MS || ttl > max) {
       return `a claim taken for the agent lasts between ${MIN_AGENT_CLAIM_TTL_MS} and ${max} ms, ` +
         `not ${asked ?? ttl}; nothing was claimed`;
     }

@@ -286,7 +286,11 @@ export async function createGateway(
   // more (an episode's own folder, a loose YAML): its unit would read
   // "pipeline not found", or a built-in of the same id, with nothing saying
   // why. Said once, at the start, with the folder to move it to.
-  const { misplacedPipelines, misplacedPipelineWarnings } = await import("@studio/runtime");
+  const { misplacedPipelines, misplacedPipelineWarnings, agentClaimMaxTtl } = await import("@studio/runtime");
+  // The bound on a claim taken for the agent (#216): a value that is not a
+  // length is said once, here, and the default used by every claim.
+  const claimBound = agentClaimMaxTtl(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS);
+  if (claimBound.warning) app.log.warn(claimBound.warning);
   const misplaced = misplacedPipelines(libraryRoot)
     .then((found) => {
       const warnings = misplacedPipelineWarnings(found);

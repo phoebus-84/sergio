@@ -15,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
-import { ExecutionService } from "../../../src/execution/service.js";
+import { ExecutionService, agentClaimMaxTtl, MAX_TIMER_MS } from "../../../src/execution/service.js";
 import type { ExecutionServiceOptions } from "../../../src/execution/types.js";
 import { ok } from "../../../src/result.js";
 
@@ -138,6 +138,29 @@ describe("the operator takes an attended stage for the agent (#216)", () => {
 
     const taken = await svc.claim(FILM, "film-project", { stage: "development", principal: "operator", forAgent: true, ttlMs: 3 * 60 * 60 * 1000 });
     expect(taken.ok && Date.parse(taken.value.expiresAt!) - now.getTime()).toBe(3 * 60 * 60 * 1000);
+  });
+
+  // Review fix M2: a bad bound refused every claim ("between 60000 and NaN
+  // ms"), or let one through the engine could not start.
+  it("reads the bound on a claim's life from its setting, and keeps the default for one that is not a length", () => {
+    expect(agentClaimMaxTtl(undefined)).toEqual({ ms: 8 * 60 * 60 * 1000 });
+    expect(agentClaimMaxTtl("14400000")).toEqual({ ms: 4 * 60 * 60 * 1000 });
+    for (const bad of ["0", "NaN", "abc", "30000", "1e20", "3600000.5", String(MAX_TIMER_MS + 1)]) {
+      const read = agentClaimMaxTtl(bad);
+      expect(read.ms).toBe(8 * 60 * 60 * 1000);
+      expect(read.warning).toMatch(/AVG_AGENT_CLAIM_MAX_TTL_MS/);
+    }
+  });
+
+  it("refuses with the true bounds, whatever bound it was given", async () => {
+    for (const agentClaimMaxTtlMs of [Number.NaN, 0, 1e20]) {
+      const { svc, dir } = await newFilm({ agentClaimMaxTtlMs });
+      const taken = await svc.claim(FILM, "film-project", { stage: "development", principal: "operator", forAgent: true });
+      expect(taken.ok && taken.value.status).toBe("claimed");
+      const huge = await svc.claim(FILM, "film-project", { stage: "screenplay", principal: "operator", forAgent: true, ttlMs: 1e19 });
+      expect(huge.ok && huge.value.reason).toMatch(/between 60000 and 28800000 ms/);
+      expect(dir).toBeTruthy();
+    }
   });
 
   it("does not answer the agent with a claim held for it that has lapsed", async () => {

@@ -1,4 +1,4 @@
-export { ExecutionService, dependenciesMet } from "./service.js";
+export { ExecutionService, dependenciesMet, agentClaimMaxTtl } from "./service.js";
 export { JournalReviewGate, REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
 export { JournalBudgetGuard, readEpisodeBudget, ledgerDirOf, declaresPaidCapability } from "./budget.js";
 export type { BudgetReport } from "./budget.js";

@@ -38,12 +38,12 @@ afterEach(async () => {
 });
 
 /** A gateway over a temp library, with a new film in it, and both credentials. */
-async function filmGateway() {
+async function filmGateway(maxTtl = "") {
   vi.stubEnv("AVG_OPERATOR_KEY_FILE", "");
   // Stated, so the test does not depend on the machine's: the claim the
   // operator takes for themselves lasts this long.
   vi.stubEnv("AVG_CLAIM_TTL_MS", String(15 * MINUTE));
-  vi.stubEnv("AVG_AGENT_CLAIM_MAX_TTL_MS", "");
+  vi.stubEnv("AVG_AGENT_CLAIM_MAX_TTL_MS", maxTtl);
   const configDir = await mkdtemp(join(tmpdir(), "gw-for-agent-config-"));
   const libraryRoot = await mkdtemp(join(tmpdir(), "gw-for-agent-library-"));
   roots.push(configDir, libraryRoot);
@@ -157,6 +157,19 @@ describe("the operator takes an attended stage for the agent (#216)", () => {
     });
     expect(done.body.outcome.status).toBe("failed");
     expect(done.body.outcome.reason).toMatch(/lapsed/);
+  });
+
+  // Review fix M2: "NaN" refused every claim for the agent ("between 60000 and NaN ms").
+  it("keeps the default bound when AVG_AGENT_CLAIM_MAX_TTL_MS is not a length, and refuses with the true one", async () => {
+    for (const setting of ["NaN", "0", "1e20"]) {
+      const { operatorKey, post } = await filmGateway(setting);
+      const taken = await post("/stages/development/claim", operatorKey, { forAgent: true });
+      expect(taken.body.outcome.status).toBe("claimed");
+      const tooLong = await post("/stages/screenplay/claim", operatorKey, { forAgent: true, ttlMs: 1e15 });
+      expect(tooLong.body.outcome.reason).toMatch(/between 60000 and 28800000 ms/);
+      await gateway?.stop();
+      gateway = undefined;
+    }
   });
 
   it("refuses the agent what is the operator's, writes nothing, and does not tell it the claim's id", async () => {
