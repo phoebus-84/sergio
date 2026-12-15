@@ -266,7 +266,7 @@ and capped on their own.
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit; `details.limit` is the limit in bytes |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
 | `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount |
-| `UNIT_NOT_FOUND` | 404 | A unit's session routes: no such unit in the library |
+| `UNIT_NOT_FOUND` | 404 | A unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
 | `AGENT_NOT_WIRED` | 503 | A unit's session routes: the gateway cannot converse with its agent |
 | `GATEWAY_NOT_READY` | 503 | Server not fully initialized |
 | `RUNTIME_UNREACHABLE` | 503 | Video pipeline runtime unavailable |

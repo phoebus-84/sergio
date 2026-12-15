@@ -5,7 +5,7 @@
 // the log, whatever status the error already carried (#243, #198).
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpRequest } from "node:http";
@@ -104,3 +104,39 @@ describe("a film's shot named without its scene (#233)", () => {
     });
   }
 });
+
+describe("a unit that does not exist (#219)", () => {
+  // A film that is not in the library, and a scene the film does not hold.
+  const missing = ["/api/channels/no-such-film/series/_/episodes/_", "/api/channels/tide/series/no-such-scene/episodes/_"];
+
+  for (const unit of missing) {
+    for (const read of ["status", "journal", "takes"]) {
+      it(`${unit}/${read} answers 404 UNIT_NOT_FOUND`, async () => {
+        const res = await gateway.app.inject({ method: "GET", url: `${unit}/${read}`, headers: auth });
+        expect(res.statusCode).toBe(404);
+        expect(res.json()).toMatchObject({ error: "UNIT_NOT_FOUND" });
+      });
+    }
+
+    for (const write of ["stages/brief/claim", "stages/brief/execute", "stages/brief/approve", "stages/brief/reject", "execute"]) {
+      it(`${unit}/${write} is refused and writes nothing`, async () => {
+        const before = await listTree(library);
+        const res = await gateway.app.inject({ method: "POST", url: `${unit}/${write}`, headers: auth, payload: { note: "no" } });
+        expect(res.statusCode).toBe(404);
+        expect(res.json()).toMatchObject({ error: "UNIT_NOT_FOUND" });
+        expect(await listTree(library)).toEqual(before);
+      });
+    }
+  }
+
+  it("the film itself still answers its status, with its own pipeline", async () => {
+    const res = await gateway.app.inject({ method: "GET", url: "/api/channels/tide/series/_/episodes/_/status", headers: auth });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, data: { pipeline: "film-project" } });
+  });
+});
+
+async function listTree(root: string): Promise<string[]> {
+  const entries = await readdir(root, { recursive: true });
+  return entries.map(String).sort();
+}

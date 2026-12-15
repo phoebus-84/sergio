@@ -25,6 +25,8 @@ export const ErrorCode = {
   INTERNAL: "INTERNAL",
   VALIDATION: "VALIDATION",
   NOT_FOUND: "NOT_FOUND",
+  /** A route names a unit (channel, series, episode) that is not in the library. */
+  UNIT_NOT_FOUND: "UNIT_NOT_FOUND",
   BAD_REQUEST: "BAD_REQUEST",
 
   // A request Fastify or one of its plugins refused with a status of its own
@@ -85,6 +87,7 @@ function statusForCode(code: ErrorCodeType): number {
     case ErrorCode.FORBIDDEN:
       return 403;
     case ErrorCode.NOT_FOUND:
+    case ErrorCode.UNIT_NOT_FOUND:
       return 404;
     case ErrorCode.PAYLOAD_TOO_LARGE:
       return 413;

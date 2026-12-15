@@ -11,6 +11,8 @@ import { ErrorCode, GatewayError } from "../errors/index.js";
 import type { StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { isName, unitFolder } from "../agent/session-record.js";
 
 /** A single execute call advances at most this many stages before returning. */
 const MAX_STAGES_PER_EXECUTE = 20;
@@ -96,6 +98,33 @@ function parseEpisode(params: Record<string, string>): EpisodeRef {
     throw new GatewayError({
       code: ErrorCode.BAD_REQUEST,
       message: "channel, series and episode must all be non-empty",
+    });
+  }
+  return ref;
+}
+
+/**
+ * The unit the route names, when it is in the library (#219).
+ *
+ * The default pipeline is for a unit that exists and declares none: before
+ * this, a film or a scene that is not there read as a new unit with the
+ * default pipeline's first stage runnable, and a claim of it was taken. A
+ * film's shot named without its scene is the layout's 400 (#233), so the
+ * layout is asked before the folder is looked for.
+ */
+function existingUnit(root: string, params: Record<string, string>): EpisodeRef {
+  const ref = parseEpisode(params);
+  if (![ref.channel, ref.series, ref.episode].every(isName)) {
+    throw new GatewayError({
+      code: ErrorCode.BAD_REQUEST,
+      message: "A unit is named by three folder names: channel, series, episode.",
+    });
+  }
+  episodePath(root, ref.channel, ref.series, ref.episode);
+  if (!unitFolder(root, ref)) {
+    throw new GatewayError({
+      code: ErrorCode.UNIT_NOT_FOUND,
+      message: `There is no unit ${ref.channel}/${ref.series}/${ref.episode} in the library.`,
     });
   }
   return ref;
@@ -213,7 +242,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
     const { dryRun } = request.body as { dryRun?: boolean };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
@@ -260,7 +289,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
     const { dryRun } = request.body as { dryRun?: boolean };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
@@ -309,7 +338,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
     const body = (request.body ?? {}) as {
       outputs?: string[]; leaseId?: string; failed?: boolean; error?: string;
@@ -379,7 +408,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request, _reply) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const { pipeline: requestedPipeline, dryRun } = request.body as { pipeline?: string; dryRun?: boolean };
     const pipeline = await inheritedPipeline(workspace, ref, requestedPipeline) ?? DEFAULT_PIPELINE;
 
@@ -438,7 +467,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
@@ -518,7 +547,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const { mode, stageIds } = (request.body ?? {}) as { mode?: RerunMode; stageIds?: string[] };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
@@ -566,7 +595,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
     const { note, request: asking } = (request.body ?? {}) as { note?: string; request?: boolean };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
@@ -607,7 +636,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
     const { note } = request.body as { note: string };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
@@ -637,7 +666,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const takes = await serviceFor(request).takes(ref, pipeline);
     return takes.ok ? { ok: true, ...takes.value } : { ok: false, error: takes.error };
@@ -671,7 +700,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
     const body = request.body as { attempt: number; expected?: number | null };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
@@ -706,7 +735,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     // Read from workspace events
     try {
       const events = await workspace.findEvents(ref, request.query as Record<string, unknown>);
