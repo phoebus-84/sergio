@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/film-units.schema.json",
+  "title": "A film's units, made through the gateway",
+  "description": "What the gateway answers when a client makes a film, a scene or a shot (ADR-0063, #196). What the gateway builds is closed.",
+  "$defs": {
+    "LibraryFile": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A file the making wrote or found, by its path inside the library (the film's folder first), with the separator of the machine the gateway runs on."
+    },
+    "UnitDirectory": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The unit's folder, as a full path on the machine the gateway runs on: a client on another machine reads the unit by its `ref`."
+    },
+    "AppliedStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "scaffold"],
+      "description": "The style a new film was made under (ADR-0054): its own copy is in the film's style folder.",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "scaffold": { "$ref": "style.schema.json#/$defs/StyleScaffold" }
+      }
+    },
+    "FilmCreated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "ref", "path", "createdFiles", "existingFiles", "style"],
+      "description": "POST /api/films, 201: the film, made, or found already there (making never overwrites: a file there is listed in `existingFiles`, not written).",
+      "properties": {
+        "level": { "const": "film" },
+        "ref": { "$ref": "library-answers.schema.json#/$defs/UnitRef", "description": "The film as every unit route names it: its slug, `_`, `_`." },
+        "path": { "$ref": "#/$defs/UnitDirectory" },
+        "createdFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } },
+        "existingFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } },
+        "style": {
+          "oneOf": [{ "$ref": "#/$defs/AppliedStyle" }, { "type": "null" }],
+          "description": "The style applied, when one was asked for and the film was made by this call; null otherwise."
+        }
+      }
+    },
+    "SceneCreated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "ref", "path", "createdFiles", "existingFiles"],
+      "description": "POST /api/films/:film/scenes, 201: the scene, made, or found already there.",
+      "properties": {
+        "level": { "const": "scene" },
+        "ref": { "$ref": "library-answers.schema.json#/$defs/UnitRef", "description": "The film, the scene, `_`." },
+        "path": { "$ref": "#/$defs/UnitDirectory" },
+        "createdFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } },
+        "existingFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } }
+      }
+    },
+    "ShotCreated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "ref", "path", "createdFiles", "existingFiles"],
+      "description": "POST /api/films/:film/scenes/:scene/shots, 201: the shot, made, or found already there.",
+      "properties": {
+        "level": { "const": "shot" },
+        "ref": { "$ref": "library-answers.schema.json#/$defs/UnitRef", "description": "The film, the scene, the shot." },
+        "path": { "$ref": "#/$defs/UnitDirectory" },
+        "createdFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } },
+        "existingFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } }
+      }
+    }
+  }
+}

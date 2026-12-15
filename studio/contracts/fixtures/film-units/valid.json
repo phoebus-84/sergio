@@ -1,0 +1,46 @@
+{
+  "FilmCreated": [
+    {
+      "level": "film",
+      "ref": { "channel": "tide", "series": "_", "episode": "_" },
+      "path": "/srv/library/tide",
+      "createdFiles": ["tide/film.yaml", "tide/.workspace/contract.json", "tide/.workspace/metadata.json", "tide/journal/events.jsonl", "tide/reviews/threads.jsonl", "tide/assets/manifest.json", "tide/settings.yaml", "tide/README.md", "tide/footage/catalog.json"],
+      "existingFiles": [],
+      "style": null
+    },
+    {
+      "level": "film",
+      "ref": { "channel": "tide", "series": "_", "episode": "_" },
+      "path": "/srv/library/tide",
+      "createdFiles": ["tide/film.yaml"],
+      "existingFiles": [],
+      "style": { "id": "quiet-documentary", "title": "Quiet documentary", "scaffold": { "filmFormat": "hd-24", "shotSource": "footage", "durationSeconds": { "min": 60, "max": 600 } } }
+    },
+    {
+      "level": "film",
+      "ref": { "channel": "tide", "series": "_", "episode": "_" },
+      "path": "C:\\library\\tide",
+      "createdFiles": [],
+      "existingFiles": ["tide\\film.yaml", "tide\\README.md"],
+      "style": null
+    }
+  ],
+  "SceneCreated": [
+    {
+      "level": "scene",
+      "ref": { "channel": "tide", "series": "010-shore", "episode": "_" },
+      "path": "/srv/library/tide/scenes/010-shore",
+      "createdFiles": ["tide/scenes/010-shore/scene.yaml", "tide/scenes/010-shore/journal/events.jsonl"],
+      "existingFiles": []
+    }
+  ],
+  "ShotCreated": [
+    {
+      "level": "shot",
+      "ref": { "channel": "tide", "series": "010-shore", "episode": "010-sky" },
+      "path": "/srv/library/tide/scenes/010-shore/shots/010-sky",
+      "createdFiles": ["tide/scenes/010-shore/shots/010-sky/shot.yaml"],
+      "existingFiles": ["tide/scenes/010-shore/shots/010-sky/README.md"]
+    }
+  ]
+}

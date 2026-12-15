@@ -270,6 +270,15 @@ works on a film's unit.
 | `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`, `quality` `final` or `preview`, left out or `null` it is final; any other quality is `400 bad-input` and starts nothing. Answers `202` at once; one render runs per film |
 | `DELETE /api/films/:film/render` | Stop the film's render in progress |
 
+Making a film, a scene or a shot answers `201` with `FilmCreated`,
+`SceneCreated` or `ShotCreated` of `film-units.schema.json` (#196): `{ level,
+ref, path, createdFiles, existingFiles }`, and for a film `style`, the style
+applied or `null`. `ref` names the unit as every route does; `path` is its
+folder as a full path on the machine the gateway runs on; the two lists are
+paths inside the library. Making never overwrites: asked again, a unit is
+answered `201` with what it found in `existingFiles`. A client holds these
+answers with `validateFilmUnits` from `@studio/contracts/src/film-units.mjs`.
+
 A cut's revision is a whole number from 1. A `cut.json` written from
 outside with none a cut can have (none at all, 0, a negative, a fraction, a
 word, or one at `Number.MAX_SAFE_INTEGER` or past it, where one more is the

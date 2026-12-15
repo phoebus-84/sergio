@@ -1,0 +1,57 @@
+// ---------------------------------------------------------------------------
+// A film's units, made and described through the gateway (ADR-0063)
+// ---------------------------------------------------------------------------
+// What the gateway answers when a client makes a film, a scene or a shot
+// (#196). The gateway's tests hold its answers to these definitions, and a
+// client holds what it receives to them at its edge. Reads no file.
+// ---------------------------------------------------------------------------
+
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import filmSchema from "../schemas/v1alpha1/film.schema.json" with { type: "json" };
+import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" with { type: "json" };
+import styleSchema from "../schemas/v1alpha1/style.schema.json" with { type: "json" };
+import schema from "../schemas/v1alpha1/film-units.schema.json" with { type: "json" };
+
+/** Each route's answer, by the definition of film-units.schema.json that describes it. */
+export const FILM_UNIT_ROUTES = Object.freeze({
+  "POST /api/films": "FilmCreated",
+  "POST /api/films/:film/scenes": "SceneCreated",
+  "POST /api/films/:film/scenes/:scene/shots": "ShotCreated",
+});
+
+/** The definitions that are a route's whole answer. */
+export const FILM_UNIT_ANSWERS = Object.freeze([...new Set(Object.values(FILM_UNIT_ROUTES))]);
+
+/** Every definition a document can be held to. */
+export const FILM_UNIT_DEFINITIONS = Object.freeze([...FILM_UNIT_ANSWERS]);
+
+const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
+addFormats(ajv);
+ajv.addSchema(filmSchema).addSchema(libraryAnswers).addSchema(styleSchema).addSchema(schema);
+
+/** `/ref/channel` as `$.ref.channel`. */
+function pathOf(pointer) {
+  return `$${pointer
+    .split("/")
+    .slice(1)
+    .map((key) => key.replace(/~1/g, "/").replace(/~0/g, "~"))
+    .map((key) => (/^\d+$/.test(key) ? `[${key}]` : `.${key}`))
+    .join("")}`;
+}
+
+/**
+ * Problems of a document, as `{code, path, message}`; none when it is the
+ * `definition` named (one of FILM_UNIT_DEFINITIONS). `code` is the rule broken.
+ */
+export function validateFilmUnits(definition, doc) {
+  if (!FILM_UNIT_DEFINITIONS.includes(definition)) {
+    throw new Error(`"${definition}" is not a definition of a film's units' answers: one of ${FILM_UNIT_DEFINITIONS.join(", ")}`);
+  }
+  const validate = ajv.getSchema(`${schema.$id}#/$defs/${definition}`);
+  if (validate(doc)) return [];
+  return validate.errors.map((e) => {
+    const field = e.keyword === "required" ? e.params.missingProperty : e.keyword === "additionalProperties" ? e.params.additionalProperty : null;
+    return { code: e.keyword, path: `${pathOf(e.instancePath)}${field ? `.${field}` : ""}`, message: e.message ?? e.keyword };
+  });
+}

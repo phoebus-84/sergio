@@ -30,7 +30,7 @@ import {
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { EventBus, createEvent } from "../events/bus.js";
-import type { FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, UnitManifest } from "../contracts/types.js";
+import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest } from "../contracts/types.js";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
 
 interface FilmRouteOptions {
@@ -143,23 +143,24 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   app.get("/api/cut-effects", { schema: { description: "The picture and sound effects a cut can use, with their parameters.", tags: ["films"] } as any }, async () => listEffects());
 
-  app.post("/api/films", { schema: { description: "Create a film. Never overwrites.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films", { schema: { description: "Create a film. Never overwrites. Answers 201 FilmCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       // A style is optional (ADR-0054): when one is asked for, the film takes its format unless it names one, and its own copy of the style.
       const { style, ...input } = request.body as Parameters<typeof createFilm>[1] & { style?: string };
       const chosen = style ? findStyle(root, style, { project: input.slug }) : null;
       const created = createFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat });
       const applied = chosen && created.createdFiles.length > 0 ? await applyStyle(root, { project: input.slug }, { style: chosen.id }) : null;
-      return reply.status(201).send({ ...created, style: applied ? { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold } : null });
+      const answer: FilmCreated = { ...created, style: applied ? { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold } : null };
+      return reply.status(201).send(answer);
     } catch (error) {
       return sendError(reply, error);
     }
   });
 
-  app.post("/api/films/:film/scenes", { schema: { description: "Create a scene of a film.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films/:film/scenes", { schema: { description: "Create a scene of a film. Answers 201 SceneCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const { film } = request.params as { film: string };
-      const created = createScene(root, { ...(request.body as Omit<Parameters<typeof createScene>[1], "film">), film });
+      const created: SceneCreated = createScene(root, { ...(request.body as Omit<Parameters<typeof createScene>[1], "film">), film });
       await syncStylePin(root, created.ref);
       return reply.status(201).send(created);
     } catch (error) {
@@ -167,10 +168,10 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }
   });
 
-  app.post("/api/films/:film/scenes/:scene/shots", { schema: { description: "Create a shot of a scene.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films/:film/scenes/:scene/shots", { schema: { description: "Create a shot of a scene. Answers 201 ShotCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const { film, scene } = request.params as { film: string; scene: string };
-      const created = createShot(root, { ...(request.body as Omit<Parameters<typeof createShot>[1], "film" | "scene">), film, scene });
+      const created: ShotCreated = createShot(root, { ...(request.body as Omit<Parameters<typeof createShot>[1], "film" | "scene">), film, scene });
       // A unit made under a style reads it from the start (ADR-0054).
       await syncStylePin(root, created.ref);
       return reply.status(201).send(created);
