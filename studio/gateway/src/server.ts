@@ -30,6 +30,7 @@ import { configureLogging, gatewayLoggerOptions } from "./logging/index.js";
 import { createAuthMiddleware, createCredentialMatcher } from "./auth/middleware.js";
 import { createLibrarySigner } from "./auth/library-signature.js";
 import { registerLibraryMount } from "./routes/library.js";
+import { registerProviderKeyRoutes, type ProviderKeyOptions } from "./health/provider-keys.js";
 import { configuredHostNames, hostAllowed } from "./auth/host.js";
 import { ErrorCode, GatewayError } from "./errors/index.js";
 import { resolveOperatorKey } from "./auth/token.js";
@@ -83,6 +84,11 @@ export interface GatewayOptions {
    * names: tests give the Claude backend a scripted query().
    */
   agent?: (context: { libraryRoot: string; bus: EventBus; gateway: AgentGateway }) => AgentSessionManager;
+  /**
+   * How the providers' keys are checked: tests give a stand-in for the
+   * provider, which is never really called from a test (#238).
+   */
+  keys?: ProviderKeyOptions;
 }
 
 /**
@@ -357,6 +363,7 @@ export async function createGateway(
   });
 
   registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager);
+  registerProviderKeyRoutes(app, options.keys);
   registerEditorRoutes(app, {
     root: libraryRoot,
     bus: events.bus,

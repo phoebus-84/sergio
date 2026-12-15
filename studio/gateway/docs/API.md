@@ -118,6 +118,46 @@ receives to them with `validateGatewayInfo` from
 `@studio/contracts/src/gateway-info.mjs`. A part's `detail` is absent when
 there is nothing to say: the gateway's own part has none.
 
+`/health` asks no provider anything, and sends no key anywhere (#238). The
+adapter's fal line says whether `FAL_KEY` (or `FAL_API_KEY`) is set:
+`fal: unknown (FAL_KEY set; not checked here: POST /api/keys/fal/check)`.
+Whether fal takes the key is asked by that route, behind the token.
+
+### The providers' keys (authenticated)
+
+| Route | Answer |
+|---|---|
+| `GET /api/keys` | `ProviderKeys`: every key the engine reads, by name |
+| `POST /api/keys/<provider>/check` | `ProviderKeyCheck`: whether the provider takes the key |
+
+`GET /api/keys` lists each key with its `provider`, its `purpose` and whether
+it is `set` in the gateway's environment (which the agents it starts
+inherit), and whether it is `checkable`. It never answers a value, a part of
+one, or a length. The list is one, in `@studio/contracts/src/provider-keys.mjs`,
+which the agent's readers take their names from; a gateway test reads the
+engine's source and fails when a key is read that the list lacks.
+
+`POST /api/keys/<provider>/check` asks one provider. Only fal has a request
+that checks a key and does no work: an empty input, which fal refuses with a
+422 after checking the key and the account, so nothing is generated or
+billed. Its `result`:
+
+- `accepted`: fal takes the key. `refused`: fal does not know it.
+  `account`: fal knows it but will not work for it (a locked account, no
+  balance), with fal's own words in `detail`.
+- `unset`: none of the provider's keys is set; nothing was sent.
+- `unreachable`: fal did not answer, or answered something that says
+  nothing of the key.
+- `uncheckable`: every other provider. Nothing can be said, and nothing is
+  sent: no probe that could spend money is made.
+
+A result fal gave (`accepted`, `refused`, `account`) is kept for **ten
+minutes** (`keptUntil`) and answered again without asking. It is kept under
+a digest of the key it was asked with, held in memory only: a changed key is
+asked again, never answered from the old key's result. `unreachable` is not
+kept. Two asks at once with the same key send one request. A provider that
+reads no key is 404.
+
 ### `GET /` — API Root (authenticated)
 
 Returns what the gateway is, what it serves, and where its endpoints are:

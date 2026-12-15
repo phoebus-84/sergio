@@ -160,6 +160,9 @@ or to the token itself (ADR-0071): other users of the machine and web pages
 of other sites read none. It answers only under `127.0.0.1`, `localhost` and
 `[::1]` at its own port, and the names its `allowedHosts` setting lists: a
 gateway reached over a network by the machine's name needs that name there.
+`/health` sends your keys nowhere and says only whether `FAL_KEY` is set;
+which keys are set is listed by name, never by value, to the token
+(`GET /api/keys`), and whether fal takes its key is asked with the token too.
 What it cannot stop is a program of your own account, which reads the library
 on disk.
 

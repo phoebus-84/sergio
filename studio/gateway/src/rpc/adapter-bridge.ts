@@ -2,10 +2,12 @@
 // Adapter bridge health
 // ---------------------------------------------------------------------------
 // Probes capability providers and reports consolidated health.
-// Providers: fal.ai (media generation), Qwen TTS (narration), FFmpeg (composition)
+// Providers: fal.ai (media generation: whether its key is set, never asked
+// here, #238), Qwen TTS (narration), FFmpeg (composition)
 // ---------------------------------------------------------------------------
 
 import type { ComponentHealth, ReadinessState } from "../health/index.js";
+import { falHealthLine } from "../health/provider-keys.js";
 
 export interface AdapterStatus {
   name: string;
@@ -64,43 +66,14 @@ export class AdapterBridge {
     };
   }
 
-  /** Check fal.ai availability. */
+  /**
+   * fal: whether its key is set, and no more. Asking fal whether it takes
+   * the key sent the key to a third party at every call of a public route
+   * (#238): POST /api/keys/fal/check asks it, behind the token, and keeps the
+   * answer.
+   */
   private async checkFal(): Promise<AdapterStatus> {
-    const key = process.env.FAL_KEY;
-    if (!key) {
-      return { name: "fal", status: "unknown", detail: "FAL_KEY not set" };
-    }
-
-    // An empty input: fal checks the key and the account before the input,
-    // so a locked account answers 403 and a bad key 401, while a usable one
-    // gets a 422 for the missing prompt and nothing is generated. The probe
-    // used to generate a real image, billed on every health check.
-    try {
-      const res = await fetch("https://fal.run/fal-ai/flux/dev", {
-        method: "POST",
-        headers: {
-          Authorization: `Key ${key}`,
-          "Content-Type": "application/json",
-        },
-        body: "{}",
-        signal: AbortSignal.timeout(10000),
-      });
-
-      if (res.ok || res.status === 422) {
-        return { name: "fal", status: "ready", detail: "key accepted" };
-      }
-      if (res.status === 401) {
-        return { name: "fal", status: "down", detail: "invalid FAL_KEY" };
-      }
-      if (res.status === 402 || res.status === 403) {
-        const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
-        const why = typeof body.detail === "string" ? body.detail : "balance exhausted or locked";
-        return { name: "fal", status: "degraded", detail: why };
-      }
-      return { name: "fal", status: "down", detail: `HTTP ${res.status}` };
-    } catch (err) {
-      return { name: "fal", status: "down", detail: err instanceof Error ? err.message : "unreachable" };
-    }
+    return falHealthLine();
   }
 
   /** Check TTS worker health. */

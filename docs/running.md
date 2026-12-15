@@ -1219,6 +1219,9 @@ wrong:
   let the gateway run Claude (below).
 - `adapter: degraded` — a provider whose requirement is unmet. `FAL_KEY` unset
   means `image.generate` is unavailable; nothing is substituted for it.
+  `/health` says only whether the key is set; whether fal takes it is asked
+  with the token, `POST /api/keys/fal/check`, and `GET /api/keys` lists every
+  key the engine reads by name (#238).
 
 Then the browser studio:
 
