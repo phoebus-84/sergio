@@ -33,6 +33,12 @@ async function film() {
   const bus = new EventBus();
   bus.subscribe({ send: (event) => events.push(event), close: () => undefined, isAlive: () => true });
   const app = Fastify();
+  // The credential a request came with, as the auth middleware sets it: the
+  // operator key is a person's, anything else the agent's.
+  app.decorateRequest("principal", "agent");
+  app.addHook("preHandler", async (request) => {
+    request.principal = request.headers["x-test-principal"] === "operator" ? "operator" : "agent";
+  });
   registerFilmRoutes(app, { root, bus });
   await app.ready();
   return { app, root, events };
@@ -148,13 +154,16 @@ describe("film routes", () => {
     const { app, events } = await film();
     const url = "/api/films/tide/units/010-shore/010-sky/cut";
     expect((await app.inject({ method: "GET", url })).json()).toMatchObject({ exists: false, cut: null, status: { state: "no-cut" } });
-    const first = await app.inject({ method: "PUT", url, payload: { expectedRevision: 0, ops: [
-      { op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 24, locked: true } },
-    ] } });
+    const lockedClip = { op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 24, locked: true } };
+    // Sent with no operator key, the edit is the agent's, and the agent locks nothing (#229).
+    const byAgent = await app.inject({ method: "PUT", url, payload: { expectedRevision: 0, ops: [lockedClip] } });
+    expect(byAgent.statusCode).toBe(400);
+    expect(byAgent.json().message).toMatch(/only a person locks or unlocks/);
+    const first = await app.inject({ method: "PUT", url, headers: { "x-test-principal": "operator" }, payload: { expectedRevision: 0, ops: [lockedClip] } });
     expect(first.statusCode).toBe(200);
     expect(first.json()).toMatchObject({ cut: { revision: 1 }, status: { state: "not-rendered" } });
-    // Sent with no operator key, the edit is the agent's: who wrote it is the credential, not a constant (#229).
-    expect(events.at(-1)).toMatchObject({ type: "cut.changed", episodeSlug: "tide/010-shore/010-sky", data: { by: "agent", change: "edit" } });
+    // Who wrote it is the credential, not a constant (#229).
+    expect(events.at(-1)).toMatchObject({ type: "cut.changed", episodeSlug: "tide/010-shore/010-sky", data: { by: "human", change: "edit" } });
 
     const cut = first.json().cut;
     cut.tracks[0].clips[0].duration = 48;

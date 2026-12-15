@@ -453,7 +453,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   });
 
   app.put(`${UNIT}/cut`, {
-    schema: { description: "Write a person's edit of the cut: { cut, expectedRevision } or { ops, expectedRevision }. Refused when the cut moved on since it was read.", tags: ["films"] } as any,
+    schema: { description: "Write an edit of the cut: { cut, expectedRevision } or { ops, expectedRevision }. Refused when the cut moved on since it was read. Operations sent with the gateway token are the agent's: refused on a clip or track a person locked, and to lock or unlock.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
@@ -462,7 +462,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         return reply.status(400).send({ error: "bad-input", message: "expectedRevision is required: the revision the edit was made on" });
       }
       let written: CutTimeline;
-      if (Array.isArray(body.ops)) written = editCut(root, ref, body.ops, { editor: "person", expectedRevision: body.expectedRevision }).cut;
+      // Who edits is the request's credential too (#229): the operator key is
+      // a person's, the gateway token the agent's, and the agent changes,
+      // moves or removes no clip a person locked, nor locks or unlocks one.
+      const editor = originOf(request) === "human" ? "person" : "agent";
+      if (Array.isArray(body.ops)) written = editCut(root, ref, body.ops, { editor, expectedRevision: body.expectedRevision }).cut;
       else if (body.cut) written = writeCut(root, ref, body.cut, { expectedRevision: body.expectedRevision });
       else return reply.status(400).send({ error: "bad-input", message: "give cut or ops" });
       await journalCut(request, ref, "edit", written);
