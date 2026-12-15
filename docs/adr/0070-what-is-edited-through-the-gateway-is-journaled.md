@@ -118,14 +118,25 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   these lines. Its cut is said on the event stream as `by: "file"`.
 - **Who an edit is said to be by is the credential's.** A person in the web studio who has
   not given it the operator's key sends the gateway's token, and is recorded as `agent`.
-  The same credential decides who edits a cut through `PUT {unit}/cut` with operations:
-  with the gateway's token they are the agent's, held to the clips and tracks a person
-  locked as the agent's own tools are; a whole cut sent with either key is written as
-  sent, its locks included.
+  The same credential decides who edits a cut through `PUT {unit}/cut` **with
+  operations**: with the gateway's token they are the agent's, held to the lock guard
+  the agent's own tools are held to (no change, move, removal or ripple of a clip a
+  person locked, nothing on a locked track, no lock or unlock, no new track holding a
+  locked clip). **A whole cut is not held to it**: `PUT {unit}/cut` with `{ cut }` is
+  written as sent with either key, so the gateway's token can still replace or move a
+  person's locked clips by sending the whole cut. Holding a whole cut to the locks (its
+  locked clips compared with the cut it replaces) is left open.
 - **The journal's routes take only the query they name** (`limit`, `before`, and `type`
   on a unit's): any other parameter, a cache-busting one included, is `400`.
 - **`cut.changed`'s `previousRevision` is the revision the cut was at before the write**,
   not the request's `expectedRevision`, which it used to echo.
+- **What is left of #228 for very large films: the first read after each start.** A
+  film's journals are read whole once after the gateway starts, by the first request
+  that reads them, to know their lines (or, over the bound, their blocks). In the order of size measured: some 2 s for half
+  a million lines, 7 s for 2 million (800 MB), close to 30 s for 4.5 million, with the
+  event loop held for up to some 200 ms at a time and the process growing by some
+  hundreds of MB (278 to 750 MB at 4.5 million lines); each read after takes tens to a
+  couple of hundred ms. Keeping what was read across starts is left open.
 - An upload replaces a file without keeping what it replaced (ADR-0065 left it so):
   its line says `previous: null`, and its entry has no `undo`.
 - An edit of the cut cannot be undone until the engine keeps the cut it replaced.
