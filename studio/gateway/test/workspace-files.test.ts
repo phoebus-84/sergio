@@ -541,6 +541,15 @@ describe("file revisions", () => {
       }
     });
 
+    it("answers one of two deletes of a file 200 and the other 404, never 500", async () => {
+      for (let round = 0; round < 5; round++) {
+        await write(`twice-${round}.md`, "x");
+        const del = () => fetch(`${ch()}/files?path=twice-${round}.md`, { method: "DELETE", headers: auth() });
+        const statuses = (await Promise.all([del(), del()])).map((res) => res.status).sort();
+        expect(statuses).toEqual([200, 404]);
+      }
+    });
+
     it("refuses a write, or a restore, at a revision of a file that is gone, and does not bring it back", async () => {
       const read = await (await write("gone.md", "X")).json();
       await write("gone.md", "Y", read.revision);

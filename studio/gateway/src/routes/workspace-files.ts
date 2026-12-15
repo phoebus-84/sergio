@@ -548,34 +548,36 @@ export function registerWorkspaceFileRoutes(
       return fail(reply, 403, "FORBIDDEN", "Refusing to delete the workspace root");
     }
 
-    let stat;
-    try {
-      stat = await fs.stat(target);
-    } catch {
-      return fail(reply, 404, "NOT_FOUND", `No such path: ${query.path}`);
-    }
-
-    // A non-empty directory needs explicit intent: deleting an episode's
-    // artifacts by accident is not recoverable from here.
-    if (stat.isDirectory()) {
-      const contents = await fs.readdir(target);
-      if (contents.length > 0 && query.recursive !== "true") {
-        return fail(
-          reply,
-          409,
-          "CONFLICT",
-          `Directory is not empty (${contents.length} entries). Pass recursive=true to delete it and everything inside.`,
-        );
+    // The stat under the lock too: a file removed between the two was a 500.
+    const relative = query.path;
+    return withFileLock(target, async () => {
+      let stat;
+      try {
+        stat = await fs.stat(target);
+      } catch {
+        return fail(reply, 404, "NOT_FOUND", `No such path: ${relative}`);
       }
-      await fs.rm(target, { recursive: true, force: true });
-    } else {
-      // Keep a copy so a delete is recoverable from the revision history.
-      await withFileLock(target, async () => {
+
+      // A non-empty directory needs explicit intent: deleting an episode's
+      // artifacts by accident is not recoverable from here.
+      if (stat.isDirectory()) {
+        const contents = await fs.readdir(target);
+        if (contents.length > 0 && query.recursive !== "true") {
+          return fail(
+            reply,
+            409,
+            "CONFLICT",
+            `Directory is not empty (${contents.length} entries). Pass recursive=true to delete it and everything inside.`,
+          );
+        }
+        await fs.rm(target, { recursive: true, force: true });
+      } else {
+        // Keep a copy so a delete is recoverable from the revision history.
         await recordRevision(levelDir, storeKey(levelDir, target), target, "delete");
         await fs.rm(target);
-      });
-    }
+      }
 
-    return reply.send({ path: query.path, deleted: true });
+      return reply.send({ path: relative, deleted: true });
+    });
   });
 }
