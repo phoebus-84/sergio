@@ -118,6 +118,15 @@ describe("the address file (#203)", () => {
     expect(await readFile(file, "utf-8")).toBe("http://127.0.0.1:1");
   });
 
+  it("a gateway that cannot write it does not start, and leaves nothing listening", async () => {
+    // Its folder is a file: the address cannot be written there.
+    await writeFile(join(dir, "run", "blocked"), "");
+    const config = configWith(0, join(dir, "run", "blocked", "gateway.address"));
+    const gateway = await createGateway(config, resolveToken(config.token));
+    await expect(gateway.start()).rejects.toThrow();
+    expect(gateway.app.server.listening).toBe(false);
+  });
+
   it("is resolved against the configuration's folder, as the other paths are", () => {
     const config = resolveConfigPaths({ ...configWith(0), addressFile: "run/gateway.address" }, dir);
     expect(config.addressFile).toBe(join(dir, "run", "gateway.address"));

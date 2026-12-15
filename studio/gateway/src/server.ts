@@ -430,7 +430,16 @@ export async function createGateway(
       // object, and read it when they start an agent.
       gateway.url = agentGatewayUrl(config.host, boundPort(app));
       if (config.addressFile) {
-        writeAddressFile(config.addressFile, gateway.url);
+        try {
+          writeAddressFile(config.addressFile, gateway.url);
+        } catch (err) {
+          // A program that waits for the file would wait for good, and the
+          // port would be held by a gateway nobody can find: it does not
+          // start. What start() started is stopped, and the error said.
+          await watcher.stop();
+          await app.close();
+          throw err;
+        }
         writtenAddress = gateway.url;
       }
       return addr;

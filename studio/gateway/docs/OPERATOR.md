@@ -29,8 +29,10 @@ listens, it writes `http://127.0.0.1:<port>` there, the port it bound,
 owner-only (`0600`) and whole (written beside it and renamed over it), and
 removes it when it stops, unless another gateway has written its own
 address there since. A file left by a gateway that was killed names a port
-nothing may listen on: ask its `/health` before trusting it. The agents the
-gateway starts are given the same address in `AVG_GATEWAY_URL`.
+nothing may listen on: ask its `/health` before trusting it. A gateway that
+cannot write the file does not start: it stops listening and exits with the
+error. The agents the gateway starts are given the same address in
+`AVG_GATEWAY_URL`.
 
 ## Configuration
 
