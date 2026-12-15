@@ -123,6 +123,16 @@ export function resolveInside(levelDir: string, relative: string): string | null
   return resolved;
 }
 
+/**
+ * A resolved path as the revision store keys it: relative to the level,
+ * forward-slashed. One spelling for one file, however the caller wrote it:
+ * the store used to take the path as sent, so `x/../../<level>/a.md` kept its
+ * history in a folder among the level's own files (#241).
+ */
+export function storeKey(levelDir: string, target: string): string {
+  return path.relative(path.resolve(levelDir), target).split(path.sep).join("/");
+}
+
 const fail = (reply: FastifyReply, status: number, error: string, message: string) =>
   reply.status(status).send({ error, message, correlationId: randomUUID() });
 
@@ -400,7 +410,7 @@ export function registerWorkspaceFileRoutes(
     }
 
     if (await isDirectory(target)) return notAFile(reply, body.path);
-    const previous = await recordRevision(levelDir, body.path, target, "edit");
+    const previous = await recordRevision(levelDir, storeKey(levelDir, target), target, "edit");
     const content = Buffer.from(body.content ?? "", "utf-8");
     if (!(await writeFileAt(target, content))) return notAFile(reply, body.path);
 
@@ -422,13 +432,16 @@ export function registerWorkspaceFileRoutes(
     if (!query?.path) return fail(reply, 400, "BAD_REQUEST", "path is required");
 
     const levelDir = dirFor(request);
-    if (!resolveInside(levelDir, query.path)) {
+    const target = resolveInside(levelDir, query.path);
+    if (!target) {
       return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
     }
+    const key = storeKey(levelDir, target);
+    if (!key) return notAFile(reply, query.path);
 
     // With `id`, return that version's bytes rather than the list.
     if (query.id) {
-      const content = await readRevision(levelDir, query.path, query.id);
+      const content = await readRevision(levelDir, key, query.id);
       if (content === null) {
         return fail(reply, 404, "NOT_FOUND", `No such revision: ${query.id}`);
       }
@@ -439,7 +452,7 @@ export function registerWorkspaceFileRoutes(
 
     return reply.send({
       path: query.path,
-      revisions: await listRevisions(levelDir, query.path),
+      revisions: await listRevisions(levelDir, key),
     });
   });
 
@@ -458,7 +471,8 @@ export function registerWorkspaceFileRoutes(
     const target = resolveInside(levelDir, body.path);
     if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
 
-    const result = await restoreRevision(levelDir, body.path, target, body.id);
+    if (target === path.resolve(levelDir)) return notAFile(reply, body.path);
+    const result = await restoreRevision(levelDir, storeKey(levelDir, target), target, body.id);
     if (!result) return fail(reply, 404, "NOT_FOUND", `No such revision: ${body.id}`);
 
     // The pre-restore content is itself kept, so this is undoable.
@@ -504,7 +518,7 @@ export function registerWorkspaceFileRoutes(
       await fs.rm(target, { recursive: true, force: true });
     } else {
       // Keep a copy so a delete is recoverable from the revision history.
-      await recordRevision(levelDir, query.path, target, "delete");
+      await recordRevision(levelDir, storeKey(levelDir, target), target, "delete");
       await fs.rm(target);
     }
 

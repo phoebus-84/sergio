@@ -490,4 +490,27 @@ describe("file revisions", () => {
       }
     });
   });
+
+  it("keeps a file's earlier contents under one spelling of its path (#241)", async () => {
+    // Out of the level by `..` and back in by its own name: the same file.
+    const odd = "x/../../acme/notes/a.md";
+    await write("notes/a.md", "one");
+    await write(odd, "two");
+    await write(odd, "three");
+
+    expect(await fs.readFile(join(TMP2, "acme", "notes", "a.md"), "utf-8")).toBe("three");
+    // Nothing of the history lands among the channel's own files.
+    await expect(fs.stat(join(TMP2, "acme", "acme"))).rejects.toThrow();
+    const listed = await (await fetch(`${ch()}/files?recursive=true`, { headers: auth() })).json();
+    expect(listed.entries.map((e: any) => e.path).filter((p: string) => p.startsWith("acme"))).toEqual([]);
+
+    const plain = await revisions("notes/a.md");
+    expect(plain).toHaveLength(2);
+    expect(await revisions(odd)).toEqual(plain);
+    const restored = await fetch(`${ch()}/revisions/restore`, {
+      method: "POST", headers: json(), body: JSON.stringify({ path: "notes/./a.md", id: plain[1].id }),
+    });
+    expect(restored.status).toBe(200);
+    expect(await fs.readFile(join(TMP2, "acme", "notes", "a.md"), "utf-8")).toBe("one");
+  });
 });
