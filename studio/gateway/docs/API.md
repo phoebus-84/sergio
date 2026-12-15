@@ -152,7 +152,10 @@ parts.
 `file-changed` says what is at its `path` when it is said (#231):
 `change` is `written` (with `entry`, `file` or `folder`) or `removed`, and
 `unit` is the key of the unit the path is in, absent outside every unit.
-Changes of one path within half a second are one event.
+Changes of one path within half a second are one event. A file replaced by
+a rename (an atomic save, as `PUT …/file/*` makes) goes on being heard
+(#240): on Linux the gateway watches each folder of the library, on macOS
+and Windows the system watches the tree.
 `render.progress` names in `data.unit` the unit being rendered as a person
 names it (`film/scene`), which is a unit under the one asked for during a
 cascade.

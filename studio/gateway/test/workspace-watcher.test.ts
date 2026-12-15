@@ -1,8 +1,10 @@
 // What the library's watcher says of a path that changed (#231): whether it
-// was written or removed, a file or a folder, and the unit it belongs to.
+// was written or removed, a file or a folder, and the unit it belongs to; and
+// that it goes on saying it of a file once that file was replaced by a
+// rename, as an atomic save does (#240).
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
@@ -77,5 +79,41 @@ describe("the library's watcher", () => {
     writeFileSync(join(root, "lessons/series/physics/notes.md"), "a series'");
     const outside = await heard("lessons/series/physics/notes.md", "written");
     expect(outside.data.unit).toBeUndefined();
+  });
+
+  it("goes on hearing a file after it was replaced by a rename (#240)", async () => {
+    const script = join(root, "lessons/series/physics/episodes/tides/artifacts/script.md");
+    const path = "lessons/series/physics/episodes/tides/artifacts/script.md";
+    writeFileSync(script, "first");
+    await heard(path, "written");
+
+    // An atomic save: a new file beside it, renamed over it.
+    writeFileSync(`${script}.tmp`, "second");
+    renameSync(`${script}.tmp`, script);
+    await heard(path, "written");
+
+    // Written again in place, and again by a rename: each is heard.
+    writeFileSync(script, "third");
+    await heard(path, "written");
+    writeFileSync(`${script}.tmp`, "fourth");
+    renameSync(`${script}.tmp`, script);
+    await heard(path, "written");
+    writeFileSync(script, "fifth");
+    await heard(path, "written");
+  });
+
+  it("hears what is written in a folder made after it started, and after the folder is replaced", async () => {
+    const shots = join(root, "tide/scenes/010-shore/shots");
+    mkdirSync(join(shots, "020-sea", "artifacts"), { recursive: true });
+    await heard("tide/scenes/010-shore/shots/020-sea", "written");
+    writeFileSync(join(shots, "020-sea/artifacts/notes.md"), "new");
+    await heard("tide/scenes/010-shore/shots/020-sea/artifacts/notes.md", "written");
+
+    rmSync(join(shots, "020-sea"), { recursive: true });
+    await heard("tide/scenes/010-shore/shots/020-sea", "removed");
+    mkdirSync(join(shots, "020-sea"));
+    await heard("tide/scenes/010-shore/shots/020-sea", "written");
+    writeFileSync(join(shots, "020-sea/notes.md"), "again");
+    await heard("tide/scenes/010-shore/shots/020-sea/notes.md", "written");
   });
 });
