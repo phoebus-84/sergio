@@ -299,7 +299,13 @@ no revision (it was refused 409, "at revision undefined").
 
 A render reports over the event stream as `render.started`,
 `render.progress`, `render.completed` and `render.failed`; an edit as
-`cut.changed`. `render.completed` and a unit's render pointers in the tree
+`cut.changed` (`unit`, `revision`, `previousRevision`, `by`, `change`): `by`
+is whose credential wrote the cut through the gateway, `human` for the
+operator's key and `agent` for the gateway's token, with `change` `edit` or
+`assemble`; `file` when another process wrote it (the agent's tools, the
+CLI), with no `change` (#229). It was `person` for every edit through the
+gateway and `assemble` for every assembly, whoever asked: a client that
+read `by` reads `change` for how, and `by` for who. `render.completed` and a unit's render pointers in the tree
 (`status.final`, `status.preview`) carry `frames`, `durationSeconds` and,
 for a render made since #245, `fps`, `width` and `height`; a pointer written
 before has none of the three. A refusal carries `{ error, message, problems }`, each problem

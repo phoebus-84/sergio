@@ -153,7 +153,8 @@ describe("film routes", () => {
     ] } });
     expect(first.statusCode).toBe(200);
     expect(first.json()).toMatchObject({ cut: { revision: 1 }, status: { state: "not-rendered" } });
-    expect(events.at(-1)).toMatchObject({ type: "cut.changed", episodeSlug: "tide/010-shore/010-sky", data: { by: "person" } });
+    // Sent with no operator key, the edit is the agent's: who wrote it is the credential, not a constant (#229).
+    expect(events.at(-1)).toMatchObject({ type: "cut.changed", episodeSlug: "tide/010-shore/010-sky", data: { by: "agent", change: "edit" } });
 
     const cut = first.json().cut;
     cut.tracks[0].clips[0].duration = 48;

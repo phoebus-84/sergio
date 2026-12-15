@@ -299,7 +299,8 @@
         "unit": "lighthouse/010-shore/020-close",
         "revision": 4,
         "previousRevision": 3,
-        "by": "person"
+        "by": "human",
+        "change": "edit"
       },
       "episodeSlug": "lighthouse/010-shore/020-close"
     },
@@ -312,7 +313,9 @@
       "data": {
         "unit": "lighthouse/_/_",
         "revision": 1,
-        "by": "assemble"
+        "previousRevision": 0,
+        "by": "agent",
+        "change": "assemble"
       },
       "episodeSlug": "lighthouse/_/_"
     },

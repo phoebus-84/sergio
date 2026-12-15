@@ -466,7 +466,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       else if (body.cut) written = writeCut(root, ref, body.cut, { expectedRevision: body.expectedRevision });
       else return reply.status(400).send({ error: "bad-input", message: "give cut or ops" });
       await journalCut(request, ref, "edit", written);
-      publish("cut.changed", ref, { by: "person", revision: written.revision, previousRevision: body.expectedRevision });
+      // Who wrote it is the request's credential, not a constant (#229).
+      publish("cut.changed", ref, { by: originOf(request), change: "edit", revision: written.revision, previousRevision: written.revision - 1 });
       return cutView(ref);
     } catch (error) {
       return sendError(reply, error);
@@ -488,7 +489,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       }
       const result = await assembleCut(root, ref, body as CutAssemble);
       await journalCut(request, ref, "assemble", result.cut);
-      publish("cut.changed", ref, { by: "assemble", revision: result.cut.revision });
+      publish("cut.changed", ref, { by: originOf(request), change: "assemble", revision: result.cut.revision, previousRevision: result.cut.revision - 1 });
       const answer: CutAssembled = { ...cutView(ref), notes: result.notes };
       return answer;
     } catch (error) {

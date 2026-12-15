@@ -235,3 +235,17 @@ describe("a file changed through the gateway is journaled in the unit whose fold
     expect(logs.join("\n")).toMatch(/file-changed of tide\/010-shore\/010-sky could not be appended to its journal: the change stands/);
   });
 });
+
+describe("cut.changed says whose credential wrote the cut (#229)", () => {
+  it("is human for the operator's key and agent for the gateway's token, and says how", async () => {
+    const { app, events } = await gateway();
+    await app.inject({ method: "PUT", url: `${SHOT}/cut`, headers: OPERATOR, payload: { ops: [clip("a")], expectedRevision: 0 } });
+    await app.inject({ method: "PUT", url: `${SHOT}/cut`, payload: { ops: [clip("b")], expectedRevision: 1 } });
+    await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/_/cut/assemble", headers: OPERATOR, payload: {} });
+    expect(events.filter((e) => e.type === "cut.changed").map((e) => e.data)).toEqual([
+      { unit: "tide/010-shore/010-sky", revision: 1, previousRevision: 0, by: "human", change: "edit" },
+      { unit: "tide/010-shore/010-sky", revision: 2, previousRevision: 1, by: "agent", change: "edit" },
+      { unit: "tide/010-shore/_", revision: 1, previousRevision: 0, by: "human", change: "assemble" },
+    ]);
+  });
+});

@@ -46,6 +46,10 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
 - **Who.** `origin` is `human` for a request made with the operator's key and `agent`
   for one made with the gateway's token, never a constant; the line's `actor`, who
   wrote it, is `human` or `gateway` accordingly, as a render's is.
+- **`cut.changed` says who the same way.** Its `by` is `human` or `agent` from the
+  credential when the gateway wrote the cut, with `change` (`edit` or `assemble`), and
+  `file` when another process did. It was `person` for every edit and `assemble` for
+  every assembly, whoever asked.
 - **Where a line about a file goes.** In the journal of the unit whose folder is the
   level of the route: an episode; a film, a scene or a shot, however the route names it
   (`/api/channels/<film>` is the film, `…/series/<scene>` the scene). A channel's and a

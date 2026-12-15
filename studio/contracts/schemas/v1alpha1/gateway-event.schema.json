@@ -475,7 +475,7 @@
         "revision",
         "by"
       ],
-      "description": "A unit's cut was written: by a person through the gateway, by an assembly, or by another process (`file`, read from the file that changed).",
+      "description": "A unit's cut was written: through the gateway, on the credential `by` names, edited or assembled (`change`); or by another process (`file`, read from the file that changed).",
       "properties": {
         "unit": {
           "$ref": "agent-session.schema.json#/$defs/UnitKey"
@@ -488,17 +488,29 @@
         "previousRevision": {
           "type": "integer",
           "minimum": 0,
-          "description": "The revision it was written on (`person`), or the one this gateway last said (`file`); absent when not known."
+          "description": "The revision it was written on (through the gateway), or the one this gateway last said (`file`); absent when not known."
         },
         "by": {
           "type": "string",
           "enum": [
-            "person",
-            "assemble",
+            "human",
+            "agent",
             "file"
-          ]
+          ],
+          "description": "Whose credential wrote it through the gateway (#229, ADR-0070): `human` the operator's key, `agent` the gateway's token; `file` when another process wrote it (the agent's tools, the CLI). It was `person` for every edit through the gateway and `assemble` for every assembly, whoever asked."
+        },
+        "change": {
+          "type": "string",
+          "enum": [
+            "edit",
+            "assemble"
+          ],
+          "description": "How the gateway wrote it: an edit of the cut, or an assembly from what is under the unit. Absent with `by: \"file\"`."
         }
-      }
+      },
+      "if": { "properties": { "by": { "const": "file" } } },
+      "then": { "properties": { "change": false } },
+      "else": { "properties": { "change": true }, "required": ["change"] }
     },
     "UnitChangedData": {
       "type": "object",

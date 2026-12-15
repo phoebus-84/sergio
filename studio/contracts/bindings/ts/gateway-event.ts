@@ -119,9 +119,12 @@ export interface CutChangedData {
   unit: UnitKey;
   /** The cut's revision now. */
   revision: number;
-  /** The revision it was written on (`person`), or the one this gateway last said (`file`); absent when not known. */
+  /** The revision it was written on (through the gateway), or the one this gateway last said (`file`); absent when not known. */
   previousRevision?: number;
-  by: "person" | "assemble" | "file";
+  /** Whose credential wrote it through the gateway (#229, ADR-0070): `human` the operator's key, `agent` the gateway's token; `file` when another process wrote it (the agent's tools, the CLI). It was `person` for every edit through the gateway and `assemble` for every assembly, whoever asked. */
+  by: "human" | "agent" | "file";
+  /** How the gateway wrote it: an edit of the cut, or an assembly from what is under the unit. Absent with `by: "file"`. */
+  change?: "edit" | "assemble";
 }
 
 export interface UnitChangedData {
