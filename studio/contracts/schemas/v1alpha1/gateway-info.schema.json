@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/gateway-info.schema.json",
   "title": "What the gateway is, and how its parts are",
-  "description": "The answers of `GET /` and `GET /health` (ADR-0063, #185): what a client reads when it starts an engine, to refuse one of another release or other contracts, and to show how its parts are. Both are built by the gateway: closed.",
+  "description": "The answers of `GET /` and `GET /health` (ADR-0063, #185): what a client reads when it starts an engine, to refuse one of another release or other contracts, and to show how its parts are; and of `GET /api/keys` and `POST /api/keys/{provider}/check` (#238): which providers' keys the engine reads, whether each is set, and whether a provider accepts its key. All are built by the gateway: closed.",
   "$defs": {
     "EngineVersion": {
       "type": "object",
@@ -87,7 +87,57 @@
         "gateway": { "$ref": "#/$defs/ComponentHealth" },
         "runtime": { "$ref": "#/$defs/ComponentHealth", "description": "The pipeline runtime: `ready` when it answers, its detail naming its release and what its doctor finds in the library." },
         "pi": { "$ref": "#/$defs/ComponentHealth", "description": "The agent the gateway runs." },
-        "adapter": { "$ref": "#/$defs/ComponentHealth", "description": "The providers the stages call: fal, the speech worker, ffmpeg." }
+        "adapter": { "$ref": "#/$defs/ComponentHealth", "description": "The providers the stages call: fal, the speech worker, ffmpeg. Of fal it says whether its key is set, never whether fal accepts it: /health sends no key anywhere (#238); POST /api/keys/fal/check asks." }
+      }
+    },
+    "ProviderKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "provider", "purpose", "set", "source", "checkable"],
+      "description": "One key the engine reads: its name, never its value, nor a part or a length of one.",
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$", "description": "The environment variable." },
+        "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "Whose key it is." },
+        "purpose": { "type": "string", "minLength": 1, "description": "What the engine does with it, for a person to read." },
+        "set": { "type": "boolean", "description": "Whether the agent the gateway starts has the key, not empty: in the gateway's environment, which the agent inherits, or, for a key the agent also reads from a file (ENV_FILE_KEY_NAMES), in the .env SERGIO_ENV_FILE names (the checkout's, else the library's), read as the agent reads it." },
+        "source": { "oneOf": [{ "enum": ["environment", "env-file"] }, { "type": "null" }], "description": "Where the agent finds the key: its environment, which it reads first, or the .env file; null when it is not set." },
+        "checkable": { "type": "boolean", "description": "Whether POST /api/keys/{provider}/check can ask the provider whether it accepts the key: true only for a provider with a request that checks a key without doing work." }
+      }
+    },
+    "ProviderKeys": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["keys"],
+      "description": "GET /api/keys, which needs the token: every key the engine reads, in one list kept in @studio/contracts/src/provider-keys.mjs.",
+      "properties": {
+        "keys": { "type": "array", "items": { "$ref": "#/$defs/ProviderKey" } }
+      }
+    },
+    "ProviderKeyCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "key", "result", "detail", "checkedAt", "keptUntil"],
+      "description": "POST /api/keys/{provider}/check, which needs the token: whether the provider accepts the key the engine has for it. A result the provider gave is kept, and answered again without asking, until `keptUntil`; a changed key is asked again. A provider of no key the engine reads is answered 404.",
+      "properties": {
+        "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        "key": {
+          "oneOf": [{ "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" }, { "type": "null" }],
+          "description": "The name of the key that was checked; null when none of the provider's keys is set, or when nothing was checked."
+        },
+        "result": {
+          "type": "string",
+          "enum": ["accepted", "refused", "account", "unset", "unreachable", "uncheckable"],
+          "description": "`accepted`: the provider took the key. `refused`: it does not know it. `account`: it knows it but refuses to work for it (a locked account, no balance). `unset`: no key to check. `unreachable`: the provider did not answer, or answered something else; not kept. `uncheckable`: the provider offers no request that checks a key without doing work, so nothing can be said and nothing was sent."
+        },
+        "detail": { "type": "string", "minLength": 1, "description": "Why, for a person to read: the provider's own words when it gave some. Never the key." },
+        "checkedAt": {
+          "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }],
+          "description": "When the provider was asked; null when it was not."
+        },
+        "keptUntil": {
+          "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }],
+          "description": "Until when this result is answered without asking again; null when it is not kept."
+        }
       }
     }
   }

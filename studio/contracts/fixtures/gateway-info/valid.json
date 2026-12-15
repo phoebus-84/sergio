@@ -43,8 +43,27 @@
       "adapter": { "status": "unknown", "detail": "3 providers", "lastChecked": "2026-12-15T10:00:00.000Z" }
     }
   ],
+  "ProviderKeys": [
+    {
+      "keys": [
+        { "name": "FAL_KEY", "provider": "fal", "purpose": "Images, video, 3D models, rigs and motion generated on fal.ai", "set": true, "source": "environment", "checkable": true },
+        { "name": "ELEVENLABS_API_KEY", "provider": "elevenlabs", "purpose": "Speech synthesised by ElevenLabs, and the words of a take aligned by it", "set": false, "source": null, "checkable": false }
+      ]
+    },
+    { "keys": [] }
+  ],
+  "ProviderKeyCheck": [
+    { "provider": "fal", "key": "FAL_KEY", "result": "accepted", "detail": "fal took the key: an empty request was refused for its input, after the key", "checkedAt": "2026-12-15T10:00:00.000Z", "keptUntil": "2026-12-15T10:10:00.000Z" },
+    { "provider": "fal", "key": "FAL_KEY", "result": "account", "detail": "User is locked. Reason: TOP_UP.", "checkedAt": "2026-12-15T10:00:00.000Z", "keptUntil": "2026-12-15T10:10:00.000Z" },
+    { "provider": "fal", "key": null, "result": "unset", "detail": "No key of fal is set: FAL_KEY, FAL_API_KEY", "checkedAt": null, "keptUntil": null },
+    { "provider": "fal", "key": "FAL_KEY", "result": "unreachable", "detail": "fal did not answer: connect ETIMEDOUT", "checkedAt": "2026-12-15T10:00:00.000Z", "keptUntil": null },
+    { "provider": "elevenlabs", "key": null, "result": "uncheckable", "detail": "The engine makes no request of elevenlabs that checks a key without doing work: nothing can be said of the key", "checkedAt": null, "keptUntil": null }
+  ],
   "ComponentHealth": [
     { "status": "ready", "lastChecked": "2026-12-15T10:00:00.000Z" },
     { "status": "down", "detail": "Connection refused", "lastChecked": "2026-12-15T10:00:00.000Z" }
+  ],
+  "ProviderKey": [
+    { "name": "MAPILLARY_TOKEN", "provider": "mapillary", "purpose": "Street-level pictures and sequences from Mapillary", "set": false, "source": null, "checkable": false }
   ]
 }

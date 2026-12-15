@@ -34,9 +34,8 @@ export async function main(configPath?: string, options: { relativeTo?: string }
   // 4. Create & start server
   const gateway = await createGateway(config, token);
   const addr = await gateway.start();
-  console.error(`[gateway] Listening on ${addr}`);
-  console.error(`[gateway] Health: http://${addr}/health`);
-  console.error(`[gateway] Docs:  http://${addr}/docs`);
+  for (const line of startBanner(addr)) console.error(line);
+  if (config.addressFile) console.error(`[gateway] Address written to ${config.addressFile}`);
 
   // Graceful shutdown
   const shutdown = async (signal: string) => {
@@ -47,4 +46,13 @@ export async function main(configPath?: string, options: { relativeTo?: string }
 
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
+}
+
+/** What the gateway prints once it listens: `addr` is its address, scheme included. */
+export function startBanner(addr: string): string[] {
+  return [
+    `[gateway] Listening on ${addr}`,
+    `[gateway] Health: ${addr}/health`,
+    `[gateway] Docs:   ${addr}/docs`,
+  ];
 }

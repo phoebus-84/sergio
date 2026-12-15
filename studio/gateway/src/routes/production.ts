@@ -667,30 +667,10 @@ export function registerProductionRoutes(
   });
 
   // ── Staleness ─────────────────────────────────────────────────────────────
-  app.get("/api/channels/:channel/series/:series/episodes/:episode/staleness", {
-    schema: {
-      description: "Check which artifacts are stale.",
-      tags: ["production"],
-      params: {
-        type: "object",
-        required: ["channel", "series", "episode"],
-        properties: {
-          channel: { type: "string" },
-          series: { type: "string" },
-          episode: { type: "string" },
-        },
-      },
-    },
-  }, async () => {
-    // Staleness is derived from the status projection
-    // For MVP, return a basic structure
-    return {
-      stale: [] as string[],
-      affected: [] as string[],
-      staleCount: 0,
-      affectedCount: 0,
-    };
-  });
+  // There is no staleness route (#212). One answered `stale: []` for every
+  // unit, whatever its stages were. Which stages are stale, and why, is the
+  // status route's (`state: "stale"`, `stateReason`); a selected take whose
+  // files drifted is the takes route's (`drifted`).
 
   // ── Rerun plan ────────────────────────────────────────────────────────────
   app.post("/api/channels/:channel/series/:series/episodes/:episode/rerun-plan", {

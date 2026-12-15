@@ -44,8 +44,8 @@ describe("serving binary artifacts", () => {
     const config = loadConfig();
     config.port = 0;
     config.host = "127.0.0.1";
-    // Outside the library: /library/ is served without authentication, and
-    // createGateway refuses a credential file inside it (avg-qr4.3, M6).
+    // Outside the library: createGateway refuses a credential file inside it
+    // (avg-qr4.3, M6), whose files /library/ serves to the agent's token.
     config.token.file = join(`${TMP}.keys`, "token");
     // Alongside the token file, or `createGateway` resolves the operator key
     // at its default `.operator-key` and writes it into studio/gateway/.

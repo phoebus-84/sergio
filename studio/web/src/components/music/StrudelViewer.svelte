@@ -17,7 +17,7 @@
   import { getGatewayClient } from "$lib/gateway.svelte.ts";
   import { player } from "$lib/strudel-player.svelte.ts";
   import {
-    DEFAULT_RENDER_FORM, inLevel, musicWorkspace, pianoRoll, renderRequest, rollPage,
+    DEFAULT_RENDER_FORM, musicWorkspace, pianoRoll, renderRequest, rollPage,
     type MusicAnswer, type MusicRenderEntry, type PieceNote, type RenderForm,
   } from "$lib/music";
   import TextViewer from "../viewers/TextViewer.svelte";
@@ -114,8 +114,9 @@
   // ── Playing ─────────────────────────────────────────────────────────────
   function sampleBase(): string | null {
     if (!workspace) return null;
-    const probe = files.mediaUrl(inLevel(workspace.within, "_"));
-    return probe ? probe.slice(0, -1) : null;
+    // Unsigned: Strudel fetches each sample by this base and a name the
+    // piece says, and the player gives those fetches the studio's header (#221).
+    return files.libraryFolderUrl(workspace.within);
   }
 
   async function evaluate(play: boolean) {

@@ -6,6 +6,7 @@
  * projection the gateway adds around them.
  */
 
+import { unitName } from "@studio/contracts/src/unit-title.mjs";
 import type { FilmManifest, ManifestProblem, SceneManifest, ShotManifest } from "@studio/contracts/src/film.mjs";
 import type { CutProblem, CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 
@@ -51,6 +52,10 @@ export interface UnitNode<M> {
   /** `film/scene/shot`, with `_` for the level itself. */
   key: string;
   slug: string;
+  /**
+   * The name the studio shows: the manifest's title, else the slug. The
+   * gateway answers null for a unit with no title; nameUnits names it (#207).
+   */
   title: string;
   path: string;
   manifest: M | null;
@@ -160,4 +165,17 @@ export function unitPath(unit: { film: string; scene: string; shot: string }): s
 
 export function unitKey(unit: { film: string; scene: string; shot: string }): string {
   return `${unit.film}/${unit.scene}/${unit.shot}`;
+}
+
+/**
+ * A film's tree as the studio shows it: each unit the gateway answers
+ * `title: null` for, because its manifest has none, named by its slug, by
+ * the contracts' one rule (#207).
+ */
+export function nameUnits(tree: FilmTree): FilmTree {
+  return {
+    ...tree,
+    title: unitName(tree),
+    scenes: tree.scenes.map((scene) => ({ ...scene, title: unitName(scene), shots: scene.shots.map((shot) => ({ ...shot, title: unitName(shot) })) })),
+  };
 }

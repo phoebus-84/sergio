@@ -33,7 +33,7 @@ describe("FileSystemWorkspaceService", () => {
     const summaries = await workspace.listSeries("wordless-comedy");
     const episodes = await workspace.listEpisodes("wordless-comedy", "give-me-time");
 
-    expect(summaries).toEqual([{ slug: "give-me-time", title: "Give Me Time", episodeCount: 1 }]);
+    expect(summaries).toEqual([{ slug: "give-me-time", title: null, episodeCount: 1 }]);
     expect(episodes.map((episode) => episode.slug)).toEqual(["the-run-up"]);
   });
 

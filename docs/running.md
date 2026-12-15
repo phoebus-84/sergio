@@ -1219,6 +1219,9 @@ wrong:
   let the gateway run Claude (below).
 - `adapter: degraded` — a provider whose requirement is unmet. `FAL_KEY` unset
   means `image.generate` is unavailable; nothing is substituted for it.
+  `/health` says only whether the key is set; whether fal takes it is asked
+  with the token, `POST /api/keys/fal/check`, and `GET /api/keys` lists every
+  key the engine reads by name (#238).
 
 Then the browser studio:
 
@@ -1872,9 +1875,9 @@ Without it:
 - `vpr` defaults to `studio/gateway/.operator-key`.
 
 The gateway refuses to start when its token file or operator key file lies
-inside the library root it serves: `/library/` is served without
-authentication, so a credential there is one GET away from anything that can
-reach the port.
+inside the library root it serves: `/library/` serves a file to whoever holds
+the token (or a signature made with it, ADR-0071), the agent included, so the
+operator's key there would be one GET away from the agent.
 
 Those two defaults only agree when the gateway is started from
 `studio/gateway/`. If you start it elsewhere, set `AVG_OPERATOR_KEY_FILE` to

@@ -307,11 +307,12 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     name: "pva_check_staleness",
     label: "Check Staleness",
     description:
-      "Not implemented yet: this endpoint always returns an empty result rather than a computed " +
-      "one. Staleness propagation itself is no longer unbuilt (avg-33r's third landed with " +
-      "avg-qr4.3 — status() and pva_gather_context report state: \"stale\" per stage), but this " +
-      "route was never wired to it. Do not treat an empty result here as evidence that nothing " +
-      "is stale; check pva_gather_context instead.",
+      "Which stages of a unit are stale, each with why: read from the unit's status (GET …/status), " +
+      "where a stage is stale when something it read changed since it ran (a stage upstream re-ran, " +
+      "a pinned source changed) and the change was not accepted. What it does not see: a take whose " +
+      "files changed on disk since it was selected (GET …/takes says `drifted`), and a file changed " +
+      "by hand that no stage or pin records. (#212: the staleness route this called always answered " +
+      "that nothing was stale, and is gone.)",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
@@ -320,13 +321,25 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
         const client = await getClient();
-        const result = await client.fetch(
-          `/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/staleness`,
-        );
-
+        const status = await client.fetch(
+          `/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/status`,
+        ) as { ok?: boolean; error?: { message?: string }; data?: { stages?: { stageId: string; state: string; stateReason?: string }[] } };
+        if (status.ok !== true) {
+          return {
+            content: [{ type: "text", text: `Staleness check failed: ${status.error?.message ?? "the gateway refused the unit's status"}` }],
+            details: {},
+            isError: true as unknown as boolean,
+          };
+        }
+        const stale = (status.data?.stages ?? [])
+          .filter((stage) => stage.state === "stale")
+          .map((stage) => ({ stageId: stage.stageId, reason: stage.stateReason ?? "no reason given" }));
+        const text = stale.length === 0
+          ? "No stage is stale. Not seen here: a selected take whose files drifted (GET …/takes), a file changed by hand that no stage or pin records."
+          : [`${stale.length} stale stage(s):`, ...stale.map((s) => `- ${s.stageId}: ${s.reason}`)].join("\n");
         return {
-          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-          details: { staleness: result },
+          content: [{ type: "text", text }],
+          details: { staleness: { stale } },
         };
       } catch (err) {
         return {

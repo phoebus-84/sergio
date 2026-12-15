@@ -65,6 +65,7 @@ export function resolveConfigPaths(config: Config, dir: string): Config {
     token: { ...config.token, file: resolve(dir, config.token.file) },
     operatorKey: { ...config.operatorKey, file: resolve(dir, config.operatorKey.file) },
     libraryRoots: config.libraryRoots.map((root) => resolve(dir, root)),
+    ...(config.addressFile ? { addressFile: resolve(dir, config.addressFile) } : {}),
   };
 }
 

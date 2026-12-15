@@ -5,7 +5,7 @@ import type { Config } from "./config/schema.js";
 import { registerRoutes } from "./routes/index.js";
 import { EventStreamManager, createEvent, type EventBus } from "./events/bus.js";
 import { PiProcessManager } from "./rpc/process-manager.js";
-import { ClaudeSessionManager } from "./rpc/claude-manager.js";
+import { ClaudeSessionManager, agentEnvFile, resolveRepoRoot } from "./rpc/claude-manager.js";
 import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
@@ -22,11 +22,17 @@ import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
 import * as path from "node:path";
-import { realpathSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { Socket } from "node:net";
 import { registerOpenApiRoute } from "./contract/index.js";
 import { registerErrorHandler } from "./errors/middleware.js";
 import { configureLogging, gatewayLoggerOptions } from "./logging/index.js";
-import { createAuthMiddleware } from "./auth/middleware.js";
+import { createAuthMiddleware, createCredentialMatcher } from "./auth/middleware.js";
+import { createLibrarySigner } from "./auth/library-signature.js";
+import { registerLibraryMount } from "./routes/library.js";
+import { registerProviderKeyRoutes, type ProviderKeyOptions } from "./health/provider-keys.js";
+import { configuredHostNames, hostAllowed } from "./auth/host.js";
+import { ErrorCode, GatewayError } from "./errors/index.js";
 import { resolveOperatorKey } from "./auth/token.js";
 import { OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { createRuntimeClient, type RuntimeClient } from "./runtime/client.js";
@@ -78,6 +84,11 @@ export interface GatewayOptions {
    * names: tests give the Claude backend a scripted query().
    */
   agent?: (context: { libraryRoot: string; bus: EventBus; gateway: AgentGateway }) => AgentSessionManager;
+  /**
+   * How the providers' keys are checked: tests give a stand-in for the
+   * provider, which is never really called from a test (#238).
+   */
+  keys?: ProviderKeyOptions;
 }
 
 /**
@@ -117,6 +128,30 @@ export async function createGateway(
 
   // ── Plugins ──────────────────────────────────────────────────────────────
   await app.register(fastifyWebsocket);
+
+  // ── The name the gateway is called by ──────────────────────────────────
+  // Checked before CORS's hook (which answers a preflight in its own), after
+  // the WebSocket's (which marks an upgrade, so that a refused one has its
+  // socket closed), on every request, public routes and the WebSocket's upgrade
+  // included (#221, ADR-0071): a page whose name was pointed at the
+  // gateway's address is still refused under its own name.
+  const hostNames = configuredHostNames(config.host, config.allowedHosts);
+  app.addHook("onRequest", async (request, reply) => {
+    // A request injected by the gateway's own code or tests (`app.inject`)
+    // came over no socket, and names `localhost:80`: its port is not held to
+    // the bound one. Anything from the network came over a socket.
+    const address = app.server.listening && request.raw.socket instanceof Socket ? app.server.address() : null;
+    const port = address && typeof address === "object" ? address.port : null;
+    if (hostAllowed(request.headers.host, { configured: hostNames, port })) return;
+    request.log.info({ refused: { statusCode: 403, reason: "UNKNOWN_HOST" } }, "Request refused");
+    const refusal = new GatewayError({
+      code: ErrorCode.FORBIDDEN,
+      message: "This gateway does not answer under that name: call it by a loopback name at its port, or one its configuration lists in allowedHosts.",
+      details: { reason: "UNKNOWN_HOST" },
+    });
+    return reply.status(403).send(refusal.toJSON());
+  });
+
   await app.register(fastifyCors, {
     origin: config.allowedOrigins.length > 0 ? config.allowedOrigins : ["http://localhost:5173", "http://localhost:5199"],
     credentials: false,
@@ -153,11 +188,12 @@ export async function createGateway(
   // it matches the `.gateway-token` convention — this only adds the same
   // override the CLI already honours.
   const operatorKeyFile = process.env[OPERATOR_KEY_ENV] || config.operatorKey.file;
-  // /library/ is served without authentication (avg-qr4.3 final review, M6):
-  // a credential file inside it is one unauthenticated GET from anyone who
-  // can reach the port — and from Pi, which is pointed at the library. The
-  // mount also denies dotfiles, but a key named `operator-key` is not one.
-  // Checked BEFORE resolving the operator key, which would create the file.
+  // A credential file inside the library (avg-qr4.3 final review, M6) is
+  // one GET from whoever may read the library's files: the agent, which
+  // holds the token and so can sign any path of it (#221), and Pi, which is
+  // pointed at the library. The mount also refuses dot files, but a key
+  // named `operator-key` is not one. Checked BEFORE resolving the operator
+  // key, which would create the file.
   refuseInsideLibrary(libraryRoot, [
     ...(config.token.preShared ? [] : [{ what: "token file", file: config.token.file }]),
     { what: "operator key file", file: operatorKeyFile },
@@ -166,7 +202,10 @@ export async function createGateway(
   const authMiddleware = createAuthMiddleware(token, operatorKey, config.token.allowDevToken);
 
   const PUBLIC_PATHS = new Set(["/health", "/openapi.json", "/ws"]);
-  const PUBLIC_PREFIXES = ["/library/"];
+  // The library's files take a signed address beside the Authorization
+  // header (#221, ADR-0071): the mount checks either itself, in
+  // routes/library.ts. It is no longer public.
+  const OWN_CREDENTIAL_PREFIXES = ["/library/"];
 
   // Global preHandler: all routes require auth except public paths.
   // This is more reliable than onRoute which has ordering issues with plugins.
@@ -175,8 +214,8 @@ export async function createGateway(
     if (request.method === "OPTIONS") return;
 
     const url = request.url.split("?")[0]!;
-    if (PUBLIC_PATHS.has(url) || PUBLIC_PREFIXES.some((p) => url.startsWith(p))) {
-      return; // public endpoint
+    if (PUBLIC_PATHS.has(url) || OWN_CREDENTIAL_PREFIXES.some((p) => url.startsWith(p))) {
+      return; // public, or checked by the route itself
     }
     await authMiddleware(request, reply);
   });
@@ -210,6 +249,8 @@ export async function createGateway(
   // The agents reach this gateway with its own token: the folders they start
   // in hold none, and a .env may hold an old one (#118).
   const gateway = { url: agentGatewayUrl(config.host, config.port), token };
+  /** The address this gateway wrote to the address file, removed when it stops. */
+  let writtenAddress: string | null = null;
   const piManager: AgentSessionManager = options.agent
     ? options.agent({ libraryRoot, bus: events.bus, gateway })
     : agentBackendFrom() === "claude"
@@ -229,7 +270,10 @@ export async function createGateway(
 
   // ── Adapter bridge health ──────────────────────────────────────────────
   const { AdapterBridge } = await import("./rpc/adapter-bridge.js");
-  const adapterBridge = new AdapterBridge();
+  // The .env the agent reads keys from: what /health and GET /api/keys read
+  // to say which keys it has (#238).
+  const keysEnvFile = options.keys?.envFile ?? (() => agentEnvFile(process.env, resolveRepoRoot(), libraryRoot));
+  const adapterBridge = new AdapterBridge(undefined, undefined, keysEnvFile);
 
   // ── Routes ───────────────────────────────────────────────────────────────
   // Pick workspace service: the real filesystem when this gateway was pointed
@@ -313,21 +357,18 @@ export async function createGateway(
     limits: { fileSize: 512 * 1024 * 1024, files: 20 },
   });
 
-  await app.register(fastifyStatic, {
+  // The library's files, to a signed address or the Authorization header
+  // (#221, ADR-0071). @fastify/static only sends the file the mount has
+  // checked: it serves no route of its own.
+  await app.register(fastifyStatic, { root: libraryRoot, serve: false });
+  registerLibraryMount(app, {
     root: libraryRoot,
-    prefix: "/library/",
-    decorateReply: false,
-    maxAge: 0,  // Disable browser caching — assets regenerate frequently
-    // This mount is public. A dotfile — `.gateway-token`, `.operator-key`,
-    // `.env` — is never media the studio shows, and serving one handed a
-    // credential to anything that could reach the port (avg-qr4.3 final
-    // review, M6). `ignore` answers 404 — covering dot directories too —
-    // rather than `deny`'s 403, which confirms the file exists and logs an
-    // unhandled error for every probe.
-    dotfiles: "ignore",
+    signer: createLibrarySigner(token),
+    principalOf: createCredentialMatcher(token, operatorKey, config.token.allowDevToken),
   });
 
   registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager);
+  registerProviderKeyRoutes(app, { ...options.keys, envFile: keysEnvFile });
   registerEditorRoutes(app, {
     root: libraryRoot,
     bus: events.bus,
@@ -384,6 +425,23 @@ export async function createGateway(
         port: config.port,
       });
       app.log.info(`File watcher started on ${libraryRoot}`);
+      // The agents are given the port the gateway bound, which port 0 leaves
+      // to the system: they were told port 0 (#203). The managers hold this
+      // object, and read it when they start an agent.
+      gateway.url = agentGatewayUrl(config.host, boundPort(app));
+      if (config.addressFile) {
+        try {
+          writeAddressFile(config.addressFile, gateway.url);
+        } catch (err) {
+          // A program that waits for the file would wait for good, and the
+          // port would be held by a gateway nobody can find: it does not
+          // start. What start() started is stopped, and the error said.
+          await watcher.stop();
+          await app.close();
+          throw err;
+        }
+        writtenAddress = gateway.url;
+      }
       return addr;
     },
     stop: async () => {
@@ -401,8 +459,46 @@ export async function createGateway(
       // connection has, and a listener would hold it open.
       await events.end();
       await app.close();
+      if (config.addressFile && writtenAddress) removeAddressFile(config.addressFile, writtenAddress);
+      writtenAddress = null;
     },
   };
+}
+
+/** The port the gateway's server is bound to. */
+function boundPort(app: { server: { address(): unknown } }): number {
+  const address = app.server.address();
+  if (address && typeof address === "object" && "port" in address && typeof address.port === "number") return address.port;
+  throw new Error("The gateway is not listening on a port");
+}
+
+/**
+ * Writes the gateway's address where the configuration says (#203): to a
+ * file beside it first, owner-only, renamed over the old one, so a reader
+ * finds the whole address or the one before it, never a part.
+ */
+function writeAddressFile(file: string, address: string): void {
+  const absolute = path.resolve(file);
+  mkdirSync(path.dirname(absolute), { recursive: true });
+  const partial = `${absolute}.${process.pid}.partial`;
+  try {
+    writeFileSync(partial, address, { mode: 0o600 });
+    // The mode is given when the file is made, and not by a umask.
+    chmodSync(partial, 0o600);
+    renameSync(partial, absolute);
+  } catch (err) {
+    rmSync(partial, { force: true });
+    throw err;
+  }
+}
+
+/** Removes the address file, unless another gateway has written its own address there since. */
+function removeAddressFile(file: string, address: string): void {
+  try {
+    if (readFileSync(file, "utf-8") === address) unlinkSync(file);
+  } catch {
+    // Already gone: nothing to remove.
+  }
 }
 
 /**
@@ -429,7 +525,7 @@ function refuseInsideLibrary(libraryRoot: string, files: { what: string; file: s
     if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
       throw new Error(
         `Refusing to start: the ${what} "${path.resolve(file)}" is inside the library root "${libraryRoot}", ` +
-        `which /library/ serves without authentication. Move it outside the library.`,
+        `whose files /library/ serves to the agent's token. Move it outside the library.`,
       );
     }
   }

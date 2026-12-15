@@ -86,7 +86,7 @@ afterAll(async () => {
 
 describe("an error that carries its own status (#243)", () => {
   it("a range past the end of a render answers 416 RANGE_NOT_SATISFIABLE", async () => {
-    const res = await gateway.app.inject({ method: "GET", url: "/library/tide/output/render.mp4", headers: { range: "bytes=5000-" } });
+    const res = await gateway.app.inject({ method: "GET", url: "/library/tide/output/render.mp4", headers: { ...auth, range: "bytes=5000-" } });
     expect(res.statusCode).toBe(416);
     expect(res.json().error).toBe("RANGE_NOT_SATISFIABLE");
   });

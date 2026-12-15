@@ -5,6 +5,7 @@
  */
 
 import { getGatewayClient } from "./gateway.svelte.ts";
+import { libraryUrl } from "./library-signing.svelte.ts";
 
 export class FilmApiError extends Error {
   constructor(
@@ -40,7 +41,11 @@ export async function filmApi<T>(path: string, init: { method?: string; body?: u
   return body as T;
 }
 
-/** A path the gateway serves, as a URL the browser can load. */
+/**
+ * A path the gateway serves, as a URL the browser can load. A library path
+ * (`/library/…`) is signed for an element that cannot send a header (#221):
+ * null until its signature comes, then drawn again (library-signing.svelte.ts).
+ */
 export function gatewayUrl(path: string | null | undefined): string | null {
-  return path ? `${getGatewayClient().baseUrl}${path}` : null;
+  return libraryUrl(path);
 }

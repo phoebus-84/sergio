@@ -22,6 +22,7 @@ export const LIBRARY_ROUTES = Object.freeze({
   "GET /api/films": "FilmList",
   "GET /api/films/:film/tree": "FilmTree",
   "GET /api/films/:film/reviews/waiting": "ReviewsWaiting",
+  "POST /api/library/signatures": "LibrarySignatures",
 });
 
 /** The definitions that are a route's whole answer. */

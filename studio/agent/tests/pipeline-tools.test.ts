@@ -65,11 +65,12 @@ describe("pipeline tools", () => {
     expect(literals).not.toContain("rerun-affected");
   });
 
-  it("pva_check_staleness says staleness is unimplemented, not that the result is authoritative", () => {
+  it("pva_check_staleness says it reads the stages' state from status, and what it does not see (#212)", () => {
     const byName = register();
     const tool = byName.get("pva_check_staleness");
-    expect(tool.description).toMatch(/not implemented/i);
-    expect(tool.description).toMatch(/avg-33r/);
+    expect(tool.description).not.toMatch(/not implemented/i);
+    expect(tool.description).toMatch(/status/);
+    expect(tool.description).toMatch(/\/takes/);
   });
 
   it("pva_run_stage and pva_run_pipeline no longer claim they run every stage", () => {
@@ -125,6 +126,51 @@ describe("pipeline tools — wire calls", () => {
     const url = new URL(fetchMock.mock.calls[0][0]);
     expect(url.pathname).toBe("/api/channels/chan/series/ser/episodes/ep1/journal");
     expect(Object.fromEntries(url.searchParams)).toEqual({ type: "take-selected", limit: "20", before: "evt_01KCAW2Q000000000000000001" });
+  });
+
+  // The staleness route always answered that nothing was stale (#212). It is
+  // gone: the stages' state, stale with why, is the status route's.
+  it("pva_check_staleness reads the status route and names each stale stage with why (#212)", async () => {
+    const fetchMock = stubFetch({
+      ok: true,
+      data: {
+        pipeline: "narrated", source: "journal",
+        stages: [
+          { stageId: "script", name: "Script", status: "completed", state: "completed", dependsOn: [] },
+          { stageId: "narration", name: "Narration", status: "completed", state: "stale", stateReason: "script re-ran since this stage ran", stateReasonCode: "stale", dependsOn: ["script"] },
+          { stageId: "render", name: "Render", status: "completed", state: "stale", stateReason: "narration is stale", stateReasonCode: "stale", dependsOn: ["narration"] },
+        ],
+      },
+    });
+    const tool = register().get("pva_check_staleness");
+
+    const result = await tool.execute("call-1", ref, undefined, vi.fn(), undefined);
+
+    const [url] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/\/api\/channels\/chan\/series\/ser\/episodes\/ep1\/status$/);
+    expect(fetchMock.mock.calls.some(([u]: any[]) => String(u).endsWith("/staleness"))).toBe(false);
+    expect(result.details.staleness).toEqual({
+      stale: [
+        { stageId: "narration", reason: "script re-ran since this stage ran" },
+        { stageId: "render", reason: "narration is stale" },
+      ],
+    });
+    expect(result.content[0].text).toMatch(/2 stale stage\(s\)/);
+    expect(result.content[0].text).toMatch(/narration: script re-ran since this stage ran/);
+  });
+
+  it("pva_check_staleness says nothing is stale only when status says so", async () => {
+    stubFetch({ ok: true, data: { pipeline: "narrated", source: "journal", stages: [{ stageId: "script", name: "Script", status: "completed", state: "completed", dependsOn: [] }] } });
+    const result = await register().get("pva_check_staleness").execute("call-1", ref, undefined, vi.fn(), undefined);
+    expect(result.details.staleness).toEqual({ stale: [] });
+    expect(result.content[0].text).toMatch(/No stage is stale/);
+  });
+
+  it("pva_check_staleness passes on a status the gateway refused", async () => {
+    stubFetch({ ok: false, error: { code: "PIPELINE_INVALID", message: "the pipeline does not parse" } });
+    const result = await register().get("pva_check_staleness").execute("call-1", ref, undefined, vi.fn(), undefined);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/the pipeline does not parse/);
   });
 
   it("pva_claim_stage posts to the claim route with the exact path segments", async () => {

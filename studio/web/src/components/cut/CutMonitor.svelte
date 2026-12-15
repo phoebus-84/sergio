@@ -47,18 +47,23 @@
       const child = unit.scene === "_" ? film.scene(clip.source.unit!) : film.shot(unit.scene, clip.source.unit!);
       if (!child) return { kind: "missing", url: null, why: `there is no ${unit.scene === "_" ? "scene" : "shot"} "${clip.source.unit}"` };
       if (!child.renderUrl) return { kind: "missing", url: null, why: `${child.title} has no render yet` };
+      // Null for a moment while its address is signed (#221).
       return { kind: "video", url: gatewayUrl(child.renderUrl) };
     }
     const path = clip.source.path ?? clip.source.project ?? "";
-    let url: string | null = null;
+    // A clip that names no file has no address: `${unit}/` is no file (#221).
+    if (!path) return { kind: "missing", url: null, why: "the clip names no file" };
+    let libraryPath: string | null;
     if (kind === "project") {
       // Camera originals rarely play in a browser: the footage log has a proxy that does.
       const logged = film.footage.find((entry) => entry.path === path);
-      url = gatewayUrl(logged?.proxyUrl ?? logged?.url ?? (film.tree?.url ? `${film.tree.url}/${path.split("/").map(encodeURIComponent).join("/")}` : null));
+      libraryPath = logged?.proxyUrl ?? logged?.url ?? (film.tree?.url ? `${film.tree.url}/${path.split("/").map(encodeURIComponent).join("/")}` : null);
     } else {
-      url = gatewayUrl(node?.url ? `${node.url}/${path.split("/").map(encodeURIComponent).join("/")}` : null);
+      libraryPath = node?.url ? `${node.url}/${path.split("/").map(encodeURIComponent).join("/")}` : null;
     }
-    if (!url) return { kind: "missing", url: null, why: "the film is not loaded" };
+    if (!libraryPath) return { kind: "missing", url: null, why: "the film is not loaded" };
+    // Null for a moment while its address is signed (#221): the element waits for it.
+    const url = gatewayUrl(libraryPath);
     if (VIDEO.test(path)) return { kind: "video", url };
     if (IMAGE.test(path)) return { kind: "image", url };
     if (AUDIO.test(path)) return { kind: "audio", url };

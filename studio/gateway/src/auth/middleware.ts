@@ -36,6 +36,47 @@ declare module "fastify" {
  * @param allowDevToken Whether to additionally accept "dev-token", as agent.
  */
 export function createAuthMiddleware(token: string, operatorKey: string, allowDevToken = false) {
+  const principalOf = createCredentialMatcher(token, operatorKey, allowDevToken);
+
+  return async function authMiddleware(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<void> {
+    const authHeader = request.headers.authorization;
+
+    if (!authHeader) {
+      reply.status(401).send({
+        error: "UNAUTHORIZED",
+        message:
+          "Missing Authorization header. Provide a Bearer token from the gateway token file.",
+        correlationId: randomUUID(),
+      });
+      return;
+    }
+
+    const principal = principalOf(authHeader);
+
+    if (!principal) {
+      reply.status(401).send({
+        error: "UNAUTHORIZED",
+        message: "Invalid bearer token.",
+        correlationId: randomUUID(),
+      });
+      return;
+    }
+
+    request.isAuthenticated = true;
+    request.principal = principal;
+  };
+}
+
+/**
+ * Which principal an `Authorization` header's value is, or undefined when it
+ * is none of the accepted credentials: the comparison the middleware makes,
+ * also used by the library's mount (#221), which takes the same header
+ * beside a signature in the address.
+ */
+export function createCredentialMatcher(token: string, operatorKey: string, allowDevToken = false): (authorization: string) => "operator" | "agent" | undefined {
   // A shared secret authenticates two different principals only because the
   // gateway looks the presented value up in a map. If the two credentials
   // were equal, both entries would match on the same comparison and there
@@ -54,24 +95,9 @@ export function createAuthMiddleware(token: string, operatorKey: string, allowDe
     ...(allowDevToken ? ([[`Bearer dev-token`, "agent"] as const] as const) : []),
   ]);
 
-  return async function authMiddleware(
-    request: FastifyRequest,
-    reply: FastifyReply,
-  ): Promise<void> {
-    const authHeader = request.headers.authorization;
-
-    if (!authHeader) {
-      reply.status(401).send({
-        error: "UNAUTHORIZED",
-        message:
-          "Missing Authorization header. Provide a Bearer token from the gateway token file.",
-        correlationId: randomUUID(),
-      });
-      return;
-    }
-
+  return (authorization) => {
     let principal: "operator" | "agent" | undefined;
-    const candidate = Buffer.from(authHeader);
+    const candidate = Buffer.from(authorization);
     for (const [expected, who] of accepted) {
       const buf = Buffer.from(expected);
       // Keep scanning after a match rather than returning early: stopping at
@@ -80,17 +106,6 @@ export function createAuthMiddleware(token: string, operatorKey: string, allowDe
       // observer just as surely as an unequal-length short-circuit would.
       if (buf.length === candidate.length && timingSafeEqual(buf, candidate)) principal = who;
     }
-
-    if (!principal) {
-      reply.status(401).send({
-        error: "UNAUTHORIZED",
-        message: "Invalid bearer token.",
-        correlationId: randomUUID(),
-      });
-      return;
-    }
-
-    request.isAuthenticated = true;
-    request.principal = principal;
+    return principal;
   };
 }

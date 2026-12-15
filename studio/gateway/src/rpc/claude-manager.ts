@@ -71,6 +71,18 @@ export const DEFAULT_ALLOWED_TOOLS = ["mcp__pva", "Skill", "Read", "Write", "Edi
 const INHERITED_SESSION_ENV = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"];
 
 /** The repository root, found through the agent package the MCP server ships in. */
+/**
+ * The .env the agent this gateway starts reads keys from (#238): the file
+ * SERGIO_ENV_FILE names, else the checkout's .env when there is one (which
+ * the gateway names for it below), else the .env of the library, the folder
+ * the agent runs in. What GET /api/keys reads to say which keys it has.
+ */
+export function agentEnvFile(env: NodeJS.ProcessEnv, repoRoot: string, libraryRoot: string): string {
+  if (env.SERGIO_ENV_FILE) return resolve(env.SERGIO_ENV_FILE);
+  const checkout = join(repoRoot, ".env");
+  return existsSync(checkout) ? checkout : join(libraryRoot, ".env");
+}
+
 export function resolveRepoRoot(): string {
   const manifest = createRequire(import.meta.url).resolve("@studio/agent/package.json");
   return resolve(dirname(manifest), "..", "..");

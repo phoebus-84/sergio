@@ -15,7 +15,8 @@ clients, the Pi coding agent RPC, and filesystem production state.
 ## Authentication
 
 All endpoints except `/health` and `/openapi.json` require a Bearer token
-in the `Authorization` header:
+(the gateway's token, or the operator's key) in the `Authorization` header;
+a library file takes a signed address instead (below):
 
 ```
 Authorization: Bearer <token>
@@ -28,6 +29,51 @@ WebSocket connections pass the token as a query parameter:
 ```
 ws://127.0.0.1:{port}/ws?token=<token>
 ```
+
+**The name the gateway is called by** (#221, ADR-0071). Every request, the
+public routes, a preflight and the WebSocket's upgrade included, is refused
+`403 FORBIDDEN` with `details.reason: "UNKNOWN_HOST"` unless its `Host` is
+`127.0.0.1`, `localhost` or `[::1]` at the port the gateway bound, the host
+it is bound to when that is a name, or a name of the `allowedHosts` setting
+(`name` at the bound port, `name:port` at that port). This closes a DNS
+rebinding: a page whose own name was pointed at the gateway's address still
+sends its own name.
+
+### The library's files: `GET /library/<path>` (signed address or token)
+
+A file of the library, with `Range` (`206`, `Content-Range`; `416` past its
+end), to a request that carries one of (#221, ADR-0071):
+
+- **a signed address**, for one path until its time, which a `<video>`, an
+  `<img>` or an `<audio>` can carry: `/library/<path>?exp=<unix
+  seconds>&sig=<signature>`. The path signed is the address's, each segment
+  percent-decoded once; the key is `HMAC-SHA256(token,
+  "sergio/library-signature/v1")`, the gateway's token's; the signature is
+  `base64url(HMAC-SHA256(key, exp + "\n" + path))` without padding. A client
+  that holds the token signs itself (`signLibraryPath` in
+  `@studio/contracts/src/library-signature.mjs`; ADR-0071 has a worked
+  example); any other asks the route below;
+- **the token or the operator's key** in the `Authorization` header, for a
+  client that reads a file with `fetch`.
+
+`401 UNAUTHORIZED` without either (the token in the address, `?token=`, is
+none). `403 FORBIDDEN` for a signature that does not open the path
+(`details.reason: "SIGNATURE_INVALID"`), one past its time
+(`"SIGNATURE_EXPIRED"`), one whose `exp` is more than twelve hours ahead
+(`"SIGNATURE_TOO_LONG"`), and for an address with `..`, `.`, an empty segment
+(a doubled or trailing slash) or a slash, a backslash or a NUL inside a
+segment. `404 NOT_FOUND`, once the credential holds, for no such file, a
+folder, a dot file or a file in a dot folder, a link that leads out of the
+library or to a dot file, and a file a disk that folds case found under
+another case than the one signed. The log shows `exp` and hides `sig`.
+
+| Route | Answer |
+|---|---|
+| `POST /api/library/signatures` | `LibrarySignatures` of `library-answers.schema.json`: `{ paths, life? }` in, up to 1000 `/library/…` paths as the answers give them, signed for `life` seconds (3600 unless asked, at most 43200); `{ expires, signed: [{ path, url }] }` out, `url` the path then `?exp=…&sig=…`. A path the mount would serve nothing at refuses the request, `400 BAD_REQUEST` with `details.index`: a client leaves out a path `canonicalLibraryPath` (`@studio/contracts/src/library-signature.mjs`) refuses before it asks, as the web studio does, so one such path does not take its batch down |
+
+The paths the other answers give (`url`, `renderUrl`, `posterUrl`, a
+footage's `url`, a frame's or a render's `url`) are unsigned: a client signs
+the ones it shows.
 
 ## Endpoints
 
@@ -71,6 +117,52 @@ by the gateway's tests (`test/gateway-info.test.ts`); a client holds what it
 receives to them with `validateGatewayInfo` from
 `@studio/contracts/src/gateway-info.mjs`. A part's `detail` is absent when
 there is nothing to say: the gateway's own part has none.
+
+`/health` asks no provider anything, and sends no key anywhere (#238). The
+adapter's fal line says whether `FAL_KEY` (or `FAL_API_KEY`) is set:
+`fal: unknown (FAL_KEY set; not checked here: POST /api/keys/fal/check)`.
+Whether fal takes the key is asked by that route, behind the token.
+
+### The providers' keys (authenticated)
+
+| Route | Answer |
+|---|---|
+| `GET /api/keys` | `ProviderKeys`: every key the engine reads, by name |
+| `POST /api/keys/<provider>/check` | `ProviderKeyCheck`: whether the provider takes the key |
+
+`GET /api/keys` lists each key with its `provider`, its `purpose`, whether
+the agent the gateway starts has it (`set`) and where (`source`), and
+whether it is `checkable`. The agent has a key when the gateway's
+environment, which it inherits, holds it (set there even empty, the agent
+uses that); or, for a key it also reads from a file (FAL_KEY, the archives'
+and Atlas' keys: `ENV_FILE_KEY_NAMES`), when the `.env` it reads holds it:
+the file `SERGIO_ENV_FILE` names, else the checkout's `.env`, else the
+library's, read by the agent's own rule (`parseEnvFile`). The check route
+checks the key the agent will use, from wherever it finds it. It never answers a value, a part of
+one, or a length. The list is one, in `@studio/contracts/src/provider-keys.mjs`,
+which the agent's readers take their names from; a gateway test reads the
+engine's source and fails when a key is read that the list lacks.
+
+`POST /api/keys/<provider>/check` asks one provider. Only fal has a request
+that checks a key and does no work: an empty input, which fal refuses with a
+422 after checking the key and the account, so nothing is generated or
+billed. Its `result`:
+
+- `accepted`: fal takes the key. `refused`: fal does not know it.
+  `account`: fal knows it but will not work for it (a locked account, no
+  balance), with fal's own words in `detail`.
+- `unset`: none of the provider's keys is set; nothing was sent.
+- `unreachable`: fal did not answer, or answered something that says
+  nothing of the key.
+- `uncheckable`: every other provider. Nothing can be said, and nothing is
+  sent: no probe that could spend money is made.
+
+A result fal gave (`accepted`, `refused`, `account`) is kept for **ten
+minutes** (`keptUntil`) and answered again without asking. It is kept under
+a digest of the key it was asked with, held in memory only: a changed key is
+asked again, never answered from the old key's result. `unreachable` is not
+kept. Two asks at once with the same key send one request. A provider that
+reads no key is 404.
 
 ### `GET /` — API Root (authenticated)
 
@@ -256,13 +348,20 @@ gateway's tests hold each route's answer to it, and a client holds what it
 receives to it with `validateLibraryAnswer` from
 `@studio/contracts/src/library-answers.mjs`.
 
+A unit's `title`, in every answer below, is its manifest's (`film.yaml`,
+`scene.yaml`, `shot.yaml`; `channel.json`, `series.json`, `episode.json`), or
+`null` when it has none (#207): a client shows the slug. The listing used to
+answer the slug in words ("First Light") and the film routes the slug, two
+names for one unit; one rule now answers all of them (`unitTitle` in
+`@studio/contracts/src/unit-title.mjs`).
+
 | Route | Answer |
 |---|---|
 | `GET /api/channels` | `ChannelList`: the channels and the films, each with its `kind` |
 | `GET /api/channels/:channel/series` | `SeriesList`: a channel's series, a film's scenes in running order; `404 CHANNEL_NOT_FOUND` for a project that is not there |
 | `GET /api/channels/:channel/series/:series/episodes` | `EpisodeList`: a series' episodes, a scene's shots; `[]` for a series that is not there |
 | `GET /api/channels/:channel/series/:series/episodes/:episode` | `EpisodeDetailAnswer`: an episode or a film's unit in detail; `200 null` for one that is not there |
-| `GET /api/films` | `FilmList`: each film with what of its `film.yaml` the film's schema takes (#202): `title` when it is a non-empty string (else the slug), `logline` when it is a string, `format` when it is a format the schema takes (else `null`). A film whose `film.yaml` breaks its schema is listed all the same, and its tree says what is wrong; the list used to copy the values unchecked, and one such film broke the whole answer's schema |
+| `GET /api/films` | `FilmList`: each film with what of its `film.yaml` the film's schema takes (#202): `title` when it is a non-empty string (else `null`), `logline` when it is a string, `format` when it is a format the schema takes (else `null`). A film whose `film.yaml` breaks its schema is listed all the same, and its tree says what is wrong; the list used to copy the values unchecked, and one such film broke the whole answer's schema |
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
 | `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the stage's last answer when it is a rejection and no work was completed or take selected for the stage since, so the rejection of the work under review, standing through a request asked again with no new work; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
 | `GET /api/films/:film/journal` | `FilmJournal` (#228, #189): `{ film, entries, earlier, unread, malformed }`, the journals of the film, its scenes and its shots as one list, newest first by event id, each entry with `unit`, `level`, `event` and `undo` (below); `limit` 1 to 200, 50 by default; `before` a cursor; `earlier` the oldest entry's cursor when there are older ones, `<id>@<unit>#<offset>`: an entry is its unit, its id and its line, newest first by id, then unit, then line, so a unit copied from another (with its ids) loses and repeats nothing across pages; a bare id asks the entries of a lower id; `unread`, each unit whose journal cannot be read, with the system's reason; `malformed`, each unit with lines that are no event, and how many; `400 BAD_REQUEST` for a query it does not take; `404 UNIT_NOT_FOUND` for a film that is not there |
@@ -809,12 +908,12 @@ Uploads are multipart and capped on their own.
 
 | Code | HTTP | Meaning |
 |------|------|---------|
-| `UNAUTHORIZED` | 401 | Missing or invalid Bearer token |
+| `UNAUTHORIZED` | 401 | Missing or invalid Bearer token; a library file asked without a signed address or a token |
 | `NOT_FOUND` | 404 | Unknown route |
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
 | `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details`; and a stage's approval or rejection whose `reviewOf` no longer names what is there (#215), with `details.stageId`, `details.reviewOf`, `details.currentReviewOf` and `details.attemptNumber` |
-| `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`) |
+| `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
 | `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount |
@@ -848,3 +947,8 @@ Uploads are multipart and capped on their own.
   provider secrets, or unrestricted filesystem access.
 - **Library root confinement.** File access is restricted to configured
   library roots. Symlink traversal is resolved before comparison.
+- **No file without a credential.** `/library/` serves a file to a signed
+  address for that one path until its time, or to the token in the header
+  (ADR-0071); a link out of the library is not followed.
+- **Only under its own names.** A request whose `Host` is not a loopback name
+  at the bound port, nor one `allowedHosts` lists, is refused.

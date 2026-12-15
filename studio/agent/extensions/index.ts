@@ -298,7 +298,7 @@ export default function (pi: ExtensionAPI): void {
     name: "pva_health",
     label: "PVA Health Check",
     description:
-      "Check the health of all configured studio services (library, gateway, TTS worker).",
+      "Check the health of all configured studio services (library, gateway, TTS worker), and list the providers' keys the gateway reads by name and whether each is set: set is not a claim that a provider takes the key.",
     parameters: Type.Object({}),
     async execute(_toolCallId, _params, _signal, _onUpdate, _ctx) {
       const config = await resolveConfig();

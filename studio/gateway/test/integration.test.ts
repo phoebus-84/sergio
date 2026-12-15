@@ -52,8 +52,8 @@ describe("Gateway Integration", () => {
     // Ensure temp directory
     fs.mkdirSync(TMP, { recursive: true });
 
-    // Outside the library (TMP): /library/ is served without authentication,
-    // and createGateway refuses a credential file inside it (avg-qr4.3, M6).
+    // Outside the library (TMP): createGateway refuses a credential file
+    // inside it (avg-qr4.3, M6), whose files /library/ serves to the agent's token.
     fs.mkdirSync(KEYS, { recursive: true });
     const tokenFile = resolve(KEYS, "integration.token");
     // Clean up any previous token

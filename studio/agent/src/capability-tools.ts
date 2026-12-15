@@ -53,6 +53,7 @@ import {
   resolveImageProvider,
 } from "./image-provider.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { ELEVENLABS_KEY_NAME } from "@studio/contracts/src/provider-keys.mjs";
 import { renderProgressBar } from "./render-progress.js";
 import {
   assembleNarrationSegments,
@@ -1222,7 +1223,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           const qwenOnly = (["voice", "temperature", "repetitionPenalty", "language", "speed", "instruct"] as const).filter((k) => params[k] !== undefined);
           if (qwenOnly.length > 0) throw new Error(`${qwenOnly.join(", ")} ${qwenOnly.length > 1 ? "are" : "is"} for the local worker; ElevenLabs takes voiceId, model, languageCode, seed and voiceSettings (direction goes in the text as [tags])`);
           if (!params.voiceId) throw new Error(`provider "${ELEVENLABS_PROVIDER}" needs voiceId: the ElevenLabs voice that speaks`);
-          const apiKey = process.env.ELEVENLABS_API_KEY;
+          const apiKey = process.env[ELEVENLABS_KEY_NAME];
           if (!apiKey) throw new Error("ELEVENLABS_API_KEY is not set");
           const made = await synthesizeWithElevenLabs({
             dir,
@@ -2021,7 +2022,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       const provider = params.provider ?? "qwen-local";
       try {
         const dir = where(params).dir;
-        const apiKey = process.env.ELEVENLABS_API_KEY;
+        const apiKey = process.env[ELEVENLABS_KEY_NAME];
         const result = await alignTake(dir, {
           take: params.take,
           provider,
@@ -2395,7 +2396,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
       // The voice worker: speech only with a CustomVoice model installed, alignment only with /align (avg-twq, avg-07q).
       Object.assign(caps, await voiceWorkerStatus(process.env.AVG_TTS_WORKER_URL || DEFAULT_TTS_WORKER_URL));
-      Object.assign(caps, elevenLabsStatus(Boolean(process.env.ELEVENLABS_API_KEY)));
+      Object.assign(caps, elevenLabsStatus(Boolean(process.env[ELEVENLABS_KEY_NAME])));
       // Speech from a ComfyUI server: optional, never a fallback for the worker.
       caps[`text-to-speech-${COMFYUI_PROVIDER}`] = await comfyUiSpeechStatus(LIBRARY_ROOT);
       // Any other workflow on the same server (pva_comfyui_run): images, video, music.

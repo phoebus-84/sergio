@@ -9,8 +9,13 @@ const valid = read("../fixtures/gateway-info/valid.json");
 const invalid = read("../fixtures/gateway-info/invalid.json");
 const schema = read("../schemas/v1alpha1/gateway-info.schema.json");
 
-test("GET / and GET /health name the answer each gives (#185)", () => {
-  assert.deepEqual(GATEWAY_INFO_ROUTES, { "GET /": "GatewayInfo", "GET /health": "HealthReport" });
+test("GET /, GET /health and the keys' routes name the answer each gives (#185, #238)", () => {
+  assert.deepEqual(GATEWAY_INFO_ROUTES, {
+    "GET /": "GatewayInfo",
+    "GET /health": "HealthReport",
+    "GET /api/keys": "ProviderKeys",
+    "POST /api/keys/:provider/check": "ProviderKeyCheck",
+  });
   assert.deepEqual(Object.values(GATEWAY_INFO_ROUTES), [...GATEWAY_INFO_ANSWERS]);
   for (const name of GATEWAY_INFO_DEFINITIONS) assert.ok(schema.$defs[name], `${name} is a definition of the schema`);
 });
@@ -46,4 +51,13 @@ test("every invalid fixture is refused by the rule it names", () => {
 
 test("refuses to hold a document to a definition there is not", () => {
   assert.throws(() => validateGatewayInfo("EngineVersion", {}), /not a definition of the gateway's own answers/);
+});
+
+test("a key is listed by its name: a field that would carry its value, or its length, is refused (#238)", () => {
+  const listed = structuredClone(valid.ProviderKeys[0]);
+  listed.keys[0].value = "a-key";
+  assert.deepEqual(validateGatewayInfo("ProviderKeys", listed).map((p) => [p.code, p.path]), [["additionalProperties", "$.keys[0].value"]]);
+  const sized = structuredClone(valid.ProviderKeys[0]);
+  sized.keys[0].length = 32;
+  assert.deepEqual(validateGatewayInfo("ProviderKeys", sized).map((p) => [p.code, p.path]), [["additionalProperties", "$.keys[0].length"]]);
 });
