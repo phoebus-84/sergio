@@ -8,14 +8,14 @@ import { createGateway, type GatewayInstance } from "../src/server.js";
 import { signLibraryPath } from "@studio/contracts/src/library-signature.mjs";
 
 // ---------------------------------------------------------------------------
-// The public /library/ mount (avg-qr4.3 final review, M6)
+// The /library/ mount (avg-qr4.3 final review, M6; #221)
 // ---------------------------------------------------------------------------
-// /library/ was served without authentication, so the studio could put media
-// in <img> and <video> tags. It served dotfiles too: a token or operator key
-// file configured inside the library — which several of this package's own
-// test setups did — was one unauthenticated GET away. It now takes a signed
-// address (#221, test/library-signature.test.ts); a dot file is not served
-// even to one.
+// /library/ was once served without authentication, so the studio could put
+// media in <img> and <video> tags, and it served dotfiles too: a token or
+// operator key file configured inside the library — which several of this
+// package's own test setups did — was one unauthenticated GET away. It now
+// takes a signed address or the token (#221, test/library-signature.test.ts);
+// a dot file is not served even to one.
 // ---------------------------------------------------------------------------
 
 const TMP = resolve(".test-tmp/library-mount");

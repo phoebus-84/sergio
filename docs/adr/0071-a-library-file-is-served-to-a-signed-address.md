@@ -65,15 +65,18 @@ gateway by is one the gateway is configured for.**
   `SIGNATURE_INVALID`. Each is a 403 with the reason in `details.reason`; an address
   without `exp` and `sig` (or with either twice) is a 401.
 - **The path signed is the path served.** The file served is the one the library
-  holds under exactly the names signed: it is refused (404) when a link leads out of
-  the library, when the file or a link's target is a dot file or in a dot folder, when
+  holds under exactly the names signed: it is refused (404) when a symbolic link leads
+  out of the library, when the file or a symbolic link's target is a dot file or in a
+  dot folder, when
   it is no file, and when the disk found it under another case than the one signed (a
   disk that folds case, macOS's or Windows', would otherwise serve `RENDER.MP4`'s
-  signature from `render.mp4`). A link that stays inside the library is served under
-  the name signed. Ranges are answered as before.
+  signature from `render.mp4`). A symbolic link that stays inside the library is
+  served under the name signed. A hard link cannot be told from a file: one made
+  inside the library to a file outside it is served as the library's own. Ranges
+  are answered as before.
 
 Worked example, held by `studio/contracts/test/library-signature.test.mjs` and the
-gateway's `test/library-signature.test.ts`:
+gateway's `test/library-signature.test.ts` ("the ADR's worked example"):
 
 | | |
 |---|---|
@@ -156,7 +159,7 @@ error; `/library/../x` answers 403.
 - **Another name stops working.** A gateway bound to a wildcard (`0.0.0.0`) and
   called by the machine's name or address on a network answers nothing until that
   name is in `allowedHosts`.
-- **The link that leads out of the library**, followed before, is refused, and so is
+- **The symbolic link that leads out of the library**, followed before, is refused, and so is
   a file reached under another case on a disk that folds case.
 - **What the mount does not close:** a process of the person's own account reads the
   library on disk, as before. The mount now gives nothing to anything that holds no

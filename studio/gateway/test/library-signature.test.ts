@@ -339,3 +339,16 @@ describe("on a disk that folds case", () => {
     expect(await servedFile("/lib", ["TIDE", "render.mp4"], disk(files))).toBeNull();
   });
 });
+
+describe("the ADR's worked example (ADR-0071)", () => {
+  it("is the signature the gateway checks, for the path the address names", async () => {
+    const { createLibrarySigner } = await import("../src/auth/library-signature.js");
+    const { canonicalLibraryPath } = await import("@studio/contracts/src/library-signature.mjs");
+    const signer = createLibrarySigner("example-token-not-a-real-one");
+    const path = canonicalLibraryPath("/library/tide/output/first%20cut.mp4")!;
+    expect(path).toBe("/library/tide/output/first cut.mp4");
+    const sig = "SQueUAx86x14IQuIcu7ptryqCvNQMOZyx8_nCvEu1X8";
+    expect(signer.sign(path, 1767225600)).toBe(sig);
+    expect(signer.check(path, "1767225600", sig, 1767225600 - 60)).toBeNull();
+  });
+});
