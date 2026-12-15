@@ -33,6 +33,29 @@ function rawGet(path: string): Promise<{ status: number; body: string }> {
   });
 }
 
+/**
+ * The messages the requests' loggers write while watched. A request's logger
+ * is a child of the gateway's, made for each request.
+ */
+function watchLog(): { messages: string[]; stop: () => void } {
+  const messages: string[] = [];
+  const root = gateway.app.log;
+  const child = root.child.bind(root);
+  const spy = vi.spyOn(root, "child").mockImplementation((...args: Parameters<typeof root.child>) => {
+    const logger = child(...args);
+    for (const level of ["info", "warn", "error"] as const) {
+      const write = logger[level].bind(logger) as (...a: unknown[]) => void;
+      (logger as unknown as Record<string, unknown>)[level] = (...a: unknown[]) => {
+        const message = a.find((part) => typeof part === "string");
+        if (typeof message === "string") messages.push(message);
+        write(...a);
+      };
+    }
+    return logger;
+  });
+  return { messages, stop: () => spy.mockRestore() };
+}
+
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "gw-error-answers-"));
   library = join(dir, "library");
@@ -69,10 +92,18 @@ describe("an error that carries its own status (#243)", () => {
   });
 
   for (const url of ["/library/../anything", "/library/%2e%2e/anything"]) {
-    it(`${url} answers 403 FORBIDDEN`, async () => {
-      const res = await rawGet(url);
-      expect(res.status).toBe(403);
-      expect(JSON.parse(res.body).error).toBe("FORBIDDEN");
+    it(`${url} answers 403 FORBIDDEN, and is not logged as unhandled`, async () => {
+      const logged = watchLog();
+      try {
+        const res = await rawGet(url);
+        expect(res.status).toBe(403);
+        expect(JSON.parse(res.body).error).toBe("FORBIDDEN");
+      } finally {
+        logged.stop();
+      }
+      // The refusal was seen by the log, and not as a fault.
+      expect(logged.messages).toContain("Request refused");
+      expect(logged.messages).not.toContain("Unhandled error");
     });
   }
 
@@ -112,6 +143,7 @@ describe("a film's shot named without its scene (#233)", () => {
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({ error: "BAD_REQUEST" });
       expect(res.json().message).toMatch(/inside a scene/);
+      expect(res.json().details).toEqual({ reason: "SHOT_OUTSIDE_SCENE" });
     });
   }
 });
@@ -129,10 +161,15 @@ describe("a unit that does not exist (#219)", () => {
       });
     }
 
-    for (const write of ["stages/brief/claim", "stages/brief/execute", "stages/brief/approve", "stages/brief/reject", "execute"]) {
+    for (const write of [
+      "stages/brief/claim", "stages/brief/execute", "stages/brief/approve", "stages/brief/reject", "execute",
+      "stages/brief/complete", "stages/brief/select", "rerun-plan",
+    ]) {
       it(`${unit}/${write} is refused and writes nothing`, async () => {
         const before = await listTree(library);
-        const res = await gateway.app.inject({ method: "POST", url: `${unit}/${write}`, headers: auth, payload: { note: "no" } });
+        // A body each route's schema takes, so that the unit is what is refused.
+        const payload = { note: "no", attempt: 1, outputs: [], leaseId: "lease", mode: "retry-current" };
+        const res = await gateway.app.inject({ method: "POST", url: `${unit}/${write}`, headers: auth, payload });
         expect(res.statusCode).toBe(404);
         expect(res.json()).toMatchObject({ error: "UNIT_NOT_FOUND" });
         expect(await listTree(library)).toEqual(before);

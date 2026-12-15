@@ -492,6 +492,7 @@ describe("file revisions", () => {
       expect((await res.json()).error).toBe("BAD_REQUEST");
       const created = await fetch(`${ch()}/files`, { method: "POST", headers: json(), body: JSON.stringify({ path: "m.md", content: 42 }) });
       expect(created.status).toBe(400);
+      for (const name of ["n.md", "m.md"]) await expect(fs.stat(join(TMP2, "acme", name))).rejects.toThrow();
     });
 
     it("answers a path that names a folder, or goes through a file, 400", async () => {
@@ -502,6 +503,10 @@ describe("file revisions", () => {
         expect(res.status, path).toBe(400);
         expect((await res.json()).error).toBe("BAD_REQUEST");
       }
+      // Nothing written: the folder is as it was, and the file still a file.
+      expect(await fs.readdir(join(TMP2, "acme", "folder"))).toEqual([]);
+      expect(await fs.readFile(join(TMP2, "acme", "plain.md"), "utf-8")).toBe("x");
+      expect(await revisions("folder")).toEqual([]);
     });
   });
 
