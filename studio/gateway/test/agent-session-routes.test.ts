@@ -21,6 +21,7 @@ import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
+import { PI_NOT_WIRED, type SessionHandle } from "../src/rpc/process-manager.js";
 import type { GatewayEvent } from "../src/events/bus.js";
 
 const CHANNEL = "open-source-atlas";
@@ -140,7 +141,35 @@ interface Running {
   stop: () => Promise<void>;
 }
 
-async function gatewayOver(root: string, script: Script | null): Promise<Running> {
+/**
+ * The Claude backend, whose hand-over of a person's message throws while
+ * `refuse` holds a reason: the session is there, and a turn may be open in it.
+ */
+class RefusingManager extends ClaudeSessionManager {
+  /** The one the gateway made last. */
+  static made: RefusingManager | null = null;
+  refuse: string | null = null;
+
+  constructor(...args: ConstructorParameters<typeof ClaudeSessionManager>) {
+    super(...args);
+    RefusingManager.made = this;
+  }
+
+  override async session(episodeSlug: string): Promise<SessionHandle> {
+    const handle = await super.session(episodeSlug);
+    const reason = this.refuse;
+    if (reason === null) return handle;
+    return {
+      ...handle,
+      request: async (method, params) => {
+        if (method === "pva_steer") throw new Error(reason);
+        return handle.request(method, params);
+      },
+    };
+  }
+}
+
+async function gatewayOver(root: string, script: Script | null, make: typeof ClaudeSessionManager = ClaudeSessionManager): Promise<Running> {
   const keys = mkdtempSync(join(tmpdir(), "agent-session-keys-"));
   const config = loadConfig();
   config.port = 0;
@@ -151,7 +180,7 @@ async function gatewayOver(root: string, script: Script | null): Promise<Running
   config.logging.level = "error";
   const token = resolveToken(config.token);
   const gateway = await createGateway(config, token, undefined, script
-    ? { agent: ({ libraryRoot, bus }) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: script.fn, env: { PATH: "/usr/bin" } }) }
+    ? { agent: ({ libraryRoot, bus }) => new make({ libraryRoot, bus, repoRoot: "/repo", queryFn: script.fn, env: { PATH: "/usr/bin" } }) }
     : undefined);
   const base = await gateway.start();
   const events: GatewayEvent[] = [];
@@ -247,12 +276,19 @@ describe("a unit's session with the agent, on the Claude backend", () => {
     const page = await read(running, EPISODE_UNIT);
     expect(page).toEqual({
       unit: { channel: CHANNEL, series: SERIES, episode: EPISODE, level: "episode" },
-      agent: { backend: "claude", label: "Claude" },
+      agent: { backend: "claude", label: "Claude", unavailable: null },
       state: "none",
       session: null,
       entries: [],
       earlier: null,
     });
+  });
+
+  it("says on every unit's page that the agent takes messages, before anything is written (#213)", async () => {
+    for (const unit of [EPISODE_UNIT, unitPath(FILM, "_", "_"), unitPath(FILM, SCENE, "_"), unitPath(FILM, SCENE, SHOT)]) {
+      const page = await read(running, unit);
+      expect(page.agent, unit).toEqual({ backend: "claude", label: "Claude", unavailable: null });
+    }
   });
 
   for (const [level, channel, series, episode] of [
@@ -290,7 +326,8 @@ describe("a unit's session with the agent, on the Claude backend", () => {
       ]);
       expect(idle.entries[0]).toEqual(sent.body.entry);
       expect(idle.entries[1]).toMatchObject({ kind: "turn-start", origin: "message", answers: sent.body.entry.id });
-      expect(idle.entries.at(-1)).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01 * turn, turns: 3 });
+      // The unit's session is new: its running total is this turn's own cost (#214).
+      expect(idle.entries.at(-1)).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01 * turn, turnCostUsd: 0.01 * turn, turns: 3 });
       const ids = idle.entries.map((entry) => entry.id);
       expect([...ids].sort()).toEqual(ids);
 
@@ -427,7 +464,7 @@ describe("a unit's session with the agent, on the Claude backend", () => {
     expect(sent.status, JSON.stringify(sent.body)).toBe(502);
     holds(ROUTE.message, sent.body);
     expect(sent.body.handedOver).toBe(false);
-    expect(sent.body.failure).toMatchObject({ kind: "turn-end", outcome: "failed", error: expect.stringMatching(/no credentials for Claude/) });
+    expect(sent.body.failure).toMatchObject({ kind: "turn-end", outcome: "failed", answers: sent.body.entry.id, error: expect.stringMatching(/no credentials for Claude/) });
 
     const page = await read(running, film, "?limit=2");
     expect(page.entries).toEqual([sent.body.entry, sent.body.failure]);
@@ -562,6 +599,96 @@ describe("a unit's session with the agent, on the Claude backend", () => {
   });
 });
 
+describe("a message the agent did not take, while a turn is in progress (#217)", () => {
+  let root: string;
+  let script: Script;
+  let running: Running;
+  let manager: RefusingManager;
+
+  beforeAll(async () => {
+    root = library();
+    script = scriptedAgent();
+    running = await gatewayOver(root, script, RefusingManager);
+    manager = RefusingManager.made!;
+  });
+
+  afterAll(async () => {
+    script.hold = false;
+    script.release();
+    await running.stop();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  /**
+   * The turns a reader finds in a record, by what the entries say and not by
+   * where they stand: a turn begins at its `turn-start` and ends at the first
+   * `turn-end` after it that ends a turn; a `turn-end` that answers a message
+   * ends none: it is that message's, not taken.
+   */
+  function turnsOf(entries: AgentEntry[]) {
+    const turns: Array<{ answers: string | null; end: AgentEntry | null }> = [];
+    const notTaken = new Map<string, AgentEntry>();
+    for (const entry of entries) {
+      if (entry.kind === "turn-start") turns.push({ answers: entry.answers ?? null, end: null });
+      if (entry.kind !== "turn-end") continue;
+      if ("answers" in entry && typeof entry.answers === "string") notTaken.set(entry.answers, entry);
+      else {
+        const open = turns.find((turn) => turn.end === null);
+        if (open) open.end = entry;
+      }
+    }
+    return { turns, notTaken };
+  }
+
+  it("reads as one turn that began with the first message and ended as the agent ended it, and one message not taken", async () => {
+    script.hold = true;
+    const first = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Make the opening shorter." } });
+    expect(first.status, JSON.stringify(first.body)).toBe(202);
+    await until(running, EPISODE_UNIT, "working");
+
+    manager.refuse = "the session's queue refused it";
+    const second = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "And the ending too." } });
+    manager.refuse = null;
+    expect(second.status, JSON.stringify(second.body)).toBe(502);
+    holds(ROUTE.message, second.body);
+    expect(second.body.failure).toMatchObject({ kind: "turn-end", outcome: "failed", answers: second.body.entry.id, error: expect.stringMatching(/did not take the message: the session's queue refused it/) });
+
+    // A second window reads the record while the first turn is still open.
+    const during = turnsOf((await read(running, EPISODE_UNIT, "?limit=200")).entries);
+    expect(during.turns).toEqual([{ answers: first.body.entry.id, end: null }]);
+    expect(during.notTaken.get(second.body.entry.id)).toEqual(second.body.failure);
+
+    script.release();
+    await until(running, EPISODE_UNIT, "idle");
+    let entries: AgentEntry[] = [];
+    for (let i = 0; i < 200 && turnsOf(entries).turns[0]?.end == null; i++) {
+      entries = (await read(running, EPISODE_UNIT, "?limit=200")).entries;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    // The failure stands between the first turn's words and its end, and does not end it.
+    expect(shape(entries)).toEqual([
+      "person:Make the opening shorter.",
+      "turn-start:message",
+      "agent:On it (1).",
+      "tool:Read",
+      "tool:mcp__pva__pva_journal",
+      "tool-end:ok",
+      "tool-end:failed",
+      "agent:Done (1).",
+      "person:And the ending too.",
+      "turn-end:failed",
+      "turn-end:done",
+    ]);
+    const after = turnsOf(entries);
+    expect(after.turns).toEqual([{ answers: first.body.entry.id, end: entries.at(-1) }]);
+    expect(after.turns[0]!.end).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01, turns: 3 });
+    expect([...after.notTaken.keys()]).toEqual([second.body.entry.id]);
+    // The message not taken has no turn of its own, and the agent was never told it.
+    expect(entries.filter((entry) => entry.kind === "turn-start")).toHaveLength(1);
+    expect(script.received).toHaveLength(1);
+  });
+});
+
 describe("a unit's session with the agent, on the Pi backend", () => {
   let root: string;
   let running: Running;
@@ -592,7 +719,11 @@ describe("a unit's session with the agent, on the Pi backend", () => {
 
   it("reads the record with no live session, and refuses the message and the stop as not wired, starting nothing", async () => {
     const page = await read(running, EPISODE_UNIT);
-    expect(page.agent).toEqual({ backend: "pi", label: "Pi" });
+    expect(page.agent).toEqual({ backend: "pi", label: "Pi", unavailable: PI_NOT_WIRED });
+    // A sentence a person reads: what cannot be done, and what to do instead; no tracker's id.
+    expect(page.agent.unavailable).toMatch(/^Pi cannot take messages or be stopped from here yet\./);
+    expect(page.agent.unavailable).toMatch(/AVG_AGENT_BACKEND=claude/);
+    expect(page.agent.unavailable).not.toMatch(/vsg-|RPC/);
     expect(page.state).toBe("none");
     expect(page.session).toBeNull();
     expect(shape(page.entries)).toEqual(["person:Said to Claude, yesterday."]);
@@ -601,7 +732,8 @@ describe("a unit's session with the agent, on the Pi backend", () => {
       const answer = await running.request(`${EPISODE_UNIT}/${path}`, { method: "POST", body });
       expect(answer.status, path).toBe(503);
       refused(answer.body, "AGENT_NOT_WIRED");
-      expect(answer.body.message).toMatch(/Pi RPC not yet wired/);
+      // The page said it first, in the refusal's own words (#213).
+      expect(answer.body.message).toBe(page.agent.unavailable);
     }
     expect((await read(running, EPISODE_UNIT)).entries).toEqual(page.entries);
     expect((await running.request("/api/pi/sessions")).body).toEqual({ sessions: [] });

@@ -10,8 +10,10 @@
 //
 // The record is fed in one place: SessionFeed, below, turns what the session
 // managers publish on the bus's `pi` channel into entries, and the message
-// route records a person's message through `append`. Neither depends on a
-// client being connected.
+// route records a person's message through `append`, and, when the agent
+// did not take it, a failed turn-end that `answers` it: that one ends no
+// turn, so it is not the feed's to count. Neither depends on a client being
+// connected.
 //
 // Appends for one unit are queued, so they land in the order they were asked
 // for and never interleave; each entry's id is a ULID that only increases
@@ -310,10 +312,17 @@ async function lastIdIn(file: string): Promise<string | null> {
 
 const str = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value : null);
 
-/** What a turn cost and how many model turns it took, when the event says so. */
-function spent(data: Record<string, unknown>): { costUsd?: number; turns?: number } {
+const usd = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+/**
+ * What the backend says of a turn's end, when it says it: the session's
+ * running cost (`costUsd`), the turn's own (`turnCostUsd`), and how many
+ * model round trips the turn took (#214).
+ */
+function spent(data: Record<string, unknown>): { costUsd?: number; turnCostUsd?: number; turns?: number } {
   return {
-    ...(typeof data.costUsd === "number" && Number.isFinite(data.costUsd) && data.costUsd >= 0 ? { costUsd: data.costUsd } : {}),
+    ...(usd(data.costUsd) ? { costUsd: data.costUsd } : {}),
+    ...(usd(data.turnCostUsd) ? { turnCostUsd: data.turnCostUsd } : {}),
     ...(Number.isInteger(data.turns) && (data.turns as number) >= 0 ? { turns: data.turns as number } : {}),
   };
 }

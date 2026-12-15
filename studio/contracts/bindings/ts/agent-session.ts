@@ -87,8 +87,12 @@ export interface TurnEndEntry {
   at: string;
   kind: "turn-end";
   outcome: TurnOutcome;
-  /** What the agent's backend says the session has cost so far, in US dollars, when it says. An estimate, not a bill. */
+  /** The person's entry that was not taken: present when, and only when, handing that message to the agent failed. Its outcome is then `failed`, and it carries no cost and no count of turns: no turn ran. */
+  answers?: EntryId;
+  /** The running total the agent's backend gives at the turn's end, in US dollars, when it gives one: what the live session the turn ran in has cost so far, this turn included. Not this turn's cost: that is `turnCostUsd`. With Claude, the result's total_cost_usd, which the SDK keeps over the session (its query() call): a session resumed after the gateway closed it may continue from the total its transcript saved, or start again; a /clear resets it; a crash may report zero. An estimate, not a bill. */
   costUsd?: number;
+  /** What this turn cost, in US dollars, to the billionth of a dollar: `costUsd` less the running total the backend gave at the end of the turn before it in the same live session (0 before a new session's first turn). When the backend folded several sends into one turn, it is what that turn cost for all of them, not the first send's alone. Absent when it is not known: this turn's total is missing; this turn's result is a startup failure, or an error with a total of zero (the backend may zero such a result's total); the total went down from the turn before (reset or zeroed); the session was resumed and this is its first turn; or the turn before is one of these, its own total missing, zeroed or gone down. It is then never worked out from an older total, since the difference would span more than one turn. An estimate, not a bill. */
+  turnCostUsd?: number;
   /** The model's round trips in the turn, when the backend says. */
   turns?: number;
   /** Why it failed. Present when, and only when, the outcome is `failed`. */
@@ -103,6 +107,8 @@ export interface AgentBackendName {
   backend: "pi" | "claude";
   /** Its name as people read it. */
   label: string;
+  /** Why the agent cannot take a message or be stopped through the gateway, in sentences a person reads (what cannot be done, and what to do instead): the message its 503 AGENT_NOT_WIRED gives, word for word (Pi, until the gateway can drive it); null when it can. Known before anything is written: a client shows it in place of a field to write in. */
+  unavailable: string | null;
 }
 
 export interface LiveSession {
@@ -148,6 +154,7 @@ export interface NotHandedOver {
   handedOver: false;
   failure: TurnEndEntry & {
     outcome: "failed";
+    answers: EntryId;
   };
 }
 

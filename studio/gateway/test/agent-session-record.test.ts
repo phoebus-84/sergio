@@ -278,6 +278,31 @@ describe("the record is fed from what the agent's sessions publish", () => {
     ]);
   });
 
+  it("keeps a turn's own cost beside the session's running total, and neither when the backend said nothing (#214)", async () => {
+    const bus = new EventBus();
+    new SessionFeed(record).attach(bus);
+    publish(bus, "agent_start", { origin: "pva_steer" });
+    publish(bus, "agent_end", { isError: false, subtype: "success", result: "first", costUsd: 0.1, turnCostUsd: 0.1, turns: 1, queued: 0 });
+    publish(bus, "agent_start", { origin: "pva_steer" });
+    publish(bus, "agent_end", { isError: false, subtype: "success", result: "second", costUsd: 0.25, turnCostUsd: 0.15, turns: 2, queued: 0 });
+    publish(bus, "agent_start", { origin: "pva_steer" });
+    publish(bus, "agent_end", { isError: false, subtype: "success", result: "third", turns: 1, queued: 0 });
+    publish(bus, "agent_start", { origin: "pva_steer" });
+    publish(bus, "agent_cancelled", { costUsd: 0.4, turns: 1, queued: 0 });
+    publish(bus, "agent_start", { origin: "pva_steer" });
+    publish(bus, "agent_end", { isError: false, subtype: "success", result: "fifth", costUsd: 0.5, turnCostUsd: -0.1, turns: 1, queued: 0 });
+    await record.flush(EPISODE);
+    const ends = (await record.read(EPISODE, { limit: 50 })).entries.filter((e) => e.kind === "turn-end").map(({ id: _id, at: _at, ...rest }) => rest);
+    expectEntries((await record.read(EPISODE, { limit: 50 })).entries);
+    expect(ends).toEqual([
+      { kind: "turn-end", outcome: "done", costUsd: 0.1, turnCostUsd: 0.1, turns: 1 },
+      { kind: "turn-end", outcome: "done", costUsd: 0.25, turnCostUsd: 0.15, turns: 2 },
+      { kind: "turn-end", outcome: "done", turns: 1 },
+      { kind: "turn-end", outcome: "stopped", costUsd: 0.4, turns: 1 },
+      { kind: "turn-end", outcome: "done", costUsd: 0.5, turns: 1 },
+    ]);
+  });
+
   it("ends a turn no send began, that the agent's tools show was open: an end and no start", async () => {
     const bus = new EventBus();
     new SessionFeed(record).attach(bus);

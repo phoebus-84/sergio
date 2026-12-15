@@ -2,7 +2,7 @@
   "AgentSessionPage": [
     {
       "unit": { "channel": "open-source-atlas", "series": "runtime-guides", "episode": "pipeline-runtime-tour", "level": "episode" },
-      "agent": { "backend": "claude", "label": "Claude" },
+      "agent": { "backend": "claude", "label": "Claude", "unavailable": null },
       "state": "idle",
       "session": { "sessionId": "claude-1765360800000-ab12", "createdAt": "2026-12-10T10:00:00.000Z", "lastActiveAt": "2026-12-10T10:00:16.500Z" },
       "entries": [
@@ -14,24 +14,26 @@
         { "id": "01M9FPAPJC0000000000000005", "at": "2026-12-10T10:00:07.500Z", "kind": "tool", "name": "mcp__pva__pva_journal", "toolUseId": "toolu_02" },
         { "id": "01M9FPAR180000000000000006", "at": "2026-12-10T10:00:09.000Z", "kind": "tool-end", "toolUseId": "toolu_02", "failed": true },
         { "id": "01M9FPASG40000000000000007", "at": "2026-12-10T10:00:10.500Z", "kind": "agent", "text": "The opening is now two sentences.", "subagent": false },
-        { "id": "01M9FPATZ00000000000000008", "at": "2026-12-10T10:00:12.000Z", "kind": "turn-end", "outcome": "done", "costUsd": 0.0123, "turns": 4 }
+        { "id": "01M9FPATZ00000000000000008", "at": "2026-12-10T10:00:12.000Z", "kind": "turn-end", "outcome": "done", "costUsd": 0.0123, "turnCostUsd": 0.0123, "turns": 4 }
       ],
       "earlier": null
     },
     {
       "unit": { "channel": "tide", "series": "010-shore", "episode": "020-close", "level": "shot" },
-      "agent": { "backend": "claude", "label": "Claude" },
+      "agent": { "backend": "claude", "label": "Claude", "unavailable": null },
       "state": "working",
       "session": { "sessionId": "claude-1765360800000-cd34", "createdAt": "2026-12-10T10:00:00.000Z", "lastActiveAt": "2026-12-10T10:00:13.500Z" },
       "entries": [
         { "id": "01M9FPAWDW0000000000000009", "at": "2026-12-10T10:00:13.500Z", "kind": "turn-start", "origin": "review" },
-        { "id": "01M9FPAXWR0000000000000010", "at": "2026-12-10T10:00:15.000Z", "kind": "agent", "text": "A subagent is checking the take.", "subagent": true }
+        { "id": "01M9FPAXWR0000000000000010", "at": "2026-12-10T10:00:15.000Z", "kind": "agent", "text": "A subagent is checking the take.", "subagent": true },
+        { "id": "01M9FPAZBM0000000000000011", "at": "2026-12-10T10:00:16.500Z", "kind": "person", "text": "And the next shot?", "references": [] },
+        { "id": "01M9FPB0TG0000000000000012", "at": "2026-12-10T10:00:18.000Z", "kind": "turn-end", "outcome": "failed", "answers": "01M9FPAZBM0000000000000011", "error": "Claude did not take the message: the session's queue refused it" }
       ],
       "earlier": "01M9FPAWDW0000000000000009"
     },
     {
       "unit": { "channel": "tide", "series": "_", "episode": "_", "level": "film" },
-      "agent": { "backend": "pi", "label": "Pi" },
+      "agent": { "backend": "pi", "label": "Pi", "unavailable": "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude." },
       "state": "none",
       "session": null,
       "entries": [],
@@ -39,7 +41,7 @@
     },
     {
       "unit": { "channel": "tide", "series": "010-shore", "episode": "_", "level": "scene" },
-      "agent": { "backend": "claude", "label": "Claude" },
+      "agent": { "backend": "claude", "label": "Claude", "unavailable": null },
       "state": "none",
       "session": null,
       "entries": [
@@ -60,7 +62,7 @@
     {
       "entry": { "id": "01M9FPAF800000000000000000", "at": "2026-12-10T10:00:00.000Z", "kind": "person", "text": "Make the opening shorter.", "references": [] },
       "handedOver": false,
-      "failure": { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-end", "outcome": "failed", "error": "The agent's session could not start: no credentials" }
+      "failure": { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-end", "outcome": "failed", "answers": "01M9FPAF800000000000000000", "error": "Claude did not take the message: no credentials" }
     }
   ],
   "AgentStopAnswer": [
@@ -87,11 +89,13 @@
     { "id": "01M9FPAN3G0000000000000004", "at": "2026-12-10T10:00:06.000Z", "kind": "tool-end", "toolUseId": "toolu_01", "failed": false },
     { "id": "01M9FPAPJC0000000000000005", "at": "2026-12-10T10:00:07.500Z", "kind": "turn-end", "outcome": "done", "costUsd": 0.01, "turns": 2 },
     { "id": "01M9FPAR180000000000000006", "at": "2026-12-10T10:00:09.000Z", "kind": "turn-end", "outcome": "failed", "error": "error_during_execution" },
-    { "id": "01M9FPASG40000000000000007", "at": "2026-12-10T10:00:10.500Z", "kind": "turn-end", "outcome": "stopped" }
+    { "id": "01M9FPASG40000000000000007", "at": "2026-12-10T10:00:10.500Z", "kind": "turn-end", "outcome": "stopped" },
+    { "id": "01M9FPATZ00000000000000008", "at": "2026-12-10T10:00:12.000Z", "kind": "turn-end", "outcome": "failed", "answers": "01M9FPAF800000000000000000", "error": "Claude did not take the message: the session's queue refused it" },
+    { "id": "01M9FPAWDW0000000000000009", "at": "2026-12-10T10:00:13.500Z", "kind": "turn-end", "outcome": "done", "costUsd": 0.25, "turnCostUsd": 0.15, "turns": 3 }
   ],
   "AgentSessionError": [
     { "error": "UNIT_NOT_FOUND", "message": "There is no episode nowhere/runtime-guides/missing in the library.", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c11" },
-    { "error": "AGENT_NOT_WIRED", "message": "Pi cannot converse through the gateway: Pi RPC not yet wired (vsg-e57.6).", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c12" },
+    { "error": "AGENT_NOT_WIRED", "message": "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude.", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c12" },
     { "error": "BAD_REQUEST", "message": "The message is not one the session takes.", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c13", "details": { "problems": [{ "code": "pattern", "path": "$.text", "message": "must match pattern \"\\S\"" }] } }
   ]
 }

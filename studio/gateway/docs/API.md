@@ -51,7 +51,7 @@ Reports independent readiness of four components:
   },
   "pi": {
     "status": "unknown",
-    "detail": "Pi RPC not yet wired",
+    "detail": "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude.",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "adapter": {
@@ -460,8 +460,11 @@ refusal below has a schema in `@studio/contracts`,
 (`…` is `/api/channels/:channel/series/:series`.)
 
 - **Read.** `{ unit, agent, state, session, entries, earlier }`: the unit
-  with its `level`; the agent (`backend`, `label`); `state` is `none` (no
-  live session), `idle` or `working`; `session` is the live session
+  with its `level`; the agent (`backend`, `label`, and `unavailable`: why
+  it cannot take a message or be stopped through the gateway and what to
+  do instead, for a person to read, word for word the message of the 503
+  below, or `null` when it can); `state` is `none` (no live
+  session: never started, or ended), `idle` or `working`; `session` is the live session
   (`sessionId`, `createdAt`, `lastActiveAt`) or `null`; `entries` oldest
   first, the latest page by default. `?limit=` is 1 to 200 (50 by default),
   `?before=<id>` the page before, `?after=<id>` what came since (to catch up
@@ -475,8 +478,11 @@ refusal below has a schema in `@studio/contracts`,
   "artifacts/cut.json" }`). The person's entry is recorded first, then the
   turn is handed to the unit's session (made if there is none) and the
   answer is `{ entry, handedOver: true }`. When the hand-over fails, a
-  `turn-end` with `outcome: "failed"` and the reason is recorded after the
-  entry and the answer is `502 { entry, handedOver: false, failure }`.
+  `turn-end` with `outcome: "failed"`, the reason, and `answers` (the
+  entry's id) is recorded after the entry and the answer is `502 { entry,
+  handedOver: false, failure }`. That `turn-end` ends no turn, even when
+  it lands while one is in progress: it says the message it answers was
+  not taken.
 - **Stop.** Interrupts the turn in progress; `stopped` says whether there
   was one. The turn ends on the record as `stopped` when the agent's own
   end of it comes. A message sent as the turn before it ends may not be
@@ -488,16 +494,34 @@ refusal below has a schema in `@studio/contracts`,
   take (with `details.problems`), recording nothing; `404 UNIT_NOT_FOUND`
   on all three for a unit that is not there; `503 AGENT_NOT_WIRED` for a
   message or a stop when the gateway cannot converse with its agent (Pi,
-  until vsg-e57.6: the read still answers, with `state: "none"` and what
-  the record holds, and no process is started).
+  until vsg-e57.6: the read still answers, with `state: "none"`, the
+  reason in `agent.unavailable` and what the record holds, and no process
+  is started).
 
 An entry has `id` (a ULID, increasing along the record) and `at`, and is
 one of: `person` (`text`, `references`); `turn-start` (`origin`:
 `message`, `review` or `request`; `answers`, the person's entry, when the
 origin is a message); `agent` (`text`, `subagent`); `tool` (`name`,
 `toolUseId`); `tool-end` (`toolUseId`, `failed`); `turn-end` (`outcome`:
-`done`, `failed` or `stopped`; `costUsd` and `turns` when the agent says
-them; `error` when it failed). A tool's input and output are never
+`done`, `failed` or `stopped`; `costUsd`, `turnCostUsd` and `turns` when
+they are known; `error` when it failed; `answers` when it is a message not
+taken). `costUsd` is the backend's running total for the live session the
+turn ran in (Claude's `total_cost_usd`, which the SDK keeps over the
+session), not the turn's cost: `turnCostUsd` is that, the difference from
+the total at the session's turn before. A client shows a turn's cost from
+`turnCostUsd` and the session's from the latest `costUsd`, subtracting
+nothing. `turnCostUsd` is to the billionth of a dollar, and when the agent
+folded several messages into one turn it is that turn's cost for all of
+them, not the first's alone. It is absent when it is not known: a resumed
+session's first turn; a result that is a startup failure, or an error
+whose total is zero (the SDK may zero such a total); a total that went
+down (reset or zeroed); and the turn right after any of these, or after a
+turn with no total. It is never worked out from an older total. Both are
+estimates, not a bill.
+A `turn-end` without `answers` ends the first turn open; one with
+`answers` ends none (#217). A record written before `answers` was said
+holds a message not taken as a failed `turn-end` without it, right after
+the message with no `turn-start` between them. A tool's input and output are never
 recorded. Each entry, once written, is published on the event stream's
 `pi` channel as `session-entry`, with the unit's key as `episodeSlug` and
 `{ entry }` as data. The record is not a file the studio lists or edits:

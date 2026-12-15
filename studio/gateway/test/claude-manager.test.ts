@@ -14,6 +14,7 @@ import { createFilm, createScene, createShot } from "@studio/film";
 import {
   ClaudeSessionManager,
   DEFAULT_ALLOWED_TOOLS,
+  turnCostOf,
   reviewTurn,
   turnFor,
   unitWords,
@@ -410,6 +411,126 @@ describe("a unit's session, as its routes see it", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * A query() whose results carry the SDK's running total, `totals[n]` for the
+ * nth turn of every run, as the SDK documents total_cost_usd: cumulative over
+ * the query() call.
+ */
+type Costed = number | { total: number; error?: boolean; startupFailure?: string };
+
+function costedQuery(totals: Costed[]) {
+  const runs: Array<{ options: Record<string, unknown> }> = [];
+  const fn: QueryFn = ({ prompt, options }) => {
+    runs.push({ options: options as Record<string, unknown> });
+    const n = runs.length;
+    async function* messages(): AsyncGenerator<SDKMessage> {
+      yield { type: "system", subtype: "init", session_id: `cs-${n}`, model: "claude-test", tools: [], mcp_servers: [] } as unknown as SDKMessage;
+      let turn = 0;
+      for await (const _message of prompt as AsyncIterable<SDKUserMessage>) {
+        const next = totals[turn++]!;
+        const { total, error = false, startupFailure } = typeof next === "number" ? { total: next } : next;
+        yield (error
+          ? { type: "result", subtype: "error_during_execution", is_error: true, errors: ["failed"], num_turns: 0, total_cost_usd: total, ...(startupFailure ? { startup_failure_reason: startupFailure } : {}) }
+          : { type: "result", subtype: "success", is_error: false, result: "done", num_turns: 1, total_cost_usd: total }) as unknown as SDKMessage;
+      }
+    }
+    return Object.assign(messages(), { interrupt: vi.fn(async () => undefined) });
+  };
+  return { fn, runs };
+}
+
+describe("what a turn cost, beside what the session has cost (#214)", () => {
+  /** The cost each turn's end says, in the order the turns ended. */
+  async function costs(totals: Costed[], turns: number, between?: (manager: ClaudeSessionManager) => Promise<void>) {
+    const bus = new EventBus();
+    const events = collect(bus);
+    const query = costedQuery(totals);
+    manager = new ClaudeSessionManager({ libraryRoot: "/lib", bus, repoRoot: "/repo", queryFn: query.fn, env: { PATH: "/usr/bin" } });
+    manager.start();
+    for (let i = 0; i < turns; i++) {
+      if (i > 0 && between) await between(manager);
+      const ends = events.filter((e) => e.type === "agent_end").length;
+      await (await manager.session(SLUG)).request("pva_steer", { guidance: `Turn ${i + 1}` });
+      await settle(() => events.filter((e) => e.type === "agent_end").length > ends);
+    }
+    return {
+      ends: events.filter((e) => e.type === "agent_end").map((e) => ({ costUsd: e.data.costUsd, turnCostUsd: e.data.turnCostUsd })),
+      runs: query.runs,
+    };
+  }
+
+  it("says the session's running total, as the SDK gives it, and the turn's own: its difference from the total before it, to the billionth of a dollar", async () => {
+    const { ends } = await costs([0.1, 0.25, 0.25], 3);
+    expect(ends.map((end) => end.costUsd)).toEqual([0.1, 0.25, 0.25]);
+    expect(ends.map((end) => end.turnCostUsd)).toEqual([0.1, 0.15, 0]);
+  });
+
+  it("says a turn's cost without a float's noise: 0.3 after 0.1 is 0.2, not 0.19999999999999998", async () => {
+    const { ends } = await costs([0.1, 0.3, 0.45], 3);
+    expect(ends.map((end) => end.turnCostUsd)).toEqual([0.1, 0.2, 0.15]);
+  });
+
+  it("says no turn's cost for an error whose total is zero, nor for the turn after it: the SDK may zero a failed result's total", async () => {
+    const { ends } = await costs([{ total: 0, error: true }, 0.1, 0.15], 3);
+    expect(ends).toEqual([
+      { costUsd: 0, turnCostUsd: undefined },
+      { costUsd: 0.1, turnCostUsd: undefined },
+      { costUsd: 0.15, turnCostUsd: 0.05 },
+    ]);
+  });
+
+  it("says no turn's cost when the total went down: it was reset or zeroed, and the turn's own is not known", async () => {
+    const { ends } = await costs([0.3, 0, 0.05], 3);
+    expect(ends).toEqual([
+      { costUsd: 0.3, turnCostUsd: 0.3 },
+      { costUsd: 0, turnCostUsd: undefined },
+      { costUsd: 0.05, turnCostUsd: undefined },
+    ]);
+  });
+
+  it("says no cost for the first turn of a resumed session: its total may carry the turns before the resume", async () => {
+    const { ends, runs } = await costs([0.2, 0.3], 2, async (manager) => {
+      await manager.shutdownSession(SLUG);
+    });
+    expect(runs).toHaveLength(2);
+    expect(runs[1]!.options.resume).toBe("cs-1");
+    // Each run's own totals: the resumed one starts its own list again.
+    expect(ends).toEqual([
+      { costUsd: 0.2, turnCostUsd: 0.2 },
+      { costUsd: 0.2, turnCostUsd: undefined },
+    ]);
+  });
+});
+
+describe("a turn's cost from the SDK's running total (#214)", () => {
+  const ok = (total: unknown) => ({ total, isError: false, startupFailure: false });
+
+  it("is the total less the one before, when both are known and the total did not go down", () => {
+    expect(turnCostOf(0, ok(0.1))).toEqual({ last: 0.1, turnCostUsd: 0.1 });
+    expect(turnCostOf(0.1, ok(0.25))).toEqual({ last: 0.25, turnCostUsd: 0.15 });
+    expect(turnCostOf(0.25, ok(0.25))).toEqual({ last: 0.25, turnCostUsd: 0 });
+    // A successful turn that made no call costs nothing, on a new session's first turn too.
+    expect(turnCostOf(0, ok(0))).toEqual({ last: 0, turnCostUsd: 0 });
+  });
+
+  it("is not said, nor is the next one, when the total is missing, not a number or below zero", () => {
+    for (const total of [undefined, null, Number.NaN, Number.POSITIVE_INFINITY, -0.1, "0.3"]) {
+      expect(turnCostOf(0.2, ok(total)), String(total)).toEqual({ last: null });
+    }
+    // The total after a missing one is kept, but its difference would span two turns.
+    expect(turnCostOf(null, ok(0.4))).toEqual({ last: 0.4 });
+    expect(turnCostOf(0.4, ok(0.5))).toEqual({ last: 0.5, turnCostUsd: 0.1 });
+  });
+
+  it("is not said, nor is the next one, for a startup failure or an error with a zero total, and after a total that went down", () => {
+    expect(turnCostOf(0, { total: 0, isError: true, startupFailure: false })).toEqual({ last: null });
+    expect(turnCostOf(0.2, { total: 0.2, isError: true, startupFailure: true })).toEqual({ last: null });
+    expect(turnCostOf(0.3, ok(0.05))).toEqual({ last: null });
+    // An error that spent keeps its cost: only a zero is taken for a zeroed total.
+    expect(turnCostOf(0.1, { total: 0.12, isError: true, startupFailure: false })).toEqual({ last: 0.12, turnCostUsd: 0.02 });
   });
 });
 

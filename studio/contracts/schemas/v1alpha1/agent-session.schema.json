@@ -142,19 +142,24 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "at", "kind", "outcome"],
-      "description": "A turn ended.",
+      "description": "A turn ended; or, when it has `answers`, a person's message was not taken. A turn-end without `answers` ends the turn in progress: the first one open, by its turn-start (a turn no send began has an end and no start). A turn-end with `answers` ends no turn, whatever stands before or after it: it says the message it names could not be handed to the agent, why in `error`, and that message has no turn of its own. A record written before `answers` was said holds such a failure as a failed turn-end without it, right after the message and with no turn-start between them.",
       "properties": {
         "id": { "$ref": "#/$defs/EntryId" },
         "at": { "type": "string", "format": "date-time" },
         "kind": { "const": "turn-end" },
         "outcome": { "$ref": "#/$defs/TurnOutcome" },
-        "costUsd": { "type": "number", "minimum": 0, "description": "What the agent's backend says the session has cost so far, in US dollars, when it says. An estimate, not a bill." },
+        "answers": { "$ref": "#/$defs/EntryId", "description": "The person's entry that was not taken: present when, and only when, handing that message to the agent failed. Its outcome is then `failed`, and it carries no cost and no count of turns: no turn ran." },
+        "costUsd": { "type": "number", "minimum": 0, "description": "The running total the agent's backend gives at the turn's end, in US dollars, when it gives one: what the live session the turn ran in has cost so far, this turn included. Not this turn's cost: that is `turnCostUsd`. With Claude, the result's total_cost_usd, which the SDK keeps over the session (its query() call): a session resumed after the gateway closed it may continue from the total its transcript saved, or start again; a /clear resets it; a crash may report zero. An estimate, not a bill." },
+        "turnCostUsd": { "type": "number", "minimum": 0, "description": "What this turn cost, in US dollars, to the billionth of a dollar: `costUsd` less the running total the backend gave at the end of the turn before it in the same live session (0 before a new session's first turn). When the backend folded several sends into one turn, it is what that turn cost for all of them, not the first send's alone. Absent when it is not known: this turn's total is missing; this turn's result is a startup failure, or an error with a total of zero (the backend may zero such a result's total); the total went down from the turn before (reset or zeroed); the session was resumed and this is its first turn; or the turn before is one of these, its own total missing, zeroed or gone down. It is then never worked out from an older total, since the difference would span more than one turn. An estimate, not a bill." },
         "turns": { "type": "integer", "minimum": 0, "description": "The model's round trips in the turn, when the backend says." },
         "error": { "type": "string", "minLength": 1, "description": "Why it failed. Present when, and only when, the outcome is `failed`." }
       },
       "if": { "type": "object", "required": ["outcome"], "properties": { "outcome": { "const": "failed" } } },
       "then": { "type": "object", "required": ["error"], "properties": { "error": true } },
-      "else": { "type": "object", "properties": { "error": false } }
+      "else": { "type": "object", "properties": { "error": false } },
+      "dependentSchemas": {
+        "answers": { "type": "object", "properties": { "outcome": { "const": "failed" }, "costUsd": false, "turnCostUsd": false, "turns": false } }
+      }
     },
     "AgentEntry": {
       "oneOf": [
@@ -170,16 +175,20 @@
     "SessionState": {
       "type": "string",
       "enum": ["none", "idle", "working"],
-      "description": "Where the unit's live session stands: there is none (never started, ended, or the agent's backend cannot converse through the gateway), it waits (`idle`), or a turn is in progress (`working`)."
+      "description": "Where the unit's live session stands: there is none (never started, or ended), it waits (`idle`), or a turn is in progress (`working`). Whether the agent can converse through the gateway at all is not a state: the page's `agent.unavailable` says it."
     },
     "AgentBackendName": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["backend", "label"],
-      "description": "The agent the gateway runs (AVG_AGENT_BACKEND), as GET / names it.",
+      "required": ["backend", "label", "unavailable"],
+      "description": "The agent the gateway runs (AVG_AGENT_BACKEND), as GET / names it, and whether a person can converse with it through the gateway.",
       "properties": {
         "backend": { "type": "string", "enum": ["pi", "claude"] },
-        "label": { "type": "string", "minLength": 1, "description": "Its name as people read it." }
+        "label": { "type": "string", "minLength": 1, "description": "Its name as people read it." },
+        "unavailable": {
+          "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
+          "description": "Why the agent cannot take a message or be stopped through the gateway, in sentences a person reads (what cannot be done, and what to do instead): the message its 503 AGENT_NOT_WIRED gives, word for word (Pi, until the gateway can drive it); null when it can. Known before anything is written: a client shows it in place of a field to write in."
+        }
       }
     },
     "LiveSession": {
@@ -242,14 +251,14 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["entry", "handedOver", "failure"],
-      "description": "Answered 502: the message was recorded, and handing it to the agent failed (its session could not start, or refused it). The failed turn-end was recorded after it, so the record never holds a message as said and silently lost.",
+      "description": "Answered 502: the message was recorded, and handing it to the agent failed (its session could not start, or refused it). The failure was recorded after it as a failed turn-end that `answers` the message, so the record never holds a message as said and silently lost, and no reader takes the failure for the end of a turn in progress.",
       "properties": {
         "entry": { "$ref": "#/$defs/PersonEntry" },
         "handedOver": { "const": false },
         "failure": {
           "allOf": [
             { "$ref": "#/$defs/TurnEndEntry" },
-            { "type": "object", "required": ["outcome"], "properties": { "outcome": { "const": "failed" } } }
+            { "type": "object", "required": ["outcome", "answers"], "properties": { "outcome": { "const": "failed" }, "answers": { "$ref": "#/$defs/EntryId" } } }
           ]
         }
       }

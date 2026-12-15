@@ -177,6 +177,12 @@ function referenceLines(references: unknown, context: TurnContext): string[] {
  * The turn a request asks for, or null for a request that is not a turn.
  * The method names are the ones the intent router sends Pi. The unit is named
  * in the domain's words; without a context, as an episode.
+ *
+ * Every turn begins with the gateway's own words, never with what a person
+ * wrote, so a person's text cannot reach the agent as a slash command. Keep
+ * it so: a `/clear` would reset the SDK's running cost, and turnCostOf takes
+ * a reset only from a total that went down, so a /clear followed by more
+ * spend than the old total would be read as one turn's cost (#214).
  */
 export function turnFor(episodeSlug: string, method: string, params: Record<string, unknown>, context: TurnContext = EPISODES_ONLY): string | null {
   const { channel, series, episode } = parts(episodeSlug);
@@ -218,6 +224,43 @@ export function turnFor(episodeSlug: string, method: string, params: Record<stri
   }
 }
 
+/** A turn's cost is said to the billionth of a dollar: what is finer is a float's noise (0.3 - 0.1). */
+const COST_STEP = 1e9;
+
+/**
+ * What the turn a result ends cost, from the SDK's running total
+ * (total_cost_usd, cumulative over the session's query() call), and the
+ * total to take the next turn's from (`last`, null when not known) (#214).
+ *
+ * The cost is the total less `before`, when both are known and the total did
+ * not go down. It is not said, and `last` is null so the next turn's is not
+ * either (its difference would span more than one turn), when:
+ * - the total is missing, not a number or below zero;
+ * - the result is a startup failure, or an error with a total of zero: the
+ *   SDK says such results may carry zeroed values, so the zero is no total;
+ * - the total went down: it was reset (/clear) or zeroed, and what follows
+ *   the drop may itself be a zeroed one.
+ * With no total before (a resumed session's first turn), it is not said
+ * either, and the total is kept for the next turn.
+ *
+ * A reset is seen only as a drop: a /clear followed by more spend than the
+ * old total would read as one turn's cost. turnFor never lets a person's
+ * text start a turn, so no /clear reaches the agent from the gateway.
+ *
+ * One result may end several sends the SDK folded into its turn: the cost is
+ * the turn's, all of them together.
+ */
+export function turnCostOf(
+  before: number | null,
+  result: { total: unknown; isError: boolean; startupFailure: boolean },
+): { last: number | null; turnCostUsd?: number } {
+  const total = typeof result.total === "number" && Number.isFinite(result.total) && result.total >= 0 ? result.total : null;
+  if (total === null || result.startupFailure || (result.isError && total === 0)) return { last: null };
+  if (before === null) return { last: total };
+  if (total < before) return { last: null };
+  return { last: total, turnCostUsd: Math.round((total - before) * COST_STEP) / COST_STEP };
+}
+
 /** The turn review activity starts — the words the extension uses under Pi. */
 export function reviewTurn(event: GatewayEvent): string | null {
   if (event.channel !== "review") return null;
@@ -250,6 +293,15 @@ class ClaudeSession {
   private pending = 0;
   /** The turn in progress was interrupted: its result ends it as cancelled. */
   private stopping = false;
+  /**
+   * The SDK's running total at the last result, from which the next turn's
+   * own cost is its difference; null when it is not known. The SDK's
+   * total_cost_usd is cumulative over the query() call (its own types say
+   * so), which is this session: 0 before a new one's first turn, and not
+   * known before a resumed one's, whose total may continue from what its
+   * transcript saved (#214).
+   */
+  private lastTotal: number | null = 0;
   private readonly input = new InputQueue();
   private readonly abort = new AbortController();
   private query: AgentQuery | null = null;
@@ -271,6 +323,7 @@ class ClaudeSession {
   }
 
   start(queryFn: QueryFn, options: Options, onEnd: () => void): void {
+    this.lastTotal = options.resume ? null : 0;
     this.query = queryFn({ prompt: this.input, options: { ...options, abortController: this.abort } });
     void this.consume(this.query).finally(onEnd);
   }
@@ -347,6 +400,17 @@ class ClaudeSession {
     }
   }
 
+  /** What the turn that just ended cost (turnCostOf), keeping the total for the next. */
+  private turnCost(message: Extract<SDKMessage, { type: "result" }>): { turnCostUsd?: number } {
+    const { last, turnCostUsd } = turnCostOf(this.lastTotal, {
+      total: message.total_cost_usd,
+      isError: message.is_error,
+      startupFailure: "startup_failure_reason" in message && message.startup_failure_reason !== undefined,
+    });
+    this.lastTotal = last;
+    return turnCostUsd === undefined ? {} : { turnCostUsd };
+  }
+
   /** The agent says or does something: a turn is open, whatever the last result counted. */
   private speaking(): void {
     if (this.pending === 0) this.pending = 1;
@@ -398,7 +462,7 @@ class ClaudeSession {
         // then each result ends one. Sends it folds into one turn end with it.
         const queued = typeof message.queued_turn_count === "number" ? message.queued_turn_count : null;
         this.pending = queued ?? Math.max(0, this.pending - 1);
-        const spent = { costUsd: message.total_cost_usd, turns: message.num_turns, ...(queued === null ? {} : { queued }) };
+        const spent = { costUsd: message.total_cost_usd, ...this.turnCost(message), turns: message.num_turns, ...(queued === null ? {} : { queued }) };
         if (this.stopping) {
           this.stopping = false;
           this.emit("agent_cancelled", spent);

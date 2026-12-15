@@ -824,6 +824,7 @@
         "subtype": "success",
         "result": "Done.",
         "costUsd": 0.04,
+        "turnCostUsd": 0.03,
         "turns": 3
       },
       "episodeSlug": "lighthouse/010-shore/020-close"

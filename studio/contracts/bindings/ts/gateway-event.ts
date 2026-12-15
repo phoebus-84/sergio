@@ -335,7 +335,11 @@ export interface ClaudeTurnCancelledData {
   backend: ClaudeBackend;
   /** The unit's key the session is kept under. */
   episodeSlug: string;
+  /** The SDK's total_cost_usd: the running total of the session (its query() call), not the turn's cost. An estimate, not a bill. */
   costUsd: number;
+  /** The turn's own cost, to the billionth of a dollar: costUsd less the total at the session's turn before it; for a turn the SDK folded several sends into, all of them together. Absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. */
+  turnCostUsd?: number;
+  /** The model's round trips in the turn (num_turns). */
   turns: number;
   /** Sends still waiting, when the SDK counts them. */
   queued?: number;
@@ -349,7 +353,11 @@ export interface ClaudeTurnEndedData {
   subtype: string;
   /** What the agent answered, when it succeeded. */
   result?: string;
+  /** The SDK's total_cost_usd: the running total of the session (its query() call), not the turn's cost. An estimate, not a bill. */
   costUsd: number;
+  /** The turn's own cost, to the billionth of a dollar: costUsd less the total at the session's turn before it; for a turn the SDK folded several sends into, all of them together. Absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. */
+  turnCostUsd?: number;
+  /** The model's round trips in the turn (num_turns). */
   turns: number;
   /** Sends still waiting, when the SDK counts them. */
   queued?: number;
