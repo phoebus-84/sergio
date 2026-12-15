@@ -44,6 +44,14 @@ import { FileSystemWorkspaceService } from "./workspace/filesystem-service.js";
  */
 export const DEFAULT_BODY_LIMIT = 1024 * 1024;
 
+/**
+ * The headers of the gateway's own answers that a page of another origin may
+ * read (#230): a file's revision (`file/*` and `{level}/files`), when it was
+ * last changed, and where a range sits and that ranges are taken (`file/*`,
+ * `/library/`).
+ */
+export const EXPOSED_HEADERS = Object.freeze(["X-Content-Revision", "X-Last-Modified", "Content-Range", "Accept-Ranges"]);
+
 export interface GatewayInstance {
   app: ReturnType<typeof Fastify>;
   config: Config;
@@ -106,6 +114,10 @@ export async function createGateway(
   await app.register(fastifyCors, {
     origin: config.allowedOrigins.length > 0 ? config.allowedOrigins : ["http://localhost:5173", "http://localhost:5199"],
     credentials: false,
+    // The headers a file's read or write says what it is by (#230): a page of
+    // another origin reads only those named here, and could not tell a
+    // file's revision, its time, or which bytes of it a range brought.
+    exposedHeaders: [...EXPOSED_HEADERS],
   });
 
   // ── Logging ──────────────────────────────────────────────────────────────

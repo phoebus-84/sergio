@@ -283,6 +283,13 @@ wrote it (a channel's or a series' file only by the watcher's
 of two writes at the same revision, one is written and the other is
 answered 409.
 
+A page of another origin that `allowedOrigins` holds reads these headers
+too: every answer names `X-Content-Revision`, `X-Last-Modified`,
+`Content-Range` and `Accept-Ranges` in `Access-Control-Expose-Headers`
+(`EXPOSED_HEADERS` in `src/server.ts`; #230). Before, such a page got the
+body and none of them: a medium's time, and which bytes of it a range
+brought, were unreadable to it.
+
 A write or a restore refused over a newer file is answered, by every route,
 
 ```json
