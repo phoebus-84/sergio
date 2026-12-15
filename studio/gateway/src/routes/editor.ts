@@ -434,8 +434,12 @@ async function serveFile(
     return sendBinary(absPath, filePath, stat.size, range, reply);
   }
 
+  // Decided by the size in hand: a ranged read of a large text reads its
+  // range, and a 413 reads nothing (#234). readUpTo bounds the read of a file
+  // that grew since its stat.
+  if (stat.size > textReadLimit) return refuseLargeText(stat.size, absPath, filePath, range, textReadLimit, reply);
   const content = await readUpTo(absPath, textReadLimit);
-  if (content === null) return refuseLargeText(absPath, filePath, range, textReadLimit, reply);
+  if (content === null) return refuseLargeText((await fs.stat(absPath)).size, absPath, filePath, range, textReadLimit, reply);
   const revision = computeRevision(content);
 
   return reply
@@ -476,14 +480,14 @@ async function readUpTo(absPath: string, limit: number): Promise<Buffer | null> 
  * medium's are (206, or 416 past its end); else 413 with its size and the
  * limit, in the gateway's envelope.
  */
-async function refuseLargeText(
+function refuseLargeText(
+  size: number,
   absPath: string,
   filePath: string,
   range: string | undefined,
   limit: number,
   reply: FastifyReply,
-): Promise<FastifyReply> {
-  const { size } = await fs.stat(absPath);
+): FastifyReply {
   if (range && parseRange(range, size) !== null) return sendBinary(absPath, filePath, size, range, reply);
   const error = new GatewayError({
     code: ErrorCode.PAYLOAD_TOO_LARGE,
