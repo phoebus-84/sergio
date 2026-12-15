@@ -69,7 +69,7 @@ another case than the one signed. The log shows `exp` and hides `sig`.
 
 | Route | Answer |
 |---|---|
-| `POST /api/library/signatures` | `LibrarySignatures` of `library-answers.schema.json`: `{ paths, life? }` in, up to 1000 `/library/…` paths as the answers give them, signed for `life` seconds (3600 unless asked, at most 43200); `{ expires, signed: [{ path, url }] }` out, `url` the path then `?exp=…&sig=…`. A path the mount would serve nothing at refuses the request, `400 BAD_REQUEST` with `details.index` |
+| `POST /api/library/signatures` | `LibrarySignatures` of `library-answers.schema.json`: `{ paths, life? }` in, up to 1000 `/library/…` paths as the answers give them, signed for `life` seconds (3600 unless asked, at most 43200); `{ expires, signed: [{ path, url }] }` out, `url` the path then `?exp=…&sig=…`. A path the mount would serve nothing at refuses the request, `400 BAD_REQUEST` with `details.index`: a client leaves out a path `canonicalLibraryPath` (`@studio/contracts/src/library-signature.mjs`) refuses before it asks, as the web studio does, so one such path does not take its batch down |
 
 The paths the other answers give (`url`, `renderUrl`, `posterUrl`, a
 footage's `url`, a frame's or a render's `url`) are unsigned: a client signs

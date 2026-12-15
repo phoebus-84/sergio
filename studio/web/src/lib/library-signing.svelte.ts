@@ -28,6 +28,7 @@
  * not reached, and ends with its signature.
  */
 import { SvelteMap } from "svelte/reactivity";
+import { canonicalLibraryPath } from "@studio/contracts/src/library-signature.mjs";
 import { getGatewayClient } from "./gateway.svelte.ts";
 
 /** How long the studio asks a signature to live, in seconds: an evening at the cut, within the gateway's twelve hours. */
@@ -57,6 +58,16 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 /** Whether `path` is one the gateway's library mount serves, as the answers give it. */
 export function isLibraryPath(path: string | null | undefined): path is string {
   return typeof path === "string" && path.startsWith("/library/");
+}
+
+/**
+ * Whether the gateway can sign `path`: the contracts' rule the gateway's
+ * route holds a path to (canonicalLibraryPath). The route refuses a whole
+ * request for one path it cannot sign, so such a path is never sent: it
+ * would take every other path of its batch down with it (#221).
+ */
+function signable(path: string): boolean {
+  return canonicalLibraryPath(path) !== null;
 }
 
 async function askSignatures(paths: string[]): Promise<void> {
@@ -187,6 +198,8 @@ export function libraryUrl(path: string | null | undefined): string | null {
   if (!path) return null;
   const base = getGatewayClient().baseUrl;
   if (!isLibraryPath(path)) return `${base}${path}`;
+  // A path that names no file of the library (`/library/tide/`) has no address.
+  if (!signable(path)) return null;
   const entry = signed.get(path);
   if (fresh(entry, RENEW_BEFORE_SECONDS)) return `${base}${entry.url}`;
   ask(path);
@@ -201,7 +214,7 @@ export function libraryUrl(path: string | null | undefined): string | null {
  */
 export async function signLibraryUrls(paths: readonly string[]): Promise<Map<string, string>> {
   const base = getGatewayClient().baseUrl;
-  const wanted = [...new Set(paths.filter(isLibraryPath))];
+  const wanted = [...new Set(paths.filter(isLibraryPath).filter(signable))];
   const missing = wanted.filter((p) => !fresh(signed.get(p), RENEW_BEFORE_SECONDS));
   if (missing.length > 0) await askSignatures(missing);
   const out = new Map<string, string>();

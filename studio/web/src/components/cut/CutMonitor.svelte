@@ -51,6 +51,8 @@
       return { kind: "video", url: gatewayUrl(child.renderUrl) };
     }
     const path = clip.source.path ?? clip.source.project ?? "";
+    // A clip that names no file has no address: `${unit}/` is no file (#221).
+    if (!path) return { kind: "missing", url: null, why: "the clip names no file" };
     let libraryPath: string | null;
     if (kind === "project") {
       // Camera originals rarely play in a browser: the footage log has a proxy that does.
