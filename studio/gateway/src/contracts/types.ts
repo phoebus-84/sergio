@@ -1,23 +1,15 @@
 /** Types shared between gateway routes and browser contracts. */
 
-export type HealthStatus = "ready" | "degraded" | "down" | "unknown";
-
-export interface ComponentHealth {
-  status: HealthStatus;
-  detail: string;
-  lastChecked: string;
-}
-
-export type OverallHealth = "healthy" | "unhealthy";
-
-export interface HealthReport {
-  overall: OverallHealth;
-  timestamp: string;
-  gateway: ComponentHealth;
-  runtime: ComponentHealth;
-  pi: ComponentHealth;
-  adapter: ComponentHealth;
-}
+// What the gateway is (GET /) and how its parts are (GET /health), generated
+// from gateway-info.schema.json (#185).
+export type {
+  EngineVersion,
+  AgentRun,
+  GatewayInfo,
+  ReadinessState as HealthStatus,
+  ComponentHealth,
+  HealthReport,
+} from "@studio/contracts/bindings/ts/gateway-info.ts";
 
 // The answers that list the library and read an episode are the contracts'
 // (ADR-0063): their types are the bindings generated from

@@ -13,6 +13,7 @@ import type { PiRpcHealth } from "../rpc/health.js";
 import type { AdapterBridge } from "../rpc/adapter-bridge.js";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
 import { PI_NOT_WIRED } from "../rpc/process-manager.js";
+import type { GatewayInfo } from "../contracts/types.js";
 
 /**
  * Register all REST API routes.
@@ -54,7 +55,7 @@ export function registerRoutes(
   // ── Health ────────────────────────────────────────────────────────────────
   app.get("/health", {
     schema: {
-      description: "Gateway health check. Reports gateway, runtime, Pi, and adapter readiness.",
+      description: "Gateway health check. Reports gateway, runtime, Pi, and adapter readiness: HealthReport in gateway-info.schema.json.",
       tags: ["health"],
       response: {
         200: {
@@ -107,10 +108,10 @@ export function registerRoutes(
   app.get("/", {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     schema: {
-      description: "Gateway API root. Returns the API's version, the release of Sergio and the contracts it runs with, the libraries it serves, and its endpoints.",
+      description: "Gateway API root. Returns the API's version, the release of Sergio and the contracts it runs with, the libraries it serves, and its endpoints: GatewayInfo in gateway-info.schema.json.",
       tags: ["meta"],
     } as any,
-  }, async () => {
+  }, async (): Promise<GatewayInfo> => {
     return {
       service: "sergio-gateway",
       // This API's version (docs/API.md), not the release of Sergio: that is

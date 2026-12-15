@@ -30,6 +30,7 @@ This catalog assigns every durable wire or workspace concept to one contract fam
 | `agent-session` | A unit's session with the agent: the record's entries (person, turn start, agent, tool, tool end, turn end) and the answers and body of the routes that read it, send a message and stop a turn (ADR-0064) | gateway | web studio, desktop application | #188 |
 | `film-cut` | What a client sends to a film's unit's cut: the assemble's body, and the revision a writer names, 0 for no cut or one with none (ADR-0063) | desktop application, web studio | gateway | #250 |
 | `gateway-event` | The gateway's event stream: the envelope and each kind's data, by channel and type (workspace, pipeline, review, pi, adapter) | gateway | web studio, desktop application | #183 |
+| `gateway-info` | What the gateway is (`GET /`: its API, the release and contracts it runs with, its libraries and agent) and how its parts are (`GET /health`) | gateway | web studio, desktop application | #185 |
 
 ## Ownership rules
 

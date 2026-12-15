@@ -41,6 +41,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `agent-session.schema.json` | A unit's session with the agent: each entry of the record the gateway keeps in the unit's `journal/agent-session.jsonl` (a person's message, a turn's start and end, what the agent said, a tool called and ended), and the answers and the body of the routes that read it, send a message and stop a turn (ADR-0064); `validateAgentSession`, `AGENT_SESSION_ROUTES` and `PAGE_LIMIT` in `src/agent-session.mjs` |
 | `film-cut.schema.json` | What a client sends to the routes of a film's unit's cut through the gateway: the assemble's body, and the revision a writer names, 0 for no cut or one with none (#250); `validateFilmCut` and `FILM_CUT_BODIES` in `src/film-cut.mjs`. The answers wait for #190 |
 | `gateway-event.schema.json` | Each kind of message of the gateway's event stream (`GET /events`, `GET /ws`) as a client receives it: the envelope, and the data of each channel and type, one definition per kind (#183); `validateGatewayEvent`, `gatewayEventDefinition` and `GATEWAY_EVENTS` in `src/gateway-events.mjs` |
+| `gateway-info.schema.json` | What the gateway is (`GET /`: its API's version, the release of Sergio and the contracts it runs with, the libraries it serves, its agent) and how its parts are (`GET /health`) (#185); `validateGatewayInfo` and `GATEWAY_INFO_ROUTES` in `src/gateway-info.mjs` |
 
 ## The gateway's answers about the library
 
@@ -91,6 +92,15 @@ receives to it at its edge. What the gateway builds is closed; what Pi sends
 is forwarded open (`PiEvent`). The stream is not resumable: an event's id is
 ordered within one run of the gateway only, and the gateway keeps no event
 once sent.
+
+## What the gateway is
+
+`src/gateway-info.mjs` (ADR-0063, #185) names the answers of `GET /`
+(`GatewayInfo`) and `GET /health` (`HealthReport`), and
+`validateGatewayInfo(definition, doc)` holds a document to one of
+`GATEWAY_INFO_DEFINITIONS`. A client reads `GET /` when it starts an engine,
+to refuse one of another release (`engine`) or other contracts (`contracts`);
+both answers are built by the gateway, so both are closed.
 
 ## Series templates
 

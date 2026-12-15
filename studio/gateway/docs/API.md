@@ -41,7 +41,6 @@ Reports independent readiness of four components:
   "timestamp": "2024-01-01T00:00:00.000Z",
   "gateway": {
     "status": "ready",
-    "detail": "HTTP server accepting connections",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "runtime": {
@@ -65,6 +64,13 @@ Reports independent readiness of four components:
 **Status values:** `ready` | `degraded` | `down` | `unknown`
 
 **Overall:** `healthy` when no component is `down`, otherwise `unhealthy`.
+
+Both this answer and `GET /`'s have a schema in `@studio/contracts`,
+`gateway-info.schema.json` (#185): `HealthReport` and `GatewayInfo`, held to
+by the gateway's tests (`test/gateway-info.test.ts`); a client holds what it
+receives to them with `validateGatewayInfo` from
+`@studio/contracts/src/gateway-info.mjs`. A part's `detail` is absent when
+there is nothing to say: the gateway's own part has none.
 
 ### `GET /` — API Root (authenticated)
 
