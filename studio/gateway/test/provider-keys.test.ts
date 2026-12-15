@@ -8,7 +8,7 @@
 // a function the gateway is given.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { PROVIDER_KEY_NAMES } from "@studio/contracts/src/provider-keys.mjs";
@@ -27,6 +27,8 @@ let clock = Date.parse("2026-12-15T10:00:00.000Z");
 /** What fal is asked, and how it answers. */
 const asked: { url: string; init: RequestInit | undefined }[] = [];
 let answer: () => Promise<Response> = async () => new Response("{}", { status: 422 });
+/** The .env the agent reads keys from (SERGIO_ENV_FILE): none unless a test writes it. */
+let envFile: string;
 
 beforeAll(async () => {
   dir = await mkdtemp(join(tmpdir(), "gw-provider-keys-"));
@@ -47,6 +49,7 @@ beforeAll(async () => {
         return answer();
       }) as typeof fetch,
       now: () => clock,
+      envFile: () => envFile,
     },
   });
   auth = { authorization: `Bearer ${gateway.token}` };
@@ -59,6 +62,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  envFile = join(dir, "no.env");
   asked.length = 0;
   answer = async () => new Response("{}", { status: 422 });
   vi.stubEnv("FAL_KEY", FAL_VALUE);
@@ -203,6 +207,51 @@ describe("POST /api/keys/:provider/check (#238)", () => {
     expect((await check("nobody")).statusCode).toBe(404);
     expect((await check("fal", {})).statusCode).toBe(401);
     expect(asked).toEqual([]);
+  });
+});
+
+describe("the keys the agent reads from its .env (#238)", () => {
+  // The agent reads FAL_KEY, the archives' and Atlas' keys from the .env
+  // SERGIO_ENV_FILE names (the checkout's), not only from its environment:
+  // a key set only there was listed "not set" though the agent had it.
+  const FILE_FAL = "fal-from-the-file-9876";
+  async function writeEnvFile(text: string) {
+    envFile = join(dir, "agent.env");
+    await writeFile(envFile, text);
+  }
+
+  it("lists a key set only in that file as set, from the file, as the agent reads it", async () => {
+    vi.stubEnv("FAL_KEY", undefined);
+    vi.stubEnv("MAPILLARY_TOKEN", undefined);
+    vi.stubEnv("ELEVENLABS_API_KEY", undefined);
+    await writeEnvFile(`# keys\nexport FAL_KEY="${FILE_FAL}"\nMAPILLARY_TOKEN='m-123'\nELEVENLABS_API_KEY=e-456\n`);
+    const res = await gateway.app.inject({ method: "GET", url: "/api/keys", headers: auth });
+    const listed = res.json();
+    expect(validateGatewayInfo("ProviderKeys", listed)).toEqual([]);
+    const byName = Object.fromEntries(listed.keys.map((k: { name: string }) => [k.name, k]));
+    expect(byName.FAL_KEY).toMatchObject({ set: true, source: "env-file" });
+    expect(byName.MAPILLARY_TOKEN).toMatchObject({ set: true, source: "env-file" });
+    // The agent reads ElevenLabs' key from its environment alone: the file's does not reach it.
+    expect(byName.ELEVENLABS_API_KEY).toMatchObject({ set: false, source: null });
+    for (const part of [FILE_FAL, "m-123", "e-456", String(FILE_FAL.length)]) expect(res.body).not.toContain(part);
+  });
+
+  it("a key set in the environment is the environment's, as the agent reads it first; set empty there, the agent has none", async () => {
+    await writeEnvFile(`FAL_KEY=${FILE_FAL}\n`);
+    const fal = async () => (await gateway.app.inject({ method: "GET", url: "/api/keys", headers: auth })).json().keys.find((k: { name: string }) => k.name === "FAL_KEY");
+    expect(await fal()).toMatchObject({ set: true, source: "environment" });
+    vi.stubEnv("FAL_KEY", "");
+    expect(await fal()).toMatchObject({ set: false, source: null });
+  });
+
+  it("checks the key the agent will use: the file's, when the environment has none", async () => {
+    clock += KEY_CHECK_KEPT_MS * 2;
+    vi.stubEnv("FAL_KEY", undefined);
+    await writeEnvFile(`FAL_KEY="${FILE_FAL}"\n`);
+    const res = await check("fal");
+    expect(res.json()).toMatchObject({ key: "FAL_KEY", result: "accepted" });
+    expect(new Headers(asked[0]!.init?.headers).get("authorization")).toBe(`Key ${FILE_FAL}`);
+    expect(res.body).not.toContain(FILE_FAL);
   });
 });
 

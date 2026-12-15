@@ -130,9 +130,15 @@ Whether fal takes the key is asked by that route, behind the token.
 | `GET /api/keys` | `ProviderKeys`: every key the engine reads, by name |
 | `POST /api/keys/<provider>/check` | `ProviderKeyCheck`: whether the provider takes the key |
 
-`GET /api/keys` lists each key with its `provider`, its `purpose` and whether
-it is `set` in the gateway's environment (which the agents it starts
-inherit), and whether it is `checkable`. It never answers a value, a part of
+`GET /api/keys` lists each key with its `provider`, its `purpose`, whether
+the agent the gateway starts has it (`set`) and where (`source`), and
+whether it is `checkable`. The agent has a key when the gateway's
+environment, which it inherits, holds it (set there even empty, the agent
+uses that); or, for a key it also reads from a file (FAL_KEY, the archives'
+and Atlas' keys: `ENV_FILE_KEY_NAMES`), when the `.env` it reads holds it:
+the file `SERGIO_ENV_FILE` names, else the checkout's `.env`, else the
+library's, read by the agent's own rule (`parseEnvFile`). The check route
+checks the key the agent will use, from wherever it finds it. It never answers a value, a part of
 one, or a length. The list is one, in `@studio/contracts/src/provider-keys.mjs`,
 which the agent's readers take their names from; a gateway test reads the
 engine's source and fails when a key is read that the list lacks.

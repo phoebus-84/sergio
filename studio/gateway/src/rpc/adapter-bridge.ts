@@ -33,9 +33,13 @@ export class AdapterBridge {
   private ttsUrl: string;
   private ffmpeg: FfmpegRunner;
 
-  constructor(ttsUrl = "http://127.0.0.1:5197", ffmpeg: FfmpegRunner = runFfmpeg) {
+  private envFile: () => string | null;
+
+  /** `envFile`: the .env the agent reads keys from, so the fal line says whether the agent has one (#238). */
+  constructor(ttsUrl = "http://127.0.0.1:5197", ffmpeg: FfmpegRunner = runFfmpeg, envFile: () => string | null = () => null) {
     this.ttsUrl = ttsUrl;
     this.ffmpeg = ffmpeg;
+    this.envFile = envFile;
   }
 
   /** Probe all providers and return consolidated health. */
@@ -73,7 +77,7 @@ export class AdapterBridge {
    * answer.
    */
   private async checkFal(): Promise<AdapterStatus> {
-    return falHealthLine();
+    return falHealthLine(process.env, this.envFile());
   }
 
   /** Check TTS worker health. */

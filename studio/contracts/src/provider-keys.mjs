@@ -64,3 +64,35 @@ export const PROVIDER_KEY_NAMES = Object.freeze(PROVIDER_KEYS.map((entry) => ent
 
 /** The providers whose key the gateway can check without the provider doing any work: fal alone. */
 export const CHECKABLE_PROVIDERS = Object.freeze(["fal"]);
+
+/**
+ * The keys the agent also reads from the .env file SERGIO_ENV_FILE names
+ * (else the .env of the folder it runs in), when its environment has none:
+ * config.ts's readEnv. Every other key reaches the agent only through its
+ * environment.
+ */
+export const ENV_FILE_KEY_NAMES = Object.freeze([FAL_KEY_NAME, ...ARCHIVE_KEY_NAMES, ATLAS_KEY_NAME]);
+
+/**
+ * The values a .env text gives the names in `names`, as the agent reads
+ * them: `NAME=value` or `export NAME=value`, a value in matching quotes
+ * unquoted, the last line for a name kept. A name the text gives no line is
+ * absent. Never log what this answers.
+ * @param {string} text
+ * @param {Iterable<string>} names
+ * @returns {Map<string, string>}
+ */
+export function parseEnvFile(text, names) {
+  const wanted = new Set(names);
+  const values = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    const match = line.match(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (!match || !wanted.has(match[1])) continue;
+    let value = match[2] ?? "";
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    values.set(match[1], value);
+  }
+  return values;
+}

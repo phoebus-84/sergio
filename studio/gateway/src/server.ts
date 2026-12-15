@@ -5,7 +5,7 @@ import type { Config } from "./config/schema.js";
 import { registerRoutes } from "./routes/index.js";
 import { EventStreamManager, createEvent, type EventBus } from "./events/bus.js";
 import { PiProcessManager } from "./rpc/process-manager.js";
-import { ClaudeSessionManager } from "./rpc/claude-manager.js";
+import { ClaudeSessionManager, agentEnvFile, resolveRepoRoot } from "./rpc/claude-manager.js";
 import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
@@ -270,7 +270,10 @@ export async function createGateway(
 
   // ── Adapter bridge health ──────────────────────────────────────────────
   const { AdapterBridge } = await import("./rpc/adapter-bridge.js");
-  const adapterBridge = new AdapterBridge();
+  // The .env the agent reads keys from: what /health and GET /api/keys read
+  // to say which keys it has (#238).
+  const keysEnvFile = options.keys?.envFile ?? (() => agentEnvFile(process.env, resolveRepoRoot(), libraryRoot));
+  const adapterBridge = new AdapterBridge(undefined, undefined, keysEnvFile);
 
   // ── Routes ───────────────────────────────────────────────────────────────
   // Pick workspace service: the real filesystem when this gateway was pointed
@@ -365,7 +368,7 @@ export async function createGateway(
   });
 
   registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager);
-  registerProviderKeyRoutes(app, options.keys);
+  registerProviderKeyRoutes(app, { ...options.keys, envFile: keysEnvFile });
   registerEditorRoutes(app, {
     root: libraryRoot,
     bus: events.bus,

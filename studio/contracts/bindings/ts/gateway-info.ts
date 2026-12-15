@@ -63,8 +63,10 @@ export interface ProviderKey {
   provider: string;
   /** What the engine does with it, for a person to read. */
   purpose: string;
-  /** Whether the variable is set, and not empty, in the gateway's environment, which the agents it starts inherit. An agent may also read keys from the .env SERGIO_ENV_FILE names, which this does not. */
+  /** Whether the agent the gateway starts has the key, not empty: in the gateway's environment, which the agent inherits, or, for a key the agent also reads from a file (ENV_FILE_KEY_NAMES), in the .env SERGIO_ENV_FILE names (the checkout's, else the library's), read as the agent reads it. */
   set: boolean;
+  /** Where the agent finds the key: its environment, which it reads first, or the .env file; null when it is not set. */
+  source: "environment" | "env-file" | null;
   /** Whether POST /api/keys/{provider}/check can ask the provider whether it accepts the key: true only for a provider with a request that checks a key without doing work. */
   checkable: boolean;
 }

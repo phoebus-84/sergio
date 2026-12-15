@@ -35,3 +35,10 @@ test("the list cannot be changed by a reader", () => {
   assert.throws(() => { PROVIDER_KEYS[0].name = "X"; });
   assert.throws(() => { ARCHIVE_KEY_NAMES.push("X"); });
 });
+
+test("a .env is read as the agent reads it: export, quotes, the last line, only the names asked", async () => {
+  const { parseEnvFile, ENV_FILE_KEY_NAMES } = await import("../src/provider-keys.mjs");
+  const values = parseEnvFile('# a comment\nexport FAL_KEY="a b"\nPEXELS_API_KEY=\'p\'\nPEXELS_API_KEY=q\nELEVENLABS_API_KEY=e\n  WLT_API_KEY = w  \n', ENV_FILE_KEY_NAMES);
+  assert.deepEqual([...values], [["FAL_KEY", "a b"], ["PEXELS_API_KEY", "q"], ["WLT_API_KEY", "w"]]);
+  for (const name of ENV_FILE_KEY_NAMES) assert.ok(PROVIDER_KEY_NAMES.includes(name), name);
+});

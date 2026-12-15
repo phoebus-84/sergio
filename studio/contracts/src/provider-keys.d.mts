@@ -33,3 +33,9 @@ export declare const PROVIDER_KEY_NAMES: readonly string[];
 
 /** The providers whose key the gateway can check without the provider doing any work. */
 export declare const CHECKABLE_PROVIDERS: readonly string[];
+
+/** The keys the agent also reads from the .env file SERGIO_ENV_FILE names, when its environment has none. */
+export declare const ENV_FILE_KEY_NAMES: readonly string[];
+
+/** The values a .env text gives the names in `names`, as the agent reads them. Never log what this answers. */
+export declare function parseEnvFile(text: string, names: Iterable<string>): Map<string, string>;

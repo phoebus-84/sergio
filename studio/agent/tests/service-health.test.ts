@@ -14,8 +14,8 @@ import { checkServiceHealth, type StudioConfig } from "../src/config.js";
 const GATEWAY = "http://127.0.0.1:5198";
 const KEYS = {
   keys: [
-    { name: "FAL_KEY", provider: "fal", purpose: "Images", set: true, checkable: true },
-    { name: "ELEVENLABS_API_KEY", provider: "elevenlabs", purpose: "Speech", set: false, checkable: false },
+    { name: "FAL_KEY", provider: "fal", purpose: "Images", set: true, source: "env-file", checkable: true },
+    { name: "ELEVENLABS_API_KEY", provider: "elevenlabs", purpose: "Speech", set: false, source: null, checkable: false },
   ],
 };
 
@@ -53,8 +53,8 @@ describe("pva_health's keys (#238)", () => {
     const report = await checkServiceHealth(config);
     expect(report.keys).toEqual({
       listed: [
-        { name: "FAL_KEY", provider: "fal", set: true },
-        { name: "ELEVENLABS_API_KEY", provider: "elevenlabs", set: false },
+        { name: "FAL_KEY", provider: "fal", set: true, source: "env-file" },
+        { name: "ELEVENLABS_API_KEY", provider: "elevenlabs", set: false, source: null },
       ],
       note: expect.stringContaining("not that the provider takes it"),
     });

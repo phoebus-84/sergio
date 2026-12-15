@@ -24,7 +24,8 @@
 
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { CHECKABLE_PROVIDERS, PROVIDER_KEYS } from "@studio/contracts/src/provider-keys.mjs";
+import { readFileSync } from "node:fs";
+import { CHECKABLE_PROVIDERS, ENV_FILE_KEY_NAMES, PROVIDER_KEYS, parseEnvFile } from "@studio/contracts/src/provider-keys.mjs";
 import type { ProviderKeyCheck, ProviderKeys } from "@studio/contracts/bindings/ts/gateway-info.ts";
 import { ErrorCode, GatewayError } from "../errors/index.js";
 
@@ -44,31 +45,69 @@ export interface ProviderKeyOptions {
   now?: () => number;
   /** The environment the keys are read from. */
   env?: NodeJS.ProcessEnv;
+  /**
+   * The .env file the agent reads keys from when its environment has none
+   * (agentEnvFile): read at each answer, as a key changes there too.
+   */
+  envFile?: () => string | null;
+}
+
+/** Where the agent the gateway starts finds a key, and its value; never answered or logged. */
+interface Found { source: "environment" | "env-file"; value: string }
+
+/**
+ * What the agent will have for each key, as it reads them (#238): its
+ * environment first, the gateway's, which it inherits; a variable set
+ * there, even empty, is the one it uses. For a key it also reads from a file
+ * (ENV_FILE_KEY_NAMES), the .env `envFile` names, read as the agent reads it.
+ */
+function agentKeys(env: NodeJS.ProcessEnv, envFile: string | null): Map<string, Found> {
+  let fromFile = new Map<string, string>();
+  if (envFile) {
+    try {
+      fromFile = parseEnvFile(readFileSync(envFile, "utf-8"), ENV_FILE_KEY_NAMES);
+    } catch {
+      // No file, or one that cannot be read: the agent reads none either.
+    }
+  }
+  const found = new Map<string, Found>();
+  for (const { name } of PROVIDER_KEYS) {
+    const own = env[name];
+    if (own !== undefined) {
+      if (own !== "") found.set(name, { source: "environment", value: own });
+      continue;
+    }
+    const value = fromFile.get(name);
+    if (value) found.set(name, { source: "env-file", value });
+  }
+  return found;
 }
 
 type Asked = Pick<ProviderKeyCheck, "result" | "detail">;
 
-const isSet = (env: NodeJS.ProcessEnv, name: string) => typeof env[name] === "string" && env[name] !== "";
 
 /** The keys of a provider, in the order the engine reads them. */
 const keysOf = (provider: string) => PROVIDER_KEYS.filter((key) => key.provider === provider).map((key) => key.name);
 
 /** What GET /api/keys answers. */
-export function listProviderKeys(env: NodeJS.ProcessEnv = process.env): ProviderKeys {
+export function listProviderKeys(env: NodeJS.ProcessEnv = process.env, envFile: string | null = null): ProviderKeys {
+  const found = agentKeys(env, envFile);
   return {
     keys: PROVIDER_KEYS.map(({ name, provider, purpose }) => ({
       name,
       provider,
       purpose,
-      set: isSet(env, name),
+      set: found.has(name),
+      source: found.get(name)?.source ?? null,
       checkable: CHECKABLE_PROVIDERS.includes(provider),
     })),
   };
 }
 
 /** The line /health gives fal: whether its key is set, never whether fal takes it. */
-export function falHealthLine(env: NodeJS.ProcessEnv = process.env): { name: "fal"; status: "unknown"; detail: string } {
-  const name = keysOf("fal").find((key) => isSet(env, key));
+export function falHealthLine(env: NodeJS.ProcessEnv = process.env, envFile: string | null = null): { name: "fal"; status: "unknown"; detail: string } {
+  const found = agentKeys(env, envFile);
+  const name = keysOf("fal").find((key) => found.has(key));
   return {
     name: "fal",
     status: "unknown",
@@ -104,6 +143,7 @@ export function createKeyChecker(options: ProviderKeyOptions = {}) {
   const fetcher = options.fetch ?? fetch;
   const now = options.now ?? Date.now;
   const env = () => options.env ?? process.env;
+  const envFile = () => options.envFile?.() ?? null;
   const kept = new Map<string, { digest: string; answer: ProviderKeyCheck; until: number }>();
   const asking = new Map<string, { digest: string; answer: Promise<ProviderKeyCheck> }>();
 
@@ -117,9 +157,11 @@ export function createKeyChecker(options: ProviderKeyOptions = {}) {
     if (!CHECKABLE_PROVIDERS.includes(provider)) {
       return nothing("uncheckable", `${provider} offers no request that checks a key without doing work: nothing can be said, and nothing was sent`);
     }
-    const name = names.find((key) => isSet(env(), key));
+    // The key the agent will use: the first of the provider's it has, where it finds it.
+    const found = agentKeys(env(), envFile());
+    const name = names.find((key) => found.has(key));
     if (!name) return nothing("unset", `${names.join(" and ")} not set`);
-    const value = env()[name]!;
+    const value = found.get(name)!.value;
     const digest = createHash("sha256").update(`${name}\0${value}`).digest("hex");
 
     const held = kept.get(provider);
@@ -155,6 +197,6 @@ export function createKeyChecker(options: ProviderKeyOptions = {}) {
 /** GET /api/keys and POST /api/keys/:provider/check, behind the token as every /api/ route. */
 export function registerProviderKeyRoutes(app: FastifyInstance, options: ProviderKeyOptions = {}): void {
   const check = createKeyChecker(options);
-  app.get("/api/keys", async () => listProviderKeys(options.env ?? process.env));
+  app.get("/api/keys", async () => listProviderKeys(options.env ?? process.env, options.envFile?.() ?? null));
   app.post<{ Params: { provider: string } }>("/api/keys/:provider/check", async (request) => check(request.params.provider));
 }

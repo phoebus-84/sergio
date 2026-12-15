@@ -93,13 +93,14 @@
     "ProviderKey": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "provider", "purpose", "set", "checkable"],
+      "required": ["name", "provider", "purpose", "set", "source", "checkable"],
       "description": "One key the engine reads: its name, never its value, nor a part or a length of one.",
       "properties": {
         "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$", "description": "The environment variable." },
         "provider": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "Whose key it is." },
         "purpose": { "type": "string", "minLength": 1, "description": "What the engine does with it, for a person to read." },
-        "set": { "type": "boolean", "description": "Whether the variable is set, and not empty, in the gateway's environment, which the agents it starts inherit. An agent may also read keys from the .env SERGIO_ENV_FILE names, which this does not." },
+        "set": { "type": "boolean", "description": "Whether the agent the gateway starts has the key, not empty: in the gateway's environment, which the agent inherits, or, for a key the agent also reads from a file (ENV_FILE_KEY_NAMES), in the .env SERGIO_ENV_FILE names (the checkout's, else the library's), read as the agent reads it." },
+        "source": { "oneOf": [{ "enum": ["environment", "env-file"] }, { "type": "null" }], "description": "Where the agent finds the key: its environment, which it reads first, or the .env file; null when it is not set." },
         "checkable": { "type": "boolean", "description": "Whether POST /api/keys/{provider}/check can ask the provider whether it accepts the key: true only for a provider with a request that checks a key without doing work." }
       }
     },
