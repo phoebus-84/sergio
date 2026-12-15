@@ -11,10 +11,21 @@
  * `libraryUrl(path)` is synchronous, for templates: the first time a path is
  * asked it answers null and asks the gateway, with every other path asked in
  * the same tick, in one request; the answer lands in a reactive map, and the
- * element is drawn again with its address. A signature with less than
- * RENEW_BEFORE_SECONDS left is asked again, and the old one is answered
- * until the new one comes. A `fetch` needs none of this: it sends the header
- * (`libraryFetch`).
+ * element is drawn again with its address. A `fetch` needs none of this: it
+ * sends the header (`libraryFetch`).
+ *
+ * Renewal: a timer asks again, in one request, every signature the studio
+ * holds RENEW_BEFORE_SECONDS before it ends, so a view left open never draws
+ * an address past its end. The new address replaces the old one in place:
+ * - the map is not told (a renewal draws nothing again by itself), so the
+ *   next `libraryUrl` of the path answers the new address;
+ * - each `<img>`, `<video>` and `<audio>` of the document showing the old
+ *   address is given the new one. Changing a media element's `src` loads it
+ *   again from its start, paused: a video or a sound that was playing is put
+ *   back where it was, and played again if it was playing, once its new
+ *   address has loaded (`keepPlace`). A picture is simply loaded again.
+ * An address copied out of the document (an `Audio` the code made itself) is
+ * not reached, and ends with its signature.
  */
 import { SvelteMap } from "svelte/reactivity";
 import { getGatewayClient } from "./gateway.svelte.ts";
@@ -60,7 +71,14 @@ async function askSignatures(paths: string[]): Promise<void> {
         body: JSON.stringify({ paths: batch, life: SIGNATURE_LIFE_SECONDS }),
       });
       for (const entry of answer.signed) {
-        signed.set(entry.path, { url: entry.url, expires: answer.expires });
+        const held = signed.get(entry.path);
+        if (held) {
+          // Renewed in place: what is drawn is given it by renewDrawn, not drawn again.
+          held.url = entry.url;
+          held.expires = answer.expires;
+        } else {
+          signed.set(entry.path, { url: entry.url, expires: answer.expires });
+        }
         failedAt.delete(entry.path);
       }
     } catch {
@@ -70,6 +88,66 @@ async function askSignatures(paths: string[]): Promise<void> {
       for (const p of batch) inFlight.delete(p);
     }
   }
+  scheduleRenewal();
+}
+
+let renewal: ReturnType<typeof setTimeout> | null = null;
+
+/** Sets the timer for the signature that ends first, RENEW_BEFORE_SECONDS before its end. */
+function scheduleRenewal(): void {
+  if (renewal) clearTimeout(renewal);
+  renewal = null;
+  let soonest = Infinity;
+  for (const entry of signed.values()) soonest = Math.min(soonest, entry.expires);
+  if (soonest === Infinity) return;
+  const wait = Math.max(0, (soonest - RENEW_BEFORE_SECONDS) * 1000 - Date.now());
+  renewal = setTimeout(() => { renewal = null; void renewDue(); }, wait);
+}
+
+/** Asks again every signature near its end, and gives what is drawn the new addresses. */
+async function renewDue(): Promise<void> {
+  const due = [...signed].filter(([, entry]) => !fresh(entry, RENEW_BEFORE_SECONDS)).map(([path]) => path);
+  if (due.length === 0) return scheduleRenewal();
+  const old = new Map(due.map((path) => [path, signed.get(path)!.url]));
+  await askSignatures(due);
+  const renewed = new Map<string, string>();
+  for (const [path, url] of old) {
+    const now = signed.get(path)!.url;
+    if (now !== url) renewed.set(url, now);
+  }
+  renewDrawn(renewed);
+  if (renewed.size < due.length && !renewal) {
+    // A renewal that failed is tried again after a while, not at once.
+    renewal = setTimeout(() => { renewal = null; void renewDue(); }, RETRY_AFTER_MS);
+  }
+}
+
+/** Gives each element of the document that shows an old address its new one. */
+function renewDrawn(renewed: Map<string, string>): void {
+  if (renewed.size === 0 || typeof document === "undefined") return;
+  const base = getGatewayClient().baseUrl;
+  for (const element of document.querySelectorAll("img[src], video[src], audio[src]")) {
+    const src = element.getAttribute("src") ?? "";
+    if (!src.startsWith(base)) continue;
+    const next = renewed.get(src.slice(base.length));
+    if (!next) continue;
+    if (element.tagName === "VIDEO" || element.tagName === "AUDIO") keepPlace(element as HTMLMediaElement);
+    element.setAttribute("src", `${base}${next}`);
+  }
+}
+
+/**
+ * A media element whose address is about to change is put back where it
+ * was once the new one has loaded, and played again if it was playing:
+ * changing `src` loads it again from its start, paused.
+ */
+function keepPlace(media: HTMLMediaElement): void {
+  const time = media.currentTime;
+  const playing = !media.paused && !media.ended;
+  media.addEventListener("loadedmetadata", () => {
+    if (time > 0) media.currentTime = time;
+    if (playing) void media.play().catch(() => undefined);
+  }, { once: true });
 }
 
 function flushSoon(): void {
@@ -187,6 +265,8 @@ export function installLibraryFetch(): void {
 
 /** Forget every signature: for tests, and when the studio changes its credential. */
 export function forgetLibrarySignatures(): void {
+  if (renewal) clearTimeout(renewal);
+  renewal = null;
   signed.clear();
   queued.clear();
   failedAt.clear();

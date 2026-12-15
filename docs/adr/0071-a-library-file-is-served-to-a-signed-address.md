@@ -136,11 +136,16 @@ error; `/library/../x` answers 403.
   it shows (itself, or through the route) and `fetch`es with its header. The paths
   the gateway's answers give (`url`, `renderUrl`, `posterUrl`, a footage's `url`, a
   frame's or a render's `url`) are unchanged and unsigned: they live longer than a
-  signature. The web studio asks the route, and asks again when a signature has
-  less than five minutes left.
-- **A paused film stops opening** once its signature runs out: the element's next
-  range is refused, and the client signs it again. Twelve hours at most, one by
-  default.
+  signature. The web studio asks the route for four hours, and a timer asks again
+  every signature it holds five minutes before its end, while a view stays open:
+  each `<img>`, `<video>` and `<audio>` of the page drawn with the old address is
+  given the new one, and the next draw of the path answers it.
+- **A new address reloads a video or a sound** from its start, paused: the web
+  studio puts it back where it was, and plays it again if it was playing, once the
+  new address has loaded. So a film playing across a renewal jumps once in four
+  hours, to where it was. An address copied out of the page (an `Audio` made by
+  code) is not reached: it stops opening when its signature runs out, and the
+  element's next range is refused. Twelve hours at most, one by default.
 - **A signature is a bearer credential for one file until its time.** Whoever reads
   the address (a page's DOM, a log that does not hide it) reads that file until then.
   Nothing revokes one but changing the token, which revokes them all.
