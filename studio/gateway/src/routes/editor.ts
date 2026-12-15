@@ -19,8 +19,8 @@ import {
   isTextFile,
   writeText,
   refuseStale,
+  refuseOutside,
   announceWrite,
-  storeKey,
   type TextWrite,
 } from "./workspace-files.js";
 import { MAX_SNAPSHOT_BYTES } from "./revisions.js";
@@ -111,6 +111,7 @@ async function putText(
   const expected = ifMatch && ifMatch !== "*" ? ifMatch : undefined;
   const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), expected);
   if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);
+  if (result.outcome === "outside") return refuseOutside(reply, filePath);
   if (result.outcome === "not-a-file") {
     return reply.status(400).send({ error: "BAD_REQUEST", message: `Not a file's path: ${filePath} names a folder, or goes through a file`, correlationId: randomUUID() });
   }
@@ -249,7 +250,7 @@ export function registerEditorRoutes(
     }
 
     return putText(reply, levelDir, absPath, filePath, request.body.content, request.headers["if-match"] as string | undefined, (result) => {
-      announceWrite(bus, "episode", { channel, series, episode }, storeKey(levelDir, absPath), result.revision, result.size);
+      announceWrite(bus, "episode", { channel, series, episode }, result.key, result.revision, result.size);
       return reply
         .header("X-Content-Revision", result.revision)
         .send({

@@ -140,7 +140,36 @@ describe("a text file written through either route (#211)", () => {
           await expect(fs.stat(onDisk(level, "gone.md"))).rejects.toThrow();
         });
 
-        it("writes through a temporary file: a link to what it replaced keeps the earlier text", async () => {
+        it("keeps the mode of the file it replaces", async () => {
+          await write("run.sh", "echo one\n");
+          await fs.chmod(onDisk(level, "run.sh"), 0o755);
+          expect((await write("run.sh", "echo two\n")).status).toBe(200);
+          expect((await fs.stat(onDisk(level, "run.sh"))).mode & 0o777).toBe(0o755);
+          expect(await fs.readFile(onDisk(level, "run.sh"), "utf-8")).toBe("echo two\n");
+        });
+
+        it("writes through a symbolic link to a file of the level, keeping the link and what the file held", async () => {
+          await write("real.md", "before");
+          await fs.symlink("real.md", onDisk(level, "linked.md"));
+          const res = await write("linked.md", "after", revisionOf("before"));
+          expect(res.status).toBe(200);
+          expect((await fs.lstat(onDisk(level, "linked.md"))).isSymbolicLink()).toBe(true);
+          expect(await fs.readFile(onDisk(level, "real.md"), "utf-8")).toBe("after");
+          expect((await revisions(level, "real.md")).map((r) => r.revision)).toEqual([revisionOf("before")]);
+        });
+
+        it("refuses 403 a write through a symbolic link that leaves the level, and changes nothing", async () => {
+          const outside = join(root, `outside-${level}-${route.replace(/\W/g, "")}.md`);
+          await fs.writeFile(outside, "theirs");
+          await fs.symlink(outside, onDisk(level, "away.md"));
+          const res = await write("away.md", "mine");
+          expect(res.status).toBe(403);
+          expect(await res.json()).toMatchObject({ error: "FORBIDDEN" });
+          expect(await fs.readFile(outside, "utf-8")).toBe("theirs");
+          expect((await fs.lstat(onDisk(level, "away.md"))).isSymbolicLink()).toBe(true);
+        });
+
+        it("writes through a temporary file: a hard link to what it replaced keeps the earlier text", async () => {
           await write("linked.md", "before");
           await fs.link(onDisk(level, "linked.md"), onDisk(level, "linked-copy.md"));
           expect((await write("linked.md", "after")).status).toBe(200);

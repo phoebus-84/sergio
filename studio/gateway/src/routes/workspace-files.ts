@@ -225,13 +225,17 @@ let temporaries = 0;
  * Write a file through a temporary one beside it, making its folders; false
  * when the path cannot be a file's: it names a folder, or one of its folders
  * is a file (#242). A reader never sees half a text, and a write that fails
- * leaves the file as it was (#211).
+ * leaves the file as it was (#211). The file keeps the mode of the one it
+ * replaces (a script stays executable); a new one takes the default. A rename
+ * makes a new file: another hard link to the old one keeps the old text.
  */
 async function writeFileAt(target: string, content: Buffer): Promise<boolean> {
   const temporary = `${target}.${process.pid}.${(temporaries += 1)}.tmp`;
   try {
+    const mode = await fs.stat(target).then((stat) => (stat.isFile() ? stat.mode & 0o7777 : null), () => null);
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(temporary, content);
+    if (mode !== null) await fs.chmod(temporary, mode);
     await fs.rename(temporary, target);
     return true;
   } catch (error) {
@@ -242,27 +246,66 @@ async function writeFileAt(target: string, content: Buffer): Promise<boolean> {
   }
 }
 
+/**
+ * A path with every symbolic link in it resolved, whether or not it is there
+ * yet: the real path of its nearest folder that is, and the rest as written.
+ * A link to nothing is followed to where it points.
+ */
+async function realPathOf(target: string, depth = 0): Promise<string> {
+  try {
+    return await fs.realpath(target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" || depth > 32) return target; // a loop, or a path through a file: the write answers it
+    const link = await fs.readlink(target).catch(() => null);
+    if (link !== null) return realPathOf(path.resolve(path.dirname(target), link), depth + 1);
+    const parent = path.dirname(target);
+    if (parent === target) return target;
+    return path.join(await realPathOf(parent, depth + 1), path.basename(target));
+  }
+}
+
 /** What a write of a file's text did. */
 export type TextWrite =
-  | { outcome: "written"; revision: string; previous: RevisionMeta | null; size: number; mtime: Date }
+  | { outcome: "written"; revision: string; previous: RevisionMeta | null; size: number; mtime: Date; key: string }
   | { outcome: "stale"; stale: Stale }
-  | { outcome: "not-a-file" };
+  | { outcome: "not-a-file" }
+  | { outcome: "outside" };
 
 /**
  * Write a file's text, the one way every route that writes one does (#211):
  * one at a time per file, refused when the file moved on from `expected`,
  * keeping what it replaces as a revision, through a temporary file.
+ *
+ * A path that is a symbolic link, or goes through one, is written where it
+ * leads: the link stays a link, and the lock and the earlier contents are the
+ * real file's. Where it leads out of the level, the write is refused
+ * (`outside`): the earlier contents are kept by level, and a link must not
+ * carry a write anywhere on the machine.
  */
 export async function writeText(levelDir: string, target: string, content: Buffer, expected?: string): Promise<TextWrite> {
-  return withFileLock(target, async () => {
-    const stale = await staleAgainst(target, expected);
+  const realLevel = await realPathOf(path.resolve(levelDir));
+  const real = await realPathOf(target);
+  if (real !== realLevel && !real.startsWith(realLevel + path.sep)) return { outcome: "outside" };
+  const key = storeKey(realLevel, real);
+  return withFileLock(real, async () => {
+    const stale = await staleAgainst(real, expected);
     if (stale) return { outcome: "stale", stale };
-    if (await isDirectory(target)) return { outcome: "not-a-file" };
-    const previous = await recordRevision(levelDir, storeKey(levelDir, target), target, "edit");
-    if (!(await writeFileAt(target, content))) return { outcome: "not-a-file" };
-    const stat = await fs.stat(target);
-    return { outcome: "written", revision: computeRevision(content), previous, size: stat.size, mtime: stat.mtime };
+    if (await isDirectory(real)) return { outcome: "not-a-file" };
+    const previous = await recordRevision(levelDir, key, real, "edit");
+    if (!(await writeFileAt(real, content))) return { outcome: "not-a-file" };
+    const stat = await fs.stat(real);
+    return { outcome: "written", revision: computeRevision(content), previous, size: stat.size, mtime: stat.mtime, key };
   });
+}
+
+/** A write refused because its path leads out of the level through a link. */
+export function refuseOutside(reply: FastifyReply, relative: string): FastifyReply {
+  const error = new GatewayError({
+    code: ErrorCode.FORBIDDEN,
+    message: `${relative} leads out of the level through a symbolic link: it is not written`,
+  });
+  return reply.status(error.statusCode).send(error.toJSON());
 }
 
 /**
@@ -530,7 +573,8 @@ export function registerWorkspaceFileRoutes(
     const result = await writeText(levelDir, target, content, body.expectedRevision);
     if (result.outcome === "stale") return refuseStale(reply, relative, body.expectedRevision!, result.stale);
     if (result.outcome === "not-a-file") return notAFile(reply, relative);
-    announceWrite(bus, level, request.params as { channel: string }, storeKey(levelDir, target), result.revision, result.size);
+    if (result.outcome === "outside") return refuseOutside(reply, relative);
+    announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     return reply.header("X-Content-Revision", result.revision).send({
       path: relative,
       revision: result.revision,

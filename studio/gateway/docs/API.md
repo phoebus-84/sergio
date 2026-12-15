@@ -275,7 +275,13 @@ file's path as resolved inside the level, however it was spelled.
 Both write routes write a file's text one way (#211): what the file held is
 kept first as a revision (`reason: "edit"`, listed by `{level}/revisions` and
 put back by its restore); the text is written to a temporary file beside it,
-then renamed over it; the answer carries the new revision in
+then renamed over it, keeping the replaced file's mode (a new file takes the
+default). A path that is a symbolic link, or goes through one, is written
+where it leads, inside the level: the link stays a link, and the earlier
+contents are kept under the real file's path. One that leads out of the level
+is refused `403 FORBIDDEN` and nothing is written. A rename makes a new file:
+another hard link to the old one keeps the old text, as it did with the
+episode's `file/*` before #211; the answer carries the new revision in
 `X-Content-Revision`; and a file of an episode or of a film's unit is said
 once on the event stream, `workspace` `artifact-written`, whichever route
 wrote it (a channel's or a series' file only by the watcher's
