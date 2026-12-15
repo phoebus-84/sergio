@@ -130,6 +130,15 @@ Whatever the pipeline, two things are always the person's:
 
 - **Approvals.** A gate is asked with `pva_request_approval`. You never
   approve; you never work around a gate by doing a later stage's work early.
+- **The stages a person takes.** A stage the pipeline marks for a person
+  (in `film-project`, every step the table names) refuses your claim until
+  the person takes it for you: Claim for agent in the studio. Then it is,
+  in this order: you ask for the stage; the person takes it for you;
+  `pva_claim_stage` answers with that claim, its `leaseId` and when it ends
+  (two hours unless they said); you do the work with them; you complete it
+  with `pva_complete_stage` and that `leaseId`; you ask for the review; they
+  review it. Nobody hands you an id, and a claim a person took for
+  themselves is theirs to complete.
 - **Locks.** A clip or a track a person locked in a cut is theirs. Assembly
   keeps what it shows (it only moves it in time to stay end to end, and says
   so) and `pva_edit_cut` refuses to touch it. Do not ask for it

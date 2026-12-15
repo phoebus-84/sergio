@@ -142,7 +142,11 @@ whether to change `runtimeTargetSeconds`.
 
 ## Completing the stage
 
-Complete the stage with its output path. In a pipeline that asks, both
+`development` is a person's to take: your `pva_claim_stage` is refused
+(`reasonCode: attendance`) until they take it for you (Claim for agent).
+Ask them to; claim it again, and the answer is their claim with its
+`leaseId` and when it ends. Do the work with them before then, then complete
+the stage with its output path and that `leaseId`. In a pipeline that asks, both
 stages wait for a person: ask with `pva_request_approval`, and expect the
 answer to be notes on the text. Revise the file — it is versioned — rather
 than writing a second one.

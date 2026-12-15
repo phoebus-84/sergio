@@ -241,7 +241,9 @@ work on a film's units that way.
 
 How much a person decides is declared per level in `pipeline.yaml` (`pipeline:`,
 `scenes:`, `shots:`): from every step (`film-shot-directed`) to only the final review
-(`film-project-auto` with `film-scene-auto` and `film-shot-auto`). The skills are
+(`film-project-auto` with `film-scene-auto` and `film-shot-auto`). A stage a person
+decides is also theirs to take: your claim of it is refused until they take it for you,
+and then answered with their claim; the order is in `film-producer`. The skills are
 `film-producer` (start here), `film-development`, `film-breakdown`, `footage-ingest`,
 `shot-production`, `film-sound` and `film-editing`.
 
