@@ -261,7 +261,7 @@ works on a film's unit.
 | `GET /api/films/:film/tree` | The film in running order: every scene and shot with its manifest, its cut, where its renders stand, what to do next, and the render in progress |
 | `GET /api/films/:film/reviews/waiting` | What waits for a person's review in the film, with the request and the last rejection of each stage (#209); kept current by `review.requested`, `review.answered` and the stages' events |
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry |
-| `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds |
+| `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds. Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`). A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`); a film that is not there `404 not-a-film` |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
@@ -278,6 +278,9 @@ folder as a full path on the machine the gateway runs on; the two lists are
 paths inside the library. Making never overwrites: asked again, a unit is
 answered `201` with what it found in `existingFiles`. A client holds these
 answers with `validateFilmUnits` from `@studio/contracts/src/film-units.mjs`.
+A film route refuses with `{ error, message, problems? }`, `FilmRefusal` of
+the same schema: `error` the code (`bad-input`, `no-unit`, `not-a-film`,
+`bad-manifest`, …), `problems` what is wrong with the document it is about.
 
 A cut's revision is a whole number from 1. A `cut.json` written from
 outside with none a cut can have (none at all, 0, a negative, a fraction, a

@@ -5,7 +5,7 @@
  */
 
 import type { StyleScaffold } from "./style";
-import type { UnitRef } from "./library-answers";
+import type { FilmLevel, UnitRef, ManifestProblem, CutProblem, UnitManifest } from "./library-answers";
 
 export type LibraryFile = string;
 
@@ -44,4 +44,20 @@ export interface ShotCreated {
   path: UnitDirectory;
   createdFiles: LibraryFile[];
   existingFiles: LibraryFile[];
+}
+
+export interface UnitManifestAnswer {
+  unit: UnitRef;
+  level: FilmLevel;
+  /** The unit's film.yaml, scene.yaml or shot.yaml as its file holds it, when it parses to a mapping, unchecked: film.schema.json's Film, Scene or Shot when `problems` is empty. Null when the file is missing or does not parse to a mapping. */
+  manifest: UnitManifest;
+  /** What is wrong with the manifest, as src/film.mjs reports it; `missing` (the file is not there) and `yaml` (it does not parse) at `$` beside the schema's own rules. Empty when the manifest holds. */
+  problems: ManifestProblem[];
+}
+
+export interface FilmRefusal {
+  error: string;
+  message: string;
+  /** What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document. */
+  problems?: (ManifestProblem | CutProblem)[];
 }

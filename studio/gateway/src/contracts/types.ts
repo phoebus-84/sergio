@@ -37,8 +37,8 @@ export type {
   ReviewsWaiting,
 } from "@studio/contracts/bindings/ts/library-answers.ts";
 
-// A film's units made through the gateway (#196), generated from
-// film-units.schema.json.
+// A film's units made through the gateway (#196), a unit's manifest (#193)
+// and how the film routes refuse, generated from film-units.schema.json.
 export type {
   LibraryFile,
   UnitDirectory,
@@ -46,6 +46,8 @@ export type {
   FilmCreated,
   SceneCreated,
   ShotCreated,
+  UnitManifestAnswer,
+  FilmRefusal,
 } from "@studio/contracts/bindings/ts/film-units.ts";
 
 // A unit's session with the agent (#188, ADR-0064): the entries the gateway

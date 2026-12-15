@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/film-units.schema.json",
-  "title": "A film's units, made through the gateway",
-  "description": "What the gateway answers when a client makes a film, a scene or a shot (ADR-0063, #196). What the gateway builds is closed.",
+  "title": "A film's units through the gateway",
+  "description": "What the gateway answers when a client makes a film, a scene or a shot (#196), reads or changes a unit's manifest (#193), and how the film routes refuse (ADR-0063). What the gateway builds is closed; a manifest it copies whole from its file is open.",
   "$defs": {
     "LibraryFile": {
       "type": "string",
@@ -17,27 +17,70 @@
     "AppliedStyle": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "title", "scaffold"],
+      "required": [
+        "id",
+        "title",
+        "scaffold"
+      ],
       "description": "The style a new film was made under (ADR-0054): its own copy is in the film's style folder.",
       "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "title": { "type": "string", "minLength": 1 },
-        "scaffold": { "$ref": "style.schema.json#/$defs/StyleScaffold" }
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scaffold": {
+          "$ref": "style.schema.json#/$defs/StyleScaffold"
+        }
       }
     },
     "FilmCreated": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["level", "ref", "path", "createdFiles", "existingFiles", "style"],
+      "required": [
+        "level",
+        "ref",
+        "path",
+        "createdFiles",
+        "existingFiles",
+        "style"
+      ],
       "description": "POST /api/films, 201: the film, made, or found already there (making never overwrites: a file there is listed in `existingFiles`, not written).",
       "properties": {
-        "level": { "const": "film" },
-        "ref": { "$ref": "library-answers.schema.json#/$defs/UnitRef", "description": "The film as every unit route names it: its slug, `_`, `_`." },
-        "path": { "$ref": "#/$defs/UnitDirectory" },
-        "createdFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } },
-        "existingFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } },
+        "level": {
+          "const": "film"
+        },
+        "ref": {
+          "$ref": "library-answers.schema.json#/$defs/UnitRef",
+          "description": "The film as every unit route names it: its slug, `_`, `_`."
+        },
+        "path": {
+          "$ref": "#/$defs/UnitDirectory"
+        },
+        "createdFiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        },
+        "existingFiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        },
         "style": {
-          "oneOf": [{ "$ref": "#/$defs/AppliedStyle" }, { "type": "null" }],
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AppliedStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
           "description": "The style applied, when one was asked for and the film was made by this call; null otherwise."
         }
       }
@@ -45,27 +88,136 @@
     "SceneCreated": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["level", "ref", "path", "createdFiles", "existingFiles"],
+      "required": [
+        "level",
+        "ref",
+        "path",
+        "createdFiles",
+        "existingFiles"
+      ],
       "description": "POST /api/films/:film/scenes, 201: the scene, made, or found already there.",
       "properties": {
-        "level": { "const": "scene" },
-        "ref": { "$ref": "library-answers.schema.json#/$defs/UnitRef", "description": "The film, the scene, `_`." },
-        "path": { "$ref": "#/$defs/UnitDirectory" },
-        "createdFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } },
-        "existingFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } }
+        "level": {
+          "const": "scene"
+        },
+        "ref": {
+          "$ref": "library-answers.schema.json#/$defs/UnitRef",
+          "description": "The film, the scene, `_`."
+        },
+        "path": {
+          "$ref": "#/$defs/UnitDirectory"
+        },
+        "createdFiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        },
+        "existingFiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        }
       }
     },
     "ShotCreated": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["level", "ref", "path", "createdFiles", "existingFiles"],
+      "required": [
+        "level",
+        "ref",
+        "path",
+        "createdFiles",
+        "existingFiles"
+      ],
       "description": "POST /api/films/:film/scenes/:scene/shots, 201: the shot, made, or found already there.",
       "properties": {
-        "level": { "const": "shot" },
-        "ref": { "$ref": "library-answers.schema.json#/$defs/UnitRef", "description": "The film, the scene, the shot." },
-        "path": { "$ref": "#/$defs/UnitDirectory" },
-        "createdFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } },
-        "existingFiles": { "type": "array", "items": { "$ref": "#/$defs/LibraryFile" } }
+        "level": {
+          "const": "shot"
+        },
+        "ref": {
+          "$ref": "library-answers.schema.json#/$defs/UnitRef",
+          "description": "The film, the scene, the shot."
+        },
+        "path": {
+          "$ref": "#/$defs/UnitDirectory"
+        },
+        "createdFiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        },
+        "existingFiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LibraryFile"
+          }
+        }
+      }
+    },
+    "UnitManifestAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "level",
+        "manifest",
+        "problems"
+      ],
+      "description": "GET and PUT /api/films/:film/units/:scene/:shot/manifest: the unit's manifest as it is on disk, with what is wrong with it. A unit whose folder is there answers 200 even when its manifest is not: `manifest` null with the problem `missing`, or `yaml` for a file that does not parse. A unit that is not there is 404 `no-unit`, a film that is not there 404 `not-a-film` (FilmRefusal).",
+      "properties": {
+        "unit": {
+          "$ref": "library-answers.schema.json#/$defs/UnitRef"
+        },
+        "level": {
+          "$ref": "library-answers.schema.json#/$defs/FilmLevel"
+        },
+        "manifest": {
+          "$ref": "library-answers.schema.json#/$defs/UnitManifest",
+          "description": "The unit's film.yaml, scene.yaml or shot.yaml as its file holds it, when it parses to a mapping, unchecked: film.schema.json's Film, Scene or Shot when `problems` is empty. Null when the file is missing or does not parse to a mapping."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "library-answers.schema.json#/$defs/ManifestProblem"
+          },
+          "description": "What is wrong with the manifest, as src/film.mjs reports it; `missing` (the file is not there) and `yaml` (it does not parse) at `$` beside the schema's own rules. Empty when the manifest holds."
+        }
+      }
+    },
+    "FilmRefusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "error",
+        "message"
+      ],
+      "description": "How the film routes refuse: a code a client switches on, a sentence it shows, and, when the refusal is about a document, what is wrong with it. The status says the kind: 400 for a request the route does not take (`bad-input`, `bad-slug`, …), 404 for what is not there (`no-unit`, `not-a-film`, …), 409 for a conflict, 422 for a manifest that would not hold (`bad-manifest`).",
+      "properties": {
+        "error": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "library-answers.schema.json#/$defs/ManifestProblem"
+              },
+              {
+                "$ref": "library-answers.schema.json#/$defs/CutProblem"
+              }
+            ]
+          },
+          "description": "What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document."
+        }
       }
     }
   }

@@ -30,7 +30,7 @@ import {
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { EventBus, createEvent } from "../events/bus.js";
-import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest } from "../contracts/types.js";
+import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer } from "../contracts/types.js";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
 
 interface FilmRouteOptions {
@@ -244,11 +244,24 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   // ── A unit's manifest ──────────────────────────────────────────────────
 
-  app.get(`${UNIT}/manifest`, { schema: { description: "A unit's manifest as it is on disk, with what is wrong with it.", tags: ["films"] } as any }, async (request, reply) => {
+  /**
+   * A unit's manifest as the route answers it: UnitManifestAnswer in
+   * film-units.schema.json. A unit that is not there is refused 404 no-unit,
+   * as a change of it is: readManifest reads it as a manifest `missing`, and
+   * the read used to answer that 200, which a client that goes by the status
+   * took for a manifest it can show (#193). A unit whose folder is there and
+   * holds no manifest is still read, with the problem `missing`.
+   */
+  const manifestView = (ref: UnitRef): UnitManifestAnswer => {
+    const { manifest, problems } = readManifest(root, ref);
+    return { unit: ref, level: levelOf(ref), manifest: manifest as UnitManifest, problems };
+  };
+
+  app.get(`${UNIT}/manifest`, { schema: { description: "A unit's manifest as it is on disk, with what is wrong with it: UnitManifestAnswer in film-units.schema.json; 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
-      const { manifest, problems } = readManifest(root, ref);
-      return { unit: ref, level: levelOf(ref), manifest, problems };
+      existingUnitDir(root, ref);
+      return manifestView(ref);
     } catch (error) {
       return sendError(reply, error);
     }
@@ -259,6 +272,9 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
+      // A unit that is not there is refused whatever the body asks (#193):
+      // a body with nothing to set read it as a manifest missing, 200.
+      existingUnitDir(root, ref);
       const body = (request.body ?? {}) as { set?: Record<string, unknown>; order?: string[] };
       if (body.set && Object.keys(body.set).length > 0) {
         for (const key of ["slug", "kind", "apiVersion"]) {
@@ -275,8 +291,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       }
       if (Array.isArray(body.order)) setOrder(root, ref, body.order);
       publish("unit.manifest-changed", ref, {});
-      const { manifest, problems } = readManifest(root, ref);
-      return { unit: ref, level: levelOf(ref), manifest, problems };
+      return manifestView(ref);
     } catch (error) {
       return sendError(reply, error);
     }

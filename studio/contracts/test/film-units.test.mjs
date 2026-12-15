@@ -9,11 +9,13 @@ const valid = read("../fixtures/film-units/valid.json");
 const invalid = read("../fixtures/film-units/invalid.json");
 const schema = read("../schemas/v1alpha1/film-units.schema.json");
 
-test("making a film, a scene and a shot each name the answer they give (#196)", () => {
+test("making a film, a scene and a shot, and a unit's manifest, each name the answer they give (#196, #193)", () => {
   assert.deepEqual(FILM_UNIT_ROUTES, {
     "POST /api/films": "FilmCreated",
     "POST /api/films/:film/scenes": "SceneCreated",
     "POST /api/films/:film/scenes/:scene/shots": "ShotCreated",
+    "GET /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
+    "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
   });
   for (const name of FILM_UNIT_ANSWERS) assert.ok(FILM_UNIT_DEFINITIONS.includes(name));
   for (const name of FILM_UNIT_DEFINITIONS) assert.ok(schema.$defs[name], `${name} is a definition of the schema`);
@@ -30,6 +32,20 @@ test("each answer says the level it made, and only a film says its style", () =>
   const scene = structuredClone(valid.SceneCreated[0]);
   assert.deepEqual(validateFilmUnits("ShotCreated", scene).map((p) => [p.code, p.path]), [["const", "$.level"]]);
   assert.deepEqual(validateFilmUnits("FilmCreated", { ...valid.FilmCreated[0], style: { id: "x", title: "X", scaffold: {} } }), []);
+});
+
+test("a manifest is copied whole and open; the answer around it and a problem are closed (#193)", () => {
+  const answer = structuredClone(valid.UnitManifestAnswer[1]);
+  answer.manifest.whatever = { any: ["shape"] };
+  assert.deepEqual(validateFilmUnits("UnitManifestAnswer", answer), []);
+  answer.problems[0].severity = "error";
+  assert.deepEqual(validateFilmUnits("UnitManifestAnswer", answer).map((p) => [p.code, p.path]), [["additionalProperties", "$.problems[0].severity"]]);
+});
+
+test("a manifest that is missing or does not parse is null, with the problem that says so", () => {
+  for (const code of ["missing", "yaml"]) {
+    assert.ok(valid.UnitManifestAnswer.some((answer) => answer.manifest === null && answer.problems.some((p) => p.code === code)), code);
+  }
 });
 
 test("every invalid fixture is refused by the rule it names", () => {

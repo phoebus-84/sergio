@@ -2,7 +2,8 @@
 // A film's units, made and described through the gateway (ADR-0063)
 // ---------------------------------------------------------------------------
 // What the gateway answers when a client makes a film, a scene or a shot
-// (#196). The gateway's tests hold its answers to these definitions, and a
+// (#196), reads or changes a unit's manifest (#193), and how the film routes
+// refuse. The gateway's tests hold its answers to these definitions, and a
 // client holds what it receives to them at its edge. Reads no file.
 // ---------------------------------------------------------------------------
 
@@ -18,13 +19,15 @@ export const FILM_UNIT_ROUTES = Object.freeze({
   "POST /api/films": "FilmCreated",
   "POST /api/films/:film/scenes": "SceneCreated",
   "POST /api/films/:film/scenes/:scene/shots": "ShotCreated",
+  "GET /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
+  "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
 });
 
 /** The definitions that are a route's whole answer. */
 export const FILM_UNIT_ANSWERS = Object.freeze([...new Set(Object.values(FILM_UNIT_ROUTES))]);
 
-/** Every definition a document can be held to. */
-export const FILM_UNIT_DEFINITIONS = Object.freeze([...FILM_UNIT_ANSWERS]);
+/** Every definition a document can be held to: the answers, and how the film routes refuse. */
+export const FILM_UNIT_DEFINITIONS = Object.freeze([...FILM_UNIT_ANSWERS, "FilmRefusal"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);

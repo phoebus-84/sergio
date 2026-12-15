@@ -42,7 +42,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `film-cut.schema.json` | What a client sends to the routes of a film's unit's cut through the gateway: the assemble's body, and the revision a writer names, 0 for no cut or one with none (#250); `validateFilmCut` and `FILM_CUT_BODIES` in `src/film-cut.mjs`. The answers wait for #190 |
 | `gateway-event.schema.json` | Each kind of message of the gateway's event stream (`GET /events`, `GET /ws`) as a client receives it: the envelope, and the data of each channel and type, one definition per kind (#183); `validateGatewayEvent`, `gatewayEventDefinition` and `GATEWAY_EVENTS` in `src/gateway-events.mjs` |
 | `gateway-info.schema.json` | What the gateway is (`GET /`: its API's version, the release of Sergio and the contracts it runs with, the libraries it serves, its agent) and how its parts are (`GET /health`) (#185); `validateGatewayInfo` and `GATEWAY_INFO_ROUTES` in `src/gateway-info.mjs` |
-| `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196); `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
+| `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196) or reads and changes a unit's manifest (#193), and how the film routes refuse; `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
 
 ## The gateway's answers about the library
 
@@ -105,10 +105,12 @@ both answers are built by the gateway, so both are closed.
 
 ## A film's units through the gateway
 
-`src/film-units.mjs` (ADR-0063, #196) names the answer of each route that
-makes a film's unit (`FILM_UNIT_ROUTES`: `FilmCreated`, `SceneCreated`,
-`ShotCreated`), and `validateFilmUnits(definition, doc)` holds a document to
-one of `FILM_UNIT_DEFINITIONS`. A unit is named by its `ref`; `path` is its
+`src/film-units.mjs` (ADR-0063, #196, #193) names the answer of each route
+that makes a film's unit (`FILM_UNIT_ROUTES`: `FilmCreated`, `SceneCreated`,
+`ShotCreated`) or reads and changes its manifest (`UnitManifestAnswer`: the
+manifest copied whole, open, with its problems), and
+`validateFilmUnits(definition, doc)` holds a document to one of
+`FILM_UNIT_DEFINITIONS`, `FilmRefusal` included: how the film routes refuse. A unit is named by its `ref`; `path` is its
 folder as a full path on the machine the gateway runs on, and
 `createdFiles` and `existingFiles` are paths inside the library.
 
