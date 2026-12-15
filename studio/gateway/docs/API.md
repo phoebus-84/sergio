@@ -146,7 +146,9 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 `episodeSlug` is the unit's key (`channel/series/episode`, `film/scene/shot`
 with `_` for a level itself) on every event about a unit, with two
 exceptions the schema states: a stage's event carries the unit's last
-position alone, and `file-changed` the path's first three parts.
+position alone (as its `data.episode`, `_` for every film), so its
+`data.unit` is the key (#208); and `file-changed` the path's first three
+parts.
 `render.progress` names in `data.unit` the unit being rendered as a person
 names it (`film/scene`), which is a unit under the one asked for during a
 cascade.

@@ -152,7 +152,10 @@ export class EventPublisher {
               ? "stage.started"
               : "stage.changed";
 
+            // `episode` (and the envelope's episodeSlug) is the unit's last
+            // position alone, `_` for every film: `unit` says whose stage it is (#208).
             this.bus.publish(createEvent("pipeline", eventType, {
+              unit: key,
               stageId: s.stageId,
               previousState: prev?.state ?? "unknown",
               newState: s.state,

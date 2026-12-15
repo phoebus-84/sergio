@@ -87,6 +87,7 @@
       "type": "stage.completed",
       "timestamp": "2026-12-10T10:00:07.000Z",
       "data": {
+        "unit": "lighthouse/_/_",
         "stageId": "development",
         "previousState": "awaiting_review",
         "newState": "completed",
@@ -104,6 +105,7 @@
       "type": "stage.failed",
       "timestamp": "2026-12-10T10:00:08.000Z",
       "data": {
+        "unit": "lighthouse/_/_",
         "stageId": "development",
         "previousState": "running",
         "newState": "failed",
@@ -121,6 +123,7 @@
       "type": "stage.changed",
       "timestamp": "2026-12-10T10:00:09.000Z",
       "data": {
+        "unit": "lighthouse/_/_",
         "stageId": "development",
         "previousState": "blocked",
         "newState": "awaiting_review",
@@ -136,6 +139,7 @@
       "type": "stage.changed",
       "timestamp": "2026-12-10T10:00:10.000Z",
       "data": {
+        "unit": "lighthouse/_/_",
         "stageId": "development",
         "previousState": "unknown",
         "newState": "pending",

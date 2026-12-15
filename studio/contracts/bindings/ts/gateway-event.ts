@@ -43,9 +43,11 @@ export interface StageTransitionData {
   /** The state last read; `unknown` for a stage the last reading did not have. */
   previousState: StageState | "unknown";
   newState: StageState;
-  /** The unit's last position alone: the episode's slug, or a shot's, or `_` for a film or a scene. */
+  /** The unit's last position alone: the episode's slug, or a shot's, or `_` for a film or a scene. Not enough to tell two units apart: `unit` does. */
   episode: string;
   timestamp: Timestamp;
+  /** The unit whose stage it is, by its key (#208). Optional for a client of a gateway before it; this gateway always sends it. */
+  unit?: UnitKey;
 }
 
 export interface CutChangedData {
@@ -327,7 +329,7 @@ export interface StageStarted {
   "type": "stage.started";
   timestamp: Timestamp;
   data: StageTransitionData;
-  /** The unit's last position alone, as data.episode. */
+  /** The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key. */
   episodeSlug: string;
 }
 
@@ -338,7 +340,7 @@ export interface StageCompleted {
   "type": "stage.completed";
   timestamp: Timestamp;
   data: StageTransitionData;
-  /** The unit's last position alone, as data.episode. */
+  /** The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key. */
   episodeSlug: string;
 }
 
@@ -349,7 +351,7 @@ export interface StageFailed {
   "type": "stage.failed";
   timestamp: Timestamp;
   data: StageTransitionData;
-  /** The unit's last position alone, as data.episode. */
+  /** The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key. */
   episodeSlug: string;
 }
 
@@ -360,7 +362,7 @@ export interface StageChanged {
   "type": "stage.changed";
   timestamp: Timestamp;
   data: StageTransitionData;
-  /** The unit's last position alone, as data.episode. */
+  /** The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key. */
   episodeSlug: string;
 }
 

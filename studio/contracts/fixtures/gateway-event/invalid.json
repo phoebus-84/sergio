@@ -7,6 +7,7 @@
   {"name":"a file event with a field the gateway does not send","definition":"FileChanged","base":0,"code":"additionalProperties","patch":[{"op":"add","path":"/data/size","value":3}]},
   {"name":"a write with a revision that is not one","definition":"ArtifactWritten","base":0,"code":"pattern","patch":[{"op":"replace","path":"/data/revision","value":"abc"}]},
   {"name":"a stage in a state there is not","definition":"StageChanged","base":0,"code":"oneOf","patch":[{"op":"replace","path":"/data/previousState","value":"queued"}]},
+  {"name":"a stage's unit that is not a key","definition":"StageChanged","base":0,"code":"pattern","patch":[{"op":"replace","path":"/data/unit","value":"_"}]},
   {"name":"a stage event without its stage","definition":"StageCompleted","base":0,"code":"required","patch":[{"op":"remove","path":"/data/stageId"}]},
   {"name":"a cut written by someone the gateway does not name","definition":"CutChanged","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/by","value":"robot"}]},
   {"name":"a unit that is not a key","definition":"UnitManifestChanged","base":0,"code":"pattern","patch":[{"op":"replace","path":"/data/unit","value":"lighthouse"}]},

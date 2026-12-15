@@ -233,10 +233,14 @@
         },
         "episode": {
           "type": "string",
-          "description": "The unit's last position alone: the episode's slug, or a shot's, or `_` for a film or a scene."
+          "description": "The unit's last position alone: the episode's slug, or a shot's, or `_` for a film or a scene. Not enough to tell two units apart: `unit` does."
         },
         "timestamp": {
           "$ref": "#/$defs/Timestamp"
+        },
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey",
+          "description": "The unit whose stage it is, by its key (#208). Optional for a client of a gateway before it; this gateway always sends it."
         }
       }
     },
@@ -1237,7 +1241,7 @@
         "episodeSlug": {
           "type": "string",
           "minLength": 1,
-          "description": "The unit's last position alone, as data.episode."
+          "description": "The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key."
         }
       }
     },
@@ -1279,7 +1283,7 @@
         "episodeSlug": {
           "type": "string",
           "minLength": 1,
-          "description": "The unit's last position alone, as data.episode."
+          "description": "The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key."
         }
       }
     },
@@ -1321,7 +1325,7 @@
         "episodeSlug": {
           "type": "string",
           "minLength": 1,
-          "description": "The unit's last position alone, as data.episode."
+          "description": "The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key."
         }
       }
     },
@@ -1363,7 +1367,7 @@
         "episodeSlug": {
           "type": "string",
           "minLength": 1,
-          "description": "The unit's last position alone, as data.episode."
+          "description": "The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key."
         }
       }
     },
