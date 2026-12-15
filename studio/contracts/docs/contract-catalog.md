@@ -33,6 +33,7 @@ This catalog assigns every durable wire or workspace concept to one contract fam
 | `gateway-info` | What the gateway is (`GET /`: its API, the release and contracts it runs with, its libraries and agent) and how its parts are (`GET /health`) | gateway | web studio, desktop application | #185 |
 | `film-units` | What the gateway answers when a client makes a film, a scene or a shot, or reads and changes a unit's manifest, and how the film routes refuse | gateway | web studio, desktop application | #196, #193 |
 | `level-files` | What the gateway answers about a channel's, a series' and an episode's files: the listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the `…/file/*` reads and writes, an episode's assets | gateway | web studio, desktop application | #191 |
+| `production-answers` | What the gateway answers about where a unit's stages stand, a gate's decision, the takes and a selection, and how those routes refuse when the runtime does | gateway (runtime's execution service) | web studio, desktop application | #195 |
 
 ## Ownership rules
 

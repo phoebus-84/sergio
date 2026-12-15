@@ -1,0 +1,154 @@
+/**
+ * TypeScript bindings generated from production-answers.schema.json
+ * Schema: https://schemas.studio.video/v1alpha1/production-answers.schema.json
+ * Auto-generated — do not edit directly.
+ */
+
+export interface UnitRef {
+  channel: string;
+  series: string;
+  episode: string;
+}
+
+export type StageState = "pending" | "runnable" | "running" | "blocked" | "failed" | "completed" | "awaiting_review" | "stale";
+
+export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale" | "completed" | "retry-limit" | "operator" | "changed" | "holder";
+
+export type ClaimKind = "first" | "retry" | "rerun";
+
+export type OutcomeStatus = "completed" | "requested" | "approved" | "rejected" | "would-run" | "failed" | "blocked" | "idle" | "awaiting_review" | "claimed" | "selected" | "retry_granted" | "released";
+
+export type Sha256 = string;
+
+export interface TakeDriftEntry {
+  /** Relative to the unit's folder. */
+  path: string;
+  kind: "changed" | "missing";
+}
+
+export interface TakeSummary {
+  attemptNumber: number;
+  /** `policy` for a completion that selected itself; `human` or `agent` for a selection. */
+  origin: "human" | "agent" | "policy";
+  /** The operator selected it: a later attempt is kept as a candidate instead of replacing it. */
+  locked: boolean;
+  /** The take's files that changed or are missing, found cheaply; absent when there are none. */
+  drift?: TakeDriftEntry[];
+}
+
+export interface StageStatusReport {
+  stageId: string;
+  name: string;
+  /** What the journal can say of the stage on its own; `state` says where it stands in its pipeline. */
+  status: "pending" | "running" | "completed" | "failed";
+  attempts: number;
+  /** What the journal recorded as written. */
+  outputArtifacts: string[];
+  lease: {
+    state: "none" | "live" | "expired";
+    holder?: string;
+    expiresAt?: string;
+    /** The operator took the stage for the agent (#216). */
+    forAgent?: true;
+  };
+  dependenciesMet: boolean;
+  state: StageState;
+  /** Why the stage is in its state, a sentence to show; absent when there is nothing to say. */
+  stateReason?: string;
+  stateReasonCode?: StageReasonCode;
+  /** The stage declares `autopilot: false`: a person has to take it. */
+  attended?: true;
+  claimKind?: ClaimKind;
+  /** What a review of the stage is about now (#215): sent back as `reviewOf` with a decision. */
+  reviewOf?: string;
+  dependsOn: string[];
+  /** The labels the manifest says the stage writes. */
+  produces: string[];
+  /** What the stage's history is missing, a sentence each; absent when nothing is. */
+  gaps?: string[];
+  take?: TakeSummary;
+}
+
+export interface StatusAnswer {
+  ok: true;
+  data: {
+    pipeline: string;
+    /** Whether the stages follow the unit's journal or its files (a spec-driven series episode). */
+    source: "journal" | "files";
+    stages: StageStatusReport[];
+  };
+}
+
+export interface StageOutcome {
+  /** Null when nothing was selected. */
+  stageId: string | null;
+  status: OutcomeStatus;
+  /** Why, a sentence to show. */
+  reason?: string;
+  reasonCode?: StageReasonCode;
+  claimKind?: ClaimKind;
+  reviewOf?: string;
+  outputs: string[];
+  attemptNumber?: number;
+  leaseId?: string;
+  expiresAt?: string;
+  forAgent?: true;
+  durationMs: number;
+  dryRun?: boolean;
+}
+
+export interface OutcomeAnswer {
+  ok: true;
+  outcome: StageOutcome;
+}
+
+export interface CandidateReport {
+  attemptNumber: number;
+  at: string;
+  outputs: {
+    path: string;
+    sha256: Sha256;
+  }[];
+  selected: boolean;
+}
+
+export interface SelectedTake {
+  attemptNumber: number;
+  origin: "human" | "agent" | "policy";
+  locked: boolean;
+  at: string;
+  paths: string[];
+  /** False when an operator selection's signature did not verify; null when nothing was checked. */
+  verified: boolean | null;
+  /** True for a completion from before candidates were kept: it cannot be restored. */
+  legacy: boolean;
+}
+
+export interface StageTakesReport {
+  stageId: string;
+  selected: SelectedTake | null;
+  candidates: CandidateReport[];
+  /** The selected take's files not as recorded; `drift` says how each is not. */
+  drifted: string[];
+  drift: TakeDriftEntry[];
+  reviewOf?: string;
+}
+
+export interface TakesAnswer {
+  ok: true;
+  ref: UnitRef;
+  pipeline: string;
+  stages: StageTakesReport[];
+}
+
+export interface ExecutionError {
+  code: "PIPELINE_UNRESOLVED" | "JOURNAL_UNREADABLE" | "REPLAY_INVALID" | "STAGE_UNKNOWN" | "MODE_UNSUPPORTED" | "EVIDENCE_UNREADABLE";
+  message: string;
+  /** What ran before a hard error stopped a rerun partway. */
+  partialOutcomes?: StageOutcome[];
+}
+
+export interface ProductionRefusal {
+  ok: false;
+  error: ExecutionError;
+}

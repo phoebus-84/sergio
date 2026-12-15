@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/production-answers.schema.json",
+  "title": "What the gateway answers about a unit's stages",
+  "description": "What the gateway answers about where a unit's stages stand, what happens at a gate and which take counts (ADR-0063, #195): `GET …/episodes/:episode/status`, `POST …/stages/:stage/approve` and `…/reject`, `GET …/takes` and `POST …/stages/:stage/select`, and how they refuse when the runtime's execution service does. The stages, outcomes and takes are the runtime's (`studio/runtime/src/execution/types.ts`), passed on as they are; each is closed, so a field the runtime adds is added here, and the gateway's tests, which hold the routes' answers to these definitions, say when it is not. The journal's records of the same facts are execution-event.schema.json and gate-review.schema.json. Like the library's answers, these carry no `apiVersion` or `kind`.",
+  "$defs": {
+    "UnitRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel", "series", "episode"],
+      "description": "The unit, by the three positions every route takes; a film's unit has `_` for a level.",
+      "properties": {
+        "channel": { "type": "string", "minLength": 1 },
+        "series": { "type": "string", "minLength": 1 },
+        "episode": { "type": "string", "minLength": 1 }
+      }
+    },
+    "StageState": {
+      "enum": ["pending", "runnable", "running", "blocked", "failed", "completed", "awaiting_review", "stale"],
+      "description": "Where a stage stands in its pipeline, as a claim by the caller would see it: what a client switches on."
+    },
+    "StageReasonCode": {
+      "enum": ["dependencies", "attendance", "review", "budget", "stale", "completed", "retry-limit", "operator", "changed", "holder"],
+      "description": "What holds a stage, beside the sentence that says it (#218)."
+    },
+    "ClaimKind": {
+      "enum": ["first", "retry", "rerun"],
+      "description": "What a claim of the stage would be: its first run, a retry of a failed or lapsed attempt, or a rerun of work that completed (#235)."
+    },
+    "OutcomeStatus": {
+      "enum": ["completed", "requested", "approved", "rejected", "would-run", "failed", "blocked", "idle", "awaiting_review", "claimed", "selected", "retry_granted", "released"],
+      "description": "Why a call ended the way it did."
+    },
+    "Sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "TakeDriftEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "kind"],
+      "description": "A file of a take that is not as its record says (#232): `changed`, its bytes differ; `missing`, it cannot be read.",
+      "properties": {
+        "path": { "type": "string", "minLength": 1, "description": "Relative to the unit's folder." },
+        "kind": { "enum": ["changed", "missing"] }
+      }
+    },
+    "TakeSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attemptNumber", "origin", "locked"],
+      "description": "Which attempt's outputs the stage stands on.",
+      "properties": {
+        "attemptNumber": { "type": "integer", "minimum": 1 },
+        "origin": { "enum": ["human", "agent", "policy"], "description": "`policy` for a completion that selected itself; `human` or `agent` for a selection." },
+        "locked": { "type": "boolean", "description": "The operator selected it: a later attempt is kept as a candidate instead of replacing it." },
+        "drift": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/TakeDriftEntry" }, "description": "The take's files that changed or are missing, found cheaply; absent when there are none." }
+      }
+    },
+    "StageStatusReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stageId", "name", "status", "attempts", "outputArtifacts", "lease", "dependenciesMet", "state", "dependsOn", "produces"],
+      "description": "One stage's place in the unit.",
+      "properties": {
+        "stageId": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "status": { "enum": ["pending", "running", "completed", "failed"], "description": "What the journal can say of the stage on its own; `state` says where it stands in its pipeline." },
+        "attempts": { "type": "integer", "minimum": 0 },
+        "outputArtifacts": { "type": "array", "items": { "type": "string" }, "description": "What the journal recorded as written." },
+        "lease": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state"],
+          "properties": {
+            "state": { "enum": ["none", "live", "expired"] },
+            "holder": { "type": "string" },
+            "expiresAt": { "type": "string", "format": "date-time" },
+            "forAgent": { "const": true, "description": "The operator took the stage for the agent (#216)." }
+          }
+        },
+        "dependenciesMet": { "type": "boolean" },
+        "state": { "$ref": "#/$defs/StageState" },
+        "stateReason": { "type": "string", "minLength": 1, "description": "Why the stage is in its state, a sentence to show; absent when there is nothing to say." },
+        "stateReasonCode": { "$ref": "#/$defs/StageReasonCode" },
+        "attended": { "const": true, "description": "The stage declares `autopilot: false`: a person has to take it." },
+        "claimKind": { "$ref": "#/$defs/ClaimKind" },
+        "reviewOf": { "type": "string", "minLength": 1, "description": "What a review of the stage is about now (#215): sent back as `reviewOf` with a decision." },
+        "dependsOn": { "type": "array", "items": { "type": "string" } },
+        "produces": { "type": "array", "items": { "type": "string" }, "description": "The labels the manifest says the stage writes." },
+        "gaps": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "What the stage's history is missing, a sentence each; absent when nothing is." },
+        "take": { "$ref": "#/$defs/TakeSummary" }
+      }
+    },
+    "StatusAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "data"],
+      "description": "`GET …/status`: the unit's stages as a claim by the caller would see them.",
+      "properties": {
+        "ok": { "const": true },
+        "data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pipeline", "source", "stages"],
+          "properties": {
+            "pipeline": { "type": "string", "minLength": 1 },
+            "source": { "enum": ["journal", "files"], "description": "Whether the stages follow the unit's journal or its files (a spec-driven series episode)." },
+            "stages": { "type": "array", "items": { "$ref": "#/$defs/StageStatusReport" } }
+          }
+        }
+      }
+    },
+    "StageOutcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stageId", "status", "outputs", "durationMs"],
+      "description": "What a call did to a stage, or why it did nothing.",
+      "properties": {
+        "stageId": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "Null when nothing was selected." },
+        "status": { "$ref": "#/$defs/OutcomeStatus" },
+        "reason": { "type": "string", "description": "Why, a sentence to show." },
+        "reasonCode": { "$ref": "#/$defs/StageReasonCode" },
+        "claimKind": { "$ref": "#/$defs/ClaimKind" },
+        "reviewOf": { "type": "string", "minLength": 1 },
+        "outputs": { "type": "array", "items": { "type": "string" } },
+        "attemptNumber": { "type": "integer", "minimum": 1 },
+        "leaseId": { "type": "string", "minLength": 1 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "forAgent": { "const": true },
+        "durationMs": { "type": "number", "minimum": 0 },
+        "dryRun": { "type": "boolean" }
+      }
+    },
+    "OutcomeAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "outcome"],
+      "description": "`POST …/stages/:stage/approve`, `…/reject` and `…/select`: the service's outcome. A decision about a stage no longer as it was shown is refused `409 CONFLICT` in the gateway's error envelope instead (#215).",
+      "properties": {
+        "ok": { "const": true },
+        "outcome": { "$ref": "#/$defs/StageOutcome" }
+      }
+    },
+    "CandidateReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attemptNumber", "at", "outputs", "selected"],
+      "description": "One kept attempt of a stage.",
+      "properties": {
+        "attemptNumber": { "type": "integer", "minimum": 1 },
+        "at": { "type": "string", "format": "date-time" },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "sha256"],
+            "properties": { "path": { "type": "string", "minLength": 1 }, "sha256": { "$ref": "#/$defs/Sha256" } }
+          }
+        },
+        "selected": { "type": "boolean" }
+      }
+    },
+    "SelectedTake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attemptNumber", "origin", "locked", "at", "paths", "verified", "legacy"],
+      "description": "A stage's selected take, as the takes' listing gives it.",
+      "properties": {
+        "attemptNumber": { "type": "integer", "minimum": 1 },
+        "origin": { "enum": ["human", "agent", "policy"] },
+        "locked": { "type": "boolean" },
+        "at": { "type": "string", "format": "date-time" },
+        "paths": { "type": "array", "items": { "type": "string" } },
+        "verified": { "oneOf": [{ "type": "boolean" }, { "type": "null" }], "description": "False when an operator selection's signature did not verify; null when nothing was checked." },
+        "legacy": { "type": "boolean", "description": "True for a completion from before candidates were kept: it cannot be restored." }
+      }
+    },
+    "StageTakesReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stageId", "selected", "candidates", "drifted", "drift"],
+      "description": "A stage's kept candidates and selected take.",
+      "properties": {
+        "stageId": { "type": "string", "minLength": 1 },
+        "selected": { "oneOf": [{ "$ref": "#/$defs/SelectedTake" }, { "type": "null" }] },
+        "candidates": { "type": "array", "items": { "$ref": "#/$defs/CandidateReport" } },
+        "drifted": { "type": "array", "items": { "type": "string" }, "description": "The selected take's files not as recorded; `drift` says how each is not." },
+        "drift": { "type": "array", "items": { "$ref": "#/$defs/TakeDriftEntry" } },
+        "reviewOf": { "type": "string", "minLength": 1 }
+      }
+    },
+    "TakesAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "ref", "pipeline", "stages"],
+      "description": "`GET …/takes`: each stage's candidates and selected take.",
+      "properties": {
+        "ok": { "const": true },
+        "ref": { "$ref": "#/$defs/UnitRef" },
+        "pipeline": { "type": "string", "minLength": 1 },
+        "stages": { "type": "array", "items": { "$ref": "#/$defs/StageTakesReport" } }
+      }
+    },
+    "ExecutionError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "description": "Why the runtime's execution service refused.",
+      "properties": {
+        "code": { "enum": ["PIPELINE_UNRESOLVED", "JOURNAL_UNREADABLE", "REPLAY_INVALID", "STAGE_UNKNOWN", "MODE_UNSUPPORTED", "EVIDENCE_UNREADABLE"] },
+        "message": { "type": "string", "minLength": 1 },
+        "partialOutcomes": { "type": "array", "items": { "$ref": "#/$defs/StageOutcome" }, "description": "What ran before a hard error stopped a rerun partway." }
+      }
+    },
+    "ProductionRefusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "error"],
+      "description": "How each of these routes answers when the service refuses: sent 200, with the runtime's error, not the gateway's envelope (#186 is about that).",
+      "properties": {
+        "ok": { "const": false },
+        "error": { "$ref": "#/$defs/ExecutionError" }
+      }
+    }
+  }
+}
