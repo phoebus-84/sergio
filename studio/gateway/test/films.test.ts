@@ -4,11 +4,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assembleCut, createFilm, createScene, createShot, editCut, filmUnit, sceneUnit, shotUnit } from "@studio/film";
+import { assembleCut, createFilm, createScene, createShot, cutPath, editCut, filmUnit, readCut, sceneUnit, shotUnit } from "@studio/film";
+import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 import { registerFilmRoutes } from "../src/routes/films.js";
 import { FileSystemWorkspaceService } from "../src/workspace/filesystem-service.js";
@@ -32,6 +33,12 @@ async function film() {
   const bus = new EventBus();
   bus.subscribe({ send: (event) => events.push(event), close: () => undefined, isAlive: () => true });
   const app = Fastify();
+  // The credential a request came with, as the auth middleware sets it: the
+  // operator key is a person's, anything else the agent's.
+  app.decorateRequest("principal", "agent");
+  app.addHook("preHandler", async (request) => {
+    request.principal = request.headers["x-test-principal"] === "operator" ? "operator" : "agent";
+  });
   registerFilmRoutes(app, { root, bus });
   await app.ready();
   return { app, root, events };
@@ -42,7 +49,7 @@ describe("a film in the library listing", () => {
     const { root } = await film();
     const workspace = new FileSystemWorkspaceService([root]);
     expect(await workspace.listChannels()).toEqual([
-      { slug: "lessons", title: "Lessons", seriesCount: 1, kind: "channel" },
+      { slug: "lessons", title: null, seriesCount: 1, kind: "channel" },
       { slug: "tide", title: "Tide", seriesCount: 2, kind: "film" },
     ]);
     expect(await workspace.listSeries("tide")).toEqual([
@@ -147,12 +154,16 @@ describe("film routes", () => {
     const { app, events } = await film();
     const url = "/api/films/tide/units/010-shore/010-sky/cut";
     expect((await app.inject({ method: "GET", url })).json()).toMatchObject({ exists: false, cut: null, status: { state: "no-cut" } });
-    const first = await app.inject({ method: "PUT", url, payload: { expectedRevision: 0, ops: [
-      { op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 24, locked: true } },
-    ] } });
+    const lockedClip = { op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 24, locked: true } };
+    // Sent with no operator key, the edit is the agent's, and the agent locks nothing (#229).
+    const byAgent = await app.inject({ method: "PUT", url, payload: { expectedRevision: 0, ops: [lockedClip] } });
+    expect(byAgent.statusCode).toBe(400);
+    expect(byAgent.json().message).toMatch(/only a person locks or unlocks/);
+    const first = await app.inject({ method: "PUT", url, headers: { "x-test-principal": "operator" }, payload: { expectedRevision: 0, ops: [lockedClip] } });
     expect(first.statusCode).toBe(200);
     expect(first.json()).toMatchObject({ cut: { revision: 1 }, status: { state: "not-rendered" } });
-    expect(events.at(-1)).toMatchObject({ type: "cut.changed", episodeSlug: "tide/010-shore/010-sky", data: { by: "person" } });
+    // Who wrote it is the credential, not a constant (#229).
+    expect(events.at(-1)).toMatchObject({ type: "cut.changed", episodeSlug: "tide/010-shore/010-sky", data: { by: "human", change: "edit" } });
 
     const cut = first.json().cut;
     cut.tracks[0].clips[0].duration = 48;
@@ -193,6 +204,8 @@ describe("film routes", () => {
     await expect.poll(() => events.some((e) => e.type === "render.completed" || e.type === "render.failed"), { timeout: 60_000, interval: 100 }).toBe(true);
     const done = events.find((e) => e.type === "render.completed")!;
     expect(done.data).toMatchObject({ unit: "tide/_/_", quality: "final", current: true, frames: 24 });
+    // Its frame rate and size, so a client can place a frame in it without opening the file (#245).
+    expect(done.data).toMatchObject({ fps: 24, width: expect.any(Number), height: expect.any(Number) });
     // The studio says what the render drew and what it kept: the gateway passes the render's own count on.
     expect(done.data.work).toMatchObject({ pictureChunks: expect.any(Number), pictureReused: expect.any(Number) });
     expect((done.data.units as { unit: string }[]).map((u) => u.unit)).toEqual(["tide/010-shore/010-sky", "tide/010-shore/020-wave", "tide/010-shore/_", "tide/_/_"]);
@@ -201,8 +214,118 @@ describe("film routes", () => {
 
     const tree = (await app.inject({ method: "GET", url: "/api/films/tide/tree" })).json();
     expect(tree).toMatchObject({ rendering: null, status: { state: "current" } });
+    expect(tree.status.final).toMatchObject({ frames: 24, fps: 24, width: done.data.width, height: done.data.height });
     expect(tree.renderUrl).toMatch(/^\/library\/tide\/output\/final-\d+-[a-f0-9]{8}\.mp4$/);
     expect((await app.inject({ method: "DELETE", url: "/api/films/tide/render" })).statusCode).toBe(404);
     await app.close();
   }, 120_000);
+});
+
+describe("a render's quality (#247)", () => {
+  for (const quality of ["draft", "Preview", 2]) {
+    it(`refuses ${JSON.stringify(quality)}, naming final and preview, and starts nothing`, async () => {
+      const { app, events } = await film();
+      const res = await app.inject({ method: "POST", url: "/api/films/tide/units/_/_/cut/render", payload: { quality } });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: "bad-input" });
+      expect(res.json().message).toMatch(/final.*preview/);
+      expect(events.filter((event) => event.type.startsWith("render"))).toEqual([]);
+      const check = await app.inject({ method: "GET", url: `/api/films/tide/units/_/_/cut/check?quality=${quality}` });
+      expect(check.statusCode).toBe(400);
+      expect(check.json()).toMatchObject({ error: "bad-input" });
+    });
+  }
+
+  it("takes a null quality as the default, final", async () => {
+    const { app } = await film();
+    // The test film has no cut: past the quality, the render is refused for that.
+    const res = await app.inject({ method: "POST", url: "/api/films/tide/units/_/_/cut/render", payload: { quality: null } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toBe("no-cut");
+  });
+
+  for (const query of ["quality=", "quality=final&quality=preview"]) {
+    it(`refuses a check asked with ${query}`, async () => {
+      const { app } = await film();
+      const res = await app.inject({ method: "GET", url: `/api/films/tide/units/_/_/cut/check?${query}` });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: "bad-input" });
+    });
+  }
+
+  it("takes an absent quality as final, and preview as preview", async () => {
+    const { app } = await film();
+    expect((await app.inject({ method: "GET", url: "/api/films/tide/units/_/_/cut/check" })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: "/api/films/tide/units/_/_/cut/check?quality=preview" })).statusCode).toBe(200);
+  });
+});
+
+describe("an assemble's body (#250)", () => {
+  const assemble = "/api/films/tide/units/010-shore/010-sky/cut/assemble";
+  const sky = shotUnit("tide", "010-shore", "010-sky");
+  const color = [{ op: "add-clip" as const, track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 12 } }];
+
+  /** The film, with a picture for the sky to be cut from. */
+  async function withPicture() {
+    const made = await film();
+    await mkdir(join(made.root, "tide/scenes/010-shore/shots/010-sky/assets/images"), { recursive: true });
+    spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=navy:size=160x90", "-frames:v", "1", join(made.root, "tide/scenes/010-shore/shots/010-sky/assets/images/sky.png")]);
+    return made;
+  }
+
+  for (const [what, body, code] of [
+    ["a field it does not take", { medium: "assets/images/sky.png" }, "additionalProperties"],
+    ["a revision that is not a number", { expectedRevision: "0" }, "type"],
+    ["a revision below none", { expectedRevision: -1 }, "minimum"],
+    ["a replace that is not true or false", { replace: "yes" }, "type"],
+  ] as const) {
+    it(`refuses ${what} as its schema does, and writes nothing`, async () => {
+      const { app, root } = await film();
+      expect(validateFilmCut("CutAssemble", body).map((p) => p.code)).toContain(code);
+      const res = await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/_/cut/assemble", payload: body });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: "bad-input" });
+      expect(res.json().problems.map((p: { code: string }) => p.code)).toContain(code);
+      expect(existsSync(cutPath(root, sceneUnit("tide", "010-shore")))).toBe(false);
+    });
+  }
+
+  it("takes each field its schema names", async () => {
+    const body = { media: "assets/images/sky.png", in: 0, seconds: 1, replace: true, expectedRevision: 0, transition: { type: "dissolve", duration: 6 } };
+    expect(validateFilmCut("CutAssemble", body)).toEqual([]);
+  });
+
+  it.skipIf(!hasFfmpeg)("guards a shot that had no cut with 0: refused once a cut is made meanwhile", async () => {
+    const { app, root } = await withPicture();
+    expect((await app.inject({ method: "GET", url: "/api/films/tide/units/010-shore/010-sky/cut" })).json()).toMatchObject({ exists: false });
+    editCut(root, sky, color);
+    const res = await app.inject({ method: "POST", url: assemble, payload: { replace: true, expectedRevision: 0 } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: "revision-conflict" });
+    expect(readCut(root, sky).cut?.tracks[0]!.clips[0]!.source).toEqual({ color: "#203050" });
+  });
+
+  it.skipIf(!hasFfmpeg)("guards a cut stored with no revision with 0: refused once a cut with a revision is there", async () => {
+    const { app, root } = await withPicture();
+    editCut(root, sky, color);
+    const broken = { ...readCut(root, sky).cut!, revision: undefined };
+    writeFileSync(cutPath(root, sky), JSON.stringify(broken));
+    expect((await app.inject({ method: "GET", url: "/api/films/tide/units/010-shore/010-sky/cut" })).json().status).toMatchObject({ state: "invalid-cut", cut: { revision: null } });
+    editCut(root, sky, [{ op: "set-clip", clip: "c", set: { duration: 24 } }], { expectedRevision: 0 });
+    const res = await app.inject({ method: "POST", url: assemble, payload: { replace: true, expectedRevision: 0 } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: "revision-conflict" });
+    expect(readCut(root, sky).cut).toMatchObject({ revision: 1 });
+  });
+
+  it.skipIf(!hasFfmpeg)("replaces with 0 where there is still no cut, or one with no revision", async () => {
+    const { app, root } = await withPicture();
+    const first = await app.inject({ method: "POST", url: assemble, payload: { replace: true, expectedRevision: 0 } });
+    expect(first.statusCode).toBe(200);
+    expect(first.json().cut).toMatchObject({ revision: 1 });
+    writeFileSync(cutPath(root, sky), JSON.stringify({ ...readCut(root, sky).cut!, revision: undefined }));
+    const again = await app.inject({ method: "POST", url: assemble, payload: { replace: true, expectedRevision: 0 } });
+    expect(again.statusCode).toBe(200);
+    expect(again.json().cut).toMatchObject({ revision: 1 });
+  });
 });

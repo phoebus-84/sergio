@@ -127,6 +127,7 @@ export class GatewayClient {
         err.error ?? "unknown",
         err.message ?? response.statusText,
         err.correlationId ?? "",
+        err.details,
       );
     }
 
@@ -160,6 +161,7 @@ export class GatewayClient {
         err.error ?? "unknown",
         err.message ?? response.statusText,
         err.correlationId ?? "",
+        err.details,
       );
     }
 
@@ -171,13 +173,16 @@ export class GatewayClientError extends Error {
   readonly status: number;
   readonly code: string;
   readonly correlationId: string;
+  /** What the error envelope said beside the message, when it said anything. */
+  readonly details?: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string, correlationId: string) {
+  constructor(status: number, code: string, message: string, correlationId: string, details?: Record<string, unknown>) {
     super(message);
     this.name = "GatewayClientError";
     this.status = status;
     this.code = code;
     this.correlationId = correlationId;
+    if (details) this.details = details;
   }
 }
 

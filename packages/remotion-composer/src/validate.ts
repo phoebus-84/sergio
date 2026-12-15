@@ -4,7 +4,7 @@
 // validateEditTimeline, which the caller runs first (ADR-0034).
 
 import type {ZodIssue} from 'zod';
-import {kitVersions, resolveKit} from './kits/index.js';
+import {kitVersions, resolveKit, retiredKit} from './kits/index.js';
 import {EditTimelineSchema, isAudioItem, type EditTimeline} from './schema.js';
 import type {ComposerProblem} from './errors.js';
 
@@ -53,7 +53,10 @@ export function validateTimeline(doc: unknown, options: {kits?: readonly KitVers
       const kit = resolveKit(item.kit.name, item.kit.version, options.kits ?? []);
       if (!kit) {
         const versions = kitVersions(item.kit.name);
-        const known = versions.length > 0 ? `available ${versions.map((v) => `${item.kit.name}@${v}`).join(', ')}` : `no kit "${item.kit.name}"`;
+        const lastRelease = retiredKit(item.kit.name, item.kit.version);
+        const known = lastRelease
+          ? `retired from the application (ADR-0061); ${lastRelease} is the last release that carries it, and a channel that still needs it seals its own copy in its library (ADR-0042)`
+          : versions.length > 0 ? `available ${versions.map((v) => `${item.kit.name}@${v}`).join(', ')}` : `no kit "${item.kit.name}"`;
         problems.push({code: 'unknown-kit', message: `${item.kit.name}@${item.kit.version}: ${known}`, path: `${p}.kit`});
         return;
       }

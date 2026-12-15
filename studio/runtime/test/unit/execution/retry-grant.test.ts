@@ -101,6 +101,39 @@ describe("operator-authorized one-attempt retry", () => {
     expect(value(await svc.grantRetry(REF, PIPELINE, "animatic", operator)).reason).toMatch(/changed/);
   });
 
+  it("is not used up by a claim given back: the next claim still runs on it (#237)", async () => {
+    const { svc } = await fixture();
+    await svc.grantRetry(REF, PIPELINE, "animatic", operator);
+    for (let i = 0; i < 2; i++) {
+      const claim = value(await svc.claim(REF, PIPELINE, { stage: "animatic" }));
+      expect(claim.status).toBe("claimed");
+      expect(value(await svc.complete(REF, PIPELINE, "animatic", { leaseId: claim.leaseId!, released: true })).status).toBe("released");
+    }
+    const claim = value(await svc.claim(REF, PIPELINE, { stage: "animatic" }));
+    expect(claim.status).toBe("claimed");
+    await fail(svc, claim);
+    expect(value(await svc.claim(REF, PIPELINE, { stage: "animatic" })).status).toBe("blocked");
+  });
+
+  it("answers the try it grants as its signed binding counts it, given-back claims passed over (#237)", async () => {
+    const { svc, dir } = await fixture();
+    // At the limit a claim is refused, so a claim given back is made here on a first grant's try.
+    await svc.grantRetry(REF, PIPELINE, "animatic", operator);
+    const claim = value(await svc.claim(REF, PIPELINE, { stage: "animatic" }));
+    expect(claim.attemptNumber).toBe(4);
+    expect(value(await svc.complete(REF, PIPELINE, "animatic", { leaseId: claim.leaseId!, released: true })).status).toBe("released");
+    const failed = await fail(svc, value(await svc.claim(REF, PIPELINE, { stage: "animatic" })));
+    expect(failed.attemptNumber).toBe(5);
+
+    const dry = value(await svc.grantRetry(REF, PIPELINE, "animatic", { ...operator, afterAttempt: 5, dryRun: true }));
+    const granted = value(await svc.grantRetry(REF, PIPELINE, "animatic", { ...operator, afterAttempt: 5 }));
+    expect(granted.status).toBe("retry_granted");
+    const binding = (await journal(dir)).filter((e) => e.type === "stage-retry-granted").at(-1)!.data.binding as { nextAttempt: number };
+    expect(binding.nextAttempt).toBe(5);
+    expect(dry.attemptNumber).toBe(binding.nextAttempt);
+    expect(granted.attemptNumber).toBe(binding.nextAttempt);
+  });
+
   it("requires a reason and refuses stale, unneeded, running or unknown stages", async () => {
     const { svc, dir } = await fixture(); const before = await bytes(dir);
     expect(value(await svc.grantRetry(REF, PIPELINE, "animatic", { ...operator, note: " " })).status).toBe("blocked");
@@ -127,11 +160,11 @@ describe("operator-authorized one-attempt retry", () => {
   it("a successful authorized attempt still awaits human review; it is not an approval", async () => {
     const { svc, dir } = await fixture();
     await svc.grantRetry(REF, PIPELINE, "animatic", operator);
-    const claim = value(await svc.claim(REF, PIPELINE, { stage: "animatic" }));
+    const claim = value(await svc.claim(REF, PIPELINE, { stage: "animatic", rerun: true }));
     await writeFile(join(dir, "artifacts/preview.txt"), "test output, not a real episode video");
     expect(value(await svc.complete(REF, PIPELINE, "animatic", { leaseId: claim.leaseId!, outputs: ["artifacts/preview.txt"] })).status).toBe("awaiting_review");
     expect((await journal(dir)).some((e) => e.type === "approval-granted")).toBe(false);
-    const next = value(await svc.claim(REF, PIPELINE, { stage: "animatic" }));
+    const next = value(await svc.claim(REF, PIPELINE, { stage: "animatic", rerun: true }));
     expect(next.status).toBe("claimed"); // Success alone legitimately resets the normal failure cap.
     await fail(svc, next);
     expect(value(await svc.grantRetry(REF, PIPELINE, "animatic", { ...operator, afterAttempt: 5 })).reason).toMatch(/ordinary retries/);

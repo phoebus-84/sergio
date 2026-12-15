@@ -1,6 +1,6 @@
 {
   "name": "sergio",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "license": "AGPL-3.0-only",
   "private": true,
   "type": "module",
@@ -34,6 +34,7 @@
     "packages/remotion-composer",
     "packages/machines",
     "packages/media-measure",
+    "packages/jobs",
     "packages/render-worker",
     "packages/strudel",
     "packages/worldlabs-atlas",

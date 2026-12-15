@@ -78,7 +78,12 @@ has never seen the graph can run it:
   caller, or `withDefaults(workflow, { vae: "z_image_ae.safetensors" })`,
   names another file without a copy of the workflow (a file named in the
   graph itself is a warning). `nodes` adds classes beyond the graph's own,
-  `packs` says which custom node packs provide them. Nothing is downloaded.
+  `packs` says which custom node packs provide them. Nothing is downloaded
+  on an operator's server. For a machine installed from nothing (a rented
+  GPU), each model also gives `url` (https, the exact file) and `sha256`,
+  each pack `{ name, repo, ref }`, `pip` lists extra Python packages, and
+  `rented: { job?, secondsPerRun?, gpuMemoryGb?, notes? }` gives a first
+  guess for the estimate and what the machine needs to know.
 - **verifiedOn**: when and where it last ran on a real server; absent, never.
 - `{{outputPrefix}}` is the runner's: each run saves under a folder of its own.
 
@@ -97,6 +102,25 @@ checks the values, probes, uploads, queues, waits and downloads; the result
 has the graph as queued, every value filled in, the seeds, the uploads by
 hash, each output's bytes, the server's version and devices, and how long the
 server says it ran (`executionSeconds`, from its own timestamps).
+
+## Installing for a batch
+
+`installPlan([{ name, workflow, values? }, …])` gathers what a machine
+installed from nothing needs for a batch of runs: the packs (each cloned
+once, at its ref), the Python packages, and the models — each file once,
+by `folder/file`, from its declared url (two workflows may name the same file
+from different urls only when their sha256 agree). `problems` lists what
+stops the batch: a model without a url, a pack named without a repository, a
+run whose model value is another file than the declared one.
+`installScript(plan, { comfyRef, port, launchArgs, sageAttention })` writes
+the bash script (run with `bash -s`, idempotent, its output on stderr):
+ComfyUI cloned at `comfyRef` (a full commit, as each pack's `ref` must be)
+into a venv over the image's torch, every clone and pip install under a
+timeout of its own, the models downloaded in parallel while ComfyUI and the
+packs install, each checked against its sha256, the server started on
+`127.0.0.1:<port>` with `--fast`
+(and `--use-sage-attention` only when SageAttention imports), and polled
+until `/system_stats` answers. The studio reaches it through an ssh tunnel.
 
 ## Built-in workflows
 

@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -109,7 +109,7 @@ describe("vpr approve / vpr reject", () => {
    * `review: none` — that stage IS the mastered narration, not a checkpoint
    * on it. These tests need a stage a human decision actually applies to, so
    * this shadows the built-in under the same pipeline id at the library
-   * root, which `createDefaultLoader` scans without needing
+   * root's `pipelines/`, which `createDefaultLoader` reads without needing
    * `AVG_BUILTIN_PIPELINES` at all.
    */
   async function writeReviewedNarrationPipeline(root: string) {
@@ -271,6 +271,47 @@ describe("vpr approve / vpr reject", () => {
     expect(rej.type).toBe("approval-rejected");
     expect(verifyReceipt(rej.data as object, KEY)).toBe(true);
     expect((rej.data as { note?: string }).note).toBe("too quiet");
+  });
+
+  // #210: run as the agent, a rejection was written as a request to approve.
+  it("vpr reject as the agent is refused with its code, exits non-zero and writes nothing", async () => {
+    const { root, dir } = await completedEpisode();
+    const before = await events(dir);
+
+    const r = vpr(
+      ["reject", "childrens/fairy-tales/ep", "narration", "--note", "too quiet", "--library", root, "--json"],
+      { AVG_HEADLESS: "1" },
+    );
+
+    expect(r.status).not.toBe(0);
+    expect(r.json()).toMatchObject({ status: "blocked", reasonCode: "operator" });
+    expect(await events(dir)).toEqual(before);
+  });
+
+  // #215: a decision names what it is about; one about other bytes writes nothing.
+  it("vpr approve --review-of naming another take is refused with what is there now, and writes nothing", async () => {
+    const { root, dir } = await completedEpisode();
+    const keyFile = await operatorKeyFile(root);
+    const before = await events(dir);
+
+    const r = vpr(
+      ["approve", "childrens/fairy-tales/ep", "narration", "--review-of", `1:${"0".repeat(64)}`, "--library", root, "--json"],
+      { AVG_OPERATOR_KEY_FILE: keyFile },
+    );
+
+    expect(r.status).not.toBe(0);
+    const out = r.json() as { status: string; reasonCode: string; reviewOf: string; attemptNumber: number };
+    expect(out).toMatchObject({ status: "blocked", reasonCode: "changed", attemptNumber: 1 });
+    expect(out.reviewOf).toMatch(/^1:[0-9a-f]{64}$/);
+    expect(await events(dir)).toEqual(before);
+
+    // Sent back, what it said is there now is what gets approved.
+    const again = vpr(
+      ["approve", "childrens/fairy-tales/ep", "narration", "--review-of", out.reviewOf, "--library", root, "--json"],
+      { AVG_OPERATOR_KEY_FILE: keyFile },
+    );
+    expect(again.status).toBe(0);
+    expect(again.json()).toMatchObject({ status: "approved" });
   });
 
   it("vpr reject without --note is a usage error and writes nothing", async () => {
@@ -505,6 +546,88 @@ describe("vpr run / vpr complete", () => {
       expect(out.reason).toMatch(/autopilot/);
     });
 
+    // #216, ADR-0068: the operator takes an attended stage for the agent.
+    it("--for-agent: the operator takes an attended stage the agent then claims and completes, never handed its id", async () => {
+      const { root, dir } = await episodeFixture();
+      vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      await writeFile(path.join(dir, "artifacts/brief.md"), "a real brief");
+      vpr(["complete", "childrens/fairy-tales/ep", "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const agent = { AVG_HEADLESS: "1" };
+
+      const refused = vpr(["run", "childrens/fairy-tales/ep", "--stage", "script", "--for-agent", "--library", root, "--json"], agent);
+      expect(refused.json()).toMatchObject({ status: "blocked", reasonCode: "operator" });
+
+      const taken = vpr(
+        ["run", "childrens/fairy-tales/ep", "--stage", "script", "--for-agent", "--library", root, "--json"],
+        { AVG_OPERATOR_KEY_FILE: keyFile },
+      );
+      expect(taken.json()).toMatchObject({ status: "claimed", forAgent: true });
+      expect(taken.json().message).toMatch(/for the agent/);
+
+      const claimed = vpr(["run", "childrens/fairy-tales/ep", "--stage", "script", "--library", root, "--json"], agent);
+      expect(claimed.json()).toMatchObject({ status: "claimed", forAgent: true, leaseId: taken.json().leaseId });
+
+      await writeFile(path.join(dir, "artifacts/script.md"), "a real script");
+      const done = vpr(
+        ["complete", "childrens/fairy-tales/ep", "script", "--outputs", "artifacts/script.md", "--library", root, "--json"],
+        agent,
+      );
+      expect(done.status).toBe(0);
+      expect(done.json().status).toMatch(/^(completed|awaiting_review)$/);
+    });
+
+    // Review fix M4: the terminal could not say how long.
+    it("--for-agent --ttl sets the claim's life, within the same bounds", async () => {
+      const { root, dir } = await episodeFixture();
+      vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      await writeFile(path.join(dir, "artifacts/brief.md"), "a real brief");
+      vpr(["complete", "childrens/fairy-tales/ep", "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const asOperator = { AVG_OPERATOR_KEY_FILE: keyFile };
+      const run = (...extra: string[]) =>
+        vpr(["run", "childrens/fairy-tales/ep", "--stage", "script", "--library", root, "--json", ...extra], asOperator);
+
+      expect(run("--ttl", "3600000").json()).toMatchObject({ status: "blocked" });
+      expect(run("--for-agent", "--ttl", String(9 * 60 * 60 * 1000)).json().reason).toMatch(/between 60000 and 28800000 ms/);
+      expect(run("--for-agent", "--ttl", "soon").status).not.toBe(0);
+
+      const before = Date.now();
+      const taken = run("--for-agent", "--ttl", String(3 * 60 * 60 * 1000)).json();
+      expect(taken).toMatchObject({ status: "claimed", forAgent: true });
+      const life = Date.parse(taken.expiresAt) - before;
+      expect(life).toBeGreaterThan(3 * 60 * 60 * 1000 - 60_000);
+      expect(life).toBeLessThanOrEqual(3 * 60 * 60 * 1000 + 60_000);
+    });
+
+    it("an operator's own claim of an attended stage is not the agent's to complete", async () => {
+      const { root, dir } = await episodeFixture();
+      vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      await writeFile(path.join(dir, "artifacts/brief.md"), "a real brief");
+      vpr(["complete", "childrens/fairy-tales/ep", "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const taken = vpr(
+        ["run", "childrens/fairy-tales/ep", "--stage", "script", "--library", root, "--json"],
+        { AVG_OPERATOR_KEY_FILE: keyFile },
+      );
+      expect(taken.json().status).toBe("claimed");
+      await writeFile(path.join(dir, "artifacts/script.md"), "a real script");
+      const before = await readJournal(dir);
+
+      for (const dry of [["--dry-run"], []]) {
+        const r = vpr(
+          ["complete", "childrens/fairy-tales/ep", "script", "--lease", taken.json().leaseId,
+           "--outputs", "artifacts/script.md", "--library", root, "--json", ...dry],
+          { AVG_HEADLESS: "1" },
+        );
+        expect(r.json()).toMatchObject({ status: "blocked", reasonCode: "holder" });
+      }
+      expect(await readJournal(dir)).toEqual(before);
+    });
+
     it("passes --stage through to the service", async () => {
       // A `claim()` that never receives `stage` leaves every other test in
       // this file green: after `brief` completes, unnamed selection picks
@@ -630,6 +753,35 @@ describe("vpr run / vpr complete", () => {
     });
   });
 
+  describe("vpr validate names the pipeline manifests no unit reads (#253)", () => {
+    it("lists each with the folder to move it to, and validates a pipeline beside them", async () => {
+      const { root, dir } = await episodeFixture();
+      const own = {
+        pipeline: {
+          id: "own", version: "1.0.0", description: "kept in the episode",
+          stages: [{ id: "brief", name: "Brief", type: "editorial", description: "Brief", inputs: [], outputs: [],
+            gates: { autopilot: true, review: "none", retry_on_failure: 0 }, depends_on: [] }],
+        },
+      };
+      await writeFile(path.join(dir, "own.yaml"), JSON.stringify(own));
+
+      const library = vpr(["validate", "library", "--library", root, "--json"]);
+      expect(library.status).toBe(0);
+      expect(library.json().warnings).toEqual([
+        `pipeline "own" in ${path.join("childrens", "series", "fairy-tales", "episodes", "ep", "own.yaml")} is not read: ` +
+        `a library's pipelines are read from pipelines/ folders only (ADR-0066); move it to ${path.join("childrens", "series", "fairy-tales", "pipelines")}/`,
+      ]);
+
+      const pipeline = vpr(["validate", "pipeline", "childrens/fairy-tales/ep", "--library", root, "--json"]);
+      expect(pipeline.status).toBe(0);
+      expect(pipeline.json()).toMatchObject({ valid: true, warnings: [expect.stringContaining('pipeline "own"')] });
+
+      await mkdir(path.join(root, "childrens", "series", "fairy-tales", "pipelines"), { recursive: true });
+      await rename(path.join(dir, "own.yaml"), path.join(root, "childrens", "series", "fairy-tales", "pipelines", "own.yaml"));
+      expect(vpr(["validate", "library", "--library", root, "--json"]).json().warnings).toEqual([]);
+    });
+  });
+
   describe("vpr complete closes a claim", () => {
     it("records the outputs the performer names", async () => {
       const { root, dir } = await episodeFixture();
@@ -671,6 +823,20 @@ describe("vpr run / vpr complete", () => {
 
       expect(result.status).toBe(1);
       expect(result.json().error).toMatch(/--outputs/);
+    });
+
+    it("gives a claim back only with the lease it names (#237)", async () => {
+      const { root, dir } = await episodeFixture();
+      const leaseId = vpr(["run", "childrens/fairy-tales/ep", "--library", root, "--json"]).json().leaseId;
+
+      const anonymous = vpr(["complete", "childrens/fairy-tales/ep", "brief", "--release", "--library", root, "--json"]);
+      expect(anonymous.status).toBe(1);
+      expect(anonymous.json().error).toMatch(/--lease/);
+
+      const given = vpr(["complete", "childrens/fairy-tales/ep", "brief", "--lease", leaseId, "--release", "--library", root, "--json"]);
+      expect(given.status).toBe(0);
+      expect(given.json().status).toBe("released");
+      expect((await readJournal(dir)).map((e) => e.type)).toEqual(["stage-leased", "stage-started", "stage-released"]);
     });
 
     it("records a reported failure", async () => {
@@ -740,7 +906,17 @@ describe("vpr run / vpr complete", () => {
 
       expect(result.json().status).toBe("blocked");
       expect(result.json().reason).toContain("bogus-id");
-      expect(result.json().reason).toContain(leaseId);
+      // Not to the agent: the open claim's id is the means to close it (#216).
+      expect(result.json().reason).not.toContain(leaseId);
+      // To the operator, yes.
+      const keyFile = path.join(root, ".operator-key");
+      await writeFile(keyFile, "operator-key-for-tests", { mode: 0o600 });
+      const asOperator = vpr([
+        "complete", "childrens/fairy-tales/ep", "brief", "--lease", "bogus-id",
+        "--outputs", "artifacts/brief.md", "--library", root, "--json",
+      ], { AVG_OPERATOR_KEY_FILE: keyFile });
+      expect(asOperator.json().status).toBe("blocked");
+      expect(asOperator.json().reason).toContain(leaseId);
       // Refused, not recorded: the open claim is still open.
       expect((await readJournal(dir)).map((e) => e.type)).toEqual(["stage-leased", "stage-started"]);
     });
@@ -1155,7 +1331,8 @@ describe("vpr takes / vpr select (avg-qr4.6)", () => {
     const dir = path.join(root, "childrens", "series", "fairy-tales", "episodes", "ep");
     await mkdir(path.join(dir, "artifacts"), { recursive: true });
     for (const text of ["first brief", "second brief"]) {
-      vpr(["run", EP, "--stage", "brief", "--library", root, "--json"]);
+      // The second claim of a completed stage is a rerun, asked for (#235).
+      vpr(["run", EP, "--stage", "brief", "--rerun", "--library", root, "--json"]);
       await writeFile(path.join(dir, "artifacts/brief.md"), text);
       const done = vpr(["complete", EP, "brief", "--outputs", "artifacts/brief.md", "--library", root, "--json"]);
       expect(done.json().status).toBe("completed");

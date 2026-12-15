@@ -4,6 +4,7 @@ import type {
   EpisodeSummary,
 } from "$contracts/gateway";
 import type { LibraryTree } from "$lib/library-types";
+import { unitName } from "@studio/contracts/src/unit-title.mjs";
 
 export interface LibraryFixture {
   channels: ChannelSummary[];
@@ -19,7 +20,7 @@ export function buildFixtureTree(fixture: LibraryFixture): LibraryTree {
       const series = fixture.seriesByChannel[ch.slug] ?? [];
       return {
         slug: ch.slug,
-        title: ch.title,
+        title: unitName(ch),
         kind: ch.kind ?? "channel",
         series: series.map((ser) => {
           const key = `${ch.slug}/${ser.slug}`;
@@ -27,13 +28,13 @@ export function buildFixtureTree(fixture: LibraryFixture): LibraryTree {
           const isMalformed = fixture.malformed === true;
           return {
             slug: ser.slug,
-            title: ser.title,
+            title: unitName(ser),
             channel: ch.slug,
             ...(ser.sequence !== undefined ? { sequence: ser.sequence, act: ser.act ?? null } : {}),
             episodes: episodes.map((ep) => {
               const base = {
                 slug: ep.slug,
-                title: ep.title,
+                title: unitName(ep),
                 channel: ch.slug,
                 series: ser.slug,
                 status: ep.status,

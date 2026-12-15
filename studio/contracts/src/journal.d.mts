@@ -9,20 +9,22 @@ export type JournalEventType =
   | "stage-started"
   | "stage-completed"
   | "stage-failed"
+  | "stage-released"
   | "stage-retry-granted"
   | "attempt-recorded"
   | "approval-granted"
   | "approval-requested"
   | "approval-rejected"
-  | "comment-added"
   | "artifact-written"
   | "staleness-marked"
   | "take-selected"
   | "spend-reserved"
   | "spend-settled"
   | "spend-released"
-  | "supersession-recorded"
-  | "deliverable-current-changed";
+  | "deliverable-current-changed"
+  | "cut-changed"
+  | "file-changed"
+  | "manifest-changed";
 
 export interface EpisodeRef {
   channel: string;

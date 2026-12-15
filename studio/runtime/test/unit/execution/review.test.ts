@@ -149,6 +149,26 @@ describe("ExecutionService.review", () => {
     expect(types.at(-1)).toBe("approval-requested");
   });
 
+  // #210: the rejection was recorded as a request to approve, the opposite of
+  // what was sent, and answered as though it had been taken.
+  it("refuses an agent's rejection of a human gate, and writes nothing", async () => {
+    const { svc, dir } = await completed("gated");
+    const before = await journal(dir);
+    const out = await svc.review(REF, "review-chain", "gated", { decision: "rejected", principal: "agent", note: "no" });
+    expect(out.ok && out.value.status).toBe("blocked");
+    expect(out.ok && out.value.reasonCode).toBe("operator");
+    expect(out.ok && out.value.reason).toMatch(/only the operator rejects/);
+    expect(await journal(dir)).toEqual(before);
+  });
+
+  it("lets an agent reject a skill review, unsigned", async () => {
+    const { svc, dir } = await completed("skilled");
+    const out = await svc.review(REF, "review-chain", "skilled", { decision: "rejected", principal: "agent", note: "the colours" });
+    expect(out.ok && out.value.status).toBe("rejected");
+    const rejection = (await journal(dir)).filter((e) => e.type === "approval-rejected").at(-1)!;
+    expect(rejection.data).toMatchObject({ origin: "agent", note: "the colours" });
+  });
+
   it("lets an agent grant a skill review, unsigned", async () => {
     const { svc, dir } = await completed("skilled");
     const out = await svc.review(REF, "review-chain", "skilled", { decision: "approved", principal: "agent" });

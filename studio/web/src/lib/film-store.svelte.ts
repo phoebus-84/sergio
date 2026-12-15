@@ -15,7 +15,7 @@ import { library } from "./library-store.svelte.ts";
 import { renderWork } from "./film-format";
 import {
   unitKey, unitPath,
-  type EffectDefinition, type FilmLevel, type FilmTree, type FootageClip, type SceneNode, type ShotNode, type UnitNode,
+  nameUnits, type EffectDefinition, type FilmLevel, type FilmTree, type FootageClip, type SceneNode, type ShotNode, type UnitNode,
 } from "./film-types";
 import type { FilmFormat } from "@studio/contracts/src/film.mjs";
 
@@ -106,7 +106,8 @@ class FilmStore {
     if (!film) return;
     this.loading = this.tree === null;
     try {
-      const tree = await filmApi<FilmTree>(`/api/films/${encodeURIComponent(film)}/tree`);
+      // An untitled unit's title is null in the answer: it is named by its slug (#207).
+      const tree = nameUnits(await filmApi<FilmTree>(`/api/films/${encodeURIComponent(film)}/tree`));
       if (this.film !== film) return;
       this.tree = tree;
       this.error = null;

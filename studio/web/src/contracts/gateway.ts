@@ -39,7 +39,8 @@ export type ProjectKind = "channel" | "film";
 
 export interface ChannelSummary {
   slug: string;
-  title: string;
+  /** Null when the unit's manifest has none: the studio shows the slug (unitName, #207). */
+  title: string | null;
   /** A channel's series; a film's scenes. */
   seriesCount: number;
   /** Absent means a channel. */
@@ -48,7 +49,8 @@ export interface ChannelSummary {
 
 export interface SeriesSummary {
   slug: string;
-  title: string;
+  /** Null when the unit's manifest has none: the studio shows the slug (unitName, #207). */
+  title: string | null;
   /** A series' episodes; a scene's shots. */
   episodeCount: number;
   /** A scene: the sequence and the act of the film it is in. */
@@ -58,7 +60,8 @@ export interface SeriesSummary {
 
 export interface EpisodeSummary {
   slug: string;
-  title: string;
+  /** Null when the unit's manifest has none: the studio shows the slug (unitName, #207). */
+  title: string | null;
   status: EpisodeStatus;
   currentDeliverable: boolean;
   blocked: boolean;
@@ -124,7 +127,8 @@ export type StageStatus =
 
 export interface EpisodeDetail {
   slug: string;
-  title: string;
+  /** Null when the unit's manifest has none: the studio shows the slug (unitName, #207). */
+  title: string | null;
   channel: string;
   series: string;
   status: EpisodeStatus;

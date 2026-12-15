@@ -105,6 +105,11 @@ export function validateFilm(doc) {
   return problems;
 }
 
+/** Problems of a film's format, alone; none when it is a FilmFormat as film.schema.json says. */
+export function validateFilmFormat(doc) {
+  return check(schema, schema.$defs.FilmFormat, doc);
+}
+
 /** Problems of a parsed scene.yaml; none when it is a Scene. */
 export function validateScene(doc) {
   return validate("Scene", doc);

@@ -244,4 +244,85 @@ describe("POST /stages/:stage/reject", () => {
     expect(rejection).toBeDefined();
     expect((rejection!.data as { note?: string }).note).toBe("no");
   });
+
+  // #215: a decision was signed on the files as they were when it arrived.
+  it("answers 409 with what is there now when the stage changed since it was shown, and writes nothing", async () => {
+    const { app, dir } = await appWithEpisode();
+    await toAwaitingReview(app, dir);
+    const read = async () => (await app.inject({
+      method: "GET", url: `${BASE}/status`, headers: { "x-test-principal": "operator" },
+    })).json().data.stages.find((s: { stageId: string }) => s.stageId === STAGE).reviewOf as string;
+    const shown = await read();
+    expect(shown).toMatch(/^1:[0-9a-f]{64}$/);
+    const takes = (await app.inject({ method: "GET", url: `${BASE}/takes` })).json();
+    const take = takes.stages.find((s: { stageId: string }) => s.stageId === STAGE);
+    expect(take.reviewOf).toBe(shown);
+
+    // The agent writes the take's file again after the person read it.
+    const { utimes } = await import("node:fs/promises");
+    const file = join(dir, take.selected.paths[0]);
+    await writeFile(file, "written again by the agent");
+    const later = new Date(Date.now() + 5_000);
+    await utimes(file, later, later);
+    const before = await journal(dir);
+
+    for (const [path, payload] of [["approve", { reviewOf: shown }], ["reject", { note: "no", reviewOf: shown }]] as const) {
+      const res = await app.inject({
+        method: "POST", url: `${BASE}/stages/${STAGE}/${path}`,
+        headers: { "x-test-principal": "operator" }, payload,
+      });
+      expect(res.statusCode).toBe(409);
+      const body = res.json();
+      expect(body.error).toBe("CONFLICT");
+      expect(body.message).toMatch(/changed since it was shown/);
+      expect(body.details).toMatchObject({ stageId: STAGE, reviewOf: shown, attemptNumber: 1 });
+      expect(body.details.currentReviewOf).toBe(await read());
+      expect(body.details.currentReviewOf).not.toBe(shown);
+    }
+    expect(await journal(dir)).toEqual(before);
+
+    const approved = await app.inject({
+      method: "POST", url: `${BASE}/stages/${STAGE}/approve`,
+      headers: { "x-test-principal": "operator" }, payload: { reviewOf: await read() },
+    });
+    await app.close();
+    expect(approved.json().outcome.status).toBe("approved");
+  });
+
+  // Review fix M5: a malformed reviewOf was answered 409, as a stage that changed.
+  it("answers 400 to a reviewOf that is not one, and writes nothing", async () => {
+    const { app, dir } = await appWithEpisode();
+    await toAwaitingReview(app, dir);
+    const before = await journal(dir);
+    for (const [path, payload] of [["approve", { reviewOf: "garbage" }], ["reject", { note: "no", reviewOf: "garbage" }]] as const) {
+      const res = await app.inject({
+        method: "POST", url: `${BASE}/stages/${STAGE}/${path}`,
+        headers: { "x-test-principal": "operator" }, payload,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toMatch(/reviewOf/);
+    }
+    await app.close();
+    expect(await journal(dir)).toEqual(before);
+  });
+
+  // #210: the agent's rejection of a human gate was written as a request to
+  // approve, and answered `ok: true` with `requested`.
+  it("refuses a rejection with the agent's credential on a human gate, and writes nothing", async () => {
+    const { app, dir } = await appWithEpisode();
+    await toAwaitingReview(app, dir);
+    const before = await journal(dir);
+
+    const res = await app.inject({
+      method: "POST", url: `${BASE}/stages/${STAGE}/reject`, payload: { note: "no" },
+    });
+    await app.close();
+
+    expect(res.statusCode).toBe(200);
+    const { outcome } = res.json();
+    expect(outcome.status).toBe("blocked");
+    expect(outcome.reasonCode).toBe("operator");
+    expect(outcome.reason).toMatch(/only the operator rejects/);
+    expect(await journal(dir)).toEqual(before);
+  });
 });

@@ -225,6 +225,207 @@ answers over SSH (with ssh's reason when it does not), its system, cores and
 Blender, and where each role goes. A file that does not validate is an error,
 with the field's path, in every tool that reads it.
 
+### Rented machines and default executors
+
+A machine with a `provision` block is rented: a RunPod pod or an AWS instance
+started for one call and deleted after it
+([ADR-0060](adr/0060-disposable-machines-run-batches-on-request.md),
+`packages/machines/README.md` for the block). It has no `ssh`, is never chosen
+by `prefer`, and its `blender` role needs no `bin` (its engine installs the
+Blender `engine.env` pins, checked by sha256). For Eevee on RunPod give it
+`"graphics": true`.
+
+```json
+"cloud-gpu": {
+  "provision": { "provider": "runpod", "gpuTypes": ["NVIDIA GeForce RTX 4090", "NVIDIA RTX PRO 4000 Blackwell"],
+                 "baseImage": "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404", "diskGb": 40, "minVcpu": 8,
+                 "graphics": true, "maxPerHour": 1.0 },
+  "roles": { "blender": { "eeveeProcesses": 3, "cyclesProcesses": 1 } }
+}
+```
+
+- **Naming it.** The Blender tools take it as `machine` (`pva_blender_render`
+  with `batch` renders several scenes on one machine). The tool works out the
+  estimate (start + a fixed overhead per job + work, from this library's
+  measured runs in `.render/rented-speeds.json`, else a conservative first
+  guess) at the machine's `maxPerHour`; then, once approved (below), it starts
+  the machine, installs the engine, runs the batch (Eevee scenes side by side,
+  `eeveeProcesses`, default 3; Cycles one at a time), brings every result back
+  checked, deletes the machine also on an error or Ctrl-C, and settles what it
+  really cost.
+- **Approval.** Every tool that can run on a rented machine (`pva_blender_render`,
+  `pva_stage_shot`, `pva_rig_shot`, `pva_rig_sheet`, `pva_make_face`,
+  `pva_comfyui_run`, `pva_synthesize_speech` with `qwen`, `pva_compose_video`,
+  `pva_compose_videos`, `pva_run_job`) takes `approvedUsd`, and the operator's
+  `sergio machines build-image` takes `--approved-usd`: the cap in USD the operator approved for this run, after
+  being told the estimate and the cap. Without it, or under the estimate and
+  the stop after it (three minutes, billed until the machine is shown deleted),
+  nothing is reserved or started: the answer (not an error) gives the machine,
+  its price per hour, the estimate and the cap to ask for (the estimate and a
+  quarter, at least the start, the overhead and five minutes, then the stop).
+  The machine's time limit is what the cap buys less that stop. The approved cap
+  is the run's ceiling: it is reserved in the unit's budget (lowered to what the
+  budget has left, refused when even the estimate does not fit), and the
+  machine's time limit is what it buys at the machine's `maxPerHour`, at most a
+  day: past it the work is stopped and the machine deleted. Fixed workstations
+  and `local` need no approval.
+- **Remotion.** An AWS CPU instance with the `remotion` role renders episodes:
+
+  ```json
+  "cloud-render": {
+    "provision": { "provider": "aws", "type": "c8a.24xlarge", "market": "spot", "zones": "auto",
+                   "image": "auto", "region": "us-east-1", "user": "ubuntu", "securityGroups": ["sg-0abc"],
+                   "maxPerHour": 2 },
+    "roles": { "remotion": {} }
+  }
+  ```
+
+  `pva_compose_video` takes it in `host` (drawn and assembled on it), in `hosts`
+  beside fixed workstations, or from `executors.render`; `pva_compose_videos`
+  renders a series' episodes or a list on one machine start (`maxMachines` lets
+  the planner start several together, `episodesAtOnce` renders episodes side by
+  side on one). Both take `estimateOnly`. Each episode is checked before anything
+  starts, renders exactly as here (its own `output/`, audit and `current.json`)
+  and pays its share of its machine's real cost, by its seconds of video, in its
+  own ledger. The engine's tabs are sized on the machine's real CPUs (48 tabs and
+  48 browsers on 96 vCPU) with the render's temporary files in `/dev/shm`; the
+  role's `concurrency`, `browsers` and `episodesAtOnce` override.
+- **Prepared images.** With `image` absent or `"auto"` a rented machine starts
+  from this installation's image recorded in `.render/images.json` (an AWS AMI
+  exists in one account and region, so it is never shared or committed); without
+  one, or with one built from another `setup.sh`/`engine.env`, the engine
+  installs (or updates) at start, 3–4 minutes more. Images are the operator's:
+  `sergio machines image <machine>` says whether the record matches, what
+  building takes and costs (once, and a month while it is kept), and the cap to
+  give; `sergio machines build-image <machine> --approved-usd=<cap>` builds it
+  within that cap and its time limit: a clean machine, the engine installed and
+  checked, the image taken with a reboot, the replaced image and its snapshots
+  deleted, the builder deleted, its cost in the library's ledger. Every image is
+  tagged with the computer that built it, and only that computer deletes it; a
+  replaced image that could not be deleted (another account, a snapshot still
+  in use) is kept as retired, and `sergio machines delete-retired <machine>`
+  deletes the retired ones that still bill.
+  Nothing builds or deletes an image on its own.
+- **The budget.** Every rented run, whatever the job, is a `machine.rent`
+  spend in the unit's ledger, with its provider, machine, type, region,
+  seconds, price per hour, job and units: `pva_budget_status` lists them under
+  `rentedMachines`. A run tied to no unit goes to the library's own ledger
+  (`.render/spend`, budget from `budget:` in `.render/settings.yaml`), which
+  `pva_budget_status` reports when called without channel, series and episode.
+  The reservation is the approved cap, and the detail records the estimate,
+  the approved cap and the time limit.
+- **Leftovers.** A start writes a lease in `.render/leases` (with the account
+  that made the machine) and a verified stop removes it. Every rented machine
+  also stops itself: its time limit (from the approved cap; 6 h when a caller
+  gives none, at most a day) is kept by the provider too (an AWS instance powers
+  off and terminates, a RunPod pod's start command ends), so a studio process
+  that dies does not leave it billing for ever. When the MCP server closes or Pi
+  quits, the machines that process rented are stopped and settled first. A
+  machine a run could not show deleted keeps its reservation open (counted
+  against the budget), named in its lease. `pva_capability_status` lists leases
+  and every instance the providers list as ours, with age and cost so far, and
+  the `machines` field of `pva_budget_status` (library and episode budgets)
+  warns about a lease left, a stop not yet settled, or a retired image that
+  still bills. The rest is the operator's command: `sergio machines` lists them
+  all (retired images included; each lease held by a live run, left, or that
+  may be left, from the process it records), and `sergio machines stop <lease>`
+  deletes a lease's machine and settles its real cost against the reservations
+  the lease names; a stop whose ledger could not be written is kept in
+  `.render/unsettled` until `stop` settles it. Every subcommand takes `--json`;
+  it exits 0 when done, 1 on an error, 2 for a usage error or a build that
+  waits for an approved cap. Ctrl-C during `stop` waits for the delete under
+  way (a second Ctrl-C leaves at once, naming what may be left).
+- **Default executors.** Where a job runs when the call does not say, by job
+  type: `executors:` in the series' `settings.yaml` (a film's scene), then the
+  channel's (a film), then `library/.render/executors.json`:
+
+  ```yaml
+  # series settings.yaml
+  executors:
+    blender: cloud-gpu      # a machine of the machines file, or local
+  ```
+
+  ```json
+  { "executors": { "blender": "local", "speech": "local", "render": "local" } }
+  ```
+
+  The call's own `machine` (`host`/`hosts` for a render) wins; with no setting the tool keeps its routing
+  (`prefer.<role>`, else here). Nothing in code names a default machine. A
+  setting that names a rented machine only chooses it: each call still answers
+  with the estimate and the cap and starts nothing until it carries the
+  operator's `approvedUsd`.
+
+### Declared jobs on any executor
+
+A job a channel kit or the studio declares once in a `<name>.job.yaml` runs a
+batch of units here, on a fixed workstation or on a rented machine with
+`pva_run_job` ([ADR-0060](adr/0060-disposable-machines-run-batches-on-request.md),
+phase 2b-3; the format is `parseJob` in `packages/jobs/src/jobs.ts`, whose README says it in prose).
+Declared jobs are for a kit's own tools: the studio's engines (ComfyUI,
+Blender, Remotion, speech) run through their own tools, which take `machine`.
+
+```yaml
+name: stills
+role: heavy-cpu                       # the machine needs this role
+planner: { unit: stills-video }       # the job type of the planner's estimates
+params:                               # string (default) | integer | number | enum
+  video: { type: string, required: true }
+  every: { type: number, default: 2, min: 0.1, max: 600 }
+  format: { type: enum, values: [png, jpg], default: jpg }
+kitRoot: ".."                         # the kit, from this file's folder
+install:                              # nothing about a machine in it
+  apt: [python3-opencv]               # installed only on a rented machine; checked elsewhere
+  kit: [tools/stills.py]
+inputs: ["{{video}}"]                 # globs in the unit's folder; "!glob" excludes
+command: "{{python}} {{kit}}/tools/stills.py {{in}}/{{video}} {{out}}/stills --every {{every}} --format {{format}}"
+outputs: ["stills/*.{png,jpg}"]       # or { glob, keep, stream: end|stable|listed, list, remove }
+parallelism: { cpusPerProcess: 2 }    # or processes: n; gpuMemoryGbPerProcess for a GPU
+final: { command: "…{{final}}", output: "{{id}}.mp4" }   # here, after the unit
+```
+
+- **Where they are found.** By name: `studio/agent/jobs/` first (`liveportrait-video`),
+  then `<channel>/jobs/` and `<channel>/kits/<kit>/jobs/`; or by path in the library.
+  A library job named like a studio one never replaces it: a bare name runs the
+  studio's, the answer lists the other (`shadowed`), and the other runs by its path.
+  References for a kit's CPU tool and a long CPU render: `studio/agent/jobs/examples/`.
+- **Params.** Every unit's values are checked against their types before anything
+  starts: an integer or a number is digits (within `min` and `max`), an enum one of
+  its words, and text never holds an array element `name[…]`, which bash would run
+  where it evaluates a number or a name. A value is assigned once, single-quoted, and
+  each `{{param}}` expands it quoted. A text param's placeholder is refused inside
+  quotes, `$(( ))`, `(( ))`, `$[ ]`, `[[ ]]`, `${ }` and after `let` or `eval`:
+  declare a param used in arithmetic an integer or a number. `planner.amount`
+  names one. The final step's command is checked and filled the same way.
+- **The run.** The machine is probed (cores, a container's CPU quota, GPU memory)
+  for its lanes and threads per process (OMP/BLAS/OpenCV capped, so processes do
+  not fight); the install runs while the inputs go in up to four tar streams;
+  the units run side by side; each result comes back as soon as it is ready and
+  never overwrites a file (a file no output glob declares is staged, not kept);
+  the final step runs here. On a fixed workstation the job's environment
+  (`~/.sergio-jobs/env/<job>-<hash>`) stays for the next run and the run's folder
+  is removed; on a rented machine `runRented` deletes it. Commands are POSIX
+  shell: `local` needs bash 4 or later (Git's on Windows, Homebrew's on macOS,
+  or `AVG_JOB_SHELL`).
+- **What runs here.** With `local`, all of the job; with any executor, its final
+  step. For a library job (a kit's or a channel's) that is its own bash with the
+  operator's rights and no sandbox: the tool first answers what would run here,
+  and runs only when called again with `approvedLocalShell: true` after the
+  operator saw the declaration. The studio's declarations need no approval.
+- **The choice.** `executor`, else `executors.<job name>`, then
+  `executors.<role>` in the settings. With none the tool runs nothing and
+  returns the plan: time and cost per executor from
+  `.render/executor-measurements.json` (written by every run), the shipped
+  estimates and the job's own `estimate`. A setting may choose `local` or a
+  rented machine, never approve it.
+- **Money.** A rented run is checked against the budget before anything starts,
+  and starts only when the call carries `approvedUsd`, the cap the operator
+  approved after being told the estimate and the cap; without it, or under the
+  estimate, the answer is the estimate and the cap to ask for, and nothing is
+  reserved or started. It goes through the same reservation and settlement as
+  the Blender tools, and runs in the background (`action: "status"` with its `runId`; its
+  process writes a heartbeat in `run.json`, so a run whose process stopped
+  shows "unknown", with its lease and how to stop its machine).
+
 ### Render memory
 
 A render opens one Chrome tab per worker, each holding the frame's pictures
@@ -763,8 +964,12 @@ The mouth takes the shape of each sound of the take (Italian by rule,
 English from CMUdict, other languages from the voice's loudness), the takes
 come back laid on `<shot>.speech.wav`, as long as the shot, and the tool says
 how the mouth followed each voice. `pva_face_timeline` makes the same face
-timeline alone, for a vector figure: the kit `interprete@1.2.0` draws it.
-Motion from a video is not built, nor mouths for sprites and cut-out
+timeline alone, for a vector figure: a channel's own kit (the application
+ships no character kit, ADR-0061) would take it as its `face` prop, sampled
+one frame per video frame by `kitFace` of `@av/face`. `kitFace` runs in
+Node: a kit, drawn in a browser, cannot import `@av/face`, and a sealed
+series compiler cannot either, so nothing makes those frames for a timeline
+yet. Motion from a video is not built, nor mouths for sprites and cut-out
 puppets. The browser studio has no view of a cast.
 
 ### A location's 3D set
@@ -985,6 +1190,19 @@ cd studio/gateway
 npx tsx src/index.ts config.json      # or: bun run dev
 ```
 
+From anywhere else, and where there is no `npx` (an engine package,
+ADR-0062), `sergio gateway <config.json>` starts the same gateway. It takes
+the configuration's path and nothing by default, and the file has to name
+`token.file`, `operatorKey.file` and `libraryRoots`: one that leaves any of
+them out is refused (exit 2, naming what is missing), since the defaults
+would make the token and the operator key in the directory you run it in,
+a studio folder where the agent reads, and serve that folder as the
+library. Relative paths in the file (the library, the token, the operator
+key) start at the configuration file's folder, wherever you run it from;
+name a place for the two credentials that is not a studio folder or a
+library. The commands above keep the defaults, and read relative paths from
+the directory they run in.
+
 Verify:
 
 ```bash
@@ -1001,6 +1219,9 @@ wrong:
   let the gateway run Claude (below).
 - `adapter: degraded` — a provider whose requirement is unmet. `FAL_KEY` unset
   means `image.generate` is unavailable; nothing is substituted for it.
+  `/health` says only whether the key is set; whether fal takes it is asked
+  with the token, `POST /api/keys/fal/check`, and `GET /api/keys` lists every
+  key the engine reads by name (#238).
 
 Then the browser studio:
 
@@ -1017,22 +1238,40 @@ tools look for `.gateway-token` only in the agent's working directory, so set
 
 ### Which agent the studio drives
 
-The studio's agent bar sends intents (`POST /api/intent`) to one session per
-episode. By default that session is Pi's. With
+The gateway keeps one session with the agent per unit: an episode, or a
+film, a scene or a shot. By default that session is Pi's, which the gateway
+cannot drive yet (health's `pi` entry above). With
 
 ```bash
 AVG_AGENT_BACKEND=claude npx tsx src/index.ts config.json
 ```
 
 it is a Claude Agent SDK session instead: the same tools (the MCP server of
-section 1b), the repository's `CLAUDE.md`, skills and hooks, the library the
+section 1b), the producer's skills and hooks (the plugin), the library the
 gateway serves, and the environment Pi would get (no operator key,
-`AVG_HEADLESS=1`). Intents become turns — a prompt, guidance, an answer, a
-rerun to plan, an edited artifact — cancel interrupts the turn in progress, and
-operator review activity starts one. What the agent does is published on the
-agent's event channel (`pi`): `agent_start`, `tool_execution_start`,
-`message_end`, `agent_end` (with its cost), each with `backend: "claude"`.
-`GET /` names the backend, and the agent bar says who it is talking to.
+`AVG_HEADLESS=1`).
+
+A client talks to a unit's session through three routes under the unit
+(`/api/channels/:channel/series/:series/episodes/:episode/agent/…`, `_` for
+a film's level itself; `studio/gateway/docs/API.md` has their answers):
+`GET session` reads it, `POST messages` sends the agent a message, and
+`POST stop` stops the turn in progress. What was said and done is kept in
+the unit's folder, `journal/agent-session.jsonl`, and is there after the
+gateway restarts (ADR-0064). With Pi, the session is read but a message or a
+stop is refused with `503 AGENT_NOT_WIRED`.
+
+The web studio's agent bar does not use them yet: it posts to
+`/api/intent`, which no gateway mounts, and gets 404. With Claude, operator
+review activity starts a turn in a unit's live session on its own.
+
+What the agent does is published on the agent's event channel (`pi`):
+`agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`
+(whether the tool failed, never what it answered), `agent_end` (with its
+cost) or `agent_cancelled` for a stopped turn, each with `backend:
+"claude"`; and each entry the gateway records, as `session-entry`. `GET /`
+names the backend. `GET /` also says which Sergio the gateway is (`engine`:
+the release and the commit) and which `contracts` it carries, for a client
+built against one version of them.
 
 Nobody is there to approve a tool call, so the session runs in Claude Code's
 `dontAsk` mode: the studio's tools, file reading and editing, the shell and
@@ -1113,6 +1352,23 @@ and the stage becomes runnable again.
 
 `--dry-run` says which stage it *would* claim and takes no lease.
 
+A stage named with `--stage` that has completed, or waits for its review, is
+not claimed again unless `--rerun` says so (#235): without it the answer is
+`blocked` with `reasonCode: "completed"` (`"stale"` for a stale stage, which
+a rerun brings up to date), and nothing is written. A claim and
+its dry run say what the claim is as `claimKind`: `first`, `retry` (the stage
+failed, or its claim lapsed) or `rerun`. `vpr rerun` asks for its reruns
+itself.
+
+`--for-agent`, run with the operator key, takes a stage that declares
+`autopilot: false` for the agent to perform (#216,
+[ADR-0068](adr/0068-the-operator-takes-an-attended-stage-for-the-agent.md)):
+the claim lasts two hours, or `--ttl <ms>` (a minute at least, never more than
+`AVG_AGENT_CLAIM_MAX_TTL_MS`), and
+the agent's own claim of the stage (`pva_claim_stage`, or `vpr run` as the
+agent) is answered with it, so nobody copies an id to the agent. Without the
+key it is refused, `reasonCode: "operator"`.
+
 **`vpr complete`** closes a claimed stage. `--outputs` is required unless you
 pass `--failed`: the performer is the only party that knows what it produced,
 and a completion with no outputs named is a claim that a stage ran with nothing
@@ -1123,7 +1379,22 @@ node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
   --library "$PWD/library" --lease l-7 --outputs artifacts/brief.md
 node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
   --library "$PWD/library" --failed --error "the model refused"
+node studio/runtime/dist/src/cli.js complete my-channel/my-series/ep001 brief \
+  --library "$PWD/library" --lease l-7 --release --reason "taking it myself"
 ```
+
+`--release` gives the claim back when nothing failed (#237): the journal
+records `stage-released`, the stage is left as it was before the claim
+(pending, completed or failed), and the retry limit does not count it. A
+claim given back with `--failed`, as before, counts as a failure. `--release`
+needs the claim's `--lease`: a release that names none, or another claim's, is
+refused and frees nothing. On a stage that declares `autopilot: false` the
+operator closes a claim the operator took for themselves, and the agent closes
+one only when it was taken for the agent (`--for-agent`); otherwise the answer
+is `blocked`, `reasonCode: "holder"`, whatever id is given (#216). The refusal
+of a wrong id names the open claim's only to the operator. On another stage the
+id guards against a mistake, not against someone who means to give another's
+claim back: it is in the journal.
 
 Outputs must exist and must live inside the episode directory. A stage whose
 pipeline declares a review gate completes as `awaiting_review`, and exits 0 —
@@ -1150,6 +1421,11 @@ decide a stage that completed with `gates.review: human` — the same call the g
 `/approve` and `/reject` routes and the browser studio make
 (avg-qr4.3). Whether either one actually grants anything depends on who is
 running it: see "The operator key" below.
+`--review-of <reviewOf>` says what the decision is about (#215): the
+`reviewOf` that `vpr status --json` or `vpr takes --json` shows for the stage.
+If the stage's take, or its files, changed since, nothing is recorded and the
+answer is `blocked` with `reasonCode: "changed"` and the `reviewOf` of what is
+there now. Without it the decision is recorded as made without it.
 
 ### Takes
 
@@ -1572,9 +1848,11 @@ the operator key file, so treat that file the way you would treat a password.
   same guard. What this does **not** stop is a same-user process that
   deliberately reads the key file, or unsets `AVG_HEADLESS` first — that is
   outside this issue's boundary and is avg-qr4.8's OS-isolation work.
-- Without it, `vpr approve`/`vpr reject` still run: the decision is recorded
-  as a **request** rather than a grant, and the command exits non-zero — the
-  same downgrade an unauthenticated gateway caller gets.
+- Without it, `vpr approve` still runs: the decision is recorded as a
+  **request** rather than a grant, and the command exits non-zero — the same
+  downgrade an unauthenticated gateway caller gets. `vpr reject` of a stage
+  under human review is refused (`reasonCode: "operator"`), records nothing
+  and exits non-zero (#210): a rejection is not a request to approve.
 - **Rotation:** stop the gateway, delete the key file, start the gateway
   again, and paste the new key into the studio. This is not a maintenance
   no-op: every existing signed human decision on every episode now reads
@@ -1597,9 +1875,9 @@ Without it:
 - `vpr` defaults to `studio/gateway/.operator-key`.
 
 The gateway refuses to start when its token file or operator key file lies
-inside the library root it serves: `/library/` is served without
-authentication, so a credential there is one GET away from anything that can
-reach the port.
+inside the library root it serves: `/library/` serves a file to whoever holds
+the token (or a signature made with it, ADR-0071), the agent included, so the
+operator's key there would be one GET away from the agent.
 
 Those two defaults only agree when the gateway is started from
 `studio/gateway/`. If you start it elsewhere, set `AVG_OPERATOR_KEY_FILE` to
@@ -1611,6 +1889,7 @@ the same absolute path for every process that needs to be the operator.
 |---|---|---|
 | `AVG_LIBRARY_ROOT` | `./library` | Where channels and episodes live |
 | `AVG_CLAIM_TTL_MS` | 900000 (15 min) | How long a `vpr run` claim holds its lease |
+| `AVG_AGENT_CLAIM_MAX_TTL_MS` | 28800000 (8 h) | The longest a claim the operator takes for the agent may last (gateway and `vpr`); such a claim lasts two hours unless it says, at least a minute. A value that is not a whole number of milliseconds between 60000 and 2147483647 (about 24.8 days) is said once, at the start, and the default used |
 | `AVG_GATEWAY_URL` | `http://127.0.0.1:5198` | Gateway to stream events to |
 | `AVG_GATEWAY_TOKEN` | `library/.gateway-token` | Gateway auth |
 | `AVG_OPERATOR_KEY_FILE` | gateway: `.operator-key` in its cwd; `vpr`: `studio/gateway/.operator-key` | Which file makes a caller the operator — see "The operator key" above |

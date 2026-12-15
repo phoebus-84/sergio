@@ -62,10 +62,27 @@ export async function renderCommit(git: Git, code: readonly string[] = RENDER_CO
   return head.stdout.trim();
 }
 
-/** The engine's clone as a git remote: ssh://[user@]address/<path>, "~/…" kept for the remote shell. */
+/** The engine's clone as a git remote: ssh://[user@]address[:port]/<path>, "~/…" kept for the remote shell. */
 export function gitRemote(target: EngineTarget): string {
   const repo = target.repo.startsWith("~/") ? `~/${target.repo.slice(2)}` : target.repo;
-  return `ssh://${target.destination}${repo.startsWith("/") ? "" : "/"}${repo}`;
+  return `ssh://${target.destination}${target.port ? `:${target.port}` : ""}${repo.startsWith("/") ? "" : "/"}${repo}`;
+}
+
+/** The ssh command git pushes with: batch mode, and a rented machine's own known-hosts file. */
+export function gitSshCommand(target: EngineTarget, sshProgram = process.env.AVG_RENDER_SSH ?? "ssh"): string {
+  const knownHosts = target.knownHostsFile
+    ? ` -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=${shellQuote(target.knownHostsFile.replace(/\\/g, "/"))}`
+    : "";
+  return `${sshProgram} -o BatchMode=yes -o ConnectTimeout=10${knownHosts}`;
+}
+
+/** Pushes `sha` to the engine's clone, under INCOMING_REF: git's own transfer, so only what is new travels. */
+export async function pushCommit(options: { git: Git; target: EngineTarget; sha: string; sshProgram?: string }): Promise<void> {
+  const { git, target, sha } = options;
+  const push = await git(["push", "--quiet", gitRemote(target), `+${sha}:${INCOMING_REF}`], {
+    env: { GIT_SSH_COMMAND: gitSshCommand(target, options.sshProgram) },
+  });
+  if (push.code !== 0) throw new RenderWorkerError("code-sync-failed", `git push to ${target.name} failed: ${push.stderr.trim()}`);
 }
 
 /**
@@ -84,12 +101,8 @@ export async function syncCode(options: {
 }): Promise<boolean> {
   const { git, exec, target, sha } = options;
   if (options.synced === sha) return false;
-  const ssh = options.sshProgram ?? process.env.AVG_RENDER_SSH ?? "ssh";
   options.onLog?.(`sending commit ${sha.slice(0, 10)} to ${target.name}`);
-  const push = await git(["push", "--quiet", gitRemote(target), `+${sha}:${INCOMING_REF}`], {
-    env: { GIT_SSH_COMMAND: `${ssh} -o BatchMode=yes -o ConnectTimeout=10` },
-  });
-  if (push.code !== 0) throw new RenderWorkerError("code-sync-failed", `git push to ${target.name} failed: ${push.stderr.trim()}`);
+  await pushCommit({ git, target, sha, ...(options.sshProgram ? { sshProgram: options.sshProgram } : {}) });
   // The checkout runs before engine.sh, so a clone that predates the engine code still gets it.
   const command = [
     `cd ${shellPath(target.repo)}`,

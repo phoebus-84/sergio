@@ -43,6 +43,9 @@ export const CAPABILITIES = Object.freeze([
   "world.render",
   "video.compose",
   "media.probe",
+  // A machine rented for a run and deleted after it (ADR-0060), whatever the
+  // job: what the spend ledger records the run's cost under.
+  "machine.rent",
 ]);
 
 export const ARTIFACT_KINDS = Object.freeze([

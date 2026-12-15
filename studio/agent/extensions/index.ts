@@ -18,6 +18,9 @@ import { registerWanTools } from "../src/wan-tools.js";
 import { registerFlux3MaxTools } from "../src/flux3-max-tools.js";
 import { registerAvatarTools } from "../src/avatar-tools.js";
 import { registerBlenderTools } from "../src/blender-tools.js";
+import { closeRentedOnShutdown } from "../src/rented.js";
+import { registerJobTools } from "../src/job-tools.js";
+import { registerRentedRenderTools } from "../src/rented-render-tools.js";
 import { registerArchiveTools } from "../src/archive-tools.js";
 import { registerMapillaryTools } from "../src/mapillary-tools.js";
 import { registerSourceTools } from "../src/source-tools.js";
@@ -179,8 +182,15 @@ export default function (pi: ExtensionAPI): void {
 
   // --- Lifecycle: session_shutdown -------------------------------------
 
-  pi.on("session_shutdown", (_event, ctx) => {
+  pi.on("session_shutdown", async (event, ctx) => {
     ctx.ui.setStatus("pva", "");
+    // The process ends (Pi quits; the MCP server closes, which gives no reason): every machine it rented is
+    // stopped and its cost settled before it exits, or the lease left is said. A session switch keeps its runs.
+    await closeRentedOnShutdown((event as { reason?: string } | undefined)?.reason, (line, level) => {
+      ctx.ui.notify(`rented machines: ${line}`, level);
+      // Pi's screen goes with the process: what is left running is also written where it stays
+      if (level === "error" && ctx.hasUI) process.stderr.write(`[pva] rented machines: ${line}\n`);
+    });
   });
 
   // --- Tool: pva_version -----------------------------------------------
@@ -288,7 +298,7 @@ export default function (pi: ExtensionAPI): void {
     name: "pva_health",
     label: "PVA Health Check",
     description:
-      "Check the health of all configured studio services (library, gateway, TTS worker).",
+      "Check the health of all configured studio services (library, gateway, TTS worker), and list the providers' keys the gateway reads by name and whether each is set: set is not a claim that a provider takes the key.",
     parameters: Type.Object({}),
     async execute(_toolCallId, _params, _signal, _onUpdate, _ctx) {
       const config = await resolveConfig();
@@ -322,6 +332,8 @@ export default function (pi: ExtensionAPI): void {
   registerWanTools(pi);
   registerAvatarTools(pi);
   registerBlenderTools(pi);
+  registerJobTools(pi);
+  registerRentedRenderTools(pi);
   registerArchiveTools(pi);
   registerMapillaryTools(pi);
   registerSourceTools(pi);

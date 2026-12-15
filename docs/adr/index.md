@@ -45,10 +45,10 @@ record describes code that has since changed.
 | [0037](./0037-series-templates-pin-editorial-standards) | Series templates pin editorial standards | Accepted. |
 | [0038](./0038-word-timing-comes-from-forced-alignment) | Word timing comes from forced alignment against the text | Accepted (`avg-8hs.2`). |
 | [0039](./0039-format-kits-share-frozen-libraries) | Format kits share frozen libraries | Accepted (`avg-dcf.3`). |
-| [0040](./0040-channel-themes-carry-the-look-as-data) | Channel themes carry the look as data | Accepted (`avg-dcf.4.1`). |
+| [0040](./0040-channel-themes-carry-the-look-as-data) | Channel themes carry the look as data | Accepted (`avg-dcf.4.1`), amended by [ADR-0061](0061-the-application-keeps-only-generic-kits): of the ten neutral 16:9 lesson-stage kits only `brand-mark@2.0.0` is still the application's; the other nine were retired with their format. |
 | [0041](./0041-a-series-release-carries-its-own-code) | A series release carries its own code | Accepted (`avg-d1x`, phase 1). |
 | [0042](./0042-kits-a-channel-or-series-carries) | Kits a channel or a series carries | Accepted (`avg-d1x`, phase 2). |
-| [0043](./0043-the-toolbox-for-library-code) | The toolbox for a channel's and a series' code | Accepted (`avg-d1x`, phase 3). |
+| [0043](./0043-the-toolbox-for-library-code) | The toolbox for a channel's and a series' code | Accepted (`avg-d1x`, phase 3), amended by [ADR-0061](0061-the-application-keeps-only-generic-kits): the library modules `lesson-stage`, `lesson-tools` and `interprete` are removed, so a sealed kit that imports one no longer loads. |
 | [0044](./0044-the-application-ships-no-channel) | The application ships no channel's format | Accepted (`avg-d1x`, phase 4). |
 | [0045](./0045-a-channel-is-its-own-repository) | A channel is its own repository; its media are named by hash | Accepted (`avg-d1x`, phase 5). |
 | [0046](./0046-archive-media-carry-licence-and-evidence) | Archive media carry their licence and its evidence | Accepted (`avg-fe8.2`). |
@@ -64,7 +64,19 @@ record describes code that has since changed.
 | [0056](./0056-machines-are-declared-once) | The operator's machines are declared once, and the tools route by them | Accepted. |
 | [0057](./0057-atlas-builds-location-sets-behind-world-capabilities) | World Labs Atlas builds a location's 3D set, behind `world.*` capabilities | Accepted. |
 | [0058](./0058-sergio-works-in-a-studio-folder) | Sergio works in a studio folder; the repository is its developer's | Accepted. |
-| [0059](./0059-a-drawn-face-moved-by-one-face-timeline) | A character's face is drawn, and one face timeline moves it in every form | Accepted. |
-| [0061](./0061-measures-of-a-delivered-file-are-written-once) | What is measured in a delivered file is written once, in `@av/media-measure` | Accepted. |
+| [0059](./0059-a-drawn-face-moved-by-one-face-timeline) | A character's face is drawn, and one face timeline moves it in every form | Accepted; amended by [ADR-0061](0061-the-application-keeps-only-generic-kits) (the application ships no vector figure). |
+| [0060](./0060-disposable-machines-run-batches-on-request) | Rented machines are declared like the others, started only on request, and fed whole batches | Proposed (2026-11-29), revised 2026-12-08. |
+| [0061](./0061-the-application-keeps-only-generic-kits) | The application keeps only generic kits | Accepted. |
+| [0062](./0062-the-engine-ships-as-a-package-per-system) | The engine ships as a package per system, and says which contracts it carries | Accepted; the packages are attached to a release by hand until a follow-up has the release workflow do it. |
+| [0063](./0063-the-answers-a-client-of-the-gateway-reads-are-schemas) | The answers a client of the gateway reads are schemas in the contracts | Accepted. |
+| [0064](./0064-the-gateway-keeps-a-units-session-with-the-agent) | The gateway keeps a unit's session with the agent, in the unit's folder | Accepted. |
+| [0065](./0065-a-text-file-is-written-and-read-through-the-gateway-in-one-way) | A text file is written and read through the gateway in one way | Proposed; accepted when the change that implements it (#211, #234, #230) is merged. |
+| [0066](./0066-a-librarys-pipelines-are-read-from-its-pipelines-folders) | A library's pipelines are read from its `pipelines/` folders, nearest first | Proposed; accepted when the change that implements it (#253) is merged. |
+| [0067](./0067-a-claim-given-back-is-recorded-as-released) | A claim given back is recorded as `stage-released`, and is not a try | Proposed; accepted when the change that implements it (#237) is merged. |
+| [0068](./0068-the-operator-takes-an-attended-stage-for-the-agent) | The operator takes an attended stage for the agent, and only they close it | Proposed; accepted when the change that implements it (#216) is merged. |
+| [0069](./0069-a-decision-names-what-it-is-about) | A decision on a stage names what it is about, and older engines do not read it | Proposed; accepted when the change that implements it (#215) is merged. |
+| [0070](./0070-what-is-edited-through-the-gateway-is-journaled) | What is edited through the gateway is journaled, with whose credential asked | Proposed; accepted when the change that implements it (#229, #189) is merged. |
+| [0071](./0071-a-library-file-is-served-to-a-signed-address) | A library file is served to a signed address, and only under the gateway's own names | Proposed; accepted when the change that implements it (#221) is merged. |
+| [0072](./0072-measures-of-a-delivered-file-are-written-once) | What is measured in a delivered file is written once, in `@av/media-measure` | Accepted. |
 
 _Generated by `tools/gen-docs.mjs` from the records' Status sections. Edit those, not this file._

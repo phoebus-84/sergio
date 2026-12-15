@@ -15,7 +15,7 @@
 // because its script says so, and the file cannot tell.
 //
 // The measures are @av/media-measure's, the same an episode's render is read
-// with (ADR-0061).
+// with (ADR-0072).
 // ---------------------------------------------------------------------------
 
 import { auditDelivery, defectFindings, measureDefects, type DefectFinding, type DeliveryFinding } from "@av/media-measure";

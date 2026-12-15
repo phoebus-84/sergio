@@ -73,10 +73,23 @@ export interface WriteCutOptions extends CutLockOptions {
   expectedRevision?: number;
 }
 
+/**
+ * The revision a writer names a stored cut by: its own when it is a whole
+ * number from 1 that one more still counts, else 0, as for no cut at all. A cut broken from outside may
+ * hold none, or a word; its status says `revision: null` (#249), and a writer
+ * that read it guards its write with 0 (#250).
+ */
+export function revisionOf(cut: CutTimeline | null | undefined): number {
+  const revision: unknown = cut?.revision;
+  // Below Number.MAX_SAFE_INTEGER: there, one more is the same number, and the
+  // guard of a write (`current + 1`, compared) stops guarding.
+  return typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 1 && revision < Number.MAX_SAFE_INTEGER ? revision : 0;
+}
+
 /** Check and write a cut. The caller holds the cut's lock. */
 function storeCut(root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void): CutTimeline {
   const stored = readCut(root, ref);
-  const current = stored.cut?.revision ?? 0;
+  const current = revisionOf(stored.cut);
   if (expectedRevision !== undefined && expectedRevision !== current) {
     throw new FilmError(
       `the cut of ${unitLabel(ref)} is at revision ${current}, not ${expectedRevision}: someone changed it since it was read. Read it again and repeat the edit`,
@@ -146,7 +159,8 @@ const sortByStart = (track: CutTrack): void => {
  * Apply operations to a cut, in order, to a copy. Nothing is written.
  *
  * The agent cannot change, move or remove a clip a person locked, nor a clip
- * of a locked track, nor lock or unlock anything: locking is how a person
+ * of a locked track, nor lock or unlock anything, nor move a locked clip by a
+ * ripple, nor add a track with a locked clip in it: locking is how a person
  * says "this one is mine".
  */
 export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Editor = "person"): CutTimeline {
@@ -170,9 +184,17 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
   const guardLock = (index: number, patch: { locked?: unknown }): void => {
     if (editor === "agent" && patch.locked !== undefined) refuse(index, "only a person locks or unlocks");
   };
-  /** Shift every clip of a track that starts at or after a frame. */
-  const shift = (track: CutTrack, from: number, by: number, except?: CutClip): void => {
-    for (const clip of track.clips) if (clip !== except && clip.at >= from) clip.at = Math.max(0, clip.at + by);
+  /**
+   * Shift every clip of a track that starts at or after a frame: a ripple.
+   * The agent's moves no clip a person locked.
+   */
+  const shift = (index: number, track: CutTrack, from: number, by: number, except?: CutClip): void => {
+    for (const clip of track.clips) {
+      if (clip === except || clip.at < from) continue;
+      const at = Math.max(0, clip.at + by);
+      if (editor === "agent" && clip.locked && at !== clip.at) refuse(index, `clip "${clip.id}" is locked by a person: the ripple would move it`);
+      clip.at = at;
+    }
   };
 
   ops.forEach((operation, index) => {
@@ -180,6 +202,7 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
       case "add-track": {
         if (next.tracks.some((track) => track.id === operation.track.id)) refuse(index, `track "${operation.track.id}" already exists`);
         guardLock(index, operation.track);
+        for (const clip of operation.track.clips ?? []) guardLock(index, clip);
         const track: CutTrack = { ...operation.track, clips: operation.track.clips ?? [] };
         next.tracks.splice(operation.index ?? next.tracks.length, 0, track);
         break;
@@ -219,7 +242,7 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
           at = Math.max(0, last - (track.clips.length > 0 ? operation.clip.transitionIn?.duration ?? 0 : 0));
         }
         const clip: CutClip = { ...operation.clip, at };
-        if (operation.ripple) shift(track, at + (clip.transitionIn?.duration ?? 0), clip.duration - (clip.transitionIn?.duration ?? 0));
+        if (operation.ripple) shift(index, track, at + (clip.transitionIn?.duration ?? 0), clip.duration - (clip.transitionIn?.duration ?? 0));
         track.clips.push(clip);
         sortByStart(track);
         break;
@@ -236,7 +259,7 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
         const { track, clip } = find(index, operation.clip);
         guard(index, track, clip);
         track.clips = track.clips.filter((candidate) => candidate !== clip);
-        if (operation.ripple) shift(track, clip.at, -clip.duration);
+        if (operation.ripple) shift(index, track, clip.at, -clip.duration);
         break;
       }
       case "move-clip": {
@@ -247,14 +270,14 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
         if (target.kind !== found.track.kind) refuse(index, `a ${found.track.kind === "video" ? "picture" : "sound"} clip stays on a ${found.track.kind === "video" ? "picture" : "sound"} track`);
         const clip = found.clip;
         found.track.clips = found.track.clips.filter((candidate) => candidate !== clip);
-        if (operation.ripple) shift(found.track, clip.at, -clip.duration);
+        if (operation.ripple) shift(index, found.track, clip.at, -clip.duration);
         let at = operation.at ?? clip.at;
         if (operation.after === null) at = 0;
         else if (operation.after !== undefined) {
           const anchor = target.clips.find((candidate) => candidate.id === operation.after) ?? refuse(index, `track "${target.id}" has no clip "${operation.after}"`);
           at = clipEnd(anchor) - (clip.transitionIn?.duration ?? 0);
         }
-        if (operation.ripple) shift(target, at, clip.duration);
+        if (operation.ripple) shift(index, target, at, clip.duration);
         clip.at = Math.max(0, at);
         target.clips.push(clip);
         sortByStart(target);
@@ -324,14 +347,15 @@ export function editCut(
   existingUnitDir(root, ref);
   const written = withCutLock(cutPath(root, ref), unitLabel(ref), (stillHeld) => {
     const current = cutOrEmpty(root, ref);
-    if (options.expectedRevision !== undefined && options.expectedRevision !== current.revision) {
+    const at = revisionOf(current);
+    if (options.expectedRevision !== undefined && options.expectedRevision !== at) {
       throw new FilmError(
-        `the cut of ${unitLabel(ref)} is at revision ${current.revision}, not ${options.expectedRevision}: someone changed it since it was read. Read it again and repeat the edit`,
+        `the cut of ${unitLabel(ref)} is at revision ${at}, not ${options.expectedRevision}: someone changed it since it was read. Read it again and repeat the edit`,
         "revision-conflict",
       );
     }
     const edited = applyCutOps(current, ops, options.editor ?? "person");
-    return storeCut(root, ref, edited, current.revision, stillHeld);
+    return storeCut(root, ref, edited, at, stillHeld);
   }, options);
   return { cut: written, problems: validateCutTimeline(written), frames: cutDuration(written) };
 }

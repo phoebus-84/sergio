@@ -1,0 +1,29 @@
+// Type declarations for what a client sends to a unit's cut, and what it answers (ADR-0063).
+// The documents' types are generated from the schema into bindings/ts/film-cut.ts.
+
+export type FilmCutAnswer = "CutAnswer" | "CutAssembled" | "CutCheck" | "CutRenderStarted" | "RenderStopping";
+export type FilmCutDefinition = "CutAssemble" | "CutRevisionExpected" | FilmCutAnswer;
+
+/** The body a route takes, by the definition of film-cut.schema.json that describes it. */
+export declare const FILM_CUT_BODIES: Readonly<{
+  "POST /api/films/:film/units/:scene/:shot/cut/assemble": "CutAssemble";
+}>;
+
+/** Each route's answer, by its definition (#190). */
+export declare const FILM_CUT_ROUTES: Readonly<{
+  "GET /api/films/:film/units/:scene/:shot/cut": "CutAnswer";
+  "PUT /api/films/:film/units/:scene/:shot/cut": "CutAnswer";
+  "POST /api/films/:film/units/:scene/:shot/cut/assemble": "CutAssembled";
+  "GET /api/films/:film/units/:scene/:shot/cut/check": "CutCheck";
+  "POST /api/films/:film/units/:scene/:shot/cut/render": "CutRenderStarted";
+  "DELETE /api/films/:film/render": "RenderStopping";
+}>;
+
+/** The definitions that are a route's whole answer. */
+export declare const FILM_CUT_ANSWERS: readonly FilmCutAnswer[];
+
+/** Every definition a document can be held to: the bodies, the revision a writer names, and the answers. */
+export declare const FILM_CUT_DEFINITIONS: readonly FilmCutDefinition[];
+
+/** Problems of a document, as `{code, path, message}`; none when it is the `definition` named. */
+export declare function validateFilmCut(definition: FilmCutDefinition, doc: unknown): { code: string; path: string; message: string }[];

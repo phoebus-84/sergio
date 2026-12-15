@@ -7,12 +7,17 @@ export interface StageAttempt {
   leaseId: string;
   startedAt: string;
   endedAt?: string;
-  outcome?: "success" | "failure" | "timeout";
+  /** `released`: the claim was given back (#237); not a failure, and not counted toward the retry limit. */
+  outcome?: "success" | "failure" | "timeout" | "released";
   error?: string;
+  /** Why the claim was given back, when its holder said (`released` only). */
+  reason?: string;
   retryable?: boolean;
   ttlMs?: number;
   expiresAt?: string;
   holder?: string;
+  /** The operator took this attended stage for the agent to perform (#216, ADR-0068). Absent otherwise. */
+  forAgent?: true;
   /**
    * `false` when this attempt's `stage-started` event never landed and replay
    * inferred the step from the terminal event that followed it. Absent on a
@@ -64,6 +69,8 @@ export interface LeaseState {
   state: "none" | "live" | "expired";
   holder?: string;
   expiresAt?: string;
+  /** The open attempt was taken by the operator for the agent (#216). */
+  forAgent?: true;
 }
 
 export declare function leaseState(instance: StageInstance, now?: Date): LeaseState;

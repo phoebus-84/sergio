@@ -23,8 +23,9 @@ import {
 } from "@studio/contracts/src/film.mjs";
 import { FilmError, assertSlug, filmUnit, levelOf, manifestName, readManifest, sceneUnit, shotUnit, unitDir, unitLabel, type UnitRef } from "./units.js";
 
-export interface CreateResult {
-  level: "film" | "scene" | "shot";
+/** What making a unit did; `level` is the level made, so a film's result says `film`. */
+export interface CreateResult<L extends "film" | "scene" | "shot" = "film" | "scene" | "shot"> {
+  level: L;
   ref: UnitRef;
   path: string;
   createdFiles: string[];
@@ -99,7 +100,7 @@ export interface CreateFilmInput {
   format?: string | FilmFormat;
 }
 
-export function createFilm(root: string, input: CreateFilmInput): CreateResult {
+export function createFilm(root: string, input: CreateFilmInput): CreateResult<"film"> {
   assertSlug("film", input.slug);
   const dir = filmPath(root, input.slug);
   if (existsSync(dir) && projectKind(root, input.slug) !== "film") {
@@ -125,7 +126,7 @@ export function createFilm(root: string, input: CreateFilmInput): CreateResult {
   refuseBadManifest("film", manifest);
 
   const ref = filmUnit(input.slug);
-  const result: CreateResult = { level: "film", ref, path: dir, createdFiles: [], existingFiles: [] };
+  const result: CreateResult<"film"> = { level: "film", ref, path: dir, createdFiles: [], existingFiles: [] };
   mkdirSync(dir, { recursive: true });
   // The manifest first: it is what makes the directory a film, and every path below depends on that.
   writeNew(root, join(dir, manifestName("film")), stringify(manifest), result);
@@ -164,7 +165,7 @@ export interface CreateSceneInput {
   act?: string;
 }
 
-export function createScene(root: string, input: CreateSceneInput): CreateResult {
+export function createScene(root: string, input: CreateSceneInput): CreateResult<"scene"> {
   assertSlug("film", input.film);
   assertSlug("scene", input.slug);
   if (projectKind(root, input.film) !== "film") throw new FilmError(`there is no film ${input.film}`, "no-unit");
@@ -189,7 +190,7 @@ export function createScene(root: string, input: CreateSceneInput): CreateResult
 
   const dir = scenePath(root, input.film, input.slug);
   const ref = sceneUnit(input.film, input.slug);
-  const result: CreateResult = { level: "scene", ref, path: dir, createdFiles: [], existingFiles: [] };
+  const result: CreateResult<"scene"> = { level: "scene", ref, path: dir, createdFiles: [], existingFiles: [] };
   mkdirSync(dir, { recursive: true });
   writeNew(root, join(dir, manifestName("scene")), stringify(manifest), result);
   for (const folder of [...SCENE_KNOWLEDGE, SHOTS_CONTAINER]) mkdirSync(join(dir, folder), { recursive: true });
@@ -231,7 +232,7 @@ export interface CreateShotInput {
   notes?: string;
 }
 
-export function createShot(root: string, input: CreateShotInput): CreateResult {
+export function createShot(root: string, input: CreateShotInput): CreateResult<"shot"> {
   assertSlug("film", input.film);
   assertSlug("scene", input.scene);
   assertSlug("shot", input.slug);
@@ -263,7 +264,7 @@ export function createShot(root: string, input: CreateShotInput): CreateResult {
 
   const dir = shotPath(root, input.film, input.scene, input.slug);
   const ref = shotUnit(input.film, input.scene, input.slug);
-  const result: CreateResult = { level: "shot", ref, path: dir, createdFiles: [], existingFiles: [] };
+  const result: CreateResult<"shot"> = { level: "shot", ref, path: dir, createdFiles: [], existingFiles: [] };
   mkdirSync(dir, { recursive: true });
   writeNew(root, join(dir, manifestName("shot")), stringify(manifest), result);
   for (const folder of ["assets/video", "assets/images", "assets/audio"]) mkdirSync(join(dir, folder), { recursive: true });

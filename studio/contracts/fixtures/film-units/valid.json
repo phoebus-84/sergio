@@ -1,0 +1,221 @@
+{
+  "FilmCreated": [
+    {
+      "level": "film",
+      "ref": {
+        "channel": "tide",
+        "series": "_",
+        "episode": "_"
+      },
+      "path": "/srv/library/tide",
+      "createdFiles": [
+        "tide/film.yaml",
+        "tide/.workspace/contract.json",
+        "tide/.workspace/metadata.json",
+        "tide/journal/events.jsonl",
+        "tide/reviews/threads.jsonl",
+        "tide/assets/manifest.json",
+        "tide/settings.yaml",
+        "tide/README.md",
+        "tide/footage/catalog.json"
+      ],
+      "existingFiles": [],
+      "style": null
+    },
+    {
+      "level": "film",
+      "ref": {
+        "channel": "tide",
+        "series": "_",
+        "episode": "_"
+      },
+      "path": "/srv/library/tide",
+      "createdFiles": [
+        "tide/film.yaml"
+      ],
+      "existingFiles": [],
+      "style": {
+        "id": "quiet-documentary",
+        "title": "Quiet documentary",
+        "scaffold": {
+          "filmFormat": "hd-24",
+          "shotSource": "footage",
+          "durationSeconds": {
+            "min": 60,
+            "max": 600
+          }
+        }
+      }
+    },
+    {
+      "level": "film",
+      "ref": {
+        "channel": "tide",
+        "series": "_",
+        "episode": "_"
+      },
+      "path": "C:\\library\\tide",
+      "createdFiles": [],
+      "existingFiles": [
+        "tide\\film.yaml",
+        "tide\\README.md"
+      ],
+      "style": null
+    }
+  ],
+  "SceneCreated": [
+    {
+      "level": "scene",
+      "ref": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "_"
+      },
+      "path": "/srv/library/tide/scenes/010-shore",
+      "createdFiles": [
+        "tide/scenes/010-shore/scene.yaml",
+        "tide/scenes/010-shore/journal/events.jsonl"
+      ],
+      "existingFiles": []
+    }
+  ],
+  "ShotCreated": [
+    {
+      "level": "shot",
+      "ref": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "010-sky"
+      },
+      "path": "/srv/library/tide/scenes/010-shore/shots/010-sky",
+      "createdFiles": [
+        "tide/scenes/010-shore/shots/010-sky/shot.yaml"
+      ],
+      "existingFiles": [
+        "tide/scenes/010-shore/shots/010-sky/README.md"
+      ]
+    }
+  ],
+  "UnitManifestAnswer": [
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "010-sky"
+      },
+      "level": "shot",
+      "manifest": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "Shot",
+        "slug": "010-sky",
+        "title": "The sky",
+        "source": "generated",
+        "createdAt": "2026-12-15T10:00:00.000Z"
+      },
+      "problems": []
+    },
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "020-bed"
+      },
+      "level": "shot",
+      "manifest": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "Shot",
+        "slug": "020-bed",
+        "title": "The bed",
+        "source": "telepathy"
+      },
+      "problems": [
+        {
+          "code": "enum",
+          "path": "$.source",
+          "message": "must be one of footage, stock, generated, animation, graphics, screen, mixed"
+        }
+      ]
+    },
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "_"
+      },
+      "level": "scene",
+      "manifest": null,
+      "problems": [
+        {
+          "code": "yaml",
+          "path": "$",
+          "message": "does not parse: Nested mappings are not allowed in compact mappings"
+        }
+      ]
+    },
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "020-lamp",
+        "episode": "_"
+      },
+      "level": "scene",
+      "manifest": null,
+      "problems": [
+        {
+          "code": "missing",
+          "path": "$",
+          "message": "scene.yaml is not there"
+        }
+      ]
+    }
+  ],
+  "FilmRefusal": [
+    {
+      "error": "no-unit",
+      "message": "there is no shot tide/010-shore/090-gone",
+      "problems": []
+    },
+    {
+      "error": "not-a-film",
+      "message": "nowhere is not a film: there is no nowhere/film.yaml",
+      "problems": []
+    },
+    {
+      "error": "bad-input",
+      "message": "\"slug\" is what the unit is: it is not changed"
+    },
+    {
+      "error": "bad-manifest",
+      "message": "the shot cannot be described that way: $.source must be one of footage, stock, generated, animation, graphics, screen, mixed",
+      "problems": [
+        {
+          "code": "enum",
+          "path": "$.source",
+          "message": "must be one of footage, stock, generated, animation, graphics, screen, mixed"
+        }
+      ]
+    },
+    {
+      "error": "invalid-cut",
+      "message": "the cut cannot be rendered",
+      "problems": [
+        {
+          "code": "json",
+          "path": "$",
+          "message": "artifacts/cut.json is not JSON",
+          "severity": "error"
+        }
+      ]
+    },
+    {
+      "error": "render-in-progress",
+      "message": "tide/_/_ is being rendered (final): wait for it, or stop it",
+      "rendering": "tide/_/_"
+    },
+    {
+      "error": "render-in-progress",
+      "rendering": null,
+      "message": "A render of the film is being started by another process, the agent's or a stage's: wait for it"
+    }
+  ]
+}

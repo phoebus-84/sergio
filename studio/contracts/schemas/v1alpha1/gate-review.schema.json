@@ -69,6 +69,11 @@
         },
         "checks": { "type": "array", "items": { "$ref": "#/$defs/GateCheck" } },
         "note": { "type": "string", "description": "Signed with the decision, so a rejection's reason cannot be rewritten under a valid signature." },
+        "reviewOf": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9]+:[0-9a-f]{64}$",
+          "description": "What the decision was made about, as the status and the takes' listing named it to the caller: the selected take's attempt and the digest of its outputs (#215). The value the caller sent, which the service compared with what it signed, under the stage's lock; null when the caller sent none, so the decision was made without saying what it was about. Signed. Absent from requests, and from decisions recorded before it was said."
+        },
         "episode": {
           "type": "string",
           "pattern": "^[^/]+/[^/]+/[^/]+$",

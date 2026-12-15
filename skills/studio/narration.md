@@ -1,6 +1,6 @@
 ---
 name: narration
-version: "0.1.0"
+version: "0.2.0"
 description: Synthesize narration audio from script using Qwen3-TTS CustomVoice with multi-character support
 inputs:
   - name: script
@@ -59,8 +59,26 @@ voice chosen for every later line in one of two ways:
 A design is not repeatable line to line on its own: designing every line
 anew gives a slightly different voice each time. Design once, then clone.
 
+**On a fixed workstation's ComfyUI.** `machine: "<name>"` with
+`comfyui-qwen` speaks on that machine of the library's machines file (its
+`comfyui` role) instead of the usual server.
+
+## Optional takes on a rented GPU
+
+When the operator asks for a rented machine, `provider: "qwen"` with
+`machine` naming one (or the unit's `executors.speech`) speaks **every line
+in one machine run**: `lines: [{ sceneId, text, voice, language?,
+instruct?, seed? }, …]`, a clone as `referenceAudioPath` + `referenceText` +
+`voiceConsentPath` instead of `voice` (the same consent rule). Every line is
+checked before anything is rented; the estimate is reserved in the episode's
+budget; each take is written as `artifacts/narration/<sceneId>.wav` with its
+`.synthesis.json` (provider `qwen`, the pinned checkpoint, the machine and
+lease); the machine is deleted after. Gather the whole narration first: a
+start costs ~3 minutes, a second of speech ~0.8 s of GPU. Without a rented
+machine `qwen` is the local worker. The `rented-machines` skill has prices.
+
 Register, align and verify the resulting canonical WAV just like a worker
-take; neither Qwen provider returns word timings. Preserve its synthesis
+take; no Qwen provider returns word timings. Preserve its synthesis
 receipt, including the explicit limits on remote runtime verification.
 For an episode assembled from these per-take WAVs, write the manifest with
 `pva_write_narration_manifest`. This option does **not** implement the durable

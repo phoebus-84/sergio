@@ -24,7 +24,8 @@
         "world.mesh",
         "world.render",
         "video.compose",
-        "media.probe"
+        "media.probe",
+        "machine.rent"
       ]
     },
     "ArtifactKind": {

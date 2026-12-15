@@ -9,27 +9,12 @@
  *
  * Each is reported as one of: "ready" | "degraded" | "down" | "unknown"
  */
-export type ReadinessState = "ready" | "degraded" | "down" | "unknown";
-
-export interface ComponentHealth {
-  status: ReadinessState;
-  /** Optional human-readable detail (e.g. error reason). */
-  detail?: string;
-  /** Last time this component was checked (ISO-8601). */
-  lastChecked?: string;
-}
-
-export interface HealthReport {
-  /** Overall health: "healthy" if all components are ready or degraded;
-   *  "unhealthy" if any component is down. */
-  overall: "healthy" | "unhealthy";
-  /** ISO-8601 timestamp of this report. */
-  timestamp: string;
-  gateway: ComponentHealth;
-  runtime: ComponentHealth;
-  pi: ComponentHealth;
-  adapter: ComponentHealth;
-}
+// What GET /health answers is the contracts' (ADR-0063, #185): its types are
+// the bindings generated from gateway-info.schema.json, so the gateway cannot
+// build a report its schema does not describe. test/gateway-info.test.ts holds
+// what the route sends to the same schema.
+import type { ComponentHealth, HealthReport, ReadinessState } from "@studio/contracts/bindings/ts/gateway-info.ts";
+export type { ComponentHealth, HealthReport, ReadinessState };
 
 // ── Health check function signatures ─────────────────────────────────────────
 

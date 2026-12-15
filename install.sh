@@ -13,8 +13,8 @@
 #                 [--ref=vX.Y.Z] [--no-studio]
 #
 # What it does, and nothing else:
-#   1. checks the system (macOS; Linux is experimental) and the runtimes
-#      (mise, or Node 22+ and Bun);
+#   1. checks the system (macOS, Linux, Windows in Git Bash) and the
+#      runtimes (mise, or Node 22+ and Bun);
 #   2. clones Sergio into --dir at the newest release tag (or --ref), or, when
 #      --dir is a checkout it made before, runs `sergio update` there;
 #   3. installs the runtimes (mise install) and the dependencies (bun install);
@@ -58,15 +58,8 @@ case "$LIBRARY" in "~"/*) LIBRARY="$HOME/${LIBRARY#"~/"}" ;; esac
 
 os="$(uname -s)"
 case "$os" in
-  Darwin)
-    [ "$(uname -m)" = "arm64" ] || warn "macOS on Intel should work, but only Apple Silicon has been tried."
-    ;;
-  Linux)
-    warn "Linux is experimental: the tests run there, a whole production has not been made there yet."
-    ;;
-  *)
-    die "$os is not supported. Sergio runs on macOS (tried) and Linux (experimental); on Windows, WSL2 is untried."
-    ;;
+  Darwin|Linux|MINGW*) ;;  # MINGW: Git Bash, the Windows shell CI measures
+  *) die "$os is not supported. Sergio installs on macOS, on Linux and on Windows in Git Bash." ;;
 esac
 
 command -v git >/dev/null 2>&1 || die "git is needed: install it, then run this again."
@@ -84,6 +77,7 @@ fi
 
 # Run a tool with the checkout's runtimes. Its stdin is /dev/null: under
 # `curl … | sh` this script is stdin, and a tool reading it would eat the rest.
+# bin/sergio goes through node, not its #! line, which mise on Windows cannot run.
 in_checkout() {
   if [ "$MISE" = 1 ]; then (cd "$DIR" && mise exec -- "$@") </dev/null; else (cd "$DIR" && "$@") </dev/null; fi
 }
@@ -95,7 +89,7 @@ if [ -e "$DIR" ]; then
   [ -x "$DIR/bin/sergio" ] && [ -d "$DIR/.git" ] || die "$DIR is there and is not a Sergio checkout: choose another --dir."
   say "Sergio is already in $DIR: updating it."
   [ "$MISE" = 1 ] && mise trust --quiet "$DIR/mise.toml" </dev/null >/dev/null 2>&1 || true
-  in_checkout "$DIR/bin/sergio" update
+  in_checkout node "$DIR/bin/sergio" update
 else
   say "Getting Sergio into $DIR …"
   git clone --quiet "$REPO" "$DIR" </dev/null
@@ -131,9 +125,9 @@ fi
 say ""
 if [ "$MAKE_STUDIO" = 1 ]; then
   if [ -n "$LIBRARY" ]; then
-    in_checkout "$DIR/bin/sergio" init "$STUDIO" "--library=$LIBRARY"
+    in_checkout node "$DIR/bin/sergio" init "$STUDIO" "--library=$LIBRARY"
   else
-    in_checkout "$DIR/bin/sergio" init "$STUDIO"
+    in_checkout node "$DIR/bin/sergio" init "$STUDIO"
   fi
   say ""
   say "Put your keys (FAL_KEY, …) in $STUDIO/.env, then start Sergio:"

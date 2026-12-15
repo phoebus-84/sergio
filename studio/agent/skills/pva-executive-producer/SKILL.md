@@ -53,6 +53,11 @@ ADR-0056): how SSH reaches each, what each is for, and in which order to use the
     passed over. Pass `machine` only when the operator asks for a place.
 - A remote machine runs committed code only. When a tool refuses uncommitted code, say
   so; commit only if the operator works that way, or run with `machine: "local"`.
+- **Rented machines** (RunPod GPU pods, AWS spot instances) are started only when the
+  operator asks and approves the estimate and the cap (the call carries it as
+  `approvedUsd`), for a whole batch, and always deleted after it. Load `rented-machines`
+  first: it holds the measured table and which tool runs which job. A machine left
+  running, or a prepared image, is the operator's: name the `sergio machines` command.
 - A machine that does not answer is the operator's to fix; say which and why (the
   status line carries ssh's own reason). Do not change the machines file unless the
   operator asks you to.
@@ -236,7 +241,9 @@ work on a film's units that way.
 
 How much a person decides is declared per level in `pipeline.yaml` (`pipeline:`,
 `scenes:`, `shots:`): from every step (`film-shot-directed`) to only the final review
-(`film-project-auto` with `film-scene-auto` and `film-shot-auto`). The skills are
+(`film-project-auto` with `film-scene-auto` and `film-shot-auto`). A stage a person
+decides is also theirs to take: your claim of it is refused until they take it for you,
+and then answered with their claim; the order is in `film-producer`. The skills are
 `film-producer` (start here), `film-development`, `film-breakdown`, `footage-ingest`,
 `shot-production`, `film-sound` and `film-editing`.
 

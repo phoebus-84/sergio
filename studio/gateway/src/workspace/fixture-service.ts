@@ -1,25 +1,67 @@
-import type { WorkspaceService } from "./service";
-import type {
-  ChannelSummary,
-  SeriesSummary,
-  EpisodeSummary,
-  EpisodeDetail,
-} from "../contracts/types";
+import type { EpisodeStatus } from "../contracts/types";
+
+// The canned answers below predate the library's schemas (ADR-0063) and do
+// not meet them: a project without its `kind`, an episode without its
+// `pipeline` and `updatedAt`, stages of another shape, and fields no answer
+// from a library has (`approvalMode`, the budget, `lastActivity`). They are
+// typed here as what they are, not as the contracts' answers, and
+// server.ts says so where it picks this service. Whether they are brought to
+// the schemas or retired (ADR-0027 serves fixtures only behind an explicit
+// flag) is not decided here.
+
+interface FixtureChannel { slug: string; title: string; seriesCount: number }
+interface FixtureSeries { slug: string; title: string; episodeCount: number }
+interface FixtureEpisode {
+  slug: string;
+  title: string;
+  status: EpisodeStatus;
+  currentDeliverable: boolean;
+  blocked: boolean;
+  staleCount: number;
+  lastActivity: string;
+}
+interface FixtureStage {
+  id: string;
+  name: string;
+  status: "pending" | "running" | "completed";
+  attemptCount: number;
+  blocked: boolean;
+  stale: boolean;
+  dependsOn: string[];
+  progress: number;
+}
+interface FixtureEpisodeDetail {
+  slug: string;
+  title: string;
+  channel: string;
+  series: string;
+  status: EpisodeStatus;
+  approvalMode: "autopilot" | "guided" | "manual";
+  budgetLimit: number | null;
+  budgetSpent: number | null;
+  stages: FixtureStage[];
+  currentDeliverable: string | null;
+  currentDeliverableValidated: boolean;
+  staleCount: number;
+  blocked: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
 
 /**
  * Fixture workspace service for deterministic testing.
  * Returns hardcoded data matching the web UI fixtures.
  */
-export class FixtureWorkspaceService implements WorkspaceService {
-  async listChannels(): Promise<ChannelSummary[]> {
+export class FixtureWorkspaceService {
+  async listChannels(): Promise<FixtureChannel[]> {
     return [
       { slug: "tech-explainer", title: "Tech Explainer", seriesCount: 2 },
       { slug: "tutorials", title: "Tutorials", seriesCount: 1 },
     ];
   }
 
-  async listSeries(channelSlug: string): Promise<SeriesSummary[]> {
-    const byChannel: Record<string, SeriesSummary[]> = {
+  async listSeries(channelSlug: string): Promise<FixtureSeries[]> {
+    const byChannel: Record<string, FixtureSeries[]> = {
       "tech-explainer": [
         { slug: "how-it-works", title: "How It Works", episodeCount: 3 },
         { slug: "deep-dives", title: "Deep Dives", episodeCount: 1 },
@@ -34,9 +76,9 @@ export class FixtureWorkspaceService implements WorkspaceService {
   async listEpisodes(
     channelSlug: string,
     seriesSlug: string,
-  ): Promise<EpisodeSummary[]> {
+  ): Promise<FixtureEpisode[]> {
     const key = `${channelSlug}/${seriesSlug}`;
-    const bySeries: Record<string, EpisodeSummary[]> = {
+    const bySeries: Record<string, FixtureEpisode[]> = {
       "tech-explainer/how-it-works": [
         {
           slug: "ep-01-cpu",
@@ -105,8 +147,8 @@ export class FixtureWorkspaceService implements WorkspaceService {
     channelSlug: string,
     seriesSlug: string,
     episodeSlug: string,
-  ): Promise<EpisodeDetail> {
-    const detailBySlug: Record<string, EpisodeDetail> = {
+  ): Promise<FixtureEpisodeDetail> {
+    const detailBySlug: Record<string, FixtureEpisodeDetail> = {
       "ep-02-memory": {
         slug: "ep-02-memory",
         title: "Memory Hierarchies Explained",

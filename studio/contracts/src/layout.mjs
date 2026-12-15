@@ -138,6 +138,15 @@ export const UNIT_DIRECTORIES = Object.freeze([
   "source",
 ]);
 
+/**
+ * A unit's record of its session with the agent (ADR-0064), relative to the
+ * unit's folder: the gateway appends one entry a line, whichever agent ran.
+ * It sits in `journal/` beside the runtime's `events.jsonl`, which is read by
+ * its own name only: nothing reads every file of that folder.
+ */
+export const AGENT_SESSION_FILE = "agent-session.jsonl";
+export const AGENT_SESSION_PATH = join("journal", AGENT_SESSION_FILE);
+
 /** Marker directory identifying a directory as a workspace of some kind. */
 export const WORKSPACE_DIR = ".workspace";
 
@@ -208,6 +217,20 @@ export function episodesContainerPath(root, channel, series) {
 }
 
 /**
+ * A unit named in a way the layout cannot place: a caller's mistake, not a
+ * fault. A RangeError still, so what caught one before catches this; `code`
+ * says which mistake, for whoever answers the caller (the gateway: 400).
+ */
+export class UnitNameError extends RangeError {
+  /** @param {string} code @param {string} message */
+  constructor(code, message) {
+    super(message);
+    this.name = "UnitNameError";
+    this.code = code;
+  }
+}
+
+/**
  * `<root>/<channel>/series/<series>/episodes/<episode>`, or
  * `<root>/<film>/scenes/<scene>/shots/<shot>`.
  *
@@ -218,7 +241,7 @@ export function episodesContainerPath(root, channel, series) {
 export function episodePath(root, channel, series, episode) {
   if (projectKind(root, channel) === "film") {
     if (series === SELF) {
-      if (episode !== SELF) throw new RangeError(`A film's shot is inside a scene: ${channel}/_/${episode} names none`);
+      if (episode !== SELF) throw new UnitNameError("SHOT_OUTSIDE_SCENE", `A film's shot is inside a scene: ${channel}/_/${episode} names none`);
       return channelPath(root, channel);
     }
     if (episode === SELF) return seriesPath(root, channel, series);

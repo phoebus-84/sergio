@@ -38,7 +38,9 @@ import { channelPath, episodePath, projectKind } from "@studio/contracts/src/lay
 import { CLIP_NAME, resolveRig } from "./rig-source.js";
 import { THROUGH_MARK, throughText } from "./rig-sheet-tools.js";
 import { guardEpisodePath, guardPath } from "./trust-guards.js";
-import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
+import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
+import { APPROVED_USD_PARAM } from "./rented.js";
+import { stageShotFrames } from "./shot-frames.js";
 import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords, type Line } from "./face-shots.js";
 import { restFrame } from "@av/face";
 
@@ -280,6 +282,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       ground: Type.Optional(Type.Boolean({ default: true, description: "On an empty stage, a floor that takes the shadows" })),
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace an existing clip of video of this shotId" })),
       machine: MACHINE_PARAM,
+      approvedUsd: APPROVED_USD_PARAM,
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       if (!SAFE_NAME.test(params.shotId)) throw new Error("shotId must contain only letters, numbers, underscores and hyphens (max 64)");
@@ -397,14 +400,19 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       // Refused here, before Blender is started and a work folder made.
       stageSettings({ ...request, outputDir: "" });
 
-      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal);
+      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal, { channel: params.channel, series: params.series });
+      // on a rented machine, what its estimate counts: the shot's own length; and nothing starts without the operator's cap
+      const frames = where.kind === "rented" ? stageShotFrames(request) : undefined;
+      const waiting = blenderApprovalAnswer(where, LIBRARY_ROOT, [{ frames: frames ?? 1, engine: "eevee" }], params.approvedUsd);
+      if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { shotId: params.shotId } });
-      say(`Staging ${players.map((player) => player.name).join(", ")}${setShown ? ` on ${setShown}` : ""} in Blender${where.kind === "machine" ? ` on ${where.machine.name}` : ""}…`);
+      say(`Staging ${players.map((player) => player.name).join(", ")}${setShown ? ` on ${setShown}` : ""} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
       const work = mkdtempSync(join(tmpdir(), "stage-shot-"));
       try {
         const shot = { ...request, outputDir: join(work, "shot") };
         const { report, mediaPath, machine } = await runBlenderAt(where, "stage-shot", shot, () => stageShot(shot, signal ? { signal } : {}), {
-          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], ...(signal ? { signal } : {}), onLog: say,
+          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
+          ...(frames !== undefined ? { frames, approvedUsd: params.approvedUsd } : {}),
         });
         mkdirSync(videoDir, { recursive: true });
         copyFileSync(mediaPath, videoFull);

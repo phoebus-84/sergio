@@ -32,7 +32,43 @@ const isType = (value, type) => {
   return actual === type || (type === "number" && actual === "integer");
 };
 
-const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+// A date and time as ajv-formats reads `date-time` (RFC 3339, its "full"
+// mode): a date the calendar has, a time of day with a leap second only at
+// the day's last minute in UTC, and a zone. It was a pattern of the shape
+// alone, which took any two digits for a month, a day or an hour (#199).
+const DATE = /^(\d\d\d\d)-(\d\d)-(\d\d)$/;
+const TIME = /^(\d\d):(\d\d):(\d\d(?:\.\d+)?)(z|([+-])(\d\d)(?::?(\d\d))?)?$/i;
+const DAYS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const isLeapYear = (year) => year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+
+function isDate(text) {
+  const match = DATE.exec(text);
+  if (!match) return false;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  return month >= 1 && month <= 12 && day >= 1 && day <= (month === 2 && isLeapYear(year) ? 29 : DAYS[month]);
+}
+
+function isTime(text) {
+  const match = TIME.exec(text);
+  if (!match || !match[4]) return false;
+  const [hour, minute, second] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const sign = match[5] === "-" ? -1 : 1;
+  const [zoneHour, zoneMinute] = [Number(match[6] ?? 0), Number(match[7] ?? 0)];
+  if (zoneHour > 23 || zoneMinute > 59) return false;
+  if (hour <= 23 && minute <= 59 && second < 60) return true;
+  // A leap second: 23:59:60 in UTC.
+  const utcMinute = minute - zoneMinute * sign;
+  const utcHour = hour - zoneHour * sign - (utcMinute < 0 ? 1 : 0);
+  return (utcHour === 23 || utcHour === -1) && (utcMinute === 59 || utcMinute === -1) && second < 61;
+}
+
+function isDateTime(text) {
+  const parts = text.split(/t|\s/i);
+  return parts.length === 2 && isDate(parts[0]) && isTime(parts[1]);
+}
+
+/** Whether `object` has `key` as its own: a key every object inherits (`constructor`, `toString`, `__proto__`) is not one. */
+const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 /**
  * Problems of `value` under `schema`, as `{code, path, message}`; none when it holds.
@@ -79,7 +115,7 @@ function walk(root, schema, value, path, out) {
     if (schema.minLength !== undefined && value.length < schema.minLength) add("minLength", `must have at least ${schema.minLength} character(s)`);
     if (schema.maxLength !== undefined && value.length > schema.maxLength) add("maxLength", `must have at most ${schema.maxLength} characters`);
     if (schema.pattern !== undefined && !new RegExp(schema.pattern, "u").test(value)) add("pattern", `must match ${schema.pattern}`);
-    if (schema.format === "date-time" && !DATE_TIME.test(value)) add("format", "must be a date and time (ISO 8601)");
+    if (schema.format === "date-time" && !isDateTime(value)) add("format", "must be a date and time (RFC 3339) the calendar has");
   }
   if (typeof value === "number") {
     if (schema.minimum !== undefined && value < schema.minimum) add("minimum", `must be at least ${schema.minimum}`);
@@ -102,14 +138,18 @@ function walk(root, schema, value, path, out) {
     if (schema.items) value.forEach((item, index) => walk(root, schema.items, item, `${path}[${index}]`, out));
   }
   if (typeOf(value) === "object") {
+    // Keys are looked up as their own (#199): `properties` is a plain object,
+    // so `properties.constructor` was Object's, and a manifest's own
+    // `constructor`, `toString` or `__proto__` read as a known field, checked
+    // against a function. The yaml parser gives such keys as own keys.
     for (const key of schema.required ?? []) {
-      if (value[key] === undefined) out.push({ code: "required", path: `${path}.${key}`, message: "is required" });
+      if (!own(value, key) || value[key] === undefined) out.push({ code: "required", path: `${path}.${key}`, message: "is required" });
     }
     const properties = schema.properties ?? {};
     for (const [key, item] of Object.entries(value)) {
       if (item === undefined) continue;
       if (schema.propertyNames) walk(root, schema.propertyNames, key, `${path}.${key}`, out);
-      if (properties[key] !== undefined) walk(root, properties[key], item, `${path}.${key}`, out);
+      if (own(properties, key)) walk(root, properties[key], item, `${path}.${key}`, out);
       else if (schema.additionalProperties === false) out.push({ code: "additionalProperties", path: `${path}.${key}`, message: "is not a known field" });
       else if (schema.additionalProperties && typeof schema.additionalProperties === "object") walk(root, schema.additionalProperties, item, `${path}.${key}`, out);
     }

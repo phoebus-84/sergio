@@ -24,8 +24,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
+import { fbxToGlb } from "@av/blender/model-file";
 import {
   createFalClient,
   FalHttpError,
@@ -152,8 +154,9 @@ export function registerRigTools(pi: ExtensionAPI): void {
     description:
       "Give a 3D model a skeleton and skin weights, so it can be posed and animated: a rigging service through fal.ai. " +
       `Paid: ${rigTerms()}; reserved on the episode's spend ledger. ` +
-      "The model is an episode file (a .glb, or an .fbx with hyper3d), as pva_generate_model leaves it or brought in; a light one — 10,000–50,000 faces — rigs better than a heavy one. " +
-      "It must face +z: say which way it faces with `faces` and a .glb is turned before it is sent (a model from pva_generate_model faces +x). " +
+      "The model is an episode file (a .glb or an .fbx), as pva_generate_model leaves it or brought in; a light one — 10,000–50,000 faces — rigs better than a heavy one. " +
+      "It must face +z: say which way it faces with `faces` and it is turned before it is sent (a model from pva_generate_model faces +x). " +
+      "An FBX that must be turned, or is sent to meshy, is first written again as a .glb in Blender, here; the file on disk is not changed. " +
       "Saves assets/models/<rigId>.glb (the rigged model), any clips that came with it as <rigId>.clip.<name>.glb, and <rigId>.provenance.json. " +
       "hyper3d can add stock clips to the rig it makes, at no price of their own: name them by id in `clips` (pva_stock_clips lists them). The tool " +
       "examines the rig — vertices no bone moves, bones outside the body, nothing near the ground, a left with no right — and says what it found. " +
@@ -176,7 +179,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
       heightMeters: Type.Optional(Type.Number({ exclusiveMinimum: 0, maximum: 100, description: `meshy: about how tall the character is, in metres (default ${MESHY_RIG.defaultHeightMeters})` })),
       clips: Type.Optional(Type.Array(Type.String(), { maxItems: HYPER3D_RIG.maxClips, description: `hyper3d: stock clips to come with the rig, by id (pva_stock_clips lists them; up to ${HYPER3D_RIG.maxClips}, at no price of their own)` })),
       inPlace: Type.Optional(Type.Boolean({ description: "hyper3d, with clips: clips that loop are played on the spot" })),
-      faces: Type.Optional(StringEnum(FACINGS as unknown as [Facing, ...Facing[]], { default: "+z", description: "Which way the model faces in its file. Other than +z, a .glb is turned to face +z before it is sent" })),
+      faces: Type.Optional(StringEnum(FACINGS as unknown as [Facing, ...Facing[]], { default: "+z", description: "Which way the model faces in its file. Other than +z, it is turned to face +z before it is sent (an FBX is written as a .glb first)" })),
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace an existing rig of this rigId" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
@@ -193,7 +196,6 @@ export function registerRigTools(pi: ExtensionAPI): void {
       const sourceBytes = readFileSync(modelFull);
       const kind = modelExtension(sourceBytes);
       if (!kind) throw new Error(`${params.modelPath} is neither a binary glTF nor a binary FBX`);
-      if (!terms.takes.includes(kind)) throw new Error(`${terms.label} takes ${terms.takes.join(" or ")}, and ${params.modelPath} is ${kind}: use engine hyper3d, or convert it to .glb`);
 
       const modelDir = join(dir, "assets", "models");
       // What the rig's name will hold is cleared before it is written: it must not be the model it is made from.
@@ -223,9 +225,24 @@ export function registerRigTools(pi: ExtensionAPI): void {
 
       const faces: Facing = params.faces ?? "+z";
       let sendBytes: Buffer = sourceBytes;
+      let sendKind = kind;
+      // Only a .glb is turned here, and Meshy takes nothing else: an FBX (a quad mesh comes back as one)
+      // is written again as a .glb, in Blender, before anything is reserved. The file on disk stays as it was.
+      const rewritten = kind === ".fbx" && (faces !== "+z" || !terms.takes.includes(kind));
+      if (rewritten) {
+        const work = mkdtempSync(join(tmpdir(), "rig-fbx-"));
+        try {
+          sendBytes = readFileSync((await fbxToGlb({ fbxPath: modelFull, outputDir: join(work, "glb") }, signal ? { signal } : {})).glbPath);
+        } catch (e) {
+          throw new Error(`${params.modelPath} is an FBX, to be written again as a .glb in Blender before it is turned or sent to Meshy, and that failed: ${e instanceof Error ? e.message : String(e)}. ` +
+            "Write it as a .glb yourself (Blender: import the FBX, export glTF binary with its textures, no turn) and rig the .glb");
+        } finally {
+          rmSync(work, { recursive: true, force: true });
+        }
+        sendKind = ".glb";
+      }
       if (faces !== "+z") {
-        if (kind !== ".glb") throw new Error(`a ${kind} cannot be turned here: turn it to face +z in Blender, or rig the .glb`);
-        const turned = turnToFaceZ(sourceBytes, faces);
+        const turned = turnToFaceZ(sendBytes, faces);
         if (!turned) throw new Error(`${params.modelPath} could not be read to turn it`);
         sendBytes = turned;
       }
@@ -298,7 +315,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
                 details: { rigId: params.rigId, profileId: terms.profile.profileId },
               });
               // The uploads are free and come first: if they fail, nothing was rigged.
-              const modelUrl = await client.uploadFile({ bytes: sendBytes, fileName: `model${kind}`, contentType: MODEL_TYPES[kind]! }, signal);
+              const modelUrl = await client.uploadFile({ bytes: sendBytes, fileName: `model${sendKind}`, contentType: MODEL_TYPES[sendKind]! }, signal);
               const imageUrl = imageFull
                 ? await client.uploadFile({ bytes: readFileSync(imageFull), fileName: `image${extname(imageFull).toLowerCase()}`, contentType: IMAGE_TYPES[extname(imageFull).toLowerCase()]! }, signal)
                 : undefined;
@@ -382,6 +399,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
         rigId: params.rigId,
         modelPath: params.modelPath,
         modelSha256,
+        ...(rewritten ? { sent: "the FBX written again as a .glb, in Blender" } : {}),
         ...(params.imagePath !== undefined ? { imagePath: params.imagePath } : {}),
         ...settings,
         estimatedCost: { amount: terms.priceUsd, currency: "USD" },
@@ -407,6 +425,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
           text: [
             `${exam.ok ? "✅" : "❌"} assets/models/${rigFile} — ${(rigBytes.length / 1024 / 1024).toFixed(1)}MB, ${terms.label}` +
               `${params.skeleton ? ` (${params.skeleton})` : ""}, ${result.cost ? `$${result.cost.amount}` : `~${usd(terms.priceUsd)}`} (${result.profileId})`,
+            ...(rewritten ? [`   sent as a .glb: ${params.modelPath} written again in Blender${faces !== "+z" ? `, then turned from ${faces} to face +z` : ""}`] : []),
             ...describeRigExam(exam).map((line) => `   ${line}`),
             ...clipLines,
             ...(lost.length > 0 ? [`   ⚠️ not downloaded: ${lost.join(", ")} (fal request ${result.providerRequestId})`] : []),

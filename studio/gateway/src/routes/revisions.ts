@@ -17,22 +17,14 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
+import { TEXT_LIMIT } from "../lib/text-limit.js";
+import type { RevisionMeta } from "@studio/contracts/bindings/ts/level-files.ts";
 
-/** Files larger than this are recorded as metadata only, never copied. */
-export const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
+/** Files larger than this are recorded as metadata only, never copied: the one limit of a text. */
+export const MAX_SNAPSHOT_BYTES = TEXT_LIMIT;
 
-export interface RevisionMeta {
-  /** Sortable identifier: ISO timestamp + short content hash. */
-  id: string;
-  createdAt: string;
-  size: number;
-  /** Content hash of the snapshot. */
-  revision: string;
-  /** False when the file was too large to copy; metadata was kept instead. */
-  contentAvailable: boolean;
-  /** Why the snapshot was taken. */
-  reason: "edit" | "restore" | "delete";
-}
+/** One stored state of a file: RevisionMeta of level-files.schema.json (#191). */
+export type { RevisionMeta };
 
 const REVISIONS_DIR = ".revisions";
 
@@ -40,9 +32,19 @@ function hashOf(content: Buffer): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 16);
 }
 
-/** Directory holding one file's snapshots. */
+/**
+ * Directory holding one file's snapshots.
+ *
+ * `relPath` is the file's path relative to the level, already resolved (the
+ * routes pass `storeKey`). One that would leave the store is refused rather
+ * than joined: a `..` in it put a file's history among the level's own files
+ * (#241).
+ */
 function storeFor(levelDir: string, relPath: string): string {
-  return path.join(levelDir, REVISIONS_DIR, relPath);
+  const store = path.resolve(levelDir, REVISIONS_DIR);
+  const dir = path.resolve(store, relPath);
+  if (!dir.startsWith(store + path.sep)) throw new RangeError(`Not a file's path inside the level: ${relPath}`);
+  return dir;
 }
 
 /** A filename-safe, chronologically sortable revision id. */
@@ -121,6 +123,27 @@ export async function listRevisions(
   }
 
   return metas.sort((a, b) => b.id.localeCompare(a.id));
+}
+
+/**
+ * Where one snapshot's bytes are, with their size; null when there is no such
+ * snapshot, or it was too large to keep. For a reader that streams them
+ * rather than holding them (#234).
+ */
+export async function revisionFile(
+  levelDir: string,
+  relPath: string,
+  id: string,
+): Promise<{ file: string; size: number } | null> {
+  // `id` comes from a caller; keep it to a single path segment.
+  if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
+  const file = path.join(storeFor(levelDir, relPath), id);
+  try {
+    const stat = await fs.stat(file);
+    return stat.isFile() ? { file, size: stat.size } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The bytes of one snapshot, or null when it was too large to keep. */

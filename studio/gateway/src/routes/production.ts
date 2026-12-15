@@ -4,13 +4,19 @@
 // All POST/DELETE operations require authentication.
 // GET operations are read-only projections.
 
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import type { RuntimeClient, EpisodeRef } from "../runtime/client.js";
 import type { WorkspaceService } from "../workspace/service.js";
 import { ErrorCode, GatewayError } from "../errors/index.js";
-import type { StageOutcome } from "@studio/runtime";
+import type { ExecutionError, Result, StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { isName, unitFolder } from "../agent/session-record.js";
+import { FilmError, existingUnitDir, filmUnit, levelOf, listScenes, listShots, sceneUnit, shotUnit, unitKey, unitOf } from "@studio/film";
+import type { ReviewsWaiting, WaitingReview } from "../contracts/types.js";
+import type { OutcomeAnswer, ProductionRefusal, StatusAnswer, TakesAnswer } from "@studio/contracts/bindings/ts/production-answers.ts";
+import { readReviewRecords, readStandingRejections, type UnitReviewRecord } from "../runtime/reviews.js";
 
 /** A single execute call advances at most this many stages before returning. */
 const MAX_STAGES_PER_EXECUTE = 20;
@@ -99,6 +105,71 @@ function parseEpisode(params: Record<string, string>): EpisodeRef {
     });
   }
   return ref;
+}
+
+/**
+ * The unit the route names, when it is in the library (#219).
+ *
+ * The default pipeline is for a unit that exists and declares none: before
+ * this, a film or a scene that is not there read as a new unit with the
+ * default pipeline's first stage runnable, and a claim of it was taken. A
+ * film's shot named without its scene is the layout's 400 (#233), so the
+ * layout is asked before the folder is looked for.
+ */
+function existingUnit(root: string, params: Record<string, string>): EpisodeRef {
+  const ref = parseEpisode(params);
+  if (![ref.channel, ref.series, ref.episode].every(isName)) {
+    throw new GatewayError({
+      code: ErrorCode.BAD_REQUEST,
+      message: "A unit is named by three folder names: channel, series, episode.",
+    });
+  }
+  episodePath(root, ref.channel, ref.series, ref.episode);
+  if (!unitFolder(root, ref)) {
+    throw new GatewayError({
+      code: ErrorCode.UNIT_NOT_FOUND,
+      message: `There is no unit ${ref.channel}/${ref.series}/${ref.episode} in the library.`,
+    });
+  }
+  return ref;
+}
+
+/** `reviewOf` in the body of `…/approve` and `…/reject` (#215). */
+const REVIEW_OF_BODY = {
+  type: "string",
+  pattern: "^[0-9]+:[0-9a-f]{64}$",
+  description:
+    "What the decision is about: the stage's reviewOf, as the status or the takes' listing gave it, " +
+    "of the form <attempt>:<64 hex digits>; another form is 400. " +
+    "Without it, the decision is made on the files as they are when it arrives, and its record says so.",
+} as const;
+
+/**
+ * The answer to a decision (#215): a decision about a stage that is no longer
+ * as the caller was shown it is a conflict, in the gateway's envelope, with
+ * what is there now; anything else is the service's outcome, as before.
+ */
+function decided(reply: FastifyReply, stageId: string, sent: string | undefined, outcome: Result<StageOutcome, ExecutionError>) {
+  if (!outcome.ok && outcome.error.code === "INPUT_INVALID") {
+    // The service's own check of a reviewOf's form, behind the schema's (#215).
+    const invalid = new GatewayError({ code: ErrorCode.VALIDATION, message: outcome.error.message });
+    return reply.status(invalid.statusCode).send(invalid.toJSON());
+  }
+  if (!outcome.ok) return { ok: false, error: outcome.error } satisfies ProductionRefusal;
+  if (outcome.value.status === "blocked" && outcome.value.reasonCode === "changed") {
+    const conflict = new GatewayError({
+      code: ErrorCode.CONFLICT,
+      message: outcome.value.reason ?? `"${stageId}" changed since it was shown`,
+      details: {
+        stageId,
+        reviewOf: sent ?? null,
+        currentReviewOf: outcome.value.reviewOf ?? null,
+        attemptNumber: outcome.value.attemptNumber ?? null,
+      },
+    });
+    return reply.status(conflict.statusCode).send(conflict.toJSON());
+  }
+  return { ok: true, outcome: outcome.value } satisfies OutcomeAnswer;
 }
 
 async function inheritedPipeline(workspace: WorkspaceService, ref: EpisodeRef, explicit?: string): Promise<string | undefined> {
@@ -193,7 +264,9 @@ export function registerProductionRoutes(
   // ── Execute stage ─────────────────────────────────────────────────────────
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/execute", {
     schema: {
-      description: "Execute a single pipeline stage.",
+      description:
+        "Execute a single pipeline stage. A stage that has completed (or waits for its review) " +
+        "runs again only with rerun: true; without it the outcome is blocked, reasonCode completed.",
       tags: ["production"],
       params: {
         type: "object",
@@ -209,18 +282,23 @@ export function registerProductionRoutes(
         type: "object",
         properties: {
           dryRun: { type: "boolean", default: false },
+          rerun: {
+            type: "boolean",
+            default: false,
+            description: "Run a stage that has completed, or waits for its review, again. Without it such a stage is refused (#235).",
+          },
         },
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { dryRun } = request.body as { dryRun?: boolean };
+    const { dryRun, rerun } = request.body as { dryRun?: boolean; rerun?: boolean };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
     const outcome = await service.run(ref, pipeline, {
-      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent",
+      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
     });
 
     // `ok` means the service reached a verdict. A `blocked` outcome is
@@ -240,7 +318,12 @@ export function registerProductionRoutes(
       description:
         "Lease a stage and record that it has started, for a performer that is not this process. " +
         "The caller must close it with the matching complete call, passing back the leaseId this " +
-        "returns; an abandoned claim expires on its own.",
+        "returns; an abandoned claim expires on its own. A stage that has completed (or waits for " +
+        "its review) is claimed again only with rerun: true; without it the outcome is blocked, " +
+        "reasonCode completed. A dry run and a claim say claimKind: first, retry or rerun. " +
+        "With forAgent: true the operator takes a stage that declares autopilot: false for the agent " +
+        "(#216, ADR-0068), for ttlMs or two hours; the agent's own claim of it is then answered with " +
+        "that lease, and writes nothing.",
       tags: ["production"],
       params: {
         type: "object",
@@ -256,20 +339,49 @@ export function registerProductionRoutes(
         type: "object",
         properties: {
           dryRun: { type: "boolean", default: false },
+          rerun: {
+            type: "boolean",
+            default: false,
+            description: "Run a stage that has completed, or waits for its review, again. Without it such a stage is refused (#235).",
+          },
+          forAgent: {
+            type: "boolean",
+            default: false,
+            description:
+              "The operator takes a stage that declares autopilot: false for the agent to perform (#216). " +
+              "Refused to another credential (blocked, reasonCode operator) and on any other stage.",
+          },
+          ttlMs: {
+            type: "integer",
+            minimum: 60000,
+            description:
+              "How long a claim taken for the agent lasts, at most AVG_AGENT_CLAIM_MAX_TTL_MS (eight hours " +
+              "when unset); two hours when absent. Only with forAgent.",
+          },
         },
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { dryRun } = request.body as { dryRun?: boolean };
+    const { dryRun, rerun, forAgent, ttlMs } = request.body as {
+      dryRun?: boolean; rerun?: boolean; forAgent?: boolean; ttlMs?: number;
+    };
+    if (ttlMs !== undefined && !forAgent) {
+      throw new GatewayError({
+        code: ErrorCode.VALIDATION,
+        message: "ttlMs is said only with forAgent: a claim's length is the operator's to choose when taking a stage for the agent",
+      });
+    }
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
     const outcome = await service.claim(ref, pipeline, {
-      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent",
+      stage: stageId, dryRun: dryRun ?? false, principal: request.principal ?? "agent", rerun: rerun ?? false,
+      ...(forAgent ? { forAgent: true } : {}),
+      ...(ttlMs !== undefined ? { ttlMs } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return outcome.ok ? { ok: true, outcome: outcome.value } satisfies OutcomeAnswer : { ok: false, error: outcome.error } satisfies ProductionRefusal;
   });
 
   // ── Complete a claimed stage ──────────────────────────────────────────────
@@ -282,6 +394,9 @@ export function registerProductionRoutes(
         "second holder's claim. Pass the one the matching claim returned — a caller over HTTP " +
         "has the claim response in hand and has no excuse to omit it. " +
         "outputs is required too, unless failed is set. " +
+        "On a stage that declares autopilot: false only the operator closes the operator's own claim; " +
+        "the agent closes one only when it was taken for the agent (blocked, reasonCode holder; #216). " +
+        "A wrong leaseId is refused naming the open claim's id to the operator only. " +
         "Both are enforced by the handler rather than by this schema, so the refusal arrives " +
         "as a sentence explaining why; a client generated from this spec must still send them.",
       tags: ["production"],
@@ -305,14 +420,22 @@ export function registerProductionRoutes(
           leaseId: { type: "string" },
           failed: { type: "boolean", default: false },
           error: { type: "string" },
+          released: {
+            type: "boolean",
+            default: false,
+            description:
+              "Give the claim back without the work having failed (#237): the stage is left as it " +
+              "was before the claim, and its retry limit does not count it. Needs no outputs.",
+          },
+          reason: { type: "string", description: "Why the claim is given back." },
         },
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
     const body = (request.body ?? {}) as {
-      outputs?: string[]; leaseId?: string; failed?: boolean; error?: string;
+      outputs?: string[]; leaseId?: string; failed?: boolean; error?: string; released?: boolean; reason?: string;
     };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
@@ -320,10 +443,10 @@ export function registerProductionRoutes(
     // A completion with neither outputs nor a failure report is the caller
     // asking the gateway to infer which files count, which is the inference
     // this whole path exists to remove.
-    if (!body.failed && (body.outputs ?? []).length === 0) {
+    if (!body.failed && !body.released && (body.outputs ?? []).length === 0) {
       throw new GatewayError({
         code: ErrorCode.VALIDATION,
-        message: "outputs is required: name the files the performer wrote, or set failed",
+        message: "outputs is required: name the files the performer wrote, or set failed, or released to give the claim back",
       });
     }
 
@@ -350,10 +473,14 @@ export function registerProductionRoutes(
 
     const service = serviceFor(request);
     const outcome = await service.complete(ref, pipeline, stageId, {
-      ...(body.failed ? { failed: true, error: body.error } : { outputs: body.outputs }),
+      ...(body.released
+        ? { released: true, ...(body.failed ? { failed: true } : {}), ...(body.reason ? { reason: body.reason } : {}) }
+        : body.failed ? { failed: true, error: body.error } : { outputs: body.outputs }),
       leaseId: body.leaseId,
+      // Who closes the claim (#216): the token's principal, never the body's.
+      principal: request.principal ?? "agent",
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return outcome.ok ? { ok: true, outcome: outcome.value } satisfies OutcomeAnswer : { ok: false, error: outcome.error } satisfies ProductionRefusal;
   });
 
   // ── Execute full pipeline ─────────────────────────────────────────────────
@@ -379,7 +506,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request, _reply) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const { pipeline: requestedPipeline, dryRun } = request.body as { pipeline?: string; dryRun?: boolean };
     const pipeline = await inheritedPipeline(workspace, ref, requestedPipeline) ?? DEFAULT_PIPELINE;
 
@@ -425,7 +552,10 @@ export function registerProductionRoutes(
   // ── Status ────────────────────────────────────────────────────────────────
   app.get("/api/channels/:channel/series/:series/episodes/:episode/status", {
     schema: {
-      description: "Show pipeline status, stages, and projections.",
+      description:
+        "Show pipeline status, stages, and projections, as a claim by the caller would see them: " +
+        "a stage that declares autopilot: false reads runnable to the operator and blocked by " +
+        "attendance to the agent.",
       tags: ["production"],
       params: {
         type: "object",
@@ -438,12 +568,15 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
     const service = serviceFor(request);
-    const status = await service.status(ref, pipeline);
-    if (!status.ok) return { ok: false, error: status.error };
+    // For who asks, as a claim is (#218): to the operator, a stage that
+    // declares `autopilot: false` and has nothing else holding it is
+    // `runnable`; to the agent's token it stays `blocked` by attendance.
+    const status = await service.status(ref, pipeline, { principal: request.principal ?? "agent" });
+    if (!status.ok) return { ok: false, error: status.error } satisfies ProductionRefusal;
     // The `data` envelope stays: the studio reads `res.data.stages`
     // (studio/web/src/lib/production-store.svelte.ts). Returning the
     // service's report at the top level would be tidier and would show the
@@ -452,34 +585,92 @@ export function registerProductionRoutes(
     // declare, and an out-of-date one here would silently delete `state` and
     // `stateReason`, which is what a caller switches on.
     // `source`: whether the stages were read from the episode's files (a spec-driven series episode, avg-qwc) or the journal.
-    return { ok: true, data: { pipeline: status.value.pipeline, source: status.value.source ?? "journal", stages: status.value.stages } };
+    // Its answer is StatusAnswer of production-answers.schema.json (#195): the
+    // gateway's tests hold it there, where a response schema would strip.
+    return { ok: true, data: { pipeline: status.value.pipeline, source: status.value.source ?? "journal", stages: status.value.stages } } satisfies StatusAnswer;
+  });
+
+  // ── What waits for a review (#209) ───────────────────────────────────────
+  // A client that shows what waits for a person asked every unit's status in
+  // turn and matched the journal's approval records to its stages by hand.
+  // This reads them all, the film's, its scenes' and its shots', in running
+  // order, as the status route does (for the caller), and says beside each
+  // stage that waits the request it waits on and, when its last answer was a
+  // rejection, that rejection. `review.requested` and `review.answered` say
+  // when either changes.
+  app.get("/api/films/:film/reviews/waiting", {
+    schema: {
+      description:
+        "The stages of a film, its scenes and its shots that wait for a person's review: each with its unit, " +
+        "what it produced, the last request for its review and, when its last answer was a rejection, that rejection.",
+      tags: ["production"],
+      params: { type: "object", required: ["film"], properties: { film: { type: "string" } } },
+    },
+  }, async (request): Promise<ReviewsWaiting> => {
+    const { film } = request.params as { film: string };
+    let units: { channel: string; series: string; episode: string }[];
+    try {
+      unitOf(film);
+      existingUnitDir(options.libraryRoot, filmUnit(film));
+      units = [filmUnit(film)];
+      for (const { scene } of listScenes(options.libraryRoot, film).scenes) {
+        units.push(sceneUnit(film, scene));
+        for (const shot of listShots(options.libraryRoot, film, scene).order) units.push(shotUnit(film, scene, shot));
+      }
+    } catch (error) {
+      if (!(error instanceof FilmError)) throw error;
+      throw new GatewayError({
+        code: error.code === "bad-slug" ? ErrorCode.BAD_REQUEST : ErrorCode.UNIT_NOT_FOUND,
+        message: error.code === "bad-slug" ? error.message : `There is no film ${film} in the library.`,
+      });
+    }
+
+    const service = serviceFor(request);
+    const answer: ReviewsWaiting = { waiting: [], unread: [] };
+    const recordOf = (record: UnitReviewRecord | undefined) =>
+      record ? { at: record.at, origin: record.origin, note: record.note ?? null } : null;
+    for (const ref of units) {
+      const unit = unitKey(ref);
+      try {
+        const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
+        const status = await service.status(ref, pipeline, { principal: request.principal ?? "agent" });
+        if (!status.ok) {
+          answer.unread.push({ unit, reason: status.error.message });
+          continue;
+        }
+        const stages = status.value.stages.filter((s) => s.state === "awaiting_review");
+        if (stages.length === 0) continue;
+        const records = await readReviewRecords(options.libraryRoot, ref);
+        // The rejection of the work under review only: not one of earlier work
+        // since completed again or replaced by another take.
+        const rejections = await readStandingRejections(options.libraryRoot, ref);
+        for (const stage of stages) {
+          const own = records.filter((r) => r.stageId === stage.stageId);
+          const lastRequest = own.filter((r) => r.decision === "requested").at(-1);
+          const entry: WaitingReview = {
+            unit,
+            ref: { ...ref },
+            level: levelOf(ref),
+            stageId: stage.stageId,
+            name: stage.name || stage.stageId,
+            outputArtifacts: stage.outputArtifacts,
+            request: recordOf(lastRequest),
+            rejection: recordOf(rejections.get(stage.stageId)),
+          };
+          answer.waiting.push(entry);
+        }
+      } catch (error) {
+        answer.unread.push({ unit, reason: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return answer;
   });
 
   // ── Staleness ─────────────────────────────────────────────────────────────
-  app.get("/api/channels/:channel/series/:series/episodes/:episode/staleness", {
-    schema: {
-      description: "Check which artifacts are stale.",
-      tags: ["production"],
-      params: {
-        type: "object",
-        required: ["channel", "series", "episode"],
-        properties: {
-          channel: { type: "string" },
-          series: { type: "string" },
-          episode: { type: "string" },
-        },
-      },
-    },
-  }, async () => {
-    // Staleness is derived from the status projection
-    // For MVP, return a basic structure
-    return {
-      stale: [] as string[],
-      affected: [] as string[],
-      staleCount: 0,
-      affectedCount: 0,
-    };
-  });
+  // There is no staleness route (#212). One answered `stale: []` for every
+  // unit, whatever its stages were. Which stages are stale, and why, is the
+  // status route's (`state: "stale"`, `stateReason`); a selected take whose
+  // files drifted is the takes route's (`drifted`).
 
   // ── Rerun plan ────────────────────────────────────────────────────────────
   app.post("/api/channels/:channel/series/:series/episodes/:episode/rerun-plan", {
@@ -518,7 +709,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const { mode, stageIds } = (request.body ?? {}) as { mode?: RerunMode; stageIds?: string[] };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
 
@@ -537,7 +728,10 @@ export function registerProductionRoutes(
   // default in server.ts) only requests one.
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/approve", {
     schema: {
-      description: "Approve a manual gate for a stage. Signed when the caller holds the operator key; otherwise recorded as a request for an operator to decide.",
+      description:
+        "Approve a manual gate for a stage. Signed when the caller holds the operator key; otherwise recorded as a request " +
+        "for an operator to decide. With reviewOf, the value the status or the takes' listing gave for the stage, it is " +
+        "recorded only when the stage is still as it was shown; otherwise 409 CONFLICT, with what is there now (#215).",
       tags: ["production"],
       params: {
         type: "object",
@@ -562,20 +756,22 @@ export function registerProductionRoutes(
             type: "boolean",
             description: "Ask an operator to decide, rather than approve. Always writes a request, whoever the caller is.",
           },
+          reviewOf: REVIEW_OF_BODY,
         },
       },
     },
-  }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+  }, async (request, reply) => {
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { note, request: asking } = (request.body ?? {}) as { note?: string; request?: boolean };
+    const { note, request: asking, reviewOf } = (request.body ?? {}) as { note?: string; request?: boolean; reviewOf?: string };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const outcome = await serviceFor(request).review(ref, pipeline, stageId, {
       decision: asking ? "requested" : "approved",
       principal: request.principal ?? "agent",
       ...(note !== undefined ? { note } : {}),
+      ...(reviewOf !== undefined ? { reviewOf } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return decided(reply, stageId, reviewOf, outcome);
   });
 
   // ── Reject stage ──────────────────────────────────────────────────────────
@@ -586,7 +782,11 @@ export function registerProductionRoutes(
   // having to reject its own refusal.
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/reject", {
     schema: {
-      description: "Reject a manual gate for a stage, with a note explaining why.",
+      description:
+        "Reject a manual gate for a stage, with a note explaining why. On a stage that declares " +
+        "human review only the operator rejects: with another credential the outcome is blocked, " +
+        "reasonCode operator, and nothing is recorded (#210). With reviewOf, as for approve: 409 CONFLICT " +
+        "when the stage is no longer as it was shown (#215).",
       tags: ["production"],
       params: {
         type: "object",
@@ -603,18 +803,20 @@ export function registerProductionRoutes(
         required: ["note"],
         properties: {
           note: { type: "string", minLength: 1 },
+          reviewOf: REVIEW_OF_BODY,
         },
       },
     },
-  }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+  }, async (request, reply) => {
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { note } = request.body as { note: string };
+    const { note, reviewOf } = request.body as { note: string; reviewOf?: string };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const outcome = await serviceFor(request).review(ref, pipeline, stageId, {
       decision: "rejected", principal: request.principal ?? "agent", note,
+      ...(reviewOf !== undefined ? { reviewOf } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return decided(reply, stageId, reviewOf, outcome);
   });
 
   // ── Takes (avg-qr4.6) ─────────────────────────────────────────────────────
@@ -637,10 +839,10 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const takes = await serviceFor(request).takes(ref, pipeline);
-    return takes.ok ? { ok: true, ...takes.value } : { ok: false, error: takes.error };
+    return takes.ok ? { ok: true, ...takes.value } satisfies TakesAnswer : { ok: false, error: takes.error } satisfies ProductionRefusal;
   });
 
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/select", {
@@ -671,7 +873,7 @@ export function registerProductionRoutes(
       },
     },
   }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
+    const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
     const body = request.body as { attempt: number; expected?: number | null };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
@@ -680,41 +882,10 @@ export function registerProductionRoutes(
       principal: request.principal ?? "agent",
       ...(body.expected !== undefined ? { expected: body.expected } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return outcome.ok ? { ok: true, outcome: outcome.value } satisfies OutcomeAnswer : { ok: false, error: outcome.error } satisfies ProductionRefusal;
   });
 
-  // ── Journal ───────────────────────────────────────────────────────────────
-  app.get("/api/channels/:channel/series/:series/episodes/:episode/journal", {
-    schema: {
-      description: "Read the episode event journal.",
-      tags: ["production"],
-      params: {
-        type: "object",
-        required: ["channel", "series", "episode"],
-        properties: {
-          channel: { type: "string" },
-          series: { type: "string" },
-          episode: { type: "string" },
-        },
-      },
-      querystring: {
-        type: "object",
-        properties: {
-          type: { type: "string" },
-          limit: { type: "number", default: 50 },
-        },
-      },
-    },
-  }, async (request) => {
-    const ref = parseEpisode(request.params as Record<string, string>);
-    // Read from workspace events
-    try {
-      const events = await workspace.findEvents(ref, request.query as Record<string, unknown>);
-      return { events, episodeSlug: `${ref.channel}/${ref.series}/${ref.episode}` };
-    } catch {
-      return { events: [], episodeSlug: `${ref.channel}/${ref.series}/${ref.episode}` };
-    }
-  });
+  // The journal's route is in journal.ts (#228): paged by event id, refused when it cannot be read.
 
   // ── Init workspace ────────────────────────────────────────────────────────
   app.post("/api/channels/:channel/series/:series/episodes/:episode/init", {

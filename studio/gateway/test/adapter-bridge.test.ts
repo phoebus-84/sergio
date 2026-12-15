@@ -25,33 +25,29 @@ describe("AdapterBridge", () => {
     vi.unstubAllEnvs();
   });
 
-  it.each([
-    [422, {}, "fal: ready (key accepted)"],
-    [200, {}, "fal: ready (key accepted)"],
-    [401, {}, "fal: down (invalid FAL_KEY)"],
-    [403, { detail: "User is locked. Reason: TOP_UP." }, "fal: degraded (User is locked. Reason: TOP_UP.)"],
-    [402, {}, "fal: degraded (balance exhausted or locked)"],
-    [500, {}, "fal: down (HTTP 500)"],
-  ])("fal answering %i reads as %s", async (status, body, expected) => {
-    vi.stubEnv("FAL_KEY", "test-key");
-    falAnswers(status, body);
-    const health = await new AdapterBridge(undefined, ffmpegWith("subtitles", "loudnorm")).check();
-    expect(provider(health.detail!, "fal")).toContain(expected);
-  });
-
-  it("probes fal with an empty input, so nothing is generated", async () => {
+  // What fal answers about its key is asked by POST /api/keys/fal/check, and
+  // tested in provider-keys.test.ts: /health asks fal nothing (#238).
+  it("says whether fal's key is set, and sends it nowhere", async () => {
     vi.stubEnv("FAL_KEY", "test-key");
     falAnswers(422);
-    await new AdapterBridge(undefined, ffmpegWith("subtitles", "loudnorm")).check();
-    const [, init] = vi.mocked(fetch).mock.calls.find(([url]) => String(url).startsWith("https://fal.run/"))!;
-    expect(init?.body).toBe("{}");
+    const health = await new AdapterBridge(undefined, ffmpegWith("subtitles", "loudnorm")).check();
+    expect(provider(health.detail!, "fal")).toContain("fal: unknown (FAL_KEY set; not checked here: POST /api/keys/fal/check)");
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("https://fal.run/"))).toEqual([]);
   });
 
-  it("a locked fal account makes the whole bridge degraded", async () => {
+  it("says when no fal key is set", async () => {
+    vi.stubEnv("FAL_KEY", "");
+    vi.stubEnv("FAL_API_KEY", "");
+    falAnswers(422);
+    const health = await new AdapterBridge(undefined, ffmpegWith("subtitles", "loudnorm")).check();
+    expect(provider(health.detail!, "fal")).toContain("fal: unknown (FAL_KEY not set)");
+  });
+
+  it("a fal account fal would refuse does not make the bridge degraded: /health cannot know it", async () => {
     vi.stubEnv("FAL_KEY", "test-key");
     falAnswers(403, { detail: "User is locked. Reason: TOP_UP." });
     const health = await new AdapterBridge(undefined, ffmpegWith("subtitles", "loudnorm")).check();
-    expect(health.status).toBe("degraded");
+    expect(health.detail).not.toContain("TOP_UP");
   });
 
   it("ffmpeg with the filters the composition needs is ready", async () => {

@@ -104,7 +104,22 @@ export const configSchema = z.object({
   token: tokenConfigSchema.default({}),
   operatorKey: operatorKeyConfigSchema.default({}),
   allowedOrigins: allowedOriginsSchema,
+  /**
+   * The names the gateway answers to beside its loopback ones (#221,
+   * ADR-0071): `name` (at the port it bound) or `name:port` (at that port,
+   * for a proxy in front of it). A request under any other `Host` is
+   * refused, which closes a DNS rebinding. The bound host is one when it is
+   * a name and not a wildcard.
+   */
+  allowedHosts: z.array(z.string().regex(/^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$/, "a host name, or name:port")).default([]),
   libraryRoots: libraryRootsSchema,
+  /**
+   * A file the gateway writes its address to once it listens
+   * (`http://127.0.0.1:<port>`, the port it bound, which port 0 leaves to the
+   * system), owner-only and written whole, and removes when it stops (#203).
+   * A relative path is resolved like the others.
+   */
+  addressFile: z.string().min(1).optional(),
   logging: loggingConfigSchema.default({}),
   runtime: gatewayRuntimeSchema.default({}),
   /** Correlation-ID header name. */

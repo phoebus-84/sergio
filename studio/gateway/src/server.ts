@@ -3,10 +3,10 @@ import fastifyWebsocket from "@fastify/websocket";
 import fastifyCors from "@fastify/cors";
 import type { Config } from "./config/schema.js";
 import { registerRoutes } from "./routes/index.js";
-import { EventStreamManager } from "./events/bus.js";
+import { EventStreamManager, createEvent, type EventBus } from "./events/bus.js";
 import { PiProcessManager } from "./rpc/process-manager.js";
-import { ClaudeSessionManager } from "./rpc/claude-manager.js";
-import { agentGatewayUrl } from "./rpc/client.js";
+import { ClaudeSessionManager, agentEnvFile, resolveRepoRoot } from "./rpc/claude-manager.js";
+import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
 import { registerEditorRoutes, registerChannelFileRoutes, registerSeriesFileRoutes } from "./routes/editor.js";
@@ -19,18 +19,44 @@ import { registerBudgetRoutes } from "./routes/budget.js";
 import { registerFilmRoutes } from "./routes/films.js";
 import { registerStyleRoutes } from "./routes/styles.js";
 import { registerMusicRoutes } from "./routes/music.js";
+import { registerAgentSessionRoutes } from "./routes/agent-session.js";
+import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
 import * as path from "node:path";
-import { realpathSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { Socket } from "node:net";
 import { registerOpenApiRoute } from "./contract/index.js";
 import { registerErrorHandler } from "./errors/middleware.js";
 import { configureLogging, gatewayLoggerOptions } from "./logging/index.js";
-import { createAuthMiddleware } from "./auth/middleware.js";
+import { createAuthMiddleware, createCredentialMatcher } from "./auth/middleware.js";
+import { createLibrarySigner } from "./auth/library-signature.js";
+import { registerLibraryMount } from "./routes/library.js";
+import { registerProviderKeyRoutes, type ProviderKeyOptions } from "./health/provider-keys.js";
+import { configuredHostNames, hostAllowed } from "./auth/host.js";
+import { ErrorCode, GatewayError } from "./errors/index.js";
 import { resolveOperatorKey } from "./auth/token.js";
 import { OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { createRuntimeClient, type RuntimeClient } from "./runtime/client.js";
 import type { WorkspaceService } from "./workspace/service.js";
 import { FixtureWorkspaceService } from "./workspace/fixture-service.js";
 import { FileSystemWorkspaceService } from "./workspace/filesystem-service.js";
+
+/**
+ * The largest request body a route takes unless it says otherwise, in bytes:
+ * Fastify's own default, written here on purpose. A body is read before the
+ * token is checked, so this is what any caller, without a token, can make the
+ * gateway buffer. The two routes that write a file's text take more
+ * (`FILE_BODY_LIMIT` in lib/text-limit.ts). A larger body is answered
+ * 413 with the refusing route's limit in `details.limit`.
+ */
+export const DEFAULT_BODY_LIMIT = 1024 * 1024;
+
+/**
+ * The headers of the gateway's own answers that a page of another origin may
+ * read (#230): a file's revision (`file/*` and `{level}/files`), when it was
+ * last changed, and where a range sits and that ranges are taken (`file/*`,
+ * `/library/`).
+ */
+export const EXPOSED_HEADERS = Object.freeze(["X-Content-Revision", "X-Last-Modified", "Content-Range", "Accept-Ranges"]);
 
 export interface GatewayInstance {
   app: ReturnType<typeof Fastify>;
@@ -44,6 +70,25 @@ export interface GatewayInstance {
   start: () => Promise<string>;
   /** Gracefully shut down the server. */
   stop: () => Promise<void>;
+  /**
+   * The warnings, logged once at the start, for each pipeline manifest of
+   * the library that no unit reads (#253, ADR-0066). Found in the background:
+   * a walk of the whole library, never repeated at a status reading.
+   */
+  misplacedPipelines: Promise<string[]>;
+}
+
+export interface GatewayOptions {
+  /**
+   * Makes the agent's session manager in place of the one AVG_AGENT_BACKEND
+   * names: tests give the Claude backend a scripted query().
+   */
+  agent?: (context: { libraryRoot: string; bus: EventBus; gateway: AgentGateway }) => AgentSessionManager;
+  /**
+   * How the providers' keys are checked: tests give a stand-in for the
+   * provider, which is never really called from a test (#238).
+   */
+  keys?: ProviderKeyOptions;
 }
 
 /**
@@ -58,6 +103,7 @@ export async function createGateway(
   config: Config,
   token: string,
   workspace?: WorkspaceService,
+  options: GatewayOptions = {},
 ): Promise<GatewayInstance> {
   // Resolve the library root once, to an absolute path. A relative default
   // breaks downstream consumers (e.g. the pipeline runtime resolves
@@ -72,6 +118,7 @@ export async function createGateway(
   const libraryRoot = path.resolve(configuredLibrary);
 
   const app = Fastify({
+    bodyLimit: DEFAULT_BODY_LIMIT,
     // Built in logging/index.ts, which also keeps a `?token=` value out of
     // every logged URL (avg-qr4.3 final review, I2).
     logger: gatewayLoggerOptions(config.logging),
@@ -81,9 +128,37 @@ export async function createGateway(
 
   // ── Plugins ──────────────────────────────────────────────────────────────
   await app.register(fastifyWebsocket);
+
+  // ── The name the gateway is called by ──────────────────────────────────
+  // Checked before CORS's hook (which answers a preflight in its own), after
+  // the WebSocket's (which marks an upgrade, so that a refused one has its
+  // socket closed), on every request, public routes and the WebSocket's upgrade
+  // included (#221, ADR-0071): a page whose name was pointed at the
+  // gateway's address is still refused under its own name.
+  const hostNames = configuredHostNames(config.host, config.allowedHosts);
+  app.addHook("onRequest", async (request, reply) => {
+    // A request injected by the gateway's own code or tests (`app.inject`)
+    // came over no socket, and names `localhost:80`: its port is not held to
+    // the bound one. Anything from the network came over a socket.
+    const address = app.server.listening && request.raw.socket instanceof Socket ? app.server.address() : null;
+    const port = address && typeof address === "object" ? address.port : null;
+    if (hostAllowed(request.headers.host, { configured: hostNames, port })) return;
+    request.log.info({ refused: { statusCode: 403, reason: "UNKNOWN_HOST" } }, "Request refused");
+    const refusal = new GatewayError({
+      code: ErrorCode.FORBIDDEN,
+      message: "This gateway does not answer under that name: call it by a loopback name at its port, or one its configuration lists in allowedHosts.",
+      details: { reason: "UNKNOWN_HOST" },
+    });
+    return reply.status(403).send(refusal.toJSON());
+  });
+
   await app.register(fastifyCors, {
     origin: config.allowedOrigins.length > 0 ? config.allowedOrigins : ["http://localhost:5173", "http://localhost:5199"],
     credentials: false,
+    // The headers a file's read or write says what it is by (#230): a page of
+    // another origin reads only those named here, and could not tell a
+    // file's revision, its time, or which bytes of it a range brought.
+    exposedHeaders: [...EXPOSED_HEADERS],
   });
 
   // ── Logging ──────────────────────────────────────────────────────────────
@@ -113,11 +188,12 @@ export async function createGateway(
   // it matches the `.gateway-token` convention — this only adds the same
   // override the CLI already honours.
   const operatorKeyFile = process.env[OPERATOR_KEY_ENV] || config.operatorKey.file;
-  // /library/ is served without authentication (avg-qr4.3 final review, M6):
-  // a credential file inside it is one unauthenticated GET from anyone who
-  // can reach the port — and from Pi, which is pointed at the library. The
-  // mount also denies dotfiles, but a key named `operator-key` is not one.
-  // Checked BEFORE resolving the operator key, which would create the file.
+  // A credential file inside the library (avg-qr4.3 final review, M6) is
+  // one GET from whoever may read the library's files: the agent, which
+  // holds the token and so can sign any path of it (#221), and Pi, which is
+  // pointed at the library. The mount also refuses dot files, but a key
+  // named `operator-key` is not one. Checked BEFORE resolving the operator
+  // key, which would create the file.
   refuseInsideLibrary(libraryRoot, [
     ...(config.token.preShared ? [] : [{ what: "token file", file: config.token.file }]),
     { what: "operator key file", file: operatorKeyFile },
@@ -126,7 +202,10 @@ export async function createGateway(
   const authMiddleware = createAuthMiddleware(token, operatorKey, config.token.allowDevToken);
 
   const PUBLIC_PATHS = new Set(["/health", "/openapi.json", "/ws"]);
-  const PUBLIC_PREFIXES = ["/library/"];
+  // The library's files take a signed address beside the Authorization
+  // header (#221, ADR-0071): the mount checks either itself, in
+  // routes/library.ts. It is no longer public.
+  const OWN_CREDENTIAL_PREFIXES = ["/library/"];
 
   // Global preHandler: all routes require auth except public paths.
   // This is more reliable than onRoute which has ordering issues with plugins.
@@ -135,8 +214,8 @@ export async function createGateway(
     if (request.method === "OPTIONS") return;
 
     const url = request.url.split("?")[0]!;
-    if (PUBLIC_PATHS.has(url) || PUBLIC_PREFIXES.some((p) => url.startsWith(p))) {
-      return; // public endpoint
+    if (PUBLIC_PATHS.has(url) || OWN_CREDENTIAL_PREFIXES.some((p) => url.startsWith(p))) {
+      return; // public, or checked by the route itself
     }
     await authMiddleware(request, reply);
   });
@@ -170,14 +249,31 @@ export async function createGateway(
   // The agents reach this gateway with its own token: the folders they start
   // in hold none, and a .env may hold an old one (#118).
   const gateway = { url: agentGatewayUrl(config.host, config.port), token };
-  const piManager: AgentSessionManager = agentBackendFrom() === "claude"
-    ? new ClaudeSessionManager({ libraryRoot, bus: events.bus, gateway })
-    : new PiProcessManager({ libraryRoot, bus: events.bus, gateway });
+  /** The address this gateway wrote to the address file, removed when it stops. */
+  let writtenAddress: string | null = null;
+  const piManager: AgentSessionManager = options.agent
+    ? options.agent({ libraryRoot, bus: events.bus, gateway })
+    : agentBackendFrom() === "claude"
+      ? new ClaudeSessionManager({ libraryRoot, bus: events.bus, gateway })
+      : new PiProcessManager({ libraryRoot, bus: events.bus, gateway });
+
+  // Each unit's session with the agent is kept in the unit's folder
+  // (ADR-0064), fed from what the manager publishes, whether or not a client
+  // is connected; each entry, once written, is said on the event stream.
+  const sessionRecord = new SessionRecord({
+    root: libraryRoot,
+    warn: (message) => app.log.warn(message),
+    onAppend: (ref, entry) => events.bus.publish(createEvent("pi", "session-entry", { entry }, unitKeyOf(ref))),
+  });
+  const sessionFeed = new SessionFeed(sessionRecord, (message) => app.log.warn(message)).attach(events.bus);
   piManager.start();
 
   // ── Adapter bridge health ──────────────────────────────────────────────
   const { AdapterBridge } = await import("./rpc/adapter-bridge.js");
-  const adapterBridge = new AdapterBridge();
+  // The .env the agent reads keys from: what /health and GET /api/keys read
+  // to say which keys it has (#238).
+  const keysEnvFile = options.keys?.envFile ?? (() => agentEnvFile(process.env, resolveRepoRoot(), libraryRoot));
+  const adapterBridge = new AdapterBridge(undefined, undefined, keysEnvFile);
 
   // ── Routes ───────────────────────────────────────────────────────────────
   // Pick workspace service: the real filesystem when this gateway was pointed
@@ -191,10 +287,14 @@ export async function createGateway(
   // a claim leased and journaled into another. See the comment on
   // `registerRoutes`' `libraryRoot` parameter — this class of failure has
   // already cost this project an episode.
+  //
+  // The fixture's canned answers do not meet the library's schemas (ADR-0063),
+  // and this cast is the one place that lets them through: see
+  // workspace/fixture-service.ts.
   const ws: WorkspaceService = workspace ?? (
     configuredLibrary !== "."
       ? new FileSystemWorkspaceService([libraryRoot])
-      : new FixtureWorkspaceService()
+      : new FixtureWorkspaceService() as unknown as WorkspaceService
   );
 
   // ── Pipeline runtime client ──────────────────────────────────────────────
@@ -210,16 +310,46 @@ export async function createGateway(
   publisher.start(watcher);
   // A cut or a journal written by another process (the agent, the CLI) is
   // said on the event stream too: see events/production-watch.ts.
-  const { ProductionWatch } = await import("./events/production-watch.js");
+  const { ProductionWatch, unitsWithJournal } = await import("./events/production-watch.js");
+  const pipelineOf = async (ref: { channel: string; series: string; episode: string }) => {
+    const pipeline = (await ws.getEpisode(ref.channel, ref.series, ref.episode))?.pipeline;
+    return typeof pipeline === "string" && pipeline.length > 0 ? pipeline : undefined;
+  };
   const productionWatch = new ProductionWatch({
     bus: events.bus,
     root: libraryRoot,
     publisher,
-    pipelineOf: async (ref) => {
-      const pipeline = (await ws.getEpisode(ref.channel, ref.series, ref.episode))?.pipeline;
-      return typeof pipeline === "string" && pipeline.length > 0 ? pipeline : undefined;
-    },
+    pipelineOf,
   }).start();
+  // What each unit's stages are now, read once in the background: the first
+  // change of a unit after the start is compared with it, and a unit made
+  // since has its first states said (#236).
+  void publisher.prime(unitsWithJournal(libraryRoot), pipelineOf).catch(() => { /* a unit that cannot be read is read when it changes */ });
+  // Each line appended to a unit's journal after the start, whoever wrote
+  // it, is said once as `journal.appended` (#228): see events/journal-feed.ts.
+  const { JournalFeed } = await import("./events/journal-feed.js");
+  const journalFeed = new JournalFeed({ bus: events.bus, root: libraryRoot, warn: (message) => app.log.warn(message) }).start();
+  void journalFeed.prime(unitsWithJournal(libraryRoot));
+
+  // A library made before #253 may keep a pipeline where none is read any
+  // more (an episode's own folder, a loose YAML): its unit would read
+  // "pipeline not found", or a built-in of the same id, with nothing saying
+  // why. Said once, at the start, with the folder to move it to.
+  const { misplacedPipelines, misplacedPipelineWarnings, agentClaimMaxTtl } = await import("@studio/runtime");
+  // The bound on a claim taken for the agent (#216): a value that is not a
+  // length is said once, here, and the default used by every claim.
+  const claimBound = agentClaimMaxTtl(process.env.AVG_AGENT_CLAIM_MAX_TTL_MS);
+  if (claimBound.warning) app.log.warn(claimBound.warning);
+  const misplaced = misplacedPipelines(libraryRoot)
+    .then((found) => {
+      const warnings = misplacedPipelineWarnings(found);
+      for (const warning of warnings) app.log.warn(warning);
+      return warnings;
+    })
+    .catch((error: unknown) => {
+      app.log.warn(`the library's pipeline manifests could not be checked: ${error instanceof Error ? error.message : String(error)}`);
+      return [] as string[];
+    });
 
   // ── Serve library assets as static files ─────────────────────────────
   // Uploads are capped so a stray request cannot fill the library's disk.
@@ -227,21 +357,18 @@ export async function createGateway(
     limits: { fileSize: 512 * 1024 * 1024, files: 20 },
   });
 
-  await app.register(fastifyStatic, {
+  // The library's files, to a signed address or the Authorization header
+  // (#221, ADR-0071). @fastify/static only sends the file the mount has
+  // checked: it serves no route of its own.
+  await app.register(fastifyStatic, { root: libraryRoot, serve: false });
+  registerLibraryMount(app, {
     root: libraryRoot,
-    prefix: "/library/",
-    decorateReply: false,
-    maxAge: 0,  // Disable browser caching — assets regenerate frequently
-    // This mount is public. A dotfile — `.gateway-token`, `.operator-key`,
-    // `.env` — is never media the studio shows, and serving one handed a
-    // credential to anything that could reach the port (avg-qr4.3 final
-    // review, M6). `ignore` answers 404 — covering dot directories too —
-    // rather than `deny`'s 403, which confirms the file exists and logs an
-    // unhandled error for every probe.
-    dotfiles: "ignore",
+    signer: createLibrarySigner(token),
+    principalOf: createCredentialMatcher(token, operatorKey, config.token.allowDevToken),
   });
 
   registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager);
+  registerProviderKeyRoutes(app, { ...options.keys, envFile: keysEnvFile });
   registerEditorRoutes(app, {
     root: libraryRoot,
     bus: events.bus,
@@ -258,7 +385,7 @@ export async function createGateway(
     ["series", "/api/channels/:channel/series/:series"],
     ["episode", "/api/channels/:channel/series/:series/episodes/:episode"],
   ] as const) {
-    registerWorkspaceFileRoutes(app, { root: libraryRoot, level, prefix });
+    registerWorkspaceFileRoutes(app, { root: libraryRoot, level, prefix, bus: events.bus });
     // Music written as code, at the same levels (ADR-0053).
     registerMusicRoutes(app, { root: libraryRoot, level, prefix });
   }
@@ -277,6 +404,8 @@ export async function createGateway(
     root: libraryRoot,
     bus: events.bus,
   });
+  // A unit's session with the agent: read it, send a message, stop a turn.
+  registerAgentSessionRoutes(app, { root: libraryRoot, manager: piManager, record: sessionRecord });
   registerOpenApiRoute(app);
 
   // ── Ready ────────────────────────────────────────────────────────────────
@@ -288,6 +417,7 @@ export async function createGateway(
     token,
     events,
     runtime,
+    misplacedPipelines: misplaced,
     start: async () => {
       await watcher.start();
       const addr = await app.listen({
@@ -295,18 +425,80 @@ export async function createGateway(
         port: config.port,
       });
       app.log.info(`File watcher started on ${libraryRoot}`);
+      // The agents are given the port the gateway bound, which port 0 leaves
+      // to the system: they were told port 0 (#203). The managers hold this
+      // object, and read it when they start an agent.
+      gateway.url = agentGatewayUrl(config.host, boundPort(app));
+      if (config.addressFile) {
+        try {
+          writeAddressFile(config.addressFile, gateway.url);
+        } catch (err) {
+          // A program that waits for the file would wait for good, and the
+          // port would be held by a gateway nobody can find: it does not
+          // start. What start() started is stopped, and the error said.
+          await watcher.stop();
+          await app.close();
+          throw err;
+        }
+        writtenAddress = gateway.url;
+      }
       return addr;
     },
     stop: async () => {
       productionWatch.close();
+      journalFeed.close();
       publisher.stop();
       // Shut down Pi sessions before the gateway goes away, or they outlive it
       // holding episode leases with nothing left to talk to.
       await piManager.stop();
+      // What the sessions said as they closed is written before the gateway goes.
+      await sessionRecord.close();
+      sessionFeed.detach(events.bus);
       await watcher.stop();
+      // The event streams are ended first: the server closes only once every
+      // connection has, and a listener would hold it open.
+      await events.end();
       await app.close();
+      if (config.addressFile && writtenAddress) removeAddressFile(config.addressFile, writtenAddress);
+      writtenAddress = null;
     },
   };
+}
+
+/** The port the gateway's server is bound to. */
+function boundPort(app: { server: { address(): unknown } }): number {
+  const address = app.server.address();
+  if (address && typeof address === "object" && "port" in address && typeof address.port === "number") return address.port;
+  throw new Error("The gateway is not listening on a port");
+}
+
+/**
+ * Writes the gateway's address where the configuration says (#203): to a
+ * file beside it first, owner-only, renamed over the old one, so a reader
+ * finds the whole address or the one before it, never a part.
+ */
+function writeAddressFile(file: string, address: string): void {
+  const absolute = path.resolve(file);
+  mkdirSync(path.dirname(absolute), { recursive: true });
+  const partial = `${absolute}.${process.pid}.partial`;
+  try {
+    writeFileSync(partial, address, { mode: 0o600 });
+    // The mode is given when the file is made, and not by a umask.
+    chmodSync(partial, 0o600);
+    renameSync(partial, absolute);
+  } catch (err) {
+    rmSync(partial, { force: true });
+    throw err;
+  }
+}
+
+/** Removes the address file, unless another gateway has written its own address there since. */
+function removeAddressFile(file: string, address: string): void {
+  try {
+    if (readFileSync(file, "utf-8") === address) unlinkSync(file);
+  } catch {
+    // Already gone: nothing to remove.
+  }
 }
 
 /**
@@ -333,7 +525,7 @@ function refuseInsideLibrary(libraryRoot: string, files: { what: string; file: s
     if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
       throw new Error(
         `Refusing to start: the ${what} "${path.resolve(file)}" is inside the library root "${libraryRoot}", ` +
-        `which /library/ serves without authentication. Move it outside the library.`,
+        `whose files /library/ serves to the agent's token. Move it outside the library.`,
       );
     }
   }

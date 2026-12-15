@@ -92,8 +92,10 @@ function toTsType(schema, context, required = true) {
     const resolved = resolveRef(schema.$ref, context.schemaName);
     if (!resolved) return "unknown";
     if (resolved.external) {
-      // Add to imports
+      // Add to imports: the schema, and the one definition taken from it
       context.imports.add(resolved.schemaName);
+      if (!context.usedDefs.has(resolved.schemaName)) context.usedDefs.set(resolved.schemaName, new Set());
+      context.usedDefs.get(resolved.schemaName).add(resolved.defName);
       return resolved.defName;
     }
     return resolved.defName;
@@ -278,28 +280,17 @@ function generateBindings(outputPath) {
       lines.push(generateInterface(defName, defSchema, { ...context }));
     }
 
-    // Prepending imports (we need to figure out exact imports — simplify:
-    // just import everything from external schemas that are referenced)
+    // Import, from each schema referenced, the definitions its $refs name and
+    // only those: a name merely written in this file (a description, a
+    // definition of its own) is no import, nor are two schemas' same-named
+    // definitions both imported.
     const imports = [];
     const externalRefs = [...context.imports].filter((s) => s !== name);
     for (const ext of externalRefs) {
-      // Find all defs referenced from this external schema
-      // For simplicity, we'll just import the whole module
-      // Actually, let's scan the generated lines for references to external defs
-      const extSchema = schemas[ext];
-      if (!extSchema) continue;
-      const extDefs = Object.keys(extSchema.schema.$defs ?? {});
-      // Only import defs that are actually used
-      const usedInFile = [];
-      for (const extDef of extDefs) {
-        // Quick check: is this def name referenced anywhere in our generated lines?
-        const allText = lines.join("\n");
-        // Use word boundary check to avoid partial matches
-        const re = new RegExp(`\\b${extDef}\\b`);
-        if (re.test(allText)) {
-          usedInFile.push(extDef);
-        }
-      }
+      if (!schemas[ext]) continue;
+      const extDefs = Object.keys(schemas[ext].schema.$defs ?? {});
+      const used = context.usedDefs.get(ext) ?? new Set();
+      const usedInFile = extDefs.filter((d) => used.has(d));
       if (usedInFile.length > 0) {
         imports.push(`import type { ${usedInFile.join(", ")} } from "./${ext}";`);
       }

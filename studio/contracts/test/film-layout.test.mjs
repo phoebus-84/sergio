@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   projectKind, unitLevel, parentUnit, channelPath, seriesContainerPath, seriesPath, episodesContainerPath,
-  episodePath, filmPath, scenePath, shotPath, workspacePath, sourcePath, SELF, FILM_MANIFEST,
+  episodePath, filmPath, scenePath, shotPath, workspacePath, sourcePath, SELF, FILM_MANIFEST, UnitNameError,
 } from "../src/layout.mjs";
 import { librarySegments, libraryUrlPath } from "../src/library-url.mjs";
 
@@ -54,6 +54,9 @@ describe("a film in the library (ADR-0050)", () => {
 
   it("refuses a shot outside a scene", () => {
     assert.throws(() => episodePath(root, "tide", SELF, "020-wave"), /inside a scene/);
+    // A RangeError still, and one a caller can tell from a fault (#233).
+    assert.throws(() => episodePath(root, "tide", SELF, "020-wave"), (error) =>
+      error instanceof RangeError && error instanceof UnitNameError && error.code === "SHOT_OUTSIDE_SCENE");
   });
 
   it("names each unit's parent", () => {

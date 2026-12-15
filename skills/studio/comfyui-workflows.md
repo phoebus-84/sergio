@@ -1,6 +1,6 @@
 ---
 name: comfyui-workflows
-version: "0.1.0"
+version: "0.2.0"
 description: Make pictures, edits, clips and music with the ComfyUI workflows on the operator's own GPU server — when to use them rather than the paid generators or Codex images, how to run one into an episode or a film unit with its receipt, where what it made goes next, and how an operator adds a workflow of their own
 inputs:
   - name: need
@@ -86,6 +86,22 @@ input files by hash, the seeds, the models named, the server's version,
 `$0`, and the GPU time, which also goes to an episode's or film unit's
 journal.
 
+## Several runs, another machine
+
+- `batch: [{ name, inputs, workflow?, folder? }, …]` sends several runs in
+  one call; every run is checked before the first starts.
+- `machine` names where: a fixed workstation of the machines file with the
+  `comfyui` role (free, as the usual server), or — **only when the operator
+  asks** — a rented machine with that role. Then one machine is started for
+  the whole batch, the estimate reserved in the unit's budget first, ComfyUI
+  installed with only the models the batch's workflows declare, the runs
+  queued so the GPU stays full, each result written with its receipt
+  (`rented`: machine, lease, price) as it comes back, and the machine deleted
+  after, its cost in the ledger. Gather the whole batch first: a start costs
+  ~5 minutes. The `rented-machines` skill has the prices.
+- Without `machine`, the unit's `executors.comfyui` (series, channel, then
+  `.render/executors.json`) decides, else the usual server.
+
 ## Where it goes next
 
 | Made | Next |
@@ -146,7 +162,17 @@ name, and the listing says so.
   (`"vae": { "type": "model", "default": "ae.safetensors" }`, and
   `"vae_name": "{{vae}}"` in the graph), and name the loader's node and
   input in `requires.models`; `folder` is where the file goes under
-  `models/`. The probe checks the server lists it. Nothing downloads it.
+  `models/`. The probe checks the server lists it. Nothing downloads it on
+  the operator's server.
+- For a rented machine (installed from nothing): each model's `url` (an
+  https link to the exact file, e.g. Hugging Face's `resolve/main/...`) and
+  its `sha256`; each pack as `{ "name", "repo", "ref" }` (a git https
+  repository and its full 40-hex commit, never a tag or branch: `git
+  ls-remote <repo>` gives it); extra Python packages in `pip`; and
+  `rented: { "job"?, "secondsPerRun"?, "gpuMemoryGb"?, "notes"? }`, a first
+  guess for the estimate and what a machine needs to know (for Wan Animate:
+  DWPose with its torchscript models, which need no onnxruntime-gpu).
+  Without a url for every model a workflow cannot run on a rented machine.
 - `verifiedOn`: once it has run well on the server, when and where
   (`"ComfyUI 0.3.75, RTX 4090, 2026-11-20"`).
 
@@ -161,7 +187,8 @@ the missing nodes.
 ## Never
 
 - Never present a workflow's output as checked when it was not looked at.
-- Never download a model or install a custom node on the operator's server.
+- Never download a model or install a custom node on the operator's server
+  (a rented machine installs what its batch declares, by itself).
 - Never write over a generated file, or edit one in place: run again.
 - Never put the server's address in a file of the library or the code, and
   never open a tunnel to it by hand: the tools find it (`AVG_COMFYUI_URL`,

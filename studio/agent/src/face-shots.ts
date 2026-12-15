@@ -51,6 +51,13 @@ export function noFace(who: string): Error {
   return new Error(`${who} has no face to say it with: make one (pva_make_face), then release it with the rig (pva_release_model, face) or give its folder as \`face\``);
 }
 
+/** A direction the eyes look in, by its name: one the faces know, or a refusal that names them. */
+export function directionOf(looks: string): readonly [number, number] {
+  const direction = Object.hasOwn(DIRECTIONS, looks) ? DIRECTIONS[looks] : undefined;
+  if (!direction) throw new Error(`looks is one of: ${Object.keys(DIRECTIONS).join(", ")}: ${JSON.stringify(looks)} is none of them`);
+  return direction;
+}
+
 /** A face at rest: a feeling ("happy" or "happy:0.8") and a look in a direction. */
 export function restOf(feels?: string, looks?: string): FaceFrame {
   // "happy", "happy:0.8" or "happy@0:0.8": one feeling, at rest.
@@ -58,7 +65,7 @@ export function restOf(feels?: string, looks?: string): FaceFrame {
   if (feels && !said) throw new Error(`a face at rest shows one feeling, as "happy" or "happy:0.8": ${JSON.stringify(feels)}`);
   const feeling = said ? parseFeels(`${said[1]}@0${said[2] ? `:${said[2]}` : ""}`, 1)[0] : undefined;
   const rest = restFrame(feeling ? { name: feeling.name, intensity: feeling.intensity } : undefined);
-  const direction = looks !== undefined ? DIRECTIONS[looks] : undefined;
+  const direction = looks !== undefined ? directionOf(looks) : undefined;
   if (direction) rest.gaze = { x: direction[0], y: direction[1] };
   return rest;
 }
@@ -121,12 +128,21 @@ export function syncWords(take: string, sync: SyncReport): string {
     (sync.silencesShut !== null ? `; silences shut ${Math.round(sync.silencesShut * 100)}%` : "");
 }
 
-/** The takes laid on one track as long as the shot, each at its moment: a WAV. */
+/** Under this share of full scale, lines said over each other are held, so their sum is not cut flat. */
+export const SPEECH_CEILING = 0.98;
+
+/**
+ * The takes laid on one track as long as the shot, each at its moment: a WAV. Each keeps its own
+ * level; where two are said over each other and their sum would pass full scale, a limiter holds it
+ * under SPEECH_CEILING. Lines that do not meet, and peak under it, come out as they went in.
+ */
 export async function speechTrack(lines: { audio: string; at: number }[], seconds: number, out: string, signal?: AbortSignal): Promise<void> {
   const ffmpeg = process.env.FFMPEG_BIN ?? "ffmpeg";
   const inputs = lines.flatMap((line) => ["-i", line.audio]);
   const delayed = lines.map((line, i) => `[${i}:a]adelay=${Math.round(line.at * 1000)}:all=1[a${i}]`);
-  const mix = lines.length > 1 ? `${lines.map((_, i) => `[a${i}]`).join("")}amix=inputs=${lines.length}:normalize=0,apad[out]` : "[a0]apad[out]";
+  const mix = lines.length > 1
+    ? `${lines.map((_, i) => `[a${i}]`).join("")}amix=inputs=${lines.length}:normalize=0,alimiter=limit=${SPEECH_CEILING}:level=0:latency=1,apad[out]`
+    : "[a0]apad[out]";
   const args = ["-y", "-loglevel", "error", ...inputs, "-filter_complex", [...delayed, mix].join(";"), "-map", "[out]", "-t", seconds.toFixed(3), "-c:a", "pcm_s16le", out];
   await new Promise<void>((resolve, reject) => {
     const child = spawn(ffmpeg, args, { stdio: ["ignore", "ignore", "pipe"], ...(signal ? { signal } : {}) });

@@ -60,7 +60,8 @@ export function attemptsSinceLastSuccess(instance: StageInstance): StageAttempt[
       break;
     }
   }
-  return instance.attempts.slice(lastSuccess + 1);
+  // A claim given back (#237) is not a failure: it is passed over.
+  return instance.attempts.slice(lastSuccess + 1).filter((a) => a.outcome !== "released");
 }
 
 /**

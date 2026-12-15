@@ -1,0 +1,90 @@
+/**
+ * TypeScript bindings generated from gateway-info.schema.json
+ * Schema: https://schemas.studio.video/v1alpha1/gateway-info.schema.json
+ * Auto-generated — do not edit directly.
+ */
+
+export interface EngineVersion {
+  /** The release, as the repository's package.json says it. */
+  version: string;
+  /** The commit it was built from, when the engine package's manifest or git can say; null otherwise. */
+  commit: string | null;
+}
+
+export interface AgentRun {
+  backend: "pi" | "claude";
+  /** Its name as people read it. */
+  label: string;
+}
+
+export interface GatewayInfo {
+  service: "sergio-gateway";
+  /** The version of the gateway's API, the one at the top of its API.md. Not the release of Sergio: that is `engine`. */
+  version: string;
+  engine: EngineVersion;
+  /** The version of @studio/contracts the gateway runs with: a client compares it with the version it was built against, by the package's compatibility policy (ADR-0062). */
+  contracts: string;
+  docs: "/docs";
+  health: "/health";
+  openapi: "/openapi.json";
+  ws: "/ws";
+  /** The libraries the gateway serves, as real paths on the machine it runs on. */
+  libraryRoots: string[];
+  /** The agent the gateway runs; null when it runs none. */
+  agent: AgentRun | null;
+}
+
+export type ReadinessState = "ready" | "degraded" | "down" | "unknown";
+
+export interface ComponentHealth {
+  status: ReadinessState;
+  /** Why, for a person to read. Absent when there is nothing to say (the gateway itself, which answers). */
+  detail?: string;
+  lastChecked: string;
+}
+
+export interface HealthReport {
+  /** `unhealthy` when a part is `down`; `healthy` otherwise, `unknown` and `degraded` parts included. */
+  overall: "healthy" | "unhealthy";
+  timestamp: string;
+  gateway: ComponentHealth;
+  /** The pipeline runtime: `ready` when it answers, its detail naming its release and what its doctor finds in the library. */
+  runtime: ComponentHealth;
+  /** The agent the gateway runs. */
+  pi: ComponentHealth;
+  /** The providers the stages call: fal, the speech worker, ffmpeg. Of fal it says whether its key is set, never whether fal accepts it: /health sends no key anywhere (#238); POST /api/keys/fal/check asks. */
+  adapter: ComponentHealth;
+}
+
+export interface ProviderKey {
+  /** The environment variable. */
+  name: string;
+  /** Whose key it is. */
+  provider: string;
+  /** What the engine does with it, for a person to read. */
+  purpose: string;
+  /** Whether the agent the gateway starts has the key, not empty: in the gateway's environment, which the agent inherits, or, for a key the agent also reads from a file (ENV_FILE_KEY_NAMES), in the .env SERGIO_ENV_FILE names (the checkout's, else the library's), read as the agent reads it. */
+  set: boolean;
+  /** Where the agent finds the key: its environment, which it reads first, or the .env file; null when it is not set. */
+  source: "environment" | "env-file" | null;
+  /** Whether POST /api/keys/{provider}/check can ask the provider whether it accepts the key: true only for a provider with a request that checks a key without doing work. */
+  checkable: boolean;
+}
+
+export interface ProviderKeys {
+  keys: ProviderKey[];
+}
+
+export interface ProviderKeyCheck {
+  provider: string;
+  /** The name of the key that was checked; null when none of the provider's keys is set, or when nothing was checked. */
+  key: string | null;
+  /** `accepted`: the provider took the key. `refused`: it does not know it. `account`: it knows it but refuses to work for it (a locked account, no balance). `unset`: no key to check. `unreachable`: the provider did not answer, or answered something else; not kept. `uncheckable`: the provider offers no request that checks a key without doing work, so nothing can be said and nothing was sent. */
+  result: "accepted" | "refused" | "account" | "unset" | "unreachable" | "uncheckable";
+  /** Why, for a person to read: the provider's own words when it gave some. Never the key. */
+  detail: string;
+  /** When the provider was asked; null when it was not. */
+  checkedAt: string | null;
+  /** Until when this result is answered without asking again; null when it is not kept. */
+  keptUntil: string | null;
+}

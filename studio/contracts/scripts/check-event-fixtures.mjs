@@ -33,6 +33,10 @@ const validFixtures = [
   "fixtures/event/valid/artifact-created.json",
   "fixtures/event/valid/approval-requested.json",
   "fixtures/event/valid/deliverable-changed.json",
+  // What a person or the agent edited through the gateway (ADR-0070, #229).
+  "fixtures/event/valid/cut-changed.json",
+  "fixtures/event/valid/file-changed.json",
+  "fixtures/event/valid/manifest-changed.json",
 ];
 
 for (const fixturePath of validFixtures) {
@@ -50,6 +54,9 @@ for (const fixturePath of validFixtures) {
 const invalidFixtures = [
   "fixtures/event/invalid/unknown-type.json",
   "fixtures/event/invalid/missing-actor.json",
+  "fixtures/event/invalid/cut-changed-without-origin.json",
+  "fixtures/event/invalid/file-changed-renamed.json",
+  "fixtures/event/invalid/manifest-changed-no-keys.json",
 ];
 
 for (const fixturePath of invalidFixtures) {

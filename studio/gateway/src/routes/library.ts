@@ -1,0 +1,198 @@
+// The library's files under /library/, to whoever carries a credential
+// (ADR-0071, #221).
+//
+// The mount was public: anything that reached the port read every file of
+// every film, and a page of any site could put one in an <img> or a <video>.
+// A request now carries one of:
+//
+// - a signature in the address, for one path and a short time
+//   (`?exp=<unix seconds>&sig=<signature>`), made by `POST
+//   /api/library/signatures` or by a client that holds the token;
+// - the token or the operator's key in the `Authorization` header, as every
+//   other route takes it.
+//
+// The path checked is the path served: it is read from the address as sent,
+// decoded once (contracts' `canonicalLibraryPath`), and the file served is
+// the one under the library with exactly those names, refused when a link
+// leads out of the library or through a dot file, or when the disk found it
+// under another case.
+
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { promises as fsp } from "node:fs";
+import * as path from "node:path";
+import {
+  LIBRARY_SIGNATURE_DEFAULT_LIFE_SECONDS,
+  LIBRARY_SIGNATURE_MAX_LIFE_SECONDS,
+  canonicalLibraryPath,
+} from "@studio/contracts/src/library-signature.mjs";
+import type { LibrarySignatures } from "@studio/contracts/bindings/ts/library-answers.ts";
+import { ErrorCode, GatewayError } from "../errors/index.js";
+import type { LibrarySigner } from "../auth/library-signature.js";
+
+/** The most paths one request may ask to be signed. */
+export const MAX_PATHS_PER_SIGNING = 1000;
+
+export interface LibraryMountOptions {
+  root: string;
+  signer: LibrarySigner;
+  /** The principal an Authorization header's value is, or undefined (auth/middleware.ts). */
+  principalOf: (authorization: string) => "operator" | "agent" | undefined;
+  /** The clock, in Unix seconds; tests give their own. */
+  now?: () => number;
+}
+
+/** What the file system is asked: real paths and a folder's names. Tests give a disk that folds case. */
+export interface MountFs {
+  realpath(file: string): Promise<string>;
+  readdir(dir: string): Promise<string[]>;
+  stat(file: string): Promise<{ isFile(): boolean }>;
+}
+
+const nodeFs: MountFs = {
+  realpath: (file) => fsp.realpath(file),
+  readdir: (dir) => fsp.readdir(dir),
+  stat: (file) => fsp.stat(file),
+};
+
+/**
+ * A 4xx in the gateway's envelope, said to the log as a refusal (as the
+ * error handler says a plugin's), never as a fault: a probe of the mount is
+ * not an error of the gateway. The address is not logged here: the request's
+ * own line has it, with the signature hidden (logging/index.ts).
+ */
+function refusal(request: FastifyRequest, statusCode: 401 | 403 | 404, message: string, reason?: string): GatewayError {
+  const code = statusCode === 401 ? ErrorCode.UNAUTHORIZED : statusCode === 403 ? ErrorCode.FORBIDDEN : ErrorCode.NOT_FOUND;
+  request.log.info({ refused: { statusCode, ...(reason ? { reason } : {}) } }, "Request refused");
+  return new GatewayError({ code, message, statusCode, ...(reason ? { details: { reason } } : {}) });
+}
+
+/**
+ * The file under `root` named by `segments`, as a path relative to the
+ * library's real root, or null when none may be served: not there, not a
+ * file, a dot file or one reached through a dot folder, one a link takes out
+ * of the library or to a dot file, or one the disk found under another case
+ * than the one asked (a disk that folds case would otherwise serve
+ * `RENDER.MP4` for a signature of `RENDER.MP4` from a file named
+ * `render.mp4`, which is the path signed only by accident).
+ */
+export async function servedFile(root: string, segments: readonly string[], fs: MountFs = nodeFs): Promise<{ realRoot: string; relative: string } | null> {
+  if (segments.length === 0 || segments.some((s) => s.startsWith("."))) return null;
+  let realRoot: string;
+  let real: string;
+  try {
+    realRoot = await fs.realpath(root);
+    real = await fs.realpath(path.join(realRoot, ...segments));
+  } catch {
+    return null;
+  }
+  const relative = path.relative(realRoot, real);
+  if (relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) return null;
+  const parts = relative.split(path.sep);
+  if (parts.some((p) => p.startsWith(".") || p === "")) return null;
+  if (parts.join("/") !== segments.join("/")) {
+    // A link inside the library, or a disk that found the name under
+    // another case: each name asked must be one its folder holds, as written.
+    for (let i = 0; i < segments.length; i++) {
+      let names: string[];
+      try {
+        names = await fs.readdir(path.join(realRoot, ...segments.slice(0, i)));
+      } catch {
+        return null;
+      }
+      if (!names.includes(segments[i]!)) return null;
+    }
+  }
+  try {
+    if (!(await fs.stat(real)).isFile()) return null;
+  } catch {
+    return null;
+  }
+  return { realRoot, relative };
+}
+
+/** The one value of `name` in a query, or null when it is absent or given more than once. */
+function single(query: URLSearchParams, name: string): string | null {
+  const values = query.getAll(name);
+  return values.length === 1 ? values[0]! : null;
+}
+
+export function registerLibraryMount(app: FastifyInstance, options: LibraryMountOptions, fs: MountFs = nodeFs): void {
+  const now = options.now ?? (() => Math.floor(Date.now() / 1000));
+
+  const serve = async (request: FastifyRequest, reply: FastifyReply) => {
+    // The address as sent: the router's own reading of it is not what the
+    // signature is checked against.
+    const url = request.raw.url ?? request.url;
+    const mark = url.indexOf("?");
+    const pathPart = mark === -1 ? url : url.slice(0, mark);
+    const canonical = canonicalLibraryPath(pathPart);
+    if (!canonical) throw refusal(request, 403, "Not a path the library serves: a path under /library/ without `..`, `.`, an empty name, or a slash or backslash inside a name.");
+
+    const authorization = request.headers.authorization;
+    if (authorization) {
+      const principal = options.principalOf(authorization);
+      if (!principal) throw refusal(request, 401, "Invalid bearer token.");
+      request.isAuthenticated = true;
+      request.principal = principal;
+    } else {
+      const query = new URLSearchParams(mark === -1 ? "" : url.slice(mark + 1));
+      const exp = single(query, "exp");
+      const sig = single(query, "sig");
+      if (exp === null || sig === null) {
+        throw refusal(request, 401, "A library file needs a credential: a signed address (?exp=…&sig=…, from POST /api/library/signatures) or the Authorization header.");
+      }
+      const refused = options.signer.check(canonical, exp, sig, now());
+      if (refused) {
+        throw refusal(request, 403, refused === "SIGNATURE_EXPIRED"
+          ? "This address's signature has run out: sign the path again."
+          : refused === "SIGNATURE_TOO_LONG"
+            ? `This address's signature lives longer than a signature may (${LIBRARY_SIGNATURE_MAX_LIFE_SECONDS} s).`
+            : "This address's signature does not open this path.", refused);
+      }
+    }
+
+    const segments = canonical.slice("/library/".length).split("/");
+    const file = await servedFile(options.root, segments, fs);
+    if (!file) throw refusal(request, 404, "The requested resource was not found.");
+    return reply.sendFile(file.relative, file.realRoot, { maxAge: 0, dotfiles: "deny" });
+  };
+
+  app.get("/library/*", {
+    schema: {
+      description: "A file of the library, with ranges. Needs a signed address (`?exp=&sig=`, ADR-0071) or the Authorization header.",
+      tags: ["library"],
+    },
+  }, serve);
+
+  app.post<{ Body: { paths: string[]; life?: number } }>("/api/library/signatures", {
+    schema: {
+      description: "Signs library paths for a short time, for elements that cannot send a header: LibrarySignatures in library-answers.schema.json (ADR-0071).",
+      tags: ["library"],
+      body: {
+        type: "object",
+        additionalProperties: false,
+        required: ["paths"],
+        properties: {
+          paths: { type: "array", minItems: 1, maxItems: MAX_PATHS_PER_SIGNING, items: { type: "string" } },
+          life: { type: "integer", minimum: 1, maximum: LIBRARY_SIGNATURE_MAX_LIFE_SECONDS },
+        },
+      },
+    },
+  }, async (request): Promise<LibrarySignatures> => {
+    const { paths, life = LIBRARY_SIGNATURE_DEFAULT_LIFE_SECONDS } = request.body;
+    const canonical = paths.map((p) => canonicalLibraryPath(p));
+    const bad = canonical.findIndex((c) => c === null);
+    if (bad !== -1) {
+      throw new GatewayError({
+        code: ErrorCode.BAD_REQUEST,
+        message: `paths[${bad}] is not a path the library serves: a path under /library/ without \`..\`, \`.\`, an empty name, or a slash or backslash inside a name.`,
+        details: { index: bad },
+      });
+    }
+    const expires = now() + life;
+    return {
+      expires,
+      signed: paths.map((p, i) => ({ path: p, url: `${p}?exp=${expires}&sig=${options.signer.sign(canonical[i]!, expires)}` })),
+    } satisfies LibrarySignatures;
+  });
+}

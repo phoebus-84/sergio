@@ -238,6 +238,9 @@ describe.skipIf(!hasFfmpeg)("producing a film", () => {
     expect(frames(join(root, render.path))).toBe(150);
     expect(render.result!.loudness!.after!.integrated!).toBeCloseTo(-18, 0);
     expect(readPointer(root, film, "final")).toMatchObject({ renderId: render.renderId, frames: 150 });
+    // The pointer keeps the frame rate and size the render was made at (#245).
+    expect(render).toMatchObject({ fps: render.result!.fps, width: render.result!.width, height: render.result!.height });
+    expect(readPointer(root, film, "final")).toMatchObject({ fps: render.result!.fps, width: render.result!.width, height: render.result!.height });
     expect(readPointer(root, shore, "final")!.mix).toMatch(/\.mix\.wav$/);
     const report = JSON.parse(readFileSync(join(root, render.reportPath), "utf-8"));
     expect(report).toMatchObject({ kind: "CutRender", quality: "final", cut: { revision: 2 } });

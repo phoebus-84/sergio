@@ -183,10 +183,36 @@ describe("Logging – request URLs", () => {
     expect(logged).not.toContain("SECRET-OPERATOR-KEY");
   });
 
+  it("does not log the signature of a library address (#221)", async () => {
+    const { default: Fastify } = await import("fastify");
+    const { Writable } = await import("node:stream");
+    const { gatewayLoggerOptions } = await import("../src/logging/index.js");
+
+    const lines: string[] = [];
+    const stream = new Writable({
+      write(chunk, _enc, done) { lines.push(String(chunk)); done(); },
+    });
+    const app = Fastify({
+      logger: { ...gatewayLoggerOptions({ level: "info", pretty: false, redactSecrets: true }), stream },
+    });
+    app.get("/library/*", async () => "ok");
+    await app.ready();
+
+    await app.inject({ method: "GET", url: "/library/tide/a.mp4?exp=1767225600&sig=SIGNATURE-THAT-OPENS-A-FILE" });
+    await app.close();
+
+    const logged = lines.join("");
+    expect(logged).toContain("/library/tide/a.mp4?exp=1767225600&sig=");
+    expect(logged).not.toContain("SIGNATURE-THAT-OPENS-A-FILE");
+  });
+
   it("redactUrl replaces only the value of a token parameter", async () => {
     const { redactUrl } = await import("../src/logging/index.js");
     expect(redactUrl("/ws?token=abc")).toBe("/ws?token=[REDACTED]");
     expect(redactUrl("/events?x=1&TOKEN=abc#f")).toBe("/events?x=1&TOKEN=[REDACTED]#f");
     expect(redactUrl("/library/a.png")).toBe("/library/a.png");
+    expect(redactUrl("/library/a.png?exp=1&sig=abc")).toBe("/library/a.png?exp=1&sig=[REDACTED]");
+    expect(redactUrl("/library/a.png?SIG=abc&exp=1")).toBe("/library/a.png?SIG=[REDACTED]&exp=1");
+    expect(redactUrl("/library/design.png?x=1")).toBe("/library/design.png?x=1");
   });
 });

@@ -14,6 +14,8 @@ export interface StageLeased {
   holder: string;
   /** Present when an operator took the stage (avg-qr4.3). */
   attended?: true;
+  /** Present when the operator took an attended stage for the agent to perform (#216, ADR-0068): the agent's claim of the stage is answered with this lease, and the agent may complete or release it. Only beside attended. */
+  forAgent?: true;
 }
 
 export interface StageStarted {
@@ -91,6 +93,15 @@ export interface StageFailed {
   attemptNumber: number;
   error: string;
   retryable?: boolean;
+  durationMs?: number;
+}
+
+export interface StageReleased {
+  stageId: string;
+  leaseId: string;
+  attemptNumber: number;
+  /** Why it was given back, when the holder said. */
+  reason?: string;
   durationMs?: number;
 }
 

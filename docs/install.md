@@ -10,14 +10,25 @@ a **studio folder** of yours somewhere else: the checkout is where Sergio is
 developed, the studio folder is where it makes films. The agent in the studio
 folder is Sergio, with its tools and skills; a session in the checkout is not.
 
-| System | Status |
+| System | Install and first render |
 |---|---|
-| macOS on Apple Silicon | tried: where Sergio is made and used |
-| macOS on Intel | should work, not tried |
-| Linux (x86_64, arm64) | experimental: the tests run there, a whole production has not been made there yet |
-| Windows | not supported (WSL2 not tried) |
+| macOS, Apple Silicon | pass |
+| macOS, Intel | pass |
+| Windows x64, in Git Bash | pass |
+| Linux x64 and arm64 | pass |
+| Windows, in WSL2 | not measured |
 
-One line installs it:
+What the table measures: the *Install on each system* workflow
+([.github/workflows/install-systems.yml](https://github.com/phoebus-84/sergio/blob/main/.github/workflows/install-systems.yml))
+runs the one-line installer on GitHub's machines, then renders the first
+six-second title twice and checks it (`bun run demo:render`). On macOS,
+Linux x64 and Windows it does so both with Node and Bun already installed
+and with mise (on Windows, mise and FFmpeg from winget). It does not make a
+whole production: Blender, local speech and the generation services are not
+part of it.
+
+One line installs it (on Windows, in Git Bash, which comes with
+[Git for Windows](https://git-scm.com/downloads/win)):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/phoebus-84/sergio/main/install.sh | sh
@@ -137,6 +148,23 @@ deliberately destructive: every existing signed human decision then reads
 records read, under any key). See
 [Running the agent → The operator key](running.md#the-operator-key) for the
 full story, including `AVG_OPERATOR_KEY_FILE` and its default-path pitfall.
+
+### What the gateway shows to whoever reaches its port
+
+The gateway (the studio's backend, `sergio gateway`) listens on loopback
+unless its configuration says otherwise. To anything that reaches its port
+it answers `/health` and `/openapi.json` without a credential; everything
+else needs its token or the operator key. A file of the library is served
+only to an address signed with the token for that one file and a few hours,
+or to the token itself (ADR-0071): other users of the machine and web pages
+of other sites read none. It answers only under `127.0.0.1`, `localhost` and
+`[::1]` at its own port, and the names its `allowedHosts` setting lists: a
+gateway reached over a network by the machine's name needs that name there.
+`/health` sends your keys nowhere and says only whether `FAL_KEY` is set;
+which keys are set is listed by name, never by value, to the token
+(`GET /api/keys`), and whether fal takes its key is asked with the token too.
+What it cannot stop is a program of your own account, which reads the library
+on disk.
 
 ## The three commands
 

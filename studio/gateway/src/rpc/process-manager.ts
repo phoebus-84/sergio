@@ -97,9 +97,19 @@ function resolveAgentExtension(): string {
   }
 }
 
+/**
+ * Why the gateway cannot converse with Pi, said to a person: what cannot be
+ * done, and what to do instead. The cause is that the gateway cannot yet
+ * drive Pi as a subprocess over its RPC (vsg-e57.6, docs/running.md). Health
+ * says it, a unit's session page carries it as `agent.unavailable`, and the
+ * session routes refuse a message and a stop with it, without starting Pi.
+ */
+export const PI_NOT_WIRED = "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude.";
+
 export class PiProcessManager {
   readonly backend = "pi" as const;
   readonly label = "Pi";
+  readonly unavailable: string | null = PI_NOT_WIRED;
   private libraryRoot: string;
   private bus: EventBus;
   private idleTimeoutMs: number;
@@ -282,6 +292,16 @@ export class PiProcessManager {
       return this.wrapHandle(instance);
     }
     return null;
+  }
+
+  /**
+   * A connected session, without touching it. Pi's events are not read for
+   * turns, so it is never said to be working.
+   */
+  peek(episodeSlug: string): { identity: SessionIdentity; working: boolean } | null {
+    const instance = this.sessions.get(episodeSlug);
+    if (!instance || instance.client.currentState !== "connected") return null;
+    return { identity: { ...instance.identity }, working: false };
   }
 
   /** List all active session identities. */

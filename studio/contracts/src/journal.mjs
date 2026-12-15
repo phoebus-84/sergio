@@ -24,6 +24,23 @@ import path from "node:path";
 /** Crockford base32 — the schema's id pattern is exactly this alphabet. */
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+/** The id after `id` in Crockford base32: the same time, one more. */
+function successor(id) {
+  const chars = id.split("");
+  for (let i = chars.length - 1; i >= 10; i--) {
+    const at = CROCKFORD.indexOf(chars[i]);
+    if (at < CROCKFORD.length - 1) {
+      chars[i] = CROCKFORD[at + 1];
+      return chars.join("");
+    }
+    chars[i] = "0";
+  }
+  return null;
+}
+
+/** The last id this process made, so the next one made in its millisecond follows it. */
+let lastId = "";
+
 /**
  * A ULID: 48 bits of timestamp then 80 bits of randomness, Crockford base32.
  *
@@ -31,8 +48,12 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
  * @studio/contracts is imported at runtime by packages that carry no ajv and
  * should not grow a dependency tree for an id.
  *
- * Time-ordered, so a journal sorts by id as well as by position — which is what
- * makes an id useful for ordering rather than only for identity.
+ * Time-ordered, and monotonic within a process (#246): an id made in the
+ * same millisecond as the last one this process made is that one's
+ * successor, not a random draw, so one action that appends several events
+ * gets ids in the order it appended them. Across processes (the agent and the
+ * gateway append to one journal) two ids of one millisecond are still in no
+ * order: there, the journal's order is its lines'.
  */
 export function ulid(now = Date.now()) {
   let time = "";
@@ -41,12 +62,16 @@ export function ulid(now = Date.now()) {
     time = CROCKFORD[t % 32] + time;
     t = Math.floor(t / 32);
   }
+  if (lastId.startsWith(time)) {
+    const next = successor(lastId);
+    if (next) return (lastId = next);
+  }
   const bytes = randomBytes(16);
   let random = "";
   for (let i = 0; i < 16; i++) {
     random += CROCKFORD[bytes[i] % 32];
   }
-  return time + random;
+  return (lastId = time + random);
 }
 
 /** Who caused an event. Mirrors the Actor enum in the schema. */
@@ -58,27 +83,34 @@ export const JOURNAL_ACTORS = Object.freeze([
  * Event types this project writes.
  *
  * The schema's enum is broader — it also carries a dotted set kept for older
- * records. New events use the hyphenated names.
+ * records, and `comment-added` and `supersession-recorded`, which were listed
+ * here and never written (ADR-0070): a review's comments are its thread's
+ * file, a take replaced is `take-selected`. A journal that holds one is read
+ * as before. New events use the hyphenated names.
  */
 export const JOURNAL_EVENTS = Object.freeze([
   "stage-leased",
   "stage-started",
   "stage-completed",
   "stage-failed",
+  "stage-released",
   "stage-retry-granted",
   "attempt-recorded",
   "approval-granted",
   "approval-requested",
   "approval-rejected",
-  "comment-added",
   "artifact-written",
   "staleness-marked",
   "take-selected",
   "spend-reserved",
   "spend-settled",
   "spend-released",
-  "supersession-recorded",
   "deliverable-current-changed",
+  // What a person or the agent changed through the gateway (ADR-0070, #229):
+  // the cut, a file of the unit, its manifest or its control.
+  "cut-changed",
+  "file-changed",
+  "manifest-changed",
 ]);
 
 /**
@@ -108,6 +140,8 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "stage-started": ["stageId", "leaseId", "attemptNumber"],
   "stage-completed": ["stageId", "leaseId", "attemptNumber", "outputs"],
   "stage-failed": ["stageId", "leaseId", "attemptNumber", "error"],
+  // A claim given back (#237): closes its attempt like a failure, and is not one.
+  "stage-released": ["stageId", "leaseId", "attemptNumber"],
   "attempt-recorded": ["stageId", "leaseId", "attemptNumber", "outcome"],
   "stage-retry-granted": ["stageId", "decision", "origin", "episode", "at", "note", "binding", "signature"],
   // Not replayed by execution state, but a selection that names no attempt
@@ -120,6 +154,11 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "spend-reserved": ["reserveId", "capability", "provider", "estimate"],
   "spend-settled": ["reserveId", "cost", "basis"],
   "spend-released": ["reserveId", "reason"],
+  // Edits through the gateway (ADR-0070): not replayed, but a line that does
+  // not say what changed and on whose credential says nothing a history can show.
+  "cut-changed": ["change", "revision", "previousRevision", "clips", "tracks", "origin"],
+  "file-changed": ["change", "path", "kind", "previous", "origin"],
+  "manifest-changed": ["document", "keys", "origin"],
 });
 
 /** Where an episode's journal lives, relative to the episode directory. */
