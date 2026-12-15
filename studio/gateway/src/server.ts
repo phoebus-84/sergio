@@ -301,7 +301,7 @@ export async function createGateway(
     ["series", "/api/channels/:channel/series/:series"],
     ["episode", "/api/channels/:channel/series/:series/episodes/:episode"],
   ] as const) {
-    registerWorkspaceFileRoutes(app, { root: libraryRoot, level, prefix });
+    registerWorkspaceFileRoutes(app, { root: libraryRoot, level, prefix, bus: events.bus });
     // Music written as code, at the same levels (ADR-0053).
     registerMusicRoutes(app, { root: libraryRoot, level, prefix });
   }

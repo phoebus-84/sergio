@@ -28,6 +28,8 @@ export const ErrorCode = {
   /** A route names a unit (channel, series, episode) that is not in the library. */
   UNIT_NOT_FOUND: "UNIT_NOT_FOUND",
   BAD_REQUEST: "BAD_REQUEST",
+  /** A write over a state the caller did not read: a file that moved on since, or is gone. */
+  CONFLICT: "CONFLICT",
 
   // A request Fastify or one of its plugins refused with a status of its own
   FORBIDDEN: "FORBIDDEN",
@@ -89,6 +91,8 @@ function statusForCode(code: ErrorCodeType): number {
     case ErrorCode.NOT_FOUND:
     case ErrorCode.UNIT_NOT_FOUND:
       return 404;
+    case ErrorCode.CONFLICT:
+      return 409;
     case ErrorCode.PAYLOAD_TOO_LARGE:
       return 413;
     case ErrorCode.UNSUPPORTED_MEDIA_TYPE:

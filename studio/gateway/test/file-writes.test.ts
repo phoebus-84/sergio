@@ -1,0 +1,178 @@
+// A level's text file is written through two routes: `PUT {level}/file/*`
+// with `{ content }` and `If-Match`, and `PUT {level}/files` with `{ path,
+// content, expectedRevision }`. They used to keep different things (#211):
+// the first kept no revision of what it replaced, ignored If-Match at the
+// channel and the series, and refused in another shape. Each write below, by
+// either route at any level, keeps what it replaced, is refused over a newer
+// file in one shape, is written through a temporary file, and an episode's is
+// said once on the event stream.
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import * as fs from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig } from "../src/config/index.js";
+import { resolveToken } from "../src/auth/index.js";
+import { createGateway, type GatewayInstance } from "../src/server.js";
+import { computeRevision } from "../src/routes/workspace-files.js";
+import type { GatewayEvent } from "../src/events/bus.js";
+
+const revisionOf = (text: string) => computeRevision(Buffer.from(text, "utf-8"));
+
+describe("a text file written through either route (#211)", () => {
+  let gateway: GatewayInstance;
+  let base: string;
+  let token: string;
+  let root: string;
+  let keys: string;
+  const events: GatewayEvent[] = [];
+  const savedRoot = process.env.AVG_LIBRARY_ROOT;
+
+  const LEVELS = {
+    channel: { prefix: "/api/channels/acme", dir: ["acme"] },
+    series: { prefix: "/api/channels/acme/series/s1", dir: ["acme", "series", "s1"] },
+    episode: { prefix: "/api/channels/acme/series/s1/episodes/ep-01", dir: ["acme", "series", "s1", "episodes", "ep-01"] },
+  } as const;
+  type LevelName = keyof typeof LEVELS;
+
+  const auth = () => ({ authorization: `Bearer ${token}` });
+  const json = () => ({ ...auth(), "content-type": "application/json" });
+
+  /** The two ways of writing a file's text, as a client calls them. */
+  const ROUTES = {
+    "file/*": (level: LevelName, path: string, content: string, expected?: string) =>
+      fetch(`${base}${LEVELS[level].prefix}/file/${path}`, {
+        method: "PUT",
+        headers: { ...json(), ...(expected ? { "if-match": expected } : {}) },
+        body: JSON.stringify({ content }),
+      }),
+    files: (level: LevelName, path: string, content: string, expected?: string) =>
+      fetch(`${base}${LEVELS[level].prefix}/files`, {
+        method: "PUT",
+        headers: json(),
+        body: JSON.stringify({ path, content, expectedRevision: expected }),
+      }),
+  } as const;
+
+  const onDisk = (level: LevelName, path: string) => join(root, ...LEVELS[level].dir, path);
+
+  async function revisions(level: LevelName, path: string): Promise<Array<{ id: string; reason: string; revision: string }>> {
+    const res = await fetch(`${base}${LEVELS[level].prefix}/revisions?path=${encodeURIComponent(path)}`, { headers: auth() });
+    expect(res.status).toBe(200);
+    return (await res.json()).revisions;
+  }
+
+  beforeAll(async () => {
+    delete process.env.AVG_LIBRARY_ROOT;
+    root = mkdtempSync(join(tmpdir(), "gw-file-writes-"));
+    keys = mkdtempSync(join(tmpdir(), "gw-file-writes-keys-"));
+    const config = loadConfig();
+    config.port = 0;
+    config.host = "127.0.0.1";
+    config.token.file = join(keys, "token");
+    config.operatorKey.file = join(keys, "operator-key");
+    config.libraryRoots = [root];
+    config.logging.level = "error";
+    token = resolveToken(config.token);
+    gateway = await createGateway(config, token);
+    gateway.events.bus.subscribe({ send: (event) => events.push(event), close: () => undefined, isAlive: () => true });
+    base = await gateway.start();
+  });
+
+  afterAll(async () => {
+    await gateway?.stop();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(keys, { recursive: true, force: true });
+    if (savedRoot !== undefined) process.env.AVG_LIBRARY_ROOT = savedRoot;
+  });
+
+  beforeEach(async () => {
+    await fs.rm(join(root, "acme"), { recursive: true, force: true });
+    await fs.mkdir(join(root, ...LEVELS.episode.dir), { recursive: true });
+    events.length = 0;
+  });
+
+  for (const route of Object.keys(ROUTES) as Array<keyof typeof ROUTES>) {
+    for (const level of Object.keys(LEVELS) as LevelName[]) {
+      describe(`PUT ${LEVELS[level].prefix}/${route}`, () => {
+        const write = (path: string, content: string, expected?: string) => ROUTES[route](level, path, content, expected);
+
+        it("keeps what it replaced as a revision, which can be restored", async () => {
+          expect((await write("treatment.md", "first")).status).toBe(200);
+          const second = await write("treatment.md", "second", revisionOf("first"));
+          expect(second.status).toBe(200);
+          expect(second.headers.get("x-content-revision")).toBe(revisionOf("second"));
+
+          const kept = await revisions(level, "treatment.md");
+          expect(kept.map((r) => [r.reason, r.revision])).toEqual([["edit", revisionOf("first")]]);
+          const earlier = await fetch(`${base}${LEVELS[level].prefix}/revisions?path=treatment.md&id=${encodeURIComponent(kept[0]!.id)}`, { headers: auth() });
+          expect(await earlier.text()).toBe("first");
+
+          const restore = await fetch(`${base}${LEVELS[level].prefix}/revisions/restore`, {
+            method: "POST", headers: json(), body: JSON.stringify({ path: "treatment.md", id: kept[0]!.id, expectedRevision: revisionOf("second") }),
+          });
+          expect(restore.status).toBe(200);
+          expect(await fs.readFile(onDisk(level, "treatment.md"), "utf-8")).toBe("first");
+        });
+
+        it("refuses a write over a newer file with both revisions as fields, and writes nothing", async () => {
+          await write("notes/treatment.md", "one");
+          await write("notes/treatment.md", "two");
+          const res = await write("notes/treatment.md", "mine", revisionOf("one"));
+          expect(res.status).toBe(409);
+          const body = await res.json();
+          expect(Object.keys(body).sort()).toEqual(["correlationId", "details", "error", "message"]);
+          expect(body).toMatchObject({
+            error: "CONFLICT",
+            details: { path: "notes/treatment.md", expectedRevision: revisionOf("one"), currentRevision: revisionOf("two") },
+          });
+          expect(body.message).toMatch(/changed since it was read/);
+          expect(await fs.readFile(onDisk(level, "notes/treatment.md"), "utf-8")).toBe("two");
+        });
+
+        it("refuses a write at a revision of a file that is gone, with no current revision", async () => {
+          await write("gone.md", "X");
+          await fs.rm(onDisk(level, "gone.md"));
+          const res = await write("gone.md", "mine", revisionOf("X"));
+          expect(res.status).toBe(409);
+          expect((await res.json()).details).toEqual({ path: "gone.md", expectedRevision: revisionOf("X"), currentRevision: null });
+          await expect(fs.stat(onDisk(level, "gone.md"))).rejects.toThrow();
+        });
+
+        it("writes through a temporary file: a link to what it replaced keeps the earlier text", async () => {
+          await write("linked.md", "before");
+          await fs.link(onDisk(level, "linked.md"), onDisk(level, "linked-copy.md"));
+          expect((await write("linked.md", "after")).status).toBe(200);
+          expect(await fs.readFile(onDisk(level, "linked.md"), "utf-8")).toBe("after");
+          expect(await fs.readFile(onDisk(level, "linked-copy.md"), "utf-8")).toBe("before");
+          const left = await fs.readdir(join(root, ...LEVELS[level].dir));
+          expect(left.filter((name) => name.includes(".tmp"))).toEqual([]);
+        });
+      });
+    }
+  }
+
+  it("says each write of an episode's file once on the event stream, whichever route wrote it", async () => {
+    await ROUTES["file/*"]("episode", "treatment.md", "one");
+    await ROUTES.files("episode", "treatment.md", "two", revisionOf("one"));
+    await ROUTES.files("channel", "channel.md", "not a unit's");
+    const written = events.filter((event) => event.type === "artifact-written");
+    expect(written.map((event) => [event.episodeSlug, event.data])).toEqual([
+      ["acme/s1/ep-01", { path: "treatment.md", episodeSlug: "acme/s1/ep-01", revision: revisionOf("one"), size: 3 }],
+      ["acme/s1/ep-01", { path: "treatment.md", episodeSlug: "acme/s1/ep-01", revision: revisionOf("two"), size: 3 }],
+    ]);
+  });
+
+  it("answers file/* as before, with what it replaced", async () => {
+    const first = await ROUTES["file/*"]("episode", "a.md", "one");
+    expect(await first.json()).toMatchObject({ path: "a.md", revision: revisionOf("one"), size: 3, previousRevision: null });
+    const second = await (await ROUTES["file/*"]("episode", "a.md", "three")).json();
+    expect(second).toMatchObject({ path: "a.md", revision: revisionOf("three"), size: 5 });
+    expect(second.previousRevision).toBe((await revisions("episode", "a.md"))[0]!.id);
+    for (const level of ["channel", "series"] as const) {
+      const res = await ROUTES["file/*"](level, "a.md", "one");
+      expect(await res.json()).toEqual({ ok: true, revision: revisionOf("one"), path: "a.md" });
+    }
+  });
+});

@@ -266,11 +266,39 @@ file's path as resolved inside the level, however it was spelled.
 
 | Route | |
 |---|---|
-| `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
+| `GET {level}/file/*` | A file: a text as `{ path, revision, size, mtime, content }`, anything else as its bytes, with `Range`; a folder as its entries |
+| `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`, answered `{ path, revision, previousRevision }`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
+| `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does: `{ content }`, with the revision read in `If-Match` (`*`, or none, writes whatever is there). The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
 | `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused with `409 CONFLICT` as the write is |
 
-Writes, restores and deletes of one file run one at a time: of two writes at
-the same revision, one is written and the other is answered 409.
+Both write routes write a file's text one way (#211): what the file held is
+kept first as a revision (`reason: "edit"`, listed by `{level}/revisions` and
+put back by its restore); the text is written to a temporary file beside it,
+then renamed over it; the answer carries the new revision in
+`X-Content-Revision`; and a file of an episode or of a film's unit is said
+once on the event stream, `workspace` `artifact-written`, whichever route
+wrote it (a channel's or a series' file only by the watcher's
+`file-changed`). Writes, restores and deletes of one file run one at a time:
+of two writes at the same revision, one is written and the other is
+answered 409.
+
+A write or a restore refused over a newer file is answered, by every route,
+
+```json
+{
+  "error": "CONFLICT",
+  "message": "File changed since it was read (expected 1a2b…, found 3c4d…)",
+  "correlationId": "uuid-v4",
+  "details": { "path": "treatment.md", "expectedRevision": "1a2b…", "currentRevision": "3c4d…" }
+}
+```
+
+with `currentRevision` `null` when the file is gone since it was read. Until
+#211 the episode's `PUT …/file/*` answered `{ error: "Conflict: file has
+been modified since last read", expectedRevision, currentRevision, path }`
+and wrote a file gone since it was read; `PUT {level}/files` and the restore
+had the two revisions only in `message`. The channel's and the series' `PUT
+…/file/*` took no `If-Match` at all, and answered with `text/plain`.
 
 ### A unit's session with the agent (authenticated)
 
@@ -366,6 +394,7 @@ Uploads are multipart and capped on their own.
 | `NOT_FOUND` | 404 | Unknown route |
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
+| `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details` |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`) |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |

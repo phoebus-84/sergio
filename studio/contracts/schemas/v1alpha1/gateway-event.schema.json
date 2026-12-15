@@ -204,11 +204,11 @@
         "revision",
         "size"
       ],
-      "description": "PUT …/file/* wrote a file of an episode (the route's own write, said at once).",
+      "description": "A write route wrote a file of an episode or a film's unit (the route's own write, said at once).",
       "properties": {
         "path": {
           "type": "string",
-          "description": "Inside the episode."
+          "description": "Inside the unit, as the revision store keys it: resolved, forward-slashed."
         },
         "episodeSlug": {
           "$ref": "agent-session.schema.json#/$defs/UnitKey"
@@ -1309,7 +1309,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`workspace` `artifact-written`: PUT …/episodes/:episode/file/* wrote a file.",
+      "description": "`workspace` `artifact-written`: PUT …/episodes/:episode/file/* or PUT …/episodes/:episode/files wrote a file of a unit, said once whichever route wrote it (#211).",
       "properties": {
         "schema": {
           "type": "string",

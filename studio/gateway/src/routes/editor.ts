@@ -10,15 +10,21 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   levelRoot,
   resolveInside,
   computeRevision,
   contentTypeFor,
   isTextFile,
+  writeText,
+  refuseStale,
+  announceWrite,
+  storeKey,
+  type TextWrite,
 } from "./workspace-files.js";
 import { isSessionRecord } from "../agent/session-record.js";
-import { EventBus, createEvent } from "../events/bus.js";
+import type { EventBus } from "../events/bus.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -42,6 +48,18 @@ interface EditorRouteOptions {
  * Resolve and validate an artifact path within the library root.
  * Returns null if the path escapes the root.
  */
+function levelDirOf(root: string, channel: string, series: string, episode: string): string {
+  // Levels are resolved through the layout module rather than joined by hand,
+  // so this stays correct wherever episodes live. Joining
+  // root/channel/series/episode directly was layout 1, and started returning
+  // 404 for every episode file the moment the library moved to layout 2.
+  return episode
+    ? levelRoot(root, "episode", { channel, series, episode })
+    : series
+      ? levelRoot(root, "series", { channel, series })
+      : levelRoot(root, "channel", { channel });
+}
+
 async function resolveArtifactPath(
   root: string,
   channel: string,
@@ -49,17 +67,35 @@ async function resolveArtifactPath(
   episode: string,
   artifactPath: string,
 ): Promise<string | null> {
-  // Levels are resolved through the layout module rather than joined by hand,
-  // so this stays correct wherever episodes live. Joining
-  // root/channel/series/episode directly was layout 1, and started returning
-  // 404 for every episode file the moment the library moved to layout 2.
-  const levelDir = episode
-    ? levelRoot(root, "episode", { channel, series, episode })
-    : series
-      ? levelRoot(root, "series", { channel, series })
-      : levelRoot(root, "channel", { channel });
+  return resolveInside(levelDirOf(root, channel, series, episode), artifactPath);
+}
 
-  return resolveInside(levelDir, artifactPath);
+/**
+ * Write a file's text through `PUT …/file/*`, at any level, as `PUT
+ * {level}/files` writes it (#211): the episode's route kept no revision of
+ * what it replaced and refused in a shape of its own, and the channel's and
+ * the series' ignored If-Match and wrote in place. `If-Match` is the revision
+ * read; `*`, or none, writes whatever is there.
+ */
+async function putText(
+  reply: FastifyReply,
+  levelDir: string,
+  absPath: string,
+  filePath: string,
+  content: unknown,
+  ifMatch: string | undefined,
+  written: (result: Extract<TextWrite, { outcome: "written" }>) => FastifyReply,
+): Promise<FastifyReply> {
+  if (typeof content !== "string") {
+    return reply.status(400).send({ error: "BAD_REQUEST", message: "content is a string: the file's text", correlationId: randomUUID() });
+  }
+  const expected = ifMatch && ifMatch !== "*" ? ifMatch : undefined;
+  const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), expected);
+  if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);
+  if (result.outcome === "not-a-file") {
+    return reply.status(400).send({ error: "BAD_REQUEST", message: `Not a file's path: ${filePath} names a folder, or goes through a file`, correlationId: randomUUID() });
+  }
+  return written(result);
 }
 
 /**
@@ -185,70 +221,25 @@ export function registerEditorRoutes(
   }>, reply: FastifyReply) => {
     const { channel, series, episode } = parseEpisode(request.params);
     const filePath = (request.params as any)["*"] ?? "";
-    const expectedRevision = request.headers["if-match"] as string | undefined;
 
-    const absPath = await resolveArtifactPath(root, channel, series, episode, filePath);
+    const levelDir = levelDirOf(root, channel, series, episode);
+    const absPath = resolveInside(levelDir, filePath);
     if (!absPath) {
       return reply.status(403).send({ error: "Path traversal not allowed" });
     }
 
-    // Conflict detection: if client provides If-Match, check current revision
-    if (expectedRevision && expectedRevision !== "*") {
-      try {
-        const existing = await fs.readFile(absPath);
-        const currentRevision = computeRevision(existing);
-        if (currentRevision !== expectedRevision) {
-          return reply.status(409).send({
-            error: "Conflict: file has been modified since last read",
-            expectedRevision,
-            currentRevision,
-            path: filePath,
-          });
-        }
-      } catch (e: any) {
-        if (e.code !== "ENOENT") throw e;
-        // File doesn't exist yet — proceed
-      }
-    }
-
-    // Atomic write: temp → rename
-    const tempPath = absPath + `.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    try {
-      await fs.mkdir(path.dirname(absPath), { recursive: true });
-      await fs.writeFile(tempPath, request.body.content, "utf-8");
-      await fs.rename(tempPath, absPath);
-    } catch (e: any) {
-      // Cleanup temp file
-      try { await fs.unlink(tempPath); } catch { /* ignore */ }
-      return reply.status(500).send({ error: `Write error: ${e.message}` });
-    }
-
-    const stat = await fs.stat(absPath);
-    const revision = computeRevision(Buffer.from(request.body.content, "utf-8"));
-
-    // Emit workspace change event
-    if (bus) {
-      bus.publish(createEvent(
-        "workspace",
-        "artifact-written",
-        {
+    return putText(reply, levelDir, absPath, filePath, request.body.content, request.headers["if-match"] as string | undefined, (result) => {
+      announceWrite(bus, "episode", { channel, series, episode }, storeKey(levelDir, absPath), result.revision, result.size);
+      return reply
+        .header("X-Content-Revision", result.revision)
+        .send({
           path: filePath,
-          episodeSlug: `${channel}/${series}/${episode}`,
-          revision,
-          size: stat.size,
-        },
-        `${channel}/${series}/${episode}`,
-      ));
-    }
-
-    return reply
-      .header("X-Content-Revision", revision)
-      .send({
-        path: filePath,
-        revision,
-        size: stat.size,
-        mtime: stat.mtime.toISOString(),
-      });
+          revision: result.revision,
+          size: result.size,
+          mtime: result.mtime.toISOString(),
+          previousRevision: result.previous?.id ?? null,
+        });
+    });
   });
 
   // ── GET /api/channels/:c/series/:s/episodes/:e/revisions/* ──────────
@@ -462,13 +453,12 @@ export function registerChannelFileRoutes(
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const { channel } = request.params as { channel: string };
     const filePath = (request.params as any)["*"] ?? "";
-    const absPath = await resolveArtifactPath(root, channel, "", "", filePath);
+    const levelDir = levelDirOf(root, channel, "", "");
+    const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
     const content = (request.body as any)?.content ?? (request.body as string);
-    await fs.mkdir(path.dirname(absPath), { recursive: true });
-    await fs.writeFile(absPath, content);
-    const revision = computeRevision(Buffer.from(content));
-    return reply.send(JSON.stringify({ ok: true, revision, path: filePath }));
+    return putText(reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, (result) =>
+      reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath }));
   });
 }
 
@@ -499,12 +489,11 @@ export function registerSeriesFileRoutes(
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const { channel, series } = request.params as { channel: string; series: string };
     const filePath = (request.params as any)["*"] ?? "";
-    const absPath = await resolveArtifactPath(root, channel, series, "", filePath);
+    const levelDir = levelDirOf(root, channel, series, "");
+    const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
     const content = (request.body as any)?.content ?? (request.body as string);
-    await fs.mkdir(path.dirname(absPath), { recursive: true });
-    await fs.writeFile(absPath, content);
-    const revision = computeRevision(Buffer.from(content));
-    return reply.send(JSON.stringify({ ok: true, revision, path: filePath }));
+    return putText(reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, (result) =>
+      reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath }));
   });
 }

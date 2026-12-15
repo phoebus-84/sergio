@@ -24,11 +24,14 @@ import {
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
+import { EventBus, createEvent } from "../events/bus.js";
+import { GatewayError, ErrorCode } from "../errors/index.js";
 import {
   recordRevision,
   listRevisions,
   readRevision,
   restoreRevision,
+  type RevisionMeta,
 } from "./revisions.js";
 
 export type Level = "channel" | "series" | "episode";
@@ -167,8 +170,14 @@ export async function withFileLock<T>(target: string, work: () => Promise<T>): P
   }
 }
 
+/** Why a write at `expected` is refused: the file moved on to `currentRevision`, or is gone (null). */
+export interface Stale {
+  message: string;
+  currentRevision: string | null;
+}
+
 /** A refusal when the file is not at `expected`; null when it is, or nothing is expected. */
-async function staleAgainst(target: string, expected: string | undefined): Promise<string | null> {
+async function staleAgainst(target: string, expected: string | undefined): Promise<Stale | null> {
   if (!expected) return null;
   let actual: string;
   try {
@@ -177,33 +186,100 @@ async function staleAgainst(target: string, expected: string | undefined): Promi
     // The caller read the file at `expected`; it has gone since. Writing would
     // bring a deleted file back without a word (#239).
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return `File is gone since it was read at ${expected}`;
+      return { message: `File is gone since it was read at ${expected}`, currentRevision: null };
     }
     return null; // not a file's path: the write answers that
   }
-  return actual === expected ? null : `File changed since it was read (expected ${expected}, found ${actual})`;
+  return actual === expected
+    ? null
+    : { message: `File changed since it was read (expected ${expected}, found ${actual})`, currentRevision: actual };
 }
 
 const fail = (reply: FastifyReply, status: number, error: string, message: string) =>
   reply.status(status).send({ error, message, correlationId: randomUUID() });
 
+/**
+ * A write or a restore refused over a newer file, in the gateway's envelope
+ * with both revisions as fields (#211): `details.currentRevision` is null when
+ * the file is gone. Every route that writes a file's text refuses so; the
+ * episode's `file/*` used to answer `{ error: "Conflict: …", expectedRevision,
+ * currentRevision, path }`, and `{level}/files` had the revisions only inside
+ * its message.
+ */
+export function refuseStale(reply: FastifyReply, relative: string, expected: string, stale: Stale): FastifyReply {
+  const error = new GatewayError({
+    code: ErrorCode.CONFLICT,
+    message: stale.message,
+    details: { path: relative, expectedRevision: expected, currentRevision: stale.currentRevision },
+  });
+  return reply.status(error.statusCode).send(error.toJSON());
+}
+
 const isDirectory = async (target: string): Promise<boolean> =>
   fs.stat(target).then((stat) => stat.isDirectory(), () => false);
 
+let temporaries = 0;
+
 /**
- * Write a file, making its folders; false when the path cannot be a file's:
- * it names a folder, or one of its folders is a file (#242).
+ * Write a file through a temporary one beside it, making its folders; false
+ * when the path cannot be a file's: it names a folder, or one of its folders
+ * is a file (#242). A reader never sees half a text, and a write that fails
+ * leaves the file as it was (#211).
  */
 async function writeFileAt(target: string, content: Buffer): Promise<boolean> {
+  const temporary = `${target}.${process.pid}.${(temporaries += 1)}.tmp`;
   try {
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, content);
+    await fs.writeFile(temporary, content);
+    await fs.rename(temporary, target);
     return true;
   } catch (error) {
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "EISDIR" || code === "ENOTDIR" || code === "EEXIST") return false;
     throw error;
   }
+}
+
+/** What a write of a file's text did. */
+export type TextWrite =
+  | { outcome: "written"; revision: string; previous: RevisionMeta | null; size: number; mtime: Date }
+  | { outcome: "stale"; stale: Stale }
+  | { outcome: "not-a-file" };
+
+/**
+ * Write a file's text, the one way every route that writes one does (#211):
+ * one at a time per file, refused when the file moved on from `expected`,
+ * keeping what it replaces as a revision, through a temporary file.
+ */
+export async function writeText(levelDir: string, target: string, content: Buffer, expected?: string): Promise<TextWrite> {
+  return withFileLock(target, async () => {
+    const stale = await staleAgainst(target, expected);
+    if (stale) return { outcome: "stale", stale };
+    if (await isDirectory(target)) return { outcome: "not-a-file" };
+    const previous = await recordRevision(levelDir, storeKey(levelDir, target), target, "edit");
+    if (!(await writeFileAt(target, content))) return { outcome: "not-a-file" };
+    const stat = await fs.stat(target);
+    return { outcome: "written", revision: computeRevision(content), previous, size: stat.size, mtime: stat.mtime };
+  });
+}
+
+/**
+ * Say a unit's file written, once: `artifact-written` on the `workspace`
+ * channel. A file of a channel or a series is in no unit; the library's
+ * watcher says it, as it says every change.
+ */
+export function announceWrite(
+  bus: EventBus | undefined,
+  level: Level,
+  params: { channel: string; series?: string; episode?: string },
+  relative: string,
+  revision: string,
+  size: number,
+): void {
+  if (!bus || level !== "episode") return;
+  const unit = `${params.channel}/${params.series}/${params.episode}`;
+  bus.publish(createEvent("workspace", "artifact-written", { path: relative, episodeSlug: unit, revision, size }, unit));
 }
 
 const notAFile = (reply: FastifyReply, relative: string) =>
@@ -284,13 +360,15 @@ export interface FileRoutesOptions {
   level: Level;
   /** Route prefix, e.g. "/api/channels/:channel/series/:series". */
   prefix: string;
+  /** Where a unit's file written is said (#211). */
+  bus?: EventBus;
 }
 
 export function registerWorkspaceFileRoutes(
   app: FastifyInstance,
   options: FileRoutesOptions,
 ): void {
-  const { root, level, prefix } = options;
+  const { root, level, prefix, bus } = options;
 
   const dirFor = (req: FastifyRequest): string =>
     levelRoot(root, level, req.params as { channel: string; series?: string; episode?: string });
@@ -448,20 +526,14 @@ export function registerWorkspaceFileRoutes(
 
     const relative = body.path;
     const content = Buffer.from(body.content ?? "", "utf-8");
-    return withFileLock(target, async () => {
-      // Optimistic concurrency: refuse a write based on a stale read.
-      const stale = await staleAgainst(target, body.expectedRevision);
-      if (stale) return fail(reply, 409, "CONFLICT", stale);
-
-      if (await isDirectory(target)) return notAFile(reply, relative);
-      const previous = await recordRevision(levelDir, storeKey(levelDir, target), target, "edit");
-      if (!(await writeFileAt(target, content))) return notAFile(reply, relative);
-
-      return reply.send({
-        path: relative,
-        revision: computeRevision(content),
-        previousRevision: previous?.id ?? null,
-      });
+    const result = await writeText(levelDir, target, content, body.expectedRevision);
+    if (result.outcome === "stale") return refuseStale(reply, relative, body.expectedRevision!, result.stale);
+    if (result.outcome === "not-a-file") return notAFile(reply, relative);
+    announceWrite(bus, level, request.params as { channel: string }, storeKey(levelDir, target), result.revision, result.size);
+    return reply.header("X-Content-Revision", result.revision).send({
+      path: relative,
+      revision: result.revision,
+      previousRevision: result.previous?.id ?? null,
     });
   });
 
@@ -521,7 +593,7 @@ export function registerWorkspaceFileRoutes(
       // With `expectedRevision`, the restore is refused as a write is when
       // the file moved on from the state the caller saw (#239).
       const stale = await staleAgainst(target, expectedRevision);
-      if (stale) return fail(reply, 409, "CONFLICT", stale);
+      if (stale) return refuseStale(reply, relative, expectedRevision!, stale);
 
       const result = await restoreRevision(levelDir, storeKey(levelDir, target), target, id);
       if (!result) return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);

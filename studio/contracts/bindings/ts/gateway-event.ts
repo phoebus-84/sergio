@@ -34,7 +34,7 @@ export interface FileChangedData {
 }
 
 export interface ArtifactWrittenData {
-  /** Inside the episode. */
+  /** Inside the unit, as the revision store keys it: resolved, forward-slashed. */
   path: string;
   episodeSlug: UnitKey;
   /** The written text's revision: the first 16 hex digits of its SHA-256. */
