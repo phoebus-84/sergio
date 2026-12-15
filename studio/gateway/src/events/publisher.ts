@@ -12,8 +12,17 @@
 // published). The interval stays as a net under a missed file event, for the
 // units that changed in the last half hour.
 //
-// The first time a unit is read there is nothing to compare it with, so that
-// reading publishes nothing: it is the state the next one is compared to.
+// When the gateway starts, the server has the publisher read every unit that
+// keeps a journal once (`prime`), publishing nothing: that is the state the
+// first change is compared to. A unit it did not find then, one made since,
+// has nothing to compare with when it is first read: that reading publishes
+// each of its stages, from `unknown` (#236). Before `prime` is called (a
+// publisher a test makes) the first reading of any unit publishes nothing.
+//
+// A claim that lapses writes nothing in the journal, so no file event wakes
+// the publisher: a reading that finds a live claim reads the unit again when
+// the claim's time runs out, and a claim that was live and is now expired is
+// said as `stage.claim-lapsed`, before the stage's own event (#236).
 //
 // It used to poll `RuntimeClient.status`, which shells out to `vpr status`,
 // and matched stages across polls with `previous.find(p => p.id === s.id)`.
@@ -68,7 +77,14 @@ export interface EventPublisherOptions {
 interface StageState {
   stageId: string;
   state: string;
+  lease: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string };
 }
+
+/** The longest a timer can wait: setTimeout's limit, about 24 days. A claim that long is read again then, and timed anew. */
+const LONGEST_WAIT_MS = 2 ** 31 - 1;
+
+/** How long after a claim's expiry its unit is read again: the runtime compares with its own clock. */
+const AFTER_EXPIRY_MS = 50;
 
 export class EventPublisher {
   private bus: EventBus;
@@ -78,6 +94,11 @@ export class EventPublisher {
   private knownStages = new Map<string, StageState[]>();
   private watched = new Map<string, { ref: EpisodeRef; pipeline?: string; touched: number }>();
   private interval: ReturnType<typeof setInterval> | null = null;
+  /** The units there were when `prime` was called; null before. */
+  private primed: Set<string> | null = null;
+  /** By unit: the timer that reads it again when its earliest live claim runs out. */
+  private expiries = new Map<string, { at: number; timer: ReturnType<typeof setTimeout> }>();
+  private stopped = false;
 
   constructor(options: EventPublisherOptions) {
     this.bus = options.bus;
@@ -99,9 +120,27 @@ export class EventPublisher {
 
   /** Stop polling. */
   stop(): void {
+    this.stopped = true;
     if (this.interval) {
       clearInterval(this.interval);
       this.interval = null;
+    }
+    for (const { timer } of this.expiries.values()) clearTimeout(timer);
+    this.expiries.clear();
+  }
+
+  /**
+   * Read each unit once, publishing nothing: what its first change is
+   * compared to. The units not given here are new to the gateway when they
+   * are first read, and that reading says their stages.
+   */
+  async prime(units: EpisodeRef[], pipelineOf?: (ref: EpisodeRef) => Promise<string | undefined>): Promise<void> {
+    const keys = units.map((ref) => `${ref.channel}/${ref.series}/${ref.episode}`);
+    this.primed = new Set([...(this.primed ?? []), ...keys]);
+    for (const ref of units) {
+      if (this.stopped) return;
+      const pipeline = pipelineOf ? await pipelineOf(ref).catch(() => undefined) : undefined;
+      await this.pollStatus(ref, pipeline);
     }
   }
 
@@ -135,14 +174,29 @@ export class EventPublisher {
       const stages: StageState[] = result.value.stages.map((s) => ({
         stageId: s.stageId,
         state: s.state,
+        lease: s.lease,
       }));
       const key = `${target.channel}/${target.series}/${target.episode}`;
       const previous = this.knownStages.get(key);
+      // Nothing read of it before: a unit new to the gateway says its stages,
+      // one that was there when it started (or any, before `prime`) says nothing.
+      const announce = previous !== undefined || (this.primed !== null && !this.primed.has(key));
 
-      if (previous) {
+      if (announce) {
         // Detect transitions
         for (const s of stages) {
-          const prev = previous.find((p) => p.stageId === s.stageId);
+          const prev = previous?.find((p) => p.stageId === s.stageId);
+          // A claim that was live and ran out, said on its own (#236).
+          if (prev?.lease.state === "live" && s.lease.state === "expired") {
+            this.bus.publish(createEvent("pipeline", "stage.claim-lapsed", {
+              unit: key,
+              stageId: s.stageId,
+              ...(s.lease.holder ? { holder: s.lease.holder } : {}),
+              ...(s.lease.expiresAt ? { expiresAt: s.lease.expiresAt } : {}),
+              newState: s.state,
+              episode: target.episode,
+            }, target.episode));
+          }
           if (!prev || prev.state !== s.state) {
             const eventType = s.state === "completed"
               ? "stage.completed"
@@ -167,6 +221,28 @@ export class EventPublisher {
       }
 
       this.knownStages.set(key, stages);
+      this.timeExpiry(key, target, pipeline, stages);
     } catch { /* the episode could not be read */ }
+  }
+
+  /** Read the unit again when its earliest live claim runs out; forget the timer when it has none. */
+  private timeExpiry(key: string, target: EpisodeRef, pipeline: string | undefined, stages: StageState[]): void {
+    const expiries = stages
+      .filter((s) => s.lease.state === "live" && s.lease.expiresAt)
+      .map((s) => Date.parse(s.lease.expiresAt!))
+      .filter((at) => Number.isFinite(at));
+    const at = expiries.length > 0 ? Math.min(...expiries) : null;
+    const timed = this.expiries.get(key);
+    if (timed && timed.at === at) return;
+    if (timed) clearTimeout(timed.timer);
+    this.expiries.delete(key);
+    if (at === null || this.stopped) return;
+    const wait = Math.min(LONGEST_WAIT_MS, Math.max(0, at - Date.now()) + AFTER_EXPIRY_MS);
+    const timer = setTimeout(() => {
+      if (this.expiries.get(key)?.timer === timer) this.expiries.delete(key);
+      this.pollStatus(target, pipeline).catch(() => { /* silent */ });
+    }, wait);
+    timer.unref?.();
+    this.expiries.set(key, { at, timer });
   }
 }

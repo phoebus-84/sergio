@@ -3,7 +3,7 @@
 
 export type GatewayEventDefinition =
   | "Connected" | "FileChanged" | "ArtifactWritten"
-  | "StageStarted" | "StageCompleted" | "StageFailed" | "StageChanged"
+  | "StageStarted" | "StageCompleted" | "StageFailed" | "StageChanged" | "StageClaimLapsed"
   | "CutChanged" | "UnitManifestChanged" | "UnitControlChanged"
   | "RenderStarted" | "RenderProgress" | "RenderCompleted" | "RenderFailed" | "StyleRenewed"
   | "ThreadCreated" | "MessageAdded" | "MessageUpdated" | "ThreadResolved" | "IntentReceived" | "IntentFailed"

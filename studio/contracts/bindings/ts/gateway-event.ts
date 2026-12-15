@@ -7,7 +7,7 @@
 import type { EntryId, UnitKey, AgentEntry } from "./agent-session";
 import type { StageState, RenderQuality } from "./library-answers";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | CutChanged | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | ClaudeTurnStarted | ClaudeSessionReady | ClaudeMessage | ClaudeToolStarted | ClaudeToolEnded | ClaudeTurnCancelled | ClaudeTurnEnded | ClaudeError | UiRequest | PiEvent | PiStderr;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | CutChanged | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | ClaudeTurnStarted | ClaudeSessionReady | ClaudeMessage | ClaudeToolStarted | ClaudeToolEnded | ClaudeTurnCancelled | ClaudeTurnEnded | ClaudeError | UiRequest | PiEvent | PiStderr;
 
 export type EventId = string;
 
@@ -46,7 +46,7 @@ export interface ArtifactWrittenData {
 export interface StageTransitionData {
   /** The stage, as the unit's pipeline names it. */
   stageId: string;
-  /** The state last read; `unknown` for a stage the last reading did not have. */
+  /** The state last read; `unknown` for a stage the last reading did not have, or at a unit's first reading. */
   previousState: StageState | "unknown";
   newState: StageState;
   /** The unit's last position alone: the episode's slug, or a shot's, or `_` for a film or a scene. Not enough to tell two units apart: `unit` does. */
@@ -54,6 +54,20 @@ export interface StageTransitionData {
   timestamp: Timestamp;
   /** The unit whose stage it is, by its key (#208). Optional for a client of a gateway before it; this gateway always sends it. */
   unit?: UnitKey;
+}
+
+export interface ClaimLapsedData {
+  unit: UnitKey;
+  /** The stage, as the unit's pipeline names it. */
+  stageId: string;
+  /** Who held the claim. */
+  holder?: string;
+  /** When the claim ran out. */
+  expiresAt?: Timestamp;
+  /** The stage's state now: `failed` while the lapse is the last word on it. */
+  newState: StageState;
+  /** The unit's last position alone, as a stage's event carries it. */
+  episode: string;
 }
 
 export interface CutChangedData {
@@ -369,6 +383,17 @@ export interface StageChanged {
   timestamp: Timestamp;
   data: StageTransitionData;
   /** The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface StageClaimLapsed {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "stage.claim-lapsed";
+  timestamp: Timestamp;
+  data: ClaimLapsedData;
+  /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
   episodeSlug: string;
 }
 

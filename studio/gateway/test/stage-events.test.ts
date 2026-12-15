@@ -1,13 +1,16 @@
 // A stage's event says which unit it is about, as every other event about a
 // unit does (#208): with two films open, each film's own unit is `_/_`.
+// A unit made after the gateway started has its first stage states said, and
+// a claim whose time ran out says so when it runs out (#236).
 
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFilm, filmUnit, unitDir, type UnitRef } from "@studio/film";
+import { createFilm, createScene, filmUnit, sceneUnit, unitDir, type UnitRef } from "@studio/film";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { EventPublisher } from "../src/events/publisher.js";
+import { unitsWithJournal } from "../src/events/production-watch.js";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 
 const roots: string[] = [];
@@ -60,5 +63,70 @@ describe("a stage's event", () => {
     const started = seen.filter((e) => e.type === "stage.started");
     expect(started).toHaveLength(1);
     expect(started[0]!.data).toMatchObject({ stageId: "development", unit: "reef/_/_", newState: "running" });
+  });
+
+  it("says the first states of a unit made after it started, and nothing of one that was there", async () => {
+    const root = library("tide");
+    const tide = filmUnit("tide");
+    await start(root, tide, "development");
+    const { bus, seen } = capture();
+    const publisher = new EventPublisher({ bus, libraryRoot: root, operatorKey: null });
+    // What the server does when it starts: the units there are, read once.
+    await publisher.prime(unitsWithJournal(root), async () => "film-project");
+    expect(seen).toEqual([]);
+
+    // A film that was there, read again with nothing new: nothing to say.
+    await publisher.pollForEpisode(tide, "film-project");
+    expect(seen).toEqual([]);
+
+    // A film made since: its first claim is the first the gateway hears of it.
+    createFilm(root, { slug: "reef", title: "reef", format: "scope-24" });
+    const reef = filmUnit("reef");
+    await start(root, reef, "development");
+    await publisher.pollForEpisode(reef, "film-project");
+    const first = seen.filter((e) => e.data.unit === "reef/_/_");
+    expect(first.find((e) => e.data.stageId === "development")).toMatchObject({
+      type: "stage.started", data: { previousState: "unknown", newState: "running" },
+    });
+    expect(first.length).toBeGreaterThan(1);
+    expect(seen.filter((e) => e.data.unit === "tide/_/_")).toEqual([]);
+  });
+
+  it("finds the units that keep a journal: a film's, a scene's, an episode's", async () => {
+    const root = library("tide");
+    createScene(root, { film: "tide", slug: "010-shore", title: "The shore" });
+    const episode = { channel: "lessons", series: "physics", episode: "tides" };
+    mkdirSync(join(root, "lessons", "series", "physics", "episodes", "tides"), { recursive: true });
+    // A film and its scenes are made with a journal; an episode's folder alone has none.
+    expect(unitsWithJournal(root)).toEqual([filmUnit("tide"), sceneUnit("tide", "010-shore")]);
+    await appendJournalEvent(join(root, "lessons", "series", "physics", "episodes", "tides"), {
+      type: "stage-leased", episode, actor: "runtime",
+      data: { stageId: "brief", leaseId: "l-1", attemptNumber: 1, ttlMs: 1000, expiresAt: new Date().toISOString(), holder: "seed" },
+    });
+    expect(unitsWithJournal(root)).toEqual([episode, filmUnit("tide"), sceneUnit("tide", "010-shore")]);
+  });
+
+  it("says a claim lapsed when its time runs out, on its own", async () => {
+    const root = library("tide");
+    const tide = filmUnit("tide");
+    const { bus, seen } = capture();
+    const publisher = new EventPublisher({ bus, libraryRoot: root, operatorKey: null, pollMs: 3_600_000 });
+    publisher.start({} as never);
+    try {
+      await publisher.pollForEpisode(tide, "film-project");
+      await start(root, tide, "development", 300);
+      await publisher.pollForEpisode(tide, "film-project");
+      expect(seen.find((e) => e.type === "stage.started")).toBeDefined();
+
+      // Nothing is written when a claim lapses: the gateway reads the unit again at its expiry.
+      await expect.poll(() => seen.some((e) => e.type === "stage.claim-lapsed"), { timeout: 5_000, interval: 20 }).toBe(true);
+      const lapsed = seen.find((e) => e.type === "stage.claim-lapsed")!;
+      expect(lapsed).toMatchObject({ channel: "pipeline", episodeSlug: "_", data: { unit: "tide/_/_", stageId: "development", holder: "seed", newState: "failed" } });
+      expect(typeof lapsed.data.expiresAt).toBe("string");
+      // The stage's own event is published as before, after it.
+      expect(seen.map((e) => e.type).slice(-2)).toEqual(["stage.claim-lapsed", "stage.failed"]);
+    } finally {
+      publisher.stop();
+    }
   });
 });

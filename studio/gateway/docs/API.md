@@ -138,7 +138,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | Channel | Types |
 |---|---|
 | `workspace` | `connected`, `file-changed`, `artifact-written` |
-| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; with Pi, `state-changed` and Pi's own events as Pi sent them; with Claude, `session-ready`, `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with `backend: "claude"` |
 | `adapter` | `pi-stderr` |
@@ -149,6 +149,17 @@ exceptions the schema states: a stage's event carries the unit's last
 position alone (as its `data.episode`, `_` for every film), so its
 `data.unit` is the key (#208); and `file-changed` the path's first three
 parts.
+A stage's event is said when a unit's stages are read again and one is not
+in the state last read: when the unit's journal changes, when a claim found
+live runs out, and every 10 s for half an hour after the journal last
+changed. At its start the gateway reads every unit that keeps a journal
+once, saying nothing; a unit made since has each of its stages said at its
+first reading, from `previousState: "unknown"` (#236). A claim that runs out
+writes nothing: the gateway reads the unit again at the claim's `expiresAt`
+and says `stage.claim-lapsed` (`unit`, `stageId`, `holder`, `expiresAt`,
+`newState`), then the stage's own `stage.failed`. Making a film, a scene or a
+shot publishes no event of its own: its files' `file-changed` say it.
+
 `file-changed` says what is at its `path` when it is said (#231):
 `change` is `written` (with `entry`, `file` or `folder`) or `removed`, and
 `unit` is the key of the unit the path is in, absent outside every unit.

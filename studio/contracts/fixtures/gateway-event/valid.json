@@ -166,13 +166,31 @@
       "episodeSlug": "_"
     }
   ],
-  "CutChanged": [
+  "StageClaimLapsed": [
     {
       "schema": "gateway-event/v1alpha1",
       "id": "evt-1765360800012-12-k3x9qa",
       "channel": "pipeline",
-      "type": "cut.changed",
+      "type": "stage.claim-lapsed",
       "timestamp": "2026-12-10T10:00:12.000Z",
+      "data": {
+        "unit": "lighthouse/_/_",
+        "stageId": "development",
+        "holder": "agent",
+        "expiresAt": "2026-12-10T10:15:00.000Z",
+        "newState": "failed",
+        "episode": "_"
+      },
+      "episodeSlug": "_"
+    }
+  ],
+  "CutChanged": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800013-13-k3x9qa",
+      "channel": "pipeline",
+      "type": "cut.changed",
+      "timestamp": "2026-12-10T10:00:13.000Z",
       "data": {
         "unit": "lighthouse/010-shore/020-close",
         "revision": 4,
@@ -183,10 +201,10 @@
     },
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800013-13-k3x9qa",
+      "id": "evt-1765360800014-14-k3x9qa",
       "channel": "pipeline",
       "type": "cut.changed",
-      "timestamp": "2026-12-10T10:00:13.000Z",
+      "timestamp": "2026-12-10T10:00:14.000Z",
       "data": {
         "unit": "lighthouse/_/_",
         "revision": 1,
@@ -196,10 +214,10 @@
     },
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800014-14-k3x9qa",
+      "id": "evt-1765360800015-15-k3x9qa",
       "channel": "pipeline",
       "type": "cut.changed",
-      "timestamp": "2026-12-10T10:00:14.000Z",
+      "timestamp": "2026-12-10T10:00:15.000Z",
       "data": {
         "unit": "lighthouse/010-shore/020-close",
         "revision": 5,
@@ -211,10 +229,10 @@
   "UnitManifestChanged": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800015-15-k3x9qa",
+      "id": "evt-1765360800016-16-k3x9qa",
       "channel": "pipeline",
       "type": "unit.manifest-changed",
-      "timestamp": "2026-12-10T10:00:15.000Z",
+      "timestamp": "2026-12-10T10:00:16.000Z",
       "data": {
         "unit": "lighthouse/010-shore/020-close"
       },
@@ -224,10 +242,10 @@
   "UnitControlChanged": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800016-16-k3x9qa",
+      "id": "evt-1765360800017-17-k3x9qa",
       "channel": "pipeline",
       "type": "unit.control-changed",
-      "timestamp": "2026-12-10T10:00:16.000Z",
+      "timestamp": "2026-12-10T10:00:17.000Z",
       "data": {
         "unit": "lighthouse/_/_"
       },
@@ -237,10 +255,10 @@
   "RenderStarted": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800017-17-k3x9qa",
+      "id": "evt-1765360800018-18-k3x9qa",
       "channel": "pipeline",
       "type": "render.started",
-      "timestamp": "2026-12-10T10:00:17.000Z",
+      "timestamp": "2026-12-10T10:00:18.000Z",
       "data": {
         "unit": "lighthouse/_/_",
         "quality": "preview"
@@ -251,10 +269,10 @@
   "RenderProgress": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800018-18-k3x9qa",
+      "id": "evt-1765360800019-19-k3x9qa",
       "channel": "pipeline",
       "type": "render.progress",
-      "timestamp": "2026-12-10T10:00:18.000Z",
+      "timestamp": "2026-12-10T10:00:19.000Z",
       "data": {
         "unit": "lighthouse/010-shore/020-close",
         "phase": "picture",
@@ -268,10 +286,10 @@
   "RenderCompleted": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800019-19-k3x9qa",
+      "id": "evt-1765360800020-20-k3x9qa",
       "channel": "pipeline",
       "type": "render.completed",
-      "timestamp": "2026-12-10T10:00:19.000Z",
+      "timestamp": "2026-12-10T10:00:20.000Z",
       "data": {
         "unit": "lighthouse/_/_",
         "quality": "final",
@@ -308,10 +326,10 @@
     },
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800020-20-k3x9qa",
+      "id": "evt-1765360800021-21-k3x9qa",
       "channel": "pipeline",
       "type": "render.completed",
-      "timestamp": "2026-12-10T10:00:20.000Z",
+      "timestamp": "2026-12-10T10:00:21.000Z",
       "data": {
         "unit": "lighthouse/010-shore/020-close",
         "quality": "preview",
@@ -338,10 +356,10 @@
   "RenderFailed": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800021-21-k3x9qa",
+      "id": "evt-1765360800022-22-k3x9qa",
       "channel": "pipeline",
       "type": "render.failed",
-      "timestamp": "2026-12-10T10:00:21.000Z",
+      "timestamp": "2026-12-10T10:00:22.000Z",
       "data": {
         "unit": "lighthouse/010-shore/020-close",
         "quality": "final",
@@ -361,10 +379,10 @@
   "StyleRenewed": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800022-22-k3x9qa",
+      "id": "evt-1765360800023-23-k3x9qa",
       "channel": "pipeline",
       "type": "style.renewed",
-      "timestamp": "2026-12-10T10:00:22.000Z",
+      "timestamp": "2026-12-10T10:00:23.000Z",
       "data": {
         "unit": "lighthouse/010-shore",
         "style": "lighthouse"
@@ -375,10 +393,10 @@
   "ThreadCreated": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800023-23-k3x9qa",
+      "id": "evt-1765360800024-24-k3x9qa",
       "channel": "review",
       "type": "thread-created",
-      "timestamp": "2026-12-10T10:00:23.000Z",
+      "timestamp": "2026-12-10T10:00:24.000Z",
       "data": {
         "threadId": "thr-01",
         "anchor": "script/scene-3"
@@ -389,10 +407,10 @@
   "MessageAdded": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800024-24-k3x9qa",
+      "id": "evt-1765360800025-25-k3x9qa",
       "channel": "review",
       "type": "message-added",
-      "timestamp": "2026-12-10T10:00:24.000Z",
+      "timestamp": "2026-12-10T10:00:25.000Z",
       "data": {
         "threadId": "thr-01",
         "messageId": "msg-02",
@@ -404,10 +422,10 @@
   "MessageUpdated": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800025-25-k3x9qa",
+      "id": "evt-1765360800026-26-k3x9qa",
       "channel": "review",
       "type": "message-updated",
-      "timestamp": "2026-12-10T10:00:25.000Z",
+      "timestamp": "2026-12-10T10:00:26.000Z",
       "data": {
         "threadId": "thr-01",
         "messageId": "msg-02"
@@ -418,10 +436,10 @@
   "ThreadResolved": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800026-26-k3x9qa",
+      "id": "evt-1765360800027-27-k3x9qa",
       "channel": "review",
       "type": "thread-resolved",
-      "timestamp": "2026-12-10T10:00:26.000Z",
+      "timestamp": "2026-12-10T10:00:27.000Z",
       "data": {
         "threadId": "thr-01"
       },
@@ -431,10 +449,10 @@
   "IntentReceived": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800027-27-k3x9qa",
+      "id": "evt-1765360800028-28-k3x9qa",
       "channel": "review",
       "type": "intent-received",
-      "timestamp": "2026-12-10T10:00:27.000Z",
+      "timestamp": "2026-12-10T10:00:28.000Z",
       "data": {
         "intent": "steer",
         "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
@@ -446,10 +464,10 @@
   "IntentFailed": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800028-28-k3x9qa",
+      "id": "evt-1765360800029-29-k3x9qa",
       "channel": "review",
       "type": "intent-failed",
-      "timestamp": "2026-12-10T10:00:28.000Z",
+      "timestamp": "2026-12-10T10:00:29.000Z",
       "data": {
         "intent": "prompt",
         "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
@@ -461,10 +479,10 @@
   "UiRequest": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800029-29-k3x9qa",
+      "id": "evt-1765360800030-30-k3x9qa",
       "channel": "pi",
       "type": "ui-request",
-      "timestamp": "2026-12-10T10:00:29.000Z",
+      "timestamp": "2026-12-10T10:00:30.000Z",
       "data": {
         "requestId": "ui-1",
         "action": "ask-approval",
@@ -482,10 +500,10 @@
   "SessionEntry": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800030-30-k3x9qa",
+      "id": "evt-1765360800031-31-k3x9qa",
       "channel": "pi",
       "type": "session-entry",
-      "timestamp": "2026-12-10T10:00:30.000Z",
+      "timestamp": "2026-12-10T10:00:31.000Z",
       "data": {
         "entry": {
           "id": "01M9FPAF800000000000000000",
@@ -505,10 +523,10 @@
   "SessionCreated": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800031-31-k3x9qa",
+      "id": "evt-1765360800032-32-k3x9qa",
       "channel": "pi",
       "type": "session-created",
-      "timestamp": "2026-12-10T10:00:31.000Z",
+      "timestamp": "2026-12-10T10:00:32.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -519,10 +537,10 @@
     },
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800032-32-k3x9qa",
+      "id": "evt-1765360800033-33-k3x9qa",
       "channel": "pi",
       "type": "session-created",
-      "timestamp": "2026-12-10T10:00:32.000Z",
+      "timestamp": "2026-12-10T10:00:33.000Z",
       "data": {
         "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
         "sessionId": "pi-1765360800000-cd34",
@@ -534,10 +552,10 @@
   "SessionClosed": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800033-33-k3x9qa",
+      "id": "evt-1765360800034-34-k3x9qa",
       "channel": "pi",
       "type": "session-closed",
-      "timestamp": "2026-12-10T10:00:33.000Z",
+      "timestamp": "2026-12-10T10:00:34.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -547,10 +565,10 @@
     },
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800034-34-k3x9qa",
+      "id": "evt-1765360800035-35-k3x9qa",
       "channel": "pi",
       "type": "session-closed",
-      "timestamp": "2026-12-10T10:00:34.000Z",
+      "timestamp": "2026-12-10T10:00:35.000Z",
       "data": {
         "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
         "sessionId": "pi-1765360800000-cd34"
@@ -561,10 +579,10 @@
   "PiStateChanged": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800035-35-k3x9qa",
+      "id": "evt-1765360800036-36-k3x9qa",
       "channel": "pi",
       "type": "state-changed",
-      "timestamp": "2026-12-10T10:00:35.000Z",
+      "timestamp": "2026-12-10T10:00:36.000Z",
       "data": {
         "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
         "sessionId": "pi-1765360800000-cd34",
@@ -576,10 +594,10 @@
   "ClaudeTurnStarted": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800036-36-k3x9qa",
+      "id": "evt-1765360800037-37-k3x9qa",
       "channel": "pi",
       "type": "agent_start",
-      "timestamp": "2026-12-10T10:00:36.000Z",
+      "timestamp": "2026-12-10T10:00:37.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -590,10 +608,10 @@
     },
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800037-37-k3x9qa",
+      "id": "evt-1765360800038-38-k3x9qa",
       "channel": "pi",
       "type": "agent_start",
-      "timestamp": "2026-12-10T10:00:37.000Z",
+      "timestamp": "2026-12-10T10:00:38.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -605,10 +623,10 @@
   "ClaudeSessionReady": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800038-38-k3x9qa",
+      "id": "evt-1765360800039-39-k3x9qa",
       "channel": "pi",
       "type": "session-ready",
-      "timestamp": "2026-12-10T10:00:38.000Z",
+      "timestamp": "2026-12-10T10:00:39.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -623,10 +641,10 @@
   "ClaudeMessage": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800039-39-k3x9qa",
+      "id": "evt-1765360800040-40-k3x9qa",
       "channel": "pi",
       "type": "message_end",
-      "timestamp": "2026-12-10T10:00:39.000Z",
+      "timestamp": "2026-12-10T10:00:40.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -639,10 +657,10 @@
   "ClaudeToolStarted": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800040-40-k3x9qa",
+      "id": "evt-1765360800041-41-k3x9qa",
       "channel": "pi",
       "type": "tool_execution_start",
-      "timestamp": "2026-12-10T10:00:40.000Z",
+      "timestamp": "2026-12-10T10:00:41.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -655,10 +673,10 @@
   "ClaudeToolEnded": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800041-41-k3x9qa",
+      "id": "evt-1765360800042-42-k3x9qa",
       "channel": "pi",
       "type": "tool_execution_end",
-      "timestamp": "2026-12-10T10:00:41.000Z",
+      "timestamp": "2026-12-10T10:00:42.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -671,10 +689,10 @@
   "ClaudeTurnCancelled": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800042-42-k3x9qa",
+      "id": "evt-1765360800043-43-k3x9qa",
       "channel": "pi",
       "type": "agent_cancelled",
-      "timestamp": "2026-12-10T10:00:42.000Z",
+      "timestamp": "2026-12-10T10:00:43.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -688,10 +706,10 @@
   "ClaudeTurnEnded": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800043-43-k3x9qa",
+      "id": "evt-1765360800044-44-k3x9qa",
       "channel": "pi",
       "type": "agent_end",
-      "timestamp": "2026-12-10T10:00:43.000Z",
+      "timestamp": "2026-12-10T10:00:44.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -707,10 +725,10 @@
   "ClaudeError": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800044-44-k3x9qa",
+      "id": "evt-1765360800045-45-k3x9qa",
       "channel": "pi",
       "type": "agent_error",
-      "timestamp": "2026-12-10T10:00:44.000Z",
+      "timestamp": "2026-12-10T10:00:45.000Z",
       "data": {
         "backend": "claude",
         "episodeSlug": "lighthouse/010-shore/020-close",
@@ -722,10 +740,10 @@
   "PiEvent": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800045-45-k3x9qa",
+      "id": "evt-1765360800046-46-k3x9qa",
       "channel": "pi",
       "type": "message_update",
-      "timestamp": "2026-12-10T10:00:45.000Z",
+      "timestamp": "2026-12-10T10:00:46.000Z",
       "data": {
         "assistantMessageEvent": {
           "type": "text_delta",
@@ -736,10 +754,10 @@
     },
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800046-46-k3x9qa",
+      "id": "evt-1765360800047-47-k3x9qa",
       "channel": "pi",
       "type": "agent_end",
-      "timestamp": "2026-12-10T10:00:46.000Z",
+      "timestamp": "2026-12-10T10:00:47.000Z",
       "data": {
         "messages": []
       },
@@ -749,10 +767,10 @@
   "PiStderr": [
     {
       "schema": "gateway-event/v1alpha1",
-      "id": "evt-1765360800047-47-k3x9qa",
+      "id": "evt-1765360800048-48-k3x9qa",
       "channel": "adapter",
       "type": "pi-stderr",
-      "timestamp": "2026-12-10T10:00:47.000Z",
+      "timestamp": "2026-12-10T10:00:48.000Z",
       "data": {
         "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
         "sessionId": "pi-1765360800000-cd34",

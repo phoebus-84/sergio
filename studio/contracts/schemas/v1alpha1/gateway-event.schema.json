@@ -28,6 +28,9 @@
           "$ref": "#/$defs/StageChanged"
         },
         {
+          "$ref": "#/$defs/StageClaimLapsed"
+        },
+        {
           "$ref": "#/$defs/CutChanged"
         },
         {
@@ -229,7 +232,7 @@
         "episode",
         "timestamp"
       ],
-      "description": "A stage's state is not the one the gateway last read: read again when the unit's journal changed, or every 10 s for a unit whose journal changed in the last half hour.",
+      "description": "A stage's state is not the one the gateway last read: read again when the unit's journal changed, when a claim it found live ran out, or every 10 s for a unit whose journal changed in the last half hour. A unit the gateway did not find when it started has each of its stages said at its first reading, from `unknown` (#236).",
       "properties": {
         "stageId": {
           "type": "string",
@@ -246,7 +249,7 @@
               "const": "unknown"
             }
           ],
-          "description": "The state last read; `unknown` for a stage the last reading did not have."
+          "description": "The state last read; `unknown` for a stage the last reading did not have, or at a unit's first reading."
         },
         "newState": {
           "$ref": "library-answers.schema.json#/$defs/StageState"
@@ -261,6 +264,43 @@
         "unit": {
           "$ref": "agent-session.schema.json#/$defs/UnitKey",
           "description": "The unit whose stage it is, by its key (#208). Optional for a client of a gateway before it; this gateway always sends it."
+        }
+      }
+    },
+    "ClaimLapsedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "stageId",
+        "newState",
+        "episode"
+      ],
+      "description": "A stage's claim ran out with nothing recorded (#236): the claim was live when the unit was last read and is expired now. Nothing is written in the journal when a claim lapses; the gateway reads the unit again when the claim's time runs out.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "stageId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The stage, as the unit's pipeline names it."
+        },
+        "holder": {
+          "type": "string",
+          "description": "Who held the claim."
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When the claim ran out."
+        },
+        "newState": {
+          "$ref": "library-answers.schema.json#/$defs/StageState",
+          "description": "The stage's state now: `failed` while the lapse is the last word on it."
+        },
+        "episode": {
+          "type": "string",
+          "description": "The unit's last position alone, as a stage's event carries it."
         }
       }
     },
@@ -1388,6 +1428,48 @@
           "type": "string",
           "minLength": 1,
           "description": "The unit's last position alone, as data.episode, kept so for the clients that read it; data.unit is the key."
+        }
+      }
+    },
+    "StageClaimLapsed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `stage.claim-lapsed`: a stage's claim ran out, said before the stage's own event (`stage.failed`) (#236).",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "stage.claim-lapsed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ClaimLapsedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as a stage's event carries it; data.unit is the key."
         }
       }
     },
