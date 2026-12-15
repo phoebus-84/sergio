@@ -25,7 +25,14 @@
  *   back where it was, and played again if it was playing, once its new
  *   address has loaded (`keepPlace`). A picture is simply loaded again.
  * An address copied out of the document (an `Audio` the code made itself) is
- * not reached, and ends with its signature.
+ * not reached, and ends with its signature. A video's `poster` is given the
+ * new address too.
+ *
+ * A renewal the gateway refuses (stopped, or a changed credential) is tried
+ * again RETRY_AFTER_MS later, and so on until it answers: one rule,
+ * `renewAt`. A signature that ran out meanwhile is renewed when it does.
+ * A path that no element of the page shows and that nothing asked for within
+ * a signature's life is forgotten at its renewal rather than renewed.
  */
 import { SvelteMap } from "svelte/reactivity";
 import { canonicalLibraryPath } from "@studio/contracts/src/library-signature.mjs";
@@ -36,7 +43,7 @@ export const SIGNATURE_LIFE_SECONDS = 4 * 60 * 60;
 /** A signature with less than this left is asked again, in seconds. */
 export const RENEW_BEFORE_SECONDS = 5 * 60;
 /** After a signing request fails, how long its paths wait before they are asked again, in milliseconds. */
-const RETRY_AFTER_MS = 30_000;
+export const RETRY_AFTER_MS = 30_000;
 /** The most paths one request asks (the gateway takes a thousand). */
 const BATCH = 500;
 
@@ -103,47 +110,95 @@ async function askSignatures(paths: string[]): Promise<void> {
 }
 
 let renewal: ReturnType<typeof setTimeout> | null = null;
+/** When each path was last asked for (libraryUrl, signLibraryUrls), in milliseconds. */
+const wantedAt = new Map<string, number>();
 
-/** Sets the timer for the signature that ends first, RENEW_BEFORE_SECONDS before its end. */
+/**
+ * When a held signature is next asked again, in milliseconds: the one rule
+ * for renewal. RENEW_BEFORE_SECONDS before its end, and never sooner than
+ * RETRY_AFTER_MS after a request for it failed: a refused renewal (the
+ * gateway stopped, a changed credential) is tried again once a while, not
+ * in a loop.
+ */
+function renewAt(path: string, entry: Signed): number {
+  const failed = failedAt.get(path);
+  return Math.max((entry.expires - RENEW_BEFORE_SECONDS) * 1000, failed === undefined ? 0 : failed + RETRY_AFTER_MS);
+}
+
+/** Sets the timer for the signature asked again first. */
 function scheduleRenewal(): void {
   if (renewal) clearTimeout(renewal);
   renewal = null;
   let soonest = Infinity;
-  for (const entry of signed.values()) soonest = Math.min(soonest, entry.expires);
+  for (const [path, entry] of signed) soonest = Math.min(soonest, renewAt(path, entry));
   if (soonest === Infinity) return;
-  const wait = Math.max(0, (soonest - RENEW_BEFORE_SECONDS) * 1000 - Date.now());
-  renewal = setTimeout(() => { renewal = null; void renewDue(); }, wait);
+  renewal = setTimeout(() => { renewal = null; void renewDue(); }, Math.max(0, soonest - Date.now()));
 }
 
-/** Asks again every signature near its end, and gives what is drawn the new addresses. */
+/**
+ * Asks again every signature whose time has come, and gives what is drawn
+ * the new addresses. A path that no element of the page shows and that
+ * nothing asked for within a signature's life is forgotten instead: the
+ * studio would otherwise renew every path it ever showed, for as long as
+ * the tab is open. Asked for again, it is signed again.
+ */
 async function renewDue(): Promise<void> {
-  const due = [...signed].filter(([, entry]) => !fresh(entry, RENEW_BEFORE_SECONDS)).map(([path]) => path);
+  const now = Date.now();
+  const shown = shownPaths();
+  const due: string[] = [];
+  for (const [path, entry] of signed) {
+    if (renewAt(path, entry) > now) continue;
+    const recent = now - (wantedAt.get(path) ?? 0) < SIGNATURE_LIFE_SECONDS * 1000;
+    if (shown === null || shown.has(path) || recent) {
+      due.push(path);
+    } else {
+      signed.delete(path);
+      failedAt.delete(path);
+      wantedAt.delete(path);
+    }
+  }
   if (due.length === 0) return scheduleRenewal();
   const old = new Map(due.map((path) => [path, signed.get(path)!.url]));
   await askSignatures(due);
   const renewed = new Map<string, string>();
   for (const [path, url] of old) {
-    const now = signed.get(path)!.url;
-    if (now !== url) renewed.set(url, now);
+    const held = signed.get(path);
+    if (held && held.url !== url) renewed.set(url, held.url);
   }
   renewDrawn(renewed);
-  if (renewed.size < due.length && !renewal) {
-    // A renewal that failed is tried again after a while, not at once.
-    renewal = setTimeout(() => { renewal = null; void renewDue(); }, RETRY_AFTER_MS);
-  }
 }
 
-/** Gives each element of the document that shows an old address its new one. */
+/** The attributes of the page's elements that hold a library address. */
+const DRAWN = "img[src], video[src], audio[src], video[poster]";
+const ATTRIBUTES = ["src", "poster"] as const;
+
+/** The paths the page's elements show, or null when there is no page to look at. */
+function shownPaths(): Set<string> | null {
+  if (typeof document === "undefined") return null;
+  const base = getGatewayClient().baseUrl;
+  const shown = new Set<string>();
+  for (const element of document.querySelectorAll(DRAWN)) {
+    for (const name of ATTRIBUTES) {
+      const value = element.getAttribute(name) ?? "";
+      if (value.startsWith(`${base}/library/`)) shown.add(value.slice(base.length).split("?")[0]!);
+    }
+  }
+  return shown;
+}
+
+/** Gives each element of the document that shows an old address its new one: its src, a video's poster. */
 function renewDrawn(renewed: Map<string, string>): void {
   if (renewed.size === 0 || typeof document === "undefined") return;
   const base = getGatewayClient().baseUrl;
-  for (const element of document.querySelectorAll("img[src], video[src], audio[src]")) {
-    const src = element.getAttribute("src") ?? "";
-    if (!src.startsWith(base)) continue;
-    const next = renewed.get(src.slice(base.length));
-    if (!next) continue;
-    if (element.tagName === "VIDEO" || element.tagName === "AUDIO") keepPlace(element as HTMLMediaElement);
-    element.setAttribute("src", `${base}${next}`);
+  for (const element of document.querySelectorAll(DRAWN)) {
+    for (const name of ATTRIBUTES) {
+      const value = element.getAttribute(name) ?? "";
+      if (!value.startsWith(base)) continue;
+      const next = renewed.get(value.slice(base.length));
+      if (!next) continue;
+      if (name === "src" && (element.tagName === "VIDEO" || element.tagName === "AUDIO")) keepPlace(element as HTMLMediaElement);
+      element.setAttribute(name, `${base}${next}`);
+    }
   }
 }
 
@@ -200,6 +255,7 @@ export function libraryUrl(path: string | null | undefined): string | null {
   if (!isLibraryPath(path)) return `${base}${path}`;
   // A path that names no file of the library (`/library/tide/`) has no address.
   if (!signable(path)) return null;
+  wantedAt.set(path, Date.now());
   const entry = signed.get(path);
   if (fresh(entry, RENEW_BEFORE_SECONDS)) return `${base}${entry.url}`;
   ask(path);
@@ -215,6 +271,7 @@ export function libraryUrl(path: string | null | undefined): string | null {
 export async function signLibraryUrls(paths: readonly string[]): Promise<Map<string, string>> {
   const base = getGatewayClient().baseUrl;
   const wanted = [...new Set(paths.filter(isLibraryPath).filter(signable))];
+  for (const p of wanted) wantedAt.set(p, Date.now());
   const missing = wanted.filter((p) => !fresh(signed.get(p), RENEW_BEFORE_SECONDS));
   if (missing.length > 0) await askSignatures(missing);
   const out = new Map<string, string>();
@@ -283,4 +340,5 @@ export function forgetLibrarySignatures(): void {
   signed.clear();
   queued.clear();
   failedAt.clear();
+  wantedAt.clear();
 }

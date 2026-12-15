@@ -141,8 +141,11 @@ error; `/library/../x` answers 403.
   frame's or a render's `url`) are unchanged and unsigned: they live longer than a
   signature. The web studio asks the route for four hours, and a timer asks again
   every signature it holds five minutes before its end, while a view stays open:
-  each `<img>`, `<video>` and `<audio>` of the page drawn with the old address is
-  given the new one, and the next draw of the path answers it.
+  each `<img>`, `<video>` and `<audio>` of the page drawn with the old address (and
+  a video's poster) is given the new one, and the next draw of the path answers it.
+  A renewal the gateway refuses is tried again every thirty seconds until it
+  answers. A path no element shows and nothing asked for in four hours is
+  forgotten, not renewed.
 - **A new address reloads a video or a sound** from its start, paused: the web
   studio puts it back where it was, and plays it again if it was playing, once the
   new address has loaded. So a film playing across a renewal jumps once in four
