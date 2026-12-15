@@ -19,6 +19,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
+import { DIRECTIONS } from "@av/face";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,10 +27,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS, SHOT_CAMERAS, SHOT_FRAMINGS, rigShot, shotSettings, type ShotCamera, type ShotFraming } from "@av/blender/rig-shot";
 import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
-import { blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
+import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
+import { APPROVED_USD_PARAM } from "./rented.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { CLIP_NAME, resolveRig } from "./rig-source.js";
-import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
+import { rigShotFrames } from "./shot-frames.js";
+import { directionOf, faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
 
 export const RIG_SHOT_TOOL = "pva_rig_shot";
 
@@ -72,10 +75,11 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       faces: Type.Optional(StringEnum(RIG_FACINGS as unknown as [RigFacing, ...RigFacing[]], { default: "+z", description: "Which way the body faces in its file" })),
       says: Type.Optional(Type.String({ description: "A take it says (its id in takes.json, aligned): its face moves with it, the shot lasts as long unless `seconds` says, and the take is kept beside the clip as <shotId>.speech.wav. Needs a face" })),
       feels: Type.Optional(Type.String({ description: "Its feeling: \"happy\" or \"happy:0.8\"; with `says`, feelings over the line, \"happy@0,asking@1.6\". The faces know neutral, happy, sad, angry, surprised, asking. Needs a face" })),
-      looks: Type.Optional(Type.String({ description: "Where its eyes look: camera, left, right, up, down, up-left, up-right, down-left, down-right. Needs a face" })),
+      looks: Type.Optional(StringEnum(Object.keys(DIRECTIONS) as [string, ...string[]], { description: "Where its eyes look. Needs a face" })),
       face: Type.Optional(Type.String({ description: "For a rig of the episode: the face made on it with pva_make_face, artifacts/face/<name>. A role wears the face released with its rig" })),
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace an existing clip of video of this shotId" })),
       machine: MACHINE_PARAM,
+      approvedUsd: APPROVED_USD_PARAM,
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       if (!SAFE_NAME.test(params.shotId)) throw new Error("shotId must contain only letters, numbers, underscores and hyphens (max 64)");
@@ -87,6 +91,7 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       // Its face, when it has one: worn at rest in every shot, and moving with what it says.
       const face = await faceOf(LIBRARY_ROOT, params, dir, rig, params.face);
       if (!face && (params.says !== undefined || params.feels !== undefined || params.looks !== undefined)) throw noFace(cast ? `the role ${cast.role}` : rigShown);
+      if (params.looks !== undefined) directionOf(params.looks);
       const fps = params.fps ?? RIG_SHOT_DEFAULTS.fps;
       const line = face && params.says !== undefined ? lineOf(dir, params.says, { ...(cast ? { role: cast.role } : {}), ...(params.feels ? { feels: params.feels } : {}), ...(params.looks ? { looks: `${params.looks}@0` } : {}), fps, name: `${params.shotId}.${params.says}` }) : null;
       const played = params.clip !== undefined ? rig.clip(params.clip) : null;
@@ -109,14 +114,19 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       // Refused here, before Blender is started and a work folder made.
       const settings = shotSettings({ ...request, outputDir: "" });
 
-      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal);
+      const where = await placeBlender(LIBRARY_ROOT, params.machine, signal, { channel: params.channel, series: params.series });
+      // on a rented machine, what its estimate counts: the shot's own length; and nothing starts without the operator's cap
+      const frames = where.kind === "rented" ? rigShotFrames({ ...settings, clip: played ? filmed : null }) : undefined;
+      const waiting = blenderApprovalAnswer(where, LIBRARY_ROOT, [{ frames: frames ?? 1, engine: "eevee" }], params.approvedUsd);
+      if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { shotId: params.shotId } });
-      say(`Filming ${filmedShown} in Blender${where.kind === "machine" ? ` on ${where.machine.name}` : ""}…`);
+      say(`Filming ${filmedShown} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
       const work = mkdtempSync(join(tmpdir(), "rig-shot-"));
       try {
         const shot = { ...request, outputDir: join(work, "shot") };
         const { report, mediaPath, machine } = await runBlenderAt(where, "rig-shot", shot, () => rigShot(shot, signal ? { signal } : {}), {
-          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], ...(signal ? { signal } : {}), onLog: say,
+          key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
+          ...(frames !== undefined ? { frames, approvedUsd: params.approvedUsd } : {}),
         });
         mkdirSync(videoDir, { recursive: true });
         copyFileSync(mediaPath, videoFull);

@@ -10,18 +10,48 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import * as path from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   levelRoot,
   resolveInside,
   computeRevision,
   contentTypeFor,
   isTextFile,
+  writeText,
+  refuseStale,
+  refuseOutside,
+  refuseTooLarge,
+  announceWrite,
+  keptId,
+  type TextWrite,
 } from "./workspace-files.js";
-import { EventBus, createEvent } from "../events/bus.js";
+import { journalEdit, originOf, unitOfLevel, type FileLevel } from "../journal/edits.js";
+import { TEXT_LIMIT, FILE_BODY_LIMIT } from "../lib/text-limit.js";
+import { isSessionRecord } from "../agent/session-record.js";
+import type { EventBus } from "../events/bus.js";
+import { GatewayError, ErrorCode } from "../errors/index.js";
+import type { EpisodeFileWritten, FileText, FolderListing, LevelFileWritten } from "@studio/contracts/bindings/ts/level-files.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
-interface EditorRouteOptions {
+/**
+ * The largest text `file/*` sends whole in its JSON answer, in bytes (#234):
+ * the one limit of a text (TEXT_LIMIT), which is also the most a write takes
+ * and the most of a text whose earlier content the revisions keep.
+ *
+ * A text was read whole and sent whole whatever its size: held as bytes, as a
+ * string and inside the JSON at once, a 20 MB log cost the gateway several
+ * times its size for every read. A larger text is refused 413 with its size,
+ * and its bytes are served in ranges, streamed, as a medium's are.
+ */
+export const TEXT_READ_LIMIT = TEXT_LIMIT;
+
+export interface FileReadOptions {
+  /** The largest text read whole or written; TEXT_LIMIT by default. Given small by tests. */
+  textLimit?: number;
+}
+
+interface EditorRouteOptions extends FileReadOptions {
   root: string;
   bus?: EventBus;
 }
@@ -41,6 +71,18 @@ interface EditorRouteOptions {
  * Resolve and validate an artifact path within the library root.
  * Returns null if the path escapes the root.
  */
+function levelDirOf(root: string, channel: string, series: string, episode: string): string {
+  // Levels are resolved through the layout module rather than joined by hand,
+  // so this stays correct wherever episodes live. Joining
+  // root/channel/series/episode directly was layout 1, and started returning
+  // 404 for every episode file the moment the library moved to layout 2.
+  return episode
+    ? levelRoot(root, "episode", { channel, series, episode })
+    : series
+      ? levelRoot(root, "series", { channel, series })
+      : levelRoot(root, "channel", { channel });
+}
+
 async function resolveArtifactPath(
   root: string,
   channel: string,
@@ -48,17 +90,75 @@ async function resolveArtifactPath(
   episode: string,
   artifactPath: string,
 ): Promise<string | null> {
-  // Levels are resolved through the layout module rather than joined by hand,
-  // so this stays correct wherever episodes live. Joining
-  // root/channel/series/episode directly was layout 1, and started returning
-  // 404 for every episode file the moment the library moved to layout 2.
-  const levelDir = episode
-    ? levelRoot(root, "episode", { channel, series, episode })
-    : series
-      ? levelRoot(root, "series", { channel, series })
-      : levelRoot(root, "channel", { channel });
+  return resolveInside(levelDirOf(root, channel, series, episode), artifactPath);
+}
 
-  return resolveInside(levelDir, artifactPath);
+/**
+ * The revisions an `If-Match` names: each bare, quoted as an ETag (`"…"`) or
+ * weak and quoted (`W/"…"`), one and the same; a list of them, any of which
+ * will do; `*` as it is (whatever is there, but something); undefined for no
+ * header; null for one that names nothing. A quoted revision used to be
+ * compared with its quotes, and refused 409 whatever the file held.
+ */
+export function revisionInIfMatch(header: string | undefined): string | string[] | undefined | null {
+  if (header === undefined) return undefined;
+  const value = header.trim();
+  if (value === "*") return "*";
+  // A list: any of its revisions will do. A member that names nothing (`""`,
+  // `W/""`, an empty item) makes the whole a guard that guards nothing: null,
+  // refused 400, where it used to write unguarded.
+  const members = value.split(",").map((member) => member.trim());
+  const revisions = members.map((member) => {
+    const tag = /^(?:W\/)?"([^"]*)"$/.exec(member);
+    return tag ? tag[1]! : member;
+  });
+  if (revisions.length === 0 || revisions.some((revision) => revision === "")) return null;
+  return revisions.length === 1 ? revisions[0]! : revisions;
+}
+
+/**
+ * Write a file's text through `PUT …/file/*`, at any level, as `PUT
+ * {level}/files` writes it (#211): the episode's route kept no revision of
+ * what it replaced and refused in a shape of its own, and the channel's and
+ * the series' ignored If-Match and wrote in place. `If-Match` is the revision
+ * read; `*` writes over whatever is there, refused when nothing is; none
+ * writes or creates.
+ */
+async function putText(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  levelDir: string,
+  absPath: string,
+  filePath: string,
+  content: unknown,
+  ifMatch: string | undefined,
+  limit: number,
+  journal: { root: string; level: FileLevel; params: { channel: string; series?: string; episode?: string } },
+  written: (result: Extract<TextWrite, { outcome: "written" }>) => FastifyReply,
+): Promise<FastifyReply> {
+  if (typeof content !== "string") {
+    return reply.status(400).send({ error: "BAD_REQUEST", message: "content is a string: the file's text", correlationId: randomUUID() });
+  }
+  const expected = revisionInIfMatch(ifMatch);
+  if (expected === null) {
+    return reply.status(400).send({ error: "BAD_REQUEST", message: `If-Match names no revision: ${JSON.stringify(ifMatch)}. Send the revision read, or none`, correlationId: randomUUID() });
+  }
+  // The unit whose journal says the write (#229): read before it, as the folder may be made by it.
+  const unit = unitOfLevel(journal.root, journal.level, journal.params);
+  const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), { expected, limit });
+  if (result.outcome === "too-large") return refuseTooLarge(reply, filePath, result.size, result.limit);
+  if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);
+  if (result.outcome === "outside") return refuseOutside(reply, filePath);
+  if (result.outcome !== "written") {
+    return reply.status(400).send({ error: "BAD_REQUEST", message: `Not a file's path: ${filePath} names a folder, or goes through a file`, correlationId: randomUUID() });
+  }
+  if (unit) {
+    await journalEdit(journal.root, unit, {
+      type: "file-changed",
+      data: { change: "written", path: result.key, kind: "file", revision: result.revision, previous: keptId(result.previous), origin: originOf(request) },
+    }, request.log);
+  }
+  return written(result);
 }
 
 /**
@@ -79,6 +179,7 @@ export function registerEditorRoutes(
   options: EditorRouteOptions,
 ): void {
   const { root, bus } = options;
+  const textLimit = options.textLimit ?? TEXT_LIMIT;
 
   // ── GET /api/channels/:c/series/:s/episodes/:e/file/* ───────────────
 
@@ -115,7 +216,7 @@ export function registerEditorRoutes(
         const entries = await fs.readdir(absPath, { withFileTypes: true });
         const listing = await Promise.all(
           entries
-            .filter((e) => !e.name.startsWith("."))
+            .filter((e) => !e.name.startsWith(".") && !isSessionRecord(absPath, e.name))
             .map(async (e) => {
               const ep = path.join(absPath, e.name);
               let size: number | undefined;
@@ -127,7 +228,7 @@ export function registerEditorRoutes(
               } catch {}
               return {
                 name: e.name,
-                type: e.isDirectory() ? "directory" : "file",
+                type: e.isDirectory() ? ("directory" as const) : ("file" as const),
                 size,
                 mtime,
               };
@@ -137,16 +238,14 @@ export function registerEditorRoutes(
           if (a.type !== b.type) return a.type === "directory" ? -1 : 1;
           return a.name.localeCompare(b.name);
         });
-        return reply.send({
-          path: filePath,
-          entries: listing,
-        });
+        const answer: FolderListing = { path: filePath, entries: listing };
+        return reply.send(answer);
       }
 
       // ── File read ───────────────────────────────────────────────────
       // Shared with the channel and series routes so binary files are served
       // as bytes in exactly one place rather than three.
-      return await serveFile(absPath, filePath, reply, request.headers.range);
+      return await serveFile(absPath, filePath, reply, request.headers.range, textLimit);
     } catch (e: any) {
       if (e.code === "ENOENT") {
         return reply.status(404).send({ error: "File not found", path: filePath });
@@ -158,6 +257,7 @@ export function registerEditorRoutes(
   // ── PUT /api/channels/:c/series/:s/episodes/:e/file/* ───────────────
 
   app.put("/api/channels/:channel/series/:series/episodes/:episode/file/*", {
+    bodyLimit: FILE_BODY_LIMIT,
     schema: {
       description: "Write an artifact file atomically. Conflicts detected via If-Match revision header.",
       tags: ["editor"],
@@ -184,70 +284,24 @@ export function registerEditorRoutes(
   }>, reply: FastifyReply) => {
     const { channel, series, episode } = parseEpisode(request.params);
     const filePath = (request.params as any)["*"] ?? "";
-    const expectedRevision = request.headers["if-match"] as string | undefined;
 
-    const absPath = await resolveArtifactPath(root, channel, series, episode, filePath);
+    const levelDir = levelDirOf(root, channel, series, episode);
+    const absPath = resolveInside(levelDir, filePath);
     if (!absPath) {
       return reply.status(403).send({ error: "Path traversal not allowed" });
     }
 
-    // Conflict detection: if client provides If-Match, check current revision
-    if (expectedRevision && expectedRevision !== "*") {
-      try {
-        const existing = await fs.readFile(absPath);
-        const currentRevision = computeRevision(existing);
-        if (currentRevision !== expectedRevision) {
-          return reply.status(409).send({
-            error: "Conflict: file has been modified since last read",
-            expectedRevision,
-            currentRevision,
-            path: filePath,
-          });
-        }
-      } catch (e: any) {
-        if (e.code !== "ENOENT") throw e;
-        // File doesn't exist yet — proceed
-      }
-    }
-
-    // Atomic write: temp → rename
-    const tempPath = absPath + `.tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    try {
-      await fs.mkdir(path.dirname(absPath), { recursive: true });
-      await fs.writeFile(tempPath, request.body.content, "utf-8");
-      await fs.rename(tempPath, absPath);
-    } catch (e: any) {
-      // Cleanup temp file
-      try { await fs.unlink(tempPath); } catch { /* ignore */ }
-      return reply.status(500).send({ error: `Write error: ${e.message}` });
-    }
-
-    const stat = await fs.stat(absPath);
-    const revision = computeRevision(Buffer.from(request.body.content, "utf-8"));
-
-    // Emit workspace change event
-    if (bus) {
-      bus.publish(createEvent(
-        "workspace",
-        "artifact-written",
-        {
-          path: filePath,
-          episodeSlug: `${channel}/${series}/${episode}`,
-          revision,
-          size: stat.size,
-        },
-        `${channel}/${series}/${episode}`,
-      ));
-    }
-
-    return reply
-      .header("X-Content-Revision", revision)
-      .send({
+    return putText(request, reply, levelDir, absPath, filePath, request.body.content, request.headers["if-match"] as string | undefined, textLimit, { root, level: "episode", params: { channel, series, episode } }, (result) => {
+      announceWrite(bus, "episode", { channel, series, episode }, result.key, result.revision, result.size);
+      const answer: EpisodeFileWritten = {
         path: filePath,
-        revision,
-        size: stat.size,
-        mtime: stat.mtime.toISOString(),
-      });
+        revision: result.revision,
+        size: result.size,
+        mtime: result.mtime.toISOString(),
+        previousRevision: result.previous?.id ?? null,
+      };
+      return reply.header("X-Content-Revision", result.revision).send(answer);
+    });
   });
 
   // ── GET /api/channels/:c/series/:s/episodes/:e/revisions/* ──────────
@@ -403,14 +457,16 @@ async function serveFile(
   absPath: string,
   filePath: string,
   reply: FastifyReply,
-  range?: string,
+  range: string | undefined,
+  textLimit: number,
 ): Promise<FastifyReply> {
   const stat = await fs.stat(absPath);
 
   reply.header("X-Last-Modified", stat.mtime.toISOString());
 
   /* Text keeps its revision envelope, so it is still read whole — these are
-     manifests and scripts, not media. Binary is streamed and never buffered. */
+     manifests and scripts, not media — up to a limit (#234). Binary is
+     streamed and never buffered. */
   if (!isTextFile(filePath)) {
     /* No revision header on media. The revision is a hash of the bytes, and
        hashing a 40 MB render on every range request would undo the point of
@@ -419,7 +475,12 @@ async function serveFile(
     return sendBinary(absPath, filePath, stat.size, range, reply);
   }
 
-  const content = await fs.readFile(absPath);
+  // Decided by the size in hand: a ranged read of a large text reads its
+  // range, and a 413 reads nothing (#234). readUpTo bounds the read of a file
+  // that grew since its stat.
+  if (stat.size > textLimit) return refuseLargeText(stat.size, absPath, filePath, range, textLimit, reply);
+  const content = await readUpTo(absPath, textLimit);
+  if (content === null) return refuseLargeText((await fs.stat(absPath)).size, absPath, filePath, range, textLimit, reply);
   const revision = computeRevision(content);
 
   return reply
@@ -428,10 +489,53 @@ async function serveFile(
     .send(JSON.stringify({
       path: filePath,
       revision,
-      size: stat.size,
+      size: content.length,
       mtime: stat.mtime.toISOString(),
       content: content.toString("utf-8"),
-    }));
+    } satisfies FileText));
+}
+
+/**
+ * A file's bytes, or null when it holds more than `limit`. Never reads more
+ * than `limit` and one byte: a file that grows after its size was looked at
+ * is bounded all the same.
+ */
+async function readUpTo(absPath: string, limit: number): Promise<Buffer | null> {
+  const handle = await fs.open(absPath, "r");
+  try {
+    const buffer = Buffer.alloc(Math.min((await handle.stat()).size, limit) + 1);
+    let filled = 0;
+    while (filled < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, filled);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    return filled > limit ? null : buffer.subarray(0, filled);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * A text over the limit: its bytes when a range is asked, streamed as a
+ * medium's are (206, or 416 past its end); else 413 with its size and the
+ * limit, in the gateway's envelope.
+ */
+function refuseLargeText(
+  size: number,
+  absPath: string,
+  filePath: string,
+  range: string | undefined,
+  limit: number,
+  reply: FastifyReply,
+): FastifyReply {
+  if (range && parseRange(range, size) !== null) return sendBinary(absPath, filePath, size, range, reply);
+  const error = new GatewayError({
+    code: ErrorCode.PAYLOAD_TOO_LARGE,
+    message: `${filePath} is ${size} bytes: a text is sent whole up to ${limit} bytes. Ask for its bytes in ranges (Range: bytes=start-end).`,
+    details: { size, limit },
+  });
+  return reply.header("Accept-Ranges", "bytes").status(error.statusCode).send(error.toJSON());
 }
 
 // ── Channel-level file routes ──────────────────────────────────────────
@@ -439,7 +543,9 @@ async function serveFile(
 export function registerChannelFileRoutes(
   app: FastifyInstance,
   root: string,
+  options: FileReadOptions = {},
 ): void {
+  const textLimit = options.textLimit ?? TEXT_LIMIT;
   // GET /api/channels/:channel/file/*
   app.get("/api/channels/:channel/file/*", {
     schema: {
@@ -451,23 +557,23 @@ export function registerChannelFileRoutes(
     const filePath = (request.params as any)["*"] ?? "";
     const absPath = await resolveArtifactPath(root, channel, "", "", filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
-    try { return await serveFile(absPath, filePath, reply, request.headers.range); }
+    try { return await serveFile(absPath, filePath, reply, request.headers.range, textLimit); }
     catch (e: any) { reply.status(e.code === "ENOENT" ? 404 : 500).send({ error: e.message }); }
   });
 
   // PUT /api/channels/:channel/file/*
   app.put("/api/channels/:channel/file/*", {
+    bodyLimit: FILE_BODY_LIMIT,
     schema: { description: "Write a file at the channel level.", tags: ["editor"] },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const { channel } = request.params as { channel: string };
     const filePath = (request.params as any)["*"] ?? "";
-    const absPath = await resolveArtifactPath(root, channel, "", "", filePath);
+    const levelDir = levelDirOf(root, channel, "", "");
+    const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
     const content = (request.body as any)?.content ?? (request.body as string);
-    await fs.mkdir(path.dirname(absPath), { recursive: true });
-    await fs.writeFile(absPath, content);
-    const revision = computeRevision(Buffer.from(content));
-    return reply.send(JSON.stringify({ ok: true, revision, path: filePath }));
+    return putText(request, reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, { root, level: "channel", params: { channel } }, (result) =>
+      reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath } satisfies LevelFileWritten));
   });
 }
 
@@ -476,7 +582,9 @@ export function registerChannelFileRoutes(
 export function registerSeriesFileRoutes(
   app: FastifyInstance,
   root: string,
+  options: FileReadOptions = {},
 ): void {
+  const textLimit = options.textLimit ?? TEXT_LIMIT;
   // GET /api/channels/:channel/series/:series/file/*
   app.get("/api/channels/:channel/series/:series/file/*", {
     schema: {
@@ -488,22 +596,22 @@ export function registerSeriesFileRoutes(
     const filePath = (request.params as any)["*"] ?? "";
     const absPath = await resolveArtifactPath(root, channel, series, "", filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
-    try { return await serveFile(absPath, filePath, reply, request.headers.range); }
+    try { return await serveFile(absPath, filePath, reply, request.headers.range, textLimit); }
     catch (e: any) { reply.status(e.code === "ENOENT" ? 404 : 500).send({ error: e.message }); }
   });
 
   // PUT /api/channels/:channel/series/:series/file/*
   app.put("/api/channels/:channel/series/:series/file/*", {
+    bodyLimit: FILE_BODY_LIMIT,
     schema: { description: "Write a file at the series level.", tags: ["editor"] },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const { channel, series } = request.params as { channel: string; series: string };
     const filePath = (request.params as any)["*"] ?? "";
-    const absPath = await resolveArtifactPath(root, channel, series, "", filePath);
+    const levelDir = levelDirOf(root, channel, series, "");
+    const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
     const content = (request.body as any)?.content ?? (request.body as string);
-    await fs.mkdir(path.dirname(absPath), { recursive: true });
-    await fs.writeFile(absPath, content);
-    const revision = computeRevision(Buffer.from(content));
-    return reply.send(JSON.stringify({ ok: true, revision, path: filePath }));
+    return putText(request, reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, { root, level: "series", params: { channel, series } }, (result) =>
+      reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath } satisfies LevelFileWritten));
   });
 }

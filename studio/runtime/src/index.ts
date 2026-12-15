@@ -124,6 +124,8 @@ export {
   InMemoryPipelineLoader,
   FileSystemPipelineLoader,
   createDefaultLoader,
+  misplacedPipelines,
+  misplacedPipelineWarnings,
   declaredPipeline,
   defaultPipeline,
   pipelineOf,
@@ -139,6 +141,7 @@ export {
 } from "./pipeline/index.js";
 export type {
   DeclaredPipeline,
+  MisplacedPipeline,
   ResolveOptions,
   CapabilityRequest,
   ArtifactRef,
@@ -287,15 +290,15 @@ export type {
 
 // Execution (one meaning for run/status/rerun)
 export {
-  ExecutionService, dependenciesMet, JournalReviewGate, REVIEW_SATISFIED_BY,
+  ExecutionService, dependenciesMet, agentClaimMaxTtl, JournalReviewGate, REVIEW_SATISFIED_BY,
   JournalBudgetGuard, readEpisodeBudget, ledgerDirOf, declaresPaidCapability, stalenessOf,
 } from "./execution/index.js";
 export type {
   BudgetReport, StalenessSummary,
   DispatchContext, StageDispatcher, BudgetGuard, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
-  OutcomeStatus, StageOutcome, StageStatusReport, StageState, EpisodeStatus,
+  OutcomeStatus, StageOutcome, StageStatusReport, StageState, StageReasonCode, ClaimKind, EpisodeStatus,
   ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict,
-  TakeSummary, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes,
+  TakeSummary, TakeDriftEntry, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes, ClaimOptions,
 } from "./execution/index.js";
 
 // Package version (kept in sync with package.json by convention)

@@ -26,7 +26,7 @@ import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProbl
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock } from "./cut-lock.js";
-import { acceptOutsideCut, readCut, serialize, sha256 } from "./cut-store.js";
+import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
 import { describeDrift, type CutDrift } from "./cut-record.js";
 import { withRenderLease } from "./render-lease.js";
 import {
@@ -48,9 +48,23 @@ export interface RenderPointer {
   fingerprint: string;
   frames: number;
   durationSeconds: number;
+  /** Frames a second, and the picture's size in pixels (#245). Absent from a pointer written before they were kept. */
+  fps?: number;
+  width?: number;
+  height?: number;
   createdAt: string;
   /** The lossless mix beside the video, relative to output/, when one was kept. */
   mix?: string;
+}
+
+/** The frame rate and size a pointer keeps, when it keeps them as positive numbers. */
+function pictureOf(source: { fps?: unknown; width?: unknown; height?: unknown }): Pick<RenderPointer, "fps" | "width" | "height"> {
+  const positive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
+  return {
+    ...(positive(source.fps) ? { fps: source.fps } : {}),
+    ...(positive(source.width) && Number.isInteger(source.width) ? { width: source.width } : {}),
+    ...(positive(source.height) && Number.isInteger(source.height) ? { height: source.height } : {}),
+  };
 }
 
 /** A unit's pointer to its final or its preview render, when it points at a file that is there. */
@@ -72,6 +86,7 @@ export function readPointer(root: string, ref: UnitRef, quality: RenderQuality):
     fingerprint: pointer.fingerprint,
     frames: Number(pointer.frames) || 0,
     durationSeconds: Number(pointer.durationSeconds) || 0,
+    ...pictureOf(pointer),
     createdAt: typeof pointer.createdAt === "string" ? pointer.createdAt : "",
     ...(typeof pointer.mix === "string" && existsSync(join(output, pointer.mix)) ? { mix: pointer.mix } : {}),
   };
@@ -285,7 +300,12 @@ export interface CutStatus {
 export function cutStatus(root: string, ref: UnitRef): CutStatus {
   const stored = readCut(root, ref);
   const pointers = { final: readPointer(root, ref, "final"), preview: readPointer(root, ref, "preview") };
-  const empty = { exists: stored.exists, revision: stored.cut?.revision ?? null, frames: 0, seconds: 0, clips: 0, tracks: 0 };
+  // A cut broken from outside is still read when its tracks are a list, its
+  // revision as it is: a word or a fraction was echoed, and one such shot
+  // made the whole film's tree break its schema (#249). Only a revision a
+  // cut can have (a whole number from 1) is said; otherwise null, and a
+  // writer guards its write with 0 (#250).
+  const empty = { exists: stored.exists, revision: revisionOf(stored.cut) || null, frames: 0, seconds: 0, clips: 0, tracks: 0 };
   if (!stored.exists) {
     return { state: "no-cut", reason: `${unitLabel(ref)} has no cut yet (${CUT_TIMELINE_PATH})`, cut: empty, problems: [], final: null, preview: null, children: [] };
   }
@@ -296,7 +316,7 @@ export function cutStatus(root: string, ref: UnitRef): CutStatus {
   const timeline = stored.cut;
   const frames = cutDuration(timeline);
   const cut = {
-    exists: true, revision: timeline.revision, frames, seconds: frames / timeline.format.fps,
+    exists: true, revision: revisionOf(timeline) || null, frames, seconds: frames / timeline.format.fps,
     clips: timeline.tracks.reduce((count, track) => count + track.clips.length, 0), tracks: timeline.tracks.length,
   };
   const forFinal = resolveCut(root, ref, timeline, { quality: "final" });
@@ -364,6 +384,10 @@ export interface UnitRender {
   current: boolean;
   frames: number;
   durationSeconds: number;
+  /** Frames a second and the picture's size; absent for a render kept from before they were recorded (#245). */
+  fps?: number;
+  width?: number;
+  height?: number;
   result: RenderCutResult | null;
   warnings: CutProblem[];
   /** The units below that were rendered on the way, deepest first. */
@@ -376,7 +400,7 @@ function asUnitRender(root: string, ref: UnitRef, pointer: RenderPointer, cascad
     unit: ref, renderId: pointer.renderId, quality: pointer.quality,
     path: libraryRelative(root, join(output, pointer.path)),
     reportPath: libraryRelative(root, join(output, `${pointer.renderId}.report.json`)),
-    reused: true, current: true, frames: pointer.frames, durationSeconds: pointer.durationSeconds, result: null, warnings: [], cascaded,
+    reused: true, current: true, frames: pointer.frames, durationSeconds: pointer.durationSeconds, ...pictureOf(pointer), result: null, warnings: [], cascaded,
   };
 }
 
@@ -481,7 +505,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   if (current) {
     const pointer: RenderPointer = {
       renderId, path: `${renderId}.mp4`, quality, fingerprint: resolved.fingerprint,
-      frames: result.frames, durationSeconds: result.durationSeconds, createdAt,
+      frames: result.frames, durationSeconds: result.durationSeconds, ...pictureOf(result), createdAt,
       ...(result.mix ? { mix: `${renderId}.mix.wav` } : {}),
     };
     // The cut may have been edited while this rendered, and rendered again since.
@@ -534,7 +558,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   }
   return {
     unit: ref, renderId, quality, path: libraryRelative(root, output), reportPath: libraryRelative(root, reportPath),
-    reused: false, current, frames: result.frames, durationSeconds: result.durationSeconds, result, warnings, cascaded,
+    reused: false, current, frames: result.frames, durationSeconds: result.durationSeconds, ...pictureOf(result), result, warnings, cascaded,
   };
 }
 

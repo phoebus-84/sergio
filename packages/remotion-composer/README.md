@@ -24,78 +24,36 @@ loudness — taken from the contracts' catalog
 (`studio/contracts/src/output-profiles.json`); this package never reads the
 catalog, only the timeline. Kits receive the profile in `context.profile`.
 
-Kits in this version: `still@1.0.0`, `clip@1.0.0`, `captions@1.0.0`, and
+Kits in this version: `still@1.0.0`, `clip@1.0.0`, `captions@1.0.0`,
 `captions@1.1.0`, which keeps its text inside the profile's safe zone and cuts
-text that does not fit at the zone's edge (keep captions short). A
-timeline gets exactly the version it names; `listKits(profileIds)` gives each
-version's description, layer, profiles, examples and a preview per profile
-it is drawn for (`previews/<name>@<version>.<profile>.png`).
+text that does not fit at the zone's edge (keep captions short), and
+`brand-mark@2.0.0`, a channel's mark from its theme's brand and look, top left
+of a 16:9 frame. A timeline gets exactly the version it names;
+`listKits(profileIds)` gives each version's description, layer, profiles,
+examples and a preview per profile it is drawn for
+(`previews/<name>@<version>.<profile>.png`).
 
-A channel's or a series' own kits live in its library, not here (ADR-0042,
-ADR-0044). They draw with the frozen library modules in `src/kits/lib/` —
-`stage-math`, `stage-props`, `fonts`, `font-metrics`, `look`,
-`lesson-stage`, `interprete` and the rest — imported by version as
+The application keeps only generic kits (ADR-0061). A channel's or a series'
+own kits — a format's stage, its characters, its teaching tools — live in its
+library, not here (ADR-0042, ADR-0044). They draw with the frozen library
+modules in `src/kits/lib/` — `stage-math`, `stage-props`, `fonts`,
+`font-metrics` and `look` — imported by version as
 `@av/remotion-composer/kits/lib/<name>/<version>` (ADR-0043). The fonts load
 Anton, Fraunces and Inter from `@fontsource` 5.3.0 before the first frame.
 
-The lesson stage's kits are channel-neutral (ADR-0040): each takes `look` —
-colour roles, font roles by family, shared measures (`lib/look/1.0.0.ts`) —
-from the channel theme the compiler passes through, and the puppet takes a
-theme `character`. They are drawn for `youtube-1920x1080`; their examples use
-a demo look with no channel in it. `room`, `panel` and `interprete` share an
-optional `camera` (a close-up moves them together).
+The 16:9 lesson format's kits were retired (ADR-0061). `RETIRED_KITS` in
+`src/kits/index.ts` lists each version with the last release that carries
+it (v0.4.2); a timeline that names one is refused as `unknown-kit` with that
+release in the message, and none may be registered again.
 
-| Kit | Layer | What it draws |
-|---|---|---|
-| `room@1.0.0` | fill | A room: its picture under a slow drift (or a push towards a point), a distant storm in its sky polygons (quiet over given windows, as at a loop's edges), windows and floor lit by a flash, glowing doors, a monitor playing a clip |
-| `panel@1.0.0` | fill | The glass panel, phase by phase: a picture framed on its focus with a slow push, two pictures with labels, or a clip; it turns between phases, materialises, lights with a flash, carries an AI credit |
-| `interprete@1.1.0` | fill | A theme character: poses, expressions, gaze, blinks, mouth from the voice's energy, shadow and reflection, teleport in and out (the hologram exit), a costume change on a flash |
-| `verse-bar@1.0.0` | overlay | Verses heard or discussed on a full plate: unsaid words dimmed, said and strong words highlighted, a kicker |
-| `block-title@1.0.0` | overlay | Opens a block: kicker, title, growing rule, one line of information, bottom left |
-| `figure-title@1.0.0` | overlay | A rhetorical figure's or keyword's name on a dark plate, fitted to its width |
-| `chapter-opener@1.0.0` | fill | Between chapters: flash, veil, kicker, title closing in, rule, subtitle |
-| `cover@1.0.0` | fill | The cover a video opens and closes on: kicker, huge title with an icon, hook lines, a dark gradient |
-| `warp@1.0.0` | fill | The passage between rooms: a flash with radial streaks |
-| `brand-mark@2.0.0` | overlay | A channel's mark from its theme's brand |
-
-They share `lib/look`, `lib/fonts/1.1.0.ts` (every bundled face, loaded by
-the families a look names), `lib/font-metrics/1.0.0.ts` (the faces' advance
-widths: every single line of text is fitted to the room it has, never
-wrapped) and `lib/lesson-stage/1.0.0.tsx` (glass, cover framing, a clip that
-loops, storm, live bolt, teleport, warp). A look's fonts must be bundled
-families with the faces their role is drawn with (display 400, serif 400
-italic, sans 400 and 600).
-
-The lesson's teaching tools are channel-neutral in the same way, drawn for
-`youtube-1920x1080` with times in seconds from the item's start and every text
-a prop. Narrative tools are layers the compiler places over and under the
-panel; the figure tools and the metre kits draw their own glass panel
-(default box 440/150/1060×596), because their effects work on the picture.
-
-| Kit | Layer | What it draws |
-|---|---|---|
-| `panel@1.1.0` | fill | The glass panel as stacked layers per phase: a picture, 2–4 pictures side by side, a clip, a grid of light, a darkening, a portrait beside a dark grid, a framed picture; each shaded or dimmed |
-| `text-stack@1.0.0` | overlay | A column of texts — big numbers, years, titles, chips, quotes, kickers, notes, rows, spaces — each at its time, room reserved so nothing overlaps |
-| `timeline@1.0.0` | fill | An axis of years whose stops light up (labels on as many lines as they need), or a row of dated stops |
-| `story-fx@1.0.0` | fill | Story effects over the panel: people lighting up, a curving arrow, a badge, a live bolt, a line of light |
-| `word-tracks@1.0.0` | fill | One track per verse, one pill per word, punctuation as light, a reading cursor, the tracks merging into one sentence |
-| `interlinear@1.0.0` | overlay | A translation word under word; struck words crossed out in the signal colour and closed up |
-| `monitor-wall@1.0.0` | fill | A grid of 1–8 glass monitors appearing one after another, a caption on a plate under them |
-| `summary@1.0.0` | fill | One row per picture (thumbnail, keyword, figure), a closing line, a flash lighting them all |
-| `progress@1.0.0` | overlay | Where the lesson is among its pictures, on a plate above the panel |
-| `merge@1.0.0` | fill | Two things fused into one: the dark tears along a line of light, bolts strike, the two words meet in the result |
-| `cards@1.0.0` | fill | A thing given a body: wind, up to three cards (icon, word, meaning), the last jolting the picture, the human words stacked |
-| `stack@1.0.0` | fill | A climax: three words in a row, a staircase of growing weight with its gauge, the picture shattering, smoke, the glass rebuilt dimmed |
-| `oxymoron@1.0.0` | fill | A glow on a point of the picture, calm and agitated halves, the picture lit and darkened, the missing conjunction struck out |
-| `simile@1.0.0` | fill | The frame closing in on an eye whose iris lives, an etymology plate, the bridge with "like", eyelids opening and closing, the frame going dark |
-| `syllables@1.0.0` | fill | A verse's syllables as tiles, arcs over meeting vowels, the rule, the tiles closing up, the count falling to the metric syllables |
-| `rhymes@1.0.0` | fill | The verses' last words with their scheme letters, a rhyming pair joined by an arc, an eye closing |
-
-They draw with `lib/lesson-tools/1.0.0.tsx`: glass chips and tags, titles
-that light up, SVG text with a dark outline, waves, eyelids, the living iris,
-shards, wind, smoke, lines of light, `coverPoint` (where a point of a picture
-lands once framed: the figure tools take the picture's `aspect`), `fitLine`
-(a line fitted with its plate's room) and the figure tools' `PictureSchema`.
+A channel-neutral kit takes `look` — colour roles, font roles by family,
+shared measures (`lib/look/1.0.0.ts`) — from the channel theme the compiler
+passes through (ADR-0040); its examples use a demo look with no channel in
+it. A look's fonts must be bundled families with the faces their role is
+drawn with (display 400, serif 400 italic, sans 400 and 600).
+`lib/fonts/1.1.0.ts` loads every bundled face by the families a look names,
+and `lib/font-metrics/1.0.0.ts` gives the faces' advance widths, so a single
+line of text can be fitted to the room it has.
 
 ## Adding a kit or a version
 
@@ -127,7 +85,8 @@ was. A change — even a fix — is a new version next to the old one.
    360×640). Commit both.
 5. `npm test` checks the metadata, the self-contained imports and the lock
    — including that every version locked on `origin/main` (or
-   `$KITS_LOCK_BASE`) is still there, unchanged — and renders one real frame
+   `$KITS_LOCK_BASE`) is still there, unchanged, but for those moved out to
+   a library (ADR-0044) and those retired (ADR-0061) — and renders one real frame
    of every example in every output profile it is drawn for. An overlay kit is drawn on a
    transparent background, and the box of what it drew must lie inside the
    profile's safe zone; the failure says by how many pixels and on which side.
@@ -201,7 +160,9 @@ anything is written. Which frames to pick, and where an episode keeps its
 sheet, are the studio's (`@studio/episode`). `timelineKits(timeline)` lists
 the kits a timeline draws with and their code hashes without rendering. `drawingCodeHash()` names the rest of what draws the pictures —
 this package's built code and its Remotion and React versions — so a sheet
-made before a composer upgrade can be told apart from one made after. The
+made before a composer upgrade can be told apart from one made after.
+`npm run build` empties `dist/` before `tsc`: a file whose source was removed
+does not stay behind in the hash, or for a library kit to import. The
 modules that never change a frame (`NOT_DRAWING`: `audit`, `loudness`,
 `volume`) are left out of it: a fix to the final file's sound keeps the sheet
 current. The render cache leaves `audit` and `loudness` out of its Node-side

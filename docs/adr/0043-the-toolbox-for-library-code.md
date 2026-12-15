@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (`avg-d1x`, phase 3). Implemented:
+Accepted (`avg-d1x`, phase 3), amended by [ADR-0061](0061-the-application-keeps-only-generic-kits): the library modules `lesson-stage`, `lesson-tools` and `interprete` are removed, so a sealed kit that imports one no longer loads. Implemented:
 - `@studio/series/toolbox/1.0.0`;
 - the composer's kit libraries exported as `@av/remotion-composer/kits/lib/<name>/<version>`, kept external in a library kit.
 

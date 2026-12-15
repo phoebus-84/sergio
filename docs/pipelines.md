@@ -33,6 +33,18 @@ pipeline:
       depends_on: []
 ```
 
+A library's own manifests live in `pipelines/` folders: the library's
+(`<library>/pipelines/`), a project's (`<channel>/pipelines/`,
+`<film>/pipelines/`) and a series' (`<channel>/series/<series>/pipelines/`,
+`<film>/scenes/<scene>/pipelines/`). For a unit, the runtime reads the built-in
+folder and then the `pipelines/` folders on the unit's own path, from the
+library's to its series'; the nearest declaration of an id wins. Nothing else in
+the library is read for pipelines, and nothing is kept between two readings, so
+an edited manifest is the one the next `status` or claim reads (#253,
+[ADR-0066](adr/0066-a-librarys-pipelines-are-read-from-its-pipelines-folders.md)).
+A manifest left anywhere else is not read: `vpr validate library` and the
+gateway's start name each one, with the folder to move it to.
+
 Editorial stages use `type: editorial` without a capability. Capabilities describe
 what is requested, not which vendor/tool executes it. Versioned series overrides
 must preserve a valid dependency graph and satisfiable input/output contracts;

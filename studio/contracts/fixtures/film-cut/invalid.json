@@ -1,0 +1,22 @@
+[
+  { "name": "a field the route does not take", "definition": "CutAssemble", "base": 3, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/medium", "value": "assets/images/sky.png" }] },
+  { "name": "a revision written as a word", "definition": "CutAssemble", "base": 1, "code": "type", "patch": [{ "op": "replace", "path": "/expectedRevision", "value": "0" }] },
+  { "name": "a revision below none", "definition": "CutAssemble", "base": 1, "code": "minimum", "patch": [{ "op": "replace", "path": "/expectedRevision", "value": -1 }] },
+  { "name": "a revision that is not whole", "definition": "CutAssemble", "base": 2, "code": "type", "patch": [{ "op": "replace", "path": "/expectedRevision", "value": 1.5 }] },
+  { "name": "a replace that is not true or false", "definition": "CutAssemble", "base": 1, "code": "type", "patch": [{ "op": "replace", "path": "/replace", "value": "yes" }] },
+  { "name": "a clip that holds for no time", "definition": "CutAssemble", "base": 2, "code": "exclusiveMinimum", "patch": [{ "op": "replace", "path": "/seconds", "value": 0 }] },
+  { "name": "a clip that starts before its source", "definition": "CutAssemble", "base": 2, "code": "minimum", "patch": [{ "op": "replace", "path": "/in", "value": -1 }] },
+  { "name": "no media named", "definition": "CutAssemble", "base": 3, "code": "minLength", "patch": [{ "op": "replace", "path": "/media", "value": "" }] },
+  { "name": "a transition a cut does not know", "definition": "CutAssemble", "base": 4, "code": "enum", "patch": [{ "op": "replace", "path": "/transition/type", "value": "spin" }] },
+  {"name": "an answer with no status", "definition": "CutAnswer", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/status"}]},
+  {"name": "a cut that is a list", "definition": "CutAnswer", "base": 0, "code": "oneOf", "patch": [{"op": "replace", "path": "/cut", "value": []}]},
+  {"name": "a cut with no tracks", "definition": "CutAnswer", "base": 3, "code": "oneOf", "patch": [{"op": "remove", "path": "/cut/tracks"}]},
+  {"name": "a hash that is not a SHA-256", "definition": "CutAnswer", "base": 0, "code": "oneOf", "patch": [{"op": "replace", "path": "/hash", "value": "abc"}]},
+  {"name": "a status with a field it does not have", "definition": "CutAnswer", "base": 1, "code": "additionalProperties", "patch": [{"op": "add", "path": "/status/locked", "value": true}]},
+  {"name": "a field the gateway does not send", "definition": "CutAnswer", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/revision", "value": 1}]},
+  {"name": "an assemble with no notes", "definition": "CutAssembled", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/notes"}]},
+  {"name": "a problem with no severity", "definition": "CutCheck", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/problems/0/severity"}]},
+  {"name": "a render at a quality there is not", "definition": "CutRenderStarted", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/quality", "value": "draft"}]},
+  {"name": "a render that names no unit", "definition": "CutRenderStarted", "base": 0, "code": "minLength", "patch": [{"op": "replace", "path": "/rendering", "value": ""}]},
+  {"name": "a stop that names nothing", "definition": "RenderStopping", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/stopping", "value": null}]}
+]

@@ -6,6 +6,7 @@
 // ---------------------------------------------------------------------------
 
 import type { AgentSessionManager } from "./agent-sessions.js";
+import { PI_NOT_WIRED } from "./process-manager.js";
 import type { ComponentHealth } from "../health/index.js";
 import { existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -59,7 +60,7 @@ export class PiRpcHealth {
 
     return {
       status: "unknown",
-      detail: "Pi RPC not yet wired (vsg-e57.6)",
+      detail: PI_NOT_WIRED,
       lastChecked: now,
     };
   }

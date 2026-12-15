@@ -5,8 +5,10 @@
 // Events are typed and versioned. Subscribers can filter by channel.
 // ---------------------------------------------------------------------------
 
+import type { ServerResponse } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
+import { ErrorCode, GatewayError } from "../errors/index.js";
 
 // ── Event types ─────────────────────────────────────────────────────────────
 
@@ -182,6 +184,30 @@ export function createWSSubscriber(socket: WebSocket): EventSubscriber {
  */
 export class EventStreamManager {
   readonly bus = new EventBus();
+  /** The `/events` streams that are open: written past Fastify, so ended here. */
+  private readonly streams = new Set<ServerResponse>();
+  /** Set by `end()`: a stream asked for after it is refused, not opened and left. */
+  private ended = false;
+
+  /**
+   * End every open `/events` stream. A gateway that stops calls it before it
+   * closes its server, which waits for every connection: nothing else ends
+   * these, so a stop waited for the last listener to leave, and so did a
+   * SIGTERM. Each client reads the end of its stream; the WebSockets are
+   * closed by their own plugin when the server closes.
+   */
+  async end(): Promise<void> {
+    this.ended = true;
+    const open = [...this.streams];
+    this.streams.clear();
+    await Promise.all(open.map((raw) => new Promise<void>((resolve) => {
+      if (raw.destroyed || raw.writableEnded) return resolve();
+      raw.once("close", () => resolve());
+      // The stream's end is written, then its connection goes: it was kept
+      // alive, and a client that holds it would hold the server open.
+      raw.end(() => raw.socket?.destroy());
+    })));
+  }
 
   /**
    * Register SSE and WebSocket endpoints on the Fastify app.
@@ -201,6 +227,17 @@ export class EventStreamManager {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       schema: { description: "Server-Sent Events stream", tags: ["events"] } as any,
     }, async (request, reply) => {
+      if (this.ended) {
+        const stopping = new GatewayError({ code: ErrorCode.GATEWAY_NOT_READY, message: "The gateway is stopping." });
+        return reply.status(stopping.statusCode).send(stopping.toJSON());
+      }
+      // Written past Fastify, so the headers its hooks set on the reply are
+      // carried here: @fastify/cors's answer to this request's origin
+      // (Access-Control-Allow-Origin when it is allowed, Vary: Origin) is the
+      // one every other route gives (#182).
+      for (const [name, value] of Object.entries(reply.getHeaders())) {
+        if (value !== undefined) reply.raw.setHeader(name, value);
+      }
       reply.raw.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
@@ -230,9 +267,11 @@ export class EventStreamManager {
         reply.raw.write(`: heartbeat\n\n`);
       }, 30_000);
 
+      this.streams.add(reply.raw);
       request.raw.on("close", () => {
         clearInterval(heartbeat);
         this.bus.unsubscribe(sub);
+        this.streams.delete(reply.raw);
       });
 
       return reply.hijack();

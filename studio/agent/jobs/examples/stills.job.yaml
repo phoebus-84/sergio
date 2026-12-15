@@ -1,0 +1,35 @@
+# A kit's own Python tool over a batch of videos, on the CPU only: a still every few seconds of each video, several
+# videos at once on a machine with many cores. The shape of a declared job for a kit tool: the kit's script sent with
+# the inputs, a system package for OpenCV, each video's stills back as soon as it is done.
+#
+# A reference declaration. A live one is a kit file next to the tool it runs: a channel kit's jobs/stills.job.yaml,
+# with its stills.py in the kit's tools/ folder (hence kitRoot "..").
+#
+# Declared jobs are for a kit's tools. The studio's engines (ComfyUI, Blender, Remotion, speech) are not declared
+# again as jobs: they run through their own tools, which take `machine`.
+#
+#   pva_run_job job=<channel>/kits/<kit>/jobs/stills.job.yaml executor=<local, a fixed workstation or a heavy-cpu machine>
+#     units=[{ id: "shot-01", dir: "<channel>/<series>/episodes/<ep>/assets", outputDir: "…/assets/stills",
+#              params: { video: "video/shot-01.mp4", every: 2 } }, …]
+name: stills
+description: Stills from a batch of videos with a kit's Python tool, CPU only
+role: heavy-cpu
+planner: { unit: stills-video }
+estimate: { startSeconds: 120, unitSeconds: 20 }
+params:
+  video: { type: string, required: true, description: "The video, relative to the unit's folder" }
+  every: { type: number, default: 2, min: 0.1, max: 600, description: "Seconds between two stills" }
+  format: { type: enum, values: [png, jpg], default: jpg }
+  width: { type: integer, default: 1280, min: 16, max: 7680, description: "The stills' width in pixels (the height follows)" }
+kitRoot: ".."
+install:
+  apt: [python3-opencv]
+  kit: [tools/stills.py]
+  threadsPerProcess: auto
+inputs: ["{{video}}"]
+command: |
+  mkdir -p {{out}}/stills
+  {{python}} {{kit}}/tools/stills.py {{in}}/{{video}} {{out}}/stills --every {{every}} --format {{format}} --width {{width}}
+outputs: ["stills/*.{png,jpg}"]
+# OpenCV decodes on two cores; a 32-core machine takes 16 videos at once
+parallelism: { cpusPerProcess: 2, maxProcesses: 16 }

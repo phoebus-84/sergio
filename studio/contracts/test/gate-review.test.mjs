@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { hashArtifacts, buildGateReview, deriveGateState, GATE_DECISIONS } from "../src/gate-review.mjs";
+import { hashArtifacts, buildGateReview, deriveGateState, GATE_DECISIONS, reviewOfTake } from "../src/gate-review.mjs";
 import { signReceipt, planHashOf } from "../src/receipt.mjs";
 
 /**
@@ -138,6 +138,32 @@ describe("gate review records", () => {
       assert.equal(asked.episode, undefined);
       const carried = buildGateReview({ stageId: "s", decision: "requested", origin: "agent", actor: "runtime", binding: {}, episode: "c/s/e" });
       assert.equal(carried.episode, "c/s/e");
+    });
+
+    // #215: a decision says what it was made about, or that it said nothing.
+    it("carries what the decision was made about, or null for a caller that said nothing", () => {
+      const binding = { planHash: "a".repeat(64), outputs: [{ path: "artifacts/a.md", sha256: "b".repeat(64) }] };
+      const about = reviewOfTake(2, binding.outputs);
+      const r = buildGateReview({ stageId: "s", decision: "approved", origin: "human", actor: "runtime", episode: "c/s/e", binding, reviewOf: about });
+      assert.equal(r.reviewOf, about);
+      const unsaid = buildGateReview({ stageId: "s", decision: "approved", origin: "human", actor: "runtime", episode: "c/s/e", binding, reviewOf: null });
+      assert.equal(unsaid.reviewOf, null);
+      const before = buildGateReview({ stageId: "s", decision: "approved", origin: "human", actor: "runtime", episode: "c/s/e", binding });
+      assert.equal("reviewOf" in before, false);
+      assert.throws(
+        () => buildGateReview({ stageId: "s", decision: "approved", origin: "human", actor: "runtime", episode: "c/s/e", binding, reviewOf: "take 2" }),
+        /names no take/,
+      );
+    });
+
+    it("names a take by its attempt and its files, whatever their order", () => {
+      const a = { path: "artifacts/a.md", sha256: "1".repeat(64) };
+      const b = { path: "artifacts/b.md", sha256: "2".repeat(64) };
+      assert.match(reviewOfTake(3, [a, b]), /^3:[0-9a-f]{64}$/);
+      assert.equal(reviewOfTake(3, [a, b]), reviewOfTake(3, [b, a]));
+      assert.notEqual(reviewOfTake(3, [a, b]), reviewOfTake(4, [a, b]));
+      assert.notEqual(reviewOfTake(3, [a, b]), reviewOfTake(3, [a, { ...b, sha256: "3".repeat(64) }]));
+      assert.notEqual(reviewOfTake(3, [a, b]), reviewOfTake(3, [a]));
     });
 
     it("lists three decisions", () => {

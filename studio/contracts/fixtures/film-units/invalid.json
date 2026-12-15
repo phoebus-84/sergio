@@ -1,0 +1,20 @@
+[
+  {"name": "a film said to be a scene", "definition": "FilmCreated", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/level", "value": "scene"}]},
+  {"name": "a film with no word on its style", "definition": "FilmCreated", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/style"}]},
+  {"name": "a style with a scaffold its schema does not take", "definition": "FilmCreated", "base": 1, "code": "additionalProperties", "patch": [{"op": "add", "path": "/style/scaffold/palette", "value": "blue"}]},
+  {"name": "a unit with no ref", "definition": "SceneCreated", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/ref"}]},
+  {"name": "a ref with a field it does not have", "definition": "SceneCreated", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/ref/kind", "value": "film"}]},
+  {"name": "a scene that carries a style", "definition": "SceneCreated", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/style", "value": null}]},
+  {"name": "a shot said to be a scene", "definition": "ShotCreated", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/level", "value": "scene"}]},
+  {"name": "a file named by nothing", "definition": "ShotCreated", "base": 0, "code": "minLength", "patch": [{"op": "add", "path": "/createdFiles/-", "value": ""}]},
+  {"name": "a manifest that is a list", "definition": "UnitManifestAnswer", "base": 0, "code": "oneOf", "patch": [{"op": "replace", "path": "/manifest", "value": ["Shot"]}]},
+  {"name": "no problems said", "definition": "UnitManifestAnswer", "base": 3, "code": "required", "patch": [{"op": "remove", "path": "/problems"}]},
+  {"name": "a problem with no path", "definition": "UnitManifestAnswer", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/problems/0/path"}]},
+  {"name": "a level there is not", "definition": "UnitManifestAnswer", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/level", "value": "episode"}]},
+  {"name": "a field the gateway does not send", "definition": "UnitManifestAnswer", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/path", "value": "/srv/library/tide/scenes/010-shore/shots/010-sky/shot.yaml"}]},
+  {"name": "a refusal with no code", "definition": "FilmRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/error"}]},
+  {"name": "a refusal that says nothing", "definition": "FilmRefusal", "base": 2, "code": "minLength", "patch": [{"op": "replace", "path": "/message", "value": ""}]},
+  {"name": "a render in progress that names no unit", "definition": "FilmRefusal", "base": 5, "code": "oneOf", "patch": [{"op": "replace", "path": "/rendering", "value": ""}]},
+  {"name": "a render in progress of the unit ?, which is no unit's key (#201)", "definition": "FilmRefusal", "base": 5, "code": "oneOf", "patch": [{"op": "replace", "path": "/rendering", "value": "?"}]},
+  {"name": "a render in progress that names its unit by number", "definition": "FilmRefusal", "base": 5, "code": "oneOf", "patch": [{"op": "replace", "path": "/rendering", "value": 3}]}
+]

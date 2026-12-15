@@ -5,14 +5,17 @@ import { resolve, join } from "node:path";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
+import { signLibraryPath } from "@studio/contracts/src/library-signature.mjs";
 
 // ---------------------------------------------------------------------------
-// The public /library/ mount (avg-qr4.3 final review, M6)
+// The /library/ mount (avg-qr4.3 final review, M6; #221)
 // ---------------------------------------------------------------------------
-// /library/ is served without authentication, so the studio can put media in
-// <img> and <video> tags. It served dotfiles too: a token or operator key
-// file configured inside the library — which several of this package's own
-// test setups did — was one unauthenticated GET away.
+// /library/ was once served without authentication, so the studio could put
+// media in <img> and <video> tags, and it served dotfiles too: a token or
+// operator key file configured inside the library — which several of this
+// package's own test setups did — was one unauthenticated GET away. It now
+// takes a signed address or the token (#221, test/library-signature.test.ts);
+// a dot file is not served even to one.
 // ---------------------------------------------------------------------------
 
 const TMP = resolve(".test-tmp/library-mount");
@@ -63,15 +66,28 @@ describe("the /library/ static mount", () => {
     await fs.rm(TMP, { recursive: true, force: true });
   });
 
+  /** `/library/<path>`, signed for ten minutes with the gateway's token. */
+  const signed = async (path: string) => {
+    const exp = Math.floor(Date.now() / 1000) + 600;
+    return `${baseUrl}/library/${path}?exp=${exp}&sig=${await signLibraryPath(gateway.token, `/library/${path}`, exp)}`;
+  };
+
   it("still serves ordinary files", async () => {
-    const res = await fetch(`${baseUrl}/library/acme/frame.txt`);
+    const res = await fetch(await signed("acme/frame.txt"));
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("ordinary media");
   });
 
   for (const path of [".secret", "acme/.gateway-token", "acme/.hidden/file.txt"]) {
-    it(`does not serve ${path}`, async () => {
-      const res = await fetch(`${baseUrl}/library/${path}`);
+    it(`does not serve ${path}, signed or not`, async () => {
+      for (const url of [`${baseUrl}/library/${path}`, await signed(path)]) {
+        const res = await fetch(url);
+        expect(res.status).not.toBe(200);
+        expect(await res.text()).not.toMatch(/dotfile|dot directory/);
+      }
+    });
+    it(`does not serve ${path} to the token either`, async () => {
+      const res = await fetch(`${baseUrl}/library/${path}`, { headers: { authorization: `Bearer ${gateway.token}` } });
       expect(res.status).not.toBe(200);
       expect(await res.text()).not.toMatch(/dotfile|dot directory/);
     });

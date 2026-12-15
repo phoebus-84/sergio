@@ -1,0 +1,359 @@
+{
+  "LevelListing": [
+    {
+      "level": "channel",
+      "path": "",
+      "entries": [
+        {
+          "name": "characters",
+          "path": "characters",
+          "kind": "directory",
+          "size": null,
+          "updatedAt": "2026-08-01T10:00:00.000Z",
+          "contentType": null,
+          "presentation": null
+        },
+        {
+          "name": "hero.md",
+          "path": "characters/hero.md",
+          "kind": "file",
+          "size": 7,
+          "updatedAt": "2026-08-01T10:00:00.000Z",
+          "contentType": "text/markdown",
+          "presentation": {
+            "viewer": "markdown",
+            "actions": [
+              "edit",
+              "download",
+              "restore"
+            ]
+          }
+        }
+      ],
+      "ignored": 0,
+      "showIgnored": false
+    },
+    {
+      "level": "episode",
+      "path": "artifacts",
+      "entries": [],
+      "ignored": 2,
+      "showIgnored": true
+    },
+    {
+      "level": "series",
+      "path": "",
+      "entries": [
+        {
+          "name": "notes.weird",
+          "path": "notes.weird",
+          "kind": "file",
+          "size": 0,
+          "updatedAt": "2026-08-01T10:00:00.000Z",
+          "contentType": null,
+          "presentation": {
+            "viewer": "download",
+            "actions": [
+              "download",
+              "restore"
+            ]
+          },
+          "ignored": true
+        }
+      ],
+      "ignored": 1,
+      "showIgnored": true
+    }
+  ],
+  "FileCreated": [
+    {
+      "path": "notes/a.md",
+      "kind": "file",
+      "revision": "e3b0c44298fc1c14"
+    },
+    {
+      "path": "notes",
+      "kind": "directory"
+    }
+  ],
+  "FilesUploaded": [
+    {
+      "level": "episode",
+      "uploaded": [
+        {
+          "path": "refs/a.png",
+          "size": 1024
+        },
+        {
+          "path": "refs/b.wav",
+          "size": 0
+        }
+      ]
+    }
+  ],
+  "FileMoved": [
+    {
+      "from": "notes/a.md",
+      "to": "notes/b.md"
+    }
+  ],
+  "FileWritten": [
+    {
+      "path": "channel.md",
+      "revision": "0a1b2c3d4e5f6071",
+      "previousRevision": "2026-08-01T10-00-00-000Z__1122334455667788"
+    },
+    {
+      "path": "new.md",
+      "revision": "0a1b2c3d4e5f6071",
+      "previousRevision": null
+    }
+  ],
+  "FileDeleted": [
+    {
+      "path": "notes/a.md",
+      "deleted": true
+    }
+  ],
+  "RevisionList": [
+    {
+      "path": "channel.md",
+      "revisions": [
+        {
+          "id": "2026-08-01T10-05-00-000Z__size-90000000",
+          "createdAt": "2026-08-01T10:05:00.000Z",
+          "size": 90000000,
+          "revision": "size-90000000",
+          "contentAvailable": false,
+          "reason": "delete"
+        },
+        {
+          "id": "2026-08-01T10-00-00-000Z__0a1b2c3d4e5f6071",
+          "createdAt": "2026-08-01T10:00:00.000Z",
+          "size": 7,
+          "revision": "0a1b2c3d4e5f6071",
+          "contentAvailable": true,
+          "reason": "edit"
+        }
+      ]
+    },
+    {
+      "path": "never-written.md",
+      "revisions": []
+    }
+  ],
+  "RevisionRestored": [
+    {
+      "path": "channel.md",
+      "restored": "2026-08-01T10-00-00-000Z__0a1b2c3d4e5f6071",
+      "previous": "2026-08-01T10-10-00-000Z__8877665544332211"
+    },
+    {
+      "path": "gone.md",
+      "restored": "2026-08-01T10-00-00-000Z__0a1b2c3d4e5f6071",
+      "previous": null
+    }
+  ],
+  "FileText": [
+    {
+      "path": "script.md",
+      "revision": "0a1b2c3d4e5f6071",
+      "size": 7,
+      "mtime": "2026-08-01T10:00:00.000Z",
+      "content": "# Hero\n"
+    },
+    {
+      "path": "empty.txt",
+      "revision": "e3b0c44298fc1c14",
+      "size": 0,
+      "mtime": "2026-08-01T10:00:00.000Z",
+      "content": ""
+    }
+  ],
+  "EpisodeFileRead": [
+    {
+      "path": "script.md",
+      "revision": "0a1b2c3d4e5f6071",
+      "size": 7,
+      "mtime": "2026-08-01T10:00:00.000Z",
+      "content": "# Hero\n"
+    },
+    {
+      "path": "artifacts",
+      "entries": [
+        {
+          "name": "scenes",
+          "type": "directory",
+          "mtime": "2026-08-01T10:00:00.000Z"
+        },
+        {
+          "name": "script.md",
+          "type": "file",
+          "size": 7,
+          "mtime": "2026-08-01T10:00:00.000Z"
+        },
+        {
+          "name": "gone.md",
+          "type": "file"
+        }
+      ]
+    }
+  ],
+  "EpisodeFileWritten": [
+    {
+      "path": "artifacts/script.md",
+      "revision": "0a1b2c3d4e5f6071",
+      "size": 7,
+      "mtime": "2026-08-01T10:00:00.000Z",
+      "previousRevision": null
+    }
+  ],
+  "LevelFileWritten": [
+    {
+      "ok": true,
+      "revision": "0a1b2c3d4e5f6071",
+      "path": "channel.md"
+    }
+  ],
+  "AssetList": [
+    {
+      "assets": [],
+      "updatedAt": null
+    },
+    {
+      "apiVersion": "v1alpha1",
+      "kind": "AssetManifest",
+      "assets": []
+    },
+    {
+      "assets": [
+        {
+          "sceneId": "s1",
+          "sceneTitle": "Opening",
+          "attempts": [
+            {
+              "id": "a1",
+              "sceneId": "s1",
+              "kind": "image",
+              "state": "ready",
+              "filePath": "assets/images/a1.png",
+              "selected": true
+            }
+          ]
+        }
+      ],
+      "updatedAt": "2026-08-01T10:00:00.000Z"
+    }
+  ],
+  "AssetSelected": [
+    {
+      "sceneId": "s1",
+      "selected": "a1",
+      "deselected": [
+        "a2",
+        "a3"
+      ]
+    },
+    {
+      "sceneId": "s2",
+      "selected": "b1",
+      "deselected": []
+    }
+  ],
+  "FileEntry": [
+    {
+      "name": "hero.md",
+      "path": "characters/hero.md",
+      "kind": "file",
+      "size": 7,
+      "updatedAt": "2026-08-01T10:00:00.000Z",
+      "contentType": "text/markdown",
+      "presentation": {
+        "viewer": "markdown",
+        "actions": [
+          "edit",
+          "download",
+          "restore"
+        ]
+      }
+    },
+    {
+      "name": "characters",
+      "path": "characters",
+      "kind": "directory",
+      "size": null,
+      "updatedAt": "2026-08-01T10:00:00.000Z",
+      "contentType": null,
+      "presentation": null
+    },
+    {
+      "name": "notes.weird",
+      "path": "notes.weird",
+      "kind": "file",
+      "size": 0,
+      "updatedAt": "2026-08-01T10:00:00.000Z",
+      "contentType": null,
+      "presentation": {
+        "viewer": "download",
+        "actions": [
+          "download",
+          "restore"
+        ]
+      },
+      "ignored": true
+    }
+  ],
+  "RevisionMeta": [
+    {
+      "id": "2026-08-01T10-00-00-000Z__0a1b2c3d4e5f6071",
+      "createdAt": "2026-08-01T10:00:00.000Z",
+      "size": 7,
+      "revision": "0a1b2c3d4e5f6071",
+      "contentAvailable": true,
+      "reason": "edit"
+    },
+    {
+      "id": "2026-08-01T10-05-00-000Z__size-90000000",
+      "createdAt": "2026-08-01T10:05:00.000Z",
+      "size": 90000000,
+      "revision": "size-90000000",
+      "contentAvailable": false,
+      "reason": "delete"
+    },
+    {
+      "id": "2026-08-01T10-00-00-000Z__0a1b2c3d4e5f6071",
+      "createdAt": "2026-08-01T10:00:00.000Z",
+      "size": 7,
+      "revision": "0a1b2c3d4e5f6071",
+      "contentAvailable": true,
+      "reason": "edit",
+      "keptBy": "a later gateway"
+    }
+  ],
+  "FolderListing": [
+    {
+      "path": "artifacts",
+      "entries": [
+        {
+          "name": "scenes",
+          "type": "directory",
+          "mtime": "2026-08-01T10:00:00.000Z"
+        },
+        {
+          "name": "script.md",
+          "type": "file",
+          "size": 7,
+          "mtime": "2026-08-01T10:00:00.000Z"
+        },
+        {
+          "name": "gone.md",
+          "type": "file"
+        }
+      ]
+    },
+    {
+      "path": "",
+      "entries": []
+    }
+  ]
+}

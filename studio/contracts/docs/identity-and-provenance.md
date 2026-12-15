@@ -4,7 +4,7 @@ Canonical definitions live in [`schemas/v1alpha1/identity.schema.json`](../schem
 
 ## Stable identity versus names
 
-A durable entity receives one opaque ID when created. The type prefix helps diagnostics; the 26-character canonical ULID payload supplies practical uniqueness and sortable creation order. Consumers must compare the whole string and must not derive timestamps, paths, ownership, or authorization from it.
+A durable entity receives one opaque ID when created. The type prefix helps diagnostics; the 26-character canonical ULID payload supplies practical uniqueness and sortable creation order within one process: `ulid()` (`src/journal.mjs`) makes an id of the same millisecond as its last the successor of that one (#246). Two processes writing in the same millisecond (the agent and the gateway, appending to one journal) make ids in no order between them: a journal's order is its lines', and an id identifies. Consumers must compare the whole string and must not derive timestamps, paths, ownership, or authorization from it.
 
 | Entity | Prefix | Example |
 |---|---|---|

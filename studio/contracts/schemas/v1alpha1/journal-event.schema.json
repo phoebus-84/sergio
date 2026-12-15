@@ -20,11 +20,13 @@
     },
     "EventType": {
       "type": "string",
+      "description": "The kinds a journal may hold. `comment-added` and `supersession-recorded` are no longer written (ADR-0070), and the dotted kinds are an older writer's: each is kept so that a journal holding one still holds to this schema.",
       "enum": [
         "stage-leased",
         "stage-started",
         "stage-completed",
         "stage-failed",
+        "stage-released",
         "stage-retry-granted",
         "attempt-recorded",
         "approval-granted",
@@ -39,6 +41,9 @@
         "spend-released",
         "supersession-recorded",
         "deliverable-current-changed",
+        "cut-changed",
+        "file-changed",
+        "manifest-changed",
         "episode.created",
         "episode.status_changed",
         "stage.started",
@@ -58,10 +63,70 @@
       "additionalProperties": true,
       "description": "Type-specific event payload. Shape varies by event type."
     },
+    "Origin": {
+      "type": "string",
+      "enum": ["human", "agent"],
+      "description": "Who asked for a change the gateway made, from the credential of the request (ADR-0070): `human` for the operator's key, `agent` for the gateway's token. Not a person: the engine knows one operator key, and whoever holds it is `human`."
+    },
+    "CutChangedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["change", "revision", "previousRevision", "clips", "tracks", "origin"],
+      "description": "`cut-changed` (ADR-0070, #229): a unit's cut was written through the gateway, edited (`PUT {unit}/cut`) or assembled (`POST {unit}/cut/assemble`). The cut before is not kept: the line names it by its revision only.",
+      "properties": {
+        "change": { "enum": ["edit", "assemble"], "description": "An edit of the cut, or an assembly from what is under the unit." },
+        "revision": { "type": "integer", "minimum": 1, "description": "The cut's revision once written." },
+        "previousRevision": { "type": "integer", "minimum": 0, "description": "The revision it had before; 0 when there was no cut, or one with no revision a cut can have." },
+        "clips": { "type": "integer", "minimum": 0, "description": "How many clips the written cut holds, on all its tracks." },
+        "tracks": { "type": "integer", "minimum": 0, "description": "How many tracks it holds." },
+        "origin": { "$ref": "#/$defs/Origin" }
+      }
+    },
+    "FileChangedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["change", "path", "kind", "previous", "origin"],
+      "description": "`file-changed` (ADR-0070, #229): a file or a folder of the unit was changed through the gateway's file routes of the level that is the unit's folder. Paths are relative to the unit's folder and forward-slashed.",
+      "properties": {
+        "change": { "enum": ["created", "written", "uploaded", "moved", "deleted", "restored"] },
+        "path": { "type": "string", "minLength": 1, "description": "The file or folder changed; for a move, where it was." },
+        "kind": { "enum": ["file", "directory"] },
+        "to": { "type": "string", "minLength": 1, "description": "Where it was moved to; only on `moved`." },
+        "revision": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "The text's revision once written, created or restored (the first 16 hex digits of its bytes' SHA-256); absent for a move, a delete, a folder and an upload." },
+        "previous": {
+          "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
+          "description": "The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept (a new file, a folder, an upload, a move, a content too large to keep)."
+        },
+        "restored": { "type": "string", "minLength": 1, "description": "The id of the kept content put back; only on `restored`." },
+        "origin": { "$ref": "#/$defs/Origin" }
+      }
+    },
+    "ManifestChangedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document", "keys", "origin"],
+      "description": "`manifest-changed` (ADR-0070, #229): a unit's manifest (`PUT {unit}/manifest`) or its control (`PUT {unit}/control`, its `pipeline.yaml`) was changed through the gateway. Written only when a value changed; the values are not kept.",
+      "properties": {
+        "document": { "enum": ["manifest", "control"] },
+        "keys": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The top-level keys whose value changed, was added or was removed, in name order."
+        },
+        "origin": { "$ref": "#/$defs/Origin" }
+      }
+    },
     "JournalEvent": {
       "type": "object",
       "additionalProperties": false,
       "required": ["apiVersion", "kind", "id", "episodeRef", "at", "actor", "type", "data"],
+      "allOf": [
+        { "if": { "properties": { "type": { "const": "cut-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/CutChangedData" } } } },
+        { "if": { "properties": { "type": { "const": "file-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/FileChangedData" } } } },
+        { "if": { "properties": { "type": { "const": "manifest-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ManifestChangedData" } } } }
+      ],
       "properties": {
         "apiVersion": {
           "type": "string",

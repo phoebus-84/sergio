@@ -29,7 +29,7 @@
 
 /** Journal event types this module interprets. Everything else is ignored. */
 const EXECUTION_EVENTS = Object.freeze([
-  "stage-leased", "stage-started", "stage-completed", "stage-failed", "attempt-recorded",
+  "stage-leased", "stage-started", "stage-completed", "stage-failed", "stage-released", "attempt-recorded",
 ]);
 
 /**
@@ -157,6 +157,22 @@ function noteMissingStart(instance, attempt) {
 }
 
 /**
+ * The status a stage had before `attempt` was leased: what the attempt before
+ * it settled the stage into, passing over the ones given back. A claim given
+ * back leaves the stage there (#237): a first run is `pending` again, a rerun
+ * of completed work `completed`, a retry of a failure `failed`.
+ */
+function statusBefore(instance, attempt) {
+  const index = instance.attempts.indexOf(attempt);
+  for (let i = index - 1; i >= 0; i--) {
+    const outcome = instance.attempts[i].outcome;
+    if (outcome === "released" || outcome === undefined) continue;
+    return OUTCOME_STATUS[outcome];
+  }
+  return "pending";
+}
+
+/**
  * Replay a journal into per-stage execution state.
  *
  * `stageIds` are the stages the resolved pipeline declares. `now` is the clock
@@ -221,6 +237,9 @@ export function deriveExecutionState(events, stageIds, now = new Date()) {
         ttlMs: data.ttlMs,
         expiresAt: data.expiresAt,
         holder: data.holder,
+        // The operator took it for the agent to perform (#216). Only when
+        // the record says so: an attempt from an older lease is as it was.
+        ...(data.forAgent === true ? { forAgent: true } : {}),
       });
       continue;
     }
@@ -251,6 +270,29 @@ export function deriveExecutionState(events, stageIds, now = new Date()) {
         attempt.outcome = "failure";
         attempt.error = data.error;
         attempt.retryable = data.retryable;
+        break;
+      case "stage-released":
+        // A claim given back (#237): not a failure, so it is not one of the
+        // attempts the retry limit counts, and the stage is left as it was.
+        //
+        // Not through `transition`: the stage goes back to where it was, and
+        // for a stage that had not completed before the claim that is
+        // `pending`, which the table does not let `running` reach — and must
+        // not, since a lease arriving while a stage runs is a contradiction
+        // replay refuses. The release is the one event that undoes a lease;
+        // it closes only the open attempt, so a release of a superseded one
+        // still fails closed.
+        noteMissingStart(instance, attempt);
+        if (attempt.outcome !== undefined || instance.status !== "running") {
+          throw new Error(
+            `Stage "${instance.stageId}" cannot give back attempt "${leaseId}" from ${instance.status}: ` +
+            `only the open attempt of a running stage can be given back`,
+          );
+        }
+        instance.status = statusBefore(instance, attempt);
+        attempt.endedAt = event.at;
+        attempt.outcome = "released";
+        if (data.reason !== undefined) attempt.reason = data.reason;
         break;
       case "attempt-recorded":
         noteMissingStart(instance, attempt);
@@ -287,10 +329,11 @@ export function leaseState(instance, now = new Date()) {
     // a caller can ask leaseState with a later clock than the one the replay
     // used, and an attempt open-but-past-expiry at THAT moment is expired
     // regardless of what deriveExecutionState decided at its own `now`.
+    const forAgent = open.forAgent ? { forAgent: true } : {};
     if (new Date(open.expiresAt).getTime() > now.getTime()) {
-      return { state: "live", holder: open.holder, expiresAt: open.expiresAt };
+      return { state: "live", holder: open.holder, expiresAt: open.expiresAt, ...forAgent };
     }
-    return { state: "expired", holder: open.holder, expiresAt: open.expiresAt };
+    return { state: "expired", holder: open.holder, expiresAt: open.expiresAt, ...forAgent };
   }
 
   // An attempt timed out by the replay is closed, not live — a stage whose

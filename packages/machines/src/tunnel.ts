@@ -16,6 +16,10 @@ export interface TunnelSpec {
   /** The address the service listens on, as seen from that machine. */
   remoteHost: string;
   remotePort: number;
+  /** ssh's port, when not 22: a rented machine's, from its lease. */
+  port?: number;
+  /** A known-hosts file of its own, keys accepted on first sight: a rented machine is new every time. */
+  knownHostsFile?: string;
 }
 
 /** What the tunnel needs of a child process; a fake in tests. */
@@ -57,6 +61,9 @@ export function tunnelArgs(spec: TunnelSpec, localPort: number): string[] {
     "-o", "ExitOnForwardFailure=yes",
     "-o", "ConnectTimeout=10",
     "-o", "ServerAliveInterval=30",
+    ...(spec.port ? ["-p", String(spec.port)] : []),
+    // Forward slashes, as sshArgs: ssh reads a backslash in an -o value as an escape.
+    ...(spec.knownHostsFile ? ["-o", "StrictHostKeyChecking=accept-new", "-o", `UserKnownHostsFile=${spec.knownHostsFile.replace(/\\/g, "/")}`] : []),
     "-L", `127.0.0.1:${localPort}:${spec.remoteHost}:${spec.remotePort}`,
     "--", spec.destination,
   ];
@@ -135,7 +142,7 @@ export async function openTunnel(spec: TunnelSpec, options: TunnelOptions): Prom
   }
 }
 
-const specKey = (s: TunnelSpec) => `${s.destination}|${s.remoteHost}|${s.remotePort}`;
+const specKey = (s: TunnelSpec) => `${s.destination}|${s.port ?? 22}|${s.remoteHost}|${s.remotePort}`;
 
 /** The tunnels this process has open, one per service, reused while they live. */
 export class TunnelPool {

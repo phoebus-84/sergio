@@ -16,7 +16,7 @@
   import { cut } from "$lib/cut-store.svelte.ts";
   import { film, type Unit } from "$lib/film-store.svelte.ts";
   import { studio } from "$lib/studio-store.svelte.ts";
-  import { clock } from "$lib/film-format";
+  import { clock, renderingElsewhere } from "$lib/film-format";
   import { unitKey } from "$lib/film-types";
   import StateChip from "../film/StateChip.svelte";
   import CutTimeline from "./CutTimeline.svelte";
@@ -192,7 +192,7 @@
         <span class="cv-sep" aria-hidden="true"></span>
         {#if rendering}
           <span class="cv-progress" role="status">
-            {renderingThis ? "Rendering" : `Rendering ${rendering.unit.split("/").filter((part) => part !== "_").slice(1).join(" / ") || "the film"}`}
+            {renderingThis ? "Rendering" : renderingElsewhere(rendering.unit)}
             {#if rendering.progress}
               <progress max={rendering.progress.total} value={rendering.progress.done}></progress>
               <span class="cv-phase">{rendering.progress.phase}</span>

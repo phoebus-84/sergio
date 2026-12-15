@@ -1,0 +1,571 @@
+{
+  "StatusAnswer": [
+    {
+      "ok": true,
+      "data": {
+        "pipeline": "default",
+        "source": "journal",
+        "stages": [
+          {
+            "stageId": "brief",
+            "name": "Brief",
+            "status": "completed",
+            "attempts": 1,
+            "outputArtifacts": [
+              "artifacts/brief.md"
+            ],
+            "lease": {
+              "state": "none"
+            },
+            "dependenciesMet": true,
+            "state": "completed",
+            "dependsOn": [],
+            "produces": [
+              "brief"
+            ],
+            "take": {
+              "attemptNumber": 1,
+              "origin": "policy",
+              "locked": false
+            }
+          },
+          {
+            "stageId": "script",
+            "name": "Script",
+            "status": "completed",
+            "attempts": 2,
+            "outputArtifacts": [
+              "artifacts/script.md"
+            ],
+            "lease": {
+              "state": "none"
+            },
+            "dependenciesMet": true,
+            "state": "awaiting_review",
+            "stateReason": "script waits for its review",
+            "stateReasonCode": "review",
+            "claimKind": "rerun",
+            "reviewOf": "2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "dependsOn": [
+              "brief"
+            ],
+            "produces": [
+              "script"
+            ],
+            "gaps": [
+              "attempt 1 has no recorded start"
+            ],
+            "take": {
+              "attemptNumber": 2,
+              "origin": "human",
+              "locked": true,
+              "drift": [
+                {
+                  "path": "artifacts/script.md",
+                  "kind": "changed"
+                }
+              ]
+            }
+          },
+          {
+            "stageId": "art-direction",
+            "name": "Art direction",
+            "status": "running",
+            "attempts": 1,
+            "outputArtifacts": [],
+            "lease": {
+              "state": "live",
+              "holder": "operator",
+              "expiresAt": "2026-08-01T12:00:00.000Z",
+              "forAgent": true,
+              "leaseId": "lease-1"
+            },
+            "dependenciesMet": true,
+            "state": "running",
+            "attended": true,
+            "dependsOn": [
+              "script"
+            ],
+            "produces": [
+              "art-direction"
+            ]
+          },
+          {
+            "stageId": "illustrations",
+            "name": "Illustrations",
+            "status": "pending",
+            "attempts": 0,
+            "outputArtifacts": [],
+            "lease": {
+              "state": "none"
+            },
+            "dependenciesMet": false,
+            "state": "pending",
+            "stateReason": "waits for art-direction",
+            "stateReasonCode": "dependencies",
+            "claimKind": "first",
+            "dependsOn": [
+              "art-direction"
+            ],
+            "produces": [
+              "frames"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "ok": true,
+      "data": {
+        "pipeline": "series-episode",
+        "source": "files",
+        "stages": [
+          {
+            "stageId": "brief",
+            "name": "Brief",
+            "status": "completed",
+            "attempts": 0,
+            "outputArtifacts": [],
+            "lease": {
+              "state": "none"
+            },
+            "dependenciesMet": true,
+            "state": "stale",
+            "stateReason": "the brief changed after the script was written",
+            "dependsOn": [],
+            "produces": [
+              "brief"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "ok": true,
+      "data": {
+        "pipeline": "default",
+        "source": "journal",
+        "stages": []
+      }
+    }
+  ],
+  "OutcomeAnswer": [
+    {
+      "ok": true,
+      "outcome": {
+        "stageId": "script",
+        "status": "approved",
+        "outputs": [],
+        "durationMs": 12
+      }
+    },
+    {
+      "ok": true,
+      "outcome": {
+        "stageId": "script",
+        "status": "blocked",
+        "reason": "only the operator rejects a human gate",
+        "reasonCode": "operator",
+        "outputs": [],
+        "durationMs": 3
+      }
+    },
+    {
+      "ok": true,
+      "outcome": {
+        "stageId": "illustrations",
+        "status": "selected",
+        "reason": "attempt 1 is the take",
+        "outputs": [
+          "artifacts/frames/s1.png"
+        ],
+        "attemptNumber": 1,
+        "durationMs": 40
+      }
+    }
+  ],
+  "TakesAnswer": [
+    {
+      "ok": true,
+      "ref": {
+        "channel": "acme",
+        "series": "s1",
+        "episode": "ep-01"
+      },
+      "pipeline": "default",
+      "stages": [
+        {
+          "stageId": "brief",
+          "selected": null,
+          "candidates": [],
+          "drifted": [],
+          "drift": []
+        },
+        {
+          "stageId": "script",
+          "selected": {
+            "attemptNumber": 1,
+            "origin": "human",
+            "locked": true,
+            "at": "2026-08-01T08:00:00.000Z",
+            "paths": [
+              "artifacts/script.md"
+            ],
+            "verified": true,
+            "legacy": true
+          },
+          "candidates": [],
+          "drifted": [],
+          "drift": []
+        },
+        {
+          "stageId": "illustrations",
+          "selected": {
+            "attemptNumber": 2,
+            "origin": "policy",
+            "locked": false,
+            "at": "2026-08-01T10:00:00.000Z",
+            "paths": [
+              "artifacts/frames/s1.png"
+            ],
+            "verified": null,
+            "legacy": false
+          },
+          "candidates": [
+            {
+              "attemptNumber": 1,
+              "at": "2026-08-01T09:00:00.000Z",
+              "outputs": [
+                {
+                  "path": "artifacts/frames/s1.png",
+                  "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ],
+              "selected": false
+            },
+            {
+              "attemptNumber": 2,
+              "at": "2026-08-01T10:00:00.000Z",
+              "outputs": [
+                {
+                  "path": "artifacts/frames/s1.png",
+                  "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                }
+              ],
+              "selected": true
+            }
+          ],
+          "drifted": [
+            "artifacts/frames/s1.png"
+          ],
+          "drift": [
+            {
+              "path": "artifacts/frames/s1.png",
+              "kind": "missing"
+            }
+          ],
+          "reviewOf": "2:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    }
+  ],
+  "ProductionRefusal": [
+    {
+      "ok": false,
+      "error": {
+        "code": "STAGE_UNKNOWN",
+        "message": "\"nope\" is not a stage of the pipeline"
+      }
+    },
+    {
+      "ok": false,
+      "error": {
+        "code": "REPLAY_INVALID",
+        "message": "the journal names a stage the pipeline does not declare",
+        "partialOutcomes": [
+          {
+            "stageId": "script",
+            "status": "approved",
+            "outputs": [],
+            "durationMs": 12
+          }
+        ]
+      }
+    }
+  ],
+  "StageStatusReport": [
+    {
+      "stageId": "brief",
+      "name": "Brief",
+      "status": "completed",
+      "attempts": 1,
+      "outputArtifacts": [
+        "artifacts/brief.md"
+      ],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": true,
+      "state": "completed",
+      "dependsOn": [],
+      "produces": [
+        "brief"
+      ],
+      "take": {
+        "attemptNumber": 1,
+        "origin": "policy",
+        "locked": false
+      }
+    },
+    {
+      "stageId": "script",
+      "name": "Script",
+      "status": "completed",
+      "attempts": 2,
+      "outputArtifacts": [
+        "artifacts/script.md"
+      ],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": true,
+      "state": "awaiting_review",
+      "stateReason": "script waits for its review",
+      "stateReasonCode": "review",
+      "claimKind": "rerun",
+      "reviewOf": "2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "dependsOn": [
+        "brief"
+      ],
+      "produces": [
+        "script"
+      ],
+      "gaps": [
+        "attempt 1 has no recorded start"
+      ],
+      "take": {
+        "attemptNumber": 2,
+        "origin": "human",
+        "locked": true,
+        "drift": [
+          {
+            "path": "artifacts/script.md",
+            "kind": "changed"
+          }
+        ]
+      }
+    },
+    {
+      "stageId": "art-direction",
+      "name": "Art direction",
+      "status": "running",
+      "attempts": 1,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "live",
+        "holder": "operator",
+        "expiresAt": "2026-08-01T12:00:00.000Z",
+        "forAgent": true,
+        "leaseId": "lease-1"
+      },
+      "dependenciesMet": true,
+      "state": "running",
+      "attended": true,
+      "dependsOn": [
+        "script"
+      ],
+      "produces": [
+        "art-direction"
+      ]
+    },
+    {
+      "stageId": "illustrations",
+      "name": "Illustrations",
+      "status": "pending",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": false,
+      "state": "pending",
+      "stateReason": "waits for art-direction",
+      "stateReasonCode": "dependencies",
+      "claimKind": "first",
+      "dependsOn": [
+        "art-direction"
+      ],
+      "produces": [
+        "frames"
+      ]
+    },
+    {
+      "stageId": "brief",
+      "name": "Brief",
+      "status": "completed",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": true,
+      "state": "stale",
+      "stateReason": "the brief changed after the script was written",
+      "dependsOn": [],
+      "produces": [
+        "brief"
+      ]
+    }
+  ],
+  "StageOutcome": [
+    {
+      "stageId": "script",
+      "status": "approved",
+      "outputs": [],
+      "durationMs": 12
+    },
+    {
+      "stageId": "script",
+      "status": "blocked",
+      "reason": "only the operator rejects a human gate",
+      "reasonCode": "operator",
+      "outputs": [],
+      "durationMs": 3
+    },
+    {
+      "stageId": "illustrations",
+      "status": "selected",
+      "reason": "attempt 1 is the take",
+      "outputs": [
+        "artifacts/frames/s1.png"
+      ],
+      "attemptNumber": 1,
+      "durationMs": 40
+    },
+    {
+      "stageId": "art-direction",
+      "status": "claimed",
+      "claimKind": "retry",
+      "outputs": [],
+      "attemptNumber": 2,
+      "leaseId": "lease-2",
+      "expiresAt": "2026-08-01T10:10:00.000Z",
+      "forAgent": true,
+      "durationMs": 5,
+      "dryRun": false
+    },
+    {
+      "stageId": null,
+      "status": "idle",
+      "outputs": [],
+      "durationMs": 0
+    },
+    {
+      "stageId": "art-direction",
+      "status": "blocked",
+      "reason": "the operator took art-direction for themselves: it is theirs to close",
+      "reasonCode": "holder",
+      "outputs": [],
+      "durationMs": 2
+    },
+    {
+      "stageId": "art-direction",
+      "status": "would-run",
+      "outputs": [],
+      "forAgent": true,
+      "dryRun": true,
+      "attemptNumber": 1,
+      "expiresAt": "2026-08-01T12:00:00.000Z",
+      "reason": "dry run: the operator took \"art-direction\" for the agent until 2026-08-01T12:00:00.000Z; a claim would be answered with that claim",
+      "durationMs": 1
+    }
+  ],
+  "StageTakesReport": [
+    {
+      "stageId": "illustrations",
+      "selected": {
+        "attemptNumber": 2,
+        "origin": "policy",
+        "locked": false,
+        "at": "2026-08-01T10:00:00.000Z",
+        "paths": [
+          "artifacts/frames/s1.png"
+        ],
+        "verified": null,
+        "legacy": false
+      },
+      "candidates": [
+        {
+          "attemptNumber": 1,
+          "at": "2026-08-01T09:00:00.000Z",
+          "outputs": [
+            {
+              "path": "artifacts/frames/s1.png",
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "selected": false
+        },
+        {
+          "attemptNumber": 2,
+          "at": "2026-08-01T10:00:00.000Z",
+          "outputs": [
+            {
+              "path": "artifacts/frames/s1.png",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "selected": true
+        }
+      ],
+      "drifted": [
+        "artifacts/frames/s1.png"
+      ],
+      "drift": [
+        {
+          "path": "artifacts/frames/s1.png",
+          "kind": "missing"
+        }
+      ],
+      "reviewOf": "2:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "stageId": "brief",
+      "selected": null,
+      "candidates": [],
+      "drifted": [],
+      "drift": []
+    },
+    {
+      "stageId": "script",
+      "selected": {
+        "attemptNumber": 1,
+        "origin": "human",
+        "locked": true,
+        "at": "2026-08-01T08:00:00.000Z",
+        "paths": [
+          "artifacts/script.md"
+        ],
+        "verified": true,
+        "legacy": true
+      },
+      "candidates": [],
+      "drifted": [],
+      "drift": []
+    }
+  ],
+  "ExecutionError": [
+    {
+      "code": "STAGE_UNKNOWN",
+      "message": "\"nope\" is not a stage of the pipeline"
+    },
+    {
+      "code": "EVIDENCE_UNREADABLE",
+      "message": "the episode's files could not be read"
+    },
+    {
+      "code": "INPUT_INVALID",
+      "message": "reviewOf \"garbage\" is not of the form <attempt>:<64 hex digits>"
+    }
+  ]
+}

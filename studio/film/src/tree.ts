@@ -11,6 +11,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { SCENES_CONTAINER, SHOTS_CONTAINER, filmPath, scenePath } from "@studio/contracts/src/layout.mjs";
+import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import type { FilmManifest, ManifestProblem, SceneManifest, ShotManifest } from "@studio/contracts/src/film.mjs";
 import { cutStatus, type CutStatus, type RenderState } from "./cut-render.js";
 import {
@@ -24,7 +25,8 @@ export interface UnitNode<M> {
   /** `film/_/_`: what the gateway's routes and the agent's tools take. */
   key: string;
   slug: string;
-  title: string;
+  /** The manifest's title; null when it has none, and a reader shows the slug (#207, unitTitle). */
+  title: string | null;
   /** The unit's directory, relative to the library. */
   path: string;
   manifest: M | null;
@@ -78,7 +80,7 @@ function node<M extends { title?: string }>(root: string, ref: UnitRef, slug: st
   const status = cutStatus(root, ref);
   return {
     level: levelOf(ref), ref, key: unitKey(ref), slug,
-    title: typeof manifest?.title === "string" && manifest.title ? manifest.title : slug,
+    title: unitTitle(manifest),
     path: libraryRelative(root, unitDir(root, ref)),
     manifest, manifestProblems: problems, status, render: renderOf(root, ref, status),
   };

@@ -21,9 +21,10 @@ import { styleAfterCreate } from "../src/style-tools.js";
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 interface GatewayClient {
-  listChannels(): Promise<{ slug: string; title: string; seriesCount: number }[]>;
-  listSeries(channel: string): Promise<{ slug: string; title: string; episodeCount: number }[]>;
-  listEpisodes(channel: string, series: string): Promise<{ slug: string; title: string; status: string }[]>;
+  // A title is null when the unit's manifest has none: the slug names it (#207).
+  listChannels(): Promise<{ slug: string; title: string | null; seriesCount: number }[]>;
+  listSeries(channel: string): Promise<{ slug: string; title: string | null; episodeCount: number }[]>;
+  listEpisodes(channel: string, series: string): Promise<{ slug: string; title: string | null; status: string }[]>;
   getEpisode(channel: string, series: string, episode: string): Promise<Record<string, unknown>>;
 }
 

@@ -10,11 +10,13 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { registerProductionRoutes } from "../src/routes/production.js";
+import { EventPublisher } from "../src/events/publisher.js";
+import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 import type { RuntimeClient } from "../src/runtime/client.js";
 import type { WorkspaceService } from "../src/workspace/service.js";
 
@@ -68,7 +70,8 @@ async function appWithTwoTakes() {
     // previous frame goes first — as it would for a fresh render.
     await rm(join(dir, "artifacts", "frames", "s1.png"), { force: true });
     await writeFile(join(dir, "assets", "images", "s1.png"), bytes);
-    const res = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, payload: {} });
+    // The second is a rerun of a stage that waits for its review, asked for (#235).
+    const res = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, payload: { rerun: true } });
     if (res.json().outcome?.status !== "awaiting_review") {
       throw new Error(`setup failed: ${res.body}`);
     }
@@ -88,6 +91,27 @@ describe("GET /takes", () => {
     expect(stage.selected).toMatchObject({ attemptNumber: 2, origin: "policy", locked: false });
     expect(stage.candidates.map((c: { attemptNumber: number }) => c.attemptNumber)).toEqual([1, 2]);
     expect(stage.drifted).toEqual([]);
+    expect(stage.drift).toEqual([]);
+  });
+
+  it("says a changed file of the take apart from a missing one, in the takes and the status (#232)", async () => {
+    const { app, dir } = await appWithTwoTakes();
+    await writeFile(join(dir, "artifacts", "frames", "s1.png"), "edited by hand");
+    // An edit comes after its take; said so, as a file's time is kept coarser than the journal's.
+    const later = new Date(Date.now() + 60_000);
+    await utimes(join(dir, "artifacts", "frames", "s1.png"), later, later);
+    const changed = (await app.inject({ method: "GET", url: `${BASE}/takes` })).json()
+      .stages.find((s: { stageId: string }) => s.stageId === STAGE);
+    expect(changed.drift).toEqual([{ path: "artifacts/frames/s1.png", kind: "changed" }]);
+    const status = (await app.inject({ method: "GET", url: `${BASE}/status` })).json()
+      .data.stages.find((s: { stageId: string }) => s.stageId === STAGE);
+    expect(status.take.drift).toEqual([{ path: "artifacts/frames/s1.png", kind: "changed" }]);
+
+    await rm(join(dir, "artifacts", "frames", "s1.png"));
+    const missing = (await app.inject({ method: "GET", url: `${BASE}/status` })).json()
+      .data.stages.find((s: { stageId: string }) => s.stageId === STAGE);
+    await app.close();
+    expect(missing.take.drift).toEqual([{ path: "artifacts/frames/s1.png", kind: "missing" }]);
   });
 });
 
@@ -126,5 +150,56 @@ describe("POST /stages/:stage/select", () => {
     const res = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/select`, payload: {} });
     await app.close();
     expect(res.statusCode).toBe(400);
+  });
+});
+
+describe("the event stream, when a take is chosen (#244)", () => {
+  it("says which take a stage now stands on, though its state did not move", async () => {
+    const { app, dir } = await appWithTwoTakes();
+    const root = dir.slice(0, dir.length - join(REF.channel, "series", REF.series, "episodes", REF.episode).length - 1);
+    const bus = new EventBus();
+    const seen: GatewayEvent[] = [];
+    bus.subscribe({ send: (e) => void seen.push(e), close: () => {}, isAlive: () => true });
+    const publisher = new EventPublisher({ bus, libraryRoot: root, operatorKey: KEY });
+    await publisher.pollForEpisode(REF);
+
+    const chosen = await app.inject({
+      method: "POST", url: `${BASE}/stages/${STAGE}/select`,
+      headers: { "x-test-principal": "operator" }, payload: { attempt: 1, expected: 2 },
+    });
+    await app.close();
+    expect(chosen.json().outcome.status).toBe("selected");
+    await publisher.pollForEpisode(REF);
+
+    // No state moved: no stage event but the take's. The new take is asked a
+    // review (the runtime writes the request), which is said on its own (#209).
+    expect(seen.filter((e) => e.data.stageId === STAGE && e.type.startsWith("stage.") && e.type !== "stage.take-selected")).toEqual([]);
+    expect(seen.filter((e) => e.data.stageId === STAGE && e.type.startsWith("review."))).toMatchObject([
+      { type: "review.requested", data: { unit: "childrens/fairy-tales/ep", origin: "policy" } },
+    ]);
+    const taken = seen.find((e) => e.type === "stage.take-selected");
+    expect(taken).toMatchObject({
+      channel: "pipeline", episodeSlug: REF.episode,
+      data: { unit: "childrens/fairy-tales/ep", stageId: STAGE, attempt: 1, previousAttempt: 2, origin: "human", locked: true },
+    });
+  });
+});
+
+describe("POST …/execute on a stage whose review was rejected (#235)", () => {
+  it("runs it again when the body asks for a rerun, and only then", async () => {
+    const { app, dir } = await appWithTwoTakes();
+    const operator = { "x-test-principal": "operator" };
+    const rejected = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/reject`, headers: operator, payload: { note: "too dark" } });
+    expect(rejected.json().ok).toBe(true);
+
+    const plain = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, headers: operator, payload: {} });
+    expect(plain.json().outcome).toMatchObject({ status: "blocked", reasonCode: "completed" });
+
+    await rm(join(dir, "artifacts", "frames", "s1.png"), { force: true });
+    await writeFile(join(dir, "assets", "images", "s1.png"), "a lighter illustration");
+    const rerun = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, headers: operator, payload: { rerun: true } });
+    await app.close();
+    expect(rerun.json().outcome).toMatchObject({ status: "awaiting_review", attemptNumber: 3 });
+    expect(await frame(dir)).toBe("a lighter illustration");
   });
 });

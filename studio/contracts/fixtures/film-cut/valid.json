@@ -1,0 +1,356 @@
+{
+  "CutAssemble": [
+    {},
+    {
+      "replace": true,
+      "expectedRevision": 0
+    },
+    {
+      "media": "project:footage/A001 C004.mov",
+      "in": 0.5,
+      "seconds": 2,
+      "replace": true,
+      "expectedRevision": 3
+    },
+    {
+      "media": "assets/images/sky.png"
+    },
+    {
+      "transition": {
+        "type": "dissolve",
+        "duration": 6
+      },
+      "expectedRevision": 2
+    }
+  ],
+  "CutRevisionExpected": [
+    0,
+    1,
+    12
+  ],
+  "CutAnswer": [
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "010-sky"
+      },
+      "level": "shot",
+      "cut": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "CutTimeline",
+        "unit": {
+          "channel": "tide",
+          "series": "010-shore",
+          "episode": "010-sky"
+        },
+        "revision": 1,
+        "format": {
+          "id": "hd-24",
+          "width": 1920,
+          "height": 1080,
+          "fps": 24
+        },
+        "tracks": [
+          {
+            "id": "v1",
+            "kind": "video",
+            "clips": [
+              {
+                "id": "c",
+                "source": {
+                  "color": "#203050"
+                },
+                "at": 0,
+                "duration": 12
+              }
+            ]
+          }
+        ]
+      },
+      "exists": true,
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "cut": {
+          "exists": true,
+          "revision": 1,
+          "frames": 12,
+          "seconds": 0.5,
+          "clips": 1,
+          "tracks": 2
+        },
+        "problems": [],
+        "final": null,
+        "preview": null,
+        "children": [],
+        "state": "not-rendered",
+        "reason": "the cut is ready to render"
+      }
+    },
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "010-sky"
+      },
+      "level": "shot",
+      "cut": null,
+      "exists": false,
+      "hash": null,
+      "status": {
+        "state": "no-cut",
+        "reason": "the-long-shift/020-ward/020-bed has no cut yet (artifacts/cut.json)",
+        "cut": {
+          "exists": false,
+          "revision": null,
+          "frames": 0,
+          "seconds": 0,
+          "clips": 0,
+          "tracks": 0
+        },
+        "problems": [],
+        "final": null,
+        "preview": null,
+        "children": []
+      }
+    },
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "010-sky"
+      },
+      "level": "shot",
+      "cut": null,
+      "exists": true,
+      "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "status": {
+        "state": "invalid-cut",
+        "reason": "the cut cannot be used: $ artifacts/cut.json is not JSON: Expected property name or '}' in JSON at position 2 (line 1 column 3)",
+        "cut": {
+          "exists": true,
+          "revision": null,
+          "frames": 0,
+          "seconds": 0,
+          "clips": 0,
+          "tracks": 0
+        },
+        "problems": [
+          {
+            "code": "json",
+            "path": "$",
+            "message": "artifacts/cut.json is not JSON: Expected property name or '}' in JSON at position 2 (line 1 column 3)",
+            "severity": "error"
+          }
+        ],
+        "final": null,
+        "preview": null,
+        "children": []
+      }
+    },
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "010-sky"
+      },
+      "level": "shot",
+      "cut": {
+        "revision": "two",
+        "tracks": []
+      },
+      "exists": true,
+      "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "status": {
+        "state": "invalid-cut",
+        "reason": "the cut cannot be used: $.revision must be integer",
+        "cut": {
+          "exists": true,
+          "revision": null,
+          "frames": 0,
+          "seconds": 0,
+          "clips": 0,
+          "tracks": 0
+        },
+        "problems": [
+          {
+            "code": "type",
+            "path": "$.revision",
+            "message": "must be integer",
+            "severity": "error"
+          }
+        ],
+        "final": null,
+        "preview": null,
+        "children": []
+      }
+    }
+  ],
+  "CutAssembled": [
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "010-sky"
+      },
+      "level": "shot",
+      "cut": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "CutTimeline",
+        "unit": {
+          "channel": "tide",
+          "series": "010-shore",
+          "episode": "010-sky"
+        },
+        "revision": 1,
+        "format": {
+          "id": "hd-24",
+          "width": 1920,
+          "height": 1080,
+          "fps": 24
+        },
+        "tracks": [
+          {
+            "id": "v1",
+            "kind": "video",
+            "clips": [
+              {
+                "id": "c",
+                "source": {
+                  "color": "#203050"
+                },
+                "at": 0,
+                "duration": 12
+              }
+            ]
+          }
+        ]
+      },
+      "exists": true,
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "cut": {
+          "exists": true,
+          "revision": 1,
+          "frames": 12,
+          "seconds": 0.5,
+          "clips": 1,
+          "tracks": 2
+        },
+        "problems": [],
+        "final": null,
+        "preview": null,
+        "children": [],
+        "state": "not-rendered",
+        "reason": "the cut is ready to render"
+      },
+      "notes": [
+        "cut from assets/videos/sky.mp4: 0.50 s"
+      ]
+    },
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "_"
+      },
+      "level": "scene",
+      "cut": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "CutTimeline",
+        "unit": {
+          "channel": "tide",
+          "series": "010-shore",
+          "episode": "_"
+        },
+        "revision": 1,
+        "format": {
+          "id": "hd-24",
+          "width": 1920,
+          "height": 1080,
+          "fps": 24
+        },
+        "tracks": [
+          {
+            "id": "v1",
+            "kind": "video",
+            "clips": [
+              {
+                "id": "c",
+                "source": {
+                  "color": "#203050"
+                },
+                "at": 0,
+                "duration": 12
+              }
+            ]
+          }
+        ]
+      },
+      "exists": true,
+      "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "cut": {
+          "exists": true,
+          "revision": 1,
+          "frames": 12,
+          "seconds": 0.5,
+          "clips": 1,
+          "tracks": 2
+        },
+        "problems": [],
+        "final": {
+          "renderId": "final-1794800000001-12345678",
+          "path": "final-1794800000001-12345678.mp4",
+          "quality": "final",
+          "fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+          "frames": 12,
+          "durationSeconds": 0.5,
+          "fps": 24,
+          "width": 1920,
+          "height": 804,
+          "createdAt": "2026-11-11T09:00:16.000Z",
+          "fresh": true
+        },
+        "preview": null,
+        "children": [],
+        "state": "current",
+        "reason": "rendered: final-1794800000001-12345678"
+      },
+      "notes": []
+    }
+  ],
+  "CutCheck": [
+    {
+      "problems": []
+    },
+    {
+      "problems": [
+        {
+          "code": "missing-media",
+          "path": "$.tracks[0].clips[0].source",
+          "message": "assets/videos/sky.mp4 is not there",
+          "severity": "error"
+        },
+        {
+          "code": "long-clip",
+          "path": "$.tracks[0].clips[0]",
+          "message": "the clip holds past its media",
+          "severity": "warning"
+        }
+      ]
+    }
+  ],
+  "CutRenderStarted": [
+    {
+      "rendering": "tide/010-shore/_",
+      "quality": "preview",
+      "startedAt": "2026-12-15T10:00:00.000Z"
+    }
+  ],
+  "RenderStopping": [
+    {
+      "stopping": "tide/_/_"
+    }
+  ]
+}

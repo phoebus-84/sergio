@@ -15,6 +15,9 @@ export declare const SHOT_MANIFEST: "shot.yaml";
 export declare const FILM_KNOWLEDGE: readonly string[];
 export declare const SCENE_KNOWLEDGE: readonly string[];
 export declare const UNIT_DIRECTORIES: readonly string[];
+/** A unit's record of its session with the agent (ADR-0064): its name, and its path relative to the unit's folder. */
+export declare const AGENT_SESSION_FILE: "agent-session.jsonl";
+export declare const AGENT_SESSION_PATH: string;
 export declare const WORKSPACE_DIR: string;
 export declare const EPISODE_SPEC_PATH: "episode-spec.json";
 export declare const SERIES_TEMPLATE_MANIFEST: "series-template.json";
@@ -39,6 +42,11 @@ export declare function channelPath(root: string, channel: string): string;
 export declare function seriesContainerPath(root: string, channel: string): string;
 export declare function seriesPath(root: string, channel: string, series: string): string;
 export declare function episodesContainerPath(root: string, channel: string, series: string): string;
+/** A unit named in a way the layout cannot place: a caller's mistake, not a fault. */
+export declare class UnitNameError extends RangeError {
+    constructor(code: string, message: string);
+    readonly code: string;
+}
 export declare function episodePath(root: string, channel: string, series: string, episode: string): string;
 export declare function seriesTemplatePath(root: string, channel: string, series: string, id: string, version: string): string;
 export declare function seriesReferencePath(root: string, channel: string, series: string, templateId: string, referenceId: string): string;

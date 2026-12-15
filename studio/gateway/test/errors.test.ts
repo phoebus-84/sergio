@@ -118,5 +118,54 @@ describe("Errors", () => {
       const body = JSON.parse(response.body);
       expect(body.error).toBe("VALIDATION");
     });
+
+    describe("an error that carries a 4xx status (#243, #198)", () => {
+      function appWithLog(bodyLimit?: number) {
+        const lines: Array<Record<string, unknown>> = [];
+        const stream = { write: (line: string) => { lines.push(JSON.parse(line)); } };
+        const app = Fastify({ logger: { level: "info", stream }, ...(bodyLimit ? { bodyLimit } : {}) });
+        registerErrorHandler(app);
+        app.put("/body", async (request) => ({ got: request.body }));
+        return { app, unhandled: () => lines.filter((line) => line.msg === "Unhandled error") };
+      }
+
+      it("a body that is not JSON answers 400 BAD_REQUEST and is not logged as unhandled", async () => {
+        const { app, unhandled } = appWithLog();
+        const res = await app.inject({ method: "PUT", url: "/body", headers: { "content-type": "application/json" }, payload: "{not json" });
+        expect(res.statusCode).toBe(400);
+        expect(res.json()).toMatchObject({ error: "BAD_REQUEST" });
+        expect(res.json().correlationId).toBeTruthy();
+        expect(unhandled()).toEqual([]);
+      });
+
+      it("a body over the limit answers 413 PAYLOAD_TOO_LARGE with the limit", async () => {
+        const { app, unhandled } = appWithLog(64);
+        const res = await app.inject({ method: "PUT", url: "/body", payload: { text: "x".repeat(100) } });
+        expect(res.statusCode).toBe(413);
+        expect(res.json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE", details: { limit: 64 } });
+        expect(unhandled()).toEqual([]);
+      });
+
+      it("a content type no parser takes answers 415", async () => {
+        const { app } = appWithLog();
+        const res = await app.inject({ method: "PUT", url: "/body", headers: { "content-type": "application/x-nothing" }, payload: "x" });
+        expect(res.statusCode).toBe(415);
+        expect(res.json().error).toBe("UNSUPPORTED_MEDIA_TYPE");
+      });
+
+      it("a plugin's own status is kept, and a 5xx it carries is still INTERNAL", async () => {
+        const { app, unhandled } = appWithLog();
+        app.get("/range", async () => { throw Object.assign(new Error("Range Not Satisfiable"), { statusCode: 416 }); });
+        app.get("/teapot", async () => { throw Object.assign(new Error("odd"), { statusCode: 418 }); });
+        app.get("/upstream", async () => { throw Object.assign(new Error("secret detail"), { statusCode: 502 }); });
+        expect((await app.inject({ method: "GET", url: "/range" })).json()).toMatchObject({ error: "RANGE_NOT_SATISFIABLE" });
+        const teapot = await app.inject({ method: "GET", url: "/teapot" });
+        expect([teapot.statusCode, teapot.json().error]).toEqual([418, "BAD_REQUEST"]);
+        const upstream = await app.inject({ method: "GET", url: "/upstream" });
+        expect([upstream.statusCode, upstream.json().error]).toEqual([500, "INTERNAL"]);
+        expect(upstream.body).not.toContain("secret");
+        expect(unhandled()).toHaveLength(1);
+      });
+    });
   });
 });

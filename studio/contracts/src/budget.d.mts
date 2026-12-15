@@ -40,7 +40,23 @@ export interface OpenReservation {
   estimate: Money;
   /** False when no price was known and the estimate is a placeholder 0. */
   priced: boolean;
+  /** What the call was, beyond its price: a rented machine's provider, type, region, job, units. */
+  detail?: Record<string, unknown>;
   at: string;
+}
+
+/** A rented machine's run in the ledger (capability RENTED_MACHINE_CAPABILITY). */
+export interface RentedMachineSpend {
+  reserveId: string;
+  provider: string;
+  purpose?: string;
+  status: "open" | "settled" | "released";
+  estimate: Money;
+  cost?: Money;
+  basis?: "provider" | "estimate";
+  at: string;
+  /** The reservation's detail with the settlement's over it: machine, type, region, seconds, pricePerHour, job, units, unit, lease. */
+  detail: Record<string, unknown>;
 }
 
 export interface BudgetState {
@@ -67,6 +83,8 @@ export interface BudgetState {
   };
   open: OpenReservation[];
   legacy: { micros: number; costed: number; uncosted: number } | null;
+  /** Every rented machine's run, open or closed. */
+  rentedMachines: RentedMachineSpend[];
   /** Amounts in a currency other than `currency`, never summed into it. */
   otherCurrencies?: Record<string, number>;
 }
@@ -81,6 +99,13 @@ export type LedgerResult<T extends object = object> =
 
 export declare const PAID_CAPABILITIES: readonly string[];
 export declare const BUDGET_LOCK_RESOURCE: "budget";
+export declare const RENTED_MACHINE_CAPABILITY: "machine.rent";
+export declare const LIBRARY_LEDGER_REF: Readonly<EpisodeRef>;
+export declare function libraryLedgerDir(root: string): string;
+export declare function resolveLibraryBudget(
+  root: string,
+  parse: (text: string) => unknown,
+): Promise<{ envelope: BudgetEnvelope | null; from: "library" | null; ledgerDir: string }>;
 
 export declare function newReserveId(now?: number): string;
 export declare function toMicros(amount: number): number;
@@ -114,6 +139,7 @@ export interface ReserveInput {
   priced?: boolean;
   envelope?: BudgetEnvelope | null;
   now?: () => number;
+  detail?: Record<string, unknown>;
 }
 
 interface CloseInput {
@@ -126,7 +152,7 @@ interface CloseInput {
 export declare function reserveSpend(episodeDir: string, input: ReserveInput): Promise<LedgerResult<{ reserveId: string }>>;
 export declare function settleSpend(
   episodeDir: string,
-  input: CloseInput & { cost: Money; basis: "provider" | "estimate"; providerRequestId?: string },
+  input: CloseInput & { cost: Money; basis: "provider" | "estimate"; providerRequestId?: string; detail?: Record<string, unknown> },
 ): Promise<LedgerResult>;
 export declare function releaseSpend(episodeDir: string, input: CloseInput & { reason: string }): Promise<LedgerResult>;
 
@@ -141,11 +167,13 @@ export interface SpendCall {
   sending(): void;
   /** The provider answered with a refusal: it did no work. */
   refused(): void;
+  /** The work may still be running and billing: a throw leaves the reservation open, to be settled by whoever stops it. */
+  keepOpen(): void;
 }
 
 export declare function withSpend<T>(
   episodeDir: string,
   reservation: ReserveInput,
-  perform: (call: SpendCall) => Promise<{ value: T; cost?: Money | null; providerRequestId?: string }>,
+  perform: (call: SpendCall) => Promise<{ value: T; cost?: Money | null; providerRequestId?: string; detail?: Record<string, unknown> }>,
   opts?: { onLedgerError?: (error: Error) => void },
 ): Promise<T>;

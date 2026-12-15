@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/journal-answers.schema.json",
+  "title": "What the gateway answers when a client reads a journal",
+  "description": "A unit's journal (`GET …/episodes/:episode/journal`) and a film's, its scenes' and its shots' as one list (`GET /api/films/:film/journal`), paged by event id (#228); and how they refuse. Each event is the line of the unit's `journal/events.jsonl` as journal-event.schema.json holds it; a line that does not parse, or that the schema does not take (a kind a later engine wrote), is counted, never served. Like the library's answers, these carry no `apiVersion` or `kind`.",
+  "$defs": {
+    "EventId": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "A journal event's id: `evt_` and a ULID, its first ten characters the time it was made. Ids compare as the events were made, within one millisecond only within one process."
+    },
+    "Cursor": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}(@[^@#]+)?(#[0-9]+)?$",
+      "description": "Where a page ends, as `earlier` says it: an event's id, then, in a film's journal, `@` and the event's unit, then `#` and where its line starts in its journal. An event is its unit, its id and its line: a unit copied holds the ids of the one it was copied from, and a journal may hold one id twice. A bare id is still taken: the events below it, whatever their unit."
+    },
+    "Limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 50,
+      "description": "How many events at most. 0 is not \"everything\": it is refused, as a number over the bound is."
+    },
+    "JournalQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What GET …/episodes/:episode/journal takes in its query: the latest page by default, or the page just before an event of the unit's journal.",
+      "properties": {
+        "limit": { "$ref": "#/$defs/Limit" },
+        "before": { "$ref": "#/$defs/Cursor", "description": "The page that ends just before this event of the unit's journal: what `earlier` named (`<id>#<offset>`), or an id (its last line). An event the journal does not hold is refused." },
+        "type": { "type": "string", "minLength": 1, "description": "Only the events of this kind; a kind the journal does not hold matches none." }
+      }
+    },
+    "FilmJournalQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What GET /api/films/:film/journal takes in its query: the newest page by default, or the page of the events made before an id.",
+      "properties": {
+        "limit": { "$ref": "#/$defs/Limit" },
+        "before": { "$ref": "#/$defs/Cursor", "description": "The page of the events after this one in the film's order, newest first (by id, then unit, then line): what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower)." }
+      }
+    },
+    "UnitJournal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "events", "earlier", "malformed"],
+      "description": "GET …/episodes/:episode/journal: a page of the unit's journal, oldest first, in the order of its lines. A unit that is not in the library is answered 404 UNIT_NOT_FOUND; one with no journal file is an empty page; a journal that cannot be read is 500 JOURNAL_UNREADABLE, never an empty page.",
+      "properties": {
+        "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
+        "events": { "type": "array", "items": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" }, "description": "The `limit` events (of `type`, when asked) just before `before`, or the last ones, oldest first." },
+        "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
+        "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." }
+      }
+    },
+    "UnitLines": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "lines"],
+      "properties": {
+        "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
+        "lines": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "UnreadJournal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "reason"],
+      "properties": {
+        "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
+        "reason": { "type": "string", "minLength": 1, "description": "Why, with no path of the machine in it." }
+      }
+    },
+    "RestoreFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "method", "path", "body"],
+      "description": "Put a file's earlier content back: the restore of the unit's level, with the id of the content the gateway kept, guarded by what the entry left: `expectedRevision` the revision it wrote (refused 409 when the file moved on), or null for a file it deleted (refused 409 when a file is there again).",
+      "properties": {
+        "kind": { "const": "restore" },
+        "method": { "const": "POST" },
+        "path": { "type": "string", "pattern": "^/api/channels/[^/]+/series/[^/]+/episodes/[^/]+/revisions/restore$" },
+        "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "id", "expectedRevision"],
+          "properties": {
+            "path": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 },
+            "expectedRevision": { "oneOf": [{ "type": "string", "pattern": "^[0-9a-f]{16}$" }, { "type": "null" }] }
+          }
+        }
+      }
+    },
+    "SelectTake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "method", "path", "body"],
+      "description": "Stand the stage on the take it stood on before: the stage's select, refused when another take was chosen since (`expected`).",
+      "properties": {
+        "kind": { "const": "select" },
+        "method": { "const": "POST" },
+        "path": { "type": "string", "pattern": "^/api/channels/[^/]+/series/[^/]+/episodes/[^/]+/stages/[^/]+/select$" },
+        "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["attempt", "expected"],
+          "properties": {
+            "attempt": { "type": "integer", "minimum": 1 },
+            "expected": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "Undo": {
+      "oneOf": [{ "$ref": "#/$defs/RestoreFile" }, { "$ref": "#/$defs/SelectTake" }],
+      "description": "What a client asks to put back what an entry changed, where the engine keeps what was there: a file's earlier content, the take selected before. A request like any other, refused as it would be."
+    },
+    "FilmJournalEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["unit", "level", "event", "undo"],
+      "properties": {
+        "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
+        "level": { "$ref": "agent-session.schema.json#/$defs/UnitLevel" },
+        "event": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" },
+        "undo": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }], "description": "Null when the engine keeps nothing to put back: a cut (the one before is overwritten), a manifest, a stage's run, a file made, moved or not kept." }
+      }
+    },
+    "FilmJournal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["film", "entries", "earlier", "unread", "malformed"],
+      "description": "GET /api/films/:film/journal: the journals of the film, its scenes and its shots as one list, newest first by event id. A film that is not in the library is answered 404 UNIT_NOT_FOUND.",
+      "properties": {
+        "film": { "type": "string", "minLength": 1 },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/FilmJournalEntry" } },
+        "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest entry when there are older ones, as `<id>@<unit>#<offset>`: ask `before` with it. Null when the page holds the oldest." },
+        "unread": { "type": "array", "items": { "$ref": "#/$defs/UnreadJournal" }, "description": "The units whose journal could not be read, and why: their events are in no page." },
+        "malformed": { "type": "array", "items": { "$ref": "#/$defs/UnitLines" }, "description": "The units whose journal holds lines that are not an event this version reads, and how many." }
+      }
+    },
+    "JournalErrorCode": {
+      "type": "string",
+      "enum": ["BAD_REQUEST", "UNIT_NOT_FOUND", "JOURNAL_UNREADABLE"],
+      "description": "Why a read of a journal refused: the query is not one it takes, or names an event the unit's journal does not hold (400); the unit or the film is not in the library (404); the unit's journal cannot be read (500)."
+    },
+    "JournalRefusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error", "message", "correlationId"],
+      "description": "A refusal, in the gateway's error shape (errors/index.ts).",
+      "properties": {
+        "error": { "$ref": "#/$defs/JournalErrorCode" },
+        "message": { "type": "string", "minLength": 1 },
+        "correlationId": { "type": "string", "minLength": 1 },
+        "details": { "type": "object", "description": "What was wrong: a query's problems, each with its path." }
+      }
+    }
+  }
+}

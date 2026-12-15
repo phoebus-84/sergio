@@ -54,7 +54,8 @@ async function setup() {
 }
 
 async function runChain(svc: ExecutionService) {
-  for (const stage of ["upstream", "gated", "downstream"]) await svc.run(REF, "review-chain", { stage });
+  // Run again on a chain that ran: a rerun, asked for (#235).
+  for (const stage of ["upstream", "gated", "downstream"]) await svc.run(REF, "review-chain", { stage, rerun: true });
 }
 
 async function states(svc: ExecutionService) {
@@ -115,7 +116,7 @@ describe("a changed source", () => {
     await runChain(svc);
     await writeFile(join(source, "takes.json"), '{"takes":[]}');
 
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     expect((await states(svc)).upstream!.state).toBe("stale");
   });
 

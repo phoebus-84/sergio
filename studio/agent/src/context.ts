@@ -24,8 +24,8 @@ export interface ProductionContext {
   stages: { id: string; state: string; completedAt?: string }[];
   /** Budget status in human-readable format. */
   budget: { currency: string; limitMicros: number; consumedMicros: number; remainingMicros: number };
-  /** Stale artifact count. */
-  staleness: { staleCount: number; affectedCount: number };
+  /** The stages the unit's status says are stale (#212). */
+  staleness: { staleCount: number; stale: string[] };
   /** Open review threads count. */
   reviews: { openCount: number; totalCount: number };
   /** Timestamp of context snapshot. */
@@ -98,7 +98,7 @@ export async function gatherContext(
   let pipeline = { name: "unknown", version: 0 };
   let stages: { id: string; state: string }[] = [];
   let budget = { currency: "USD", limitMicros: 0, consumedMicros: 0, remainingMicros: 0 };
-  let staleness = { staleCount: 0, affectedCount: 0 };
+  let staleness: ProductionContext["staleness"] = { staleCount: 0, stale: [] };
   let reviews = { openCount: 0, totalCount: 0 };
   let hasBlockers = false;
 
@@ -124,13 +124,14 @@ export async function gatherContext(
     };
   } catch { /* use defaults */ }
 
-  // Staleness
+  // Staleness: the stages the unit's status says are stale. A staleness
+  // route answered here, and always said nothing was (#212).
   try {
-    const st = await client.fetch(`/api/channels/${channel}/series/${series}/episodes/${episode}/staleness`);
-    staleness = {
-      staleCount: st.stale?.length ?? 0,
-      affectedCount: st.affected?.length ?? 0,
-    };
+    const st = await client.fetch(`/api/channels/${channel}/series/${series}/episodes/${episode}/status`);
+    const stale = Array.isArray(st?.data?.stages)
+      ? st.data.stages.filter((stage: any) => stage?.state === "stale").map((stage: any) => String(stage.stageId))
+      : [];
+    staleness = { staleCount: stale.length, stale };
   } catch { /* use defaults */ }
 
   // Reviews
@@ -170,8 +171,8 @@ export async function gatherContext(
     `Pipeline: ${pipeline.name} (v${pipeline.version}) — ${completedStages}/${totalStages} stages complete`,
     `Budget: $${budgetDollars} consumed of $${(budget.limitMicros / 1_000_000).toFixed(2)}`,
     staleness.staleCount > 0
-      ? `⚠️ ${staleness.staleCount} stale artifact(s), ${staleness.affectedCount} affected`
-      : "✓ No stale artifacts",
+      ? `⚠️ ${staleness.staleCount} stale stage(s): ${staleness.stale.join(", ")}`
+      : "✓ No stale stage",
     reviews.openCount > 0
       ? `📝 ${reviews.openCount} open review thread(s)`
       : "",

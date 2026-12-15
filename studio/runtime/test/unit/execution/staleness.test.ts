@@ -92,7 +92,7 @@ describe("a decision on a stage marks its dependents stale", () => {
     const { svc } = await chainThroughDownstream();
     await svc.review(REF, "review-chain", "gated", { decision: "approved", principal: "operator" });
 
-    await svc.run(REF, "review-chain", { stage: "downstream" });
+    await svc.run(REF, "review-chain", { stage: "downstream", rerun: true });
 
     const st = await svc.status(REF, "review-chain");
     expect(st.ok && st.value.stages.find((s) => s.stageId === "downstream")!.state).toBe("completed");
@@ -121,17 +121,17 @@ describe("a decision on a stage marks its dependents stale", () => {
       libraryRoot: root, builtinPipelines: pipelines,
       dispatcher: writer(dir), budget, review: permissive, operatorKey: KEY,
     });
-    await svc.run(REF, "review-chain", { stage: "upstream" });
-    await svc.run(REF, "review-chain", { stage: "gated" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
+    await svc.run(REF, "review-chain", { stage: "gated", rerun: true });
     await svc.review(REF, "review-chain", "gated", { decision: "approved", principal: "operator" });
     // downstream runs AFTER the grant, so it starts out genuinely accepted.
-    await svc.run(REF, "review-chain", { stage: "downstream" });
+    await svc.run(REF, "review-chain", { stage: "downstream", rerun: true });
 
     const before = await svc.status(REF, "review-chain");
     expect(before.ok && before.value.stages.find((s) => s.stageId === "downstream")!.state).toBe("completed");
 
     // Re-completing "gated" — already approved — is what re-triggers staleness.
-    await svc.run(REF, "review-chain", { stage: "gated" });
+    await svc.run(REF, "review-chain", { stage: "gated", rerun: true });
 
     const after = await svc.status(REF, "review-chain");
     expect(after.ok && after.value.stages.find((s) => s.stageId === "downstream")!.state).toBe("stale");

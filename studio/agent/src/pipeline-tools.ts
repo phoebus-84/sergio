@@ -8,6 +8,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { resolveConfig } from "../src/config.js";
+import { JOURNAL_PAGE_LIMIT } from "@studio/contracts/src/journal-answers.mjs";
 
 // ── Gateway client (extended) ────────────────────────────────────────────────
 
@@ -95,13 +96,19 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "Run a single pipeline stage through the studio's stage adapter for it — today the " +
       "illustrations, captions, timing and qa stages of the narrated pipelines. Returns when the " +
       "stage has finished. Stages no adapter performs come back blocked rather than running: " +
-      "claim those with pva_claim_stage and perform them yourself.",
+      "claim those with pva_claim_stage and perform them yourself. A stage that has completed, " +
+      "or waits for its review, comes back blocked (reasonCode completed) unless you pass " +
+      "rerun: true to run it again; a stale stage likewise (reasonCode stale): rerun: true is " +
+      "what brings it up to date.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
       stageId: Type.String({ description: "Stage ID to execute" }),
       dryRun: Type.Optional(Type.Boolean({ description: "Preview execution without running" })),
+      rerun: Type.Optional(Type.Boolean({
+        description: "Run a stage that has completed, waits for its review, or is stale, again",
+      })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
@@ -111,7 +118,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ dryRun: params.dryRun ?? false }),
+            body: JSON.stringify({ dryRun: params.dryRun ?? false, ...(params.rerun ? { rerun: true } : {}) }),
           },
         );
 
@@ -139,13 +146,25 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "has started, and returns a leaseId and a deadline. Use this for stages the gateway has no " +
       "automated handler for — brief, script, art-direction — then do the work and call " +
       "pva_complete_stage with the leaseId this returns. The claim expires on its own if you " +
-      "abandon it.",
+      "abandon it. A stage that has completed, or waits for its review, is not taken again " +
+      "(blocked, reasonCode completed) unless you pass rerun: true: redo finished work only " +
+      "when that is what you mean to do. A stale stage needs rerun: true too (blocked, " +
+      "reasonCode stale): a rerun is what brings it up to date. The answer's claimKind says " +
+      "what the claim is: first, retry or rerun. A stage that declares autopilot: false (most of " +
+      "a film: development, screenplay…) is a person's to take: your claim is refused (blocked, " +
+      "reasonCode attendance) until the operator takes it for you. Then the same call answers " +
+      "with that claim (claimed, forAgent: true, its leaseId and expiresAt) and writes nothing: " +
+      "nobody hands you an id. So, in order: ask for the stage, the person takes it for you, " +
+      "you do the work, you complete it, and the person reviews it.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
       stageId: Type.String({ description: "Stage ID to claim" }),
       dryRun: Type.Optional(Type.Boolean({ description: "Preview the claim without leasing" })),
+      rerun: Type.Optional(Type.Boolean({
+        description: "Take a stage that has completed, waits for its review, or is stale, to do it again",
+      })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
@@ -155,7 +174,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ dryRun: params.dryRun ?? false }),
+            body: JSON.stringify({ dryRun: params.dryRun ?? false, ...(params.rerun ? { rerun: true } : {}) }),
           },
         );
 
@@ -187,9 +206,13 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "declares (a file of the declared kind for each declared file; a .json must parse, and a " +
       "cut, an edit timeline and narration takes must meet their contracts), and records them; a " +
       "completion that does not hold fails the attempt with the reason. outputs is " +
-      "required unless failed is set. Pass failed with an error instead if the work did not " +
-      "succeed. A claim that has already expired is refused: take the stage again with " +
-      "pva_claim_stage before redoing the work.",
+      "required unless failed or released is set. Pass failed with an error instead if the work " +
+      "did not succeed. Pass released (with a reason) to give the claim back when you are not " +
+      "going to do the work and nothing failed — the stage is left as it was and its retry " +
+      "limit does not count it. A claim that has already expired is refused: take the stage " +
+      "again with pva_claim_stage before redoing the work. On a stage that declares autopilot: " +
+      "false you close only a claim the operator took for you (forAgent); the operator's own " +
+      "claim is theirs to close (blocked, reasonCode holder).",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
@@ -199,10 +222,14 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
         description: "The lease id returned by pva_claim_stage for this stage. Required on every call.",
       }),
       outputs: Type.Optional(Type.Array(Type.String(), {
-        description: "Paths written, relative to the episode directory. Required unless failed.",
+        description: "Paths written, relative to the episode directory. Required unless failed or released.",
       })),
       failed: Type.Optional(Type.Boolean({ description: "The work did not succeed" })),
       error: Type.Optional(Type.String({ description: "Why, when failed" })),
+      released: Type.Optional(Type.Boolean({
+        description: "Give the claim back without the work having failed; not counted toward the retry limit",
+      })),
+      reason: Type.Optional(Type.String({ description: "Why, when released" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
@@ -217,6 +244,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
               leaseId: params.leaseId,
               failed: params.failed ?? false,
               error: params.error,
+              ...(params.released ? { released: true, ...(params.reason ? { reason: params.reason } : {}) } : {}),
             }),
           },
         );
@@ -282,9 +310,13 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     name: "pva_check_staleness",
     label: "Check Staleness",
     description:
-      "Which stages are stale and why, and which stages each one holds: a stage that depends on " +
-      "a stale stage cannot run until that stage has run again (or, for a reviewed stage, been " +
-      "approved as it stands). Read from the same status pva_gather_context reports.",
+      "Which stages of a unit are stale, each with why: read from the unit's status (GET …/status), " +
+      "where a stage is stale when something it read changed since it ran (a stage upstream re-ran, " +
+      "a pinned source changed) and the change was not accepted. A stage that depends on a stale " +
+      "stage cannot run until that stage has run again (or, for a reviewed stage, been approved as " +
+      "it stands). What it does not see: a take whose files changed on disk since it was selected (GET …/takes says `drifted`), and a file changed " +
+      "by hand that no stage or pin records. (#212: the staleness route this called always answered " +
+      "that nothing was stale, and is gone.)",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
@@ -293,13 +325,25 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
         const client = await getClient();
-        const result = await client.fetch(
-          `/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/staleness`,
-        );
-
+        const status = await client.fetch(
+          `/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/status`,
+        ) as { ok?: boolean; error?: { message?: string }; data?: { stages?: { stageId: string; state: string; stateReason?: string }[] } };
+        if (status.ok !== true) {
+          return {
+            content: [{ type: "text", text: `Staleness check failed: ${status.error?.message ?? "the gateway refused the unit's status"}` }],
+            details: {},
+            isError: true as unknown as boolean,
+          };
+        }
+        const stale = (status.data?.stages ?? [])
+          .filter((stage) => stage.state === "stale")
+          .map((stage) => ({ stageId: stage.stageId, reason: stage.stateReason ?? "no reason given" }));
+        const text = stale.length === 0
+          ? "No stage is stale. Not seen here: a selected take whose files drifted (GET …/takes), a file changed by hand that no stage or pin records."
+          : [`${stale.length} stale stage(s):`, ...stale.map((s) => `- ${s.stageId}: ${s.reason}`)].join("\n");
         return {
-          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-          details: { staleness: result },
+          content: [{ type: "text", text }],
+          details: { staleness: { stale } },
         };
       } catch (err) {
         return {
@@ -434,18 +478,43 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "Get the episode's budget from its spend ledger: the limit, what has been spent, what is reserved by " +
       "calls still open, and what remains. Paid tools (pva_generate_image on fal, pva_generate_flux3_max_video, " +
       "pva_generate_minimax_h3_video, pva_generate_wan_video) " +
-      "are refused once a call would pass the limit; only the operator can raise it or release a reservation.",
+      "are refused once a call would pass the limit; only the operator can raise it or release a reservation. " +
+      "Every run on a rented machine is in it too (rentedMachines: machine, type, region, seconds, price per hour, job, units, cost). " +
+      "Without channel, series and episode: the library's own ledger, where rented runs tied to no unit are recorded. " +
+      "`machines`, when present, says a rented machine may still be running, a stopped one's cost is not settled, or a retired prepared image still bills: " +
+      "you cannot fix these; tell the operator and ask them to run the command it names.",
     parameters: Type.Object({
-      channel: Type.String({ description: "Channel slug" }),
-      series: Type.String({ description: "Series slug" }),
-      episode: Type.String({ description: "Episode slug" }),
+      channel: Type.Optional(Type.String({ description: "Channel slug" })),
+      series: Type.Optional(Type.String({ description: "Series slug" })),
+      episode: Type.Optional(Type.String({ description: "Episode slug" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
+        const { join } = await import("node:path");
+        const libraryRoot = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
+        // Rented machines that need the operator: read from the library's files only, never a provider.
+        const machines = async (): Promise<{ machines?: string }> => {
+          try {
+            const { rentedNotice } = await import("./rented-admin.js");
+            const notice = rentedNotice(libraryRoot);
+            return notice ? { machines: notice.say } : {};
+          } catch {
+            return {};
+          }
+        };
+        if (!params.channel && !params.series && !params.episode) {
+          const { readBudget, resolveLibraryBudget } = await import("@studio/contracts/src/budget.mjs");
+          const { load } = await import("js-yaml");
+          const { envelope, ledgerDir } = await resolveLibraryBudget(libraryRoot, (t) => load(t));
+          const result = { scope: "library", ledger: ledgerDir, ...(await readBudget(ledgerDir, { envelope })), ...(await machines()) };
+          return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }], details: { budget: result } };
+        }
+        if (!params.channel || !params.series || !params.episode) throw new Error("give channel, series and episode for a unit's budget, or none of them for the library's ledger");
         const client = await getClient();
-        const result = await client.fetch(
-          `/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/budget`,
-        );
+        const result = {
+          ...(await client.fetch(`/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/budget`)),
+          ...(await machines()),
+        };
 
         return {
           content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -467,23 +536,34 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     name: "pva_journal",
     label: "Episode Journal",
     description:
-      "Read the episode event journal (JSONL). Optionally filter by event type.",
+      "Read a page of a unit's event journal: its last events, oldest first, at most `limit` (1 to " +
+      `${JOURNAL_PAGE_LIMIT.most}, ${JOURNAL_PAGE_LIMIT.default} when not given). The answer's \`earlier\` names the oldest event ` +
+      "when there are older ones: pass it as `before` for the page before. `malformed` counts the lines that are no event. " +
+      "Optionally filter by event type. A journal that cannot be read is an error, not an empty page.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
       eventType: Type.Optional(Type.String({ description: "Filter by event type" })),
-      limit: Type.Optional(Type.Number({ description: "Max events to return", default: 50 })),
+      limit: Type.Optional(Type.Integer({
+        description: "Most events in the page",
+        minimum: JOURNAL_PAGE_LIMIT.least,
+        maximum: JOURNAL_PAGE_LIMIT.most,
+        default: JOURNAL_PAGE_LIMIT.default,
+      })),
+      before: Type.Optional(Type.String({ description: "A page's `earlier`, as it is: the page of events just before it" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
         const client = await getClient();
         const queryParams = new URLSearchParams();
         if (params.eventType) queryParams.set("type", params.eventType);
-        if (params.limit) queryParams.set("limit", String(params.limit));
+        if (params.limit !== undefined) queryParams.set("limit", String(params.limit));
+        if (params.before) queryParams.set("before", params.before);
 
         const result = await client.fetch(
-          `/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/journal?${queryParams}`,
+          `/api/channels/${encodeURIComponent(params.channel)}/series/${encodeURIComponent(params.series)}` +
+            `/episodes/${encodeURIComponent(params.episode)}/journal?${queryParams}`,
         );
 
         return {

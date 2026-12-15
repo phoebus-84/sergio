@@ -30,6 +30,9 @@ for (const fixturePath of [
   "fixtures/gate-review/valid/requested.json",
   "fixtures/gate-review/valid/approved.json",
   "fixtures/gate-review/valid/rejected.json",
+  // #215: a decision says what it was made about, or that it said nothing.
+  "fixtures/gate-review/valid/approved-about-a-take.json",
+  "fixtures/gate-review/valid/rejected-without-saying-about-what.json",
 ]) {
   const fixture = JSON.parse(readFileSync(resolve(root, fixturePath), "utf-8"));
   if (!validate(fixture)) {
@@ -49,6 +52,7 @@ for (const fixturePath of [
   "fixtures/gate-review/invalid/bad-hash.json",
   "fixtures/gate-review/invalid/human-approved-unsigned.json",
   "fixtures/gate-review/invalid/rejected-without-note.json",
+  "fixtures/gate-review/invalid/review-of-not-a-take.json",
 ]) {
   const fixture = JSON.parse(readFileSync(resolve(root, fixturePath), "utf-8"));
   if (validate(fixture)) {

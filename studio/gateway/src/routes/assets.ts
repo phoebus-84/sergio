@@ -16,6 +16,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import type { AssetList, AssetSelected } from "@studio/contracts/bindings/ts/level-files.ts";
 
 interface AssetAttempt {
   id: string;
@@ -86,9 +87,10 @@ export function registerAssetRoutes(app: FastifyInstance, root: string): void {
 
     if (!manifest) {
       // No manifest yet is normal for an episode that has generated nothing.
-      return reply.send({ assets: [], updatedAt: null });
+      return reply.send({ assets: [], updatedAt: null } satisfies AssetList);
     }
-    return reply.send(manifest);
+    // Copied whole: AssetList is open (#191).
+    return reply.send(manifest satisfies AssetList);
   });
 
   // ── Choose which attempt fulfils a role ───────────────────────────────
@@ -136,10 +138,11 @@ export function registerAssetRoutes(app: FastifyInstance, root: string): void {
 
     await writeManifest(file, manifest);
 
-    return reply.send({
+    const answer: AssetSelected = {
       sceneId: group.sceneId,
       selected: body.attemptId,
       deselected: group.attempts.filter((a) => a.id !== body.attemptId).map((a) => a.id),
-    });
+    };
+    return reply.send(answer);
   });
 }

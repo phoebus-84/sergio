@@ -2,7 +2,7 @@
 // look vocabulary (lib/look) describe the same shape on two sides of a
 // boundary the composer may not cross (it never imports the contracts). This
 // holds them together: a theme the contract accepts draws in every neutral
-// kit — its look and each of its characters pass the kits' own props schemas.
+// kit — its look and its brand pass the kits' own props schemas.
 
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
@@ -23,13 +23,8 @@ test("the contract allows exactly the font families the composer bundles", () =>
   assert.deepEqual(Object.keys(BUNDLED_FONTS).sort(), [...BUNDLED_FAMILIES].sort());
 });
 
-test("the neutral kits are the lesson stage's ten and the teaching tools' sixteen", () => {
-  assert.deepEqual(neutral.map((k) => `${k.name}@${k.version}`).sort(), [
-    "block-title@1.0.0", "brand-mark@2.0.0", "cards@1.0.0", "chapter-opener@1.0.0", "cover@1.0.0", "figure-title@1.0.0",
-    "interlinear@1.0.0", "interprete@1.1.0", "interprete@1.2.0", "merge@1.0.0", "monitor-wall@1.0.0", "oxymoron@1.0.0", "panel@1.0.0", "panel@1.1.0",
-    "progress@1.0.0", "rhymes@1.0.0", "room@1.0.0", "simile@1.0.0", "stack@1.0.0", "story-fx@1.0.0", "summary@1.0.0",
-    "syllables@1.0.0", "text-stack@1.0.0", "timeline@1.0.0", "verse-bar@1.0.0", "warp@1.0.0", "word-tracks@1.0.0",
-  ]);
+test("the only neutral kit the application keeps is the brand mark (a format's kits live in its library, ADR-0061)", () => {
+  assert.deepEqual(neutral.map((k) => `${k.name}@${k.version}`).sort(), ["brand-mark@2.0.0"]);
 });
 
 for (const [name, theme] of themes) {
@@ -46,30 +41,9 @@ for (const [name, theme] of themes) {
     }
   });
 
-  test(`${name}: its rooms, brand and panel layout draw in room, brand-mark and panel`, () => {
-    const kit = (n: string, v: string) => KIT_VERSIONS.find((k) => k.name === n && k.version === v)!;
-    for (const [id, { image, monitor, ...room }] of Object.entries(theme.rooms)) {
-      // as the loader offers them: the room's picture and clip become assets
-      const props = { look: theme.look, room: { ...room, image: { $asset: `theme-${id}` }, ...(monitor ? { monitor: { box: monitor.box, video: { $asset: `theme-${id}-monitor` } } } : {}) } };
-      const result = kit("room", "1.0.0").props.safeParse(props);
-      assert.ok(result.success, `room ${id}: ${!result.success && JSON.stringify(result.error.issues)}`);
-    }
-    const brand = kit("brand-mark", "2.0.0").props.safeParse({ look: theme.look, ...theme.brand });
+  test(`${name}: its brand draws in brand-mark`, () => {
+    const kit = KIT_VERSIONS.find((k) => k.name === "brand-mark" && k.version === "2.0.0")!;
+    const brand = kit.props.safeParse({ look: theme.look, ...theme.brand });
     assert.ok(brand.success, `brand: ${!brand.success && JSON.stringify(brand.error.issues)}`);
-    if (theme.layout?.panel) {
-      const panel = kit("panel", "1.0.0");
-      const result = panel.props.safeParse({ ...panel.examples[0]!.props, look: theme.look, box: theme.layout.panel });
-      assert.ok(result.success, `panel: ${!result.success && JSON.stringify(result.error.issues)}`);
-    }
   });
-
-  for (const version of ["1.1.0", "1.2.0"]) {
-    test(`${name}: each of its characters is drawn by interprete@${version}`, () => {
-      const kit = KIT_VERSIONS.find((k) => k.name === "interprete" && k.version === version)!;
-      for (const [who, { poses: _poses, ...character }] of Object.entries(theme.characters)) {
-        const result = kit.props.safeParse({ ...kit.examples[0]!.props, look: theme.look, character });
-        assert.ok(result.success, `${who}: ${!result.success && JSON.stringify(result.error.issues)}`);
-      }
-    });
-  }
 }

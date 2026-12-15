@@ -6,6 +6,7 @@
  * projection the gateway adds around them.
  */
 
+import { unitName } from "@studio/contracts/src/unit-title.mjs";
 import type { FilmManifest, ManifestProblem, SceneManifest, ShotManifest } from "@studio/contracts/src/film.mjs";
 import type { CutProblem, CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 
@@ -27,6 +28,10 @@ export interface RenderPointer {
   quality: "final" | "preview";
   frames: number;
   durationSeconds: number;
+  /** Frames a second and size; absent from a pointer written before they were kept (#245). */
+  fps?: number;
+  width?: number;
+  height?: number;
   createdAt: string;
   fresh: boolean;
 }
@@ -49,6 +54,10 @@ export interface UnitNode<M> {
   /** `film/scene/shot`, with `_` for the level itself. */
   key: string;
   slug: string;
+  /**
+   * The name the studio shows: the manifest's title, else the slug. The
+   * gateway answers null for a unit with no title; nameUnits names it (#207).
+   */
   title: string;
   path: string;
   manifest: M | null;
@@ -81,7 +90,8 @@ export interface FilmTree extends UnitNode<FilmManifest> {
   missingScenes: string[];
   totals: { scenes: number; shots: number; seconds: number; byState: Record<RenderState, number> };
   next: { unit: string; state: RenderState; todo: string }[];
-  rendering: { unit: string; quality: "final" | "preview"; startedAt: string; progress: { unit: string; phase: string; done: number; total: number } | null } | null;
+  /** Null in `unit`, `quality` and `startedAt` while another process takes the film's render lease and has not said what it renders (#201). */
+  rendering: { unit: string | null; quality: "final" | "preview" | null; startedAt: string | null; progress: { unit: string; phase: string; done: number; total: number } | null } | null;
 }
 
 export interface FootageClip {
@@ -157,4 +167,17 @@ export function unitPath(unit: { film: string; scene: string; shot: string }): s
 
 export function unitKey(unit: { film: string; scene: string; shot: string }): string {
   return `${unit.film}/${unit.scene}/${unit.shot}`;
+}
+
+/**
+ * A film's tree as the studio shows it: each unit the gateway answers
+ * `title: null` for, because its manifest has none, named by its slug, by
+ * the contracts' one rule (#207).
+ */
+export function nameUnits(tree: FilmTree): FilmTree {
+  return {
+    ...tree,
+    title: unitName(tree),
+    scenes: tree.scenes.map((scene) => ({ ...scene, title: unitName(scene), shots: scene.shots.map((shot) => ({ ...shot, title: unitName(shot) })) })),
+  };
 }

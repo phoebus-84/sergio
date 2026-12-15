@@ -2,9 +2,9 @@
 
 ## Status
 
-Accepted (`avg-dcf.4.1`). Implemented:
+Accepted (`avg-dcf.4.1`), amended by [ADR-0061](0061-the-application-keeps-only-generic-kits): of the ten neutral 16:9 lesson-stage kits only `brand-mark@2.0.0` is still the application's; the other nine were retired with their format. Implemented:
 - the `ChannelTheme` contract and the optional theme pin in `SeriesTemplate`;
-- the composer's `look` vocabulary, fonts by family and ten neutral 16:9 lesson-stage kits;
+- the composer's `look` vocabulary, fonts by family and ten neutral 16:9 lesson-stage kits (nine retired by ADR-0061);
 - the loader reading a pinned theme;
 - the first channel's theme as the first release (a fixture until the channel exists, `avg-dcf.1`).
 

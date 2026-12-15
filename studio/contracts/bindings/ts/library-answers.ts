@@ -1,0 +1,445 @@
+/**
+ * TypeScript bindings generated from library-answers.schema.json
+ * Schema: https://schemas.studio.video/v1alpha1/library-answers.schema.json
+ * Auto-generated — do not edit directly.
+ */
+
+import type { FilmFormat } from "./film";
+
+export type Name = string;
+
+export type ProjectKind = "channel" | "film";
+
+export interface ChannelSummary {
+  slug: Name;
+  /** A channel's title from its channel.json, a film's from its film.yaml; null when it has none, and a client shows the slug (unitTitle and unitName, src/unit-title.mjs, #207). */
+  title: string | null;
+  /** A channel's series; a film's scenes in its running order. */
+  seriesCount: number;
+  kind: ProjectKind;
+}
+
+export type ChannelList = ChannelSummary[];
+
+export interface SeriesSummary {
+  slug: Name;
+  /** A series' title from its series.json, a scene's from its scene.yaml; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
+  /** A series' episodes; a scene's shots. */
+  episodeCount: number;
+  /** A film's scene only: the sequence its film places it in, null when none does. Absent for a channel's series. */
+  sequence?: string | null;
+  /** A film's scene only: the act of that sequence, null when it names none. Absent for a channel's series. */
+  act?: string | null;
+}
+
+export type SeriesList = SeriesSummary[];
+
+export type EpisodeStatus = "idle" | "running" | "awaiting_review" | "blocked" | "completed" | "cancelled" | "failed";
+
+export interface EpisodeSummary {
+  slug: Name;
+  /** An episode's title from its episode.json, a shot's from its shot.yaml; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
+  status: EpisodeStatus;
+  /** The pipeline it runs: the one its library declares, else the default of what it is (an episode, a film's shot). */
+  pipeline: string;
+  /** When the gateway answered, not when the episode last changed. */
+  updatedAt: string;
+  /** A film's shot only: its final render is current. */
+  currentDeliverable?: boolean;
+  /** A film's shot only: its cut is invalid or cannot be rendered. */
+  blocked?: boolean;
+  /** A film's shot only: 1 when its final render is stale, else 0. */
+  staleCount?: number;
+}
+
+export type EpisodeList = EpisodeSummary[];
+
+export type StageState = "pending" | "runnable" | "running" | "blocked" | "failed" | "completed" | "awaiting_review" | "stale";
+
+export interface PipelineStage {
+  id: string;
+  /** The stage's name in its pipeline, or its id when it has none. */
+  name: string;
+  status: StageState;
+  /** The stages it is built on, as the pipeline declares them. */
+  dependsOn: string[];
+  /** The artifact labels the pipeline says it writes. */
+  produces: string[];
+}
+
+export interface ManifestNarration {
+  segmentId: string;
+  /** The WAV's file name. */
+  file: string;
+  /** Where /library/ serves it; empty when its path leaves the episode. */
+  url: string;
+  /** As the manifest measured it. */
+  durationSeconds: number;
+  pauseAfterMs: number;
+  /** Absent when the manifest names none. */
+  acceptedAttemptId?: string;
+  source: "narration-manifest";
+  /** Whether the WAV is on disk. */
+  status: "completed" | "missing";
+  /** The WAV's modification time; null when it is missing. */
+  generatedAt: string | null;
+  /** The WAV's bytes; null when it is missing. */
+  size: number | null;
+}
+
+export interface SidecarNarration {
+  file: string;
+  url: string;
+  /** The sidecar's duration_sec, else the scene's duration, else 0. */
+  durationSeconds: number;
+  /** The sidecar's voice, or "default". */
+  voice: string;
+  /** The sidecar's job_id; absent when it has none. */
+  jobId?: string;
+  source: "legacy-sidecar";
+  deprecated: true;
+  status: "completed" | "missing";
+  generatedAt: string | null;
+  size: number | null;
+}
+
+export interface SceneAsset {
+  file: string;
+  url: string;
+  size: number;
+  generatedAt: string;
+  kind: "image" | "video";
+}
+
+export interface SceneCaptions {
+  segments: {
+    /** The cue's start as the SRT writes it: 00:01:29,833. */
+    time: string;
+    text: string;
+  }[];
+  count: number;
+}
+
+export interface EpisodeScene {
+  /** The scene's id; s1, s2… when it has none. */
+  id: string;
+  index: number;
+  /** The curated kind, else "image". */
+  kind: string;
+  durationSeconds: number;
+  startSeconds: number;
+  narration: ManifestNarration | SidecarNarration | null;
+  asset: SceneAsset | null;
+  captions: SceneCaptions | null;
+  /** The curated transition as artifacts/episode.json holds it, any JSON value; null when it names none. */
+  transition: unknown;
+}
+
+export interface EpisodeRender {
+  url: string;
+  file: string;
+  size: number;
+  generatedAt: string;
+  /** A film's unit only. */
+  renderId?: string;
+  /** A film's unit only. */
+  quality?: RenderQuality;
+  /** A film's unit only: the render is still what its cut would render. */
+  fresh?: boolean;
+}
+
+export interface EpisodeDetail {
+  slug: Name;
+  /** The unit's title from its manifest (episode.json; film.yaml, scene.yaml, shot.yaml); null when it has none, and a client shows the slug (#207). */
+  title: string | null;
+  status: EpisodeStatus;
+  pipeline: string;
+  /** When the gateway answered. */
+  updatedAt: string;
+  /** The pipeline's stages and where each stands, from the execution service. Absent when the gateway has no library or the pipeline cannot be resolved (the gateway logs why). */
+  stages?: PipelineStage[];
+  /** An episode's scenes; always empty for a film's unit. Absent when reading the episode's files failed part-way: the gateway then answers what it had. */
+  scenes?: EpisodeScene[];
+  /** Null when there is none. Absent with `scenes`. */
+  render?: EpisodeRender | null;
+  /** An episode's QA report as artifacts/qa-report.json (or the render's report beside it) holds it, unread; null when there is none, and always for a film's unit. Absent with `scenes`. */
+  qaReport?: Record<string, unknown> | null;
+  /** A film's unit only: its cut is invalid or cannot be rendered. */
+  blocked?: boolean;
+  /** A film's unit only, when blocked: what is in the way, in a sentence. */
+  blockedReason?: string;
+  /** A film's unit only: 1 when its final render is stale, else 0. */
+  staleCount?: number;
+}
+
+export type EpisodeDetailAnswer = EpisodeDetail | null;
+
+export interface FilmSummary {
+  slug: Name;
+  /** The film.yaml's title; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
+  /** Null when the manifest has none that is a string. */
+  logline: string | null;
+  /** What the film is delivered as; null when the manifest has none that is a FilmFormat, or does not parse. */
+  format: FilmFormat | null;
+}
+
+export type FilmList = FilmSummary[];
+
+export type FilmLevel = "film" | "scene" | "shot";
+
+export interface UnitRef {
+  channel: Name;
+  series: Name;
+  episode: Name;
+}
+
+export interface ManifestProblem {
+  code: string;
+  path: string;
+  message: string;
+}
+
+export interface CutProblem {
+  code: string;
+  path: string;
+  message: string;
+  severity: "error" | "warning";
+}
+
+export type RenderQuality = "final" | "preview";
+
+export type RenderState = "no-cut" | "invalid-cut" | "blocked" | "not-rendered" | "stale" | "preview" | "current";
+
+export interface RenderPointer {
+  renderId: string;
+  /** The video, relative to the unit's output/. */
+  path: string;
+  quality: RenderQuality;
+  /** What the render depended on: its cut and the files it read. */
+  fingerprint: string;
+  frames: number;
+  durationSeconds: number;
+  /** Frames a second, as the pointer keeps it (#245); absent from a pointer written before it was kept. */
+  fps?: number;
+  /** The picture's width in pixels; absent as fps is. */
+  width?: number;
+  /** The picture's height in pixels; absent as fps is. */
+  height?: number;
+  /** As the pointer says; empty when it says nothing. */
+  createdAt: string;
+  /** The lossless mix beside the video, relative to output/, when one was kept and is there. */
+  mix?: string;
+  /** The cut and every file it read are as they were. */
+  fresh: boolean;
+}
+
+export interface CutChild {
+  unit: UnitRef;
+  slug: Name;
+  /** Null when it has no usable render. */
+  renderId: string | null;
+  quality: RenderQuality | null;
+  fresh: boolean;
+}
+
+export interface CutStatus {
+  state: RenderState;
+  /** One sentence a person or the agent can act on. */
+  reason: string;
+  cut: {
+    /** artifacts/cut.json is there, usable or not. */
+    exists: boolean;
+    /** Null when there is no usable cut. */
+    revision: number | null;
+    frames: number;
+    seconds: number;
+    clips: number;
+    tracks: number;
+  };
+  problems: CutProblem[];
+  final: RenderPointer | null;
+  preview: RenderPointer | null;
+  children: CutChild[];
+}
+
+export interface UnitRender {
+  /** The video, relative to the library. */
+  path: string;
+  renderId: string;
+  quality: RenderQuality;
+  fresh: boolean;
+  durationSeconds: number;
+  /** A still of it, relative to the library; null when none was made. */
+  poster: string | null;
+}
+
+export type UnitManifest = Record<string, unknown> | null;
+
+export interface ShotNode {
+  level: "shot";
+  ref: UnitRef;
+  /** `film/scene/shot`: what the routes and the agent's tools take. */
+  key: string;
+  slug: Name;
+  /** The manifest's title; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
+  /** The unit's directory, relative to the library. */
+  path: string;
+  manifest: UnitManifest;
+  manifestProblems: ManifestProblem[];
+  status: CutStatus;
+  render: UnitRender | null;
+  /** Where /library/ serves the unit's files. */
+  url: string;
+  /** Where /library/ serves its render; null when it has none. */
+  renderUrl: string | null;
+  /** Where /library/ serves its render's still; null when it has none. */
+  posterUrl: string | null;
+}
+
+export interface SceneNode {
+  level: "scene";
+  ref: UnitRef;
+  key: string;
+  slug: Name;
+  /** The manifest's title; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
+  path: string;
+  manifest: UnitManifest;
+  manifestProblems: ManifestProblem[];
+  status: CutStatus;
+  render: UnitRender | null;
+  url: string;
+  renderUrl: string | null;
+  posterUrl: string | null;
+  /** The sequence the film places it in; null when none does. */
+  sequence: string | null;
+  /** That sequence's act; null when it names none. */
+  act: string | null;
+  /** In cutting order. */
+  shots: ShotNode[];
+  /** Shots its manifest names that are not on disk. */
+  missingShots: string[];
+}
+
+export interface NextStep {
+  /** The unit's key. */
+  unit: string;
+  state: RenderState;
+  todo: string;
+}
+
+export type RenderInProgress = RenderKnown | RenderUnknown;
+
+export interface RenderKnown {
+  /** The key of the unit asked for, `film/scene/shot` with `_` for a level. */
+  unit: string;
+  quality: RenderQuality;
+  /** When it started. */
+  startedAt: string;
+  /** Null until the renderer reports, and for a render another process started. */
+  progress: {
+    /** The key of the unit being rendered now: the one asked for, or one under it rendered on the way. */
+    unit: string;
+    /** The renderer's phase: probe, picture, sound, mix, master, mux. */
+    phase: string;
+    done: number;
+    total: number;
+  } | null;
+}
+
+export interface RenderUnknown {
+  unit: null;
+  quality: null;
+  startedAt: null;
+  progress: null;
+}
+
+export interface FilmTree {
+  level: "film";
+  ref: UnitRef;
+  key: string;
+  slug: Name;
+  /** The manifest's title; null when it has none, and a client shows the slug (#207). */
+  title: string | null;
+  path: string;
+  manifest: UnitManifest;
+  manifestProblems: ManifestProblem[];
+  status: CutStatus;
+  render: UnitRender | null;
+  url: string;
+  renderUrl: string | null;
+  posterUrl: string | null;
+  /** In running order. */
+  scenes: SceneNode[];
+  /** Scenes its sequences name that are not on disk. */
+  missingScenes: string[];
+  totals: {
+    scenes: number;
+    shots: number;
+    /** How long the film runs: its own cut's length, or the sum of its scenes' when it has none. */
+    seconds: number;
+    /** Scenes and shots by where their renders stand (the film itself not counted). */
+    byState: {
+    "no-cut": number;
+    "invalid-cut": number;
+    blocked: number;
+    "not-rendered": number;
+    stale: number;
+    preview: number;
+    current: number;
+  };
+  };
+  /** The first twelve units in the way of the film's final render. */
+  next: NextStep[];
+  rendering: RenderInProgress | null;
+}
+
+export type ReviewOrigin = "human" | "agent" | "policy";
+
+export interface ReviewRecord {
+  /** When it was written, as the record says (ISO-8601). */
+  at: string;
+  origin: ReviewOrigin;
+  /** What it says to the person or the agent; null when it says nothing. */
+  note: string | null;
+}
+
+export interface WaitingReview {
+  /** The unit's key, `film/scene/shot` with `_` for the level itself. */
+  unit: string;
+  ref: UnitRef;
+  level: FilmLevel;
+  stageId: string;
+  /** The stage's name in its pipeline. */
+  name: string;
+  /** What its last attempt wrote, relative to the unit: what the review is of. */
+  outputArtifacts: string[];
+  /** The stage's last request for a review; null when its journal holds none. */
+  request: ReviewRecord | null;
+  /** The rejection of the work under review, with its note: the stage's last answer when it is a rejection and no work was completed or selected for the stage after it (a request asked again with no new work leaves it standing). Null when it has no answer, when its last answer was an approval, and once other work is under review. */
+  rejection: ReviewRecord | null;
+}
+
+export interface ReviewsWaiting {
+  waiting: WaitingReview[];
+  /** The units whose stages could not be read, and why: what waits in them is not in `waiting`. */
+  unread: {
+    unit: string;
+    reason: string;
+  }[];
+}
+
+export interface LibrarySignatures {
+  /** When every address given stops opening its file, in Unix seconds: the `exp` in each address. */
+  expires: number;
+  signed: {
+    /** The path as asked. */
+    path: string;
+    /** The path asked, then `?exp=` and `&sig=`: an address relative to the gateway. */
+    url: string;
+  }[];
+}

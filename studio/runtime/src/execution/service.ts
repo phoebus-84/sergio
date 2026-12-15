@@ -20,12 +20,12 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH, appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { deriveExecutionState, leaseState } from "@studio/contracts/src/execution-state.mjs";
-import type { StageAttempt } from "@studio/contracts/src/execution-state.mjs";
-import { buildGateReview, hashArtifacts, REVIEW_EVENT_FOR } from "@studio/contracts/src/gate-review.mjs";
+import type { StageAttempt, StageInstance } from "@studio/contracts/src/execution-state.mjs";
+import { buildGateReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
 import { signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
 import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
-import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, driftOf } from "./takes.js";
+import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, driftOf, quickDriftOf, currentFilesOf } from "./takes.js";
 import { resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import type { ResolvedPipeline, ResolvedStage } from "../pipeline/types.js";
@@ -44,68 +44,39 @@ import { propagate } from "../staleness/index.js";
 import type {
   EpisodeRef, EpisodeStatus, ExecutionError, ExecutionServiceOptions, StageStatusReport,
   StageState, CompleteInput, DispatchContext, StageOutcome, ReviewVerdict, ReviewInput, Principal, ReviewContext,
-  OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport,
+  OutcomeStatus, SelectInput, EpisodeTakes, StageTakesReport, StageReasonCode, ClaimKind, ClaimOptions,
 } from "./types.js";
+
+/** Why a stage may not run: the sentence, and its code (#218). */
+interface Refusal {
+  code: StageReasonCode;
+  reason: string;
+}
 
 /** Why a completed stage is stale. `marked`: the journal says so, rather than a pinned source's hashes. */
 interface Staleness { reason: string; marked: boolean }
 
 /**
- * The completed stages that no longer describe what they depend on, and why.
+ * The completed stages that no longer describe what they depend on, and why,
+ * by `stalenessOfStage`.
  *
  * One answer for `status`, which reports it of the stage, and for a claim,
  * which refuses the stage's dependents for it: the two disagreeing is how
- * "stale" came to be a word on a report that nothing acted on.
- *
- * A stage is stale when a `staleness-marked` event names it after it both
- * last ran AND last won an approval — the gate answers "did this get
- * accepted", not "does that acceptance still describe what it depends on" —
- * or when a source it reads has changed since it was pinned (`pinned`,
- * avg-7zp.5). A stage that never completed has nothing to be stale about.
+ * "stale" came to be a word on a report that nothing acted on. A stage that
+ * never completed has nothing to be stale about.
  */
 function staleStages(
-  events: JournalEvent[],
+  events: readonly JournalEvent[],
   stages: ResolvedStage[],
   derived: Map<string, { status: string }>,
   pinned: Map<string, string>,
 ): Map<string, Staleness> {
-  // Reverse loops rather than `Array.prototype.findLastIndex`: that needs
-  // `lib: es2023`, which this tsconfig does not declare, and widening the
-  // lib for one call site is a bigger change than a ten-line loop.
-  const lastIndexOfType = (type: string, id: string): number => {
-    for (let i = events.length - 1; i >= 0; i--) {
-      const e = events[i]!;
-      if (e.type === type && (e.data as { stageId?: string })?.stageId === id) return i;
-    }
-    return -1;
-  };
-  const staleSince = (id: string): number => {
-    for (let i = events.length - 1; i >= 0; i--) {
-      const e = events[i]!;
-      if (e.type === "staleness-marked" &&
-        ((e.data as { affected?: { stageId: string }[] })?.affected ?? []).some((a) => a.stageId === id)) {
-        return i;
-      }
-    }
-    return -1;
-  };
-
   const stale = new Map<string, Staleness>();
   for (const stage of stages) {
     const id = stage.definition.id;
     if (derived.get(id)?.status !== "completed") continue;
-    const marked = staleSince(id);
-    if (marked > lastIndexOfType("stage-completed", id) && marked > lastIndexOfType("approval-granted", id)) {
-      const trigger = (events[marked]!.data as { trigger?: string } | undefined)?.trigger;
-      stale.set(id, {
-        marked: true,
-        reason: trigger?.startsWith("pin:")
-          ? `"${id}" is stale: source pin "${trigger.slice(4)}" was renewed after it ran`
-          : `"${id}" is stale: an upstream stage changed after it ran`,
-      });
-    } else if (pinned.has(id)) {
-      stale.set(id, { marked: false, reason: `"${id}" is stale: ${pinned.get(id)}` });
-    }
+    const staleness = stalenessOfStage(events, id, pinned);
+    if (staleness) stale.set(id, staleness);
   }
   return stale;
 }
@@ -142,8 +113,123 @@ function budgetRefusal(stageId: string, message: string): string {
   return `budget refused "${stageId}": ${message}`;
 }
 
+/** The refusal a stage at its retry limit earns — the same sentence from `claim` and `status`. */
+function retryLimitRefusal(stageId: string, failures: number, limit: number): string {
+  return `"${stageId}" has failed ${failures} time(s) in a row, ` +
+    `reaching its retry limit of ${limit}; it will not be retried ` +
+    `automatically. An operator may grant one further attempt with vpr retry; ` +
+    `only a successful attempt clears the failure count`;
+}
+
+/**
+ * What a claim of a stage in this replayed state would be (#235): its first
+ * run, a retry of an attempt that failed or lapsed, or a rerun of finished
+ * work. Null while it runs.
+ */
+function claimKindOf(instance: { status: string; attempts: { outcome?: string }[] }): ClaimKind | null {
+  if (instance.status === "running") return null;
+  if (instance.status === "completed") return "rerun";
+  // A claim given back (#237) is not a try: a stage whose only claims were given back is run for the first time.
+  return instance.attempts.every((a) => a.outcome === "released") ? "first" : "retry";
+}
+
+/**
+ * Why a completed stage is stale, or null (avg-qr4.3, avg-7zp.5): a
+ * `staleness-marked` naming it that came after both its last completion and
+ * its last approval (`marked`), or a pinned source that changed under it.
+ * Shared by `status` and a claim's refusal (#235), so the two say the same.
+ */
+function stalenessOfStage(events: readonly JournalEvent[], id: string, pinned: Map<string, string>): Staleness | null {
+  // Reverse loops rather than `Array.prototype.findLastIndex`: that needs
+  // `lib: es2023`, which this tsconfig does not declare.
+  const last = (test: (e: JournalEvent) => boolean): number => {
+    for (let i = events.length - 1; i >= 0; i--) if (test(events[i]!)) return i;
+    return -1;
+  };
+  const of = (type: string) => last((e) => e.type === type && (e.data as { stageId?: string })?.stageId === id);
+  const marked = last((e) => e.type === "staleness-marked" &&
+    ((e.data as { affected?: { stageId: string }[] })?.affected ?? []).some((a) => a.stageId === id));
+  if (marked > of("stage-completed") && marked > of("approval-granted")) {
+    const trigger = (events[marked]!.data as { trigger?: string } | undefined)?.trigger;
+    return {
+      marked: true,
+      reason: trigger?.startsWith("pin:")
+        ? `"${id}" is stale: source pin "${trigger.slice(4)}" was renewed after it ran`
+        : `"${id}" is stale: an upstream stage changed after it ran`,
+    };
+  }
+  const pin = pinned.get(id);
+  return pin === undefined ? null : { marked: false, reason: `"${id}" is stale: ${pin}` };
+}
+
 /** How long `select()` holds a stage's lock: enough to verify and copy a large take. */
 const SELECT_LOCK_TTL_MS = 10 * 60_000;
+
+/**
+ * How long `review()` holds a stage's lock: it hashes the take's files under
+ * it (#215), and a take can be a rendered video.
+ */
+const REVIEW_LOCK_TTL_MS = SELECT_LOCK_TTL_MS;
+
+/**
+ * How long a claim the operator takes for the agent lasts (#216, ADR-0068):
+ * the agent's work on an attended stage (a film's development, say) runs
+ * longer than a dispatch, and no claim is renewed yet. Bounded both ways: a
+ * claim nobody finishes still lapses, the same day.
+ */
+export const DEFAULT_AGENT_CLAIM_TTL_MS = 2 * 60 * 60 * 1000;
+export const DEFAULT_AGENT_CLAIM_MAX_TTL_MS = 8 * 60 * 60 * 1000;
+export const MIN_AGENT_CLAIM_TTL_MS = 60 * 1000;
+/** The longest a timer waits, and so the longest any claim may last: about 24.8 days. */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** Whether `ms` is a claim's life this service can keep: whole milliseconds, a minute at least, a timer's at most. */
+const isClaimLength = (ms: number): boolean =>
+  Number.isSafeInteger(ms) && ms >= MIN_AGENT_CLAIM_TTL_MS && ms <= MAX_TIMER_MS;
+
+/**
+ * The longest a claim taken for the agent may last, read from its setting
+ * (`AVG_AGENT_CLAIM_MAX_TTL_MS`, gateway and CLI alike). A value that is not
+ * a whole number of milliseconds, of a minute at least and a timer's at most,
+ * is not used: the default is, and `warning` says why, for the caller to say
+ * once.
+ */
+export function agentClaimMaxTtl(raw: string | undefined): { ms: number; warning?: string } {
+  if (raw === undefined || raw.trim() === "") return { ms: DEFAULT_AGENT_CLAIM_MAX_TTL_MS };
+  const ms = Number(raw);
+  if (isClaimLength(ms)) return { ms };
+  return {
+    ms: DEFAULT_AGENT_CLAIM_MAX_TTL_MS,
+    warning:
+      `AVG_AGENT_CLAIM_MAX_TTL_MS is "${raw}", which is not a whole number of milliseconds between ` +
+      `${MIN_AGENT_CLAIM_TTL_MS} and ${MAX_TIMER_MS}; a claim taken for the agent lasts at most ` +
+      `${DEFAULT_AGENT_CLAIM_MAX_TTL_MS} ms instead`,
+  };
+}
+
+/**
+ * What a review of a take is about now (#215), from the digests its record
+ * holds and the drift found in its files: a changed file is hashed again, so
+ * the value names the bytes there now. Null when a file cannot be read: no
+ * decision can be signed on it. Cheap where nothing drifted, which is what
+ * lets the polled `status` say it.
+ */
+async function reviewOfNow(
+  episodeDir: string, take: { attemptNumber: number; outputs: ArtifactHash[] }, drift: { path: string; kind: string }[],
+): Promise<string | null> {
+  if (drift.some((d) => d.kind === "missing")) return null;
+  let files = take.outputs;
+  const changed = drift.map((d) => d.path);
+  if (changed.length > 0) {
+    try {
+      const fresh = new Map((await hashArtifacts(episodeDir, changed)).map((f) => [f.path, f.sha256]));
+      files = take.outputs.map((o) => ({ path: o.path, sha256: fresh.get(o.path) ?? o.sha256 }));
+    } catch {
+      return null;
+    }
+  }
+  return reviewOfTake(take.attemptNumber, files);
+}
 
 export class ExecutionService {
   constructor(private readonly options: ExecutionServiceOptions) {}
@@ -202,11 +288,15 @@ export class ExecutionService {
   }
 
   /** Resolve the pipeline, failing rather than guessing when it cannot be read. */
-  protected async resolve(pipeline: string): Promise<Result<ResolvedPipeline, ExecutionError>> {
+  protected async resolve(pipeline: string, ref: EpisodeRef): Promise<Result<ResolvedPipeline, ExecutionError>> {
     try {
+      // A loader per call, reading only the folders where pipelines live for
+      // this unit (#253): nothing is kept, so a pipeline edited in the
+      // library is the one the next call reads.
       const loader = createDefaultLoader(
         this.options.libraryRoot,
         this.options.builtinPipelines || undefined,
+        ref,
       );
       const resolved = await resolvePipeline(loader, pipeline);
       if (!resolved || resolved.stages.length === 0) {
@@ -258,8 +348,17 @@ export class ExecutionService {
     }
   }
 
-  async status(ref: EpisodeRef, pipeline: string): Promise<Result<EpisodeStatus, ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+  /**
+   * Each stage's place in the episode, as a claim by `opts.principal` would
+   * see it (#218): to the operator, a stage that declares `autopilot: false`
+   * and has nothing else holding it reads `runnable`; to the agent (the
+   * default), `blocked` by attendance.
+   */
+  async status(
+    ref: EpisodeRef, pipeline: string, opts: { principal?: Principal } = {},
+  ): Promise<Result<EpisodeStatus, ExecutionError>> {
+    const principal = opts.principal ?? "agent";
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 
     const episodeDir = this.episodeDir(ref);
@@ -289,7 +388,10 @@ export class ExecutionService {
     // Which episode a human receipt must be signed for (avg-qr4.3 final review).
     const reviewCtx: ReviewContext = { episode: episodeSlug(ref) };
 
-    // Which take each stage stands on (avg-qr4.6). No hashing: this is polled.
+    // Which take each stage stands on (avg-qr4.6). Polled, so its files are
+    // compared by `quickDriftOf` (#232): stat-ed, and hashed only when
+    // modified since the take was recorded; except a stage that waits for its
+    // review, whose every file is read through its remembered digest (#215).
     const takes = deriveTakes(events.value, stageIds, {
       key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
     });
@@ -302,17 +404,41 @@ export class ExecutionService {
     // so of the stage itself, and `whyBlocked` refuses its dependents for it.
     const stale = staleStages(events.value, stages, derived, pinned);
 
+    // The budget guard's verdict, as a claim asks it below the gates: a read
+    // since avg-91o (the spend is reserved by the paid call itself), so a
+    // polled status mints nothing by asking.
+    const budgetRefusalOf = async (
+      stage: ResolvedStage, attemptNumber: number,
+    ): Promise<{ reason: string; code: StageReasonCode } | null> => {
+      if (!this.options.budget) return { reason: noBudgetGuardRefusal(stage.definition.id), code: "budget" };
+      try {
+        const permitted = await this.options.budget.maySpend(stage, { episodeDir, ref, attemptNumber, log: () => {} });
+        return permitted.ok ? null : { reason: budgetRefusal(stage.definition.id, permitted.error.message), code: "budget" };
+      } catch (e) {
+        return { reason: budgetRefusal(stage.definition.id, e instanceof Error ? e.message : String(e)), code: "budget" };
+      }
+    };
+
     const reports: StageStatusReport[] = [];
     for (const stage of stages) {
       const instance = derived.get(stage.definition.id)!;
-      const lease = leaseState(instance, now);
+      const held = leaseState(instance, now);
+      // The open claim's id, to the operator alone (#216): it is what gives a
+      // claim back, and the operator closes any claim of an attended stage.
+      const openId = principal === "operator" && held.state === "live"
+        ? instance.attempts.find((a) => a.outcome === undefined)?.leaseId
+        : undefined;
+      const lease = openId ? { ...held, leaseId: openId } : held;
       const depsMet = dependenciesMet(stage, derived);
       // Only a stage that has not run yet has a question to ask: the rest are
       // described by what the journal already recorded.
       let stateReason: string | null = null;
+      let stateReasonCode: StageReasonCode | null = null;
       if (instance.status === "pending") {
         try {
-          stateReason = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, verdicts);
+          const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, verdicts, principal);
+          stateReason = refusal?.reason ?? null;
+          stateReasonCode = refusal?.code ?? null;
         } catch (e) {
           // An injected gate that throws instead of returning a verdict used
           // to escape `status` as an unhandled rejection. Every other failure
@@ -322,6 +448,7 @@ export class ExecutionService {
           stateReason =
             `"${stage.definition.id}" cannot be judged: its review gate failed: ` +
             `${e instanceof Error ? e.message : String(e)}`;
+          stateReasonCode = "review";
         }
         // The budget guard, which `claimInternal` asks below the gates above.
         // Ordered after `whyBlocked` so both paths name the same first
@@ -329,17 +456,9 @@ export class ExecutionService {
         // Its verdict is asked for too, since avg-91o made `maySpend` a
         // read: the spend is reserved by the paid call itself, so a polled
         // status no longer mints anything by asking.
-        if (!stateReason && !this.options.budget) {
-          stateReason = noBudgetGuardRefusal(stage.definition.id);
-        } else if (!stateReason && this.options.budget) {
-          try {
-            const permitted = await this.options.budget.maySpend(stage, {
-              episodeDir, ref, attemptNumber: instance.attempts.length + 1, log: () => {},
-            });
-            if (!permitted.ok) stateReason = budgetRefusal(stage.definition.id, permitted.error.message);
-          } catch (e) {
-            stateReason = budgetRefusal(stage.definition.id, e instanceof Error ? e.message : String(e));
-          }
+        if (!stateReason) {
+          const refused = await budgetRefusalOf(stage, instance.attempts.length + 1);
+          if (refused) ({ reason: stateReason, code: stateReasonCode } = refused);
         }
       }
 
@@ -353,6 +472,7 @@ export class ExecutionService {
         const staleness = stale.get(stage.definition.id);
         if (staleness) {
           state = "stale";
+          stateReasonCode = "stale";
           stateReason = staleness.reason;
         } else if (stage.definition.gates.review === "none") {
           state = "completed";
@@ -372,17 +492,40 @@ export class ExecutionService {
               stateReason =
                 `"${stage.definition.id}" cannot be judged: its review gate failed: ` +
                 `${e instanceof Error ? e.message : String(e)}`;
+              stateReasonCode = "review";
             }
           }
           state = verdict?.state === "approved" ? "completed" : "awaiting_review";
           if (verdict?.state === "outstanding" && verdict.reason) {
             stateReason = `"${stage.definition.id}" ${verdict.reason}`;
+            stateReasonCode = "review";
           }
         }
       } else if (instance.status === "running") {
         state = "running";
       } else if (instance.status === "failed") {
         state = "failed";
+        // What a claim of it would be refused for, for who asks, in the
+        // claim's order: the gates (an attended stage the agent may not take,
+        // #218), the budget guard, then its retry limit (#235), with the
+        // sentence the claim gives.
+        let refusal: { reason: string; code: StageReasonCode } | null = null;
+        try {
+          refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, reviewCtx, verdicts, principal);
+        } catch {
+          refusal = null;
+        }
+        refusal ??= await budgetRefusalOf(stage, instance.attempts.length + 1);
+        const engine = this.toEngineInstance(instance, stage);
+        const failures = attemptsSinceLastSuccess(engine).length;
+        if (refusal) {
+          stateReason = refusal.reason;
+          stateReasonCode = refusal.code;
+        } else if (failures >= DEFAULT_ENGINE_CONFIG.maxAttempts &&
+            !currentRetryGrant(events.value, episodeSlug(ref), stage, engine, this.options.operatorKey)) {
+          stateReason = retryLimitRefusal(stage.definition.id, failures, DEFAULT_ENGINE_CONFIG.maxAttempts);
+          stateReasonCode = "retry-limit";
+        }
       } else if (!depsMet) {
         // Waiting its turn, not stuck. `blocked` is reserved for a refusal
         // somebody has to clear — an outstanding review, `autopilot: false` —
@@ -394,6 +537,22 @@ export class ExecutionService {
       }
 
       const take = takes.get(stage.definition.id)!.selected;
+      // What a decision about it would be about (#215), for a stage a person
+      // or the agent decides on: every file of its take as it is now, as
+      // `review()` hashes them, so what the status names is what a decision
+      // with it is compared with. The quick reading (#232) skipped a file not
+      // modified after the take, and named a value `review()` refused for
+      // ever. Each file is hashed once, then again only when its stamp moves.
+      // Only a stage that waits for its review can be decided on, so only its
+      // files are read in full: an approved one keeps the quick reading, and
+      // its files are verified by the review gate itself.
+      const decided = state === "awaiting_review" && take?.outputs;
+      const current = decided ? await currentFilesOf(episodeDir, take.outputs!) : null;
+      const drift = current
+        ? current.drift
+        : take?.outputs ? await quickDriftOf(episodeDir, take.outputs, new Date(take.at)) : [];
+      const reviewOf = current?.files ? reviewOfTake(take!.attemptNumber, current.files) : null;
+      const claimKind = claimKindOf(instance);
       const gaps = instance.attempts
         .filter((a) => a.startRecorded === false)
         .map((a) => `attempt ${a.number} has no recorded start`);
@@ -415,7 +574,16 @@ export class ExecutionService {
         produces: (stage.definition.produces ?? []).map((artifact) => artifact.label),
         ...(gaps.length > 0 ? { gaps } : {}),
         ...(stateReason ? { stateReason } : {}),
-        ...(take ? { take: { attemptNumber: take.attemptNumber, origin: take.origin, locked: take.locked } } : {}),
+        ...(stateReason && stateReasonCode ? { stateReasonCode } : {}),
+        ...(stage.definition.gates.autopilot ? {} : { attended: true as const }),
+        ...(claimKind ? { claimKind } : {}),
+        ...(reviewOf ? { reviewOf } : {}),
+        ...(take ? {
+          take: {
+            attemptNumber: take.attemptNumber, origin: take.origin, locked: take.locked,
+            ...(drift.length > 0 ? { drift } : {}),
+          },
+        } : {}),
       });
     }
 
@@ -427,7 +595,7 @@ export class ExecutionService {
     ref: EpisodeRef, pipeline: string,
     input: { id: string; source: SourceRef; usedBy: string[]; paths?: string[] },
   ): Promise<Result<{ ok: true; pin: SourcePin } | { ok: false; refusal: PinRefusal }, ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     return ok(await addPin(this.options.libraryRoot, ref, this.episodeDir(ref), resolved.value, { ...input, now: this.now() }));
   }
@@ -444,7 +612,7 @@ export class ExecutionService {
   async renewPin(
     ref: EpisodeRef, pipeline: string, id: string, actor: PinActor,
   ): Promise<Result<{ ok: true; changed: PinChange[]; affected: string[] } | { ok: false; refusal: PinRefusal }, ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     return ok(await renewPin(this.options.libraryRoot, ref, this.episodeDir(ref), resolved.value, { id, actor, now: this.now() }));
   }
@@ -535,6 +703,25 @@ export class ExecutionService {
    * artifact changes mid-loop. `claimInternal` passes none: a claim asks
    * about one stage, once.
    */
+  /**
+   * How long a claim taken for the agent lasts: what it asks for, within
+   * bounds, or the default. A sentence when what it asks for is out of them.
+   */
+  private agentClaimTtl(asked: number | undefined): number | string {
+    // A bound or a default that is not a claim's length is not used: the
+    // composition says so where it reads them (`agentClaimMaxTtl`).
+    const configuredMax = this.options.agentClaimMaxTtlMs;
+    const max = configuredMax !== undefined && isClaimLength(configuredMax) ? configuredMax : DEFAULT_AGENT_CLAIM_MAX_TTL_MS;
+    const configured = this.options.agentClaimTtlMs;
+    const fallback = configured !== undefined && isClaimLength(configured) ? configured : DEFAULT_AGENT_CLAIM_TTL_MS;
+    const ttl = asked ?? Math.min(fallback, max);
+    if (!Number.isSafeInteger(ttl) || ttl < MIN_AGENT_CLAIM_TTL_MS || ttl > max) {
+      return `a claim taken for the agent lasts between ${MIN_AGENT_CLAIM_TTL_MS} and ${max} ms, ` +
+        `not ${asked ?? ttl}; nothing was claimed`;
+    }
+    return ttl;
+  }
+
   private async whyBlocked(
     stage: ResolvedStage,
     stages: ResolvedStage[],
@@ -544,7 +731,7 @@ export class ExecutionService {
     reviewCtx: ReviewContext,
     verdicts?: Map<string, ReviewVerdict>,
     principal: Principal = "agent",
-  ): Promise<string | null> {
+  ): Promise<Refusal | null> {
     const stageId = stage.definition.id;
 
     // A dependency is satisfied when it completed AND its review, if one is
@@ -554,8 +741,11 @@ export class ExecutionService {
     const unmet = (stage.definition.dependsOn ?? [])
       .filter((id) => derived.get(id)?.status !== "completed");
     if (unmet.length > 0) {
-      return `"${stageId}" depends on ${unmet.map((m) => `"${m}"`).join(", ")}, ` +
-        `which ${unmet.length === 1 ? "has" : "have"} not completed`;
+      return {
+        code: "dependencies",
+        reason: `"${stageId}" depends on ${unmet.map((m) => `"${m}"`).join(", ")}, ` +
+          `which ${unmet.length === 1 ? "has" : "have"} not completed`,
+      };
     }
 
     // ── A dependency that no longer describes what it depends on ───────────
@@ -575,8 +765,11 @@ export class ExecutionService {
       const staleness = stale.get(depId);
       if (!staleness) continue;
       const reviewed = stages.find((s) => s.definition.id === depId)?.definition.gates.review !== "none";
-      return `"${stageId}" cannot run: ${staleness.reason}; run "${depId}" again first` +
-        (staleness.marked && reviewed ? `, or have it approved as it stands` : "");
+      return {
+        code: "stale",
+        reason: `"${stageId}" cannot run: ${staleness.reason}; run "${depId}" again first` +
+          (staleness.marked && reviewed ? `, or have it approved as it stands` : ""),
+      };
     }
 
     // ── Attendance ────────────────────────────────────────────────────────
@@ -598,8 +791,11 @@ export class ExecutionService {
     // avg-qr4.3 gave the service a way to know a person is at the controls:
     // the operator principal, resolved from a credential Pi is never given.
     if (!stage.definition.gates.autopilot && principal !== "operator") {
-      return `"${stageId}" declares autopilot: false and may not run unattended; ` +
-        `sign in as the operator to take this stage`;
+      return {
+        code: "attendance",
+        reason: `"${stageId}" declares autopilot: false and may not run unattended; ` +
+          `sign in as the operator to take this stage`,
+      };
     }
 
     for (const depId of stage.definition.dependsOn ?? []) {
@@ -626,7 +822,7 @@ export class ExecutionService {
           continue;
         }
         if (verdict.state === "outstanding") {
-          return `"${stageId}" cannot run: "${depId}" ${verdict.reason ?? "has an outstanding review"}`;
+          return { code: "review", reason: `"${stageId}" cannot run: "${depId}" ${verdict.reason ?? "has an outstanding review"}` };
         }
         // "no-record": the gate is not evidence either way, so fall through
         // to the manifest rule rather than reading silence as acceptance.
@@ -639,9 +835,12 @@ export class ExecutionService {
       // manifest never asked to be reviewed proceeds untouched.
       const depNeedsReview = depStage?.definition.gates.review !== "none";
       if (depNeedsReview) {
-        return `"${stageId}" cannot run: "${depId}" declares ${depStage!.definition.gates.review} ` +
-          `review and no accepted review is recorded for it, so whether it was accepted ` +
-          `cannot be known`;
+        return {
+          code: "review",
+          reason: `"${stageId}" cannot run: "${depId}" declares ${depStage!.definition.gates.review} ` +
+            `review and no accepted review is recorded for it, so whether it was accepted ` +
+            `cannot be known`,
+        };
       }
     }
 
@@ -673,13 +872,14 @@ export class ExecutionService {
   private async claimInternal(
     ref: EpisodeRef,
     pipeline: string,
-    opts: { stage?: string; dryRun?: boolean; principal?: Principal } = {},
+    opts: ClaimOptions = {},
     precheck?: (stage: ResolvedStage) => string | null,
+    answerHeld = false,
   ): Promise<Result<ClaimInternal, ExecutionError>> {
     const startedAt = Date.now();
     const log = this.options.log ?? (() => {});
 
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 
     const episodeDir = this.episodeDir(ref);
@@ -720,22 +920,114 @@ export class ExecutionService {
     }
 
     const stageId = stage.definition.id;
-    const blocked = (reason: string): Result<ClaimInternal, ExecutionError> =>
+    const blocked = (reason: string, reasonCode?: StageReasonCode): Result<ClaimInternal, ExecutionError> =>
       ok({
-        outcome: { stageId, status: "blocked", reason, outputs: [], durationMs: Date.now() - startedAt, dryRun: opts.dryRun },
+        outcome: {
+          stageId, status: "blocked", reason, ...(reasonCode ? { reasonCode } : {}),
+          outputs: [], durationMs: Date.now() - startedAt, dryRun: opts.dryRun,
+        },
         episodeDir,
       });
 
-    // ── Gate ──────────────────────────────────────────────────────────────
-    // Dependencies, attendance and review, answered by the same code `status`
-    // uses, so the two cannot report different things about one stage.
     const principal = opts.principal ?? "agent";
+    const attended = !stage.definition.gates.autopilot;
+
+    // ── Taken for the agent (#216, ADR-0068) ──────────────────────────────
+    // The operator takes an attended stage for the agent to perform: a
+    // person at the controls hands it over, and the lease says so. Only the
+    // operator hands over, and only what a person has to take: anything else
+    // the agent claims itself.
+    if (opts.forAgent && principal !== "operator") {
+      return blocked(
+        `only the operator takes "${stageId}" for the agent; nothing was claimed`,
+        "operator",
+      );
+    }
+    if (opts.forAgent && !attended) {
+      return blocked(
+        `"${stageId}" does not declare autopilot: false, so the agent claims it itself; nothing was claimed`,
+      );
+    }
+    if (opts.ttlMs !== undefined && !opts.forAgent) {
+      return blocked(`a claim's length is said only when the operator takes "${stageId}" for the agent; nothing was claimed`);
+    }
+    const agentTtl = this.agentClaimTtl(opts.ttlMs);
+    if (opts.forAgent && typeof agentTtl === "string") return blocked(agentTtl);
+
+    // The agent's claim of a stage the operator took for it is answered with
+    // that claim: the agent is not handed an id by anyone, and nothing is
+    // written, since nothing new was taken. A run is not answered so.
+    if (answerHeld && principal !== "operator") {
+      const open = derived.get(stageId)!.attempts.find((a) => a.outcome === undefined);
+      if (open?.forAgent && open.expiresAt && Date.parse(open.expiresAt) > now.getTime()) {
+        // A dry run says it is one, and what a claim would be answered
+        // with, not the claim itself.
+        if (opts.dryRun) {
+          return ok({
+            outcome: {
+              stageId, status: "would-run", outputs: [], forAgent: true, dryRun: true,
+              attemptNumber: open.number, expiresAt: open.expiresAt,
+              reason:
+                `dry run: the operator took "${stageId}" for the agent until ${open.expiresAt}; ` +
+                `a claim would be answered with that claim`,
+              durationMs: Date.now() - startedAt,
+            },
+            episodeDir,
+          });
+        }
+        return ok({
+          outcome: {
+            stageId, status: "claimed", outputs: [], forAgent: true,
+            attemptNumber: open.number, leaseId: open.leaseId, expiresAt: open.expiresAt,
+            reason:
+              `the operator took "${stageId}" for the agent: this is that claim, until ${open.expiresAt}; ` +
+              `perform the stage and complete it`,
+            durationMs: Date.now() - startedAt,
+          },
+          episodeDir,
+        });
+      }
+    }
+
+    // ── Finished work ─────────────────────────────────────────────────────
+    // A completed stage — one that waits for its review is one — is run
+    // again only when the caller asks for a rerun in so many words (#235).
+    // It used to be reset and run whatever the caller meant: a claim sent
+    // twice, or from a view a moment out of date, ran finished work again,
+    // with what it spends, or a stage a person was about to approve. Asked
+    // before every gate, so a dry run says it too and nothing is spent.
     const stale = staleStages(
       events.value, stages, derived,
       await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value),
     );
+    const kind = claimKindOf(derived.get(stageId)!);
+    if (kind === "rerun" && !opts.rerun) {
+      let waits = false;
+      if (stage.definition.gates.review !== "none") {
+        try {
+          waits = this.options.review
+            ? (await this.options.review.isOutstanding(stageId, episodeDir, stage, { episode: episodeSlug(ref) })).state !== "approved"
+            : true;
+        } catch {
+          waits = true;
+        }
+      }
+      // A stale stage is refused as stale, as `status` names it: a rerun is
+      // what brings it up to date.
+      const staleness = stale.get(stageId);
+      if (staleness) return blocked(`${staleness.reason}; a rerun brings it up to date: ask for one`, "stale");
+      return blocked(
+        `"${stageId}" has completed${waits ? " and waits for its review" : ""}; ` +
+        `a claim runs it again only when a rerun is asked for`,
+        "completed",
+      );
+    }
+
+    // ── Gate ──────────────────────────────────────────────────────────────
+    // Dependencies, attendance and review, answered by the same code `status`
+    // uses, so the two cannot report different things about one stage.
     const refusal = await this.whyBlocked(stage, stages, derived, stale, episodeDir, { episode: episodeSlug(ref) }, undefined, principal);
-    if (refusal) return blocked(refusal);
+    if (refusal) return blocked(refusal.reason, refusal.code);
 
     const ctx: DispatchContext = {
       episodeDir, ref,
@@ -750,11 +1042,11 @@ export class ExecutionService {
     if (precheckRefusal) return blocked(precheckRefusal);
 
     if (!this.options.budget) {
-      return blocked(noBudgetGuardRefusal(stageId));
+      return blocked(noBudgetGuardRefusal(stageId), "budget");
     }
     const permitted = await this.options.budget.maySpend(stage, ctx);
     if (!permitted.ok) {
-      return blocked(budgetRefusal(stageId, permitted.error.message));
+      return blocked(budgetRefusal(stageId, permitted.error.message), "budget");
     }
 
     // ── The state the stage is actually in ────────────────────────────────
@@ -765,7 +1057,9 @@ export class ExecutionService {
     // another process is holding it right now — answers a different question
     // and is worse than no dry run at all. Only the lease acquisition and the
     // writes belong below the return.
-    const ttlMs = this.options.leaseTtlMs ?? DEFAULT_ENGINE_CONFIG.leaseTtlMs;
+    const ttlMs = opts.forAgent && typeof agentTtl === "number"
+      ? agentTtl
+      : this.options.leaseTtlMs ?? DEFAULT_ENGINE_CONFIG.leaseTtlMs;
     const engineConfig = { ...DEFAULT_ENGINE_CONFIG, leaseTtlMs: ttlMs };
     const sm = new StageStateMachine(this.lock(episodeDir), engineConfig);
 
@@ -781,10 +1075,8 @@ export class ExecutionService {
     const retryGrant = currentRetryGrant(events.value, episodeSlug(ref), stage, instance, this.options.operatorKey);
     if (instance.status === "failed" && !sm.canRetry(instance) && !retryGrant) {
       return blocked(
-        `"${stageId}" has failed ${attemptsSinceLastSuccess(instance).length} time(s) in a row, ` +
-        `reaching its retry limit of ${engineConfig.maxAttempts}; it will not be retried ` +
-        `automatically. An operator may grant one further attempt with vpr retry; ` +
-        `only a successful attempt clears the failure count`,
+        retryLimitRefusal(stageId, attemptsSinceLastSuccess(instance).length, engineConfig.maxAttempts),
+        "retry-limit",
       );
     }
     // A completed stage named explicitly is a rerun: reset it before leasing.
@@ -812,6 +1104,7 @@ export class ExecutionService {
       return ok({
         outcome: {
           stageId, status: "would-run", reason: "dry run — would have dispatched",
+          ...(kind ? { claimKind: kind } : {}),
           outputs: [], durationMs: Date.now() - startedAt, dryRun: true,
         },
         episodeDir, stage, ctx,
@@ -890,6 +1183,9 @@ export class ExecutionService {
           // agent's ordinary lease must not carry it, even as `false`
           // (avg-qr4.3).
           ...(principal === "operator" ? { attended: true as const } : {}),
+          // The operator took it for the agent (#216): the agent's claim is
+          // answered with this lease, and the agent may close it.
+          ...(opts.forAgent ? { forAgent: true as const } : {}),
         },
       });
     } catch (e) {
@@ -927,6 +1223,8 @@ export class ExecutionService {
     return ok({
       outcome: {
         stageId, status: "claimed", outputs: [],
+        ...(kind ? { claimKind: kind } : {}),
+        ...(opts.forAgent ? { forAgent: true as const } : {}),
         attemptNumber, leaseId, expiresAt,
         durationMs: Date.now() - startedAt,
       },
@@ -952,7 +1250,7 @@ export class ExecutionService {
     if (!input.note?.trim() || !Number.isInteger(input.afterAttempt) || input.afterAttempt < 1) {
       return blocked("a reason and the positive attempt number just inspected are required");
     }
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     const stage = resolved.value.stages.find((s) => s.definition.id === stageId);
     if (!stage) return err({ code: "STAGE_UNKNOWN", message: `Pipeline "${pipeline}" declares no stage "${stageId}"` });
@@ -971,7 +1269,8 @@ export class ExecutionService {
         return err({ code: "REPLAY_INVALID", message: `Journal and pipeline disagree: ${e instanceof Error ? e.message : String(e)}` });
       }
       const instance = this.toEngineInstance(derived.get(stageId)!, stage);
-      const last = instance.attempts[instance.attempts.length - 1];
+      // The last try: a claim given back (#237) is passed over, as the grant's binding passes it over.
+      const last = instance.attempts.filter((a) => a.outcome !== "released").at(-1);
       if (instance.status !== "failed" || !last) return blocked(`"${stageId}" is not failed`);
       if (last.number !== input.afterAttempt) return blocked(`"${stageId}" changed: last attempt is ${last.number}, not ${input.afterAttempt}`);
       const sm = new StageStateMachine(lock, DEFAULT_ENGINE_CONFIG);
@@ -980,7 +1279,7 @@ export class ExecutionService {
       if (input.dryRun || prior) {
         return ok({ stageId, status: input.dryRun ? "would-run" : "retry_granted",
           reason: prior ? "one further attempt is already granted" : "would grant one further attempt",
-          outputs: [], attemptNumber: instance.attempts.length + 1,
+          outputs: [], attemptNumber: retryBinding(stage, instance).nextAttempt,
           durationMs: Date.now() - startedAt, dryRun: input.dryRun });
       }
       const at = this.now().toISOString();
@@ -993,7 +1292,10 @@ export class ExecutionService {
       });
       if (!written) return blocked("the retry grant could not be written; nothing was granted");
       return ok({ stageId, status: "retry_granted", outputs: [],
-        attemptNumber: instance.attempts.length + 1, durationMs: Date.now() - startedAt,
+        // The try the grant permits, as its signed binding counts it: claims
+        // given back are passed over (#237), so it can be lower than the
+        // attempt number the claim on it is journaled with.
+        attemptNumber: data.binding.nextAttempt, durationMs: Date.now() - startedAt,
         reason: "one further attempt granted; dependencies, attendance, budget and review gates still apply" });
     } finally {
       if (lease?.ok) await lock.release(lease.value);
@@ -1011,9 +1313,11 @@ export class ExecutionService {
   async claim(
     ref: EpisodeRef,
     pipeline: string,
-    opts: { stage?: string; dryRun?: boolean; principal?: Principal } = {},
+    opts: ClaimOptions = {},
   ): Promise<Result<StageOutcome, ExecutionError>> {
-    const claimed = await this.claimInternal(ref, pipeline, opts);
+    // Only a claim is answered with a lease held for the agent (#216): a run
+    // would dispatch the stage here, beside the agent performing it.
+    const claimed = await this.claimInternal(ref, pipeline, opts, undefined, true);
     return claimed.ok ? ok(claimed.value.outcome) : claimed;
   }
 
@@ -1033,7 +1337,17 @@ export class ExecutionService {
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
 
-    const resolved = await this.resolve(pipeline);
+    // A claim is given back by its holder only (#237): a release that names
+    // no lease would free whatever claim is open, another holder's included.
+    if (input.released && !input.leaseId) {
+      return ok({
+        stageId, status: "blocked",
+        reason: `a claim on "${stageId}" is given back by its holder: name its leaseId`,
+        outputs: [], durationMs: Date.now() - startedAt,
+      });
+    }
+
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 
     const stage = resolved.value.stages.find((s) => s.definition.id === stageId);
@@ -1144,10 +1458,29 @@ export class ExecutionService {
       });
     }
 
-    if (input.leaseId && input.leaseId !== open.leaseId) {
+    // Who closes a claim on a stage a person has to take (#216, ADR-0068):
+    // the operator, always; the agent, only a claim the operator took for it.
+    // The agent used to complete the operator's own claim with its id, or
+    // with none at all, since the open attempt stands in for a missing id.
+    const principal = input.principal ?? "agent";
+    if (principal !== "operator" && !stage.definition.gates.autopilot && !open.forAgent) {
       return ok({
-        stageId, status: "blocked",
-        reason: `the open claim on "${stageId}" is "${open.leaseId}", not "${input.leaseId}"`,
+        stageId, status: "blocked", reasonCode: "holder",
+        reason:
+          `the operator holds "${stageId}" and closes it; the agent closes a claim on it ` +
+          `only when the operator took it for the agent. Nothing was recorded`,
+        outputs: [], durationMs: Date.now() - startedAt,
+      });
+    }
+
+    if (input.leaseId && input.leaseId !== open.leaseId) {
+      // The open claim's id only to the operator (#216): to anyone else it
+      // is the means to close a claim that is not theirs.
+      return ok({
+        stageId, status: "blocked", reasonCode: "holder",
+        reason: principal === "operator"
+          ? `the open claim on "${stageId}" is "${open.leaseId}", not "${input.leaseId}"`
+          : `the open claim on "${stageId}" is not "${input.leaseId}"; nothing was recorded`,
         outputs: [], durationMs: Date.now() - startedAt,
       });
     }
@@ -1209,6 +1542,31 @@ export class ExecutionService {
     // holding, so it would fail — and pushes a second attempt onto an
     // instance whose attempt is already open.
     if (instance.status === "pending") instance.status = "running";
+
+    if (input.released) {
+      // A claim given back (#237): not a failure, so `stage-released`, which
+      // the retry limit does not count and which leaves the stage as it was
+      // before the claim. Only the lease is released.
+      if (input.failed) {
+        return ok({
+          stageId, status: "blocked", reason: "a claim is either given back or reported failed, not both",
+          outputs: [], durationMs: Date.now() - startedAt,
+        });
+      }
+      if (!held()) return lapsed(open);
+      const reason = input.reason?.trim();
+      const written = await appendJournalEvent(episodeDir, {
+        type: "stage-released", actor: "runtime", episode: ref,
+        data: { stageId, leaseId, attemptNumber, ...(reason ? { reason } : {}) },
+      });
+      if (!written) return unrecorded("was given back");
+      await sm.releaseAll();
+      return ok({
+        stageId, status: "released",
+        reason: reason ? `"${stageId}" was given back: ${reason}` : `"${stageId}" was given back`,
+        outputs: [], attemptNumber, leaseId, durationMs: Date.now() - startedAt,
+      });
+    }
 
     if (input.failed) {
       const message = input.error ?? "the performer reported failure without saying why";
@@ -1419,9 +1777,11 @@ export class ExecutionService {
    *
    * Origin comes from the principal, never from the request: an `operator`
    * decides as `human` and the receipt is signed; an `agent` decides as
-   * `agent`. An agent asking to approve or reject a `review: human` stage is
-   * not refused — it is downgraded to a request, so a headless caller stops
-   * with an explicit ask instead of assuming yes (harness review, P0).
+   * `agent`. An agent asking to approve a `review: human` stage is not
+   * refused — it is downgraded to a request, so a headless caller stops
+   * with an explicit ask instead of assuming yes (harness review, P0). An
+   * agent's rejection of one is refused (`reasonCode: "operator"`) and writes
+   * nothing (#210): a rejection is not a request to approve.
    *
    * `decision: "requested"` always writes a request, whatever the principal
    * and level (M1). An agent's request — explicit or downgraded — writes
@@ -1435,7 +1795,16 @@ export class ExecutionService {
     input: ReviewInput,
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
-    const resolved = await this.resolve(pipeline);
+    // A `reviewOf` not of its form is a request got wrong, not a stage that
+    // changed (#215): it could never name what is there.
+    if (input.reviewOf !== undefined && !REVIEW_OF_PATTERN.test(input.reviewOf)) {
+      return err({
+        code: "INPUT_INVALID",
+        message: `reviewOf "${input.reviewOf}" is not of the form <attempt>:<64 hex digits>: send the one ` +
+          `the status or the takes' listing gives for "${stageId}". Nothing was recorded`,
+      });
+    }
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     const stage = resolved.value.stages.find((s) => s.definition.id === stageId);
     if (!stage) {
@@ -1447,72 +1816,101 @@ export class ExecutionService {
     const level = stage.definition.gates.review;
     if (level === "none") return blocked(`"${stageId}" declares no review, so there is nothing to decide`);
 
-    const episodeDir = this.episodeDir(ref);
-    const events = await this.readJournal(episodeDir);
-    if (!events.ok) return events;
-    let derived;
-    try {
-      derived = deriveExecutionState(events.value, resolved.value.stages.map((s) => s.definition.id), this.now());
-    } catch (e) {
-      return err({ code: "REPLAY_INVALID", message: `Journal and pipeline disagree: ${e instanceof Error ? e.message : String(e)}` });
-    }
-    const instance = derived.get(stageId)!;
-    if (instance.status !== "completed") {
-      return blocked(`"${stageId}" has not completed, so there is nothing to review`);
-    }
-    if (instance.outputArtifacts.length === 0) {
-      return blocked(`"${stageId}" recorded no outputs, and a decision about nothing cannot be invalidated by anything`);
+    // #210: a rejection of a human gate by anyone but the operator is refused,
+    // and writes nothing. It used to be downgraded, as an approval is, to a
+    // request to approve: the opposite of what was sent, answered as taken.
+    // An approval stays a request (below): asking is what the agent may do.
+    if (input.principal !== "operator" && level === "human" && input.decision === "rejected") {
+      return ok({
+        stageId, status: "blocked", reasonCode: "operator", outputs: [], durationMs: Date.now() - startedAt,
+        reason: `"${stageId}" declares human review: only the operator rejects it; nothing was recorded`,
+      });
     }
 
-    // The selected take's files, not whatever the latest attempt reported:
-    // an attempt kept beside an operator's locked take is not what the stage
-    // stands on (avg-qr4.6). A completion from before candidates were kept
-    // has only the paths it reported.
-    const selected = deriveTakes(events.value, resolved.value.stages.map((s) => s.definition.id), {
-      key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
-    }).get(stageId)!.selected;
-    const reviewed = selected?.outputs ? selected.paths : instance.outputArtifacts;
-
-    let outputs;
-    try {
-      outputs = await hashArtifacts(episodeDir, reviewed);
-    } catch (e) {
-      return blocked(`"${stageId}" cannot be reviewed: ${e instanceof Error ? e.message : String(e)}`);
-    }
-
-    const asAgentOnHumanGate = input.principal !== "operator" && level === "human" && input.decision !== "requested";
+    // Only an approval reaches here as an agent's decision on a human gate: its rejection was refused above.
+    const asAgentOnHumanGate = input.principal !== "operator" && level === "human" && input.decision === "approved";
     const decision = asAgentOnHumanGate ? "requested" : input.decision;
     const origin = input.principal === "operator" ? "human" : "agent";
     if (origin === "human" && decision !== "requested" && !this.options.operatorKey) {
       return blocked(`no operator key is configured to sign with, so a human decision about "${stageId}" cannot be recorded`);
     }
 
-    let record;
-    try {
-      record = buildGateReview({
-        stageId, decision,
-        origin,
-        actor: "runtime",
-        binding: { planHash: planHashOf(stage.definition), outputs },
-        // Signed with the decision (avg-qr4.3 final review), so the receipt
-        // cannot be carried into a sibling episode that shares its plan.
-        episode: episodeSlug(ref),
-        ...(input.note !== undefined ? { note: input.note } : {}),
-      });
-    } catch (e) {
-      return blocked(e instanceof Error ? e.message : String(e));
-    }
-    if (decision !== "requested" && origin === "human") record = signReceipt(record, this.options.operatorKey!);
+    const episodeDir = this.episodeDir(ref);
+    const stageIds = resolved.value.stages.map((s) => s.definition.id);
+    /** The journal replayed and the stage's instance in it, or the answer that there is nothing to decide. */
+    const read = async (): Promise<
+      { events: JournalEvent[]; instance: StageInstance } | { answer: Result<StageOutcome, ExecutionError> }
+    > => {
+      const events = await this.readJournal(episodeDir);
+      if (!events.ok) return { answer: events };
+      let derived;
+      try {
+        derived = deriveExecutionState(events.value, stageIds, this.now());
+      } catch (e) {
+        return { answer: err({ code: "REPLAY_INVALID", message: `Journal and pipeline disagree: ${e instanceof Error ? e.message : String(e)}` }) };
+      }
+      const instance = derived.get(stageId)!;
+      if (instance.status !== "completed") {
+        return { answer: blocked(`"${stageId}" has not completed, so there is nothing to review`) };
+      }
+      if (instance.outputArtifacts.length === 0) {
+        return { answer: blocked(`"${stageId}" recorded no outputs, and a decision about nothing cannot be invalidated by anything`) };
+      }
+      return { events: events.value, instance };
+    };
+
+    // Asked before the lock, so a stage that runs is refused as not completed
+    // rather than as held, and asked again under it.
+    const first = await read();
+    if ("answer" in first) return first.answer;
 
     // Under the stage's own lock, so a decision cannot interleave with a
     // re-run of the stage it is about. A live lease means the stage is
-    // running, and `instance.status` above has already refused that; the lock
-    // closes the window between that read and this write.
+    // running, and the reading above has already refused that; the lock
+    // closes the window between that reading and this write. The journal is
+    // read again under it, and the take's files hashed under it (#215): what
+    // is compared with what the caller was shown is what is signed.
     const lock = this.lock(episodeDir);
-    const lease = await lock.acquire(`stage:${stageId}`, 30_000);
+    const lease = await lock.acquire(`stage:${stageId}`, REVIEW_LOCK_TTL_MS);
     if (!lease.ok) return blocked(`"${stageId}" is held by a run; try again when it finishes`);
     let written;
+    let instance: StageInstance;
     try {
+      const fresh = await read();
+      if ("answer" in fresh) return fresh.answer;
+      instance = fresh.instance;
+
+      // The selected take's files, not whatever the latest attempt reported:
+      // an attempt kept beside an operator's locked take is not what the stage
+      // stands on (avg-qr4.6). A completion from before candidates were kept
+      // has only the paths it reported.
+      const selected = deriveTakes(fresh.events, stageIds, {
+        key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
+      }).get(stageId)!.selected;
+      const reviewed = selected?.outputs ? selected.paths : instance.outputArtifacts;
+      const attemptNumber = selected?.attemptNumber
+        ?? instance.attempts.filter((a) => a.outcome === "success").at(-1)?.number ?? 0;
+
+      let outputs;
+      try {
+        outputs = await hashArtifacts(episodeDir, reviewed);
+      } catch (e) {
+        return blocked(`"${stageId}" cannot be reviewed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+
+      // #215: what the caller was shown, against what would be signed. A
+      // decision about other bytes, or another take, writes nothing.
+      const now = reviewOfTake(attemptNumber, outputs);
+      if (input.reviewOf !== undefined && input.reviewOf !== now) {
+        return ok({
+          stageId, status: "blocked", reasonCode: "changed", reviewOf: now, attemptNumber,
+          outputs: [], durationMs: Date.now() - startedAt,
+          reason:
+            `"${stageId}" changed since it was shown: its take is attempt ${attemptNumber}, ` +
+            `and its files are not the ones the decision names; nothing was recorded: look at it again`,
+        });
+      }
+
       // avg-qr4.3 final review, I5: an agent's request used to land after
       // the operator's signed grant, and the gate governs by the LAST review
       // event — so Pi asking for a review cancelled a current human approval.
@@ -1536,6 +1934,27 @@ export class ExecutionService {
           });
         }
       }
+
+      let record;
+      try {
+        record = buildGateReview({
+          stageId, decision,
+          origin,
+          actor: "runtime",
+          binding: { planHash: planHashOf(stage.definition), outputs },
+          // Signed with the decision (avg-qr4.3 final review), so the receipt
+          // cannot be carried into a sibling episode that shares its plan.
+          episode: episodeSlug(ref),
+          ...(input.note !== undefined ? { note: input.note } : {}),
+          // A decision says what it was about, or that its caller said
+          // nothing (#215); signed with it. A request decides nothing.
+          ...(decision !== "requested" ? { reviewOf: input.reviewOf ?? null } : {}),
+        });
+      } catch (e) {
+        return blocked(e instanceof Error ? e.message : String(e));
+      }
+      if (decision !== "requested" && origin === "human") record = signReceipt(record, this.options.operatorKey!);
+
       written = await appendJournalEvent(episodeDir, {
         type: REVIEW_EVENT_FOR[decision], actor: "runtime", episode: ref, data: { ...record },
       });
@@ -1635,7 +2054,7 @@ export class ExecutionService {
     input: SelectInput,
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     const stage = resolved.value.stages.find((s) => s.definition.id === stageId);
     if (!stage) {
@@ -1797,7 +2216,7 @@ export class ExecutionService {
    * This hashes; `status()`, which is polled, does not.
    */
   async takes(ref: EpisodeRef, pipeline: string): Promise<Result<EpisodeTakes, ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     const episodeDir = this.episodeDir(ref);
     const events = await this.readJournal(episodeDir);
@@ -1810,6 +2229,18 @@ export class ExecutionService {
     for (const stage of resolved.value.stages) {
       const entry = takes.get(stage.definition.id)!;
       const selected = entry.selected;
+      const drift = selected?.outputs ? await driftOf(episodeDir, selected.outputs) : [];
+      // What a decision about it would be about (#215), as `status()` says it;
+      // for a take from before candidates were kept, from its files hashed now.
+      let reviewOf: string | null = null;
+      if (selected && stage.definition.gates.review !== "none") {
+        if (selected.outputs) {
+          reviewOf = await reviewOfNow(episodeDir, { attemptNumber: selected.attemptNumber, outputs: selected.outputs }, drift);
+        } else {
+          reviewOf = await hashArtifacts(episodeDir, selected.paths)
+            .then((files) => reviewOfTake(selected.attemptNumber, files), () => null);
+        }
+      }
       stages.push({
         stageId: entry.stageId,
         selected: selected
@@ -1822,7 +2253,10 @@ export class ExecutionService {
           attemptNumber: c.attemptNumber, at: c.at, outputs: c.outputs,
           selected: selected?.attemptNumber === c.attemptNumber,
         })),
-        drifted: selected?.outputs ? await driftOf(episodeDir, selected.outputs) : [],
+        // `drifted` as before, and `drift` with the kind of each (#232).
+        drifted: drift.map((d) => d.path),
+        drift,
+        ...(reviewOf ? { reviewOf } : {}),
         refused: entry.refused,
       });
     }
@@ -1838,7 +2272,7 @@ export class ExecutionService {
   async run(
     ref: EpisodeRef,
     pipeline: string,
-    opts: { stage?: string; dryRun?: boolean; principal?: Principal } = {},
+    opts: { stage?: string; dryRun?: boolean; principal?: Principal; rerun?: boolean } = {},
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
 
@@ -1871,7 +2305,9 @@ export class ExecutionService {
       // lapsed claim writes nothing at all. Either way the caller hears what
       // its dispatcher actually did, which is the one thing `complete`
       // cannot read back out of the journal.
-      const failed = await this.complete(ref, pipeline, stageId, { leaseId, failed: true, error: message });
+      const failed = await this.complete(ref, pipeline, stageId, {
+        leaseId, failed: true, error: message, ...(opts.principal ? { principal: opts.principal } : {}),
+      });
       if (!failed.ok) return failed;
       const reason = failed.value.reason === message
         ? message
@@ -1879,7 +2315,11 @@ export class ExecutionService {
       return ok({ ...failed.value, reason, durationMs: Date.now() - startedAt });
     }
 
-    const done = await this.complete(ref, pipeline, stageId, { outputs, leaseId });
+    // The claimer closes its own claim: an operator's run of an attended
+    // stage is the operator's to complete (#216).
+    const done = await this.complete(ref, pipeline, stageId, {
+      outputs, leaseId, ...(opts.principal ? { principal: opts.principal } : {}),
+    });
     return done.ok ? ok({ ...done.value, durationMs: Date.now() - startedAt }) : done;
   }
 
@@ -1939,7 +2379,7 @@ export class ExecutionService {
     pipeline: string,
     stageIds: string[],
   ): Promise<Result<StageOutcome[], ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 
     const declared = new Set(resolved.value.stages.map((s) => s.definition.id));
@@ -1951,7 +2391,8 @@ export class ExecutionService {
 
     const outcomes: StageOutcome[] = [];
     for (const stageId of stageIds) {
-      const outcome = await this.run(ref, pipeline, { stage: stageId });
+      // A rerun is what this asks for, in so many words (#235).
+      const outcome = await this.run(ref, pipeline, { stage: stageId, rerun: true });
       if (!outcome.ok) return err({ ...outcome.error, partialOutcomes: outcomes });
       outcomes.push(outcome.value);
       if (outcome.value.status !== "completed") break;
@@ -1983,7 +2424,7 @@ export class ExecutionService {
     mode: RerunMode,
     selectedStages: string[] = [],
   ): Promise<Result<RerunPlan, ExecutionError>> {
-    const resolved = await this.resolve(pipeline);
+    const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
 
     // Validated before anything else — including before the journal is read

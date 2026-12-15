@@ -51,6 +51,15 @@ function run(args: string[] = []) {
 }
 
 describe("sergio update", () => {
+  it("leaves an engine package to what installed it, even inside a repository", () => {
+    writeFileSync(join(dir, "engine.json"), JSON.stringify({ name: "sergio-engine", version: "0.1.0" }));
+    const { result, out, installs } = run();
+    expect(result).toBe(1);
+    expect(out).toContain("is an engine package");
+    expect(installs).toEqual([]);
+    expect(git(checkout, "describe", "--tags", "--exact-match", "HEAD")).toBe("v0.1.0");
+  });
+
   it("moves a release checkout to the newest release, reinstalls, and says what changed", () => {
     const { result, out, installs } = run();
     expect(result).toBe(0);

@@ -44,7 +44,7 @@ test('a kit change makes the sheet stale', () => {
   try {
     cpSync(SRC, dir, {recursive: true});
     const before = drawingCodeHash(dir);
-    writeFileSync(path.join(dir, 'kits', 'room', '1.0.0.tsx'), '// another room\n');
+    writeFileSync(path.join(dir, 'kits', 'still', '1.0.0.tsx'), '// another still\n');
     assert.notEqual(drawingCodeHash(dir), before);
   } finally {
     rmSync(dir, {recursive: true, force: true});
@@ -65,7 +65,7 @@ test("the render cache's Node-side hash keeps its segments when only the loudnes
     writeFileSync(path.join(dir, 'probe.ts'), '// another probe\n');
     const probed = JSON.stringify(await runtimeCodeHashes(dir));
     assert.notEqual(probed, encoded);
-    writeFileSync(path.join(dir, 'kits', 'room', '1.0.0.tsx'), '// another room\n');
+    writeFileSync(path.join(dir, 'kits', 'still', '1.0.0.tsx'), '// another still\n');
     assert.notEqual(JSON.stringify(await runtimeCodeHashes(dir)), probed);
   } finally {
     rmSync(dir, {recursive: true, force: true});

@@ -65,13 +65,14 @@ function unitLine(node: UnitNode<unknown>, indent: string): string {
   const { status } = node;
   const length = status.cut.seconds > 0 ? formatRuntime(status.cut.seconds) : "–";
   const flaws = node.manifestProblems.length > 0 ? ` ⚠️ manifest: ${node.manifestProblems[0]!.path} ${node.manifestProblems[0]!.message}` : "";
-  return `${indent}${MARK[status.state]} ${node.slug} — ${node.title} · ${length} · ${status.state}${status.state === "current" ? "" : `: ${status.reason}`}${flaws}`;
+  return `${indent}${MARK[status.state]} ${node.slug}${node.title === null ? "" : ` — ${node.title}`} · ${length} · ${status.state}${status.state === "current" ? "" : `: ${status.reason}`}${flaws}`;
 }
 
 function describeTree(tree: FilmTree, focus?: SceneNode): string {
   const format = tree.manifest?.format;
   const lines = [
-    `${tree.title} (${tree.slug}) — ${format ? `${format.width}×${format.height} at ${format.fps} fps` : "no format"} · ` +
+    // An untitled unit is named by its slug (#207).
+    `${tree.title === null ? tree.slug : `${tree.title} (${tree.slug})`} — ${format ? `${format.width}×${format.height} at ${format.fps} fps` : "no format"} · ` +
       `${tree.totals.scenes} scene(s), ${tree.totals.shots} shot(s) · ${formatRuntime(tree.totals.seconds)}` +
       (tree.manifest?.runtimeTargetSeconds ? ` of ${formatRuntime(tree.manifest.runtimeTargetSeconds)} planned` : ""),
     unitLine(tree, ""),

@@ -768,60 +768,21 @@ def main():
         going = smooth((window["to"] - moment) / window["out"]) if window["out"] > 0 else 1.0
         return min(coming, going)
 
-    # Under everything, the body standing. Each clip on a track of its own, above the one before.
-    # A clip comes in over the pose the last one left, or out of standing; when nothing follows
-    # it, it gives way to standing again.
+    # Under everything, the body standing; each clip over it, in the order played.
     for plan in plans:
         arm = plan["arm"]
         if not arm:
             continue
-        playing = [entry for entry in plan["acts"] if entry["clip"]]
-        if not playing and not plan["stance"]:
-            continue
-        data = arm.animation_data_create()
-        if plan["stance"]:
-            standing = bpy.data.actions.new(f"standing.{plan['player']['name']}")
-            data.action = standing
-            for name, mode, value in plan["stance"]:
-                bone = arm.pose.bones[name]
-                path = "rotation_quaternion" if mode == "QUATERNION" else "rotation_euler"
-                setattr(bone, path, value)
-                for frame in (first_frame, first_frame + frames):
-                    bone.keyframe_insert(path, frame=frame)
-            data.action = None
-            anatomy.rest(arm)
-            track = data.nla_tracks.new()
-            track.name = "standing"
-            strip = track.strips.new("standing", first_frame, standing)
-            if getattr(strip, "action_slot", "none") is None and getattr(standing, "slots", None):
-                strip.action_slot = standing.slots[0]
-            strip.blend_type = "REPLACE"
-            strip.extrapolation = "HOLD"
-        for index, entry in enumerate(playing):
+        laid = []
+        for entry in plan["acts"]:
             clip = entry["clip"]
+            if not clip:
+                continue
             # The last thing a player does goes on for as long as the shot, when it is told to (loops: 0).
             goes_on = entry is plan["acts"][-1] and entry["act"].get("loops") == 0
             lasts = max(seconds - entry["start"], clip["seconds"]) if goes_on else entry["seconds"]
-            if lasts <= 0:
-                continue
-            ends = entry["start"] + lasts
-            follows = index > 0 and abs(playing[index - 1]["start"] + playing[index - 1]["seconds"] - entry["start"]) < 0.5 / fps
-            followed = index + 1 < len(playing) and abs(playing[index + 1]["start"] - ends) < 0.5 / fps
-            to_the_end = ends >= seconds - 1.0 / fps
-            blend = min(BLEND_SECONDS, lasts / 3) * fps
-            track = data.nla_tracks.new()
-            track.name = f"act {index + 1}"
-            strip = track.strips.new(f"act {index + 1}", int(round(first_frame + entry["start"] * fps)), clip["action"])
-            if getattr(strip, "action_slot", "none") is None and getattr(clip["action"], "slots", None):
-                strip.action_slot = clip["action"].slots[0]
-            strip.action_frame_start, strip.action_frame_end = clip["first"], clip["last"]
-            strip.repeat = max(lasts / max(clip["seconds"], 1e-6), 0.01)
-            strip.blend_type = "REPLACE"
-            strip.use_auto_blend = False
-            # Held while the next clip comes in over it; otherwise let go to standing, so the body is not left frozen in a stride.
-            strip.extrapolation = "HOLD_FORWARD" if (followed or to_the_end) else "NOTHING"
-            strip.blend_in = blend if (follows or entry["start"] > 0.5 / fps) else 0
-            strip.blend_out = 0 if (followed or to_the_end) else blend
+            laid.append({"action": clip["action"], "first": clip["first"], "last": clip["last"], "seconds": clip["seconds"], "start": entry["start"], "lasts": lasts})
+        anatomy.lay(arm, laid, plan["stance"], fps, first_frame, seconds, BLEND_SECONDS, plan["player"]["name"])
 
     # ── Where a player is and which way it faces, at a moment of the shot ───
     def spot_of(plan, moment):
@@ -1317,6 +1278,9 @@ def main():
             put(plan, moment)
             for limb, found in plan["limbs"].items():
                 plan["arm"].pose.bones[TIP + limb].constraints["reach"].influence = reaching(plan, limb, moment)[1]
+        for plan in faced:
+            # The last frame's head turn is let go: the turn is made again from where the clips put the head.
+            anatomy.free(plan["arm"])
         scene.frame_set(first_frame + index)
         now["graph"] = bpy.context.evaluated_depsgraph_get()
         skins.cache_clear()
@@ -1369,6 +1333,8 @@ def main():
                 turn = turn_of(plan, moment)
                 anatomy.turn(plan["arm"], bone, UP, yaw)
                 anatomy.turn(plan["arm"], bone, spin(turn) @ SIDE, -pitch)
+                # Keyed above the clips, or the render, which plays them again, would undo it.
+                anatomy.hold(plan["arm"], bone, first_frame + index, plan["player"]["name"])
             face["turned"] = tuple(n if abs(n) > abs(o) else o for n, o in zip((yaw, pitch), face["turned"]))
         scene.render.filepath = str(OUT / "frames" / f"{index + 1:06d}.png")
         bpy.ops.render.render(write_still=True)
@@ -1403,6 +1369,8 @@ def main():
             render.resolution_x, render.resolution_y, scene.eevee.taa_render_samples, scene.view_settings.view_transform = keep[:4]
             for plan in faced:
                 plan["face"]["head"].matrix_basis = plan["face"]["base"]
+    for plan in faced:
+        anatomy.free(plan["arm"])
 
     if place is not None and pulled["to"] is not None:
         moved = f"the camera was brought in front of the set's wall, from {pulled['from']:.2f} m to {pulled['to']:.2f} m of what it films"

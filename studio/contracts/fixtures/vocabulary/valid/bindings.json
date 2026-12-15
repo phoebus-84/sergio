@@ -89,6 +89,11 @@
       "capability": "media.probe",
       "provider": "ffmpeg-video-composer",
       "model": "ffprobe-v1"
+    },
+    {
+      "capability": "machine.rent",
+      "provider": "runpod",
+      "model": "gpu-pod"
     }
   ]
 }

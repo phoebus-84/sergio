@@ -218,6 +218,39 @@ under *Documentation*; `chore`,
    ruleset, as only an administrator can.
 3. The workflow tags the merge `vX.Y.Z` and makes the GitHub release from the
    pull request's description.
+4. What the release carries for whatever embeds Sergio
+   ([ADR-0062](adr/0062-the-engine-ships-as-a-package-per-system.md)) is
+   attached by hand, for now: start the *Engine package* workflow with the
+   release's tag (`gh workflow run engine-package.yml -f tag=vX.Y.Z`, or *Run
+   workflow* on its page). It builds that tag and attaches, some minutes
+   later, the engine as a package for each system
+   (`sergio-engine-X.Y.Z-<platform>-<arch>.tar.gz`), the contracts
+   (`studio-contracts-<version>.tgz`), and a `.sha256` for each. Every package
+   is started on its system, without Node on PATH, before any is attached,
+   and nothing is attached unless all of them are there; if one system fails,
+   run its job again from the run's page.
+
+### The engine package
+
+`node tools/package-engine.mjs` packs the commit you are on for the system
+you are on, as the workflow does, and checks that it starts; `--render` also
+makes the first render from it, and `--keep` leaves the folder beside the
+archive. It needs git, bun and tar, and a Node from nodejs.org (its licence
+goes into the package with it). A pull request that changes the tool,
+`.github/workflows/engine-package.yml`, or code that only a package runs
+(`sergio`'s command, how the gateway starts, the Windows key check, the
+lockfile: the workflow's `paths` list them) builds and measures all five
+systems.
+
+A Windows package carries no links: the workspaces' links in `node_modules`
+are listed in `engine.json`, and `sergio` makes them at its first start
+([ADR-0062](adr/0062-the-engine-ships-as-a-package-per-system.md)).
+`--without-links` packs that way on any system, to try it without a Windows
+machine.
+
+A change that makes the engine start `node`, `npm`, `npx` or `bun` by name
+fails that check: the machine a package is for has none. Start
+`process.execPath` instead.
 
 A tag is never moved (a ruleset refuses moving or deleting a `v*` tag). A
 mistake in a release is fixed by the next one.

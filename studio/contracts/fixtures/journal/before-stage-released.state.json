@@ -1,0 +1,195 @@
+{
+  "brief": {
+    "stageId": "brief",
+    "status": "completed",
+    "attempts": [
+      {
+        "number": 1,
+        "leaseId": "b1",
+        "startedAt": "2026-09-01T10:00:01.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T11:00:00.000Z",
+        "holder": "runtime/pid-1",
+        "endedAt": "2026-09-01T10:00:03.000Z",
+        "outcome": "success"
+      },
+      {
+        "number": 2,
+        "leaseId": "b2",
+        "startedAt": "2026-09-01T10:00:04.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T11:00:00.000Z",
+        "holder": "runtime/pid-1",
+        "endedAt": "2026-09-01T10:00:06.000Z",
+        "outcome": "success"
+      }
+    ],
+    "outputArtifacts": [
+      "artifacts/brief.md"
+    ],
+    "createdAt": "2026-09-01T10:00:01.000Z",
+    "lease": {
+      "state": "none"
+    }
+  },
+  "script": {
+    "stageId": "script",
+    "status": "completed",
+    "attempts": [
+      {
+        "number": 1,
+        "leaseId": "s1",
+        "startedAt": "2026-09-01T10:00:07.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T11:00:00.000Z",
+        "holder": "runtime/pid-1",
+        "endedAt": "2026-09-01T10:00:09.000Z",
+        "outcome": "failure",
+        "error": "given back",
+        "retryable": true
+      },
+      {
+        "number": 2,
+        "leaseId": "s2",
+        "startedAt": "2026-09-01T10:00:10.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T11:00:00.000Z",
+        "holder": "runtime/pid-1",
+        "endedAt": "2026-09-01T10:00:12.000Z",
+        "outcome": "failure",
+        "error": "given back",
+        "retryable": true
+      },
+      {
+        "number": 3,
+        "leaseId": "s3",
+        "startedAt": "2026-09-01T10:00:13.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T11:00:00.000Z",
+        "holder": "runtime/pid-1",
+        "endedAt": "2026-09-01T10:00:15.000Z",
+        "outcome": "success"
+      }
+    ],
+    "outputArtifacts": [
+      "artifacts/script.md"
+    ],
+    "createdAt": "2026-09-01T10:00:07.000Z",
+    "lease": {
+      "state": "none"
+    }
+  },
+  "art-direction": {
+    "stageId": "art-direction",
+    "status": "failed",
+    "attempts": [
+      {
+        "number": 1,
+        "leaseId": "a1",
+        "startedAt": "2026-09-01T10:00:17.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T11:00:00.000Z",
+        "holder": "runtime/pid-1",
+        "endedAt": "2026-09-01T10:00:19.000Z",
+        "outcome": "failure",
+        "error": "the renderer died",
+        "retryable": true
+      },
+      {
+        "number": 2,
+        "leaseId": "a2",
+        "startedAt": "2026-09-01T10:00:20.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T11:00:00.000Z",
+        "holder": "runtime/pid-1",
+        "endedAt": "2026-09-01T10:00:22.000Z",
+        "outcome": "failure",
+        "error": "the renderer died",
+        "retryable": true
+      },
+      {
+        "number": 3,
+        "leaseId": "a3",
+        "startedAt": "2026-09-01T10:00:23.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T11:00:00.000Z",
+        "holder": "runtime/pid-1",
+        "endedAt": "2026-09-01T10:00:25.000Z",
+        "outcome": "failure",
+        "error": "the renderer died",
+        "retryable": true
+      }
+    ],
+    "outputArtifacts": [],
+    "createdAt": "2026-09-01T10:00:17.000Z",
+    "lease": {
+      "state": "none"
+    }
+  },
+  "narration": {
+    "stageId": "narration",
+    "status": "running",
+    "attempts": [
+      {
+        "number": 1,
+        "leaseId": "n1",
+        "startedAt": "2026-09-01T10:00:26.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T10:30:00.000Z",
+        "holder": "runtime/pid-1",
+        "outcome": "timeout",
+        "endedAt": "2026-09-01T10:30:00.000Z"
+      },
+      {
+        "number": 2,
+        "leaseId": "n2",
+        "startedAt": "2026-09-01T10:00:28.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T12:00:00.000Z",
+        "holder": "runtime/pid-1"
+      }
+    ],
+    "outputArtifacts": [],
+    "createdAt": "2026-09-01T10:00:26.000Z",
+    "lease": {
+      "state": "live",
+      "holder": "runtime/pid-1",
+      "expiresAt": "2026-09-01T12:00:00.000Z"
+    }
+  },
+  "captions": {
+    "stageId": "captions",
+    "status": "completed",
+    "attempts": [
+      {
+        "number": 1,
+        "leaseId": "c1",
+        "startedAt": "2026-09-01T10:00:30.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T11:00:00.000Z",
+        "holder": "runtime/pid-1",
+        "startRecorded": false,
+        "endedAt": "2026-09-01T10:00:31.000Z",
+        "outcome": "timeout"
+      },
+      {
+        "number": 2,
+        "leaseId": "c2",
+        "startedAt": "2026-09-01T10:00:32.000Z",
+        "ttlMs": 900000,
+        "expiresAt": "2026-09-01T11:00:00.000Z",
+        "holder": "runtime/pid-1",
+        "startRecorded": false,
+        "endedAt": "2026-09-01T10:00:33.000Z",
+        "outcome": "success"
+      }
+    ],
+    "outputArtifacts": [
+      "artifacts/captions.srt"
+    ],
+    "createdAt": "2026-09-01T10:00:30.000Z",
+    "lease": {
+      "state": "none"
+    }
+  }
+}

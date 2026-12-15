@@ -33,7 +33,20 @@
     <p class="log-note">
       The journal has no entries for this episode yet.
     </p>
+    {#if journal.malformed > 0}
+      <p class="log-note log-error" role="alert">
+        {journal.malformed} {journal.malformed === 1 ? "line" : "lines"} of the journal could not be read as events.
+      </p>
+    {/if}
   {:else}
+    {#if journal.more}
+      <p class="log-note">The latest {journal.entries.length} events; the journal holds older ones.</p>
+    {/if}
+    {#if journal.malformed > 0}
+      <p class="log-note log-error" role="alert">
+        {journal.malformed} {journal.malformed === 1 ? "line" : "lines"} of the journal could not be read as events.
+      </p>
+    {/if}
     <ol class="log-list">
       {#each journal.entries as entry (entry.id)}
         <li class="log-row">

@@ -82,6 +82,17 @@ describe("episode journal", () => {
     assert.equal(ulid(1_000).slice(0, 10), ulid(1_000).slice(0, 10));
   });
 
+  it("makes ids that sort in the order they were made within one millisecond (#246)", () => {
+    // One action appends several events in the same millisecond: their ids
+    // share the time prefix, and the rest must not be left to chance.
+    const ids = Array.from({ length: 50 }, () => ulid(4_000));
+    assert.deepEqual([...ids].sort(), ids);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(ids.every((id) => id.slice(0, 10) === ids[0].slice(0, 10)), "the time prefix is the millisecond's");
+    const events = Array.from({ length: 20 }, () => buildJournalEvent({ type: "stage-started", actor: "runtime", episode: ref, data: { stageId: "s", leaseId: "l", attemptNumber: 1 } }));
+    assert.deepEqual(events.map((e) => e.id).sort(), events.map((e) => e.id));
+  });
+
   it("rejects an event whose data is not an object", () => {
     assert.throws(
       () => buildJournalEvent({ type: "stage-started", actor: "runtime", episode: ref, data: "nope" }),
@@ -344,7 +355,117 @@ describe("execution event payloads", () => {
       data: { stageId: "narration", decision: "requested" },
     }));
     assert.doesNotThrow(() => buildJournalEvent({
-      type: "comment-added", actor: "human", episode: ref, data: { body: "looks good" },
+      type: "artifact-written", actor: "pi", episode: ref, data: { path: "artifacts/brief.md" },
     }));
+  });
+});
+
+/**
+ * ADR-0070 (#229): what a person or the agent changes through the gateway is
+ * journaled as `cut-changed`, `file-changed` and `manifest-changed`. Each
+ * says what changed in data its own definition closes, and a journal that
+ * holds them replays to the states it would without them.
+ */
+describe("the journal's lines for an edit through the gateway (ADR-0070)", () => {
+  const ref = { channel: "lighthouse", series: "010-shore", episode: "_" };
+
+  async function validator(edit = (schema) => schema) {
+    const { readFileSync } = await import("node:fs");
+    const Ajv2020 = (await import("ajv/dist/2020.js")).default;
+    const addFormats = (await import("ajv-formats")).default;
+    const schema = edit(JSON.parse(readFileSync(new URL("../schemas/v1alpha1/journal-event.schema.json", import.meta.url), "utf-8")));
+    const ajv = new Ajv2020({ allErrors: true, strict: true });
+    addFormats(ajv);
+    ajv.addSchema(schema);
+    return ajv.getSchema(`${schema.$id}#/$defs/JournalEvent`);
+  }
+
+  const fixture = async () => {
+    const { readFile } = await import("node:fs/promises");
+    return readFile(new URL("../fixtures/journal/with-edit-records.jsonl", import.meta.url), "utf-8");
+  };
+
+  it("writes each kind as its schema closes it, and refuses one that does not say whose credential asked", async () => {
+    const validate = await validator();
+    const written = [
+      buildJournalEvent({ type: "cut-changed", actor: "human", episode: ref, data: { change: "assemble", revision: 1, previousRevision: 0, clips: 2, tracks: 1, origin: "human" } }),
+      buildJournalEvent({ type: "file-changed", actor: "gateway", episode: ref, data: { change: "deleted", path: "notes.md", kind: "file", previous: "2026-12-15T10-00-00-000Z__0123456789abcdef", origin: "agent" } }),
+      buildJournalEvent({ type: "manifest-changed", actor: "human", episode: ref, data: { document: "manifest", keys: ["title"], origin: "human" } }),
+    ];
+    for (const event of written) assert.equal(validate(event), true, JSON.stringify(validate.errors));
+    assert.throws(
+      () => buildJournalEvent({ type: "cut-changed", actor: "gateway", episode: ref, data: { change: "edit", revision: 2, previousRevision: 1, clips: 1, tracks: 1 } }),
+      /origin/,
+    );
+    // A by that is a constant, not the credential, is not what the schema takes.
+    const constant = buildJournalEvent({ type: "manifest-changed", actor: "gateway", episode: ref, data: { document: "control", keys: ["shots"], origin: "person" } });
+    assert.equal(validate(constant), false);
+  });
+
+  it("replays a journal that holds them to the states it replays to without them", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { deriveExecutionState, leaseState } = await import("../src/execution-state.mjs");
+    const events = parseJournal(await fixture(), { strict: true });
+    assert.equal(events.filter((e) => ["cut-changed", "file-changed", "manifest-changed"].includes(e.type)).length, 4);
+    const expected = JSON.parse(await readFile(new URL("../fixtures/journal/before-stage-released.state.json", import.meta.url), "utf-8"));
+    const now = new Date("2026-09-01T11:00:00.000Z");
+    const state = deriveExecutionState(events, Object.keys(expected), now);
+    const actual = Object.fromEntries([...state].map(([id, s]) => [id, { ...s, lease: leaseState(s, now) }]));
+    assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected);
+  });
+
+  it("holds every line to this schema, and an older one refuses the edit lines and nothing else", async () => {
+    const lines = (await fixture()).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    const validate = await validator();
+    for (const line of lines) assert.equal(validate(line), true, `${line.type}: ${JSON.stringify(validate.errors)}`);
+    // The schema before ADR-0070: the three kinds unknown, their data unchecked.
+    const NEW = ["cut-changed", "file-changed", "manifest-changed"];
+    const older = await validator((schema) => {
+      schema.$defs.EventType.enum = schema.$defs.EventType.enum.filter((type) => !NEW.includes(type));
+      delete schema.$defs.JournalEvent.allOf;
+      return schema;
+    });
+    const refused = lines.filter((line) => !older(line)).map((line) => line.type);
+    assert.deepEqual(refused, ["file-changed", "cut-changed", "manifest-changed", "file-changed"]);
+  });
+});
+
+/**
+ * ADR-0070: `comment-added` and `supersession-recorded` were listed as kinds
+ * this project writes, and nothing wrote them (#229): a review's comments are
+ * its thread's file, a take replaced is `take-selected`. They are no longer
+ * written; a journal that holds one is read, held to the schema and replayed
+ * as it was.
+ */
+describe("the kinds nothing writes (ADR-0070)", () => {
+  const ref = { channel: "c", series: "s", episode: "e" };
+
+  it("refuses to write comment-added and supersession-recorded", () => {
+    for (const type of ["comment-added", "supersession-recorded"]) {
+      assert.throws(() => buildJournalEvent({ type, actor: "human", episode: ref, data: { stageId: "brief" } }), /Unknown journal event type/);
+    }
+  });
+
+  it("reads, holds to the schema and replays a journal that holds one, as before", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const { readFileSync } = await import("node:fs");
+    const Ajv2020 = (await import("ajv/dist/2020.js")).default;
+    const addFormats = (await import("ajv-formats")).default;
+    const { deriveExecutionState, leaseState } = await import("../src/execution-state.mjs");
+    const schema = JSON.parse(readFileSync(new URL("../schemas/v1alpha1/journal-event.schema.json", import.meta.url), "utf-8"));
+    const ajv = new Ajv2020({ allErrors: true, strict: true });
+    addFormats(ajv);
+    ajv.addSchema(schema);
+    const validate = ajv.getSchema(`${schema.$id}#/$defs/JournalEvent`);
+
+    const here = new URL("../fixtures/journal/", import.meta.url);
+    const events = parseJournal(await readFile(new URL("with-unwritten-kinds.jsonl", here), "utf-8"), { strict: true });
+    assert.deepEqual(events.filter((e) => ["comment-added", "supersession-recorded"].includes(e.type)).map((e) => e.type), ["comment-added", "supersession-recorded"]);
+    for (const event of events) assert.equal(validate(event), true, `${event.type}: ${JSON.stringify(validate.errors)}`);
+    const expected = JSON.parse(await readFile(new URL("before-stage-released.state.json", here), "utf-8"));
+    const now = new Date("2026-09-01T11:00:00.000Z");
+    const state = deriveExecutionState(events, Object.keys(expected), now);
+    const actual = Object.fromEntries([...state].map(([id, s]) => [id, { ...s, lease: leaseState(s, now) }]));
+    assert.deepEqual(JSON.parse(JSON.stringify(actual)), expected);
   });
 });

@@ -1,4 +1,4 @@
-export { ExecutionService, dependenciesMet } from "./service.js";
+export { ExecutionService, dependenciesMet, agentClaimMaxTtl } from "./service.js";
 export { JournalReviewGate, REVIEW_SATISFIED_BY } from "./journal-review-gate.js";
 export { JournalBudgetGuard, readEpisodeBudget, ledgerDirOf, declaresPaidCapability } from "./budget.js";
 export type { BudgetReport } from "./budget.js";
@@ -6,7 +6,7 @@ export { stalenessOf } from "./staleness-report.js";
 export type { StalenessSummary } from "./staleness-report.js";
 export type {
   EpisodeRef, DispatchContext, StageDispatcher, BudgetGuard, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
-  OutcomeStatus, StageOutcome, StageStatusReport, StageState, EpisodeStatus,
+  OutcomeStatus, StageOutcome, StageStatusReport, StageState, StageReasonCode, ClaimKind, EpisodeStatus,
   ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict,
-  TakeSummary, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes,
+  TakeSummary, TakeDriftEntry, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes, ClaimOptions,
 } from "./types.js";

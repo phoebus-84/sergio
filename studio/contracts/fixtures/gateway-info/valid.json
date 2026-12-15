@@ -1,0 +1,69 @@
+{
+  "GatewayInfo": [
+    {
+      "service": "sergio-gateway",
+      "version": "0.1.0",
+      "engine": { "version": "0.4.2", "commit": "0123456789ab" },
+      "contracts": "0.11.0",
+      "docs": "/docs",
+      "health": "/health",
+      "openapi": "/openapi.json",
+      "ws": "/ws",
+      "libraryRoots": ["/srv/library"],
+      "agent": { "backend": "claude", "label": "Claude" }
+    },
+    {
+      "service": "sergio-gateway",
+      "version": "0.1.0",
+      "engine": { "version": "0.4.2", "commit": null },
+      "contracts": "0.11.0",
+      "docs": "/docs",
+      "health": "/health",
+      "openapi": "/openapi.json",
+      "ws": "/ws",
+      "libraryRoots": [],
+      "agent": null
+    }
+  ],
+  "HealthReport": [
+    {
+      "overall": "healthy",
+      "timestamp": "2026-12-15T10:00:00.000Z",
+      "gateway": { "status": "ready", "lastChecked": "2026-12-15T10:00:00.000Z" },
+      "runtime": { "status": "ready", "detail": "vpr 0.4.2", "lastChecked": "2026-12-15T10:00:00.000Z" },
+      "pi": { "status": "unknown", "detail": "Pi cannot take messages or be stopped from here yet.", "lastChecked": "2026-12-15T10:00:00.000Z" },
+      "adapter": { "status": "degraded", "detail": "3 providers: fal: unknown (FAL_KEY not set), tts: unknown (not reachable), ffmpeg: ready (ffmpeg 6.1)", "lastChecked": "2026-12-15T10:00:00.000Z" }
+    },
+    {
+      "overall": "unhealthy",
+      "timestamp": "2026-12-15T10:00:00.000Z",
+      "gateway": { "status": "ready", "lastChecked": "2026-12-15T10:00:00.000Z" },
+      "runtime": { "status": "down", "detail": "Runtime not reachable", "lastChecked": "2026-12-15T10:00:00.000Z" },
+      "pi": { "status": "ready", "detail": "Claude agent connected (1 session)", "lastChecked": "2026-12-15T10:00:00.000Z" },
+      "adapter": { "status": "unknown", "detail": "3 providers", "lastChecked": "2026-12-15T10:00:00.000Z" }
+    }
+  ],
+  "ProviderKeys": [
+    {
+      "keys": [
+        { "name": "FAL_KEY", "provider": "fal", "purpose": "Images, video, 3D models, rigs and motion generated on fal.ai", "set": true, "source": "environment", "checkable": true },
+        { "name": "ELEVENLABS_API_KEY", "provider": "elevenlabs", "purpose": "Speech synthesised by ElevenLabs, and the words of a take aligned by it", "set": false, "source": null, "checkable": false }
+      ]
+    },
+    { "keys": [] }
+  ],
+  "ProviderKeyCheck": [
+    { "provider": "fal", "key": "FAL_KEY", "result": "accepted", "detail": "fal took the key: an empty request was refused for its input, after the key", "checkedAt": "2026-12-15T10:00:00.000Z", "keptUntil": "2026-12-15T10:10:00.000Z" },
+    { "provider": "fal", "key": "FAL_KEY", "result": "account", "detail": "User is locked. Reason: TOP_UP.", "checkedAt": "2026-12-15T10:00:00.000Z", "keptUntil": "2026-12-15T10:10:00.000Z" },
+    { "provider": "fal", "key": null, "result": "unset", "detail": "No key of fal is set: FAL_KEY, FAL_API_KEY", "checkedAt": null, "keptUntil": null },
+    { "provider": "fal", "key": "FAL_KEY", "result": "unreachable", "detail": "fal did not answer: connect ETIMEDOUT", "checkedAt": "2026-12-15T10:00:00.000Z", "keptUntil": null },
+    { "provider": "elevenlabs", "key": null, "result": "uncheckable", "detail": "The engine makes no request of elevenlabs that checks a key without doing work: nothing can be said of the key", "checkedAt": null, "keptUntil": null }
+  ],
+  "ComponentHealth": [
+    { "status": "ready", "lastChecked": "2026-12-15T10:00:00.000Z" },
+    { "status": "down", "detail": "Connection refused", "lastChecked": "2026-12-15T10:00:00.000Z" }
+  ],
+  "ProviderKey": [
+    { "name": "MAPILLARY_TOKEN", "provider": "mapillary", "purpose": "Street-level pictures and sequences from Mapillary", "set": false, "source": null, "checkable": false }
+  ]
+}

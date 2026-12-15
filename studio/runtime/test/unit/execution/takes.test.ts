@@ -133,8 +133,8 @@ describe("a completion keeps its candidate", () => {
 
   it("keeps the earlier take when the stage runs again", async () => {
     const { svc, dir } = await setup();
-    await svc.run(REF, "review-chain", { stage: "upstream" });
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     expect(await read(dir, "artifacts/upstream.md")).toBe("take 2");
     expect(await read(dir, "attempts/upstream/1/artifacts/upstream.md")).toBe("take 1");
     const takes = await svc.takes(REF, "review-chain");
@@ -146,8 +146,8 @@ describe("a completion keeps its candidate", () => {
 describe("ExecutionService.select", () => {
   it("puts an earlier take back in place and records it", async () => {
     const { svc, dir } = await setup();
-    await svc.run(REF, "review-chain", { stage: "upstream" });
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
 
     const out = await svc.select(REF, "review-chain", "upstream", { attemptNumber: 1, expected: 2, principal: "agent" });
     expect(out.ok && out.value.status).toBe("selected");
@@ -165,9 +165,9 @@ describe("ExecutionService.select", () => {
   it("removes files only the displaced take had", async () => {
     let count = 3;
     const { svc, dir } = await setup({ frames: () => count, filesOnly: true });
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     count = 2;
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     // The second attempt wrote two frames; the run's own cleanup removed the
     // third that only the first take had.
     expect((await readdir(join(dir, "artifacts", "frames"))).sort()).toEqual(["f1.png", "f2.png"]);
@@ -181,8 +181,8 @@ describe("ExecutionService.select", () => {
 
   it("refuses when the selected take changed since the caller looked", async () => {
     const { svc, dir } = await setup();
-    await svc.run(REF, "review-chain", { stage: "upstream" });
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     const before = (await journal(dir)).length;
 
     const out = await svc.select(REF, "review-chain", "upstream", { attemptNumber: 1, expected: 1, principal: "agent" });
@@ -201,8 +201,8 @@ describe("ExecutionService.select", () => {
 
   it("refuses a candidate whose kept files changed, before touching anything", async () => {
     const { svc, dir } = await setup();
-    await svc.run(REF, "review-chain", { stage: "upstream" });
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     const kept = join(dir, "attempts", "upstream", "1", "artifacts", "upstream.md");
     await chmod(kept, 0o644);
     await writeFile(kept, "tampered");
@@ -215,8 +215,8 @@ describe("ExecutionService.select", () => {
 
   it("refuses while the stage is leased", async () => {
     const { svc } = await setup();
-    await svc.run(REF, "review-chain", { stage: "upstream" });
-    const claimed = await svc.claim(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
+    const claimed = await svc.claim(REF, "review-chain", { stage: "upstream", rerun: true });
     expect(claimed.ok && claimed.value.status).toBe("claimed");
     const out = await svc.select(REF, "review-chain", "upstream", { attemptNumber: 1, principal: "agent" });
     expect(out.ok && out.value.reason).toMatch(/held by a run/);
@@ -224,8 +224,8 @@ describe("ExecutionService.select", () => {
 
   it("marks the stage's dependents stale when the take changes", async () => {
     const { svc, dir } = await setup();
-    await svc.run(REF, "review-chain", { stage: "upstream" });
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     await svc.select(REF, "review-chain", "upstream", { attemptNumber: 1, principal: "agent" });
     const marked = (await journal(dir)).filter((e) => e.type === "staleness-marked").at(-1)!;
     expect(data(marked).trigger).toBe("upstream");
@@ -249,10 +249,10 @@ describe("ExecutionService.select", () => {
 
   it("asks for review of a newly selected take on a reviewed stage", async () => {
     const { svc, dir } = await setup();
-    await svc.run(REF, "review-chain", { stage: "upstream" });
-    await svc.run(REF, "review-chain", { stage: "gated" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
+    await svc.run(REF, "review-chain", { stage: "gated", rerun: true });
     await svc.review(REF, "review-chain", "gated", { decision: "approved", principal: "operator" });
-    await svc.run(REF, "review-chain", { stage: "gated" });
+    await svc.run(REF, "review-chain", { stage: "gated", rerun: true });
 
     const out = await svc.select(REF, "review-chain", "gated", { attemptNumber: 1, principal: "agent" });
     expect(out.ok && out.value.status).toBe("selected");
@@ -266,7 +266,7 @@ describe("an operator's selection is a lock", () => {
   async function locked() {
     const ctx = await setup();
     await ctx.svc.run(REF, "review-chain", { stage: "upstream" });
-    await ctx.svc.run(REF, "review-chain", { stage: "upstream" });
+    await ctx.svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     const out = await ctx.svc.select(REF, "review-chain", "upstream", { attemptNumber: 1, principal: "operator" });
     expect(out.ok && out.value.status).toBe("selected");
     return ctx;
@@ -312,7 +312,7 @@ describe("an operator's selection is a lock", () => {
 
   it("keeps a later attempt as a candidate and puts the locked take back", async () => {
     const { svc, dir } = await locked();
-    const out = await svc.run(REF, "review-chain", { stage: "upstream" });
+    const out = await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     expect(out.ok && out.value.status).toBe("completed");
     expect(out.ok && out.value.reason).toMatch(/attempt 3 was kept as a candidate; the operator's take, attempt 1, stays selected/);
     expect(await read(dir, "artifacts/upstream.md")).toBe("take 1");
@@ -328,7 +328,8 @@ describe("an operator's selection is a lock", () => {
   it("holds in a composition with no key to verify it — failing closed", async () => {
     const { make, dir } = await locked();
     const keyless = make(null);
-    await keyless.run(REF, "review-chain", { stage: "upstream" });
+    const out = await keyless.run(REF, "review-chain", { stage: "upstream", rerun: true });
+    expect(out.ok && out.value.status).toBe("completed");
     expect(await read(dir, "artifacts/upstream.md")).toBe("take 1");
   });
 
@@ -350,9 +351,9 @@ describe("an operator's selection is a lock", () => {
     const { svc, dir } = await setup();
     await svc.run(REF, "review-chain", { stage: "upstream" });
     await svc.run(REF, "review-chain", { stage: "gated" });
-    await svc.run(REF, "review-chain", { stage: "gated" });
+    await svc.run(REF, "review-chain", { stage: "gated", rerun: true });
     await svc.select(REF, "review-chain", "gated", { attemptNumber: 1, principal: "operator" });
-    await svc.run(REF, "review-chain", { stage: "gated" });
+    await svc.run(REF, "review-chain", { stage: "gated", rerun: true });
 
     const out = await svc.review(REF, "review-chain", "gated", { decision: "approved", principal: "operator" });
     expect(out.ok && out.value.status).toBe("approved");

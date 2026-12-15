@@ -13,7 +13,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { engineRoot } from "./engine.mjs";
+import { enginePackage, engineRoot } from "./engine.mjs";
 
 function git(root, ...args) {
   return execFileSync("git", ["-C", root, ...args], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -64,6 +64,12 @@ export function update(args, out = process.stdout, deps = {}) {
   const say = (line) => out.write(`${line}\n`);
   const to = args.find((arg) => arg.startsWith("--to="))?.slice("--to=".length);
 
+  // Before git is asked: a package unpacked inside some repository is inside
+  // a work tree, and that repository is not Sergio's to move.
+  if (enginePackage(root)) {
+    say(`sergio update: ${root} is an engine package, not a checkout; what installed it replaces it`);
+    return 1;
+  }
   if (gitOr(root, "", "rev-parse", "--is-inside-work-tree") !== "true") {
     say(`sergio update: ${root} is not a git checkout; install a new one with install.sh`);
     return 1;

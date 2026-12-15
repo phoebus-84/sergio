@@ -401,7 +401,10 @@ describe("claim and complete over HTTP", () => {
     const body = done.json();
     expect(body.ok).toBe(true);
     expect(body.outcome.status).toBe("blocked");
-    expect(body.outcome.reason).toContain(leaseId);
+    expect(body.outcome.reason).toContain("some-other-holders-lease");
+    // Not the open claim's id, to anyone but the operator (#216): it is the
+    // means to close a claim that is not the caller's.
+    expect(body.outcome.reason).not.toContain(leaseId);
     // Nothing was recorded against the real claim.
     expect((await journal(dir)).map((e) => e.type)).toEqual(["stage-leased", "stage-started"]);
   });
