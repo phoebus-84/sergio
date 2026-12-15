@@ -184,3 +184,22 @@ describe("the event stream, when a take is chosen (#244)", () => {
     });
   });
 });
+
+describe("POST …/execute on a stage whose review was rejected (#235)", () => {
+  it("runs it again when the body asks for a rerun, and only then", async () => {
+    const { app, dir } = await appWithTwoTakes();
+    const operator = { "x-test-principal": "operator" };
+    const rejected = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/reject`, headers: operator, payload: { note: "too dark" } });
+    expect(rejected.json().ok).toBe(true);
+
+    const plain = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, headers: operator, payload: {} });
+    expect(plain.json().outcome).toMatchObject({ status: "blocked", reasonCode: "completed" });
+
+    await rm(join(dir, "artifacts", "frames", "s1.png"), { force: true });
+    await writeFile(join(dir, "assets", "images", "s1.png"), "a lighter illustration");
+    const rerun = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, headers: operator, payload: { rerun: true } });
+    await app.close();
+    expect(rerun.json().outcome).toMatchObject({ status: "awaiting_review", attemptNumber: 3 });
+    expect(await frame(dir)).toBe("a lighter illustration");
+  });
+});
