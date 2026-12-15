@@ -397,7 +397,13 @@ caller would be refused with: to the agent, `attendance` for an attended
 stage; to whoever asks, `retry-limit` at its limit.
 
 A claim's `blocked` outcome carries the same code as `reasonCode` when its
-refusal is one of these. The event stream reads stages as the agent does.
+refusal is one of these.
+
+**The event stream reads stages as the agent sees them**, whoever listens:
+an operator's client reads an attended stage `runnable` from `/status` and
+`blocked` in its `stage.*` event (`newState`), and an event says nothing when
+the stage moves only for the operator. Read `/status` for what the operator
+may do; take an event as the sign to read it again.
 
 A claim (`…/claim`) or a run (`…/stages/:stage/execute`) of a stage that has
 completed, or waits for its review, is refused unless the body says `rerun:
