@@ -13,6 +13,7 @@ import addFormats from "ajv-formats";
 import schema from "../schemas/v1alpha1/gateway-event.schema.json" with { type: "json" };
 import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
 import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" with { type: "json" };
+import journalEvent from "../schemas/v1alpha1/journal-event.schema.json" with { type: "json" };
 
 /** The envelope's `schema`. */
 export const GATEWAY_EVENT_SCHEMA = "gateway-event/v1alpha1";
@@ -34,6 +35,7 @@ export const GATEWAY_EVENTS = Object.freeze({
   "pipeline review.requested": "ReviewRequested",
   "pipeline review.answered": "ReviewAnswered",
   "pipeline cut.changed": "CutChanged",
+  "pipeline journal.appended": "JournalAppended",
   "pipeline unit.manifest-changed": "UnitManifestChanged",
   "pipeline unit.control-changed": "UnitControlChanged",
   "pipeline render.started": "RenderStarted",
@@ -80,6 +82,7 @@ const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
 ajv.addSchema(agentSession);
 ajv.addSchema(libraryAnswers);
+ajv.addSchema(journalEvent);
 ajv.addSchema(schema);
 
 /** `/data/unit` as `$.data.unit`. */

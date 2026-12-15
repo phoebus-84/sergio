@@ -32,5 +32,8 @@
 ,
   {"name":"an answer that says neither approved nor rejected","definition":"ReviewAnswered","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/decision","value":"requested"}]},
   {"name":"a request that names no unit","definition":"ReviewRequested","base":0,"code":"required","patch":[{"op":"remove","path":"/data/unit"}]},
-  {"name":"a turn's own cost below nothing","definition":"ClaudeTurnEnded","base":0,"code":"minimum","patch":[{"op":"replace","path":"/data/turnCostUsd","value":-0.01}]}
+  {"name":"a turn's own cost below nothing","definition":"ClaudeTurnEnded","base":0,"code":"minimum","patch":[{"op":"replace","path":"/data/turnCostUsd","value":-0.01}]},
+  {"name":"a journal line with no unit","definition":"JournalAppended","base":0,"code":"required","patch":[{"op":"remove","path":"/data/unit"}]},
+  {"name":"a journal line that is no event of the journal","definition":"JournalAppended","base":0,"code":"required","patch":[{"op":"remove","path":"/data/entry/episodeRef"}]},
+  {"name":"a journal line of a kind the journal does not have","definition":"JournalAppended","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/entry/type","value":"file-renamed"}]}
 ]

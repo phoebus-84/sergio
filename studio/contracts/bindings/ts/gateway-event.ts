@@ -6,8 +6,9 @@
 
 import type { EntryId, UnitKey, AgentEntry } from "./agent-session";
 import type { StageState, RenderQuality } from "./library-answers";
+import type { JournalEvent } from "./journal-event";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | ClaudeTurnStarted | ClaudeSessionReady | ClaudeMessage | ClaudeToolStarted | ClaudeToolEnded | ClaudeTurnCancelled | ClaudeTurnEnded | ClaudeError | UiRequest | PiEvent | PiStderr;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | ClaudeTurnStarted | ClaudeSessionReady | ClaudeMessage | ClaudeToolStarted | ClaudeToolEnded | ClaudeTurnCancelled | ClaudeTurnEnded | ClaudeError | UiRequest | PiEvent | PiStderr;
 
 export type EventId = string;
 
@@ -113,6 +114,11 @@ export interface ReviewAnsweredData {
   note?: string;
   /** The unit's last position alone, as a stage's event carries it. */
   episode: string;
+}
+
+export interface JournalAppendedData {
+  unit: UnitKey;
+  entry: JournalEvent;
 }
 
 export interface CutChangedData {
@@ -489,6 +495,17 @@ export interface ReviewAnswered {
   timestamp: Timestamp;
   data: ReviewAnsweredData;
   /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
+  episodeSlug: string;
+}
+
+export interface JournalAppended {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "journal.appended";
+  timestamp: Timestamp;
+  data: JournalAppendedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
   episodeSlug: string;
 }
 

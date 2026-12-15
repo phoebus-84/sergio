@@ -144,7 +144,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | Channel | Types |
 |---|---|
 | `workspace` | `connected`, `file-changed`, `artifact-written` |
-| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; with Pi, `state-changed` and Pi's own events as Pi sent them; with Claude, `session-ready`, `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with `backend: "claude"` |
 | `adapter` | `pi-stderr` |
@@ -183,6 +183,20 @@ or not its state moved (#244): when a person or the agent chooses one
 through `POST …/stages/:stage/select`, and also with every completion that
 selects its own take (`origin: "policy"`, `previousAttempt: null` for a
 stage's first).
+
+`journal.appended` (`unit`, `entry`, the whole line as
+`journal-event.schema.json` holds it) is said for each line appended to a
+unit's journal after the start, whoever wrote it: the gateway, the runtime,
+the CLI or the agent's tools (#228). It is read from the file the watcher
+says changed, one reading of a journal at a time, from where the last one
+stopped: once per line, in the order of the lines, and a line still being
+written once it ends. The lines a journal held at the start are not said: no
+change is read until the gateway has taken where each journal ended. A line
+that is no event this version reads is not said. A journal made after the
+start is said from its first line; one replaced by another file or cut
+shorter was not appended to, and nothing of it is said. A client keeping a
+unit's history reads a page (`GET …/journal`) and adds what this says; a
+line it already holds has the same `id`.
 
 `review.requested` (`unit`, `stageId`, `at`, `origin`, `note?`) and
 `review.answered` (the same with `decision`, `approved` or `rejected`) are

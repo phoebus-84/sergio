@@ -281,6 +281,11 @@ export async function createGateway(
   // change of a unit after the start is compared with it, and a unit made
   // since has its first states said (#236).
   void publisher.prime(unitsWithJournal(libraryRoot), pipelineOf).catch(() => { /* a unit that cannot be read is read when it changes */ });
+  // Each line appended to a unit's journal after the start, whoever wrote
+  // it, is said once as `journal.appended` (#228): see events/journal-feed.ts.
+  const { JournalFeed } = await import("./events/journal-feed.js");
+  const journalFeed = new JournalFeed({ bus: events.bus, root: libraryRoot, warn: (message) => app.log.warn(message) }).start();
+  void journalFeed.prime(unitsWithJournal(libraryRoot));
 
   // A library made before #253 may keep a pipeline where none is read any
   // more (an episode's own folder, a loose YAML): its unit would read
@@ -383,6 +388,7 @@ export async function createGateway(
     },
     stop: async () => {
       productionWatch.close();
+      journalFeed.close();
       publisher.stop();
       // Shut down Pi sessions before the gateway goes away, or they outlive it
       // holding episode leases with nothing left to talk to.
