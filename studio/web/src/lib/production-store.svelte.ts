@@ -73,7 +73,7 @@ export interface StageStatus {
   /** Present, and true, on a stage that declares `autopilot: false` (#218). */
   attended?: true;
   /** Its claim, while one is held: `forAgent` when the operator took it for the agent (#216). */
-  lease?: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string; forAgent?: true };
+  lease?: { state: "none" | "live" | "expired"; holder?: string; expiresAt?: string; forAgent?: true; leaseId?: string };
 }
 
 export interface EpisodeRef {
@@ -151,6 +151,8 @@ interface StageOutcomeView {
  */
 const ADVANCED = new Set([
   "completed", "awaiting_review", "would-run", "claimed", "approved", "rejected", "requested", "selected",
+  // A claim given back (#237), which is what Take it back asks for (#216).
+  "released",
 ]);
 
 /** What happened, for an outcome that carries no reason of its own. */
@@ -171,6 +173,7 @@ function describeOutcome(outcome: StageOutcomeView): string {
       `Review is still yours where the stage asks for one.`;
   }
   if (outcome.status === "claimed") return `${who} is claimed — no work has run yet. Give the agent this leaseId: ${outcome.leaseId ?? "missing (do not complete)"}. Expires: ${outcome.expiresAt ?? "unknown"}. Perform the work, then complete this exact lease; review is still required where configured.`;
+  if (outcome.status === "released") return `${who}: the claim was given back; the stage is as it was before it`;
   if (outcome.status === "approved") return `${who} approved`;
   if (outcome.status === "rejected") return `${who} rejected`;
   if (outcome.status === "selected") {
@@ -409,6 +412,24 @@ class ProductionStore {
    */
   claimStage(stageId: string): Promise<void> {
     return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/claim`, { ...this.#runBody(stageId), forAgent: true });
+  }
+
+  /**
+   * Give back a claim the operator took for the agent (#216): the release
+   * a holder makes (#237), with the claim's id from the operator's own
+   * status, which is the only place the page reads it.
+   */
+  takeBack(stageId: string): Promise<void> {
+    const leaseId = this.stages.find((s) => s.stageId === stageId)?.lease?.leaseId;
+    if (!leaseId) {
+      this.lastMessage = null;
+      this.error = "This status does not carry the claim's id, which giving it back needs: sign in as operator, " +
+        "or read the stage again. Nothing was given back.";
+      return Promise.resolve();
+    }
+    return this.#act(stageId, `/stages/${encodeURIComponent(stageId)}/complete`, {
+      leaseId, released: true, reason: "taken back by the operator",
+    });
   }
 
   /** Approve a stage waiting at a gate. */

@@ -107,6 +107,26 @@ describe("operator handoff", () => {
     expect(production.lastMessage).toContain("claim the stage");
     expect(production.error).toBeNull();
   });
+  it("takes back a claim taken for the agent with the id from the operator's status (#216)", async () => {
+    production.ref = REF;
+    production.stages = [{ stageId: "script", state: "running", dependsOn: [], produces: [], attended: true,
+      lease: { state: "live", forAgent: true, expiresAt: "2026-10-23T23:00:00Z", leaseId: "lease-123" } }];
+    fetchJSON.mockResolvedValueOnce({ ok: true, outcome: { stageId: "script", status: "released" } })
+      .mockResolvedValueOnce(statusOf("runnable"));
+    await production.takeBack("script");
+    expect(fetchJSON.mock.calls[0]![0]).toBe("/api/channels/childrens/series/fairy-tales/episodes/ep-01/stages/script/complete");
+    expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({ leaseId: "lease-123", released: true, reason: "taken back by the operator" });
+    expect(production.error).toBeNull();
+    expect(production.lastMessage).toMatch(/given back/);
+  });
+  it("says what is missing rather than give back nothing when the status carries no id", async () => {
+    production.ref = REF;
+    production.stages = [{ stageId: "script", state: "running", dependsOn: [], produces: [], attended: true,
+      lease: { state: "live", forAgent: true, expiresAt: "2026-10-23T23:00:00Z" } }];
+    await production.takeBack("script");
+    expect(fetchJSON).not.toHaveBeenCalled();
+    expect(production.error).toMatch(/does not carry the claim's id/);
+  });
   it("does not turn a refused claim into a handoff", async () => {
     production.ref = REF;
     fetchJSON.mockResolvedValueOnce({ok: true, outcome: {status: "blocked", reason: "sign in as operator"}})
