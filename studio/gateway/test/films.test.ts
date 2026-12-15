@@ -193,6 +193,8 @@ describe("film routes", () => {
     await expect.poll(() => events.some((e) => e.type === "render.completed" || e.type === "render.failed"), { timeout: 60_000, interval: 100 }).toBe(true);
     const done = events.find((e) => e.type === "render.completed")!;
     expect(done.data).toMatchObject({ unit: "tide/_/_", quality: "final", current: true, frames: 24 });
+    // Its frame rate and size, so a client can place a frame in it without opening the file (#245).
+    expect(done.data).toMatchObject({ fps: 24, width: expect.any(Number), height: expect.any(Number) });
     // The studio says what the render drew and what it kept: the gateway passes the render's own count on.
     expect(done.data.work).toMatchObject({ pictureChunks: expect.any(Number), pictureReused: expect.any(Number) });
     expect((done.data.units as { unit: string }[]).map((u) => u.unit)).toEqual(["tide/010-shore/010-sky", "tide/010-shore/020-wave", "tide/010-shore/_", "tide/_/_"]);
@@ -201,6 +203,7 @@ describe("film routes", () => {
 
     const tree = (await app.inject({ method: "GET", url: "/api/films/tide/tree" })).json();
     expect(tree).toMatchObject({ rendering: null, status: { state: "current" } });
+    expect(tree.status.final).toMatchObject({ frames: 24, fps: 24, width: done.data.width, height: done.data.height });
     expect(tree.renderUrl).toMatch(/^\/library\/tide\/output\/final-\d+-[a-f0-9]{8}\.mp4$/);
     expect((await app.inject({ method: "DELETE", url: "/api/films/tide/render" })).statusCode).toBe(404);
     await app.close();

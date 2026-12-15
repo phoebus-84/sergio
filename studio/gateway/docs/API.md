@@ -225,7 +225,10 @@ works on a film's unit.
 
 A render reports over the event stream as `render.started`,
 `render.progress`, `render.completed` and `render.failed`; an edit as
-`cut.changed`. A refusal carries `{ error, message, problems }`, each problem
+`cut.changed`. `render.completed` and a unit's render pointers in the tree
+(`status.final`, `status.preview`) carry `frames`, `durationSeconds` and,
+for a render made since #245, `fps`, `width` and `height`; a pointer written
+before has none of the three. A refusal carries `{ error, message, problems }`, each problem
 with the path of what it is about in the cut.
 
 ### A level's files (authenticated)

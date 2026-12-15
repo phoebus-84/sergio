@@ -335,6 +335,9 @@
         "reused": false,
         "frames": 240,
         "durationSeconds": 10,
+        "fps": 24,
+        "width": 1920,
+        "height": 804,
         "units": [
           {
             "unit": "lighthouse/010-shore/020-close",

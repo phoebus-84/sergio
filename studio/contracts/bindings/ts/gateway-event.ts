@@ -140,6 +140,12 @@ export interface RenderCompletedData {
   reused: boolean;
   frames: number;
   durationSeconds: number;
+  /** Frames a second (#245). Absent for a render kept from before the unit's pointer recorded it, and from a gateway before it. */
+  fps?: number;
+  /** The picture's width in pixels; absent as fps is. */
+  width?: number;
+  /** The picture's height in pixels; absent as fps is. */
+  height?: number;
   units: RenderedUnit[];
   warnings: string[];
   /** Where the gateway serves the video: `/library/` and the path. */

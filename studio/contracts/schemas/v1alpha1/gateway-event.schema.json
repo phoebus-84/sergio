@@ -560,6 +560,21 @@
           "type": "number",
           "minimum": 0
         },
+        "fps": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Frames a second (#245). Absent for a render kept from before the unit's pointer recorded it, and from a gateway before it."
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The picture's width in pixels; absent as fps is."
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The picture's height in pixels; absent as fps is."
+        },
         "units": {
           "type": "array",
           "items": {

@@ -27,6 +27,10 @@ export interface RenderPointer {
   quality: "final" | "preview";
   frames: number;
   durationSeconds: number;
+  /** Frames a second and size; absent from a pointer written before they were kept (#245). */
+  fps?: number;
+  width?: number;
+  height?: number;
   createdAt: string;
   fresh: boolean;
 }
