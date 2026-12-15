@@ -188,7 +188,9 @@ write then a removal within it is only `removed`. A file replaced by a
 rename (an atomic save, as `PUT …/file/*` makes) goes on being heard
 (#240). On Linux the gateway watches each folder of the library (links are
 not followed). A folder moved in gives one event per path inside it; a
-folder removed gives `removed` for it and for each path in it; a folder
+folder removed gives `removed` for it and, as far as they were heard before
+its watch closed, for the paths in it: read a folder's removal as the
+removal of everything under it; a folder
 moved out or renamed gives one `removed` for the folder itself (and,
 renamed within the library, `written` for its new name and each path in
 it).

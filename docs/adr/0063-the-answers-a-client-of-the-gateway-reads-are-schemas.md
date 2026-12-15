@@ -4,8 +4,9 @@
 
 Accepted. Implemented with this record for the routes that list the library and draw a
 film's tree: `library-answers.schema.json` in `@studio/contracts` (#184). The other
-answers a client reads (`GET /` and `/health`, the event stream, the errors) are
-described by their own issues (#185, #183, #186). Amends the boundary review of the
+answers a client reads (`GET /` and `/health`, the errors) are described by their own
+issues (#185, #186); the event stream has its schema since #183, as the next paragraph
+says. Amends the boundary review of the
 contracts' [catalog](https://github.com/phoebus-84/sergio/blob/main/studio/contracts/docs/contract-catalog.md),
 which kept the gateway's REST answers out of the contracts. Builds on
 [ADR-0017](0017-contracts-are-versioned-in-a-dedicated-module.md),
@@ -13,8 +14,11 @@ which kept the gateway's REST answers out of the contracts. Builds on
 [ADR-0062](0062-the-engine-ships-as-a-package-per-system.md).
 
 The event stream (`GET /events`, `GET /ws`) has its schema since #183:
-`gateway-event.schema.json`, one definition per kind of event, held by the gateway's
-tests to every event its code publishes. It is closed by the rule this record makes for
+`gateway-event.schema.json`, one definition per kind of event. The gateway's tests
+hold to it every event their runs make its code publish; seven kinds no test drives
+(`artifact-written`, `message-added`, `message-updated`, `thread-resolved`,
+`style.renewed`, `pi-stderr` and Claude's `agent_error`) are held by fixtures alone. It
+is closed by the rule this record makes for
 answers: "What the gateway builds is a record with no other properties. What it copies
 whole from a library file … is an open object" (here, what Pi sends is forwarded open);
 and "a field added to a closed answer is a change the compatibility policy classes, not
