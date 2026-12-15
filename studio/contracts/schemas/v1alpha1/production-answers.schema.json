@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/production-answers.schema.json",
   "title": "What the gateway answers about a unit's stages",
-  "description": "What the gateway answers about where a unit's stages stand, what happens at a gate and which take counts (ADR-0063, #195): `GET …/episodes/:episode/status`, `POST …/stages/:stage/approve` and `…/reject`, `GET …/takes` and `POST …/stages/:stage/select`, and how they refuse when the runtime's execution service does. The stages, outcomes and takes are the runtime's (`studio/runtime/src/execution/types.ts`), passed on as they are; each is closed, so a field the runtime adds is added here, and the gateway's tests, which hold the routes' answers to these definitions, say when it is not. The journal's records of the same facts are execution-event.schema.json and gate-review.schema.json. Like the library's answers, these carry no `apiVersion` or `kind`.",
+  "description": "What the gateway answers about where a unit's stages stand, what happens at a gate and which take counts (ADR-0063, #195): `GET …/episodes/:episode/status`, `POST …/stages/:stage/claim` and `…/complete`, `POST …/stages/:stage/approve` and `…/reject`, `GET …/takes` and `POST …/stages/:stage/select`, and how they refuse when the runtime's execution service does. A request the gateway refuses before the service is asked (a body its schema does not take, a `reviewOf` not of its form, no credential) is answered in the gateway's own error envelope, which has no schema here (#186). The stages, outcomes and takes are the runtime's (`studio/runtime/src/execution/types.ts`), passed on as they are; each is closed, so a field the runtime adds is added here, and the gateway's tests, which hold the routes' answers to these definitions, say when it is not. The journal's records of the same facts are execution-event.schema.json and gate-review.schema.json. Like the library's answers, these carry no `apiVersion` or `kind`.",
   "$defs": {
     "UnitRef": {
       "type": "object",
@@ -32,6 +32,11 @@
       "description": "Why a call ended the way it did."
     },
     "Sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "ReviewOf": {
+      "type": "string",
+      "pattern": "^[0-9]+:[0-9a-f]{64}$",
+      "description": "What a review of a stage is about (#215): its take's attempt and the digest of its files, `<attempt>:<64 hex digits>`, sent back as `reviewOf` with a decision. A decision with a `reviewOf` of another form is refused 400 `VALIDATION`."
+    },
     "TakeDriftEntry": {
       "type": "object",
       "additionalProperties": false,
@@ -58,7 +63,10 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["stageId", "name", "status", "attempts", "outputArtifacts", "lease", "dependenciesMet", "state", "dependsOn", "produces"],
-      "description": "One stage's place in the unit.",
+      "description": "One stage's place in the unit. Only a stage in `awaiting_review` carries a `reviewOf` (#215).",
+      "dependentSchemas": {
+        "reviewOf": { "properties": { "state": { "const": "awaiting_review" } } }
+      },
       "properties": {
         "stageId": { "type": "string", "minLength": 1 },
         "name": { "type": "string" },
@@ -73,7 +81,8 @@
             "state": { "enum": ["none", "live", "expired"] },
             "holder": { "type": "string" },
             "expiresAt": { "type": "string", "format": "date-time" },
-            "forAgent": { "const": true, "description": "The operator took the stage for the agent (#216)." }
+            "forAgent": { "const": true, "description": "The operator took the stage for the agent (#216); `expiresAt` is then when that claim lapses." },
+            "leaseId": { "type": "string", "minLength": 1, "description": "The open claim's id, in the operator's status only (#216): what completes the claim or gives it back. Never in the agent's." }
           }
         },
         "dependenciesMet": { "type": "boolean" },
@@ -82,7 +91,7 @@
         "stateReasonCode": { "$ref": "#/$defs/StageReasonCode" },
         "attended": { "const": true, "description": "The stage declares `autopilot: false`: a person has to take it." },
         "claimKind": { "$ref": "#/$defs/ClaimKind" },
-        "reviewOf": { "type": "string", "minLength": 1, "description": "What a review of the stage is about now (#215): sent back as `reviewOf` with a decision." },
+        "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "What a review of the stage is about now (#215), on a stage in `awaiting_review` whose take's files can all be read; absent otherwise." },
         "dependsOn": { "type": "array", "items": { "type": "string" } },
         "produces": { "type": "array", "items": { "type": "string" }, "description": "The labels the manifest says the stage writes." },
         "gaps": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "What the stage's history is missing, a sentence each; absent when nothing is." },
@@ -119,21 +128,21 @@
         "reason": { "type": "string", "description": "Why, a sentence to show." },
         "reasonCode": { "$ref": "#/$defs/StageReasonCode" },
         "claimKind": { "$ref": "#/$defs/ClaimKind" },
-        "reviewOf": { "type": "string", "minLength": 1 },
+        "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "On a decision refused as `changed`: what a review of the stage is about now." },
         "outputs": { "type": "array", "items": { "type": "string" } },
         "attemptNumber": { "type": "integer", "minimum": 1 },
         "leaseId": { "type": "string", "minLength": 1 },
         "expiresAt": { "type": "string", "format": "date-time" },
-        "forAgent": { "const": true },
+        "forAgent": { "const": true, "description": "On `claimed` and `would-run`: the claim is the one the operator took for the agent (#216)." },
         "durationMs": { "type": "number", "minimum": 0 },
-        "dryRun": { "type": "boolean" }
+        "dryRun": { "type": "boolean", "description": "True when this was a dry run: nothing was leased, dispatched or written (the agent's dry run of a stage held for it says so too, #216)." }
       }
     },
     "OutcomeAnswer": {
       "type": "object",
       "additionalProperties": false,
       "required": ["ok", "outcome"],
-      "description": "`POST …/stages/:stage/approve`, `…/reject` and `…/select`: the service's outcome. A decision about a stage no longer as it was shown is refused `409 CONFLICT` in the gateway's error envelope instead (#215).",
+      "description": "`POST …/stages/:stage/claim`, `…/complete`, `…/approve`, `…/reject` and `…/select`: the service's outcome, a refusal of the stage included (`blocked` with its `reasonCode`: `attendance`, `operator`, `holder`, …). A decision about a stage no longer as it was shown is refused `409 CONFLICT`, and one whose `reviewOf` is not of its form `400 VALIDATION`, in the gateway's error envelope instead (#215).",
       "properties": {
         "ok": { "const": true },
         "outcome": { "$ref": "#/$defs/StageOutcome" }
@@ -185,7 +194,7 @@
         "candidates": { "type": "array", "items": { "$ref": "#/$defs/CandidateReport" } },
         "drifted": { "type": "array", "items": { "type": "string" }, "description": "The selected take's files not as recorded; `drift` says how each is not." },
         "drift": { "type": "array", "items": { "$ref": "#/$defs/TakeDriftEntry" } },
-        "reviewOf": { "type": "string", "minLength": 1 }
+        "reviewOf": { "$ref": "#/$defs/ReviewOf" }
       }
     },
     "TakesAnswer": {
@@ -206,7 +215,7 @@
       "required": ["code", "message"],
       "description": "Why the runtime's execution service refused.",
       "properties": {
-        "code": { "enum": ["PIPELINE_UNRESOLVED", "JOURNAL_UNREADABLE", "REPLAY_INVALID", "STAGE_UNKNOWN", "MODE_UNSUPPORTED", "EVIDENCE_UNREADABLE"] },
+        "code": { "enum": ["PIPELINE_UNRESOLVED", "JOURNAL_UNREADABLE", "REPLAY_INVALID", "STAGE_UNKNOWN", "MODE_UNSUPPORTED", "EVIDENCE_UNREADABLE", "INPUT_INVALID"], "description": "`INPUT_INVALID`: a value not of the form it must have; a decision answers it 400 `VALIDATION` in the gateway's envelope instead (#215)." },
         "message": { "type": "string", "minLength": 1 },
         "partialOutcomes": { "type": "array", "items": { "$ref": "#/$defs/StageOutcome" }, "description": "What ran before a hard error stopped a rerun partway." }
       }

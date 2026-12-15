@@ -20,6 +20,8 @@ export type OutcomeStatus = "completed" | "requested" | "approved" | "rejected" 
 
 export type Sha256 = string;
 
+export type ReviewOf = string;
+
 export interface TakeDriftEntry {
   /** Relative to the unit's folder. */
   path: string;
@@ -48,8 +50,10 @@ export interface StageStatusReport {
     state: "none" | "live" | "expired";
     holder?: string;
     expiresAt?: string;
-    /** The operator took the stage for the agent (#216). */
+    /** The operator took the stage for the agent (#216); `expiresAt` is then when that claim lapses. */
     forAgent?: true;
+    /** The open claim's id, in the operator's status only (#216): what completes the claim or gives it back. Never in the agent's. */
+    leaseId?: string;
   };
   dependenciesMet: boolean;
   state: StageState;
@@ -59,8 +63,8 @@ export interface StageStatusReport {
   /** The stage declares `autopilot: false`: a person has to take it. */
   attended?: true;
   claimKind?: ClaimKind;
-  /** What a review of the stage is about now (#215): sent back as `reviewOf` with a decision. */
-  reviewOf?: string;
+  /** What a review of the stage is about now (#215), on a stage in `awaiting_review` whose take's files can all be read; absent otherwise. */
+  reviewOf?: ReviewOf;
   dependsOn: string[];
   /** The labels the manifest says the stage writes. */
   produces: string[];
@@ -87,13 +91,16 @@ export interface StageOutcome {
   reason?: string;
   reasonCode?: StageReasonCode;
   claimKind?: ClaimKind;
-  reviewOf?: string;
+  /** On a decision refused as `changed`: what a review of the stage is about now. */
+  reviewOf?: ReviewOf;
   outputs: string[];
   attemptNumber?: number;
   leaseId?: string;
   expiresAt?: string;
+  /** On `claimed` and `would-run`: the claim is the one the operator took for the agent (#216). */
   forAgent?: true;
   durationMs: number;
+  /** True when this was a dry run: nothing was leased, dispatched or written (the agent's dry run of a stage held for it says so too, #216). */
   dryRun?: boolean;
 }
 
@@ -131,7 +138,7 @@ export interface StageTakesReport {
   /** The selected take's files not as recorded; `drift` says how each is not. */
   drifted: string[];
   drift: TakeDriftEntry[];
-  reviewOf?: string;
+  reviewOf?: ReviewOf;
 }
 
 export interface TakesAnswer {
@@ -142,7 +149,8 @@ export interface TakesAnswer {
 }
 
 export interface ExecutionError {
-  code: "PIPELINE_UNRESOLVED" | "JOURNAL_UNREADABLE" | "REPLAY_INVALID" | "STAGE_UNKNOWN" | "MODE_UNSUPPORTED" | "EVIDENCE_UNREADABLE";
+  /** `INPUT_INVALID`: a value not of the form it must have; a decision answers it 400 `VALIDATION` in the gateway's envelope instead (#215). */
+  code: "PIPELINE_UNRESOLVED" | "JOURNAL_UNREADABLE" | "REPLAY_INVALID" | "STAGE_UNKNOWN" | "MODE_UNSUPPORTED" | "EVIDENCE_UNREADABLE" | "INPUT_INVALID";
   message: string;
   /** What ran before a hard error stopped a rerun partway. */
   partialOutcomes?: StageOutcome[];

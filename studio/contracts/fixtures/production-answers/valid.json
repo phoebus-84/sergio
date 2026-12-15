@@ -75,9 +75,10 @@
             "outputArtifacts": [],
             "lease": {
               "state": "live",
-              "holder": "agent",
-              "expiresAt": "2026-08-01T10:10:00.000Z",
-              "forAgent": true
+              "holder": "operator",
+              "expiresAt": "2026-08-01T12:00:00.000Z",
+              "forAgent": true,
+              "leaseId": "lease-1"
             },
             "dependenciesMet": true,
             "state": "running",
@@ -362,9 +363,10 @@
       "outputArtifacts": [],
       "lease": {
         "state": "live",
-        "holder": "agent",
-        "expiresAt": "2026-08-01T10:10:00.000Z",
-        "forAgent": true
+        "holder": "operator",
+        "expiresAt": "2026-08-01T12:00:00.000Z",
+        "forAgent": true,
+        "leaseId": "lease-1"
       },
       "dependenciesMet": true,
       "state": "running",
@@ -457,6 +459,25 @@
       "status": "idle",
       "outputs": [],
       "durationMs": 0
+    },
+    {
+      "stageId": "art-direction",
+      "status": "blocked",
+      "reason": "the operator took art-direction for themselves: it is theirs to close",
+      "reasonCode": "holder",
+      "outputs": [],
+      "durationMs": 2
+    },
+    {
+      "stageId": "art-direction",
+      "status": "would-run",
+      "outputs": [],
+      "forAgent": true,
+      "dryRun": true,
+      "attemptNumber": 1,
+      "expiresAt": "2026-08-01T12:00:00.000Z",
+      "reason": "dry run: the operator took \"art-direction\" for the agent until 2026-08-01T12:00:00.000Z; a claim would be answered with that claim",
+      "durationMs": 1
     }
   ],
   "StageTakesReport": [
@@ -541,6 +562,10 @@
     {
       "code": "EVIDENCE_UNREADABLE",
       "message": "the episode's files could not be read"
+    },
+    {
+      "code": "INPUT_INVALID",
+      "message": "reviewOf \"garbage\" is not of the form <attempt>:<64 hex digits>"
     }
   ]
 }

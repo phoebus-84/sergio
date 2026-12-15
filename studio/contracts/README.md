@@ -44,7 +44,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `gateway-info.schema.json` | What the gateway is (`GET /`: its API's version, the release of Sergio and the contracts it runs with, the libraries it serves, its agent) and how its parts are (`GET /health`) (#185); `validateGatewayInfo` and `GATEWAY_INFO_ROUTES` in `src/gateway-info.mjs` |
 | `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196) or reads and changes a unit's manifest (#193), and how the film routes refuse; `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
-| `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
+| `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 
 ## The gateway's answers about the library
 
@@ -150,7 +150,8 @@ revision. An entry's `presentation` names the viewers and actions of
 
 `src/production-answers.mjs` (ADR-0063, #195) names the answer of each
 route about a unit's stages (`PRODUCTION_ROUTES`: `StatusAnswer`,
-`OutcomeAnswer`, `TakesAnswer`) and how they refuse when the runtime's
+`OutcomeAnswer` for a claim, a completion, a decision and a selection,
+`TakesAnswer`) and how they refuse when the runtime's
 execution service does (`ProductionRefusal`, `{ ok: false, error }` with the
 runtime's `ExecutionError`). `validateProductionAnswer(definition, doc)`
 holds a document to one of `PRODUCTION_DEFINITIONS`. The stages, outcomes and

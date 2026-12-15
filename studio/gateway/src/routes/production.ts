@@ -381,7 +381,7 @@ export function registerProductionRoutes(
       ...(forAgent ? { forAgent: true } : {}),
       ...(ttlMs !== undefined ? { ttlMs } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return outcome.ok ? { ok: true, outcome: outcome.value } satisfies OutcomeAnswer : { ok: false, error: outcome.error } satisfies ProductionRefusal;
   });
 
   // ── Complete a claimed stage ──────────────────────────────────────────────
@@ -480,7 +480,7 @@ export function registerProductionRoutes(
       // Who closes the claim (#216): the token's principal, never the body's.
       principal: request.principal ?? "agent",
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return outcome.ok ? { ok: true, outcome: outcome.value } satisfies OutcomeAnswer : { ok: false, error: outcome.error } satisfies ProductionRefusal;
   });
 
   // ── Execute full pipeline ─────────────────────────────────────────────────

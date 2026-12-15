@@ -13,6 +13,8 @@ test("each route about a unit's stages names the answer it gives (#195)", () => 
   const unit = "/api/channels/:channel/series/:series/episodes/:episode";
   assert.deepEqual(PRODUCTION_ROUTES, {
     [`GET ${unit}/status`]: "StatusAnswer",
+    [`POST ${unit}/stages/:stage/claim`]: "OutcomeAnswer",
+    [`POST ${unit}/stages/:stage/complete`]: "OutcomeAnswer",
     [`POST ${unit}/stages/:stage/approve`]: "OutcomeAnswer",
     [`POST ${unit}/stages/:stage/reject`]: "OutcomeAnswer",
     [`GET ${unit}/takes`]: "TakesAnswer",

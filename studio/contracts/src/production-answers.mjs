@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // What the gateway answers about a unit's stages (ADR-0063, #195)
 // ---------------------------------------------------------------------------
-// Where a unit's stages stand, what a gate's decision did and which take
-// counts: the answers of the production routes the runtime's execution
+// Where a unit's stages stand, what a claim of one and a gate's decision did,
+// and which take counts: the answers of the production routes the runtime's execution
 // service stands behind, and how they refuse when it does. The gateway's
 // tests hold its answers to these definitions (the status route has no
 // Fastify response schema, on purpose: one would strip what it does not
@@ -19,6 +19,8 @@ const UNIT = "/api/channels/:channel/series/:series/episodes/:episode";
 /** Each route's answer, by the definition of production-answers.schema.json that describes it. */
 export const PRODUCTION_ROUTES = Object.freeze({
   [`GET ${UNIT}/status`]: "StatusAnswer",
+  [`POST ${UNIT}/stages/:stage/claim`]: "OutcomeAnswer",
+  [`POST ${UNIT}/stages/:stage/complete`]: "OutcomeAnswer",
   [`POST ${UNIT}/stages/:stage/approve`]: "OutcomeAnswer",
   [`POST ${UNIT}/stages/:stage/reject`]: "OutcomeAnswer",
   [`GET ${UNIT}/takes`]: "TakesAnswer",

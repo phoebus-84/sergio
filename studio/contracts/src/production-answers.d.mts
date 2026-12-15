@@ -8,6 +8,8 @@ export type ProductionDefinition =
 /** Each route's answer, by the definition of production-answers.schema.json that describes it. */
 export declare const PRODUCTION_ROUTES: Readonly<{
   "GET /api/channels/:channel/series/:series/episodes/:episode/status": "StatusAnswer";
+  "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/claim": "OutcomeAnswer";
+  "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/complete": "OutcomeAnswer";
   "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/approve": "OutcomeAnswer";
   "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/reject": "OutcomeAnswer";
   "GET /api/channels/:channel/series/:series/episodes/:episode/takes": "TakesAnswer";

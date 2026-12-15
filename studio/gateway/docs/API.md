@@ -419,16 +419,21 @@ A unit's stages are read and moved under
 `/api/channels/:channel/series/:series/episodes/:episode` (a film's unit with
 `_` for a level itself): `GET …/status`, `…/journal`, `…/takes`, and `POST
 …/stages/:stage/claim`, `…/complete`, `…/approve`, `…/reject`, `…/select`,
-`…/execute`. The answers of `GET …/status`, `…/approve`, `…/reject`, `GET
-…/takes` and `…/select` are definitions of `production-answers.schema.json`
-(#195), named for each route in `PRODUCTION_ROUTES` of
-`@studio/contracts/src/production-answers.mjs`: `StatusAnswer`,
-`OutcomeAnswer` (a decision's and a selection's) and `TakesAnswer`. When the
-runtime's service refuses, each answers `200 { ok: false, error }`,
-`ProductionRefusal`, `error` the runtime's `ExecutionError` (`code`,
-`message`) rather than the gateway's envelope (#186). The stages, outcomes
-and takes are closed: a field the runtime adds goes into the schema with it.
-The other routes' answers have no schema yet.
+`…/execute`. The answers of `GET …/status`, `…/claim`, `…/complete`,
+`…/approve`, `…/reject`, `GET …/takes` and `…/select` are definitions of
+`production-answers.schema.json` (#195), named for each route in
+`PRODUCTION_ROUTES` of `@studio/contracts/src/production-answers.mjs`:
+`StatusAnswer`, `OutcomeAnswer` (a claim's, a completion's, a decision's and
+a selection's) and `TakesAnswer`, as the operator and the agent are each
+answered: the operator's status names an open claim's `lease.leaseId`, the
+agent's never does. When the runtime's service refuses, each answers `200 {
+ok: false, error }`, `ProductionRefusal`, `error` the runtime's
+`ExecutionError` (`code`, `message`). A request the gateway refuses before
+the service decides (a body its schema does not take, a `reviewOf` not of its
+form: `400 VALIDATION`; a stale one: `409 CONFLICT`; no credential) is
+answered in the gateway's envelope, which has no schema yet (#186). The
+stages, outcomes and takes are closed: a field the runtime adds goes into
+the schema with it. The other routes' answers have no schema yet.
 
 `GET …/status` answers `{ ok, data: { pipeline, source, stages } }`, each
 stage as a claim by the caller would see it (#218): with the operator's key, a
