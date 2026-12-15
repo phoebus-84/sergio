@@ -19,7 +19,9 @@ import type { FastifyBaseLogger, FastifyRequest } from "fastify";
 import { appendJournalEvent, type JournalEventType } from "@studio/contracts/src/journal.mjs";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import type { CutChangedData, FileChangedData, ManifestChangedData, Origin } from "@studio/contracts/bindings/ts/journal-event.ts";
+import { join, relative, sep } from "node:path";
 import { unitFolder, type UnitRef } from "../agent/session-record.js";
+import { unitContaining } from "../events/production-watch.js";
 
 export type { CutChangedData, FileChangedData, ManifestChangedData, Origin };
 
@@ -67,6 +69,12 @@ type EditLine =
  */
 export async function journalEdit(root: string, ref: UnitRef, line: EditLine, log?: Pick<FastifyBaseLogger, "warn">): Promise<boolean> {
   const dir = unitFolder(root, ref);
+  // A unit's journal folder changed through the file routes says nothing of
+  // itself: a line about it would be written into the journal it replaced,
+  // and offered an undo that could never hold.
+  if (dir && line.type === "file-changed" && [line.data.path, line.data.to].some((path) => path !== undefined && inAJournal(root, join(dir, path)))) {
+    return false;
+  }
   const what = `${line.type} of ${ref.channel}/${ref.series}/${ref.episode}`;
   if (!dir) {
     log?.warn(`the ${what} was not journaled: the unit's folder is gone`);
@@ -85,4 +93,15 @@ export async function journalEdit(root: string, ref: UnitRef, line: EditLine, lo
     log?.warn(`the ${what} was not journaled, the line was refused: ${error instanceof Error ? error.message : String(error)}`);
     return false;
   }
+}
+
+/** Whether a path of the library is in a unit's journal folder (`<unit>/journal/…`), or is that folder. */
+export function inAJournal(root: string, absolute: string): boolean {
+  const rel = relative(root, absolute);
+  if (rel.startsWith("..")) return false;
+  const unit = unitContaining(root, rel);
+  const folder = unit ? unitFolder(root, unit) : null;
+  if (!folder) return false;
+  const inside = relative(folder, absolute).split(sep);
+  return inside[0] === "journal";
 }

@@ -225,6 +225,33 @@ describe("a file changed through the gateway is journaled in the unit whose fold
     expect((await edits("episode")).map((line) => line.data.path)).toEqual(["brief.md"]);
   });
 
+  it("says nothing of a unit's journal folder changed through the file routes, and goes on saying the rest", async () => {
+    const { app, edits, journal } = await gateway();
+    const at = (path: string) => `${SHOT_LEVEL}${path}`;
+    const FILM_LEVEL = "/api/channels/tide/series/_/episodes/_";
+    const lines = (await journal("shot")).length;
+    // The shot's journal rewritten through its own level, a note made beside it, and the journal through the film's level.
+    const current = await app.inject({ method: "GET", url: at("/files?path=journal/events.jsonl") });
+    expect(current.statusCode, current.body).toBe(200);
+    const text = current.json().content as string;
+    const own = await app.inject({ method: "PUT", url: at("/files"), headers: OPERATOR, payload: { path: "journal/events.jsonl", content: text, expectedRevision: current.json().revision } });
+    expect(own.statusCode, own.body).toBe(200);
+    const note = await app.inject({ method: "POST", url: at("/files"), headers: OPERATOR, payload: { path: "journal/notes.md", content: "a note\n" } });
+    expect(note.statusCode, note.body).toBe(201);
+    const moved = await app.inject({ method: "POST", url: at("/move"), payload: { from: "journal/notes.md", to: "notes.md" } });
+    expect(moved.statusCode, moved.body).toBe(200);
+    const film = await app.inject({ method: "PUT", url: `${FILM_LEVEL}/file/scenes/010-shore/shots/010-sky/journal/notes.md`, headers: OPERATOR, payload: { content: "again\n" } });
+    expect(film.statusCode, film.body).toBe(200);
+    const gone = await app.inject({ method: "DELETE", url: at("/files?path=journal/notes.md") });
+    expect(gone.statusCode, gone.body).toBe(200);
+    expect((await journal("shot")).length).toBe(lines);
+    expect(await edits("film")).toEqual([]);
+    // A folder named journal that is no unit's journal is a file like any other.
+    const other = await app.inject({ method: "POST", url: at("/files"), headers: OPERATOR, payload: { path: "artifacts/journal/notes.md", content: "kept\n" } });
+    expect(other.statusCode, other.body).toBe(201);
+    expect((await edits("shot")).map((line) => line.data.path)).toEqual(["artifacts/journal/notes.md"]);
+  });
+
   it("keeps a file written and answers as it would when its line cannot be appended", async () => {
     const { app, folderOf, logs } = await gateway();
     await rm(join(folderOf("shot"), "journal", "events.jsonl"));

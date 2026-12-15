@@ -58,7 +58,11 @@ the unit it changed, once it is made: `cut-changed`, `file-changed` or
   journal with no stages to explain. Their changes are said on the event stream
   (`file-changed`) and nowhere else. A file of a shot written through the film's route
   is the film's line, with its path from the film's folder: it is where its earlier
-  content is kept, and where a restore of it is asked.
+  content is kept, and where a restore of it is asked. A change of a unit's own journal
+  folder (`journal/…`, any unit's, through any level) writes no line: the line would go
+  into the journal the change just replaced, and its undo could never hold. That the
+  file routes let a client rewrite a journal at all is older than this record and left
+  as it is.
 - **Two kinds listed and never written are no longer written.** `comment-added`: a
   review thread's comments are its own file (`reviews/<id>.json`), and copying each
   into the journal would be a second record of one fact that can disagree with the

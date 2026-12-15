@@ -386,8 +386,9 @@ routes and `…/file/*` appends a `file-changed` line to that unit's journal
 move, `revision` when a text was written, `previous` (the id of the earlier
 content kept, which `{level}/revisions/restore` takes; null when none was),
 `restored`, and `origin`. A channel's and a series' own files have no
-journal. The line never fails the change: one that cannot be appended is
-said in the gateway's log.
+journal, and a change of a unit's own `journal/` folder writes no line (it
+would go into the journal it replaced). The line never fails the change:
+one that cannot be appended is said in the gateway's log.
 
 Each answer below, and an episode's assets', is a definition of
 `level-files.schema.json`, named for its route in `LEVEL_FILES_ROUTES` of
