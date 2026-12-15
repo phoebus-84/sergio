@@ -144,6 +144,15 @@ export interface ReviewInput {
   principal: Principal;
   /** Required for a rejection. */
   note?: string;
+  /**
+   * What the caller was shown and decides about (#215): the `reviewOf` the
+   * status or the takes' listing gave. The decision is recorded only when it
+   * is what the service is about to sign, compared under the stage's lock;
+   * otherwise nothing is written and the outcome is `blocked`, `changed`,
+   * with what is there now. Omitted, the decision is made on the files as
+   * they are, as before, and its record says `reviewOf: null`.
+   */
+  reviewOf?: string;
 }
 
 /** Why a call ended the way it did. */
@@ -210,6 +219,11 @@ export interface StageOutcome {
   reasonCode?: StageReasonCode;
   /** On `would-run` and `claimed`: what the claim is, a first run, a retry or a rerun (#235). */
   claimKind?: ClaimKind;
+  /**
+   * On a decision refused as `changed` (#215): what a review of the stage is
+   * about now, to show and send back. `attemptNumber` is then its take's.
+   */
+  reviewOf?: string;
   outputs: string[];
   attemptNumber?: number;
   leaseId?: string;
@@ -304,10 +318,12 @@ export type StageState =
  *   allows, and no further attempt is granted (#235).
  * - `operator`: an outcome's alone: what was asked is the operator's to do,
  *   and the caller is not the operator (#210: the rejection of a human gate).
+ * - `changed`: a decision's alone (#215): what it says it is about is not
+ *   what is there now; nothing was recorded.
  */
 export type StageReasonCode =
   | "dependencies" | "attendance" | "review" | "budget" | "stale" | "completed" | "retry-limit"
-  | "operator";
+  | "operator" | "changed";
 
 /**
  * What a claim of a stage would be, if it is taken (#235): its first run, a
@@ -362,6 +378,14 @@ export interface StageStatusReport {
    * `state`'s, and why not `stateReasonCode`'s.
    */
   claimKind?: ClaimKind;
+  /**
+   * What a review of this stage is about now (#215): its take's attempt and
+   * the digest of its files, as one opaque value a decision sends back. On a
+   * completed stage that declares a review; absent when a file of its take
+   * is missing, and for a take from before candidates were kept (`takes()`
+   * gives that one).
+   */
+  reviewOf?: string;
   /** The stage ids this stage is built on, as the manifest declares them. */
   dependsOn: string[];
   /**
@@ -458,6 +482,12 @@ export interface StageTakesReport {
   drifted: string[];
   /** The same files, each with what is wrong with it: `changed` or `missing` (#232). */
   drift: TakeDriftEntry[];
+  /**
+   * What a review of the stage is about now (#215), as `status()` names it:
+   * for a stage that declares a review and has a take whose files can all be
+   * read. Absent otherwise.
+   */
+  reviewOf?: string;
 }
 
 export interface EpisodeTakes {

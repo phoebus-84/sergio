@@ -20,8 +20,8 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH, appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { deriveExecutionState, leaseState } from "@studio/contracts/src/execution-state.mjs";
-import type { StageAttempt } from "@studio/contracts/src/execution-state.mjs";
-import { buildGateReview, hashArtifacts, REVIEW_EVENT_FOR } from "@studio/contracts/src/gate-review.mjs";
+import type { StageAttempt, StageInstance } from "@studio/contracts/src/execution-state.mjs";
+import { buildGateReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR } from "@studio/contracts/src/gate-review.mjs";
 import { signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
 import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
@@ -123,6 +123,36 @@ function staleReasonOf(events: readonly JournalEvent[], id: string, pinned: Map<
 
 /** How long `select()` holds a stage's lock: enough to verify and copy a large take. */
 const SELECT_LOCK_TTL_MS = 10 * 60_000;
+
+/**
+ * How long `review()` holds a stage's lock: it hashes the take's files under
+ * it (#215), and a take can be a rendered video.
+ */
+const REVIEW_LOCK_TTL_MS = SELECT_LOCK_TTL_MS;
+
+/**
+ * What a review of a take is about now (#215), from the digests its record
+ * holds and the drift found in its files: a changed file is hashed again, so
+ * the value names the bytes there now. Null when a file cannot be read: no
+ * decision can be signed on it. Cheap where nothing drifted, which is what
+ * lets the polled `status` say it.
+ */
+async function reviewOfNow(
+  episodeDir: string, take: { attemptNumber: number; outputs: ArtifactHash[] }, drift: { path: string; kind: string }[],
+): Promise<string | null> {
+  if (drift.some((d) => d.kind === "missing")) return null;
+  let files = take.outputs;
+  const changed = drift.map((d) => d.path);
+  if (changed.length > 0) {
+    try {
+      const fresh = new Map((await hashArtifacts(episodeDir, changed)).map((f) => [f.path, f.sha256]));
+      files = take.outputs.map((o) => ({ path: o.path, sha256: fresh.get(o.path) ?? o.sha256 }));
+    } catch {
+      return null;
+    }
+  }
+  return reviewOfTake(take.attemptNumber, files);
+}
 
 export class ExecutionService {
   constructor(private readonly options: ExecutionServiceOptions) {}
@@ -421,6 +451,12 @@ export class ExecutionService {
 
       const take = takes.get(stage.definition.id)!.selected;
       const drift = take?.outputs ? await quickDriftOf(episodeDir, take.outputs, new Date(take.at)) : [];
+      // What a decision about it would be about (#215), for a stage a person
+      // or the agent decides on. A file the quick reading missed is caught by
+      // `review()`, which hashes every one: the worst it costs is a conflict.
+      const reviewOf = instance.status === "completed" && stage.definition.gates.review !== "none" && take?.outputs
+        ? await reviewOfNow(episodeDir, { attemptNumber: take.attemptNumber, outputs: take.outputs }, drift)
+        : null;
       const claimKind = claimKindOf(instance);
       const gaps = instance.attempts
         .filter((a) => a.startRecorded === false)
@@ -446,6 +482,7 @@ export class ExecutionService {
         ...(stateReason && stateReasonCode ? { stateReasonCode } : {}),
         ...(stage.definition.gates.autopilot ? {} : { attended: true as const }),
         ...(claimKind ? { claimKind } : {}),
+        ...(reviewOf ? { reviewOf } : {}),
         ...(take ? {
           take: {
             attemptNumber: take.attemptNumber, origin: take.origin, locked: take.locked,
@@ -1530,39 +1567,6 @@ export class ExecutionService {
       });
     }
 
-    const episodeDir = this.episodeDir(ref);
-    const events = await this.readJournal(episodeDir);
-    if (!events.ok) return events;
-    let derived;
-    try {
-      derived = deriveExecutionState(events.value, resolved.value.stages.map((s) => s.definition.id), this.now());
-    } catch (e) {
-      return err({ code: "REPLAY_INVALID", message: `Journal and pipeline disagree: ${e instanceof Error ? e.message : String(e)}` });
-    }
-    const instance = derived.get(stageId)!;
-    if (instance.status !== "completed") {
-      return blocked(`"${stageId}" has not completed, so there is nothing to review`);
-    }
-    if (instance.outputArtifacts.length === 0) {
-      return blocked(`"${stageId}" recorded no outputs, and a decision about nothing cannot be invalidated by anything`);
-    }
-
-    // The selected take's files, not whatever the latest attempt reported:
-    // an attempt kept beside an operator's locked take is not what the stage
-    // stands on (avg-qr4.6). A completion from before candidates were kept
-    // has only the paths it reported.
-    const selected = deriveTakes(events.value, resolved.value.stages.map((s) => s.definition.id), {
-      key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
-    }).get(stageId)!.selected;
-    const reviewed = selected?.outputs ? selected.paths : instance.outputArtifacts;
-
-    let outputs;
-    try {
-      outputs = await hashArtifacts(episodeDir, reviewed);
-    } catch (e) {
-      return blocked(`"${stageId}" cannot be reviewed: ${e instanceof Error ? e.message : String(e)}`);
-    }
-
     // Only an approval reaches here as an agent's decision on a human gate: its rejection was refused above.
     const asAgentOnHumanGate = input.principal !== "operator" && level === "human" && input.decision === "approved";
     const decision = asAgentOnHumanGate ? "requested" : input.decision;
@@ -1571,32 +1575,82 @@ export class ExecutionService {
       return blocked(`no operator key is configured to sign with, so a human decision about "${stageId}" cannot be recorded`);
     }
 
-    let record;
-    try {
-      record = buildGateReview({
-        stageId, decision,
-        origin,
-        actor: "runtime",
-        binding: { planHash: planHashOf(stage.definition), outputs },
-        // Signed with the decision (avg-qr4.3 final review), so the receipt
-        // cannot be carried into a sibling episode that shares its plan.
-        episode: episodeSlug(ref),
-        ...(input.note !== undefined ? { note: input.note } : {}),
-      });
-    } catch (e) {
-      return blocked(e instanceof Error ? e.message : String(e));
-    }
-    if (decision !== "requested" && origin === "human") record = signReceipt(record, this.options.operatorKey!);
+    const episodeDir = this.episodeDir(ref);
+    const stageIds = resolved.value.stages.map((s) => s.definition.id);
+    /** The journal replayed and the stage's instance in it, or the answer that there is nothing to decide. */
+    const read = async (): Promise<
+      { events: JournalEvent[]; instance: StageInstance } | { answer: Result<StageOutcome, ExecutionError> }
+    > => {
+      const events = await this.readJournal(episodeDir);
+      if (!events.ok) return { answer: events };
+      let derived;
+      try {
+        derived = deriveExecutionState(events.value, stageIds, this.now());
+      } catch (e) {
+        return { answer: err({ code: "REPLAY_INVALID", message: `Journal and pipeline disagree: ${e instanceof Error ? e.message : String(e)}` }) };
+      }
+      const instance = derived.get(stageId)!;
+      if (instance.status !== "completed") {
+        return { answer: blocked(`"${stageId}" has not completed, so there is nothing to review`) };
+      }
+      if (instance.outputArtifacts.length === 0) {
+        return { answer: blocked(`"${stageId}" recorded no outputs, and a decision about nothing cannot be invalidated by anything`) };
+      }
+      return { events: events.value, instance };
+    };
+
+    // Asked before the lock, so a stage that runs is refused as not completed
+    // rather than as held, and asked again under it.
+    const first = await read();
+    if ("answer" in first) return first.answer;
 
     // Under the stage's own lock, so a decision cannot interleave with a
     // re-run of the stage it is about. A live lease means the stage is
-    // running, and `instance.status` above has already refused that; the lock
-    // closes the window between that read and this write.
+    // running, and the reading above has already refused that; the lock
+    // closes the window between that reading and this write. The journal is
+    // read again under it, and the take's files hashed under it (#215): what
+    // is compared with what the caller was shown is what is signed.
     const lock = this.lock(episodeDir);
-    const lease = await lock.acquire(`stage:${stageId}`, 30_000);
+    const lease = await lock.acquire(`stage:${stageId}`, REVIEW_LOCK_TTL_MS);
     if (!lease.ok) return blocked(`"${stageId}" is held by a run; try again when it finishes`);
     let written;
+    let instance: StageInstance;
     try {
+      const fresh = await read();
+      if ("answer" in fresh) return fresh.answer;
+      instance = fresh.instance;
+
+      // The selected take's files, not whatever the latest attempt reported:
+      // an attempt kept beside an operator's locked take is not what the stage
+      // stands on (avg-qr4.6). A completion from before candidates were kept
+      // has only the paths it reported.
+      const selected = deriveTakes(fresh.events, stageIds, {
+        key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
+      }).get(stageId)!.selected;
+      const reviewed = selected?.outputs ? selected.paths : instance.outputArtifacts;
+      const attemptNumber = selected?.attemptNumber
+        ?? instance.attempts.filter((a) => a.outcome === "success").at(-1)?.number ?? 0;
+
+      let outputs;
+      try {
+        outputs = await hashArtifacts(episodeDir, reviewed);
+      } catch (e) {
+        return blocked(`"${stageId}" cannot be reviewed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+
+      // #215: what the caller was shown, against what would be signed. A
+      // decision about other bytes, or another take, writes nothing.
+      const now = reviewOfTake(attemptNumber, outputs);
+      if (input.reviewOf !== undefined && input.reviewOf !== now) {
+        return ok({
+          stageId, status: "blocked", reasonCode: "changed", reviewOf: now, attemptNumber,
+          outputs: [], durationMs: Date.now() - startedAt,
+          reason:
+            `"${stageId}" changed since it was shown: its take is attempt ${attemptNumber}, ` +
+            `and its files are not the ones the decision names; nothing was recorded: look at it again`,
+        });
+      }
+
       // avg-qr4.3 final review, I5: an agent's request used to land after
       // the operator's signed grant, and the gate governs by the LAST review
       // event — so Pi asking for a review cancelled a current human approval.
@@ -1620,6 +1674,27 @@ export class ExecutionService {
           });
         }
       }
+
+      let record;
+      try {
+        record = buildGateReview({
+          stageId, decision,
+          origin,
+          actor: "runtime",
+          binding: { planHash: planHashOf(stage.definition), outputs },
+          // Signed with the decision (avg-qr4.3 final review), so the receipt
+          // cannot be carried into a sibling episode that shares its plan.
+          episode: episodeSlug(ref),
+          ...(input.note !== undefined ? { note: input.note } : {}),
+          // A decision says what it was about, or that its caller said
+          // nothing (#215); signed with it. A request decides nothing.
+          ...(decision !== "requested" ? { reviewOf: input.reviewOf ?? null } : {}),
+        });
+      } catch (e) {
+        return blocked(e instanceof Error ? e.message : String(e));
+      }
+      if (decision !== "requested" && origin === "human") record = signReceipt(record, this.options.operatorKey!);
+
       written = await appendJournalEvent(episodeDir, {
         type: REVIEW_EVENT_FOR[decision], actor: "runtime", episode: ref, data: { ...record },
       });
@@ -1895,6 +1970,17 @@ export class ExecutionService {
       const entry = takes.get(stage.definition.id)!;
       const selected = entry.selected;
       const drift = selected?.outputs ? await driftOf(episodeDir, selected.outputs) : [];
+      // What a decision about it would be about (#215), as `status()` says it;
+      // for a take from before candidates were kept, from its files hashed now.
+      let reviewOf: string | null = null;
+      if (selected && stage.definition.gates.review !== "none") {
+        if (selected.outputs) {
+          reviewOf = await reviewOfNow(episodeDir, { attemptNumber: selected.attemptNumber, outputs: selected.outputs }, drift);
+        } else {
+          reviewOf = await hashArtifacts(episodeDir, selected.paths)
+            .then((files) => reviewOfTake(selected.attemptNumber, files), () => null);
+        }
+      }
       stages.push({
         stageId: entry.stageId,
         selected: selected
@@ -1910,6 +1996,7 @@ export class ExecutionService {
         // `drifted` as before, and `drift` with the kind of each (#232).
         drifted: drift.map((d) => d.path),
         drift,
+        ...(reviewOf ? { reviewOf } : {}),
       });
     }
     return ok({ ref, pipeline, stages });

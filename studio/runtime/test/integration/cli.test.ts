@@ -288,6 +288,32 @@ describe("vpr approve / vpr reject", () => {
     expect(await events(dir)).toEqual(before);
   });
 
+  // #215: a decision names what it is about; one about other bytes writes nothing.
+  it("vpr approve --review-of naming another take is refused with what is there now, and writes nothing", async () => {
+    const { root, dir } = await completedEpisode();
+    const keyFile = await operatorKeyFile(root);
+    const before = await events(dir);
+
+    const r = vpr(
+      ["approve", "childrens/fairy-tales/ep", "narration", "--review-of", `1:${"0".repeat(64)}`, "--library", root, "--json"],
+      { AVG_OPERATOR_KEY_FILE: keyFile },
+    );
+
+    expect(r.status).not.toBe(0);
+    const out = r.json() as { status: string; reasonCode: string; reviewOf: string; attemptNumber: number };
+    expect(out).toMatchObject({ status: "blocked", reasonCode: "changed", attemptNumber: 1 });
+    expect(out.reviewOf).toMatch(/^1:[0-9a-f]{64}$/);
+    expect(await events(dir)).toEqual(before);
+
+    // Sent back, what it said is there now is what gets approved.
+    const again = vpr(
+      ["approve", "childrens/fairy-tales/ep", "narration", "--review-of", out.reviewOf, "--library", root, "--json"],
+      { AVG_OPERATOR_KEY_FILE: keyFile },
+    );
+    expect(again.status).toBe(0);
+    expect(again.json()).toMatchObject({ status: "approved" });
+  });
+
   it("vpr reject without --note is a usage error and writes nothing", async () => {
     const { root, dir } = await completedEpisode();
     const keyFile = await operatorKeyFile(root);

@@ -771,6 +771,9 @@ async function cmdReview(ctx: CliContext, args: string[], decision: "approved" |
   const pathArg = args[0]!;
   const stageId = args[1]!;
   const note = flagValue(args, "--note");
+  // What the decision is about (#215): the `reviewOf` that `vpr status --json`
+  // showed. Optional; without it the decision is recorded as made without it.
+  const reviewOf = flagValue(args, "--review-of");
   if (decision === "rejected" && !note) {
     emit(ctx, { error: "vpr reject needs --note: a rejection nobody can act on is noise" });
     return EX_USAGE;
@@ -806,7 +809,9 @@ async function cmdReview(ctx: CliContext, args: string[], decision: "approved" |
   const { pipeline: pipelineName } = extractPipeline(args);
   const pipeline = pipelineFor(ctx, args, parsed, pipelineName);
   if (typeof pipeline === "number") return pipeline;
-  const out = await service.review(parsed, pipeline, stageId, { decision, principal: credential.principal, note });
+  const out = await service.review(parsed, pipeline, stageId, {
+    decision, principal: credential.principal, note, ...(reviewOf !== undefined ? { reviewOf } : {}),
+  });
   if (!out.ok) {
     emit(ctx, { error: out.error.message, code: out.error.code });
     return EX_RUNTIME;
@@ -816,6 +821,8 @@ async function cmdReview(ctx: CliContext, args: string[], decision: "approved" |
     message: o.reason ?? `Stage "${stageId}" ${o.status} for ${pathArg}`, path: pathArg, stageId, status: o.status,
     // A refusal's code (#210: an agent's rejection of a human gate is `operator`).
     ...(o.reasonCode ? { reasonCode: o.reasonCode } : {}),
+    // #215: what is there now, when the stage changed since it was shown.
+    ...(o.reasonCode === "changed" ? { reviewOf: o.reviewOf ?? null, attemptNumber: o.attemptNumber ?? null } : {}),
   });
   return o.status === decision ? EX_OK : EX_RUNTIME;
 }
@@ -1655,6 +1662,8 @@ const VALUE_FLAGS = new Set([
   "--source", "--used-by", "--path",
   // `reference`'s (avg-jao.6), and the notes `approve`, `reject` and `budget` take.
   "--note", "--reason",
+  // What `approve` and `reject` decide about (#215).
+  "--review-of",
   // `template release`'s (avg-dcf.6.10, avg-dcf.6.9).
   "--from", "--theme", "--compiler", "--validator",
   // `template fixture`'s (avg-d1x, phase 5).
@@ -2021,8 +2030,8 @@ const COMMANDS: Record<string, CliCommand> = {
   // to compute for it, so it plans like any other mode now — given `--stages`.
   rerun: { name: "rerun", description: "Plan targeted reruns: which stages re-run, which are preserved", usage: "vpr rerun <channel>/<series>/<episode> [--mode retry-current|rerun-selected|rerun-affected-downstream|full-rebuild] [--stages a,b] [--json] [--dry-run]", examples: ["vpr rerun my-channel/my-series/ep001 --mode full-rebuild"], run: cmdRerun },
   retry: { name: "retry", description: "Operator: grant one additional attempt after the retry cap, preserving history and gates", usage: "vpr retry <channel>/<series>/<episode> <stage-id> --after-attempt <n> --note <reason> [--json] [--dry-run]", examples: ["vpr retry my-channel/my-series/ep001 animatic --after-attempt 5 --note 'generation repaired; resume the approved pose'"], run: cmdRetry },
-  approve: { name: "approve", description: "Approve a manual gate for a stage", usage: "vpr approve <channel>/<series>/<episode> <stage-id> [--json] [--dry-run]", examples: ["vpr approve my-channel/my-series/ep001 render-outro --dry-run"], run: cmdApprove },
-  reject: { name: "reject", description: "Reject a stage's output, with a reason", usage: "vpr reject <channel>/<series>/<episode> <stage-id> --note <text> [--json] [--dry-run]", examples: ["vpr reject my-channel/my-series/ep001 script --note 'the wolf is too frightening'"], run: cmdReject },
+  approve: { name: "approve", description: "Approve a manual gate for a stage", usage: "vpr approve <channel>/<series>/<episode> <stage-id> [--review-of <reviewOf>] [--json] [--dry-run]", examples: ["vpr approve my-channel/my-series/ep001 render-outro --dry-run"], run: cmdApprove },
+  reject: { name: "reject", description: "Reject a stage's output, with a reason", usage: "vpr reject <channel>/<series>/<episode> <stage-id> --note <text> [--review-of <reviewOf>] [--json] [--dry-run]", examples: ["vpr reject my-channel/my-series/ep001 script --note 'the wolf is too frightening'"], run: cmdReject },
   pin: { name: "pin", description: "Pin shared material (a channel source or another episode), verify it, or renew it to accept a new version", usage: "vpr pin add <channel>/<series>/<episode> <id> --source channel:<name>|episode:<series>/<episode> --used-by <stage>[,<stage>...] [--path <p>]... | vpr pin verify <channel>/<series>/<episode> | vpr pin renew <channel>/<series>/<episode> <id> [--pipeline <name>] [--json] [--dry-run]", examples: ["vpr pin add my-channel/my-series/ep001 source --source channel:my-source --used-by narration", "vpr pin verify my-channel/my-series/ep001", "vpr pin renew my-channel/my-series/ep001 source"], run: cmdPin },
   budget: { name: "budget", description: "Show the episode's spend ledger; the operator can release an open reservation", usage: "vpr budget <channel>/<series>/<episode> [release <reservation-id> [--note <why>]] [--json] [--dry-run]", examples: ["vpr budget my-channel/my-series/ep001", "vpr budget my-channel/my-series/ep001 release rsv_01J9Z… --note 'fal dashboard shows no charge'"], run: cmdBudget },
   sheet: { name: "sheet", description: "Review an episode's layout sheet: approve it, reject it with a note, or see its review; a spec-driven episode renders only with an approval of its current sheet", usage: "vpr sheet approve <channel>/<series>/<episode> [--note <text>] [--dry-run] | vpr sheet reject <channel>/<series>/<episode> --note <text> | vpr sheet status <channel>/<series>/<episode>", examples: ["vpr sheet approve my-channel/my-series/ep001", "vpr sheet reject my-channel/my-series/ep001 --note 'the verse bar covers the hand at 0:12'", "vpr sheet status my-channel/my-series/ep001"], run: cmdSheet },

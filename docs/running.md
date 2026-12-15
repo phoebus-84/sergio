@@ -1405,6 +1405,11 @@ decide a stage that completed with `gates.review: human` — the same call the g
 `/approve` and `/reject` routes and the browser studio make
 (avg-qr4.3). Whether either one actually grants anything depends on who is
 running it: see "The operator key" below.
+`--review-of <reviewOf>` says what the decision is about (#215): the
+`reviewOf` that `vpr status --json` or `vpr takes --json` shows for the stage.
+If the stage's take, or its files, changed since, nothing is recorded and the
+answer is `blocked` with `reasonCode: "changed"` and the `reviewOf` of what is
+there now. Without it the decision is recorded as made without it.
 
 ### Takes
 
