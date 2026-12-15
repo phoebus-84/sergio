@@ -195,8 +195,8 @@ export async function driftOf(episodeDir: string, outputs: ArtifactHash[]): Prom
 
 /**
  * `driftOf`, cheap enough for a polled `status` (#232): a file is stat-ed, and
- * hashed only when it was modified after `since` (and then once while its
- * time and size stay as they are: see `rememberedDigest`), the moment its take was
+ * hashed only when it was modified after `since` (and then once while the
+ * file stays the one hashed: see `rememberedDigest`), the moment its take was
  * recorded or selected. A file written before that is the take's own: the
  * performer wrote it before its completion was recorded, and a selection
  * copies it before the selection is. So a polled reading of an untouched
@@ -212,7 +212,7 @@ export async function quickDriftOf(episodeDir: string, outputs: ArtifactHash[], 
   const drift: TakeDrift[] = [];
   for (const { path: relative, sha256 } of outputs) {
     let absolute: string;
-    let info: { mtimeMs: number; size: number };
+    let info: FileStamp;
     try {
       absolute = inside(episodeDir, relative);
       const found = await stat(absolute);
@@ -235,26 +235,37 @@ export async function quickDriftOf(episodeDir: string, outputs: ArtifactHash[], 
 /** How many files' digests `quickDriftOf` remembers: a few hundred entries of a path and a hash. */
 const REMEMBERED_DIGESTS = 512;
 
-/** Digests by absolute path, with the time and size they were taken at; oldest first. */
-const digests = new Map<string, { mtimeMs: number; size: number; sha256: string }>();
+/**
+ * What says a file is the one hashed before: its modification time and size,
+ * which a writer can set back, and its change time and inode, which it
+ * cannot: a rewrite moves the change time, a file renamed into place moves
+ * the inode (and its change time).
+ */
+interface FileStamp { mtimeMs: number; size: number; ctimeMs: number; ino: number }
+
+const sameStamp = (a: FileStamp, b: FileStamp): boolean =>
+  a.mtimeMs === b.mtimeMs && a.size === b.size && a.ctimeMs === b.ctimeMs && a.ino === b.ino;
+
+/** Digests by absolute path, with the stamp of the file they were taken of; oldest first. */
+const digests = new Map<string, FileStamp & { sha256: string }>();
 
 /**
- * A file's digest, hashed again only when its modification time or its size
- * moved since it was last hashed (#232). An edited take's file is hashed at
+ * A file's digest, hashed again only when its stamp (modification time,
+ * size, change time, inode) moved since it was last hashed (#232). An edited take's file is hashed at
  * the first polled reading after the edit, not at every one: the publisher
  * reads every 10 s, and a take can be a render. Bounded: the least recently
  * used entry goes first.
  */
-async function rememberedDigest(absolute: string, info: { mtimeMs: number; size: number }): Promise<string> {
+async function rememberedDigest(absolute: string, info: FileStamp): Promise<string> {
   const known = digests.get(absolute);
-  if (known && known.mtimeMs === info.mtimeMs && known.size === info.size) {
+  if (known && sameStamp(known, info)) {
     digests.delete(absolute);
     digests.set(absolute, known);
     return known.sha256;
   }
   const sha256 = await digestFile(absolute);
   digests.delete(absolute);
-  digests.set(absolute, { mtimeMs: info.mtimeMs, size: info.size, sha256 });
+  digests.set(absolute, { mtimeMs: info.mtimeMs, size: info.size, ctimeMs: info.ctimeMs, ino: info.ino, sha256 });
   while (digests.size > REMEMBERED_DIGESTS) digests.delete(digests.keys().next().value!);
   return sha256;
 }

@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, mkdir, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,4 +71,48 @@ describe("an edited take's file in a polled status (#232)", () => {
     expect(report?.take).not.toHaveProperty("drift");
     expect(reads.filter((file) => file === brief)).toHaveLength(2);
   });
+
+  async function edited() {
+    const root = await mkdtemp(join(tmpdir(), "take-drift-cache-"));
+    roots.push(root);
+    const dir = join(root, REF.channel, "series", REF.series, "episodes", REF.episode);
+    await mkdir(join(dir, "artifacts"), { recursive: true });
+    const brief = join(dir, "artifacts", "brief.md");
+    const svc = new ExecutionService({
+      libraryRoot: root, builtinPipelines: PIPELINES,
+      budget: { maySpend: async () => ok({ reserveId: "r", estimatedCost: 0 }) },
+      dispatcher: { dispatch: async () => { await writeFile(brief, "# Brief\n"); return [brief]; } },
+    });
+    const ran = await svc.run(REF, NIV, { stage: "brief" });
+    expect(ran.ok && ran.value.status).toBe("completed");
+    const drift = async () => {
+      const status = await svc.status(REF, NIV);
+      return status.ok ? status.value.stages.find((s) => s.stageId === "brief")!.take?.drift : "unread";
+    };
+    return { dir, brief, drift };
+  }
+
+  it("sees a rewrite of the same size whose time is set back to the one it was read clean at", async () => {
+    const { brief, drift } = await edited();
+    const at = new Date(Date.now() + 60_000);
+    await utimes(brief, at, at);
+    expect(await drift()).toBeUndefined();
+    await writeFile(brief, "# Brie!\n");
+    await utimes(brief, at, at);
+    expect(await drift()).toEqual([{ path: "artifacts/brief.md", kind: "changed" }]);
+  });
+
+  it("sees an edit undone by a file renamed into place with the same time and size", async () => {
+    const { dir, brief, drift } = await edited();
+    const at = new Date(Date.now() + 60_000);
+    await writeFile(brief, "# Brie!\n");
+    await utimes(brief, at, at);
+    expect(await drift()).toEqual([{ path: "artifacts/brief.md", kind: "changed" }]);
+    const original = join(dir, "artifacts", "brief.md.orig");
+    await writeFile(original, "# Brief\n");
+    await utimes(original, at, at);
+    await rename(original, brief);
+    expect(await drift()).toBeUndefined();
+  });
 });
+
