@@ -5,6 +5,7 @@
  */
 
 import type { Transition } from "./cut-timeline";
+import type { FilmLevel, UnitRef, CutProblem, RenderQuality, CutStatus } from "./library-answers";
 
 export type CutRevisionExpected = number;
 
@@ -21,4 +22,48 @@ export interface CutAssemble {
   replace?: boolean;
   /** Left out, the cut is guarded only from what changes while the assemble runs: a cut made or mended since the caller read it is replaced. 0 guards a unit that had no cut, or one with no revision: refused once a cut with a revision is there. */
   expectedRevision?: CutRevisionExpected;
+}
+
+export type StoredCut = {
+    tracks: unknown[];
+  } | null;
+
+export type CutHash = string | null;
+
+export interface CutAnswer {
+  unit: UnitRef;
+  level: FilmLevel;
+  cut: StoredCut;
+  /** artifacts/cut.json is there, usable or not. */
+  exists: boolean;
+  hash: CutHash;
+  status: CutStatus;
+}
+
+export interface CutAssembled {
+  unit: UnitRef;
+  level: FilmLevel;
+  cut: StoredCut;
+  /** artifacts/cut.json is there, usable or not. */
+  exists: boolean;
+  hash: CutHash;
+  status: CutStatus;
+  /** Sentences about what the assemble did: where a shot was cut from, a media shorter than asked. Empty when there is nothing to say. */
+  notes: string[];
+}
+
+export interface CutCheck {
+  problems: CutProblem[];
+}
+
+export interface CutRenderStarted {
+  /** The key of the unit being rendered, `film/scene/shot` with `_` for a level itself. */
+  rendering: string;
+  quality: RenderQuality;
+  startedAt: string;
+}
+
+export interface RenderStopping {
+  /** The key of the unit whose render is being stopped. */
+  stopping: string;
 }

@@ -177,11 +177,11 @@ export type EpisodeDetailAnswer = EpisodeDetail | null;
 
 export interface FilmSummary {
   slug: Name;
-  /** The manifest's title, or the slug when it has none. */
+  /** The manifest's title, or the slug when it has none that is a non-empty string. */
   title: string;
-  /** Null when the manifest has none. */
+  /** Null when the manifest has none that is a string. */
   logline: string | null;
-  /** What the film is delivered as; null when the manifest has none or does not parse. */
+  /** What the film is delivered as; null when the manifest has none that is a FilmFormat, or does not parse. */
   format: FilmFormat | null;
 }
 
@@ -330,12 +330,14 @@ export interface NextStep {
   todo: string;
 }
 
-export interface RenderInProgress {
-  /** The key of the unit asked for; `?` while another process has taken the film's lease and not yet written it. */
+export type RenderInProgress = RenderKnown | RenderUnknown;
+
+export interface RenderKnown {
+  /** The key of the unit asked for, `film/scene/shot` with `_` for a level. */
   unit: string;
   quality: RenderQuality;
-  /** When it started; empty while another process has taken the film's lease and not yet written it. */
-  startedAt: string | "";
+  /** When it started. */
+  startedAt: string;
   /** Null until the renderer reports, and for a render another process started. */
   progress: {
     /** The key of the unit being rendered now: the one asked for, or one under it rendered on the way. */
@@ -345,6 +347,13 @@ export interface RenderInProgress {
     done: number;
     total: number;
   } | null;
+}
+
+export interface RenderUnknown {
+  unit: null;
+  quality: null;
+  startedAt: null;
+  progress: null;
 }
 
 export interface FilmTree {

@@ -39,8 +39,12 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `asset.schema.json` | Media asset metadata |
 | `library-answers.schema.json` | What the gateway answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree, one definition per route (ADR-0063); `validateLibraryAnswer` and `LIBRARY_ROUTES` in `src/library-answers.mjs` |
 | `agent-session.schema.json` | A unit's session with the agent: each entry of the record the gateway keeps in the unit's `journal/agent-session.jsonl` (a person's message, a turn's start and end, what the agent said, a tool called and ended), and the answers and the body of the routes that read it, send a message and stop a turn (ADR-0064); `validateAgentSession`, `AGENT_SESSION_ROUTES` and `PAGE_LIMIT` in `src/agent-session.mjs` |
-| `film-cut.schema.json` | What a client sends to the routes of a film's unit's cut through the gateway: the assemble's body, and the revision a writer names, 0 for no cut or one with none (#250); `validateFilmCut` and `FILM_CUT_BODIES` in `src/film-cut.mjs`. The answers wait for #190 |
+| `film-cut.schema.json` | What a client sends to the routes of a film's unit's cut through the gateway: the assemble's body, and the revision a writer names, 0 for no cut or one with none (#250); and what the routes answer: the cut with its hash and status, an assemble's notes, a check's problems, a render started or stopped (#190); `validateFilmCut`, `FILM_CUT_BODIES` and `FILM_CUT_ROUTES` in `src/film-cut.mjs` |
 | `gateway-event.schema.json` | Each kind of message of the gateway's event stream (`GET /events`, `GET /ws`) as a client receives it: the envelope, and the data of each channel and type, one definition per kind (#183); `validateGatewayEvent`, `gatewayEventDefinition` and `GATEWAY_EVENTS` in `src/gateway-events.mjs` |
+| `gateway-info.schema.json` | What the gateway is (`GET /`: its API's version, the release of Sergio and the contracts it runs with, the libraries it serves, its agent) and how its parts are (`GET /health`) (#185); `validateGatewayInfo` and `GATEWAY_INFO_ROUTES` in `src/gateway-info.mjs` |
+| `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196) or reads and changes a unit's manifest (#193), and how the film routes refuse; `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
+| `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
+| `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 
 ## The gateway's answers about the library
 
@@ -77,7 +81,21 @@ and `validateFilmCut(definition, doc)` holds a document to one of
 `400 bad-input` and its problems. `CutRevisionExpected` is the revision a
 writer read: `0` stands for no cut, or one with no revision a cut can have,
 which the cut's status reports as `revision: null`. The cut itself is
-`cut-timeline.schema.json`; the routes' answers wait for #190.
+`cut-timeline.schema.json`.
+
+`FILM_CUT_ROUTES` (#190) names each route's answer. `GET` and `PUT …/cut`
+answer `CutAnswer`: `{ unit, level, cut, exists, hash, status }`, the cut as
+its file holds it (open: `cut-timeline.schema.json`'s CutTimeline when the
+status has no error; null when there is none, or it is no cut), `hash` the
+SHA-256 of the stored file, and `status` library-answers' `CutStatus`.
+`POST …/cut/assemble` answers `CutAssembled`, the same with the assemble's
+`notes`; `GET …/cut/check` `CutCheck`, `{ problems }`; `POST …/cut/render`
+`CutRenderStarted`, `{ rendering, quality, startedAt }`, sent `202`; and
+`DELETE /api/films/:film/render` `RenderStopping`, `{ stopping }`. What a
+render does after it starts is on the event stream (`render.started`,
+`render.progress`, `render.completed`, `render.failed` of
+`gateway-event.schema.json`). What the routes refuse themselves is
+film-units' `FilmRefusal`.
 
 ## The gateway's event stream
 
@@ -91,6 +109,63 @@ receives to it at its edge. What the gateway builds is closed; what Pi sends
 is forwarded open (`PiEvent`). The stream is not resumable: an event's id is
 ordered within one run of the gateway only, and the gateway keeps no event
 once sent.
+
+## What the gateway is
+
+`src/gateway-info.mjs` (ADR-0063, #185) names the answers of `GET /`
+(`GatewayInfo`) and `GET /health` (`HealthReport`), and
+`validateGatewayInfo(definition, doc)` holds a document to one of
+`GATEWAY_INFO_DEFINITIONS`. A client reads `GET /` when it starts an engine,
+to refuse one of another release (`engine`) or other contracts (`contracts`);
+both answers are built by the gateway, so both are closed.
+
+## A film's units through the gateway
+
+`src/film-units.mjs` (ADR-0063, #196, #193) names the answer of each route
+that makes a film's unit (`FILM_UNIT_ROUTES`: `FilmCreated`, `SceneCreated`,
+`ShotCreated`) or reads and changes its manifest (`UnitManifestAnswer`: the
+manifest copied whole, open, with its problems), and
+`validateFilmUnits(definition, doc)` holds a document to one of
+`FILM_UNIT_DEFINITIONS`, `FilmRefusal` included: how a film route refuses
+when it builds the refusal itself. Not every refusal of a film route is one: a request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the gateway's own envelope, `{ error, message, correlationId, details? }`, which has no schema yet (#186). A unit is named by its `ref`; `path` is its
+folder as a full path on the machine the gateway runs on, and
+`createdFiles` and `existingFiles` are paths inside the library.
+
+## A level's files through the gateway
+
+`src/level-files.mjs` (ADR-0063, #191) names the answer of each route of a
+level's files (`LEVEL_FILES_ROUTES`), where `{level}` stands for each of
+`/api/channels/:channel`, `…/series/:series` and `…/episodes/:episode`: the
+answer is the same at the three. `validateLevelFiles(definition, doc)` holds
+a document to one of `LEVEL_FILES_DEFINITIONS`. The gateway builds each
+answer and it is closed, but for two it copies whole from a file: an
+episode's asset manifest (`AssetList`, whose items are untyped: asset.schema.json's
+AssetManifest lists attempts flat, while the select route reads groups of a
+scene's attempts, and the two do not agree yet) and a stored state's record
+(`RevisionMeta`). A
+file's text revision (`ContentRevision`) is the first 16 hexadecimal digits
+of its bytes' SHA-256; a stored state's id (`SnapshotId`), which a write
+names `previousRevision`, is another thing: the time of the state and its
+revision. An entry's `presentation` names the viewers and actions of
+`src/presentation.mjs`.
+
+## What the gateway answers about a unit's stages
+
+`src/production-answers.mjs` (ADR-0063, #195) names the answer of each
+route about a unit's stages (`PRODUCTION_ROUTES`: `StatusAnswer`,
+`OutcomeAnswer` for a claim, a completion, a decision and a selection,
+`TakesAnswer`) and how they refuse when the runtime's
+execution service does (`ProductionRefusal`, `{ ok: false, error }` with the
+runtime's `ExecutionError`). `validateProductionAnswer(definition, doc)`
+holds a document to one of `PRODUCTION_DEFINITIONS`. The stages, outcomes and
+takes are the runtime's (`studio/runtime/src/execution/types.ts`), passed on
+as they are, and closed: the gateway types its answers with these bindings,
+so a field whose type the runtime changes does not compile, and its tests
+hold the routes' answers here, so one it adds is refused until the schema
+has it. The status route has no Fastify response schema: one would strip
+what it does not declare. The journal's
+records of the same facts are `execution-event.schema.json` and
+`gate-review.schema.json`.
 
 ## Series templates
 

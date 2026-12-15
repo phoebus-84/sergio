@@ -116,6 +116,8 @@ export declare const SCENE_SETTINGS: readonly SceneSetting[];
 export declare const SHOT_SOURCE_DESCRIPTIONS: Readonly<Record<ShotSource, string>>;
 
 export declare function validateFilm(doc: unknown): ManifestProblem[];
+/** Problems of a film's format, alone; none when it is a FilmFormat as film.schema.json says. */
+export declare function validateFilmFormat(doc: unknown): ManifestProblem[];
 export declare function validateScene(doc: unknown): ManifestProblem[];
 export declare function validateShot(doc: unknown): ManifestProblem[];
 export declare function validateManifest(level: FilmLevel, doc: unknown): ManifestProblem[];

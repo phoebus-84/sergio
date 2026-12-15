@@ -1180,9 +1180,9 @@
         }
       ],
       "rendering": {
-        "unit": "?",
-        "quality": "final",
-        "startedAt": "",
+        "unit": null,
+        "quality": null,
+        "startedAt": null,
         "progress": null
       }
     }

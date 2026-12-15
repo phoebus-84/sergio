@@ -15,6 +15,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { isName, unitFolder } from "../agent/session-record.js";
 import { FilmError, existingUnitDir, filmUnit, levelOf, listScenes, listShots, sceneUnit, shotUnit, unitKey, unitOf } from "@studio/film";
 import type { ReviewsWaiting, WaitingReview } from "../contracts/types.js";
+import type { OutcomeAnswer, ProductionRefusal, StatusAnswer, TakesAnswer } from "@studio/contracts/bindings/ts/production-answers.ts";
 import { readReviewRecords, readStandingRejections, type UnitReviewRecord } from "../runtime/reviews.js";
 
 /** A single execute call advances at most this many stages before returning. */
@@ -154,7 +155,7 @@ function decided(reply: FastifyReply, stageId: string, sent: string | undefined,
     const invalid = new GatewayError({ code: ErrorCode.VALIDATION, message: outcome.error.message });
     return reply.status(invalid.statusCode).send(invalid.toJSON());
   }
-  if (!outcome.ok) return { ok: false, error: outcome.error };
+  if (!outcome.ok) return { ok: false, error: outcome.error } satisfies ProductionRefusal;
   if (outcome.value.status === "blocked" && outcome.value.reasonCode === "changed") {
     const conflict = new GatewayError({
       code: ErrorCode.CONFLICT,
@@ -168,7 +169,7 @@ function decided(reply: FastifyReply, stageId: string, sent: string | undefined,
     });
     return reply.status(conflict.statusCode).send(conflict.toJSON());
   }
-  return { ok: true, outcome: outcome.value };
+  return { ok: true, outcome: outcome.value } satisfies OutcomeAnswer;
 }
 
 async function inheritedPipeline(workspace: WorkspaceService, ref: EpisodeRef, explicit?: string): Promise<string | undefined> {
@@ -380,7 +381,7 @@ export function registerProductionRoutes(
       ...(forAgent ? { forAgent: true } : {}),
       ...(ttlMs !== undefined ? { ttlMs } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return outcome.ok ? { ok: true, outcome: outcome.value } satisfies OutcomeAnswer : { ok: false, error: outcome.error } satisfies ProductionRefusal;
   });
 
   // ── Complete a claimed stage ──────────────────────────────────────────────
@@ -479,7 +480,7 @@ export function registerProductionRoutes(
       // Who closes the claim (#216): the token's principal, never the body's.
       principal: request.principal ?? "agent",
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return outcome.ok ? { ok: true, outcome: outcome.value } satisfies OutcomeAnswer : { ok: false, error: outcome.error } satisfies ProductionRefusal;
   });
 
   // ── Execute full pipeline ─────────────────────────────────────────────────
@@ -575,7 +576,7 @@ export function registerProductionRoutes(
     // declares `autopilot: false` and has nothing else holding it is
     // `runnable`; to the agent's token it stays `blocked` by attendance.
     const status = await service.status(ref, pipeline, { principal: request.principal ?? "agent" });
-    if (!status.ok) return { ok: false, error: status.error };
+    if (!status.ok) return { ok: false, error: status.error } satisfies ProductionRefusal;
     // The `data` envelope stays: the studio reads `res.data.stages`
     // (studio/web/src/lib/production-store.svelte.ts). Returning the
     // service's report at the top level would be tidier and would show the
@@ -584,7 +585,9 @@ export function registerProductionRoutes(
     // declare, and an out-of-date one here would silently delete `state` and
     // `stateReason`, which is what a caller switches on.
     // `source`: whether the stages were read from the episode's files (a spec-driven series episode, avg-qwc) or the journal.
-    return { ok: true, data: { pipeline: status.value.pipeline, source: status.value.source ?? "journal", stages: status.value.stages } };
+    // Its answer is StatusAnswer of production-answers.schema.json (#195): the
+    // gateway's tests hold it there, where a response schema would strip.
+    return { ok: true, data: { pipeline: status.value.pipeline, source: status.value.source ?? "journal", stages: status.value.stages } } satisfies StatusAnswer;
   });
 
   // ── What waits for a review (#209) ───────────────────────────────────────
@@ -859,7 +862,7 @@ export function registerProductionRoutes(
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const takes = await serviceFor(request).takes(ref, pipeline);
-    return takes.ok ? { ok: true, ...takes.value } : { ok: false, error: takes.error };
+    return takes.ok ? { ok: true, ...takes.value } satisfies TakesAnswer : { ok: false, error: takes.error } satisfies ProductionRefusal;
   });
 
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/select", {
@@ -899,7 +902,7 @@ export function registerProductionRoutes(
       principal: request.principal ?? "agent",
       ...(body.expected !== undefined ? { expected: body.expected } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return outcome.ok ? { ok: true, outcome: outcome.value } satisfies OutcomeAnswer : { ok: false, error: outcome.error } satisfies ProductionRefusal;
   });
 
   // ── Journal ───────────────────────────────────────────────────────────────

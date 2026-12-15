@@ -41,7 +41,6 @@ Reports independent readiness of four components:
   "timestamp": "2024-01-01T00:00:00.000Z",
   "gateway": {
     "status": "ready",
-    "detail": "HTTP server accepting connections",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "runtime": {
@@ -65,6 +64,13 @@ Reports independent readiness of four components:
 **Status values:** `ready` | `degraded` | `down` | `unknown`
 
 **Overall:** `healthy` when no component is `down`, otherwise `unhealthy`.
+
+Both this answer and `GET /`'s have a schema in `@studio/contracts`,
+`gateway-info.schema.json` (#185): `HealthReport` and `GatewayInfo`, held to
+by the gateway's tests (`test/gateway-info.test.ts`); a client holds what it
+receives to them with `validateGatewayInfo` from
+`@studio/contracts/src/gateway-info.mjs`. A part's `detail` is absent when
+there is nothing to say: the gateway's own part has none.
 
 ### `GET /` — API Root (authenticated)
 
@@ -234,7 +240,7 @@ receives to it with `validateLibraryAnswer` from
 | `GET /api/channels/:channel/series` | `SeriesList`: a channel's series, a film's scenes in running order; `404 CHANNEL_NOT_FOUND` for a project that is not there |
 | `GET /api/channels/:channel/series/:series/episodes` | `EpisodeList`: a series' episodes, a scene's shots; `[]` for a series that is not there |
 | `GET /api/channels/:channel/series/:series/episodes/:episode` | `EpisodeDetailAnswer`: an episode or a film's unit in detail; `200 null` for one that is not there |
-| `GET /api/films` | `FilmList` |
+| `GET /api/films` | `FilmList`: each film with what of its `film.yaml` the film's schema takes (#202): `title` when it is a non-empty string (else the slug), `logline` when it is a string, `format` when it is a format the schema takes (else `null`). A film whose `film.yaml` breaks its schema is listed all the same, and its tree says what is wrong; the list used to copy the values unchecked, and one such film broke the whole answer's schema |
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
 | `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the stage's last answer when it is a rejection and no work was completed or take selected for the stage since, so the rejection of the work under review, standing through a request asked again with no new work; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
 
@@ -255,7 +261,7 @@ works on a film's unit.
 | `GET /api/films/:film/tree` | The film in running order: every scene and shot with its manifest, its cut, where its renders stand, what to do next, and the render in progress |
 | `GET /api/films/:film/reviews/waiting` | What waits for a person's review in the film, with the request and the last rejection of each stage (#209); kept current by `review.requested`, `review.answered` and the stages' events |
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry |
-| `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds |
+| `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds. Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`). A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`); a film that is not there `404 not-a-film` |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
@@ -263,6 +269,24 @@ works on a film's unit.
 | `POST …/cut/frame` | One composed frame as an image: `{ frame, width? }` |
 | `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`, `quality` `final` or `preview`, left out or `null` it is final; any other quality is `400 bad-input` and starts nothing. Answers `202` at once; one render runs per film |
 | `DELETE /api/films/:film/render` | Stop the film's render in progress |
+
+Making a film, a scene or a shot answers `201` with `FilmCreated`,
+`SceneCreated` or `ShotCreated` of `film-units.schema.json` (#196): `{ level,
+ref, path, createdFiles, existingFiles }`, and for a film `style`, the style
+applied or `null`. `ref` names the unit as every route does; `path` is its
+folder as a full path on the machine the gateway runs on; the two lists are
+paths inside the library. Making never overwrites: asked again, a unit is
+answered `201` with what it found in `existingFiles`. A client holds these
+answers with `validateFilmUnits` from `@studio/contracts/src/film-units.mjs`.
+What a film route refuses itself is `{ error, message, problems? }`,
+`FilmRefusal` of the same schema: `error` the code (`bad-input`, `bad-unit`
+for a shot named without its scene, `no-unit`, `not-a-film`,
+`bad-manifest`, …), `problems` what is wrong with the document it is about.
+A request refused before the route runs is not: a body that does not parse
+(`400 BAD_REQUEST`), one larger than the route takes (`413
+PAYLOAD_TOO_LARGE`, `details.limit`) and one with no credential (`401
+UNAUTHORIZED`) are answered in the gateway's own envelope, `{ error, message,
+correlationId, details? }`, which has no schema yet (#186).
 
 A cut's revision is a whole number from 1. A `cut.json` written from
 outside with none a cut can have (none at all, 0, a negative, a fraction, a
@@ -279,7 +303,24 @@ A render reports over the event stream as `render.started`,
 (`status.final`, `status.preview`) carry `frames`, `durationSeconds` and,
 for a render made since #245, `fps`, `width` and `height`; a pointer written
 before has none of the three. A refusal carries `{ error, message, problems }`, each problem
-with the path of what it is about in the cut.
+with the path of what it is about in the cut; `409 render-in-progress` also
+names the unit being rendered in `rendering`. A render another process has
+taken the film's lease for and not yet written is said with null: `rendering:
+null` in that refusal, and `unit`, `quality` and `startedAt` null in the
+tree's `rendering` (#201; they were `?`, `final` and the empty string): all
+three null, never some. A lease written with less than a unit's key, a
+quality and a start is read the same way.
+
+The cut's routes answer as `film-cut.schema.json` says (#190), each named in
+`FILM_CUT_ROUTES` of `@studio/contracts/src/film-cut.mjs`: `GET` and `PUT
+…/cut` `CutAnswer`, `{ unit, level, cut, exists, hash, status }` (`cut` as
+its file holds it, null when there is none or it is not a cut; `hash` the
+SHA-256 of the stored file, null with no file; `status` where its renders
+stand, `CutStatus` of `library-answers.schema.json`); `POST …/cut/assemble`
+`CutAssembled`, the same with `notes`; `GET …/cut/check` `CutCheck`, `{
+problems }`; `POST …/cut/render` `CutRenderStarted`, `{ rendering, quality,
+startedAt }`; `DELETE /api/films/:film/render` `RenderStopping`, `{ stopping
+}`.
 
 ### A level's files (authenticated)
 
@@ -287,6 +328,20 @@ At each level (`/api/channels/:channel`, `…/series/:series`,
 `…/episodes/:episode`), `{level}/files` lists, creates, writes and deletes
 files, and `{level}/revisions` keeps each file's earlier contents, under the
 file's path as resolved inside the level, however it was spelled.
+
+Each answer below, and an episode's assets', is a definition of
+`level-files.schema.json`, named for its route in `LEVEL_FILES_ROUTES` of
+`@studio/contracts/src/level-files.mjs` (#191): the listing `LevelListing`,
+a file made `FileCreated`, an upload `FilesUploaded`, a move `FileMoved`, a
+write `FileWritten`, a delete `FileDeleted`, the earlier states
+`RevisionList` and a restore `RevisionRestored`; through `…/file/*` a text
+`FileText`, the episode's read of a folder `FolderListing`, the episode's
+write `EpisodeFileWritten` and the channel's and the series'
+`LevelFileWritten`; `GET …/episodes/:episode/assets` `AssetList` (the
+manifest copied whole, open; its items untyped, since asset.schema.json's
+flat attempts and the groups the select route reads do not agree yet) and `POST …/assets/select` `AssetSelected`. The
+answers are the same at the three levels, but for `…/file/*`: only the
+episode's lists a folder, and its write answers more than the others'.
 
 | Route | |
 |---|---|
@@ -373,7 +428,21 @@ A unit's stages are read and moved under
 `/api/channels/:channel/series/:series/episodes/:episode` (a film's unit with
 `_` for a level itself): `GET …/status`, `…/journal`, `…/takes`, and `POST
 …/stages/:stage/claim`, `…/complete`, `…/approve`, `…/reject`, `…/select`,
-`…/execute`. Their answers have no schema in `@studio/contracts` yet (#195).
+`…/execute`. The answers of `GET …/status`, `…/claim`, `…/complete`,
+`…/approve`, `…/reject`, `GET …/takes` and `…/select` are definitions of
+`production-answers.schema.json` (#195), named for each route in
+`PRODUCTION_ROUTES` of `@studio/contracts/src/production-answers.mjs`:
+`StatusAnswer`, `OutcomeAnswer` (a claim's, a completion's, a decision's and
+a selection's) and `TakesAnswer`, as the operator and the agent are each
+answered: the operator's status names an open claim's `lease.leaseId`, the
+agent's never does. When the runtime's service refuses, each answers `200 {
+ok: false, error }`, `ProductionRefusal`, `error` the runtime's
+`ExecutionError` (`code`, `message`). A request the gateway refuses before
+the service decides (a body its schema does not take, a `reviewOf` not of its
+form: `400 VALIDATION`; a stale one: `409 CONFLICT`; no credential) is
+answered in the gateway's envelope, which has no schema yet (#186). The
+stages, outcomes and takes are closed: a field the runtime adds goes into
+the schema with it. The other routes' answers have no schema yet.
 
 `GET …/status` answers `{ ok, data: { pipeline, source, stages } }`, each
 stage as a claim by the caller would see it (#218): with the operator's key, a

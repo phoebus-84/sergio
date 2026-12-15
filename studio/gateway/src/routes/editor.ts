@@ -28,6 +28,7 @@ import { TEXT_LIMIT, FILE_BODY_LIMIT } from "../lib/text-limit.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import type { EventBus } from "../events/bus.js";
 import { GatewayError, ErrorCode } from "../errors/index.js";
+import type { EpisodeFileWritten, FileText, FolderListing, LevelFileWritten } from "@studio/contracts/bindings/ts/level-files.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -215,7 +216,7 @@ export function registerEditorRoutes(
               } catch {}
               return {
                 name: e.name,
-                type: e.isDirectory() ? "directory" : "file",
+                type: e.isDirectory() ? ("directory" as const) : ("file" as const),
                 size,
                 mtime,
               };
@@ -225,10 +226,8 @@ export function registerEditorRoutes(
           if (a.type !== b.type) return a.type === "directory" ? -1 : 1;
           return a.name.localeCompare(b.name);
         });
-        return reply.send({
-          path: filePath,
-          entries: listing,
-        });
+        const answer: FolderListing = { path: filePath, entries: listing };
+        return reply.send(answer);
       }
 
       // ── File read ───────────────────────────────────────────────────
@@ -282,15 +281,14 @@ export function registerEditorRoutes(
 
     return putText(reply, levelDir, absPath, filePath, request.body.content, request.headers["if-match"] as string | undefined, textLimit, (result) => {
       announceWrite(bus, "episode", { channel, series, episode }, result.key, result.revision, result.size);
-      return reply
-        .header("X-Content-Revision", result.revision)
-        .send({
-          path: filePath,
-          revision: result.revision,
-          size: result.size,
-          mtime: result.mtime.toISOString(),
-          previousRevision: result.previous?.id ?? null,
-        });
+      const answer: EpisodeFileWritten = {
+        path: filePath,
+        revision: result.revision,
+        size: result.size,
+        mtime: result.mtime.toISOString(),
+        previousRevision: result.previous?.id ?? null,
+      };
+      return reply.header("X-Content-Revision", result.revision).send(answer);
     });
   });
 
@@ -482,7 +480,7 @@ async function serveFile(
       size: content.length,
       mtime: stat.mtime.toISOString(),
       content: content.toString("utf-8"),
-    }));
+    } satisfies FileText));
 }
 
 /**
@@ -563,7 +561,7 @@ export function registerChannelFileRoutes(
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
     const content = (request.body as any)?.content ?? (request.body as string);
     return putText(reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, (result) =>
-      reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath }));
+      reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath } satisfies LevelFileWritten));
   });
 }
 
@@ -602,6 +600,6 @@ export function registerSeriesFileRoutes(
     if (!absPath) return reply.status(403).send({ error: "Path traversal not allowed" });
     const content = (request.body as any)?.content ?? (request.body as string);
     return putText(reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, (result) =>
-      reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath }));
+      reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath } satisfies LevelFileWritten));
   });
 }

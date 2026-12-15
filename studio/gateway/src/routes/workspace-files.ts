@@ -36,30 +36,14 @@ import {
   restoreRevision,
   type RevisionMeta,
 } from "./revisions.js";
+import type {
+  FileCreated, FileDeleted, FileEntry, FileMoved, FilesUploaded, FileWritten, LevelListing, RevisionList, RevisionRestored,
+} from "@studio/contracts/bindings/ts/level-files.ts";
 
 export type Level = "channel" | "series" | "episode";
 
-/** Entry in a directory listing. */
-export interface FileEntry {
-  name: string;
-  /** Path relative to the level root, always forward-slashed. */
-  path: string;
-  kind: "file" | "directory";
-  size: number | null;
-  updatedAt: string;
-  /** Best-effort media classification. */
-  contentType: string | null;
-  /**
-   * How this artifact asks to be shown.
-   *
-   * The studio resolves `viewer` against a registry of components rather than
-   * branching on the content type itself, so shipping a new kind is a matter
-   * of registering a component, not editing the workspace.
-   */
-  presentation: { viewer: string; actions: readonly string[] } | null;
-  /** Present, and true, when a .uiignore rule leaves this out and the listing was asked to show it anyway. */
-  ignored?: true;
-}
+/** Entry in a directory listing: FileEntry of level-files.schema.json (#191). */
+export type { FileEntry };
 
 const TEXT_EXT = new Set([
   ".md", ".txt", ".yaml", ".yml", ".json", ".jsonl", ".srt", ".vtt",
@@ -371,6 +355,12 @@ const notAFile = (reply: FastifyReply, relative: string) =>
 
 // ── Listing ─────────────────────────────────────────────────────────────────
 
+/** How a file asks to be shown, as its entry in a listing says it. */
+function presentationOf(contentType: string | null): FileEntry["presentation"] {
+  const { viewer, actions } = resolvePresentation(contentType);
+  return { viewer, actions: [...actions] };
+}
+
 /** Names that are never content and are hidden from listings. */
 const HIDDEN = new Set([".DS_Store", ".workspace", ".revisions"]);
 
@@ -423,7 +413,7 @@ export async function listDirectory(
         size: isDir ? null : stat.size,
         updatedAt: stat.mtime.toISOString(),
         contentType: isDir ? null : contentTypeFor(entry.name),
-        presentation: isDir ? null : resolvePresentation(contentTypeFor(entry.name)),
+        presentation: isDir ? null : presentationOf(contentTypeFor(entry.name)),
         ...(ignored ? { ignored: true as const } : {}),
       });
       if (isDir && recursive) await walk(abs, await rules.enter(abs, ignored));
@@ -483,7 +473,8 @@ export function registerWorkspaceFileRoutes(
     const rules = await UiIgnore.forDirectory(channelDir, target);
     const showIgnored = query.showIgnored === "true";
     const listing = await listDirectory(target, levelDir, query.recursive === "true", rules, showIgnored);
-    return reply.send({ level, path: query.path ?? "", entries: listing.entries, ignored: listing.ignored, showIgnored });
+    const answer: LevelListing = { level, path: query.path ?? "", entries: listing.entries, ignored: listing.ignored, showIgnored };
+    return reply.send(answer);
   });
 
   // ── Create (file or directory) ────────────────────────────────────────
@@ -512,7 +503,8 @@ export function registerWorkspaceFileRoutes(
       if (!where) return refuseOutside(reply, body.path);
       if (await fs.lstat(where.real).then(() => true, () => false)) return exists();
       await fs.mkdir(where.real, { recursive: true });
-      return reply.status(201).send({ path: body.path, kind: "directory" });
+      const made: FileCreated = { path: body.path, kind: "directory" };
+      return reply.status(201).send(made);
     }
 
     const content = Buffer.from(body.content ?? "", "utf-8");
@@ -522,11 +514,8 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "exists") return exists();
     if (result.outcome !== "written") return notAFile(reply, body.path);
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
-    return reply.status(201).send({
-      path: body.path,
-      kind: "file",
-      revision: result.revision,
-    });
+    const made: FileCreated = { path: body.path, kind: "file", revision: result.revision };
+    return reply.status(201).send(made);
   });
 
   // ── Upload (any type) ─────────────────────────────────────────────────
@@ -564,7 +553,8 @@ export function registerWorkspaceFileRoutes(
     }
 
     if (!written.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
-    return reply.status(201).send({ level, uploaded: written });
+    const answer: FilesUploaded = { level, uploaded: written };
+    return reply.status(201).send(answer);
   });
 
   // ── Move / rename ─────────────────────────────────────────────────────
@@ -596,7 +586,8 @@ export function registerWorkspaceFileRoutes(
 
     await fs.mkdir(path.dirname(to), { recursive: true });
     await fs.rename(from, to);
-    return reply.send({ from: body.from, to: body.to });
+    const answer: FileMoved = { from: body.from, to: body.to };
+    return reply.send(answer);
   });
 
   // ── Write, snapshotting the previous content ──────────────────────────
@@ -625,11 +616,8 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "outside") return refuseOutside(reply, relative);
     if (result.outcome !== "written") return notAFile(reply, relative);
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
-    return reply.header("X-Content-Revision", result.revision).send({
-      path: relative,
-      revision: result.revision,
-      previousRevision: result.previous?.id ?? null,
-    });
+    const answer: FileWritten = { path: relative, revision: result.revision, previousRevision: result.previous?.id ?? null };
+    return reply.header("X-Content-Revision", result.revision).send(answer);
   });
 
   // ── Revisions ─────────────────────────────────────────────────────────
@@ -665,10 +653,8 @@ export function registerWorkspaceFileRoutes(
         .send(createReadStream(stored.file));
     }
 
-    return reply.send({
-      path: query.path,
-      revisions: await listRevisions(levelDir, key),
-    });
+    const answer: RevisionList = { path: query.path, revisions: await listRevisions(levelDir, key) };
+    return reply.send(answer);
   });
 
   app.post(`${prefix}/revisions/restore`, {
@@ -704,7 +690,8 @@ export function registerWorkspaceFileRoutes(
       if (!result) return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);
 
       // The pre-restore content is itself kept, so this is undoable.
-      return reply.send({ path: relative, restored: id, previous: result.previous?.id ?? null });
+      const answer: RevisionRestored = { path: relative, restored: id, previous: result.previous?.id ?? null };
+      return reply.send(answer);
     });
   });
 
@@ -736,7 +723,7 @@ export function registerWorkspaceFileRoutes(
       // A path that is itself a link: the link is removed, never what it names.
       if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
         await fs.rm(target);
-        return reply.send({ path: relative, deleted: true });
+        return reply.send({ path: relative, deleted: true } satisfies FileDeleted);
       }
       const real = where.real;
       let stat;
@@ -765,7 +752,7 @@ export function registerWorkspaceFileRoutes(
         await fs.rm(real);
       }
 
-      return reply.send({ path: relative, deleted: true });
+      return reply.send({ path: relative, deleted: true } satisfies FileDeleted);
     });
   });
 }

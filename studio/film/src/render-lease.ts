@@ -27,17 +27,30 @@ const LEASE_PATH = join(".cut", "render.lease.json");
 const BEAT_MS = 2_000;
 const LAPSE_MS = 20_000;
 
-export interface RenderLease {
-  /** The unit being rendered, as `film/scene/shot`. */
-  unit: string;
-  quality: "final" | "preview";
-  startedAt: string;
-  pid: number;
-  host: string;
-}
+/**
+ * A render that holds a film's lease: what it renders, from when and where,
+ * or, when another process has taken the lease and not yet written it, or
+ * wrote it with less than this, nothing: all five null (#201). Never some.
+ */
+export type RenderLease =
+  | { /** The unit being rendered, as `film/scene/shot`. */ unit: string; quality: "final" | "preview"; startedAt: string; pid: number; host: string }
+  | { unit: null; quality: null; startedAt: null; pid: null; host: null };
 
-interface Held extends RenderLease {
-  token: string;
+type Held = RenderLease & { token: string };
+
+/** `film/scene/shot`, `_` for a level: a unit's key. */
+const UNIT_KEY = /^[^/]+\/[^/]+\/[^/]+$/;
+/** An ISO time with its zone, as `new Date().toISOString()` writes it. */
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** A lease another process has taken and not yet written. */
+const TAKING: Held = { token: "", unit: null, quality: null, startedAt: null, pid: null, host: null };
+
+/** What is being rendered, for a sentence: the unit and its quality, or that one is being started. */
+function described(lease: RenderLease, who: string): string {
+  return lease.unit === null
+    ? `A render of the film is being started by ${who}`
+    : `${lease.unit} is being rendered (${lease.quality}) by ${who} since ${lease.startedAt ?? "a moment ago"}`;
 }
 
 const leaseFile = (root: string, film: string): string => join(filmPath(root, film), LEASE_PATH);
@@ -54,24 +67,35 @@ function alive(pid: number): boolean {
 
 /** The lease on disk when someone still holds it; null when there is none or it was left behind. */
 function held(file: string): Held | null {
-  let lease: Partial<Held>;
+  let lease: unknown;
   let touched: number;
   try {
     touched = statSync(file).mtimeMs;
-    lease = JSON.parse(readFileSync(file, "utf-8")) as Partial<Held>;
+    lease = JSON.parse(readFileSync(file, "utf-8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     // Half a lease: its writer is between creating it and filling it, or crashed there.
     try {
-      return Date.now() - statSync(file).mtimeMs < LAPSE_MS ? { token: "", unit: "?", quality: "final", startedAt: "", pid: 0, host: "" } : null;
+      return Date.now() - statSync(file).mtimeMs < LAPSE_MS ? { ...TAKING } : null;
     } catch {
       return null;
     }
   }
-  if (typeof lease.token !== "string" || typeof lease.unit !== "string" || typeof lease.pid !== "number") return null;
+  // JSON that is no object (`null`, a number) is no lease's: as one half written.
+  if (typeof lease !== "object" || lease === null) return Date.now() - touched < LAPSE_MS ? { ...TAKING } : null;
+  const raw = lease as Record<string, unknown>;
+  if (typeof raw.token !== "string" || typeof raw.unit !== "string" || typeof raw.pid !== "number") return null;
   if (Date.now() - touched >= LAPSE_MS) return null;
-  if (lease.host === hostname() && !alive(lease.pid)) return null;
-  return lease as Held;
+  if (raw.host === hostname() && !alive(raw.pid)) return null;
+  // Held, by a process that is there. What it says of its render is passed on
+  // only whole: a lease written by hand, or by an older writer, that lacks a
+  // quality or a start, or names no unit's key, says nothing (#201).
+  const { token, unit, quality, startedAt, pid, host } = raw;
+  if (typeof unit !== "string" || !UNIT_KEY.test(unit) || (quality !== "final" && quality !== "preview") ||
+      typeof startedAt !== "string" || !TIME.test(startedAt) || Number.isNaN(Date.parse(startedAt)) || typeof host !== "string") {
+    return { ...TAKING, token };
+  }
+  return { token, unit, quality, startedAt, pid: pid as number, host };
 }
 
 /** What is being rendered of a film right now, by any process on this machine; null when nothing is. */
@@ -110,11 +134,8 @@ export async function withRenderLease<T>(root: string, ref: UnitRef, quality: "f
   if (!take()) {
     const other = held(file);
     if (other) {
-      const who = other.pid === process.pid ? "this process" : `another process (${other.pid})`;
-      throw new FilmError(
-        `${other.unit} is being rendered (${other.quality}) by ${who} since ${other.startedAt || "a moment ago"}: ${unitLabel(ref)} is not rendered beside it. Wait for it, or stop it`,
-        "render-in-progress",
-      );
+      const who = other.pid === null ? "another process" : other.pid === process.pid ? "this process" : `another process (${other.pid})`;
+      throw new FilmError(`${described(other, who)}: ${unitLabel(ref)} is not rendered beside it. Wait for it, or stop it`, "render-in-progress");
     }
     // Left behind by a crash. Of the renders that find it so, one wins the next `wx`.
     try {

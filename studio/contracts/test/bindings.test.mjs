@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { resolve, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -17,7 +17,7 @@ describe("TypeScript bindings", () => {
       "asset", "capability-binding", "edit-timeline", "editorial-artifact",
       "error-envelope", "identity", "journal-event", "pipeline-manifest",
       "narration", "provider-job", "review-thread", "vocabulary", "workspace", "series-template",
-      "library-answers", "agent-session", "gateway-event", "film-cut",
+      "library-answers", "agent-session", "gateway-event", "film-cut", "gateway-info", "film-units", "level-files", "production-answers",
     ];
     for (const name of expected) {
       assert.ok(existsSync(resolve(bindingsDir, `${name}.ts`)), `Missing binding: ${name}.ts`);
@@ -137,5 +137,40 @@ describe("TypeScript bindings", () => {
     assert.ok(content.includes("export type AgentEntry = PersonEntry | TurnStartEntry | AgentTextEntry | ToolEntry | ToolEndEntry | TurnEndEntry;"));
     assert.ok(content.includes("export type AgentMessageAnswer = HandedOver | NotHandedOver;"));
     assert.ok(content.includes("earlier: EntryId | null;"));
+  });
+
+  it("imports into a binding the definitions its schema's $refs name in other schemas, each once and no more", () => {
+    const schemasDir = resolve(__dirname, "../schemas/v1alpha1");
+    for (const file of readdirSync(schemasDir).filter((f) => f.endsWith(".schema.json"))) {
+      const name = file.replace(".schema.json", "");
+      const schema = JSON.parse(readFileSync(resolve(schemasDir, file), "utf-8"));
+      const named = new Map();
+      (function walk(node) {
+        if (Array.isArray(node)) return node.forEach(walk);
+        if (!node || typeof node !== "object") return;
+        if (typeof node.$ref === "string") {
+          const [target, pointer = ""] = node.$ref.split("#");
+          if (target && pointer.startsWith("/$defs/")) {
+            const ext = basename(target).replace(".schema.json", "");
+            if (!named.has(ext)) named.set(ext, new Set());
+            named.get(ext).add(pointer.slice("/$defs/".length));
+          }
+        }
+        Object.values(node).forEach(walk);
+      })(schema);
+      const imported = new Map();
+      const seen = [];
+      for (const match of readBinding(name).matchAll(/^import type \{ ([^}]+) \} from "\.\/([^"]+)";$/gm)) {
+        const names = match[1].split(", ");
+        seen.push(...names);
+        imported.set(match[2], new Set(names));
+      }
+      assert.equal(new Set(seen).size, seen.length, `${name}.ts imports a name twice: ${seen.join(", ")}`);
+      assert.deepEqual(
+        Object.fromEntries([...imported].map(([k, v]) => [k, [...v].sort()])),
+        Object.fromEntries([...named].map(([k, v]) => [k, [...v].sort()])),
+        `${name}.ts imports what its schema's $refs name`,
+      );
+    }
   });
 });

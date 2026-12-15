@@ -14,7 +14,12 @@
   { "name": "a shot at the level of an episode", "answer": "FilmTree", "base": 0, "code": "const", "patch": [{ "op": "replace", "path": "/scenes/0/shots/0/level", "value": "episode" }] },
   { "name": "a render pointer that does not say whether it is fresh", "answer": "FilmTree", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/scenes/0/shots/0/status/final/fresh" }] },
   { "name": "a render in progress at a quality there is not", "answer": "FilmTree", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/rendering/quality", "value": "draft" }] },
-  { "name": "a render in progress started at no time a clock gives", "answer": "FilmTree", "base": 0, "code": "anyOf", "patch": [{ "op": "replace", "path": "/rendering/startedAt", "value": "this morning" }] },
+  { "name": "a render in progress started at no time a clock gives", "answer": "FilmTree", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/rendering/startedAt", "value": "this morning" }] },
+  { "name": "a render in progress started at the empty string, as a lease being taken was once said (#201)", "answer": "FilmTree", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/rendering/startedAt", "value": "" }] },
+  { "name": "a render in progress whose quality alone is not known (#201)", "answer": "FilmTree", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/rendering/quality", "value": null }] },
+  { "name": "a render in progress whose start alone is not known (#201)", "answer": "FilmTree", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/rendering/startedAt", "value": null }] },
+  { "name": "a render nothing is known of but its unit (#201)", "answer": "FilmTree", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/rendering/quality", "value": null }, { "op": "replace", "path": "/rendering/startedAt", "value": null }] },
+  { "name": "a render in progress of the unit ?, which is no unit's key (#201)", "answer": "FilmTree", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/rendering/unit", "value": "?" }] },
   { "name": "a waiting review that does not say who asked for it", "answer": "ReviewsWaiting", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/waiting/0/request/origin" }] },
   { "name": "a review asked for by someone the gate does not know", "answer": "ReviewsWaiting", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/waiting/0/rejection/origin", "value": "director" }] },
   { "name": "a waiting review with a field the gateway does not build", "answer": "ReviewsWaiting", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/waiting/0/decision", "value": "rejected" }] }

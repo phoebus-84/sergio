@@ -37,15 +37,23 @@ test("an episode that is not there is answered null, and only that answer may be
   assert.notDeepEqual(validateLibraryAnswer("ChannelList", null), []);
 });
 
-test("a render another process is taking the film's lease for names no unit and no time yet, and only then", () => {
-  const taking = valid.FilmTree.find((tree) => tree.rendering?.unit === "?");
-  assert.deepEqual(taking?.rendering, { unit: "?", quality: "final", startedAt: "", progress: null });
+test("a render another process is taking the film's lease for says null of all it does not know, never of some, and nothing else does (#201)", () => {
+  const taking = valid.FilmTree.find((tree) => tree.rendering && tree.rendering.unit === null);
+  assert.deepEqual(taking?.rendering, { unit: null, quality: null, startedAt: null, progress: null });
   assert.deepEqual(validateLibraryAnswer("FilmTree", taking), []);
-  const tree = structuredClone(valid.FilmTree[0]);
-  tree.rendering.startedAt = "";
-  assert.deepEqual(validateLibraryAnswer("FilmTree", tree), []);
-  tree.rendering.startedAt = "this morning";
-  assert.deepEqual(validateLibraryAnswer("FilmTree", tree).map((p) => [p.code, p.path]).filter(([code]) => code === "anyOf"), [["anyOf", "$.rendering.startedAt"]]);
+  const known = valid.FilmTree[0];
+  assert.equal(typeof known.rendering.unit, "string");
+  const refused = (rendering) => validateLibraryAnswer("FilmTree", { ...known, rendering }).filter((p) => p.path.startsWith("$.rendering"));
+  // A placeholder in place of what is not known.
+  for (const [field, placeholder] of [["unit", "?"], ["startedAt", ""], ["startedAt", "this morning"], ["quality", "draft"]]) {
+    assert.notDeepEqual(refused({ ...known.rendering, [field]: placeholder }), [], `${field}: ${placeholder}`);
+  }
+  // Some of the three null, and not the others; or a progress of a render nothing is known of.
+  for (const field of ["unit", "quality", "startedAt"]) {
+    assert.notDeepEqual(refused({ ...known.rendering, [field]: null }), [], `${field} alone null`);
+    assert.notDeepEqual(refused({ ...taking.rendering, [field]: known.rendering[field] }), [], `${field} alone known`);
+  }
+  assert.notDeepEqual(refused({ ...taking.rendering, progress: { unit: "tide/_/_", phase: "picture", done: 1, total: 2 } }), []);
 });
 
 test("a field the gateway copies whole from a library file is open; one it builds is closed", () => {

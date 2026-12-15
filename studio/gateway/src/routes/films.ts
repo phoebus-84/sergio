@@ -19,10 +19,10 @@ import * as path from "node:path";
 import { Document, parseDocument } from "yaml";
 import { DEFAULT_FILM_PIPELINES, defaultPipeline, pipelineOf } from "@studio/runtime";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
-import { FILM_FORMATS } from "@studio/contracts/src/film.mjs";
+import { FILM_FORMATS, validateFilmFormat } from "@studio/contracts/src/film.mjs";
 import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
-import type { CutAssemble } from "@studio/contracts/bindings/ts/film-cut.ts";
+import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRenderStarted, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
   FilmError, assembleCut, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
   nextSteps, readCut, readFootage, readManifest, readRenderLease, renderUnit, renderUnitFrame, setOrder, unitKey, unitLabel, unitOf, updateManifest, writeCut,
@@ -30,7 +30,7 @@ import {
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { EventBus, createEvent } from "../events/bus.js";
-import type { FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, UnitManifest } from "../contracts/types.js";
+import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer } from "../contracts/types.js";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
 
 interface FilmRouteOptions {
@@ -132,10 +132,20 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   app.get("/api/films", { schema: { description: "The library's films.", tags: ["films"] } as any }, async (): Promise<FilmSummary[]> => {
     return listFilms(root).map((slug) => {
-      // As film.yaml holds them: this list does not check them against the
-      // film's schema, which the tree reports in its manifestProblems.
-      const { manifest } = readManifest<Partial<Pick<FilmSummary, "title" | "logline" | "format">>>(root, filmUnit(slug));
-      return { slug, title: manifest?.title ?? slug, logline: manifest?.logline ?? null, format: manifest?.format ?? null };
+      // What of film.yaml its schema takes, each value on its own: a title
+      // that is a non-empty string (else the slug), a logline that is a
+      // string, a format that is a FilmFormat (else null). The tree reports
+      // what is wrong with the file in its manifestProblems. The list used to
+      // copy the values as the file held them, so one film whose title was a
+      // number broke the whole answer's schema (#202).
+      const { manifest } = readManifest<Record<string, unknown>>(root, filmUnit(slug));
+      const { title, logline, format } = manifest ?? {};
+      return {
+        slug,
+        title: typeof title === "string" && title.length > 0 ? title : slug,
+        logline: typeof logline === "string" ? logline : null,
+        format: format !== undefined && validateFilmFormat(format).length === 0 ? format as FilmSummary["format"] : null,
+      };
     });
   });
 
@@ -143,23 +153,24 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   app.get("/api/cut-effects", { schema: { description: "The picture and sound effects a cut can use, with their parameters.", tags: ["films"] } as any }, async () => listEffects());
 
-  app.post("/api/films", { schema: { description: "Create a film. Never overwrites.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films", { schema: { description: "Create a film. Never overwrites. Answers 201 FilmCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       // A style is optional (ADR-0054): when one is asked for, the film takes its format unless it names one, and its own copy of the style.
       const { style, ...input } = request.body as Parameters<typeof createFilm>[1] & { style?: string };
       const chosen = style ? findStyle(root, style, { project: input.slug }) : null;
       const created = createFilm(root, { ...input, format: input.format ?? chosen?.scaffold.filmFormat });
       const applied = chosen && created.createdFiles.length > 0 ? await applyStyle(root, { project: input.slug }, { style: chosen.id }) : null;
-      return reply.status(201).send({ ...created, style: applied ? { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold } : null });
+      const answer: FilmCreated = { ...created, style: applied ? { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold } : null };
+      return reply.status(201).send(answer);
     } catch (error) {
       return sendError(reply, error);
     }
   });
 
-  app.post("/api/films/:film/scenes", { schema: { description: "Create a scene of a film.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films/:film/scenes", { schema: { description: "Create a scene of a film. Answers 201 SceneCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const { film } = request.params as { film: string };
-      const created = createScene(root, { ...(request.body as Omit<Parameters<typeof createScene>[1], "film">), film });
+      const created: SceneCreated = createScene(root, { ...(request.body as Omit<Parameters<typeof createScene>[1], "film">), film });
       await syncStylePin(root, created.ref);
       return reply.status(201).send(created);
     } catch (error) {
@@ -167,10 +178,10 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }
   });
 
-  app.post("/api/films/:film/scenes/:scene/shots", { schema: { description: "Create a shot of a scene.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films/:film/scenes/:scene/shots", { schema: { description: "Create a shot of a scene. Answers 201 ShotCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const { film, scene } = request.params as { film: string; scene: string };
-      const created = createShot(root, { ...(request.body as Omit<Parameters<typeof createShot>[1], "film" | "scene">), film, scene });
+      const created: ShotCreated = createShot(root, { ...(request.body as Omit<Parameters<typeof createShot>[1], "film" | "scene">), film, scene });
       // A unit made under a style reads it from the start (ADR-0054).
       await syncStylePin(root, created.ref);
       return reply.status(201).send(created);
@@ -192,7 +203,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       if (render) return answer({ unit: render.key, quality: render.quality, startedAt: render.startedAt, progress: render.progress });
       // A render another process started (the agent's, a stage's): it holds the film's lease, and its progress is its own.
       const elsewhere = readRenderLease(root, film);
-      return answer(elsewhere ? { unit: elsewhere.unit, quality: elsewhere.quality, startedAt: elsewhere.startedAt, progress: null } : null);
+      // Its unit, quality and start whole, or none of them (#201).
+      if (!elsewhere) return answer(null);
+      return answer(elsewhere.unit === null
+        ? { unit: null, quality: null, startedAt: null, progress: null }
+        : { unit: elsewhere.unit, quality: elsewhere.quality, startedAt: elsewhere.startedAt, progress: null });
     } catch (error) {
       return sendError(reply, error);
     }
@@ -243,11 +258,24 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   // ── A unit's manifest ──────────────────────────────────────────────────
 
-  app.get(`${UNIT}/manifest`, { schema: { description: "A unit's manifest as it is on disk, with what is wrong with it.", tags: ["films"] } as any }, async (request, reply) => {
+  /**
+   * A unit's manifest as the route answers it: UnitManifestAnswer in
+   * film-units.schema.json. A unit that is not there is refused 404 no-unit,
+   * as a change of it is: readManifest reads it as a manifest `missing`, and
+   * the read used to answer that 200, which a client that goes by the status
+   * took for a manifest it can show (#193). A unit whose folder is there and
+   * holds no manifest is still read, with the problem `missing`.
+   */
+  const manifestView = (ref: UnitRef): UnitManifestAnswer => {
+    const { manifest, problems } = readManifest(root, ref);
+    return { unit: ref, level: levelOf(ref), manifest: manifest as UnitManifest, problems };
+  };
+
+  app.get(`${UNIT}/manifest`, { schema: { description: "A unit's manifest as it is on disk, with what is wrong with it: UnitManifestAnswer in film-units.schema.json; 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
-      const { manifest, problems } = readManifest(root, ref);
-      return { unit: ref, level: levelOf(ref), manifest, problems };
+      existingUnitDir(root, ref);
+      return manifestView(ref);
     } catch (error) {
       return sendError(reply, error);
     }
@@ -258,6 +286,9 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
+      // A unit that is not there is refused whatever the body asks (#193):
+      // a body with nothing to set read it as a manifest missing, 200.
+      existingUnitDir(root, ref);
       const body = (request.body ?? {}) as { set?: Record<string, unknown>; order?: string[] };
       if (body.set && Object.keys(body.set).length > 0) {
         for (const key of ["slug", "kind", "apiVersion"]) {
@@ -274,8 +305,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       }
       if (Array.isArray(body.order)) setOrder(root, ref, body.order);
       publish("unit.manifest-changed", ref, {});
-      const { manifest, problems } = readManifest(root, ref);
-      return { unit: ref, level: levelOf(ref), manifest, problems };
+      return manifestView(ref);
     } catch (error) {
       return sendError(reply, error);
     }
@@ -354,12 +384,13 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   // ── A unit's cut ───────────────────────────────────────────────────────
 
-  const cutView = (ref: UnitRef) => {
+  /** A unit's cut as its routes answer it: CutAnswer in film-cut.schema.json (#190). */
+  const cutView = (ref: UnitRef): CutAnswer => {
     const stored = readCut(root, ref);
     return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, status: cutStatus(root, ref) };
   };
 
-  app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand.", tags: ["films"] } as any }, async (request, reply) => {
+  app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand: CutAnswer in film-cut.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       return cutView(unitFrom(request));
     } catch (error) {
@@ -371,7 +402,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       const quality = qualityOf((request.query as { quality?: unknown }).quality);
       if (!quality) return refuseQuality(reply);
-      return { problems: await checkUnitCut(root, unitFrom(request), quality) };
+      const answer: CutCheck = { problems: await checkUnitCut(root, unitFrom(request), quality) };
+      return answer;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -412,7 +444,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       }
       const result = await assembleCut(root, ref, body as CutAssemble);
       publish("cut.changed", ref, { by: "assemble", revision: result.cut.revision });
-      return { ...cutView(ref), notes: result.notes };
+      const answer: CutAssembled = { ...cutView(ref), notes: result.notes };
+      return answer;
     } catch (error) {
       return sendError(reply, error);
     }
@@ -455,9 +488,12 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }
     const elsewhere = readRenderLease(root, ref.channel);
     if (elsewhere) {
+      // Taken and not yet written, the lease says no unit: the refusal names none (#201).
       return reply.status(409).send({
         error: "render-in-progress", rendering: elsewhere.unit,
-        message: `${elsewhere.unit} is being rendered (${elsewhere.quality}) by another process, the agent's or a stage's: wait for it`,
+        message: elsewhere.unit === null
+          ? "A render of the film is being started by another process, the agent's or a stage's: wait for it"
+          : `${elsewhere.unit} is being rendered (${elsewhere.quality}) by another process, the agent's or a stage's: wait for it`,
       });
     }
     const status = cutStatus(root, ref);
@@ -510,7 +546,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }).finally(() => {
       if (running.get(ref.channel) === job) running.delete(ref.channel);
     });
-    return reply.status(202).send({ rendering: job.key, quality, startedAt: job.startedAt });
+    const started: CutRenderStarted = { rendering: job.key, quality, startedAt: job.startedAt };
+    return reply.status(202).send(started);
   });
 
   app.delete("/api/films/:film/render", { schema: { description: "Stop the film's render in progress.", tags: ["films"] } as any }, async (request, reply) => {
@@ -518,7 +555,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     const job = running.get(film);
     if (!job) return reply.status(404).send({ error: "no-render", message: "nothing of this film is being rendered" });
     job.controller.abort();
-    return { stopping: job.key };
+    const answer: RenderStopping = { stopping: job.key };
+    return answer;
   });
 }
 

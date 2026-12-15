@@ -93,10 +93,11 @@ are the bindings generated from it.**
 - **Some answers are described with their oddities, for the owner to change or keep.**
   An episode that is not there is answered `200` with `null`, not `404`. A film is
   listed as a channel with `seriesCount`, its scenes as series with `episodeCount`
-  ([ADR-0050](0050-a-film-is-produced-at-three-levels.md)). `GET /api/films` copies
+  ([ADR-0050](0050-a-film-is-produced-at-three-levels.md)). `GET /api/films` copied
   `film.yaml`'s title, logline and format without checking them, so an invalid
-  `film.yaml` makes an answer that fails its schema; the tree reports the same file's
-  problems. Each change is a change of the API, decided on its own.
+  `film.yaml` made an answer that failed its schema; since #202 it takes each value
+  only when the film's schema does, and the tree reports the same file's problems.
+  Each change is a change of the API, decided on its own.
 - **The fixture workspace is outside the rule.** The gateway serves canned answers when
   it is given no library (`libraryRoots: ["."]`). They are not what the schemas
   describe (projects without `kind`, episodes without `pipeline` or `updatedAt`,

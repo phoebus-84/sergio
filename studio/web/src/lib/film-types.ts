@@ -83,7 +83,8 @@ export interface FilmTree extends UnitNode<FilmManifest> {
   missingScenes: string[];
   totals: { scenes: number; shots: number; seconds: number; byState: Record<RenderState, number> };
   next: { unit: string; state: RenderState; todo: string }[];
-  rendering: { unit: string; quality: "final" | "preview"; startedAt: string; progress: { unit: string; phase: string; done: number; total: number } | null } | null;
+  /** Null in `unit`, `quality` and `startedAt` while another process takes the film's render lease and has not said what it renders (#201). */
+  rendering: { unit: string | null; quality: "final" | "preview" | null; startedAt: string | null; progress: { unit: string; phase: string; done: number; total: number } | null } | null;
 }
 
 export interface FootageClip {

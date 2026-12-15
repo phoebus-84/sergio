@@ -230,15 +230,15 @@
     "FilmSummary": {
       "type": "object",
       "additionalProperties": false,
-      "description": "A film as GET /api/films lists it. Its values are its film.yaml's, copied unchecked.",
+      "description": "A film as GET /api/films lists it: what of its film.yaml the film's schema takes, each value on its own (#202). A film whose film.yaml breaks its schema is listed all the same; its tree says what is wrong with the file.",
       "required": ["slug", "title", "logline", "format"],
       "properties": {
         "slug": { "$ref": "#/$defs/Name" },
-        "title": { "type": "string", "minLength": 1, "description": "The manifest's title, or the slug when it has none." },
-        "logline": { "type": ["string", "null"], "description": "Null when the manifest has none." },
+        "title": { "type": "string", "minLength": 1, "description": "The manifest's title, or the slug when it has none that is a non-empty string." },
+        "logline": { "type": ["string", "null"], "description": "Null when the manifest has none that is a string." },
         "format": {
           "oneOf": [{ "$ref": "film.schema.json#/$defs/FilmFormat" }, { "type": "null" }],
-          "description": "What the film is delivered as; null when the manifest has none or does not parse."
+          "description": "What the film is delivered as; null when the manifest has none that is a FilmFormat, or does not parse."
         }
       }
     },
@@ -422,33 +422,95 @@
       }
     },
     "RenderInProgress": {
+      "oneOf": [{ "$ref": "#/$defs/RenderKnown" }, { "$ref": "#/$defs/RenderUnknown" }],
+      "description": "A render of the film that is running: one whose unit, quality and start are known, or one held by another process that has not said them, all null (#201). Never some of the three and not the others."
+    },
+    "RenderKnown": {
       "type": "object",
       "additionalProperties": false,
-      "description": "A render of the film that is running: one the gateway started, with its progress, or one another process holds the film's render lease for (the agent's, a stage's), whose progress is its own.",
-      "required": ["unit", "quality", "startedAt", "progress"],
+      "description": "A render whose lease says what it renders: one the gateway started, with its progress, or one another process holds the film's render lease for (the agent's, a stage's), whose progress is its own.",
+      "required": [
+        "unit",
+        "quality",
+        "startedAt",
+        "progress"
+      ],
       "properties": {
-        "unit": { "type": "string", "minLength": 1, "description": "The key of the unit asked for; `?` while another process has taken the film's lease and not yet written it." },
-        "quality": { "$ref": "#/$defs/RenderQuality" },
+        "unit": {
+          "type": "string",
+          "pattern": "^[^/]+/[^/]+/[^/]+$",
+          "description": "The key of the unit asked for, `film/scene/shot` with `_` for a level."
+        },
+        "quality": {
+          "$ref": "#/$defs/RenderQuality"
+        },
         "startedAt": {
-          "anyOf": [{ "type": "string", "format": "date-time" }, { "const": "" }],
-          "description": "When it started; empty while another process has taken the film's lease and not yet written it."
+          "type": "string",
+          "format": "date-time",
+          "description": "When it started."
         },
         "progress": {
           "oneOf": [
             {
               "type": "object",
               "additionalProperties": false,
-              "required": ["unit", "phase", "done", "total"],
+              "required": [
+                "unit",
+                "phase",
+                "done",
+                "total"
+              ],
               "properties": {
-                "unit": { "type": "string", "minLength": 1, "description": "The key of the unit being rendered now: the one asked for, or one under it rendered on the way." },
-                "phase": { "type": "string", "minLength": 1, "description": "The renderer's phase: probe, picture, sound, mix, master, mux." },
-                "done": { "type": "integer", "minimum": 0 },
-                "total": { "type": "integer", "minimum": 0 }
+                "unit": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The key of the unit being rendered now: the one asked for, or one under it rendered on the way."
+                },
+                "phase": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The renderer's phase: probe, picture, sound, mix, master, mux."
+                },
+                "done": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "total": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               }
             },
-            { "type": "null" }
+            {
+              "type": "null"
+            }
           ],
           "description": "Null until the renderer reports, and for a render another process started."
+        }
+      }
+    },
+    "RenderUnknown": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A render another process holds the film's lease for and has not said what it renders: the lease is taken and not yet written, or written with less than a unit's key, a quality and a start (#201). All four are null, never some.",
+      "required": [
+        "unit",
+        "quality",
+        "startedAt",
+        "progress"
+      ],
+      "properties": {
+        "unit": {
+          "type": "null"
+        },
+        "quality": {
+          "type": "null"
+        },
+        "startedAt": {
+          "type": "null"
+        },
+        "progress": {
+          "type": "null"
         }
       }
     },

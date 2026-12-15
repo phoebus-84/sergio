@@ -159,8 +159,8 @@
 
     {#if rendering}
       <div class="fb-notice fb-running" role="status">
-        <strong>Rendering {rendering.quality}</strong>
-        <span class="fb-mono">{progress?.unit ?? rendering.unit}</span>
+        <strong>{rendering.quality ? `Rendering ${rendering.quality}` : "A render is starting"}</strong>
+        {#if progress?.unit ?? rendering.unit}<span class="fb-mono">{progress?.unit ?? rendering.unit}</span>{/if}
         {#if progress}
           <span>{progress.phase} {progress.done}/{progress.total}</span>
           <progress value={progress.done} max={Math.max(1, progress.total)}></progress>

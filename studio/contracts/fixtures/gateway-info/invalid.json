@@ -1,0 +1,13 @@
+[
+  { "name": "another service", "definition": "GatewayInfo", "base": 0, "code": "const", "patch": [{ "op": "replace", "path": "/service", "value": "some-gateway" }] },
+  { "name": "no contracts said", "definition": "GatewayInfo", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/contracts" }] },
+  { "name": "contracts that are not a version", "definition": "GatewayInfo", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/contracts", "value": "latest" }] },
+  { "name": "a commit that is empty", "definition": "GatewayInfo", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/engine/commit", "value": "" }] },
+  { "name": "an agent the gateway cannot run", "definition": "GatewayInfo", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/agent/backend", "value": "gpt" }] },
+  { "name": "a field the gateway does not send", "definition": "GatewayInfo", "base": 1, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/uptime", "value": 12 }] },
+  { "name": "a part left out", "definition": "HealthReport", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/adapter" }] },
+  { "name": "a state there is not", "definition": "HealthReport", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/runtime/status", "value": "starting" }] },
+  { "name": "an overall state there is not", "definition": "HealthReport", "base": 1, "code": "enum", "patch": [{ "op": "replace", "path": "/overall", "value": "degraded" }] },
+  { "name": "a time that is not one", "definition": "HealthReport", "base": 0, "code": "format", "patch": [{ "op": "replace", "path": "/timestamp", "value": "now" }] },
+  { "name": "a part never asked", "definition": "ComponentHealth", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/lastChecked" }] }
+]
