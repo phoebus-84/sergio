@@ -407,8 +407,9 @@ export interface TakeSummary {
   locked: boolean;
   /**
    * In `status()` only, and only when there is some (#232): the files of the
-   * take that changed or are missing, found by their sizes' and times' stat
-   * and a hash of only what was modified since the take. Absent when the take
+   * take that changed or are missing, found by a stat of each and a hash of
+   * only what was modified since the take, remembered while the file's time
+   * and size stay as they are. Absent when the take
    * is as recorded, and for a take from before candidates were kept.
    */
   drift?: TakeDriftEntry[];

@@ -195,7 +195,8 @@ export async function driftOf(episodeDir: string, outputs: ArtifactHash[]): Prom
 
 /**
  * `driftOf`, cheap enough for a polled `status` (#232): a file is stat-ed, and
- * hashed only when it was modified after `since`, the moment its take was
+ * hashed only when it was modified after `since` (and then once while its
+ * time and size stay as they are: see `rememberedDigest`), the moment its take was
  * recorded or selected. A file written before that is the take's own: the
  * performer wrote it before its completion was recorded, and a selection
  * copies it before the selection is. So a polled reading of an untouched
@@ -211,22 +212,49 @@ export async function quickDriftOf(episodeDir: string, outputs: ArtifactHash[], 
   const drift: TakeDrift[] = [];
   for (const { path: relative, sha256 } of outputs) {
     let absolute: string;
-    let modified: number;
+    let info: { mtimeMs: number; size: number };
     try {
       absolute = inside(episodeDir, relative);
-      const info = await stat(absolute);
-      if (!info.isFile()) throw new Error("not a file");
-      modified = info.mtimeMs;
+      const found = await stat(absolute);
+      if (!found.isFile()) throw new Error("not a file");
+      info = found;
     } catch {
       drift.push({ path: relative, kind: "missing" });
       continue;
     }
-    if (!(modified > since.getTime())) continue;
+    if (!(info.mtimeMs > since.getTime())) continue;
     try {
-      if (await digestFile(absolute) !== sha256) drift.push({ path: relative, kind: "changed" });
+      if (await rememberedDigest(absolute, info) !== sha256) drift.push({ path: relative, kind: "changed" });
     } catch {
       drift.push({ path: relative, kind: "missing" });
     }
   }
   return drift;
+}
+
+/** How many files' digests `quickDriftOf` remembers: a few hundred entries of a path and a hash. */
+const REMEMBERED_DIGESTS = 512;
+
+/** Digests by absolute path, with the time and size they were taken at; oldest first. */
+const digests = new Map<string, { mtimeMs: number; size: number; sha256: string }>();
+
+/**
+ * A file's digest, hashed again only when its modification time or its size
+ * moved since it was last hashed (#232). An edited take's file is hashed at
+ * the first polled reading after the edit, not at every one: the publisher
+ * reads every 10 s, and a take can be a render. Bounded: the least recently
+ * used entry goes first.
+ */
+async function rememberedDigest(absolute: string, info: { mtimeMs: number; size: number }): Promise<string> {
+  const known = digests.get(absolute);
+  if (known && known.mtimeMs === info.mtimeMs && known.size === info.size) {
+    digests.delete(absolute);
+    digests.set(absolute, known);
+    return known.sha256;
+  }
+  const sha256 = await digestFile(absolute);
+  digests.delete(absolute);
+  digests.set(absolute, { mtimeMs: info.mtimeMs, size: info.size, sha256 });
+  while (digests.size > REMEMBERED_DIGESTS) digests.delete(digests.keys().next().value!);
+  return sha256;
 }
