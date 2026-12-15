@@ -472,6 +472,24 @@ answered in the gateway's envelope, which has no schema yet (#186). The
 stages, outcomes and takes are closed: a field the runtime adds goes into
 the schema with it. The other routes' answers have no schema yet.
 
+`GET …/journal` answers `UnitJournal` of `journal-answers.schema.json`
+(#228): `{ unit, events, earlier, malformed }`, a page of the unit's journal
+in the order of its lines, oldest first. `limit` is 1 to 200, 50 when the
+query has none; `before`, an event id, asks the events just before it;
+`earlier` is the oldest event's id when the journal holds older ones (with
+`type`, older ones of that type), null otherwise; `malformed` counts the
+lines that do not parse or are no event this version reads, which are not
+served. `400 BAD_REQUEST` for a `limit` out of bounds (`0` is not
+"everything"), for anything else the query does not take, and for a `before`
+the journal does not hold; `404 UNIT_NOT_FOUND` for a unit that is not in
+the library; `500 JOURNAL_UNREADABLE` for a journal that is there and cannot
+be read, with the system's reason and no path; a unit with no journal yet is
+an empty page. It used to answer `{ events }`, the last `limit` lines read
+and parsed whole at each request, `limit=0` all of them, and `200 { events:
+[] }` for a journal it could not read. Each journal is indexed once and kept
+while its size, times and inode are unchanged; what was appended is read on
+its own, and a page reads its own lines alone.
+
 `GET …/status` answers `{ ok, data: { pipeline, source, stages } }`, each
 stage as a claim by the caller would see it (#218): with the operator's key, a
 stage that declares `autopilot: false` and has nothing else holding it reads
@@ -728,6 +746,7 @@ Uploads are multipart and capped on their own.
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
 | `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount |
+| `JOURNAL_UNREADABLE` | 500 | `GET …/journal`: the unit's journal is there and cannot be read; `message` has the system's reason (`EISDIR`, `EACCES`…), never a path |
 | `UNIT_NOT_FOUND` | 404 | A unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
 | `AGENT_NOT_WIRED` | 503 | A unit's session routes: the gateway cannot converse with its agent |
 | `GATEWAY_NOT_READY` | 503 | Server not fully initialized |

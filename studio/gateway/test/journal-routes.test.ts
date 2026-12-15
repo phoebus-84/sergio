@@ -1,0 +1,145 @@
+// ---------------------------------------------------------------------------
+// A unit's journal and a film's, read a page at a time and trusted (#228, #189)
+// ---------------------------------------------------------------------------
+// The journal was read one unit at a time, whole, with no cursor: `limit`
+// kept the last N lines and `limit=0` returned everything; a journal that
+// could not be read, and a line that did not parse, were answered as nothing
+// at all. Every answer below comes from the routes over a scratch library and
+// is held to journal-answers.schema.json.
+// ---------------------------------------------------------------------------
+
+import { afterEach, describe, expect, it } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createFilm, createScene, createShot } from "@studio/film";
+import { appendJournalEvent, buildJournalEvent } from "@studio/contracts/src/journal.mjs";
+import { JOURNAL_ROUTES, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
+import { registerJournalRoutes } from "../src/routes/journal.js";
+
+const roots: string[] = [];
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
+const EPISODE = { channel: "lessons", series: "physics", episode: "tides" };
+const EPISODE_URL = "/api/channels/lessons/series/physics/episodes/tides/journal";
+
+async function library() {
+  const root = await mkdtemp(join(tmpdir(), "gw-journal-"));
+  roots.push(root);
+  await mkdir(join(root, "lessons", "series", "physics", "episodes", "tides", "journal"), { recursive: true });
+  await writeFile(join(root, "lessons", "series", "physics", "episodes", "tides", "journal", "events.jsonl"), "");
+  createFilm(root, { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
+  createScene(root, { film: "tide", slug: "010-shore", title: "The shore" });
+  createShot(root, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
+  createShot(root, { film: "tide", scene: "010-shore", slug: "020-sea", title: "The sea", source: "generated" });
+  const app: FastifyInstance = Fastify();
+  registerJournalRoutes(app, { root });
+  await app.ready();
+  const folder = (ref: { channel: string; series: string; episode: string }) =>
+    ref.channel === "lessons" ? join(root, "lessons", "series", ref.series, "episodes", ref.episode)
+      : ref.series === "_" ? join(root, "tide")
+        : ref.episode === "_" ? join(root, "tide", "scenes", ref.series)
+          : join(root, "tide", "scenes", ref.series, "shots", ref.episode);
+  /** Append a stage's lease to a unit's journal, with a note to tell it by. */
+  const note = async (ref: { channel: string; series: string; episode: string }, n: number) => {
+    const written = await appendJournalEvent(folder(ref), {
+      type: "approval-requested", actor: "runtime", episode: ref, data: { stageId: "brief", decision: "requested", note: `n${n}` },
+    });
+    return written!;
+  };
+  /** GET a route's answer, held to its schema; a refusal held to JournalRefusal. */
+  const get = async (url: string, route: keyof typeof JOURNAL_ROUTES, status = 200) => {
+    const response = await app.inject({ method: "GET", url });
+    expect(response.statusCode, `${url} ${response.body}`).toBe(status);
+    const body = response.json();
+    expect(validateJournalAnswer(status === 200 ? JOURNAL_ROUTES[route] : "JournalRefusal", body), url).toEqual([]);
+    return body;
+  };
+  return { root, app, folder, note, get };
+}
+
+const UNIT_ROUTE = "GET /api/channels/:channel/series/:series/episodes/:episode/journal" as const;
+
+describe("GET …/episodes/:episode/journal (#228)", () => {
+  it("pages a unit's journal by event id, oldest first in a page, with an earlier cursor", async () => {
+    const { note, get } = await library();
+    const written = [];
+    for (let n = 0; n < 7; n += 1) written.push(await note(EPISODE, n));
+
+    const latest = await get(`${EPISODE_URL}?limit=3`, UNIT_ROUTE);
+    expect(latest.unit).toBe("lessons/physics/tides");
+    expect(latest.events.map((e: { id: string }) => e.id)).toEqual(written.slice(4).map((e) => e.id));
+    expect(latest.earlier).toBe(written[4]!.id);
+    expect(latest.malformed).toBe(0);
+
+    const before = await get(`${EPISODE_URL}?limit=3&before=${latest.earlier}`, UNIT_ROUTE);
+    expect(before.events.map((e: { id: string }) => e.id)).toEqual(written.slice(1, 4).map((e) => e.id));
+    const first = await get(`${EPISODE_URL}?limit=3&before=${before.earlier}`, UNIT_ROUTE);
+    expect(first.events.map((e: { id: string }) => e.id)).toEqual([written[0]!.id]);
+    expect(first.earlier).toBeNull();
+
+    // The default is a bounded page, and a page of a kind keeps to it.
+    expect((await get(EPISODE_URL, UNIT_ROUTE)).events).toHaveLength(7);
+    expect((await get(`${EPISODE_URL}?type=stage-leased`, UNIT_ROUTE)).events).toEqual([]);
+  });
+
+  it("refuses a limit of 0, one past the bound, and a cursor the journal does not hold", async () => {
+    const { note, get } = await library();
+    await note(EPISODE, 0);
+    for (const query of ["limit=0", "limit=201", "limit=-1", "limit=all", "before=nothing", "since=1"]) {
+      expect((await get(`${EPISODE_URL}?${query}`, UNIT_ROUTE, 400)).error, query).toBe("BAD_REQUEST");
+    }
+    const elsewhere = buildJournalEvent({ type: "approval-requested", actor: "runtime", episode: EPISODE, data: { stageId: "brief" } });
+    expect((await get(`${EPISODE_URL}?before=${elsewhere.id}`, UNIT_ROUTE, 400)).message).toMatch(/does not hold/);
+  });
+
+  it("answers 404 for a unit that is not there, and an empty page for a unit with no journal file", async () => {
+    const { root, get } = await library();
+    expect((await get("/api/channels/lessons/series/physics/episodes/nobody/journal", UNIT_ROUTE, 404)).error).toBe("UNIT_NOT_FOUND");
+    await rm(join(root, "lessons", "series", "physics", "episodes", "tides", "journal", "events.jsonl"));
+    expect(await get(EPISODE_URL, UNIT_ROUTE)).toEqual({ unit: "lessons/physics/tides", events: [], earlier: null, malformed: 0 });
+  });
+
+  it("refuses a journal that cannot be read, saying why with no path of the machine, never 200 with nothing", async () => {
+    const { root, get } = await library();
+    const file = join(root, "lessons", "series", "physics", "episodes", "tides", "journal", "events.jsonl");
+    await rm(file);
+    await mkdir(file);
+    const refused = await get(EPISODE_URL, UNIT_ROUTE, 500);
+    expect(refused.error).toBe("JOURNAL_UNREADABLE");
+    expect(refused.message).toMatch(/lessons\/physics\/tides/);
+    expect(JSON.stringify(refused)).not.toContain(root);
+  });
+
+  it("counts the lines that do not parse, and those no event this version reads, and serves the rest", async () => {
+    const { root, note, get } = await library();
+    const file = join(root, "lessons", "series", "physics", "episodes", "tides", "journal", "events.jsonl");
+    const a = await note(EPISODE, 0);
+    await appendFile(file, "{not json\n\n");
+    await appendFile(file, `${JSON.stringify({ ...a, id: "evt_01KCAW2Q000000000000000099", type: "stage-paused" })}\n`);
+    const b = await note(EPISODE, 1);
+    const page = await get(EPISODE_URL, UNIT_ROUTE);
+    expect(page.events.map((e: { id: string }) => e.id)).toEqual([a.id, b.id]);
+    expect(page.malformed).toBe(2);
+  });
+
+  it("reads what was appended since it last read a journal, and a journal rewritten as another", async () => {
+    const { root, note, get } = await library();
+    const file = join(root, "lessons", "series", "physics", "episodes", "tides", "journal", "events.jsonl");
+    const a = await note(EPISODE, 0);
+    expect((await get(EPISODE_URL, UNIT_ROUTE)).events).toHaveLength(1);
+    const b = await note(EPISODE, 1);
+    expect((await get(EPISODE_URL, UNIT_ROUTE)).events.map((e: { id: string }) => e.id)).toEqual([a.id, b.id]);
+    // Rewritten in place, with the same size: another journal, read again.
+    const text = await readFile(file, "utf-8");
+    await writeFile(file, text.replace(`"note":"n1"`, `"note":"n2"`));
+    const again = await get(EPISODE_URL, UNIT_ROUTE);
+    expect(again.events[1].data.note).toBe("n2");
+    // Truncated: the index does not serve what is gone.
+    await writeFile(file, `${JSON.stringify(a)}\n`);
+    expect((await get(EPISODE_URL, UNIT_ROUTE)).events.map((e: { id: string }) => e.id)).toEqual([a.id]);
+  });
+});
