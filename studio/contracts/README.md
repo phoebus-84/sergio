@@ -94,8 +94,8 @@ SHA-256 of the stored file, and `status` library-answers' `CutStatus`.
 `DELETE /api/films/:film/render` `RenderStopping`, `{ stopping }`. What a
 render does after it starts is on the event stream (`render.started`,
 `render.progress`, `render.completed`, `render.failed` of
-`gateway-event.schema.json`). The routes refuse with film-units'
-`FilmRefusal`.
+`gateway-event.schema.json`). What the routes refuse themselves is
+film-units' `FilmRefusal`.
 
 ## The gateway's event stream
 
@@ -126,7 +126,8 @@ that makes a film's unit (`FILM_UNIT_ROUTES`: `FilmCreated`, `SceneCreated`,
 `ShotCreated`) or reads and changes its manifest (`UnitManifestAnswer`: the
 manifest copied whole, open, with its problems), and
 `validateFilmUnits(definition, doc)` holds a document to one of
-`FILM_UNIT_DEFINITIONS`, `FilmRefusal` included: how the film routes refuse. A unit is named by its `ref`; `path` is its
+`FILM_UNIT_DEFINITIONS`, `FilmRefusal` included: how a film route refuses
+when it builds the refusal itself. Not every refusal of a film route is one: a request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the gateway's own envelope, `{ error, message, correlationId, details? }`, which has no schema yet (#186). A unit is named by its `ref`; `path` is its
 folder as a full path on the machine the gateway runs on, and
 `createdFiles` and `existingFiles` are paths inside the library.
 

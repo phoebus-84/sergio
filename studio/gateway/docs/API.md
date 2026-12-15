@@ -278,9 +278,15 @@ folder as a full path on the machine the gateway runs on; the two lists are
 paths inside the library. Making never overwrites: asked again, a unit is
 answered `201` with what it found in `existingFiles`. A client holds these
 answers with `validateFilmUnits` from `@studio/contracts/src/film-units.mjs`.
-A film route refuses with `{ error, message, problems? }`, `FilmRefusal` of
-the same schema: `error` the code (`bad-input`, `no-unit`, `not-a-film`,
+What a film route refuses itself is `{ error, message, problems? }`,
+`FilmRefusal` of the same schema: `error` the code (`bad-input`, `bad-unit`
+for a shot named without its scene, `no-unit`, `not-a-film`,
 `bad-manifest`, …), `problems` what is wrong with the document it is about.
+A request refused before the route runs is not: a body that does not parse
+(`400 BAD_REQUEST`), one larger than the route takes (`413
+PAYLOAD_TOO_LARGE`, `details.limit`) and one with no credential (`401
+UNAUTHORIZED`) are answered in the gateway's own envelope, `{ error, message,
+correlationId, details? }`, which has no schema yet (#186).
 
 A cut's revision is a whole number from 1. A `cut.json` written from
 outside with none a cut can have (none at all, 0, a negative, a fraction, a
