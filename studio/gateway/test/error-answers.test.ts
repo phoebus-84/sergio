@@ -76,6 +76,17 @@ describe("an error that carries its own status (#243)", () => {
     });
   }
 
+  it("a body over 1 MiB on a route that is not a file's write answers 413 with that route's limit", async () => {
+    // Only a file's text is taken up to 16 MiB; everything else keeps Fastify's 1 MiB,
+    // since a body is read before the token is checked.
+    const res = await gateway.app.inject({
+      method: "PUT", url: "/api/films/tide/units/_/_/cut",
+      headers: { ...auth, "content-type": "application/json" }, payload: JSON.stringify({ text: "x".repeat(1024 * 1024 + 1) }),
+    });
+    expect(res.statusCode).toBe(413);
+    expect(res.json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE", details: { limit: 1048576 } });
+  });
+
   it("a body that is not JSON answers 400 BAD_REQUEST (#198)", async () => {
     const res = await gateway.app.inject({
       method: "PUT", url: "/api/films/tide/units/_/_/cut",

@@ -250,9 +250,12 @@ All errors follow a consistent envelope:
 }
 ```
 
-A request body is taken up to 16 MiB (`BODY_LIMIT` in `src/server.ts`);
-a larger one is answered 413 `PAYLOAD_TOO_LARGE`. Uploads are multipart
-and capped on their own.
+A request body is taken up to 1 MiB (`DEFAULT_BODY_LIMIT` in
+`src/server.ts`), except by `PUT` and `POST {level}/files`, which write a
+file's text and take up to 16 MiB (`FILE_BODY_LIMIT` in
+`src/routes/workspace-files.ts`). A larger body is answered 413
+`PAYLOAD_TOO_LARGE` with the refusing route's limit in `details.limit`.
+Uploads are multipart and capped on their own.
 
 **Error codes:**
 

@@ -3,8 +3,8 @@ import * as fs from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
-import { createGateway, BODY_LIMIT, type GatewayInstance } from "../src/server.js";
-import { resolveInside, levelRoot, contentTypeFor, computeRevision } from "../src/routes/workspace-files.js";
+import { createGateway, type GatewayInstance } from "../src/server.js";
+import { resolveInside, levelRoot, contentTypeFor, computeRevision, FILE_BODY_LIMIT } from "../src/routes/workspace-files.js";
 
 const revisionOf = (text: string) => computeRevision(Buffer.from(text, "utf-8"));
 
@@ -469,9 +469,10 @@ describe("file revisions", () => {
     });
 
     it("answers a body over the limit 413, with the limit", async () => {
-      const res = await write("huge.md", "x".repeat(BODY_LIMIT + 1));
+      expect(FILE_BODY_LIMIT).toBe(16 * 1024 * 1024);
+      const res = await write("huge.md", "x".repeat(FILE_BODY_LIMIT + 1));
       expect(res.status).toBe(413);
-      expect(await res.json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE", details: { limit: BODY_LIMIT } });
+      expect(await res.json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE", details: { limit: FILE_BODY_LIMIT } });
     });
 
     it("answers a content that is not a string 400", async () => {

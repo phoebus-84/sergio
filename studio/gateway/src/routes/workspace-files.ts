@@ -91,6 +91,18 @@ export function computeRevision(content: Buffer): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 16);
 }
 
+/**
+ * The largest body the routes that write a file's text take, in bytes (#242).
+ *
+ * The gateway's default (1 MiB) is less than a text it serves can come to once
+ * its line ends and quotes are escaped as JSON: a text read could not always be
+ * written back. 16 MiB holds any text the editor is meant for (the earlier
+ * content is kept up to 8 MiB). Only these routes take it: a body is read
+ * before the token is checked, so a global limit this size would let any
+ * caller make the gateway buffer 16 MiB.
+ */
+export const FILE_BODY_LIMIT = 16 * 1024 * 1024;
+
 // ── Path safety ─────────────────────────────────────────────────────────────
 
 /**
@@ -306,6 +318,7 @@ export function registerWorkspaceFileRoutes(
 
   // ── Create (file or directory) ────────────────────────────────────────
   app.post(`${prefix}/files`, {
+    bodyLimit: FILE_BODY_LIMIT,
     schema: {
       description: `Create an empty file or a directory at the ${level} level.`,
       tags: ["workspace"],
@@ -412,6 +425,7 @@ export function registerWorkspaceFileRoutes(
 
   // ── Write, snapshotting the previous content ──────────────────────────
   app.put(`${prefix}/files`, {
+    bodyLimit: FILE_BODY_LIMIT,
     schema: {
       description: `Write a file at the ${level} level, keeping the previous version: { path, content, expectedRevision? }, refused with 409 when the file moved on from expectedRevision.`,
       tags: ["workspace"],
