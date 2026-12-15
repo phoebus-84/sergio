@@ -279,6 +279,7 @@ file's path as resolved inside the level, however it was spelled.
 | `GET {level}/revisions?path=&id=` | One earlier content's bytes, streamed with its `Content-Length` and its file's type; `404 NOT_FOUND` for an id there is not |
 | `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`, answered `{ path, revision, previousRevision }`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
 | `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does: `{ content }` (the channel's and the series' also take the text as a plain body). `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` (it was a 500). The revision read goes in `If-Match`: bare, quoted (`"…"`, an ETag's form) or weak and quoted (`W/"…"`), all one revision; a list (`"…", "…"`) of which any will do, refused with `details.expectedRevision` the list; one that names nothing (`""`, `W/""`, an empty item) is `400 BAD_REQUEST` and writes nothing (it wrote unguarded); `*` writes over whatever is there and is refused `409 CONFLICT` (`currentRevision: null`) when no file is; none writes or creates. Before, a quoted revision was refused 409 whatever the file held, and `*` created a missing file. In `PUT {level}/files`, an `expectedRevision` of `"*"` means the same. The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
+| `POST {level}/files` | Create a file `{ path, kind?: "file", content? }`, answered `201 { path, kind, revision }`, or a folder `{ path, kind: "directory" }`; `409 CONFLICT` when something is at the path |
 | `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused with `409 CONFLICT` as the write is |
 
 Both write routes write a file's text one way (#211;
@@ -295,9 +296,20 @@ episode's `file/*` before #211; the answer carries the new revision in
 `X-Content-Revision`; and a file of an episode or of a film's unit is said
 once on the event stream, `workspace` `artifact-written`, whichever route
 wrote it (a channel's or a series' file only by the watcher's
-`file-changed`). Writes, restores and deletes of one file run one at a time:
-of two writes at the same revision, one is written and the other is
-answered 409.
+`file-changed`). A temporary file left by a crash is neither cleaned nor
+said.
+
+A create, a restore and a delete resolve the path as a write does, and are
+refused `403 FORBIDDEN` where it leads out of the level. A create of a file
+is written as a write is, and refused `409 CONFLICT` when something is at
+its path; a create of a folder makes it where the path leads. A restore
+keeps what it replaces (`reason: "restore"`) but writes in place, not
+through a temporary file, and is not said as `artifact-written`. A delete
+keeps a file's content (`reason: "delete"`); a delete of a path that is a
+link removes the link, never what it names. Writes, creates, restores and
+deletes of one real file run one at a time, however its path is spelled
+(the file, or a link to it): of two changes at the same revision, one is
+made and the other is answered 409.
 
 **One limit for a text: 8 MiB of its bytes** (ADR-0065) (`TEXT_LIMIT` in
 `src/lib/text-limit.ts`). A read through `file/*` sends a text whole up to
