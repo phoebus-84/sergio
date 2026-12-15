@@ -46,15 +46,18 @@ export function getRedactPaths(): string[] {
 }
 
 /**
- * A URL with the value of every `token` query parameter replaced.
+ * A URL with the value of every `token` and `sig` query parameter replaced.
  *
  * avg-qr4.3 final review, I2: the studio opens `/ws?token=<operator key>`,
  * because a browser WebSocket cannot send an Authorization header, and
  * Fastify logs `req.url` on every request. Pino's redact paths address
  * fields, not substrings of a URL, so the signing key reached the log.
+ * A library address carries its credential the same way (#221,
+ * ADR-0071): `?exp=…&sig=…` opens its file until `exp`, so the log keeps
+ * the time and hides the signature.
  */
 export function redactUrl(url: string): string {
-  return url.replace(/([?&]token=)[^&#]*/gi, `$1${REDACTED}`);
+  return url.replace(/([?&](?:token|sig)=)[^&#]*/gi, `$1${REDACTED}`);
 }
 
 /**
