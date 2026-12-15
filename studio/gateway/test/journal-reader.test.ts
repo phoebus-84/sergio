@@ -129,7 +129,7 @@ describe("a film over the reader's bound (#228)", () => {
         expect(a).toEqual(b);
         seen[0]!.push(...a.entries.map((e) => `${e.unit} ${e.event.id}`));
         if (!a.earlier) break;
-        cursor = `&before=${a.earlier}`;
+        cursor = `&before=${encodeURIComponent(a.earlier)}`;
       }
       expect(seen[0]).toHaveLength(6000);
     }
@@ -138,7 +138,7 @@ describe("a film over the reader's bound (#228)", () => {
       const url = `/api/channels/tide/series/010-shore/episodes/050-shot/journal${query}`;
       const [a, b] = await Promise.all(apps.map(async (app) => (await app.inject({ method: "GET", url })).json()));
       expect(a).toEqual(b);
-      const back = `/api/channels/tide/series/010-shore/episodes/050-shot/journal?limit=5&before=${a.earlier}`;
+      const back = `/api/channels/tide/series/010-shore/episodes/050-shot/journal?limit=5&before=${encodeURIComponent(a.earlier)}`;
       const [c, d] = await Promise.all(apps.map(async (app) => (await app.inject({ method: "GET", url: back })).json()));
       expect(c).toEqual(d);
       expect(c.events).toHaveLength(5);

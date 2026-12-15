@@ -520,7 +520,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     label: "Episode Journal",
     description:
       "Read a page of a unit's event journal: its last events, oldest first, at most `limit` (1 to " +
-      `${JOURNAL_PAGE_LIMIT.most}, ${JOURNAL_PAGE_LIMIT.default} when not given). The answer's \`earlier\` is the oldest event's id ` +
+      `${JOURNAL_PAGE_LIMIT.most}, ${JOURNAL_PAGE_LIMIT.default} when not given). The answer's \`earlier\` names the oldest event ` +
       "when there are older ones: pass it as `before` for the page before. `malformed` counts the lines that are no event. " +
       "Optionally filter by event type. A journal that cannot be read is an error, not an empty page.",
     parameters: Type.Object({
@@ -534,7 +534,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
         maximum: JOURNAL_PAGE_LIMIT.most,
         default: JOURNAL_PAGE_LIMIT.default,
       })),
-      before: Type.Optional(Type.String({ description: "An event id: the page of events just before it (a page's `earlier`)" })),
+      before: Type.Optional(Type.String({ description: "A page's `earlier`, as it is: the page of events just before it" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {

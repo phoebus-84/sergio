@@ -36,7 +36,7 @@ import type {
 import type { UnitLevel } from "@studio/contracts/bindings/ts/agent-session.ts";
 import { FilmError, existingUnitDir, filmUnit, listScenes, listShots, sceneUnit, shotUnit, unitOf } from "@studio/film";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
-import { JournalReader, JournalUnreadable, type JournalEvent, type JournalIndex, type ScannedLine } from "../journal/reader.js";
+import { JournalReader, JournalUnreadable, type JournalEvent, type JournalIndex, type JournalLine, type ScannedLine } from "../journal/reader.js";
 
 export interface JournalRouteOptions {
   /** The library the gateway serves. */
@@ -113,6 +113,8 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
 /** A unit of a film's page: its table and how many of its events are below the cursor, or its highest events read from its file. */
 interface Source {
   ref: UnitRef;
+  /** The unit's key, `film/scene/shot`. */
+  key: string;
   index: JournalIndex;
   /** With a table: how many of its events are below the cursor. */
   below?: number;
@@ -162,6 +164,40 @@ class Heap<T> {
   }
 }
 
+/** Where a page ends: an event's id, and, where it says them, its unit and where its line starts. */
+interface Cursor {
+  id: string;
+  unit?: string;
+  offset?: number;
+}
+
+function cursorOf(text: string | undefined): Cursor | undefined {
+  if (text === undefined) return undefined;
+  const [, id, unit, offset] = /^(evt_[0-9A-HJKMNP-TV-Z]{26})(?:@([^@#]+))?(?:#([0-9]+))?$/.exec(text) ?? [];
+  if (!id) return undefined;
+  return { id, ...(unit !== undefined ? { unit } : {}), ...(offset !== undefined ? { offset: Number(offset) } : {}) };
+}
+
+/**
+ * Whether an event comes after the cursor in a film's order: newest first by
+ * id, then by unit, then by where its line starts. A bare id: every event of
+ * a lower id.
+ */
+function afterCursor(id: string, unit: string, offset: number, cursor: Cursor | undefined): boolean {
+  if (!cursor) return true;
+  if (id !== cursor.id || cursor.unit === undefined) return id < cursor.id;
+  if (unit !== cursor.unit) return unit < cursor.unit;
+  return offset < (cursor.offset ?? -1);
+}
+
+/** How many events of a unit's table come after the cursor in a film's order. */
+function belowCursor(index: JournalIndex, unit: string, cursor: Cursor | undefined): number {
+  if (!cursor) return index.count;
+  if (cursor.unit === undefined || unit > cursor.unit) return index.below(cursor.id, 0);
+  if (unit < cursor.unit) return index.below(cursor.id, Infinity);
+  return index.below(cursor.id, cursor.offset ?? -1);
+}
+
 /** The millisecond an id was made in: its first ten characters after `evt_`. */
 const millisecondOf = (id: string) => id.slice(4, 14);
 
@@ -171,12 +207,12 @@ const millisecondOf = (id: string) => id.slice(4, 14);
  * for writers in one millisecond, so the reading stops at the first line of a
  * millisecond older than the lowest kept.
  */
-async function topFromFile(reader: JournalReader, index: JournalIndex, limit: number, before: string | undefined) {
+async function topFromFile(reader: JournalReader, index: JournalIndex, unit: string, limit: number, cursor: Cursor | undefined) {
   const lines: ScannedLine[] = [];
   let more = false;
-  for await (const line of reader.backwards(index, index.startBelow(before))) {
+  for await (const line of reader.backwards(index, index.startBelow(cursor?.id, true))) {
     const { id } = line;
-    if (before !== undefined && !(id < before)) continue;
+    if (!afterCursor(id, unit, line.offset, cursor)) continue;
     const lowest = lines.at(-1)?.id;
     if (lines.length >= limit && lowest !== undefined) {
       if (millisecondOf(id) < millisecondOf(lowest)) {
@@ -200,13 +236,13 @@ async function topFromFile(reader: JournalReader, index: JournalIndex, limit: nu
 }
 
 /** A page of a unit's journal whose lines are not kept, read from the end of its file backwards. */
-async function unitPageFromFile(reader: JournalReader, index: JournalIndex, limit: number, before: string | undefined, type: string | undefined) {
-  let found = before === undefined;
-  const events: JournalEvent[] = [];
+async function unitPageFromFile(reader: JournalReader, index: JournalIndex, limit: number, cursor: Cursor | undefined, type: string | undefined) {
+  let found = cursor === undefined;
+  const events: JournalLine[] = [];
   let older = false;
-  for await (const line of reader.backwards(index, before === undefined ? undefined : index.startBelow(before, true))) {
+  for await (const line of reader.backwards(index, cursor === undefined ? undefined : index.startBelow(cursor.id, true))) {
     if (!found) {
-      found = line.id === before && line.event() !== null;
+      found = line.id === cursor!.id && (cursor!.offset === undefined || line.offset === cursor!.offset) && line.event() !== null;
       continue;
     }
     const event = line.event();
@@ -215,7 +251,7 @@ async function unitPageFromFile(reader: JournalReader, index: JournalIndex, limi
       older = true;
       break;
     }
-    events.push(event);
+    events.push({ offset: line.offset, event });
   }
   return { found, events: events.reverse(), older };
 }
@@ -244,6 +280,10 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     const found = validateJournalAnswer("JournalQuery", query);
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "The query is not one this route takes.", problems(found));
     const { limit = JOURNAL_PAGE_LIMIT.default, before, type } = query as JournalQuery;
+    const cursor = cursorOf(before);
+    if (cursor?.unit !== undefined && cursor.unit !== unitKeyOf(ref)) {
+      return refuse(reply, 400, "BAD_REQUEST", `${before} names an event of ${cursor.unit}, not of ${unitKeyOf(ref)}.`);
+    }
 
     let index: JournalIndex | null;
     try {
@@ -260,10 +300,11 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     if (!index.indexed) {
       // Its lines are not kept (the reader's bound): the page is read from the file's end.
       try {
-        const page = await unitPageFromFile(reader, index, limit, before, type);
+        const page = await unitPageFromFile(reader, index, limit, cursor, type);
         if (!page.found) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
-        answer.events = page.events;
-        answer.earlier = page.older && page.events.length > 0 ? page.events[0]!.id : null;
+        answer.events = page.events.map(({ event }) => event);
+        const oldest = page.events[0];
+        answer.earlier = page.older && oldest ? `${oldest.event.id}#${oldest.offset}` : null;
         return answer;
       } catch (error) {
         if (!(error instanceof JournalUnreadable)) throw error;
@@ -271,8 +312,8 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       }
     }
     let end = index.count;
-    if (before) {
-      end = index.placeOf(before);
+    if (cursor) {
+      end = index.placeOf(cursor.id, cursor.offset);
       if (end < 0) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}.`);
     }
     const places: number[] = [];
@@ -289,7 +330,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       if (!(error instanceof JournalUnreadable)) throw error;
       return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
     }
-    answer.earlier = older && answer.events.length > 0 ? answer.events[0]!.id : null;
+    answer.earlier = older && places.length > 0 ? `${index.idAt(places[0]!)}#${index.offsetAt(places[0]!)}` : null;
     return answer;
   });
 
@@ -323,6 +364,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     const found = validateJournalAnswer("FilmJournalQuery", query);
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "The query is not one this route takes.", problems(found));
     const { limit = JOURNAL_PAGE_LIMIT.default, before } = query as FilmJournalQuery;
+    const cursor = cursorOf(before);
 
     const answer: FilmJournal = { film, entries: [], earlier: null, unread: [], malformed: [] };
     // Each unit's events below `before`: by rank from its table, or, when the
@@ -336,8 +378,9 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
         const index = await reader.current(journalOf(ref));
         if (!index) continue;
         if (index.malformed > 0) answer.malformed.push({ unit: unitKeyOf(ref), lines: index.malformed });
-        if (index.indexed) read.push({ ref, index, below: before ? index.below(before) : index.count, taken: 0 });
-        else read.push({ ref, index, ...(await topFromFile(reader, index, limit, before)), taken: 0 });
+        const key = unitKeyOf(ref);
+        if (index.indexed) read.push({ ref, key, index, below: belowCursor(index, key, cursor), taken: 0 });
+        else read.push({ ref, key, index, ...(await topFromFile(reader, index, key, limit, cursor)), taken: 0 });
       } catch (error) {
         if (!(error instanceof JournalUnreadable)) throw error;
         answer.unread.push({ unit: unitKeyOf(ref), reason: error.reason });
@@ -346,20 +389,28 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     // The page: the highest ids below `before` across the units, merged one
     // event at a time from each unit's own order, so a page costs its length
     // and the number of units, not every unit's `limit` events sorted.
-    const heads = new Heap<{ unit: number; at: number; id: string }>((a, b) => a.id > b.id);
+    // An event is its unit, its id and its line: the order is by id, then
+    // unit, then line, so that a unit copied, whose ids are those of the one
+    // it was copied from, loses and repeats none of them across pages.
+    type Head = { unit: number; at: number; id: string; key: string; offset: number };
+    const heads = new Heap<Head>((a, b) =>
+      a.id !== b.id ? a.id > b.id : a.key !== b.key ? a.key > b.key : a.offset > b.offset);
     const headOf = (unit: number, at: number) => {
       const source = read[unit]!;
       if (source.lines) {
-        if (at < source.lines.length) heads.push({ unit, at, id: source.lines[at]!.id });
+        const line = source.lines[at];
+        if (line) heads.push({ unit, at, id: line.id, key: source.key, offset: line.offset });
       } else if (at < source.below!) {
-        heads.push({ unit, at, id: source.index.idAt(source.index.byRank(source.below! - 1 - at)) });
+        const place = source.index.byRank(source.below! - 1 - at);
+        heads.push({ unit, at, id: source.index.idAt(place), key: source.key, offset: source.index.offsetAt(place) });
       }
     };
     for (const unit of read.keys()) headOf(unit, 0);
-    const page: { unit: number; at: number }[] = [];
+    const page: Head[] = [];
     while (page.length < limit && heads.size > 0) {
-      const { unit, at } = heads.pop();
-      page.push({ unit, at });
+      const head = heads.pop();
+      const { unit, at } = head;
+      page.push(head);
       read[unit]!.taken += 1;
       headOf(unit, at + 1);
     }
@@ -393,7 +444,8 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       const entry: FilmJournalEntry = { unit: unitKeyOf(ref), level: unitLevel(root, ref) as UnitLevel, event, undo: undoOf(ref, event) };
       answer.entries.push(entry);
     }
-    answer.earlier = remaining && answer.entries.length > 0 ? answer.entries.at(-1)!.event.id : null;
+    const last = page.at(-1);
+    answer.earlier = remaining && last && answer.entries.length > 0 ? `${last.id}@${last.key}#${last.offset}` : null;
     return answer;
   });
 }

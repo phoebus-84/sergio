@@ -17,6 +17,7 @@ import { createFilm, createScene, createShot } from "@studio/film";
 import { appendJournalEvent, buildJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { JOURNAL_ROUTES, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { registerJournalRoutes, undoOf } from "../src/routes/journal.js";
+import { JournalReader } from "../src/journal/reader.js";
 import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 import { registerProductionRoutes } from "../src/routes/production.js";
 import { registerFilmRoutes } from "../src/routes/films.js";
@@ -88,19 +89,19 @@ const FILM_ROUTE = "GET /api/films/:film/journal" as const;
 
 describe("GET …/episodes/:episode/journal (#228)", () => {
   it("pages a unit's journal by event id, oldest first in a page, with an earlier cursor", async () => {
-    const { note, get } = await library();
+    const { root, note, get } = await library();
     const written = [];
     for (let n = 0; n < 7; n += 1) written.push(await note(EPISODE, n));
 
     const latest = await get(`${EPISODE_URL}?limit=3`, UNIT_ROUTE);
     expect(latest.unit).toBe("lessons/physics/tides");
     expect(latest.events.map((e: { id: string }) => e.id)).toEqual(written.slice(4).map((e) => e.id));
-    expect(latest.earlier).toBe(written[4]!.id);
+    expect(latest.earlier).toBe(`${written[4]!.id}#${(await readFile(join(root, "lessons", "series", "physics", "episodes", "tides", "journal", "events.jsonl"), "utf-8")).split("\n").slice(0, 4).join("\n").length + 1}`);
     expect(latest.malformed).toBe(0);
 
-    const before = await get(`${EPISODE_URL}?limit=3&before=${latest.earlier}`, UNIT_ROUTE);
+    const before = await get(`${EPISODE_URL}?limit=3&before=${encodeURIComponent(latest.earlier)}`, UNIT_ROUTE);
     expect(before.events.map((e: { id: string }) => e.id)).toEqual(written.slice(1, 4).map((e) => e.id));
-    const first = await get(`${EPISODE_URL}?limit=3&before=${before.earlier}`, UNIT_ROUTE);
+    const first = await get(`${EPISODE_URL}?limit=3&before=${encodeURIComponent(before.earlier)}`, UNIT_ROUTE);
     expect(first.events.map((e: { id: string }) => e.id)).toEqual([written[0]!.id]);
     expect(first.earlier).toBeNull();
 
@@ -185,10 +186,10 @@ describe("GET /api/films/:film/journal (#228, #189)", () => {
     expect(page.entries.map((e: { unit: string; level: string }) => [e.unit, e.level])).toEqual([
       ["tide/010-shore/020-sea", "shot"], ["tide/_/_", "film"], ["tide/010-shore/010-sky", "shot"], ["tide/010-shore/020-sea", "shot"],
     ]);
-    expect(page.earlier).toBe(newest[3]!.event.id);
+    expect(page.earlier).toMatch(new RegExp(`^${newest[3]!.event.id}@tide/010-shore/020-sea#[0-9]+$`));
     expect(page.unread).toEqual([]);
 
-    const rest = await get(`/api/films/tide/journal?limit=4&before=${page.earlier}`, FILM_ROUTE);
+    const rest = await get(`/api/films/tide/journal?limit=4&before=${encodeURIComponent(page.earlier)}`, FILM_ROUTE);
     expect(rest.entries.map((e: { event: { id: string } }) => e.event.id)).toEqual(newest.slice(4).map((w) => w.event.id));
     expect(rest.earlier).toBeNull();
   });
@@ -220,6 +221,64 @@ describe("GET /api/films/:film/journal (#228, #189)", () => {
       expect(page.unread).toEqual([{ unit: "tide/_/_", reason: expect.stringMatching(/EACCES/) }]);
     } finally {
       await chmod(file, 0o644);
+    }
+  });
+});
+
+describe("an event is its unit, its id and its line (#228)", () => {
+  it("pages a film with a unit copied from another, and a journal holding a line twice, losing and repeating none", async () => {
+    const { root, note } = await library();
+    const sky = { channel: "tide", series: "010-shore", episode: "010-sky" };
+    for (let n = 0; n < 5; n += 1) await note(sky, n);
+    await note({ channel: "tide", series: "_", episode: "_" }, 9);
+    // A shot copied from the sky: its journal holds the sky's ids.
+    createShot(root, { film: "tide", scene: "010-shore", slug: "030-copy", title: "The copy", source: "generated" });
+    const skyJournal = join(root, "tide", "scenes", "010-shore", "shots", "010-sky", "journal", "events.jsonl");
+    const text = await readFile(skyJournal, "utf-8");
+    await writeFile(join(root, "tide", "scenes", "010-shore", "shots", "030-copy", "journal", "events.jsonl"), text);
+    // And the sea's journal holds one line twice.
+    const seaJournal = join(root, "tide", "scenes", "010-shore", "shots", "020-sea", "journal", "events.jsonl");
+    const twice = text.split("\n")[2]!.replace(/"episode":"010-sky"/g, '"episode":"020-sea"');
+    await appendFile(seaJournal, `${twice}\n${twice}\n`);
+    const total = 5 + 5 + 1 + 2;
+
+    for (const reader of [new JournalReader(), new JournalReader({ maxBytes: 1 })]) {
+      const app: FastifyInstance = Fastify();
+      registerJournalRoutes(app, { root, reader });
+      await app.ready();
+      const get = async (url: string) => {
+        const response = await app.inject({ method: "GET", url });
+        expect(response.statusCode, response.body).toBe(200);
+        const body = response.json();
+        expect(validateJournalAnswer(JOURNAL_ROUTES[FILM_ROUTE], body)).toEqual([]);
+        return body;
+      };
+      const all = (await get("/api/films/tide/journal?limit=200")).entries.map((e: { unit: string; event: { id: string } }) => `${e.unit} ${e.event.id}`);
+      expect(all).toHaveLength(total);
+      const paged: string[] = [];
+      let cursor = "";
+      for (;;) {
+        const page = await get(`/api/films/tide/journal?limit=3${cursor}`);
+        paged.push(...page.entries.map((e: { unit: string; event: { id: string } }) => `${e.unit} ${e.event.id}`));
+        if (!page.earlier) break;
+        cursor = `&before=${encodeURIComponent(page.earlier)}`;
+      }
+      expect(paged).toEqual(all);
+
+      // The unit's own pages, one line at a time, hold its line twice.
+      const unit = "/api/channels/tide/series/010-shore/episodes/020-sea/journal";
+      const whole = (await app.inject({ method: "GET", url: `${unit}?limit=200` })).json().events.map((e: { id: string }) => e.id);
+      const one: string[] = [];
+      let before = "";
+      for (;;) {
+        const page = (await app.inject({ method: "GET", url: `${unit}?limit=1${before}` })).json();
+        one.unshift(...page.events.map((e: { id: string }) => e.id));
+        if (!page.earlier) break;
+        before = `&before=${encodeURIComponent(page.earlier)}`;
+      }
+      expect(one).toEqual(whole);
+      expect(whole).toHaveLength(2);
+      await app.close();
     }
   });
 });

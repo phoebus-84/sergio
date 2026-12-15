@@ -157,9 +157,11 @@ reads a journal (`JOURNAL_ROUTES`: `UnitJournal`, `FilmJournal`), the query
 each takes (`JOURNAL_QUERIES`), how both refuse (`JournalRefusal`, with
 `BAD_REQUEST`, `UNIT_NOT_FOUND` or `JOURNAL_UNREADABLE`) and the bounds of a
 page (`JOURNAL_PAGE_LIMIT`: 1 to 200, 50 when the query says none; `0` is not
-"everything"). A page is paged by event id: `before` asks the events just
-before one, and `earlier` names the oldest of a page when there are older
-ones. An event is a line held by `journal-event.schema.json`;
+"everything"). A page is paged by a cursor (`Cursor`): `before` asks the
+events just before one, and `earlier` names the oldest of a page when there
+are older ones, as its id, its unit (in a film's journal) and where its line
+starts, since a unit copied holds the ids of another and a journal may hold
+an id twice. An event is a line held by `journal-event.schema.json`;
 `isJournalEvent(doc)` says whether a parsed line is one, and a reader counts
 the others (`malformed`) rather than serving or hiding them. A film's entry
 carries its unit, its level and `undo`: the request that puts back what the

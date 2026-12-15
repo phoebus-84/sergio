@@ -106,7 +106,7 @@
           }
         }
       ],
-      "earlier": "evt_01KCAW2Q000000000000000002",
+      "earlier": "evt_01KCAW2Q000000000000000002#412",
       "malformed": 2
     },
     {
@@ -252,7 +252,7 @@
           }
         }
       ],
-      "earlier": "evt_01KCAW2Q000000000000000002",
+      "earlier": "evt_01KCAW2Q000000000000000002@lighthouse/010-shore/020-close#412",
       "unread": [
         {
           "unit": "lighthouse/020-cliff/_",

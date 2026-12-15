@@ -1,6 +1,7 @@
 [
   {"name": "a limit of nothing, which is not everything", "definition": "JournalQuery", "base": 1, "code": "minimum", "patch": [{"op": "replace", "path": "/limit", "value": 0}]},
   {"name": "a limit past the bound", "definition": "FilmJournalQuery", "base": 1, "code": "maximum", "patch": [{"op": "replace", "path": "/limit", "value": 201}]},
+  {"name": "a cursor whose line is no number", "definition": "FilmJournalQuery", "base": 1, "code": "pattern", "patch": [{"op": "replace", "path": "/before", "value": "evt_01KCAW2Q000000000000000002@lighthouse/_/_#end"}]},
   {"name": "a cursor that is no event id", "definition": "FilmJournalQuery", "base": 1, "code": "pattern", "patch": [{"op": "replace", "path": "/before", "value": "01KCAW2Q000000000000000002"}]},
   {"name": "a query with a field the route does not take", "definition": "FilmJournalQuery", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/type", "value": "cut-changed"}]},
   {"name": "a unit's page that does not say what it could not read", "definition": "UnitJournal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/malformed"}]},

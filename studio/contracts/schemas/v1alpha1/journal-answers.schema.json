@@ -9,6 +9,11 @@
       "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}$",
       "description": "A journal event's id: `evt_` and a ULID, its first ten characters the time it was made. Ids compare as the events were made, within one millisecond only within one process."
     },
+    "Cursor": {
+      "type": "string",
+      "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}(@[^@#]+)?(#[0-9]+)?$",
+      "description": "Where a page ends, as `earlier` says it: an event's id, then, in a film's journal, `@` and the event's unit, then `#` and where its line starts in its journal. An event is its unit, its id and its line: a unit copied holds the ids of the one it was copied from, and a journal may hold one id twice. A bare id is still taken: the events below it, whatever their unit."
+    },
     "Limit": {
       "type": "integer",
       "minimum": 1,
@@ -22,7 +27,7 @@
       "description": "What GET …/episodes/:episode/journal takes in its query: the latest page by default, or the page just before an event of the unit's journal.",
       "properties": {
         "limit": { "$ref": "#/$defs/Limit" },
-        "before": { "$ref": "#/$defs/EventId", "description": "The page that ends just before this event of the unit's journal: what `earlier` named. An id the journal does not hold is refused." },
+        "before": { "$ref": "#/$defs/Cursor", "description": "The page that ends just before this event of the unit's journal: what `earlier` named (`<id>#<offset>`), or an id (its last line). An event the journal does not hold is refused." },
         "type": { "type": "string", "minLength": 1, "description": "Only the events of this kind; a kind the journal does not hold matches none." }
       }
     },
@@ -32,7 +37,7 @@
       "description": "What GET /api/films/:film/journal takes in its query: the newest page by default, or the page of the events made before an id.",
       "properties": {
         "limit": { "$ref": "#/$defs/Limit" },
-        "before": { "$ref": "#/$defs/EventId", "description": "The page of the events whose id is lower than this one, newest first: what `earlier` named." }
+        "before": { "$ref": "#/$defs/Cursor", "description": "The page of the events after this one in the film's order, newest first (by id, then unit, then line): what `earlier` named (`<id>@<unit>#<offset>`), or an id (the events whose id is lower)." }
       }
     },
     "UnitJournal": {
@@ -43,7 +48,7 @@
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
         "events": { "type": "array", "items": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" }, "description": "The `limit` events (of `type`, when asked) just before `before`, or the last ones, oldest first." },
-        "earlier": { "oneOf": [{ "$ref": "#/$defs/EventId" }, { "type": "null" }], "description": "The id of this page's oldest event when the journal holds older ones (of `type`): ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
+        "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
         "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." }
       }
     },
@@ -129,7 +134,7 @@
       "properties": {
         "film": { "type": "string", "minLength": 1 },
         "entries": { "type": "array", "items": { "$ref": "#/$defs/FilmJournalEntry" } },
-        "earlier": { "oneOf": [{ "$ref": "#/$defs/EventId" }, { "type": "null" }], "description": "The id of this page's oldest entry when there are older ones: ask `before` with it. Null when the page holds the oldest." },
+        "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest entry when there are older ones, as `<id>@<unit>#<offset>`: ask `before` with it. Null when the page holds the oldest." },
         "unread": { "type": "array", "items": { "$ref": "#/$defs/UnreadJournal" }, "description": "The units whose journal could not be read, and why: their events are in no page." },
         "malformed": { "type": "array", "items": { "$ref": "#/$defs/UnitLines" }, "description": "The units whose journal holds lines that are not an event this version reads, and how many." }
       }

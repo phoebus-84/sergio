@@ -257,7 +257,7 @@ receives to it with `validateLibraryAnswer` from
 | `GET /api/films` | `FilmList`: each film with what of its `film.yaml` the film's schema takes (#202): `title` when it is a non-empty string (else the slug), `logline` when it is a string, `format` when it is a format the schema takes (else `null`). A film whose `film.yaml` breaks its schema is listed all the same, and its tree says what is wrong; the list used to copy the values unchecked, and one such film broke the whole answer's schema |
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
 | `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the stage's last answer when it is a rejection and no work was completed or take selected for the stage since, so the rejection of the work under review, standing through a request asked again with no new work; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
-| `GET /api/films/:film/journal` | `FilmJournal` (#228, #189): `{ film, entries, earlier, unread, malformed }`, the journals of the film, its scenes and its shots as one list, newest first by event id, each entry with `unit`, `level`, `event` and `undo` (below); `limit` 1 to 200, 50 by default; `before` an event id; `earlier` the oldest entry's id when there are older ones; `unread`, each unit whose journal cannot be read, with the system's reason; `malformed`, each unit with lines that are no event, and how many; `400 BAD_REQUEST` for a query it does not take; `404 UNIT_NOT_FOUND` for a film that is not there |
+| `GET /api/films/:film/journal` | `FilmJournal` (#228, #189): `{ film, entries, earlier, unread, malformed }`, the journals of the film, its scenes and its shots as one list, newest first by event id, each entry with `unit`, `level`, `event` and `undo` (below); `limit` 1 to 200, 50 by default; `before` a cursor; `earlier` the oldest entry's cursor when there are older ones, `<id>@<unit>#<offset>`: an entry is its unit, its id and its line, newest first by id, then unit, then line, so a unit copied from another (with its ids) loses and repeats nothing across pages; a bare id asks the entries of a lower id; `unread`, each unit whose journal cannot be read, with the system's reason; `malformed`, each unit with lines that are no event, and how many; `400 BAD_REQUEST` for a query it does not take; `404 UNIT_NOT_FOUND` for a film that is not there |
 
 ### Films (authenticated)
 
@@ -504,9 +504,11 @@ the schema with it. The other routes' answers have no schema yet.
 `GET …/journal` answers `UnitJournal` of `journal-answers.schema.json`
 (#228): `{ unit, events, earlier, malformed }`, a page of the unit's journal
 in the order of its lines, oldest first. `limit` is 1 to 200, 50 when the
-query has none; `before`, an event id, asks the events just before it;
-`earlier` is the oldest event's id when the journal holds older ones (with
-`type`, older ones of that type), null otherwise; `malformed` counts the
+query has none; `before`, a cursor, asks the events just before it;
+`earlier` is the cursor of the oldest event when the journal holds older
+ones (with `type`, older ones of that type), null otherwise: `<id>#<offset>`,
+the event's id and where its line starts, since a journal may hold an id
+twice (a bare id is taken too: its last line); `malformed` counts the
 lines that do not parse or are no event this version reads, which are not
 served. `400 BAD_REQUEST` for a `limit` out of bounds (`0` is not
 "everything"), for anything else the query does not take, and for a `before`
