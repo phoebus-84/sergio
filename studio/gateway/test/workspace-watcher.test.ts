@@ -10,6 +10,7 @@ import { join, sep } from "node:path";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 import { WorkspaceWatcher } from "../src/events/watcher.js";
+import { writeText } from "../src/routes/workspace-files.js";
 
 describe("the library's watcher", () => {
   let root: string;
@@ -60,6 +61,18 @@ describe("the library's watcher", () => {
 
     writeFileSync(join(root, "tide/notes.md"), "the film's");
     expect((await heard("tide/notes.md", "written")).data).toMatchObject({ unit: "tide/_/_" });
+  });
+
+  it("says a save through the gateway of the file alone, never of the temporary file it is written through", async () => {
+    const level = join(root, "lessons/series/physics/episodes/tides");
+    const script = "lessons/series/physics/episodes/tides/artifacts/script.md";
+    writeFileSync(join(root, script), "one");
+    await heard(script, "written");
+    expect((await writeText(level, join(root, script), Buffer.from("two"))).outcome).toBe("written");
+    await expect.poll(() => events.some((e) => e.type === "file-changed" && e.data.path === native(script)), { timeout: 5_000, interval: 20 }).toBe(true);
+    // The temporary file is made before the rename: had it been said, it would be said first.
+    const inLevel = events.filter((e) => e.type === "file-changed" && String(e.data.path).startsWith(native("lessons/series/physics/episodes/tides/artifacts/")));
+    expect(inLevel.map((e) => e.data.path)).toEqual([native(script)]);
   });
 
   it("says a file was removed", async () => {

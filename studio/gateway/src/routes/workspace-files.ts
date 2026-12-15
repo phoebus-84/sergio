@@ -27,6 +27,7 @@ import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode } from "../errors/index.js";
+import { temporaryFor } from "../lib/write-temporary.js";
 import {
   recordRevision,
   listRevisions,
@@ -219,8 +220,6 @@ export function refuseStale(reply: FastifyReply, relative: string, expected: str
 const isDirectory = async (target: string): Promise<boolean> =>
   fs.stat(target).then((stat) => stat.isDirectory(), () => false);
 
-let temporaries = 0;
-
 /**
  * Write a file through a temporary one beside it, making its folders; false
  * when the path cannot be a file's: it names a folder, or one of its folders
@@ -230,7 +229,7 @@ let temporaries = 0;
  * makes a new file: another hard link to the old one keeps the old text.
  */
 async function writeFileAt(target: string, content: Buffer): Promise<boolean> {
-  const temporary = `${target}.${process.pid}.${(temporaries += 1)}.tmp`;
+  const temporary = temporaryFor(target);
   try {
     const mode = await fs.stat(target).then((stat) => (stat.isFile() ? stat.mode & 0o7777 : null), () => null);
     await fs.mkdir(path.dirname(target), { recursive: true });

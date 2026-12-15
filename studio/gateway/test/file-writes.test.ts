@@ -16,6 +16,7 @@ import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { computeRevision } from "../src/routes/workspace-files.js";
+import { isWriteTemporary } from "../src/lib/write-temporary.js";
 import type { GatewayEvent } from "../src/events/bus.js";
 
 const revisionOf = (text: string) => computeRevision(Buffer.from(text, "utf-8"));
@@ -176,7 +177,7 @@ describe("a text file written through either route (#211)", () => {
           expect(await fs.readFile(onDisk(level, "linked.md"), "utf-8")).toBe("after");
           expect(await fs.readFile(onDisk(level, "linked-copy.md"), "utf-8")).toBe("before");
           const left = await fs.readdir(join(root, ...LEVELS[level].dir));
-          expect(left.filter((name) => name.includes(".tmp"))).toEqual([]);
+          expect(left.filter((name) => name.includes(".tmp") || isWriteTemporary(name))).toEqual([]);
         });
       });
     }
