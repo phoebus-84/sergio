@@ -115,6 +115,20 @@ describe("the operator takes an attended stage for the agent (#216)", () => {
     expect(done.ok && done.value.status).toBe("awaiting_review");
   });
 
+  // Review fix M1: the dry run answered as a claim, with the lease's id.
+  it("answers the agent's dry run of a stage held for it as a dry run, without the claim's id", async () => {
+    const { svc, dir } = await newFilm();
+    const taken = await svc.claim(FILM, "film-project", { stage: "development", principal: "operator", forAgent: true });
+    if (!taken.ok || taken.value.status !== "claimed") throw new Error(JSON.stringify(taken));
+    const before = await journal(dir);
+
+    const dry = await svc.claim(FILM, "film-project", { stage: "development", dryRun: true });
+
+    expect(dry.ok && dry.value).toMatchObject({ status: "would-run", dryRun: true, forAgent: true, expiresAt: taken.value.expiresAt });
+    expect(dry.ok && dry.value.leaseId).toBeUndefined();
+    expect(await journal(dir)).toBe(before);
+  });
+
   it("lets the operator say how long, within bounds", async () => {
     const now = new Date("2026-12-01T10:00:00Z");
     const { svc } = await newFilm({ now: () => now, agentClaimMaxTtlMs: 4 * 60 * 60 * 1000 });

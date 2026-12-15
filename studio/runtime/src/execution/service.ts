@@ -839,6 +839,21 @@ export class ExecutionService {
     if (answerHeld && principal !== "operator") {
       const open = derived.get(stageId)!.attempts.find((a) => a.outcome === undefined);
       if (open?.forAgent && open.expiresAt && Date.parse(open.expiresAt) > now.getTime()) {
+        // A dry run says it is one, and what a claim would be answered
+        // with, not the claim itself.
+        if (opts.dryRun) {
+          return ok({
+            outcome: {
+              stageId, status: "would-run", outputs: [], forAgent: true, dryRun: true,
+              attemptNumber: open.number, expiresAt: open.expiresAt,
+              reason:
+                `dry run: the operator took "${stageId}" for the agent until ${open.expiresAt}; ` +
+                `a claim would be answered with that claim`,
+              durationMs: Date.now() - startedAt,
+            },
+            episodeDir,
+          });
+        }
         return ok({
           outcome: {
             stageId, status: "claimed", outputs: [], forAgent: true,
