@@ -116,4 +116,38 @@ describe("the library's watcher", () => {
     writeFileSync(join(shots, "020-sea/notes.md"), "again");
     await heard("tide/scenes/010-shore/shots/020-sea/notes.md", "written");
   });
+
+  /** Every file event's path from now until `sentinel` is heard: what one burst of changes said, and nothing it did not. */
+  async function pathsUntilSentinel(): Promise<string[]> {
+    const sentinel = "lessons/sentinel.md";
+    writeFileSync(join(root, sentinel), String(Math.random()));
+    await expect.poll(() => events.some((e) => e.data.path === native(sentinel)), { timeout: 5_000, interval: 20 }).toBe(true);
+    const paths = events.filter((e) => e.type === "file-changed" && e.data.path !== native(sentinel)).map((e) => `${String(e.data.path).split(sep).join("/")} ${String(e.data.change)}`);
+    events.length = 0;
+    return [...new Set(paths)].sort();
+  }
+
+  it("says exactly the paths a folder's removal removed", async () => {
+    const sea = "tide/scenes/010-shore/shots/020-sea";
+    mkdirSync(join(root, sea, "artifacts", "frames"), { recursive: true });
+    writeFileSync(join(root, sea, "artifacts", "notes.md"), "x");
+    await heard(`${sea}/artifacts/notes.md`, "written");
+    await pathsUntilSentinel();
+
+    rmSync(join(root, sea), { recursive: true });
+    // Each removed path is said, and nothing else: no path that never was.
+    expect(await pathsUntilSentinel()).toEqual(
+      [sea, `${sea}/artifacts`, `${sea}/artifacts/frames`, `${sea}/artifacts/notes.md`].map((p) => `${p} removed`).sort(),
+    );
+  });
+
+  it("hears an entry that has its folder's own name", async () => {
+    const folder = "tide/scenes/010-shore/sketches";
+    mkdirSync(join(root, folder), { recursive: true });
+    await heard(folder, "written");
+    writeFileSync(join(root, folder, "sketches"), "same name");
+    await heard(`${folder}/sketches`, "written");
+    writeFileSync(join(root, folder, "sketches"), "again");
+    await heard(`${folder}/sketches`, "written");
+  });
 });

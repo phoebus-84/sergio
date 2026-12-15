@@ -111,9 +111,20 @@ export class WorkspaceWatcher {
     if (this.stopped || this.folders.has(relDir)) return;
     const dir = path.join(this.root, relDir);
     let watch: fs.FSWatcher;
+    let inode: number | null = null;
+    try {
+      inode = fs.statSync(dir).ino;
+    } catch { /* gone already: fs.watch says so below */ }
     try {
       watch = fs.watch(dir, (eventType, filename) => {
         if (!filename) return;
+        // A folder removed or moved away is told so on its own watch, under
+        // its own name: that is not an entry of it (a/b/b), and its parent's
+        // watch says the folder went. Its watch is closed (#240 review).
+        if (eventType === "rename" && relDir !== "" && filename === path.basename(relDir) && !this.isFolder(relDir, inode)) {
+          this.unwatchTree(relDir);
+          return;
+        }
         const rel = relDir ? path.join(relDir, filename) : filename;
         // Something came or went by this name: a folder made or renamed here
         // is watched in turn, and the watches of one that went are closed.
@@ -135,6 +146,16 @@ export class WorkspaceWatcher {
     }
     for (const entry of entries) {
       if (entry.isDirectory()) this.watchTree(relDir ? path.join(relDir, entry.name) : entry.name);
+    }
+  }
+
+  /** Whether the folder that was watched is still at its path: the same folder, not one made in its place. */
+  private isFolder(relDir: string, inode: number | null): boolean {
+    try {
+      const stat = fs.statSync(path.join(this.root, relDir));
+      return stat.isDirectory() && (inode === null || stat.ino === inode);
+    } catch {
+      return false;
     }
   }
 
