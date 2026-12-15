@@ -359,7 +359,15 @@ class ProductionStore {
       // next click is about what the person sees.
       if (err instanceof GatewayClientError && err.code === "CONFLICT" && this.ref) {
         await this.load(this.ref);
-        this.error = `${message}\n\nThe stage is shown again as it is now.`;
+        // The status read again should name what the gateway says is there
+        // now. If it does not, another click would be refused the same way:
+        // say so, rather than offer a decision that cannot land.
+        const current = err.details?.currentReviewOf;
+        const shownNow = stageId ? this.stages.find((s) => s.stageId === stageId)?.reviewOf : undefined;
+        this.error = typeof current === "string" && shownNow !== current
+          ? `${message}\n\nThe stage's status does not yet show what is there now, so a decision from this page ` +
+            `would be refused again. Read the stage again in a moment; if this stays, report it.`
+          : `${message}\n\nThe stage is shown again as it is now.`;
       } else {
         this.error = message;
       }

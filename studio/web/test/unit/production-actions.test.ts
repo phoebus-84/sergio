@@ -372,13 +372,28 @@ describe("what a decision is about (#215)", () => {
     production.ref = REF;
     production.stages = [{ stageId: "script", state: "awaiting_review", dependsOn: [], produces: [], reviewOf: `2:${"a".repeat(64)}` }];
     fetchJSON
-      .mockRejectedValueOnce(new GatewayClientError(409, "CONFLICT", '"script" changed since it was shown', "c1"))
+      .mockRejectedValueOnce(new GatewayClientError(409, "CONFLICT", '"script" changed since it was shown', "c1",
+        { stageId: "script", reviewOf: `2:${"a".repeat(64)}`, currentReviewOf: `3:${"c".repeat(64)}`, attemptNumber: 3 }))
       .mockResolvedValueOnce(statusOf("awaiting_review", { reviewOf: `3:${"c".repeat(64)}` }));
     await production.approveStage("script");
     expect(fetchJSON.mock.calls[1]![0]).toMatch(/\/status$/);
     expect(production.stages[0]!.reviewOf).toBe(`3:${"c".repeat(64)}`);
     expect(production.error).toContain("changed since it was shown");
+    expect(production.error).toContain("shown again as it is now");
     expect(production.lastMessage).toBeNull();
+  });
+
+  it("says so when the status read again still disagrees with what the gateway says is there now", async () => {
+    const { GatewayClientError } = await import("$contracts/client");
+    production.ref = REF;
+    production.stages = [{ stageId: "script", state: "awaiting_review", dependsOn: [], produces: [], reviewOf: `2:${"a".repeat(64)}` }];
+    fetchJSON
+      .mockRejectedValueOnce(new GatewayClientError(409, "CONFLICT", '"script" changed since it was shown', "c1",
+        { stageId: "script", reviewOf: `2:${"a".repeat(64)}`, currentReviewOf: `2:${"d".repeat(64)}`, attemptNumber: 2 }))
+      .mockResolvedValueOnce(statusOf("awaiting_review", { reviewOf: `2:${"a".repeat(64)}` }));
+    await production.approveStage("script");
+    expect(production.error).toContain("does not yet show what is there now");
+    expect(production.error).not.toContain("shown again as it is now");
   });
 });
 
