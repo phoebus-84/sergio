@@ -25,7 +25,7 @@ import { buildGateReview, hashArtifacts, REVIEW_EVENT_FOR } from "@studio/contra
 import { signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
 import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
-import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, driftOf } from "./takes.js";
+import { expandOutputs, preserveCandidate, verifyCandidate, materialize, removeDisplaced, driftOf, quickDriftOf } from "./takes.js";
 import { resolvePipeline } from "../pipeline/resolver.js";
 import { createDefaultLoader } from "../pipeline/fs-loader.js";
 import type { ResolvedPipeline, ResolvedStage } from "../pipeline/types.js";
@@ -278,7 +278,9 @@ export class ExecutionService {
       return -1;
     };
 
-    // Which take each stage stands on (avg-qr4.6). No hashing: this is polled.
+    // Which take each stage stands on (avg-qr4.6). Polled, so its files are
+    // compared by `quickDriftOf` (#232): stat-ed, and hashed only when
+    // modified since the take was recorded.
     const takes = deriveTakes(events.value, stageIds, {
       key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
     });
@@ -409,6 +411,7 @@ export class ExecutionService {
       }
 
       const take = takes.get(stage.definition.id)!.selected;
+      const drift = take?.outputs ? await quickDriftOf(episodeDir, take.outputs, new Date(take.at)) : [];
       const claimKind = claimKindOf(instance);
       const gaps = instance.attempts
         .filter((a) => a.startRecorded === false)
@@ -434,7 +437,12 @@ export class ExecutionService {
         ...(stateReason && stateReasonCode ? { stateReasonCode } : {}),
         ...(stage.definition.gates.autopilot ? {} : { attended: true as const }),
         ...(claimKind ? { claimKind } : {}),
-        ...(take ? { take: { attemptNumber: take.attemptNumber, origin: take.origin, locked: take.locked } } : {}),
+        ...(take ? {
+          take: {
+            attemptNumber: take.attemptNumber, origin: take.origin, locked: take.locked,
+            ...(drift.length > 0 ? { drift } : {}),
+          },
+        } : {}),
       });
     }
 
@@ -1845,6 +1853,7 @@ export class ExecutionService {
     for (const stage of resolved.value.stages) {
       const entry = takes.get(stage.definition.id)!;
       const selected = entry.selected;
+      const drift = selected?.outputs ? await driftOf(episodeDir, selected.outputs) : [];
       stages.push({
         stageId: entry.stageId,
         selected: selected
@@ -1857,7 +1866,9 @@ export class ExecutionService {
           attemptNumber: c.attemptNumber, at: c.at, outputs: c.outputs,
           selected: selected?.attemptNumber === c.attemptNumber,
         })),
-        drifted: selected?.outputs ? await driftOf(episodeDir, selected.outputs) : [],
+        // `drifted` as before, and `drift` with the kind of each (#232).
+        drifted: drift.map((d) => d.path),
+        drift,
       });
     }
     return ok({ ref, pipeline, stages });

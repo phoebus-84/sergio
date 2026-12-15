@@ -6,5 +6,5 @@ export type {
   EpisodeRef, DispatchContext, StageDispatcher, BudgetGuard, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
   OutcomeStatus, StageOutcome, StageStatusReport, StageState, StageReasonCode, ClaimKind, EpisodeStatus,
   ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict,
-  TakeSummary, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes,
+  TakeSummary, TakeDriftEntry, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes,
 } from "./types.js";

@@ -384,10 +384,18 @@ export interface StageStatusReport {
   gaps?: string[];
   /**
    * Which attempt's outputs this stage currently stands on (avg-qr4.6).
-   * Absent when nothing has completed. Hashes are not compared here — this
-   * is polled; `takes()` reports drift.
+   * Absent when nothing has completed. Its `drift` is found cheaply, since
+   * this is polled; `takes()` hashes every file.
    */
   take?: TakeSummary;
+}
+
+/** A file of a take that is not as its record says (#232). */
+export interface TakeDriftEntry {
+  /** Relative to the episode. */
+  path: string;
+  /** `changed`: its bytes differ from the take's; `missing`: it cannot be read. */
+  kind: "changed" | "missing";
 }
 
 /** A stage's selected take, as `status()` reports it. */
@@ -397,6 +405,13 @@ export interface TakeSummary {
   origin: "human" | "agent" | "policy";
   /** The operator selected it: a later attempt is kept as a candidate instead of replacing it. */
   locked: boolean;
+  /**
+   * In `status()` only, and only when there is some (#232): the files of the
+   * take that changed or are missing, found by their sizes' and times' stat
+   * and a hash of only what was modified since the take. Absent when the take
+   * is as recorded, and for a take from before candidates were kept.
+   */
+  drift?: TakeDriftEntry[];
 }
 
 /** What `select()` is asked to do. */
@@ -437,6 +452,8 @@ export interface StageTakesReport {
    * or are missing. Selecting the same attempt again restores them.
    */
   drifted: string[];
+  /** The same files, each with what is wrong with it: `changed` or `missing` (#232). */
+  drift: TakeDriftEntry[];
 }
 
 export interface EpisodeTakes {

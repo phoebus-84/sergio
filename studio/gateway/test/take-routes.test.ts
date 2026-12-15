@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
@@ -91,6 +91,27 @@ describe("GET /takes", () => {
     expect(stage.selected).toMatchObject({ attemptNumber: 2, origin: "policy", locked: false });
     expect(stage.candidates.map((c: { attemptNumber: number }) => c.attemptNumber)).toEqual([1, 2]);
     expect(stage.drifted).toEqual([]);
+    expect(stage.drift).toEqual([]);
+  });
+
+  it("says a changed file of the take apart from a missing one, in the takes and the status (#232)", async () => {
+    const { app, dir } = await appWithTwoTakes();
+    await writeFile(join(dir, "artifacts", "frames", "s1.png"), "edited by hand");
+    // An edit comes after its take; said so, as a file's time is kept coarser than the journal's.
+    const later = new Date(Date.now() + 60_000);
+    await utimes(join(dir, "artifacts", "frames", "s1.png"), later, later);
+    const changed = (await app.inject({ method: "GET", url: `${BASE}/takes` })).json()
+      .stages.find((s: { stageId: string }) => s.stageId === STAGE);
+    expect(changed.drift).toEqual([{ path: "artifacts/frames/s1.png", kind: "changed" }]);
+    const status = (await app.inject({ method: "GET", url: `${BASE}/status` })).json()
+      .data.stages.find((s: { stageId: string }) => s.stageId === STAGE);
+    expect(status.take.drift).toEqual([{ path: "artifacts/frames/s1.png", kind: "changed" }]);
+
+    await rm(join(dir, "artifacts", "frames", "s1.png"));
+    const missing = (await app.inject({ method: "GET", url: `${BASE}/status` })).json()
+      .data.stages.find((s: { stageId: string }) => s.stageId === STAGE);
+    await app.close();
+    expect(missing.take.drift).toEqual([{ path: "artifacts/frames/s1.png", kind: "missing" }]);
   });
 });
 

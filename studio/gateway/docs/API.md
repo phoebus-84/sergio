@@ -391,6 +391,16 @@ lapsed) or `rerun`; `status` says the same of each stage as `claimKind`
 `stateReasonCode: "retry-limit"` and the claim's sentence, and its claim is
 `blocked` with the same code.
 
+A take whose files are no longer as recorded (#232): `GET …/takes` gives each
+stage's `drifted` (the paths, as before) and `drift`, the same files each with
+its `kind`, `changed` (its bytes differ) or `missing` (it cannot be read); it
+hashes every file. `GET …/status` gives the stage's `take.drift` in the same
+shape when there is any, found cheaply enough to poll: each file is stat-ed,
+and hashed only when it was modified after the take was recorded or selected
+(an edit that sets its time back before then is seen by `…/takes` alone). No
+event of its own says a drift: the edit's `file-changed`, which names its
+`unit`, is when to read the status again.
+
 `POST …/stages/:stage/complete` with `{ leaseId, released: true, reason? }`
 gives a claim back when nothing failed (#237): the outcome is `released`, the
 journal records `stage-released`, the stage is left as it was before the

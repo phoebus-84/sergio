@@ -295,7 +295,7 @@ export type {
   DispatchContext, StageDispatcher, BudgetGuard, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
   OutcomeStatus, StageOutcome, StageStatusReport, StageState, StageReasonCode, ClaimKind, EpisodeStatus,
   ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict,
-  TakeSummary, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes,
+  TakeSummary, TakeDriftEntry, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes,
 } from "./execution/index.js";
 
 // Package version (kept in sync with package.json by convention)

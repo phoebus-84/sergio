@@ -166,15 +166,67 @@ export async function removeDisplaced(episodeDir: string, incoming: string[], di
   }
 }
 
-/** The files of a take whose canonical copy is missing or differs from the record. */
-export async function driftOf(episodeDir: string, outputs: ArtifactHash[]): Promise<string[]> {
-  const drifted: string[] = [];
+/**
+ * A file of a take that is not as its record says (#232): `changed` when its
+ * bytes differ, `missing` when it cannot be read (removed, most often). A
+ * person acts on the two differently: one is an edit to keep or undo, the
+ * other a file to put back.
+ */
+export interface TakeDrift {
+  path: string;
+  kind: "changed" | "missing";
+}
+
+/** The files of a take whose canonical copy is missing or differs from the record, each hashed. */
+export async function driftOf(episodeDir: string, outputs: ArtifactHash[]): Promise<TakeDrift[]> {
+  const drift: TakeDrift[] = [];
   for (const { path: relative, sha256 } of outputs) {
+    let actual: string;
     try {
-      if (await digestFile(inside(episodeDir, relative)) !== sha256) drifted.push(relative);
+      actual = await digestFile(inside(episodeDir, relative));
     } catch {
-      drifted.push(relative);
+      drift.push({ path: relative, kind: "missing" });
+      continue;
+    }
+    if (actual !== sha256) drift.push({ path: relative, kind: "changed" });
+  }
+  return drift;
+}
+
+/**
+ * `driftOf`, cheap enough for a polled `status` (#232): a file is stat-ed, and
+ * hashed only when it was modified after `since`, the moment its take was
+ * recorded or selected. A file written before that is the take's own: the
+ * performer wrote it before its completion was recorded, and a selection
+ * copies it before the selection is. So a polled reading of an untouched
+ * take hashes nothing.
+ *
+ * What it cannot see: an edit whose modification time is not after the take,
+ * because it was set back (`touch -d`, a copy that keeps times) or because it
+ * was made within the few milliseconds by which a file's time, kept by the
+ * system's coarser clock, can trail the journal's. `takes()` hashes every
+ * file and sees those too.
+ */
+export async function quickDriftOf(episodeDir: string, outputs: ArtifactHash[], since: Date): Promise<TakeDrift[]> {
+  const drift: TakeDrift[] = [];
+  for (const { path: relative, sha256 } of outputs) {
+    let absolute: string;
+    let modified: number;
+    try {
+      absolute = inside(episodeDir, relative);
+      const info = await stat(absolute);
+      if (!info.isFile()) throw new Error("not a file");
+      modified = info.mtimeMs;
+    } catch {
+      drift.push({ path: relative, kind: "missing" });
+      continue;
+    }
+    if (!(modified > since.getTime())) continue;
+    try {
+      if (await digestFile(absolute) !== sha256) drift.push({ path: relative, kind: "changed" });
+    } catch {
+      drift.push({ path: relative, kind: "missing" });
     }
   }
-  return drifted;
+  return drift;
 }
