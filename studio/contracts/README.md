@@ -39,6 +39,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `asset.schema.json` | Media asset metadata |
 | `library-answers.schema.json` | What the gateway answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree, one definition per route (ADR-0063); `validateLibraryAnswer` and `LIBRARY_ROUTES` in `src/library-answers.mjs` |
 | `agent-session.schema.json` | A unit's session with the agent: each entry of the record the gateway keeps in the unit's `journal/agent-session.jsonl` (a person's message, a turn's start and end, what the agent said, a tool called and ended), and the answers and the body of the routes that read it, send a message and stop a turn (ADR-0064); `validateAgentSession`, `AGENT_SESSION_ROUTES` and `PAGE_LIMIT` in `src/agent-session.mjs` |
+| `gateway-event.schema.json` | Each kind of message of the gateway's event stream (`GET /events`, `GET /ws`) as a client receives it: the envelope, and the data of each channel and type, one definition per kind (#183); `validateGatewayEvent`, `gatewayEventDefinition` and `GATEWAY_EVENTS` in `src/gateway-events.mjs` |
 
 ## The gateway's answers about the library
 
@@ -65,6 +66,19 @@ entry a line in the unit's `journal/agent-session.jsonl` (`AGENT_SESSION_PATH`
 in `src/layout.mjs`); an entry is closed, so a tool's input or output has no
 place in it. Like the library's answers, these carry no `apiVersion` or
 `kind`.
+
+## The gateway's event stream
+
+`src/gateway-events.mjs` (#183) names the definition of
+`gateway-event.schema.json` each kind of event is, by its channel and type
+(`GATEWAY_EVENTS`; `CLAUDE_EVENTS` for the Claude backend's turn events on the
+`pi` channel, told from Pi's of the same name by `backend: "claude"`), and
+`validateGatewayEvent(event)` holds an event to the kind it names. The
+gateway's tests hold every event it publishes to it; a client holds what it
+receives to it at its edge. What the gateway builds is closed; what Pi sends
+is forwarded open (`PiEvent`). The stream is not resumable: an event's id is
+ordered within one run of the gateway only, and the gateway keeps no event
+once sent.
 
 ## Series templates
 

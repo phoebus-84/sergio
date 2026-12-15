@@ -104,12 +104,10 @@ and the bearer token security definition.
 
 ### `GET /ws` — WebSocket (authenticated via query param)
 
-Real-time event stream. Messages are JSON-encoded, newline-delimited (JSONL).
-
-Initial message after connection:
-```json
-{"type": "connected", "timestamp": "..."}
-```
+Real-time event stream. Messages are JSON-encoded, newline-delimited (JSONL),
+each an event as below; the first is `workspace` `connected` with
+`{ protocol: "websocket" }`. A client may send `{"type": "subscribe",
+"channels": [...]}` to receive only those channels.
 
 Client-initiated ping/pong:
 ```json
@@ -120,9 +118,45 @@ Client-initiated ping/pong:
 ### `GET /events` — Server-Sent Events (authenticated via Bearer header)
 
 SSE stream for simpler clients. Requires `Authorization: Bearer <token>`.
-A page of another origin is answered as on every other route:
-`Access-Control-Allow-Origin` with its origin when `allowedOrigins` holds it,
-and `Vary: Origin` whatever the origin.
+Each message is one `data:` line holding an event as below; the first is
+`workspace` `connected` with `{ protocol: "sse" }`, and a `: heartbeat`
+comment comes every 30 s. A page of another origin is answered as on every
+other route: `Access-Control-Allow-Origin` with its origin when
+`allowedOrigins` holds it, and `Vary: Origin` whatever the origin.
+
+### The events
+
+Every message of both streams has a schema in `@studio/contracts`,
+`gateway-event.schema.json` (#183): the envelope `{ schema:
+"gateway-event/v1alpha1", id, channel, type, timestamp, data, episodeSlug? }`
+and, for each channel and type, its `data`, one definition per kind. A client
+holds what it receives to it with `validateGatewayEvent` from
+`@studio/contracts/src/gateway-events.mjs`; the gateway's tests hold every
+event it publishes to it (`test/support/hold-events.ts`). What the gateway
+builds is closed; what Pi sends is forwarded open, with Pi's type and data.
+
+| Channel | Types |
+|---|---|
+| `workspace` | `connected`, `file-changed`, `artifact-written` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
+| `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
+| `pi` | `session-entry`, `session-created`, `session-closed`; with Pi, `state-changed` and Pi's own events as Pi sent them; with Claude, `session-ready`, `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with `backend: "claude"` |
+| `adapter` | `pi-stderr` |
+
+`episodeSlug` is the unit's key (`channel/series/episode`, `film/scene/shot`
+with `_` for a level itself) on every event about a unit, with two
+exceptions the schema states: a stage's event carries the unit's last
+position alone, and `file-changed` the path's first three parts.
+`render.progress` names in `data.unit` the unit being rendered as a person
+names it (`film/scene`), which is a unit under the one asked for during a
+cascade.
+
+**The stream is not resumable.** An event's `id` is unique and increases
+within one run of the gateway, but starts again with it, and the gateway
+keeps no event once sent: neither route takes a `since` or a
+`Last-Event-ID`, and SSE messages carry no `id:` field. A client that
+reconnects reads again what it shows: a unit's status and its tree, its cut,
+and its session with the agent with `?after=` its last entry.
 
 ### The library (authenticated)
 

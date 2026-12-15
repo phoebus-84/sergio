@@ -1,0 +1,743 @@
+{
+  "Connected": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800001-1-k3x9qa",
+      "channel": "workspace",
+      "type": "connected",
+      "timestamp": "2026-12-10T10:00:01.000Z",
+      "data": {
+        "protocol": "sse"
+      }
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800002-2-k3x9qa",
+      "channel": "workspace",
+      "type": "connected",
+      "timestamp": "2026-12-10T10:00:02.000Z",
+      "data": {
+        "protocol": "websocket"
+      }
+    }
+  ],
+  "FileChanged": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800003-3-k3x9qa",
+      "channel": "workspace",
+      "type": "file-changed",
+      "timestamp": "2026-12-10T10:00:03.000Z",
+      "data": {
+        "path": "lighthouse/scenes/010-shore/artifacts/cut.json",
+        "absolute": "/srv/library/lighthouse/scenes/010-shore/artifacts/cut.json"
+      },
+      "episodeSlug": "lighthouse/scenes/010-shore"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800004-4-k3x9qa",
+      "channel": "workspace",
+      "type": "file-changed",
+      "timestamp": "2026-12-10T10:00:04.000Z",
+      "data": {
+        "path": "lighthouse",
+        "absolute": "/srv/library/lighthouse"
+      }
+    }
+  ],
+  "ArtifactWritten": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800005-5-k3x9qa",
+      "channel": "workspace",
+      "type": "artifact-written",
+      "timestamp": "2026-12-10T10:00:05.000Z",
+      "data": {
+        "path": "artifacts/script.md",
+        "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "revision": "0f1e2d3c4b5a6978",
+        "size": 1204
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "StageStarted": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800006-6-k3x9qa",
+      "channel": "pipeline",
+      "type": "stage.started",
+      "timestamp": "2026-12-10T10:00:06.000Z",
+      "data": {
+        "stageId": "script",
+        "previousState": "runnable",
+        "newState": "running",
+        "episode": "pipeline-runtime-tour",
+        "timestamp": "2026-12-10T10:00:00.000Z"
+      },
+      "episodeSlug": "pipeline-runtime-tour"
+    }
+  ],
+  "StageCompleted": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800007-7-k3x9qa",
+      "channel": "pipeline",
+      "type": "stage.completed",
+      "timestamp": "2026-12-10T10:00:07.000Z",
+      "data": {
+        "stageId": "development",
+        "previousState": "awaiting_review",
+        "newState": "completed",
+        "episode": "_",
+        "timestamp": "2026-12-10T10:00:00.000Z"
+      },
+      "episodeSlug": "_"
+    }
+  ],
+  "StageFailed": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800008-8-k3x9qa",
+      "channel": "pipeline",
+      "type": "stage.failed",
+      "timestamp": "2026-12-10T10:00:08.000Z",
+      "data": {
+        "stageId": "development",
+        "previousState": "running",
+        "newState": "failed",
+        "episode": "_",
+        "timestamp": "2026-12-10T10:00:00.000Z"
+      },
+      "episodeSlug": "_"
+    }
+  ],
+  "StageChanged": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800009-9-k3x9qa",
+      "channel": "pipeline",
+      "type": "stage.changed",
+      "timestamp": "2026-12-10T10:00:09.000Z",
+      "data": {
+        "stageId": "development",
+        "previousState": "blocked",
+        "newState": "awaiting_review",
+        "episode": "_",
+        "timestamp": "2026-12-10T10:00:00.000Z"
+      },
+      "episodeSlug": "_"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800010-10-k3x9qa",
+      "channel": "pipeline",
+      "type": "stage.changed",
+      "timestamp": "2026-12-10T10:00:10.000Z",
+      "data": {
+        "stageId": "development",
+        "previousState": "unknown",
+        "newState": "pending",
+        "episode": "_",
+        "timestamp": "2026-12-10T10:00:00.000Z"
+      },
+      "episodeSlug": "_"
+    }
+  ],
+  "CutChanged": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800011-11-k3x9qa",
+      "channel": "pipeline",
+      "type": "cut.changed",
+      "timestamp": "2026-12-10T10:00:11.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "revision": 4,
+        "previousRevision": 3,
+        "by": "person"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800012-12-k3x9qa",
+      "channel": "pipeline",
+      "type": "cut.changed",
+      "timestamp": "2026-12-10T10:00:12.000Z",
+      "data": {
+        "unit": "lighthouse/_/_",
+        "revision": 1,
+        "by": "assemble"
+      },
+      "episodeSlug": "lighthouse/_/_"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800013-13-k3x9qa",
+      "channel": "pipeline",
+      "type": "cut.changed",
+      "timestamp": "2026-12-10T10:00:13.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "revision": 5,
+        "by": "file"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "UnitManifestChanged": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800014-14-k3x9qa",
+      "channel": "pipeline",
+      "type": "unit.manifest-changed",
+      "timestamp": "2026-12-10T10:00:14.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "UnitControlChanged": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800015-15-k3x9qa",
+      "channel": "pipeline",
+      "type": "unit.control-changed",
+      "timestamp": "2026-12-10T10:00:15.000Z",
+      "data": {
+        "unit": "lighthouse/_/_"
+      },
+      "episodeSlug": "lighthouse/_/_"
+    }
+  ],
+  "RenderStarted": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800016-16-k3x9qa",
+      "channel": "pipeline",
+      "type": "render.started",
+      "timestamp": "2026-12-10T10:00:16.000Z",
+      "data": {
+        "unit": "lighthouse/_/_",
+        "quality": "preview"
+      },
+      "episodeSlug": "lighthouse/_/_"
+    }
+  ],
+  "RenderProgress": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800017-17-k3x9qa",
+      "channel": "pipeline",
+      "type": "render.progress",
+      "timestamp": "2026-12-10T10:00:17.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "phase": "picture",
+        "done": 12,
+        "total": 40,
+        "quality": "preview"
+      },
+      "episodeSlug": "lighthouse/_/_"
+    }
+  ],
+  "RenderCompleted": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800018-18-k3x9qa",
+      "channel": "pipeline",
+      "type": "render.completed",
+      "timestamp": "2026-12-10T10:00:18.000Z",
+      "data": {
+        "unit": "lighthouse/_/_",
+        "quality": "final",
+        "renderId": "r-20261210-100000-ab12",
+        "path": "lighthouse/output/r-20261210-100000-ab12.mp4",
+        "current": true,
+        "reused": false,
+        "frames": 240,
+        "durationSeconds": 10,
+        "units": [
+          {
+            "unit": "lighthouse/010-shore/020-close",
+            "renderId": "r-20261210-095900-cd34",
+            "reused": true
+          },
+          {
+            "unit": "lighthouse/_/_",
+            "renderId": "r-20261210-100000-ab12",
+            "reused": false
+          }
+        ],
+        "warnings": [
+          "clip sky runs past its source"
+        ],
+        "url": "/library/lighthouse/output/r-20261210-100000-ab12.mp4",
+        "work": {
+          "pictureChunks": 4,
+          "pictureReused": 6,
+          "soundChunks": 1,
+          "soundReused": 0
+        }
+      },
+      "episodeSlug": "lighthouse/_/_"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800019-19-k3x9qa",
+      "channel": "pipeline",
+      "type": "render.completed",
+      "timestamp": "2026-12-10T10:00:19.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "quality": "preview",
+        "renderId": "r-20261210-095900-cd34",
+        "path": "lighthouse/scenes/010-shore/shots/020-close/output/r-20261210-095900-cd34.mp4",
+        "current": true,
+        "reused": true,
+        "frames": 48,
+        "durationSeconds": 2,
+        "units": [
+          {
+            "unit": "lighthouse/010-shore/020-close",
+            "renderId": "r-20261210-095900-cd34",
+            "reused": true
+          }
+        ],
+        "warnings": [],
+        "url": "/library/lighthouse/scenes/010-shore/shots/020-close/output/r-20261210-095900-cd34.mp4",
+        "work": null
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "RenderFailed": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800020-20-k3x9qa",
+      "channel": "pipeline",
+      "type": "render.failed",
+      "timestamp": "2026-12-10T10:00:20.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "quality": "final",
+        "code": "invalid-cut",
+        "message": "the cut has problems",
+        "problems": [
+          {
+            "code": "missing-file",
+            "path": "$.tracks[0].clips[1].source",
+            "message": "the file is not there"
+          }
+        ]
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "StyleRenewed": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800021-21-k3x9qa",
+      "channel": "pipeline",
+      "type": "style.renewed",
+      "timestamp": "2026-12-10T10:00:21.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore",
+        "style": "lighthouse"
+      },
+      "episodeSlug": "lighthouse/010-shore"
+    }
+  ],
+  "ThreadCreated": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800022-22-k3x9qa",
+      "channel": "review",
+      "type": "thread-created",
+      "timestamp": "2026-12-10T10:00:22.000Z",
+      "data": {
+        "threadId": "thr-01",
+        "anchor": "script/scene-3"
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "MessageAdded": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800023-23-k3x9qa",
+      "channel": "review",
+      "type": "message-added",
+      "timestamp": "2026-12-10T10:00:23.000Z",
+      "data": {
+        "threadId": "thr-01",
+        "messageId": "msg-02",
+        "author": "operator"
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "MessageUpdated": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800024-24-k3x9qa",
+      "channel": "review",
+      "type": "message-updated",
+      "timestamp": "2026-12-10T10:00:24.000Z",
+      "data": {
+        "threadId": "thr-01",
+        "messageId": "msg-02"
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "ThreadResolved": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800025-25-k3x9qa",
+      "channel": "review",
+      "type": "thread-resolved",
+      "timestamp": "2026-12-10T10:00:25.000Z",
+      "data": {
+        "threadId": "thr-01"
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "IntentReceived": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800026-26-k3x9qa",
+      "channel": "review",
+      "type": "intent-received",
+      "timestamp": "2026-12-10T10:00:26.000Z",
+      "data": {
+        "intent": "steer",
+        "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "correlationId": "c-1"
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "IntentFailed": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800027-27-k3x9qa",
+      "channel": "review",
+      "type": "intent-failed",
+      "timestamp": "2026-12-10T10:00:27.000Z",
+      "data": {
+        "intent": "prompt",
+        "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "error": "Pi timeout"
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "UiRequest": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800028-28-k3x9qa",
+      "channel": "pi",
+      "type": "ui-request",
+      "timestamp": "2026-12-10T10:00:28.000Z",
+      "data": {
+        "requestId": "ui-1",
+        "action": "ask-approval",
+        "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "stageId": "script",
+        "title": "Approve the script?",
+        "description": "The script is ready.",
+        "payload": {},
+        "timeoutMs": 60000,
+        "createdAt": "2026-12-10T10:00:00.000Z"
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "SessionEntry": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800029-29-k3x9qa",
+      "channel": "pi",
+      "type": "session-entry",
+      "timestamp": "2026-12-10T10:00:29.000Z",
+      "data": {
+        "entry": {
+          "id": "01M9FPAF800000000000000000",
+          "at": "2026-12-10T10:00:00.000Z",
+          "kind": "person",
+          "text": "Make the opening shorter.",
+          "references": [
+            {
+              "path": "artifacts/script.md"
+            }
+          ]
+        }
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "SessionCreated": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800030-30-k3x9qa",
+      "channel": "pi",
+      "type": "session-created",
+      "timestamp": "2026-12-10T10:00:30.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "sessionId": "claude-1765360800000-ab12",
+        "pid": null
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800031-31-k3x9qa",
+      "channel": "pi",
+      "type": "session-created",
+      "timestamp": "2026-12-10T10:00:31.000Z",
+      "data": {
+        "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "sessionId": "pi-1765360800000-cd34",
+        "pid": 4242
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "SessionClosed": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800032-32-k3x9qa",
+      "channel": "pi",
+      "type": "session-closed",
+      "timestamp": "2026-12-10T10:00:32.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "sessionId": "claude-1765360800000-ab12"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800033-33-k3x9qa",
+      "channel": "pi",
+      "type": "session-closed",
+      "timestamp": "2026-12-10T10:00:33.000Z",
+      "data": {
+        "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "sessionId": "pi-1765360800000-cd34"
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "PiStateChanged": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800034-34-k3x9qa",
+      "channel": "pi",
+      "type": "state-changed",
+      "timestamp": "2026-12-10T10:00:34.000Z",
+      "data": {
+        "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "sessionId": "pi-1765360800000-cd34",
+        "state": "connected"
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "ClaudeTurnStarted": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800035-35-k3x9qa",
+      "channel": "pi",
+      "type": "agent_start",
+      "timestamp": "2026-12-10T10:00:35.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "origin": "message",
+        "answers": "01M9FPAF800000000000000000"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800036-36-k3x9qa",
+      "channel": "pi",
+      "type": "agent_start",
+      "timestamp": "2026-12-10T10:00:36.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "origin": "review"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "ClaudeSessionReady": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800037-37-k3x9qa",
+      "channel": "pi",
+      "type": "session-ready",
+      "timestamp": "2026-12-10T10:00:37.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "claudeSessionId": "5d1c0d8e-0000-4000-8000-000000000001",
+        "model": "claude-model",
+        "tools": 42,
+        "pva": "connected"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "ClaudeMessage": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800038-38-k3x9qa",
+      "channel": "pi",
+      "type": "message_end",
+      "timestamp": "2026-12-10T10:00:38.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "text": "Reading the script.",
+        "subagent": false
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "ClaudeToolStarted": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800039-39-k3x9qa",
+      "channel": "pi",
+      "type": "tool_execution_start",
+      "timestamp": "2026-12-10T10:00:39.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "toolName": "Read",
+        "toolUseId": "toolu_01"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "ClaudeToolEnded": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800040-40-k3x9qa",
+      "channel": "pi",
+      "type": "tool_execution_end",
+      "timestamp": "2026-12-10T10:00:40.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "toolUseId": "toolu_01",
+        "isError": false
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "ClaudeTurnCancelled": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800041-41-k3x9qa",
+      "channel": "pi",
+      "type": "agent_cancelled",
+      "timestamp": "2026-12-10T10:00:41.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "costUsd": 0.01,
+        "turns": 1,
+        "queued": 0
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "ClaudeTurnEnded": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800042-42-k3x9qa",
+      "channel": "pi",
+      "type": "agent_end",
+      "timestamp": "2026-12-10T10:00:42.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "isError": false,
+        "subtype": "success",
+        "result": "Done.",
+        "costUsd": 0.04,
+        "turns": 3
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "ClaudeError": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800043-43-k3x9qa",
+      "channel": "pi",
+      "type": "agent_error",
+      "timestamp": "2026-12-10T10:00:43.000Z",
+      "data": {
+        "backend": "claude",
+        "episodeSlug": "lighthouse/010-shore/020-close",
+        "error": "the process exited"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "PiEvent": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800044-44-k3x9qa",
+      "channel": "pi",
+      "type": "message_update",
+      "timestamp": "2026-12-10T10:00:44.000Z",
+      "data": {
+        "assistantMessageEvent": {
+          "type": "text_delta",
+          "delta": "Read"
+        }
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800045-45-k3x9qa",
+      "channel": "pi",
+      "type": "agent_end",
+      "timestamp": "2026-12-10T10:00:45.000Z",
+      "data": {
+        "messages": []
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ],
+  "PiStderr": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800046-46-k3x9qa",
+      "channel": "adapter",
+      "type": "pi-stderr",
+      "timestamp": "2026-12-10T10:00:46.000Z",
+      "data": {
+        "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "sessionId": "pi-1765360800000-cd34",
+        "line": "warning: slow disk"
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    }
+  ]
+}
