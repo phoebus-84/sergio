@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createDefaultLoader, type PipelineScope } from "../../../src/pipeline/fs-loader.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -54,6 +55,41 @@ async function library() {
   await mkdir(join(root, "a-film", "scenes", "010-shore", "shots", "020-gull"), { recursive: true });
   return { root, builtin };
 }
+
+async function versionFor(root: string, builtin: string, scope?: PipelineScope): Promise<string | undefined> {
+  return (await createDefaultLoader(root, builtin, scope).load(ID))?.version;
+}
+
+describe("where a unit's pipeline is read (#253)", () => {
+  it("reads an episode's from its series' folder, nearest first", async () => {
+    const { root, builtin } = await library();
+    expect(await versionFor(root, builtin, { channel: "chan", series: "show", episode: "ep" })).toBe("3.0.0");
+    await rm(join(root, "chan", "series", "show", "pipelines"), { recursive: true });
+    expect(await versionFor(root, builtin, { channel: "chan", series: "show", episode: "ep" })).toBe("2.0.0");
+    await rm(join(root, "chan", "pipelines"), { recursive: true });
+    expect(await versionFor(root, builtin, { channel: "chan", series: "show", episode: "ep" })).toBe("1.0.0");
+  });
+
+  it("reads a film's from the film's folder, and a scene's and a shot's from the scene's", async () => {
+    const { root, builtin } = await library();
+    expect(await versionFor(root, builtin, { channel: "a-film", series: "_", episode: "_" })).toBe("4.0.0");
+    expect(await versionFor(root, builtin, { channel: "a-film", series: "010-shore", episode: "_" })).toBe("5.0.0");
+    expect(await versionFor(root, builtin, { channel: "a-film", series: "010-shore", episode: "020-gull" })).toBe("5.0.0");
+  });
+
+  it("reads the library's for no unit and for a project that is not there", async () => {
+    const { root, builtin } = await library();
+    expect(await versionFor(root, builtin)).toBe("1.0.0");
+    expect(await versionFor(root, builtin, { channel: "nowhere", series: "_" })).toBe("1.0.0");
+  });
+
+  it("lets the library's override a built-in of the same id, and falls back to the built-in", async () => {
+    const { root, builtin } = await library();
+    expect(await versionFor(root, builtin)).toBe("1.0.0");
+    await rm(join(root, "pipelines"), { recursive: true });
+    expect(await versionFor(root, builtin)).toBe("0.0.1");
+  });
+});
 
 describe("a manifest no unit reads any more (#253)", () => {
   it("is named, with the pipelines/ folder nearest to it, and one where it is read is not", async () => {
