@@ -38,6 +38,8 @@ export interface GateReview {
   checks: GateCheck[];
   /** Signed with the decision, so a rejection's reason cannot be rewritten under a valid signature. */
   note?: string;
+  /** What the decision was made about, as the status and the takes' listing named it to the caller: the selected take's attempt and the digest of its outputs (#215). The value the caller sent, which the service compared with what it signed, under the stage's lock; null when the caller sent none, so the decision was made without saying what it was about. Signed. Absent from requests, and from decisions recorded before it was said. */
+  reviewOf?: string | null;
   /** The channel/series/episode slug the decision is about. Signed, so a receipt copied into another episode does not read as made there (avg-qr4.3). Required on approved and rejected. */
   episode?: string;
   /** Present exactly when origin is human and the decision is approved or rejected. A request is never signed. */

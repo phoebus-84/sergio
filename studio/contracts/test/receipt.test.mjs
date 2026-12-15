@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import { strict as assert } from "node:assert";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { canonicalJson, planHashOf, signReceipt, verifyReceipt, SIGNED_FIELDS } from "../src/receipt.mjs";
 
 const KEY = "k".repeat(43);
@@ -43,7 +43,27 @@ describe("signReceipt / verifyReceipt", () => {
     assert.equal(verifyReceipt(signReceipt(review(), KEY), KEY), true);
   });
   it("signs exactly the decision-bearing fields", () => {
-    assert.deepEqual(SIGNED_FIELDS, ["stageId", "decision", "origin", "binding", "at", "episode", "note"]);
+    assert.deepEqual(SIGNED_FIELDS, ["stageId", "decision", "origin", "binding", "at", "episode", "note", "reviewOf"]);
+  });
+  // #215: `reviewOf` joined the signed fields. A receipt signed before, over
+  // the seven fields it had, must verify as it did.
+  it("verifies a receipt signed before reviewOf was signed", () => {
+    const old = review();
+    const body = {};
+    for (const field of ["stageId", "decision", "origin", "binding", "at", "episode", "note"]) body[field] = old[field];
+    const signature = createHmac("sha256", KEY).update(canonicalJson(body)).digest("hex");
+    assert.equal(verifyReceipt({ ...old, signature }, KEY), true);
+  });
+  it("fails when what the decision was made about is rewritten, removed or added", () => {
+    const about = signReceipt({ ...review(), reviewOf: `1:${"c".repeat(64)}` }, KEY);
+    assert.equal(verifyReceipt(about, KEY), true);
+    assert.equal(verifyReceipt({ ...about, reviewOf: `2:${"c".repeat(64)}` }, KEY), false);
+    assert.equal(verifyReceipt({ ...about, reviewOf: null }, KEY), false);
+    const { reviewOf: _gone, ...without } = about;
+    assert.equal(verifyReceipt(without, KEY), false);
+    const unsaid = signReceipt({ ...review(), reviewOf: null }, KEY);
+    assert.equal(verifyReceipt(unsaid, KEY), true);
+    assert.equal(verifyReceipt({ ...unsaid, reviewOf: `1:${"c".repeat(64)}` }, KEY), false);
   });
   it("fails for every signed field that is tampered with", () => {
     const signed = signReceipt(review(), KEY);

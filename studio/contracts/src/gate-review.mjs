@@ -93,7 +93,7 @@ export async function hashArtifacts(episodeDir, relativePaths) {
  * Separated from the append the same way buildJournalEvent is, so the shape is
  * testable without a filesystem.
  */
-export function buildGateReview({ stageId, decision, origin, actor, binding, checks = [], note, at, episode }) {
+export function buildGateReview({ stageId, decision, origin, actor, binding, checks = [], note, at, episode, reviewOf }) {
   if (!stageId) throw new Error("A gate review must name its stage");
   if (!GATE_DECISIONS.includes(decision)) {
     throw new Error(`Unknown gate review decision: ${decision} (expected ${GATE_DECISIONS.join(", ")})`);
@@ -136,7 +136,32 @@ export function buildGateReview({ stageId, decision, origin, actor, binding, che
   if (review.binding.planHash === undefined) delete review.binding.planHash;
   if (episode !== undefined) review.episode = episode;
   if (note !== undefined) review.note = note;
+  if (reviewOf !== undefined) {
+    if (reviewOf !== null && !REVIEW_OF.test(reviewOf)) {
+      throw new Error(`Stage "${stageId}" cannot be ${decision} about "${reviewOf}": it names no take as the status names one`);
+    }
+    review.reviewOf = reviewOf;
+  }
   return review;
+}
+
+/** The form of `reviewOf`, as gate-review.schema.json states it. */
+const REVIEW_OF = /^[0-9]+:[0-9a-f]{64}$/;
+
+/**
+ * What a review is about (#215): a stage's take, by its attempt and the
+ * digest of its files, the paths and their sha256 in the order of the paths.
+ * One value a client is shown by the status and the takes' listing, and sends
+ * back with its decision; the service computes it again from the files it is
+ * about to sign, under the stage's lock, and records the decision only when
+ * the two agree. Opaque to a client: it compares nothing, it sends back.
+ */
+export function reviewOfTake(attemptNumber, outputs) {
+  const files = [...outputs]
+    .map(({ path: file, sha256 }) => ({ path: file, sha256 }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const digest = createHash("sha256").update(JSON.stringify(files)).digest("hex");
+  return `${attemptNumber}:${digest}`;
 }
 
 const REVIEW_EVENTS = new Set(Object.values(REVIEW_EVENT_FOR));
