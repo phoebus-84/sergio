@@ -118,7 +118,7 @@ export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentS
   }, async (request, reply) => {
     const unit = unitOf(root, request.params, reply);
     if (!unit) return reply;
-    if (manager.unavailable !== null) return refuse(reply, 503, "AGENT_NOT_WIRED", `${manager.label} cannot take a message through the gateway: ${manager.unavailable}.`);
+    if (manager.unavailable !== null) return refuse(reply, 503, "AGENT_NOT_WIRED", manager.unavailable);
     const found = validateAgentSession("AgentMessage", request.body ?? null);
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "A message is non-blank text, with references inside the unit.", problems(found));
     const { text, references = [] } = request.body as AgentMessage;
@@ -148,7 +148,7 @@ export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentS
   }, async (request, reply) => {
     const unit = unitOf(root, request.params, reply);
     if (!unit) return reply;
-    if (manager.unavailable !== null) return refuse(reply, 503, "AGENT_NOT_WIRED", `${manager.label} cannot be stopped through the gateway: ${manager.unavailable}.`);
+    if (manager.unavailable !== null) return refuse(reply, 503, "AGENT_NOT_WIRED", manager.unavailable);
     const live = manager.peek(unit.key);
     const session = live?.working ? manager.get(unit.key) : null;
     let stopped = false;

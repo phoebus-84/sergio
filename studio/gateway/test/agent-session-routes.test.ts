@@ -720,6 +720,10 @@ describe("a unit's session with the agent, on the Pi backend", () => {
   it("reads the record with no live session, and refuses the message and the stop as not wired, starting nothing", async () => {
     const page = await read(running, EPISODE_UNIT);
     expect(page.agent).toEqual({ backend: "pi", label: "Pi", unavailable: PI_NOT_WIRED });
+    // A sentence a person reads: what cannot be done, and what to do instead; no tracker's id.
+    expect(page.agent.unavailable).toMatch(/^Pi cannot take messages or be stopped from here yet\./);
+    expect(page.agent.unavailable).toMatch(/AVG_AGENT_BACKEND=claude/);
+    expect(page.agent.unavailable).not.toMatch(/vsg-|RPC/);
     expect(page.state).toBe("none");
     expect(page.session).toBeNull();
     expect(shape(page.entries)).toEqual(["person:Said to Claude, yesterday."]);
@@ -729,7 +733,7 @@ describe("a unit's session with the agent, on the Pi backend", () => {
       expect(answer.status, path).toBe(503);
       refused(answer.body, "AGENT_NOT_WIRED");
       // The page said it first, in the refusal's own words (#213).
-      expect(answer.body.message).toContain(page.agent.unavailable!);
+      expect(answer.body.message).toBe(page.agent.unavailable);
     }
     expect((await read(running, EPISODE_UNIT)).entries).toEqual(page.entries);
     expect((await running.request("/api/pi/sessions")).body).toEqual({ sessions: [] });

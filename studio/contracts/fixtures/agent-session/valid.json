@@ -33,7 +33,7 @@
     },
     {
       "unit": { "channel": "tide", "series": "_", "episode": "_", "level": "film" },
-      "agent": { "backend": "pi", "label": "Pi", "unavailable": "Pi RPC not yet wired (vsg-e57.6)" },
+      "agent": { "backend": "pi", "label": "Pi", "unavailable": "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude." },
       "state": "none",
       "session": null,
       "entries": [],
@@ -95,7 +95,7 @@
   ],
   "AgentSessionError": [
     { "error": "UNIT_NOT_FOUND", "message": "There is no episode nowhere/runtime-guides/missing in the library.", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c11" },
-    { "error": "AGENT_NOT_WIRED", "message": "Pi cannot converse through the gateway: Pi RPC not yet wired (vsg-e57.6).", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c12" },
+    { "error": "AGENT_NOT_WIRED", "message": "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude.", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c12" },
     { "error": "BAD_REQUEST", "message": "The message is not one the session takes.", "correlationId": "0b7f3c1e-1d0a-4c1e-9b2a-5d0f0e7a1c13", "details": { "problems": [{ "code": "pattern", "path": "$.text", "message": "must match pattern \"\\S\"" }] } }
   ]
 }

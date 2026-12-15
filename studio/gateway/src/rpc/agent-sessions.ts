@@ -29,8 +29,10 @@ export interface AgentSessionManager {
   readonly label: string;
   /**
    * Why a person cannot converse with this agent through the gateway, or
-   * null when they can. Known without starting anything: the routes of a
-   * unit's session ask it before they would make a session.
+   * null when they can: whole sentences a person reads (what cannot be
+   * done, and what to do instead), shown as they are by a unit's session
+   * page and its two refusals. Known without starting anything: the routes
+   * of a unit's session ask it before they would make a session.
    */
   readonly unavailable: string | null;
   start(): void;

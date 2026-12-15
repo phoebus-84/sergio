@@ -98,11 +98,13 @@ function resolveAgentExtension(): string {
 }
 
 /**
- * Why the gateway cannot converse with Pi: it cannot yet drive Pi as a
- * subprocess (vsg-e57.6, docs/running.md). Health says it, and a unit's
+ * Why the gateway cannot converse with Pi, said to a person: what cannot be
+ * done, and what to do instead. The cause is that the gateway cannot yet
+ * drive Pi as a subprocess over its RPC (vsg-e57.6, docs/running.md). Health
+ * says it, a unit's session page carries it as `agent.unavailable`, and the
  * session routes refuse a message and a stop with it, without starting Pi.
  */
-export const PI_NOT_WIRED = "Pi RPC not yet wired (vsg-e57.6)";
+export const PI_NOT_WIRED = "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude.";
 
 export class PiProcessManager {
   readonly backend = "pi" as const;

@@ -51,7 +51,7 @@ Reports independent readiness of four components:
   },
   "pi": {
     "status": "unknown",
-    "detail": "Pi RPC not yet wired",
+    "detail": "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude.",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "adapter": {
@@ -461,8 +461,9 @@ refusal below has a schema in `@studio/contracts`,
 
 - **Read.** `{ unit, agent, state, session, entries, earlier }`: the unit
   with its `level`; the agent (`backend`, `label`, and `unavailable`: why
-  it cannot take a message or be stopped through the gateway, the sentence
-  the 503 below gives, or `null` when it can); `state` is `none` (no live
+  it cannot take a message or be stopped through the gateway and what to
+  do instead, for a person to read, word for word the message of the 503
+  below, or `null` when it can); `state` is `none` (no live
   session: never started, or ended), `idle` or `working`; `session` is the live session
   (`sessionId`, `createdAt`, `lastActiveAt`) or `null`; `entries` oldest
   first, the latest page by default. `?limit=` is 1 to 200 (50 by default),
