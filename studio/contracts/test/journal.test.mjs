@@ -82,6 +82,17 @@ describe("episode journal", () => {
     assert.equal(ulid(1_000).slice(0, 10), ulid(1_000).slice(0, 10));
   });
 
+  it("makes ids that sort in the order they were made within one millisecond (#246)", () => {
+    // One action appends several events in the same millisecond: their ids
+    // share the time prefix, and the rest must not be left to chance.
+    const ids = Array.from({ length: 50 }, () => ulid(4_000));
+    assert.deepEqual([...ids].sort(), ids);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(ids.every((id) => id.slice(0, 10) === ids[0].slice(0, 10)), "the time prefix is the millisecond's");
+    const events = Array.from({ length: 20 }, () => buildJournalEvent({ type: "stage-started", actor: "runtime", episode: ref, data: { stageId: "s", leaseId: "l", attemptNumber: 1 } }));
+    assert.deepEqual(events.map((e) => e.id).sort(), events.map((e) => e.id));
+  });
+
   it("rejects an event whose data is not an object", () => {
     assert.throws(
       () => buildJournalEvent({ type: "stage-started", actor: "runtime", episode: ref, data: "nope" }),

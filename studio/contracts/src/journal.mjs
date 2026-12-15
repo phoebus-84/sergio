@@ -24,6 +24,23 @@ import path from "node:path";
 /** Crockford base32 — the schema's id pattern is exactly this alphabet. */
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+/** The id after `id` in Crockford base32: the same time, one more. */
+function successor(id) {
+  const chars = id.split("");
+  for (let i = chars.length - 1; i >= 10; i--) {
+    const at = CROCKFORD.indexOf(chars[i]);
+    if (at < CROCKFORD.length - 1) {
+      chars[i] = CROCKFORD[at + 1];
+      return chars.join("");
+    }
+    chars[i] = "0";
+  }
+  return null;
+}
+
+/** The last id this process made, so the next one made in its millisecond follows it. */
+let lastId = "";
+
 /**
  * A ULID: 48 bits of timestamp then 80 bits of randomness, Crockford base32.
  *
@@ -31,8 +48,12 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
  * @studio/contracts is imported at runtime by packages that carry no ajv and
  * should not grow a dependency tree for an id.
  *
- * Time-ordered, so a journal sorts by id as well as by position — which is what
- * makes an id useful for ordering rather than only for identity.
+ * Time-ordered, and monotonic within a process (#246): an id made in the
+ * same millisecond as the last one this process made is that one's
+ * successor, not a random draw, so one action that appends several events
+ * gets ids in the order it appended them. Across processes (the agent and the
+ * gateway append to one journal) two ids of one millisecond are still in no
+ * order: there, the journal's order is its lines'.
  */
 export function ulid(now = Date.now()) {
   let time = "";
@@ -41,12 +62,16 @@ export function ulid(now = Date.now()) {
     time = CROCKFORD[t % 32] + time;
     t = Math.floor(t / 32);
   }
+  if (lastId.startsWith(time)) {
+    const next = successor(lastId);
+    if (next) return (lastId = next);
+  }
   const bytes = randomBytes(16);
   let random = "";
   for (let i = 0; i < 16; i++) {
     random += CROCKFORD[bytes[i] % 32];
   }
-  return time + random;
+  return (lastId = time + random);
 }
 
 /** Who caused an event. Mirrors the Actor enum in the schema. */
