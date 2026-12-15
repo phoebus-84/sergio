@@ -146,7 +146,9 @@ export function buildGateReview({ stageId, decision, origin, actor, binding, che
 }
 
 /** The form of `reviewOf`, as gate-review.schema.json states it. */
-const REVIEW_OF = /^[0-9]+:[0-9a-f]{64}$/;
+/** The form of a `reviewOf` (#215): `<attempt>:<64 hex digits>`. */
+export const REVIEW_OF_PATTERN = /^[0-9]+:[0-9a-f]{64}$/;
+const REVIEW_OF = REVIEW_OF_PATTERN;
 
 /**
  * What a review is about (#215): a stage's take, by its attempt and the

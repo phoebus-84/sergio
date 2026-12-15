@@ -213,6 +213,19 @@ describe("what a review is about (#215)", () => {
     });
   }
 
+  // Review fix M5: a malformed reviewOf was answered as a stage that changed.
+  it("refuses a reviewOf that is not one as a request got wrong, and writes nothing", async () => {
+    const { svc, dir } = await waiting();
+    const before = await journal(dir);
+    for (const reviewOf of ["garbage", "", `1:${"A".repeat(64)}`, `x:${"a".repeat(64)}`]) {
+      const out = await svc.review(REF, PIPELINE, "gated", { decision: "approved", principal: "operator", reviewOf });
+      expect(out.ok).toBe(false);
+      expect(!out.ok && out.error.code).toBe("INPUT_INVALID");
+      expect(!out.ok && out.error.message).toMatch(/<attempt>:<64 hex digits>/);
+    }
+    expect(await journal(dir)).toEqual(before);
+  });
+
   it("compares an agent's request too, and leaves a request without reviewOf", async () => {
     const { svc, dir } = await waiting();
     const seen = await shown(svc);

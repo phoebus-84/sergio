@@ -435,7 +435,9 @@ by the time the decision is made, nothing is written and the answer is `409
 CONFLICT` with `details: { stageId, reviewOf, currentReviewOf, attemptNumber
 }`: what was sent, and what is there now. The comparison is made under the
 stage's lock, with every file hashed, so a change `…/status` did not see is
-still caught. Without `reviewOf` the decision is made as before, and its
+still caught. A `reviewOf` not of the form `<attempt>:<64 hex digits>` is a
+request got wrong: `400 VALIDATION`, and nothing is written (it was a 409).
+Without `reviewOf` the decision is made as before, and its
 record says so (`reviewOf: null`); a request to approve names nothing. A stage
 whose completion predates recorded digests has no `reviewOf` in `…/status`
 (its files would have to be hashed on every read); `…/takes` gives one.

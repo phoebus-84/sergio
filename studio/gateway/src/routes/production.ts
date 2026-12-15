@@ -136,9 +136,10 @@ function existingUnit(root: string, params: Record<string, string>): EpisodeRef 
 /** `reviewOf` in the body of `…/approve` and `…/reject` (#215). */
 const REVIEW_OF_BODY = {
   type: "string",
-  minLength: 1,
+  pattern: "^[0-9]+:[0-9a-f]{64}$",
   description:
-    "What the decision is about: the stage's reviewOf, as the status or the takes' listing gave it. " +
+    "What the decision is about: the stage's reviewOf, as the status or the takes' listing gave it, " +
+    "of the form <attempt>:<64 hex digits>; another form is 400. " +
     "Without it, the decision is made on the files as they are when it arrives, and its record says so.",
 } as const;
 
@@ -148,6 +149,11 @@ const REVIEW_OF_BODY = {
  * what is there now; anything else is the service's outcome, as before.
  */
 function decided(reply: FastifyReply, stageId: string, sent: string | undefined, outcome: Result<StageOutcome, ExecutionError>) {
+  if (!outcome.ok && outcome.error.code === "INPUT_INVALID") {
+    // The service's own check of a reviewOf's form, behind the schema's (#215).
+    const invalid = new GatewayError({ code: ErrorCode.VALIDATION, message: outcome.error.message });
+    return reply.status(invalid.statusCode).send(invalid.toJSON());
+  }
   if (!outcome.ok) return { ok: false, error: outcome.error };
   if (outcome.value.status === "blocked" && outcome.value.reasonCode === "changed") {
     const conflict = new GatewayError({

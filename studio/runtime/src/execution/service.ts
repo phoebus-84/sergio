@@ -21,7 +21,7 @@ import { parseJournal, JOURNAL_RELATIVE_PATH, appendJournalEvent } from "@studio
 import type { JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { deriveExecutionState, leaseState } from "@studio/contracts/src/execution-state.mjs";
 import type { StageAttempt, StageInstance } from "@studio/contracts/src/execution-state.mjs";
-import { buildGateReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR } from "@studio/contracts/src/gate-review.mjs";
+import { buildGateReview, hashArtifacts, reviewOfTake, REVIEW_EVENT_FOR, REVIEW_OF_PATTERN } from "@studio/contracts/src/gate-review.mjs";
 import { signReceipt, planHashOf } from "@studio/contracts/src/receipt.mjs";
 import { deriveTakes, buildTakeSelection } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
@@ -1698,6 +1698,15 @@ export class ExecutionService {
     input: ReviewInput,
   ): Promise<Result<StageOutcome, ExecutionError>> {
     const startedAt = Date.now();
+    // A `reviewOf` not of its form is a request got wrong, not a stage that
+    // changed (#215): it could never name what is there.
+    if (input.reviewOf !== undefined && !REVIEW_OF_PATTERN.test(input.reviewOf)) {
+      return err({
+        code: "INPUT_INVALID",
+        message: `reviewOf "${input.reviewOf}" is not of the form <attempt>:<64 hex digits>: send the one ` +
+          `the status or the takes' listing gives for "${stageId}". Nothing was recorded`,
+      });
+    }
     const resolved = await this.resolve(pipeline, ref);
     if (!resolved.ok) return resolved;
     const stage = resolved.value.stages.find((s) => s.definition.id === stageId);

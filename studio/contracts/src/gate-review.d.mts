@@ -119,3 +119,6 @@ export declare function deriveGateState(
   episodeDir: string,
   opts?: { key?: string | null; planHash?: string; episode?: string },
 ): Promise<GateState>;
+
+/** The form of a `reviewOf` (#215): `<attempt>:<64 hex digits>`. */
+export declare const REVIEW_OF_PATTERN: RegExp;

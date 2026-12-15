@@ -127,6 +127,11 @@ describe("the operator takes an attended stage for the agent (#216)", () => {
     expect((await development(operatorKey)).state).toBe("awaiting_review");
 
     const { reviewOf } = await development(operatorKey);
+    // A reviewOf that is not one is a request got wrong (review fix M5).
+    const malformed = await post("/stages/development/approve", operatorKey, { reviewOf: "garbage" });
+    expect(malformed.statusCode).toBe(400);
+    expect(malformed.body.error).toBe("VALIDATION");
+    expect(malformed.body.message).toMatch(/reviewOf/);
     const approved = await post("/stages/development/approve", operatorKey, { reviewOf });
     expect(approved.body.outcome.status).toBe("approved");
     expect((await development(operatorKey)).state).toBe("completed");

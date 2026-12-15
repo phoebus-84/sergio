@@ -569,7 +569,9 @@ export interface ExecutionError {
      */
     | "MODE_UNSUPPORTED"
     /** An episode whose stages follow its files, and the files could not be read (avg-qwc). */
-    | "EVIDENCE_UNREADABLE";
+    | "EVIDENCE_UNREADABLE"
+    /** The caller sent a value not of the form it must have (a `reviewOf`, #215); nothing was written. */
+    | "INPUT_INVALID";
   message: string;
   /**
    * Set only when a hard error interrupts `rerun` partway through its list.

@@ -289,6 +289,23 @@ describe("POST /stages/:stage/reject", () => {
     expect(approved.json().outcome.status).toBe("approved");
   });
 
+  // Review fix M5: a malformed reviewOf was answered 409, as a stage that changed.
+  it("answers 400 to a reviewOf that is not one, and writes nothing", async () => {
+    const { app, dir } = await appWithEpisode();
+    await toAwaitingReview(app, dir);
+    const before = await journal(dir);
+    for (const [path, payload] of [["approve", { reviewOf: "garbage" }], ["reject", { note: "no", reviewOf: "garbage" }]] as const) {
+      const res = await app.inject({
+        method: "POST", url: `${BASE}/stages/${STAGE}/${path}`,
+        headers: { "x-test-principal": "operator" }, payload,
+      });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().message).toMatch(/reviewOf/);
+    }
+    await app.close();
+    expect(await journal(dir)).toEqual(before);
+  });
+
   // #210: the agent's rejection of a human gate was written as a request to
   // approve, and answered `ok: true` with `requested`.
   it("refuses a rejection with the agent's credential on a human gate, and writes nothing", async () => {
