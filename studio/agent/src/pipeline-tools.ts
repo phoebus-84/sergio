@@ -97,7 +97,8 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "stage has finished. Stages no adapter performs come back blocked rather than running: " +
       "claim those with pva_claim_stage and perform them yourself. A stage that has completed, " +
       "or waits for its review, comes back blocked (reasonCode completed) unless you pass " +
-      "rerun: true to run it again.",
+      "rerun: true to run it again; a stale stage likewise (reasonCode stale): rerun: true is " +
+      "what brings it up to date.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
@@ -105,7 +106,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       stageId: Type.String({ description: "Stage ID to execute" }),
       dryRun: Type.Optional(Type.Boolean({ description: "Preview execution without running" })),
       rerun: Type.Optional(Type.Boolean({
-        description: "Run a stage that has completed, or waits for its review, again",
+        description: "Run a stage that has completed, waits for its review, or is stale, again",
       })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
@@ -146,8 +147,9 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       "pva_complete_stage with the leaseId this returns. The claim expires on its own if you " +
       "abandon it. A stage that has completed, or waits for its review, is not taken again " +
       "(blocked, reasonCode completed) unless you pass rerun: true: redo finished work only " +
-      "when that is what you mean to do. The answer's claimKind says what the claim is: " +
-      "first, retry or rerun.",
+      "when that is what you mean to do. A stale stage needs rerun: true too (blocked, " +
+      "reasonCode stale): a rerun is what brings it up to date. The answer's claimKind says " +
+      "what the claim is: first, retry or rerun.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
@@ -155,7 +157,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
       stageId: Type.String({ description: "Stage ID to claim" }),
       dryRun: Type.Optional(Type.Boolean({ description: "Preview the claim without leasing" })),
       rerun: Type.Optional(Type.Boolean({
-        description: "Take a stage that has completed, or waits for its review, to do it again",
+        description: "Take a stage that has completed, waits for its review, or is stale, to do it again",
       })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {

@@ -13,7 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ExecutionService } from "../../../src/execution/service.js";
 import type { StageDispatcher } from "../../../src/execution/types.js";
-import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { JOURNAL_RELATIVE_PATH, appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { ok } from "../../../src/result.js";
 import { DEFAULT_ENGINE_CONFIG } from "../../../src/engine/types.js";
 import { reviewChainPipeline } from "./helpers/review-chain.js";
@@ -137,3 +137,25 @@ describe("status says what a claim would be (#235)", () => {
     expect(spent.stateReason).toMatch(/retry limit/);
   });
 });
+
+describe("a claim on a stale stage (#235)", () => {
+  it("is refused as stale, as status says it, and runs when a rerun is asked for", async () => {
+    const { root, dir } = await episode();
+    const svc = new ExecutionService({ libraryRoot: root, builtinPipelines: PIPELINES, budget, dispatcher: writer(dir) });
+    expect((await svc.run(REF, NIV, { stage: "brief" })).ok).toBe(true);
+    await appendJournalEvent(dir, {
+      type: "staleness-marked", actor: "runtime", episode: REF,
+      data: { stageId: "source", trigger: "source", affected: [{ stageId: "brief", path: ["source", "brief"] }] },
+    });
+    const status = await svc.status(REF, NIV);
+    const brief = status.ok ? status.value.stages.find((s) => s.stageId === "brief")! : null;
+    expect(brief).toMatchObject({ state: "stale", stateReasonCode: "stale", claimKind: "rerun" });
+
+    const claimed = await svc.claim(REF, NIV, { stage: "brief", dryRun: true });
+    expect(claimed.ok && claimed.value).toMatchObject({ status: "blocked", reasonCode: "stale" });
+    expect(claimed.ok && claimed.value.reason).toMatch(/rerun/);
+    const rerun = await svc.claim(REF, NIV, { stage: "brief", rerun: true, dryRun: true });
+    expect(rerun.ok && rerun.value.status).toBe("would-run");
+  });
+});
+

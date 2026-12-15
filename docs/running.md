@@ -1351,7 +1351,8 @@ and the stage becomes runnable again.
 
 A stage named with `--stage` that has completed, or waits for its review, is
 not claimed again unless `--rerun` says so (#235): without it the answer is
-`blocked` with `reasonCode: "completed"`, and nothing is written. A claim and
+`blocked` with `reasonCode: "completed"` (`"stale"` for a stale stage, which
+a rerun brings up to date), and nothing is written. A claim and
 its dry run say what the claim is as `claimKind`: `first`, `retry` (the stage
 failed, or its claim lapsed) or `rerun`. `vpr rerun` asks for its reruns
 itself.

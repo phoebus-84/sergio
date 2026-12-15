@@ -97,6 +97,30 @@ function claimKindOf(instance: { status: string; attempts: { outcome?: string }[
   return instance.attempts.every((a) => a.outcome === "released") ? "first" : "retry";
 }
 
+/**
+ * Why a completed stage is stale, or null (avg-qr4.3, avg-7zp.5): a
+ * `staleness-marked` naming it that came after both its last completion and
+ * its last approval, or a pinned source that changed under it. Shared by
+ * `status` and a claim's refusal (#235), so the two say the same.
+ */
+function staleReasonOf(events: readonly JournalEvent[], id: string, pinned: Map<string, string>): string | null {
+  const last = (test: (e: JournalEvent) => boolean): number => {
+    for (let i = events.length - 1; i >= 0; i--) if (test(events[i]!)) return i;
+    return -1;
+  };
+  const of = (type: string) => last((e) => e.type === type && (e.data as { stageId?: string })?.stageId === id);
+  const marked = last((e) => e.type === "staleness-marked" &&
+    ((e.data as { affected?: { stageId: string }[] })?.affected ?? []).some((a) => a.stageId === id));
+  if (marked > of("stage-completed") && marked > of("approval-granted")) {
+    const trigger = (events[marked]!.data as { trigger?: string } | undefined)?.trigger;
+    return trigger?.startsWith("pin:")
+      ? `"${id}" is stale: source pin "${trigger.slice(4)}" was renewed after it ran`
+      : `"${id}" is stale: an upstream stage changed after it ran`;
+  }
+  const pin = pinned.get(id);
+  return pin === undefined ? null : `"${id}" is stale: ${pin}`;
+}
+
 /** How long `select()` holds a stage's lock: enough to verify and copy a large take. */
 const SELECT_LOCK_TTL_MS = 10 * 60_000;
 
@@ -257,28 +281,6 @@ export class ExecutionService {
     // Which episode a human receipt must be signed for (avg-qr4.3 final review).
     const reviewCtx: ReviewContext = { episode: episodeSlug(ref) };
 
-    // Index of the newest event of each kind per stage, for staleness. A
-    // reverse loop rather than `Array.prototype.findLastIndex`: that needs
-    // `lib: es2023`, which this tsconfig does not declare, and widening the
-    // lib for one call site is a bigger change than a ten-line loop.
-    const lastIndexOfType = (type: string, id: string): number => {
-      for (let i = events.value.length - 1; i >= 0; i--) {
-        const e = events.value[i]!;
-        if (e.type === type && (e.data as { stageId?: string })?.stageId === id) return i;
-      }
-      return -1;
-    };
-    const staleSince = (id: string): number => {
-      for (let i = events.value.length - 1; i >= 0; i--) {
-        const e = events.value[i]!;
-        if (e.type === "staleness-marked" &&
-          ((e.data as { affected?: { stageId: string }[] })?.affected ?? []).some((a) => a.stageId === id)) {
-          return i;
-        }
-      }
-      return -1;
-    };
-
     // Which take each stage stands on (avg-qr4.6). Polled, so its files are
     // compared by `quickDriftOf` (#232): stat-ed, and hashed only when
     // modified since the take was recorded.
@@ -348,19 +350,11 @@ export class ExecutionService {
         // won an approval is stale regardless of what the review gate would
         // say about it — the gate answers "did this get accepted", not
         // "does that acceptance still describe what it depends on".
-        const marked = staleSince(stage.definition.id);
-        if (marked > lastIndexOfType("stage-completed", stage.definition.id) &&
-            marked > lastIndexOfType("approval-granted", stage.definition.id)) {
+        const stale = staleReasonOf(events.value, stage.definition.id, pinned);
+        if (stale) {
           state = "stale";
           stateReasonCode = "stale";
-          const trigger = (events.value[marked]!.data as { trigger?: string } | undefined)?.trigger;
-          stateReason = trigger?.startsWith("pin:")
-            ? `"${stage.definition.id}" is stale: source pin "${trigger.slice(4)}" was renewed after it ran`
-            : `"${stage.definition.id}" is stale: an upstream stage changed after it ran`;
-        } else if (pinned.has(stage.definition.id)) {
-          state = "stale";
-          stateReasonCode = "stale";
-          stateReason = `"${stage.definition.id}" is stale: ${pinned.get(stage.definition.id)}`;
+          stateReason = stale;
         } else if (stage.definition.gates.review === "none") {
           state = "completed";
         } else {
@@ -392,11 +386,21 @@ export class ExecutionService {
         state = "running";
       } else if (instance.status === "failed") {
         state = "failed";
-        // At its retry limit a claim is refused: say so here too (#235),
-        // with the sentence the claim gives.
+        // What a claim of it would be refused for, for who asks: first the
+        // gates a claim asks first (an attended stage the agent may not take,
+        // #218), then its retry limit (#235), with the sentence the claim gives.
+        let refusal: { reason: string; code: StageReasonCode } | null = null;
+        try {
+          refusal = await this.whyBlocked(stage, stages, derived, episodeDir, reviewCtx, verdicts, principal);
+        } catch {
+          refusal = null;
+        }
         const engine = this.toEngineInstance(instance, stage);
         const failures = attemptsSinceLastSuccess(engine).length;
-        if (failures >= DEFAULT_ENGINE_CONFIG.maxAttempts &&
+        if (refusal) {
+          stateReason = refusal.reason;
+          stateReasonCode = refusal.code;
+        } else if (failures >= DEFAULT_ENGINE_CONFIG.maxAttempts &&
             !currentRetryGrant(events.value, episodeSlug(ref), stage, engine, this.options.operatorKey)) {
           stateReason = retryLimitRefusal(stage.definition.id, failures, DEFAULT_ENGINE_CONFIG.maxAttempts);
           stateReasonCode = "retry-limit";
@@ -751,6 +755,10 @@ export class ExecutionService {
           waits = true;
         }
       }
+      // A stale stage is refused as stale, as `status` names it: a rerun is
+      // what brings it up to date.
+      const stale = staleReasonOf(events.value, stageId, await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value));
+      if (stale) return blocked(`${stale}; a rerun brings it up to date: ask for one`, "stale");
       return blocked(
         `"${stageId}" has completed${waits ? " and waits for its review" : ""}; ` +
         `a claim runs it again only when a rerun is asked for`,

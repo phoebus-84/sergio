@@ -95,4 +95,20 @@ describe("status for who asks (#218)", () => {
     expect(stage.state).toBe("blocked");
     expect(stage.stateReasonCode).toBe("budget");
   });
+
+  it("says to the agent what holds an attended stage that failed: its claim is refused by attendance", async () => {
+    const svc = await newFilm();
+    const claim = await svc.claim(FILM, "film-project", { stage: "development", principal: "operator" });
+    if (!claim.ok || claim.value.status !== "claimed") throw new Error("claim failed");
+    await svc.complete(FILM, "film-project", "development", { leaseId: claim.value.leaseId, failed: true, error: "it broke" });
+
+    const asAgent = await development(svc);
+    expect(asAgent.state).toBe("failed");
+    const agentClaim = await svc.claim(FILM, "film-project", { stage: "development", dryRun: true });
+    expect(agentClaim.ok && agentClaim.value.reasonCode).toBe("attendance");
+    expect(asAgent.stateReasonCode).toBe("attendance");
+    const asOperator = await development(svc, "operator");
+    expect(asOperator.state).toBe("failed");
+    expect(asOperator.stateReasonCode).toBeUndefined();
+  });
 });

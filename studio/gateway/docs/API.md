@@ -392,16 +392,22 @@ sentence `stateReason`, a stage carries:
   (`source: "files"`).
 - `attended: true` on a stage that declares `autopilot: false`, whoever asks.
 
+A failed stage keeps the state `failed`, and carries the code a claim by the
+caller would be refused with: to the agent, `attendance` for an attended
+stage; to whoever asks, `retry-limit` at its limit.
+
 A claim's `blocked` outcome carries the same code as `reasonCode` when its
 refusal is one of these. The event stream reads stages as the agent does.
 
 A claim (`…/claim`) or a run (`…/stages/:stage/execute`) of a stage that has
 completed, or waits for its review, is refused unless the body says `rerun:
-true` (#235): the outcome is `blocked` with `reasonCode: "completed"`, and
-nothing is leased or written. It used to reset the stage and run it again,
+true` (#235): the outcome is `blocked` with `reasonCode: "completed"` (for a
+stale stage, `reasonCode: "stale"`, as `/status` says it, with a sentence
+saying a rerun brings it up to date), and nothing is leased or written. It used to reset the stage and run it again,
 dry run included. A dry run (`would-run`) and a claim (`claimed`) say what the
 claim is as `claimKind`: `first`, `retry` (the stage failed, or its claim
-lapsed) or `rerun`; `status` says the same of each stage as `claimKind`
+lapsed; a claim given back is not a try, so a stage whose only claims were
+given back is `first`) or `rerun`; `status` says the same of each stage as `claimKind`
 (absent while it runs). A failed stage at its retry limit reads `failed` with
 `stateReasonCode: "retry-limit"` and the claim's sentence, and its claim is
 `blocked` with the same code.
