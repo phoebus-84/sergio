@@ -87,7 +87,7 @@ const rate = (r: string | undefined): number => {
 async function decode(ffmpeg: string, ffprobe: string, file: string, parts: number): Promise<{ code: number; stderr: string }> {
   const whole = () => run(ffmpeg, ["-v", "error", "-i", file, "-f", "null", "-"]);
   if (parts <= 1) return whole();
-  const probe = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", file]).catch(() => null);
+  const probe = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", "-i", file]).catch(() => null);
   let seconds = 0, video = false, audio = false;
   try {
     const read = JSON.parse(probe?.stdout.toString() ?? "") as { format?: { duration?: string }; streams?: { codec_type?: string }[] };
@@ -125,7 +125,7 @@ export async function auditDelivery(file: string, expect: DeliveryExpectation, o
     ?? Math.min(6, Math.floor(availableParallelism() / 2), Math.floor(expect.frames / expect.fps / DECODE_STRETCH))));
   const passes = {
     decoded: decode(ffmpeg, ffprobe, file, decoders),
-    probed: run(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,sample_rate,nb_frames,duration", "-of", "json", file]),
+    probed: run(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,sample_rate,nb_frames,duration", "-of", "json", "-i", file]),
     measured: wantsAudio && loudness
       ? run(ffmpeg, ["-hide_banner", "-i", file, "-vn", "-af", `loudnorm=I=${loudness.integrated}:TP=${loudness.truePeak}${loudness.range !== undefined ? `:LRA=${loudness.range}` : ""}:print_format=json`, "-f", "null", "-"])
       : null,

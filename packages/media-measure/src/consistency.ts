@@ -180,17 +180,22 @@ export async function videoPictures(file: string, every: number, size: { width: 
   let rest: Buffer = Buffer.alloc(0);
   let index = 0;
   const pending: Promise<void>[] = [];
+  // The first failure of `onPicture`, kept as it happens: it may come long before the stream ends, and nothing else waits on it until then.
+  let failed: { error: unknown } | null = null;
   const done = await stream(ffmpegOf(tools), ["-v", "error", "-i", file, "-map", "0:v:0",
     "-vf", `select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,${every})',${scaled(size)}`, "-fps_mode", "passthrough", "-f", "rawvideo", "-"], (chunk) => {
     rest = rest.length > 0 ? Buffer.concat([rest, chunk]) : chunk;
     while (rest.length >= bytes) {
       const picture: Picture = { ...size, rgb: new Uint8Array(rest.subarray(0, bytes)) };
       rest = rest.subarray(bytes);
-      pending.push(Promise.resolve(onPicture(picture, index++)));
+      const at = index++;
+      if (failed) continue;
+      pending.push(new Promise<void>((resolve) => resolve(onPicture(picture, at))).catch((error: unknown) => { failed ??= { error }; }));
     }
   });
   if (done.code !== 0) throw new MeasureError("unreadable", `ffmpeg could not read the frames of ${file}: ${done.stderr.trim().slice(-300)}`);
   await Promise.all(pending);
+  if (failed) throw (failed as { error: unknown }).error;
   return index;
 }
 

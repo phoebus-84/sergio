@@ -3,7 +3,7 @@
 // is bound, and a video that leaves its references says when.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { join } from "node:path";
-import { calibrate, cosine, paletteStructureEmbedder, referenceConsistency, type Embedder } from "../src/index.js";
+import { calibrate, cosine, paletteStructureEmbedder, referenceConsistency, videoPictures, type Embedder } from "../src/index.js";
 import { FPS, H264, ffmpeg, still, workDir } from "./make.js";
 
 let work: ReturnType<typeof workDir>;
@@ -137,5 +137,27 @@ describe("the scale", () => {
     expect(Array.from(a)).toEqual(Array.from(b));
     // only the palette part carries anything: its weight is the vector's whole squared length
     expect(Array.from(a).reduce((s, x) => s + x * x, 0)).toBeCloseTo(0.5, 5);
+  });
+  it("fails once, with the error, when what reads a video's pictures fails on one of them", async () => {
+    const video = at("failing.mp4");
+    ffmpeg(["-f", "lavfi", "-i", `testsrc2=s=64x36:r=${FPS}:d=2`, ...H264, video]);
+    const unhandled: unknown[] = [];
+    const seen = (reason: unknown) => { unhandled.push(reason); };
+    process.on("unhandledRejection", seen);
+    try {
+      // Later, as an embedder that runs a model does: after the picture was handed over.
+      const later = videoPictures(video, 0.25, { width: 16, height: 9 }, async (_picture, i) => {
+        await new Promise((r) => setTimeout(r, 1));
+        if (i >= 2) throw new Error(`embed failed at ${i}`);
+      });
+      await expect(later).rejects.toThrow("embed failed at 2");
+      // At once, as a function that is not async does.
+      const atOnce = videoPictures(video, 0.25, { width: 16, height: 9 }, (_picture, i) => { if (i === 1) throw new Error("no"); });
+      await expect(atOnce).rejects.toThrow("no");
+      await new Promise((r) => setTimeout(r, 50));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", seen);
+    }
   });
 });
