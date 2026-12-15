@@ -285,6 +285,25 @@ describe("a text file written through either route (#211)", () => {
         expect(await fs.readFile(onDisk(level, "tag.md"), "utf-8")).toBe("three");
       });
 
+      it(`takes at the ${level} a list of revisions, any of which will do`, async () => {
+        await ROUTES["file/*"](level, "list.md", "one");
+        const res = await put(level, "list.md", "two", `"zz", W/"${revisionOf("one")}"`);
+        expect(res.status).toBe(200);
+        const stale = await put(level, "list.md", "three", `"zz", "${revisionOf("one")}"`);
+        expect(stale.status).toBe(409);
+        expect((await stale.json()).details).toEqual({ path: "list.md", expectedRevision: ["zz", revisionOf("one")], currentRevision: revisionOf("two") });
+      });
+
+      it(`refuses at the ${level} an If-Match that names nothing 400, and writes nothing`, async () => {
+        await ROUTES["file/*"](level, "empty.md", "one");
+        for (const value of ['""', 'W/""', " , "]) {
+          const res = await put(level, "empty.md", "mine", value);
+          expect(res.status, value).toBe(400);
+          expect((await res.json()).error).toBe("BAD_REQUEST");
+        }
+        expect(await fs.readFile(onDisk(level, "empty.md"), "utf-8")).toBe("one");
+      });
+
       it(`takes at the ${level} * as whatever is there, refusing a file that is not`, async () => {
         const missing = await put(level, "star.md", "new", "*");
         expect(missing.status).toBe(409);

@@ -171,8 +171,8 @@ export interface Stale {
 }
 
 /** A refusal when the file is not at `expected`; null when it is, or nothing is expected. */
-async function staleAgainst(target: string, expected: string | undefined): Promise<Stale | null> {
-  if (!expected) return null;
+async function staleAgainst(target: string, expected: string | readonly string[] | undefined): Promise<Stale | null> {
+  if (!expected || (Array.isArray(expected) && expected.length === 0)) return null;
   // `*`: whatever is there, but something is (If-Match: *).
   if (expected === "*") {
     const there = await fs.stat(target).then(() => true, () => false);
@@ -189,7 +189,8 @@ async function staleAgainst(target: string, expected: string | undefined): Promi
     }
     return null; // not a file's path: the write answers that
   }
-  return actual === expected
+  const any = typeof expected === "string" ? [expected] : expected;
+  return any.includes(actual)
     ? null
     : { message: `File changed since it was read (expected ${expected}, found ${actual})`, currentRevision: actual };
 }
@@ -205,7 +206,7 @@ const fail = (reply: FastifyReply, status: number, error: string, message: strin
  * currentRevision, path }`, and `{level}/files` had the revisions only inside
  * its message.
  */
-export function refuseStale(reply: FastifyReply, relative: string, expected: string, stale: Stale): FastifyReply {
+export function refuseStale(reply: FastifyReply, relative: string, expected: string | readonly string[], stale: Stale): FastifyReply {
   const error = new GatewayError({
     code: ErrorCode.CONFLICT,
     message: stale.message,
@@ -292,7 +293,7 @@ export type TextWrite =
 
 export interface TextWriteOptions {
   /** The revision read (or "*", or several, any of which will do); none writes or creates. */
-  expected?: string;
+  expected?: string | readonly string[];
   /** The largest text written; TEXT_LIMIT by default. */
   limit?: number;
   /** Make the file, refused (`exists`) when something is at its path. */

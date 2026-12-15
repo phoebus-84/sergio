@@ -91,16 +91,26 @@ async function resolveArtifactPath(
 }
 
 /**
- * The revision an `If-Match` names: bare, quoted as an ETag (`"…"`) or weak
- * and quoted (`W/"…"`), one and the same; `*` as it is (whatever is there,
- * but something); undefined for none. A quoted revision used to be compared
- * with its quotes, and refused 409 whatever the file held.
+ * The revisions an `If-Match` names: each bare, quoted as an ETag (`"…"`) or
+ * weak and quoted (`W/"…"`), one and the same; a list of them, any of which
+ * will do; `*` as it is (whatever is there, but something); undefined for no
+ * header; null for one that names nothing. A quoted revision used to be
+ * compared with its quotes, and refused 409 whatever the file held.
  */
-export function revisionInIfMatch(header: string | undefined): string | undefined {
-  const value = header?.trim();
-  if (!value) return undefined;
-  const tag = /^(?:W\/)?"([^"]*)"$/.exec(value);
-  return tag ? tag[1] || undefined : value;
+export function revisionInIfMatch(header: string | undefined): string | string[] | undefined | null {
+  if (header === undefined) return undefined;
+  const value = header.trim();
+  if (value === "*") return "*";
+  // A list: any of its revisions will do. A member that names nothing (`""`,
+  // `W/""`, an empty item) makes the whole a guard that guards nothing: null,
+  // refused 400, where it used to write unguarded.
+  const members = value.split(",").map((member) => member.trim());
+  const revisions = members.map((member) => {
+    const tag = /^(?:W\/)?"([^"]*)"$/.exec(member);
+    return tag ? tag[1]! : member;
+  });
+  if (revisions.length === 0 || revisions.some((revision) => revision === "")) return null;
+  return revisions.length === 1 ? revisions[0]! : revisions;
 }
 
 /**
@@ -125,6 +135,9 @@ async function putText(
     return reply.status(400).send({ error: "BAD_REQUEST", message: "content is a string: the file's text", correlationId: randomUUID() });
   }
   const expected = revisionInIfMatch(ifMatch);
+  if (expected === null) {
+    return reply.status(400).send({ error: "BAD_REQUEST", message: `If-Match names no revision: ${JSON.stringify(ifMatch)}. Send the revision read, or none`, correlationId: randomUUID() });
+  }
   const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), { expected, limit });
   if (result.outcome === "too-large") return refuseTooLarge(reply, filePath, result.size, result.limit);
   if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);
