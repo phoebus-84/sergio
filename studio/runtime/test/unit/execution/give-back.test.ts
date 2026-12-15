@@ -13,7 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ExecutionService } from "../../../src/execution/service.js";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
-import { ok } from "../../../src/result.js";
+import { err, ok } from "../../../src/result.js";
 import { DEFAULT_ENGINE_CONFIG } from "../../../src/engine/types.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -130,4 +130,26 @@ describe("giving a claim back (#237)", () => {
     expect(wrong.ok && wrong.value.status).toBe("blocked");
     expect((await brief(svc)).state).toBe("running");
   });
+
+  it("says of a failed stage the budget would refuse what its claim says: budget", async () => {
+    const root = await mkdtemp(join(tmpdir(), "give-back-"));
+    roots.push(root);
+    await mkdir(join(root, REF.channel, "series", REF.series, "episodes", REF.episode, "artifacts"), { recursive: true });
+    let open = true;
+    const guard = {
+      maySpend: async () => open ? ok({ reserveId: "r", estimatedCost: 0 }) : err({ code: "OVER_BUDGET", message: "the episode's budget is spent" }),
+    };
+    const svc = new ExecutionService({ libraryRoot: root, builtinPipelines: PIPELINES, budget: guard });
+    const claimed = await svc.claim(REF, NIV, { stage: "brief" });
+    if (!claimed.ok || claimed.value.status !== "claimed") throw new Error("claim failed");
+    await svc.complete(REF, NIV, "brief", { leaseId: claimed.value.leaseId, failed: true, error: "it broke" });
+    open = false;
+
+    const dry = await svc.claim(REF, NIV, { stage: "brief", dryRun: true });
+    expect(dry.ok && dry.value).toMatchObject({ status: "blocked", reasonCode: "budget" });
+    const stage = await brief(svc);
+    expect(stage.state).toBe("failed");
+    expect(stage.stateReasonCode).toBe("budget");
+  });
 });
+

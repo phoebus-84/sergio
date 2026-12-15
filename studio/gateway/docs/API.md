@@ -394,7 +394,8 @@ sentence `stateReason`, a stage carries:
 
 A failed stage keeps the state `failed`, and carries the code a claim by the
 caller would be refused with: to the agent, `attendance` for an attended
-stage; to whoever asks, `retry-limit` at its limit.
+stage; to whoever asks, `budget` when the budget guard refuses its next
+attempt, and `retry-limit` at its limit.
 
 A claim's `blocked` outcome carries the same code as `reasonCode` when its
 refusal is one of these.

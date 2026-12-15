@@ -293,6 +293,21 @@ export class ExecutionService {
     // first, hash only what moved.
     const pinned = await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value);
 
+    // The budget guard's verdict, as a claim asks it below the gates: a read
+    // since avg-91o (the spend is reserved by the paid call itself), so a
+    // polled status mints nothing by asking.
+    const budgetRefusalOf = async (
+      stage: ResolvedStage, attemptNumber: number,
+    ): Promise<{ reason: string; code: StageReasonCode } | null> => {
+      if (!this.options.budget) return { reason: noBudgetGuardRefusal(stage.definition.id), code: "budget" };
+      try {
+        const permitted = await this.options.budget.maySpend(stage, { episodeDir, ref, attemptNumber, log: () => {} });
+        return permitted.ok ? null : { reason: budgetRefusal(stage.definition.id, permitted.error.message), code: "budget" };
+      } catch (e) {
+        return { reason: budgetRefusal(stage.definition.id, e instanceof Error ? e.message : String(e)), code: "budget" };
+      }
+    };
+
     const reports: StageStatusReport[] = [];
     for (const stage of stages) {
       const instance = derived.get(stage.definition.id)!;
@@ -324,22 +339,9 @@ export class ExecutionService {
         // Its verdict is asked for too, since avg-91o made `maySpend` a
         // read: the spend is reserved by the paid call itself, so a polled
         // status no longer mints anything by asking.
-        if (!stateReason && !this.options.budget) {
-          stateReason = noBudgetGuardRefusal(stage.definition.id);
-          stateReasonCode = "budget";
-        } else if (!stateReason && this.options.budget) {
-          try {
-            const permitted = await this.options.budget.maySpend(stage, {
-              episodeDir, ref, attemptNumber: instance.attempts.length + 1, log: () => {},
-            });
-            if (!permitted.ok) {
-              stateReason = budgetRefusal(stage.definition.id, permitted.error.message);
-              stateReasonCode = "budget";
-            }
-          } catch (e) {
-            stateReason = budgetRefusal(stage.definition.id, e instanceof Error ? e.message : String(e));
-            stateReasonCode = "budget";
-          }
+        if (!stateReason) {
+          const refused = await budgetRefusalOf(stage, instance.attempts.length + 1);
+          if (refused) ({ reason: stateReason, code: stateReasonCode } = refused);
         }
       }
 
@@ -386,15 +388,17 @@ export class ExecutionService {
         state = "running";
       } else if (instance.status === "failed") {
         state = "failed";
-        // What a claim of it would be refused for, for who asks: first the
-        // gates a claim asks first (an attended stage the agent may not take,
-        // #218), then its retry limit (#235), with the sentence the claim gives.
+        // What a claim of it would be refused for, for who asks, in the
+        // claim's order: the gates (an attended stage the agent may not take,
+        // #218), the budget guard, then its retry limit (#235), with the
+        // sentence the claim gives.
         let refusal: { reason: string; code: StageReasonCode } | null = null;
         try {
           refusal = await this.whyBlocked(stage, stages, derived, episodeDir, reviewCtx, verdicts, principal);
         } catch {
           refusal = null;
         }
+        refusal ??= await budgetRefusalOf(stage, instance.attempts.length + 1);
         const engine = this.toEngineInstance(instance, stage);
         const failures = attemptsSinceLastSuccess(engine).length;
         if (refusal) {
