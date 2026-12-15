@@ -195,7 +195,22 @@
         "candidates": { "type": "array", "items": { "$ref": "#/$defs/CandidateReport" } },
         "drifted": { "type": "array", "items": { "type": "string" }, "description": "The selected take's files not as recorded; `drift` says how each is not." },
         "drift": { "type": "array", "items": { "$ref": "#/$defs/TakeDriftEntry" } },
-        "reviewOf": { "$ref": "#/$defs/ReviewOf" }
+        "reviewOf": { "$ref": "#/$defs/ReviewOf" },
+        "refused": {
+          "type": "array",
+          "description": "Journal records that would have replaced the operator's take and that the service did not write (a line appended by hand): skipped while the operator's take is locked, listed here so someone sees they were tried.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "attemptNumber", "at", "reason"],
+            "properties": {
+              "type": { "type": "string", "minLength": 1, "description": "The record's type: `take-selected` or `stage-completed`." },
+              "attemptNumber": { "type": "integer", "minimum": 1 },
+              "at": { "type": "string" },
+              "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
       }
     },
     "TakesAnswer": {

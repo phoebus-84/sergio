@@ -141,6 +141,14 @@ export interface StageTakesReport {
   drifted: string[];
   drift: TakeDriftEntry[];
   reviewOf?: ReviewOf;
+  /** Journal records that would have replaced the operator's take and that the service did not write (a line appended by hand): skipped while the operator's take is locked, listed here so someone sees they were tried. */
+  refused?: {
+    /** The record's type: `take-selected` or `stage-completed`. */
+    "type": string;
+    attemptNumber: number;
+    at: string;
+    reason: string;
+  }[];
 }
 
 export interface TakesAnswer {

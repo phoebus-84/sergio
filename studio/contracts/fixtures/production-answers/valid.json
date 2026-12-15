@@ -599,6 +599,62 @@
       "candidates": [],
       "drifted": [],
       "drift": []
+    },
+    {
+      "stageId": "script",
+      "selected": {
+        "attemptNumber": 2,
+        "origin": "policy",
+        "locked": false,
+        "at": "2026-08-01T10:00:00.000Z",
+        "paths": [
+          "artifacts/frames/s1.png"
+        ],
+        "verified": null,
+        "legacy": false
+      },
+      "candidates": [
+        {
+          "attemptNumber": 1,
+          "at": "2026-08-01T09:00:00.000Z",
+          "outputs": [
+            {
+              "path": "artifacts/frames/s1.png",
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "selected": false
+        },
+        {
+          "attemptNumber": 2,
+          "at": "2026-08-01T10:00:00.000Z",
+          "outputs": [
+            {
+              "path": "artifacts/frames/s1.png",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ],
+          "selected": true
+        }
+      ],
+      "drifted": [
+        "artifacts/frames/s1.png"
+      ],
+      "drift": [
+        {
+          "path": "artifacts/frames/s1.png",
+          "kind": "missing"
+        }
+      ],
+      "reviewOf": "2:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "refused": [
+        {
+          "type": "take-selected",
+          "attemptNumber": 1,
+          "at": "2026-08-01T11:00:00.000Z",
+          "reason": "not signed by the operator; the operator selected attempt 2, and only the operator can change it"
+        }
+      ]
     }
   ],
   "ExecutionError": [
