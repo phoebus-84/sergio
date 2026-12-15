@@ -40,15 +40,23 @@ So a library's pipeline overrides a built-in of the same id, a channel's or a fi
 overrides the library's, and a series' or a scene's overrides those. Nothing is kept
 between readings: a manifest edited is read at the next one.
 
-**No longer found:** a manifest anywhere else: in an episode's, a shot's or a
-scene's own folder outside its `pipelines/`, in a sibling series' or scene's folder
-(it is read for that series' units only), or a loose YAML with a `pipeline.id`
-elsewhere in the library. A library made before may hold one, and its unit would
-read "pipeline not found", or the built-in of the same id. So the gateway, once at
-its start, and `vpr validate` (`library`, and beside `pipeline`) walk the library and
-name each such manifest, counted as the loader counted one (a `pipeline.id` that
-meets the pipeline schema), with the `pipelines/` folder nearest to it to move it to.
-That walk is never made at a status reading (about 75 ms for the same 100 units).
+**No longer found:** a manifest outside every `pipelines/` folder: in an episode's,
+a shot's or a scene's own folder, or a loose YAML with a `pipeline.id` elsewhere in
+the library. And, for the units of other series, one in a series' or a scene's
+`pipelines/`: it is read for that series' or scene's units only, where before every
+unit of the library saw it.
+
+A library made before may hold either, and a unit would read "pipeline not found",
+or the built-in of the same id. So the gateway, once at its start, and `vpr
+validate` (`library`, and beside `pipeline`) walk the library and name **each
+manifest outside every `pipelines/` folder**, counted as the loader counted one (a
+`pipeline.id` that meets the pipeline schema), with the `pipelines/` folder nearest
+to it to move it to. The walk cannot name the other kind: a manifest in one series'
+`pipelines/` is where it belongs for that series, and nothing in the library says
+which other series' units ran it before; such a unit says only "pipeline not
+found" (or reads the built-in), and the manifest is moved up to its channel's or the
+library's `pipelines/` by hand. The walk is never made at a status reading (about
+75 ms for the same 100 units).
 
 Which pipeline a unit runs (`pipeline.yaml`'s `pipeline:`, `scenes:`, `shots:`,
 ADR-0050) is unchanged: this record says only where the manifest of that id is
