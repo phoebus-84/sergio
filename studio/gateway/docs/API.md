@@ -440,6 +440,14 @@ record says so (`reviewOf: null`); a request to approve names nothing. A stage
 whose completion predates recorded digests has no `reviewOf` in `…/status`
 (its files would have to be hashed on every read); `…/takes` gives one.
 
+A decision recorded by this gateway cannot be read by an older one
+([ADR-0069](../../../docs/adr/0069-a-decision-names-what-it-is-about.md)):
+`reviewOf` is signed, even when `null`, so an older engine reading the same
+library finds the signature wrong, reads the decision as invalid, and the stage
+waits for its review again, with the stages after it held. Older contracts
+refuse the field in the gate review schema. Nothing is approved that was not;
+the only way back is to decide again with the older engine.
+
 A take whose files are no longer as recorded (#232): `GET …/takes` gives each
 stage's `drifted` (the paths, as before) and `drift`, the same files each with
 its `kind`, `changed` (its bytes differ) or `missing` (it cannot be read); it
