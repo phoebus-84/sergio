@@ -138,7 +138,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | Channel | Types |
 |---|---|
 | `workspace` | `connected`, `file-changed`, `artifact-written` |
-| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; with Pi, `state-changed` and Pi's own events as Pi sent them; with Claude, `session-ready`, `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with `backend: "claude"` |
 | `adapter` | `pi-stderr` |
@@ -176,7 +176,20 @@ That reading is an ordinary one: it says any transition it finds.
 or not its state moved (#244): when a person or the agent chooses one
 through `POST …/stages/:stage/select`, and also with every completion that
 selects its own take (`origin: "policy"`, `previousAttempt: null` for a
-stage's first). Making a film, a scene or a shot publishes no event of its
+stage's first).
+
+`review.requested` (`unit`, `stageId`, `at`, `origin`, `note?`) and
+`review.answered` (the same with `decision`, `approved` or `rejected`) are
+new (#209): a client kept no list of what waits for a person, and learnt of
+a rejection by nothing, since a rejected stage stays `awaiting_review` and
+only its `stateReason` changes. They are read with a unit's stages, from the
+review records its journal gains (`approval-requested`, `approval-granted`,
+`approval-rejected`, whoever wrote them: the stage's own gate when it
+completes, `origin: "policy"`, the agent, a person through `…/approve`,
+`…/reject` or `vpr`), one event per record, in order. They say the record as
+written; whether a person's decision holds is the gate's, and the stage's
+`stage.*` event says what it concluded. A unit read for the first time since
+the start says the last record of each of its stages. Making a film, a scene or a shot publishes no event of its
 own: its files' `file-changed` say it.
 
 `file-changed` (#231) has `unit`, the key of the unit the path is in (absent
@@ -223,6 +236,7 @@ receives to it with `validateLibraryAnswer` from
 | `GET /api/channels/:channel/series/:series/episodes/:episode` | `EpisodeDetailAnswer`: an episode or a film's unit in detail; `200 null` for one that is not there |
 | `GET /api/films` | `FilmList` |
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
+| `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the last answer, when it was a rejection; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
 
 ### Films (authenticated)
 
@@ -239,6 +253,7 @@ works on a film's unit.
 | `GET /api/film-formats` · `GET /api/cut-effects` | The delivery formats a film can choose · the picture and sound effects a cut can use, with their parameters |
 | `POST /api/films/:film/scenes` · `POST /api/films/:film/scenes/:scene/shots` | Create a scene · a shot |
 | `GET /api/films/:film/tree` | The film in running order: every scene and shot with its manifest, its cut, where its renders stand, what to do next, and the render in progress |
+| `GET /api/films/:film/reviews/waiting` | What waits for a person's review in the film, with the request and the last rejection of each stage (#209); kept current by `review.requested`, `review.answered` and the stages' events |
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry |
 | `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |

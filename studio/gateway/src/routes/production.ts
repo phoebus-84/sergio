@@ -13,6 +13,9 @@ import type { RerunMode } from "@studio/runtime";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { isName, unitFolder } from "../agent/session-record.js";
+import { FilmError, existingUnitDir, filmUnit, levelOf, listScenes, listShots, sceneUnit, shotUnit, unitKey, unitOf } from "@studio/film";
+import type { ReviewsWaiting, WaitingReview } from "../contracts/types.js";
+import { readReviewRecords, type UnitReviewRecord } from "../runtime/reviews.js";
 
 /** A single execute call advances at most this many stages before returning. */
 const MAX_STAGES_PER_EXECUTE = 20;
@@ -512,6 +515,80 @@ export function registerProductionRoutes(
     // `stateReason`, which is what a caller switches on.
     // `source`: whether the stages were read from the episode's files (a spec-driven series episode, avg-qwc) or the journal.
     return { ok: true, data: { pipeline: status.value.pipeline, source: status.value.source ?? "journal", stages: status.value.stages } };
+  });
+
+  // ── What waits for a review (#209) ───────────────────────────────────────
+  // A client that shows what waits for a person asked every unit's status in
+  // turn and matched the journal's approval records to its stages by hand.
+  // This reads them all, the film's, its scenes' and its shots', in running
+  // order, as the status route does (for the caller), and says beside each
+  // stage that waits the request it waits on and, when its last answer was a
+  // rejection, that rejection. `review.requested` and `review.answered` say
+  // when either changes.
+  app.get("/api/films/:film/reviews/waiting", {
+    schema: {
+      description:
+        "The stages of a film, its scenes and its shots that wait for a person's review: each with its unit, " +
+        "what it produced, the last request for its review and, when its last answer was a rejection, that rejection.",
+      tags: ["production"],
+      params: { type: "object", required: ["film"], properties: { film: { type: "string" } } },
+    },
+  }, async (request): Promise<ReviewsWaiting> => {
+    const { film } = request.params as { film: string };
+    let units: { channel: string; series: string; episode: string }[];
+    try {
+      unitOf(film);
+      existingUnitDir(options.libraryRoot, filmUnit(film));
+      units = [filmUnit(film)];
+      for (const { scene } of listScenes(options.libraryRoot, film).scenes) {
+        units.push(sceneUnit(film, scene));
+        for (const shot of listShots(options.libraryRoot, film, scene).order) units.push(shotUnit(film, scene, shot));
+      }
+    } catch (error) {
+      if (!(error instanceof FilmError)) throw error;
+      throw new GatewayError({
+        code: error.code === "bad-slug" ? ErrorCode.BAD_REQUEST : ErrorCode.UNIT_NOT_FOUND,
+        message: error.code === "bad-slug" ? error.message : `There is no film ${film} in the library.`,
+      });
+    }
+
+    const service = serviceFor(request);
+    const answer: ReviewsWaiting = { waiting: [], unread: [] };
+    const recordOf = (record: UnitReviewRecord | undefined) =>
+      record ? { at: record.at, origin: record.origin, note: record.note ?? null } : null;
+    for (const ref of units) {
+      const unit = unitKey(ref);
+      try {
+        const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
+        const status = await service.status(ref, pipeline, { principal: request.principal ?? "agent" });
+        if (!status.ok) {
+          answer.unread.push({ unit, reason: status.error.message });
+          continue;
+        }
+        const stages = status.value.stages.filter((s) => s.state === "awaiting_review");
+        if (stages.length === 0) continue;
+        const records = await readReviewRecords(options.libraryRoot, ref);
+        for (const stage of stages) {
+          const own = records.filter((r) => r.stageId === stage.stageId);
+          const lastRequest = own.filter((r) => r.decision === "requested").at(-1);
+          const lastAnswer = own.filter((r) => r.decision !== "requested").at(-1);
+          const entry: WaitingReview = {
+            unit,
+            ref: { ...ref },
+            level: levelOf(ref),
+            stageId: stage.stageId,
+            name: stage.name || stage.stageId,
+            outputArtifacts: stage.outputArtifacts,
+            request: recordOf(lastRequest),
+            rejection: lastAnswer?.decision === "rejected" ? recordOf(lastAnswer) : null,
+          };
+          answer.waiting.push(entry);
+        }
+      } catch (error) {
+        answer.unread.push({ unit, reason: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return answer;
   });
 
   // ── Staleness ─────────────────────────────────────────────────────────────

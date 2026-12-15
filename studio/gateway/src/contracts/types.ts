@@ -39,6 +39,10 @@ export type {
   FilmTree,
   RenderInProgress,
   UnitManifest,
+  ReviewOrigin,
+  ReviewRecord,
+  WaitingReview,
+  ReviewsWaiting,
 } from "@studio/contracts/bindings/ts/library-answers.ts";
 
 // A unit's session with the agent (#188, ADR-0064): the entries the gateway

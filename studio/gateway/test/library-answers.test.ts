@@ -232,6 +232,12 @@ describe("a library with a channel and a film", () => {
     if (hasFfmpeg) expect(states).toEqual(expect.arrayContaining(["current", "stale", "preview"]));
   });
 
+  it("lists what waits for a review in the film, as its schema says (#209)", async () => {
+    const answer = await gateway.answer("GET /api/films/:film/reviews/waiting", `/api/films/${FILM}/reviews/waiting`);
+    expect(answer).toEqual({ waiting: [], unread: [] });
+    expect((await gateway.request("/api/films/no-such-film/reviews/waiting")).status).toBe(404);
+  });
+
   it("says no revision for a cut that cannot be used and holds none that is a whole number, as the tree's schema says (#249)", async () => {
     const tree = await gateway.answer("GET /api/films/:film/tree", `/api/films/${FILM}/tree`);
     const corridor = tree.scenes.find((scene: { slug: string }) => scene.slug === "030-corridor");

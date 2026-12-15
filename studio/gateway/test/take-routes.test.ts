@@ -171,7 +171,12 @@ describe("the event stream, when a take is chosen (#244)", () => {
     expect(chosen.json().outcome.status).toBe("selected");
     await publisher.pollForEpisode(REF);
 
-    expect(seen.filter((e) => e.data.stageId === STAGE && e.type !== "stage.take-selected")).toEqual([]);
+    // No state moved: no stage event but the take's. The new take is asked a
+    // review (the runtime writes the request), which is said on its own (#209).
+    expect(seen.filter((e) => e.data.stageId === STAGE && e.type.startsWith("stage.") && e.type !== "stage.take-selected")).toEqual([]);
+    expect(seen.filter((e) => e.data.stageId === STAGE && e.type.startsWith("review."))).toMatchObject([
+      { type: "review.requested", data: { unit: "childrens/fairy-tales/ep", origin: "policy" } },
+    ]);
     const taken = seen.find((e) => e.type === "stage.take-selected");
     expect(taken).toMatchObject({
       channel: "pipeline", episodeSlug: REF.episode,

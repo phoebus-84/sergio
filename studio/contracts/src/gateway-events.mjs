@@ -31,6 +31,8 @@ export const GATEWAY_EVENTS = Object.freeze({
   "pipeline stage.changed": "StageChanged",
   "pipeline stage.claim-lapsed": "StageClaimLapsed",
   "pipeline stage.take-selected": "StageTakeSelected",
+  "pipeline review.requested": "ReviewRequested",
+  "pipeline review.answered": "ReviewAnswered",
   "pipeline cut.changed": "CutChanged",
   "pipeline unit.manifest-changed": "UnitManifestChanged",
   "pipeline unit.control-changed": "UnitControlChanged",

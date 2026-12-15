@@ -1,0 +1,75 @@
+// ---------------------------------------------------------------------------
+// A unit's review records, as its journal holds them (#209)
+// ---------------------------------------------------------------------------
+// The requests for a review and their answers (`approval-requested`,
+// `approval-granted`, `approval-rejected`), in the order they were written.
+// What the list of reviews that wait and the `review.*` events say: the
+// records as written. Whether a person's decision holds is the review gate's
+// to say (it verifies the signature against the operator's key), and the
+// stage's `state` is what it concluded; these records are what a person reads
+// beside it: when it was asked, by whom, and why it was turned down.
+// ---------------------------------------------------------------------------
+
+import { readFile } from "node:fs/promises";
+import * as path from "node:path";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { parseJournal } from "@studio/contracts/src/journal.mjs";
+import type { EpisodeRef } from "./client.js";
+
+export type ReviewDecision = "requested" | "approved" | "rejected";
+export type ReviewRecordOrigin = "human" | "agent" | "policy";
+
+export interface UnitReviewRecord {
+  stageId: string;
+  decision: ReviewDecision;
+  /** The record's own `at`, else the journal line's. */
+  at: string;
+  origin: ReviewRecordOrigin;
+  note?: string;
+}
+
+/** The decision each review event's type records; its type, not its data, as the gate holds a mismatch invalid. */
+const DECISION_OF: Record<string, ReviewDecision> = {
+  "approval-requested": "requested",
+  "approval-granted": "approved",
+  "approval-rejected": "rejected",
+};
+
+const ORIGINS = new Set<string>(["human", "agent", "policy"]);
+
+/** The review records of parsed journal events, in file order. */
+export function reviewRecordsOf(events: readonly { type?: unknown; at?: unknown; actor?: unknown; data?: unknown }[]): UnitReviewRecord[] {
+  const records: UnitReviewRecord[] = [];
+  for (const event of events) {
+    const decision = typeof event.type === "string" ? DECISION_OF[event.type] : undefined;
+    const data = (event.data ?? {}) as { stageId?: unknown; at?: unknown; origin?: unknown; note?: unknown };
+    if (!decision || typeof data.stageId !== "string" || data.stageId === "") continue;
+    const at = typeof data.at === "string" && data.at !== "" ? data.at : typeof event.at === "string" ? event.at : "";
+    if (at === "") continue;
+    // A record from before `origin` was written: a human's by its actor, the agent's otherwise, as the gate reads it.
+    const origin = typeof data.origin === "string" && ORIGINS.has(data.origin)
+      ? data.origin as ReviewRecordOrigin
+      : event.actor === "human" ? "human" : "agent";
+    records.push({
+      stageId: data.stageId,
+      decision,
+      at,
+      origin,
+      ...(typeof data.note === "string" && data.note !== "" ? { note: data.note } : {}),
+    });
+  }
+  return records;
+}
+
+/** A unit's review records, in the order its journal holds them; none when it keeps no journal. */
+export async function readReviewRecords(libraryRoot: string, ref: EpisodeRef): Promise<UnitReviewRecord[]> {
+  const file = path.join(episodePath(libraryRoot, ref.channel, ref.series, ref.episode), "journal", "events.jsonl");
+  let contents: string;
+  try {
+    contents = await readFile(file, "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  return reviewRecordsOf(parseJournal(contents) as never[]);
+}
