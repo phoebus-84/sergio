@@ -9,7 +9,8 @@
 // `journal.appended`, `{ unit, entry }`.
 //
 // - Lines already in a journal when the gateway starts are not said: `prime`
-//   takes where each journal ends, and no change is read before it is done.
+//   takes where each journal ends at once, when it is called, and no change
+//   is read before it is done; a line appended after is said.
 // - Each line is said once, in the order of the journal's lines: a journal
 //   is read by one reading at a time, from where the last one stopped, up to
 //   its last whole line (a line still being written is read when it ends).
@@ -19,6 +20,7 @@
 //   not appended to: its end is taken and nothing of it is said.
 // ---------------------------------------------------------------------------
 
+import { statSync } from "node:fs";
 import { open, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { isJournalEvent } from "@studio/contracts/src/journal-answers.mjs";
@@ -95,13 +97,21 @@ export class JournalFeed implements EventSubscriber {
    */
   prime(units: UnitRef[]): Promise<void> {
     const { root } = this.options;
+    // Where each journal ends is taken now, in one go, before any line can be
+    // appended by this process: a line appended while the rest is worked out
+    // lies past it, and is said.
+    const taken: Array<{ file: string; dev: number; ino: number; size: number }> = [];
+    for (const ref of units) {
+      try {
+        const file = join(episodePath(root, ref.channel, ref.series, ref.episode), JOURNAL_RELATIVE_PATH);
+        const now = statSync(file);
+        if (now.isFile()) taken.push({ file, dev: now.dev, ino: now.ino, size: now.size });
+      } catch { /* no journal yet: its first line is said */ }
+    }
     const work = (async () => {
-      for (const ref of units) {
+      for (const { file, dev, ino, size } of taken) {
         try {
-          const file = join(episodePath(root, ref.channel, ref.series, ref.episode), JOURNAL_RELATIVE_PATH);
-          const now = await stat(file);
-          if (!now.isFile()) continue;
-          this.places.set(file, { dev: now.dev, ino: now.ino, offset: await lastLineEnd(file, now.size) });
+          this.places.set(file, { dev, ino, offset: await lastLineEnd(file, size) });
         } catch { /* a journal that cannot be read now is taken as it is when it next changes */ }
       }
     })();

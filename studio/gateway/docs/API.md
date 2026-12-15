@@ -190,8 +190,9 @@ unit's journal after the start, whoever wrote it: the gateway, the runtime,
 the CLI or the agent's tools (#228). It is read from the file the watcher
 says changed, one reading of a journal at a time, from where the last one
 stopped: once per line, in the order of the lines, and a line still being
-written once it ends. The lines a journal held at the start are not said: no
-change is read until the gateway has taken where each journal ended. A line
+written once it ends. The lines a journal held at the start are not said:
+the gateway takes where each journal ends at once, as it starts, and reads no
+change until it is done; a line appended while it does is said. A line
 that is no event this version reads is not said. A journal made after the
 start is said from its first line; one replaced by another file or cut
 shorter was not appended to, and nothing of it is said. A client keeping a

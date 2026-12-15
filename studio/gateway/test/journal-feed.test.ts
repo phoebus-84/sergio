@@ -9,6 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
+import { appendFileSync } from "node:fs";
 import { appendFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,6 +81,24 @@ describe("JournalFeed", () => {
     await priming;
     await feed.settled();
     expect(appended()).toEqual([]);
+  });
+
+  it("says once a line appended while it takes where each journal ended", async () => {
+    const { root, bus, skyDir, note, appended, changed } = await library();
+    // Journals before the sky's in the order they are taken.
+    await note(0, { channel: "tide", series: "_", episode: "_" }, join(root, "tide"));
+    await note(1, { channel: "tide", series: "010-shore", episode: "_" }, join(root, "tide", "scenes", "010-shore"));
+    await note(2);
+    const feed = new JournalFeed({ bus, root }).start();
+    const priming = feed.prime(unitsWithJournal(root));
+    // Appended by another process at once, while the priming runs.
+    const line = JSON.stringify(buildJournalEvent({ type: "approval-requested", actor: "runtime", episode: SKY, data: { stageId: "plan" } }));
+    appendFileSync(join(skyDir, "journal", "events.jsonl"), `${line}\n`);
+    changed(SKY_JOURNAL);
+    await priming;
+    changed(SKY_JOURNAL);
+    await feed.settled();
+    expect(appended().map((e) => (e.data.entry as { id: string }).id)).toEqual([JSON.parse(line).id]);
   });
 
   it("says a line once it ends, and not a line that is no event this version reads", async () => {
