@@ -275,8 +275,17 @@ export async function currentFilesOf(
   return { drift, files: signable ? files : null };
 }
 
-/** How many files' digests `quickDriftOf` remembers: a few hundred entries of a path and a hash. */
-const REMEMBERED_DIGESTS = 512;
+/**
+ * How many files' digests are remembered, for one process (one gateway)
+ * across every unit of its library. The status reads every file of every
+ * take that waits for its review (#215), at every reading, and a bound
+ * smaller than the files in play hashes them all at every reading: 512 did,
+ * from 513 files. A film of a few hundred shots, each waiting with a take of
+ * a few files, and its scenes and episodes beside it, is some thousands; an
+ * entry is a path, a hash and four numbers, a few hundred bytes, so 20,000
+ * cost a few megabytes. The least recently used goes first beyond it.
+ */
+const REMEMBERED_DIGESTS = 20_000;
 
 /**
  * What says a file is the one hashed before: its modification time and size,

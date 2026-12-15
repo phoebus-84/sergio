@@ -349,7 +349,7 @@ export class ExecutionService {
 
     // Which take each stage stands on (avg-qr4.6). Polled, so its files are
     // compared by `quickDriftOf` (#232): stat-ed, and hashed only when
-    // modified since the take was recorded; except a completed stage with a
+    // modified since the take was recorded; except a stage that waits for its
     // review, whose every file is read through its remembered digest (#215).
     const takes = deriveTakes(events.value, stageIds, {
       key: this.options.operatorKey ?? null, episode: episodeSlug(ref),
@@ -499,7 +499,10 @@ export class ExecutionService {
       // with it is compared with. The quick reading (#232) skipped a file not
       // modified after the take, and named a value `review()` refused for
       // ever. Each file is hashed once, then again only when its stamp moves.
-      const decided = instance.status === "completed" && stage.definition.gates.review !== "none" && take?.outputs;
+      // Only a stage that waits for its review can be decided on, so only its
+      // files are read in full: an approved one keeps the quick reading, and
+      // its files are verified by the review gate itself.
+      const decided = state === "awaiting_review" && take?.outputs;
       const current = decided ? await currentFilesOf(episodeDir, take.outputs!) : null;
       const drift = current
         ? current.drift

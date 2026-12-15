@@ -426,10 +426,13 @@ for the operator (`outcome.status: "requested"`), and a rejection of one is refu
 `outcome.status: "blocked"`, `reasonCode: "operator"`, and nothing is recorded
 (#210). It used to be recorded as a request to approve, and answered as one.
 
-A decision says what it is about (#215). `GET …/status` gives a completed
-stage that has a review gate a `reviewOf`, and `GET …/takes` gives each stage
-with a selected take one: an opaque string naming the selected take's attempt
-and its files' bytes. Send it back as `reviewOf` in the body of `…/approve` or
+A decision says what it is about (#215). `GET …/status` gives a stage that
+waits for its review (`awaiting_review`) a `reviewOf`, and `GET …/takes` gives
+each stage with a selected take one: an opaque string naming the selected
+take's attempt and its files' bytes. They differ on a stage already approved:
+`/takes` names its take (it hashes every file anyway), `/status` does not,
+since no decision is made on it there and naming it would mean reading its
+files at every poll. Send it back as `reviewOf` in the body of `…/approve` or
 `…/reject`. If the stage's take is another, or its files are not those bytes,
 by the time the decision is made, nothing is written and the answer is `409
 CONFLICT` with `details: { stageId, reviewOf, currentReviewOf, attemptNumber
@@ -457,7 +460,7 @@ hashes every file. `GET …/status` gives the stage's `take.drift` in the same
 shape when there is any, found cheaply enough to poll: each file is stat-ed,
 and hashed only when it was modified after the take was recorded or selected
 (an edit that sets its time back before then is seen by `…/takes` alone).
-A completed stage that has a review gate is the exception: every file of its
+A stage that waits for its review is the exception: every file of its
 take is read, as a decision about it would read it, hashed once and again only
 when its stamp (time, size, change time, inode) moves, so its `take.drift` and
 its `reviewOf` see every edit (#215). No

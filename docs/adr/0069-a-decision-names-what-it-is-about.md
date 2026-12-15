@@ -23,7 +23,7 @@ a decision that named nothing records `reviewOf: null`.**
 
 - `status` and the takes' listing give a stage's `reviewOf`; approve and reject take
   it back. A mismatch is refused (`reasonCode: "changed"`, a 409 at the gateway) with
-  the value of what is there now. `status` reads every file of a reviewed take, each
+  the value of what is there now. `status` reads every file of a take that waits for its review, each
   hashed once and again only when its stamp moves, so it names what the service
   compares with.
 - `reviewOf` is one of the receipt's signed fields. A record without the field (every
