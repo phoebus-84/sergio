@@ -1,4 +1,4 @@
-// Type declarations for the operator's agent mode (ADR-0062).
+// Type declarations for the operator's agent mode (ADR-0073).
 
 /** How far the studio holds the agent to its tools. */
 export type AgentMode = "guarded" | "free";

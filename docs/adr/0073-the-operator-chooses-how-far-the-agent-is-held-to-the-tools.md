@@ -1,12 +1,12 @@
-# ADR-0062: The operator chooses how far the studio holds the agent to its tools
+# ADR-0073: The operator chooses how far the studio holds the agent to its tools
 
 ## Status
 
-Accepted. Implemented by the pull request that adds this record: `agent.mode` in
-`settings.yaml` (`studio/contracts/src/agent-mode.mjs`), a film cut's record
+Proposed; accepted when the change that implements it (#169) is merged. Decides no
+more than what the code now does: `agent.mode` in `settings.yaml`
+(`studio/contracts/src/agent-mode.mjs`), a film cut's record
 (`studio/film/src/cut-record.ts`) and the render's check of archive media
-(`studio/episode/src/render-provenance.ts`). Numbered 0062 because 0060 and 0061 are
-taken by pull requests that were open when it was written.
+(`studio/episode/src/render-provenance.ts`).
 
 ## Context
 

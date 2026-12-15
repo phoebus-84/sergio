@@ -7,7 +7,7 @@ library/
 ├── pipelines/                          # the library's own pipelines, for every unit (ADR-0066)
 └── channel-slug/
     ├── channel.md
-    ├── settings.yaml                   # `budget:` caps paid calls (avg-91o); nearest level wins. `agent: {mode}` (ADR-0062)
+    ├── settings.yaml                   # `budget:` caps paid calls (avg-91o); nearest level wins. `agent: {mode}` (ADR-0073)
     ├── brand/                          # channel knowledge
     ├── characters/
     ├── references/
@@ -66,7 +66,7 @@ library/
 └── film-slug/
     ├── film.yaml                       # title, format, running time, sequences and acts
     ├── pipeline.yaml                   # pipeline: / scenes: / shots: — who decides, per level
-    ├── settings.yaml                   # `budget:` covers every scene and shot under it; `agent: {mode}` (ADR-0062)
+    ├── settings.yaml                   # `budget:` covers every scene and shot under it; `agent: {mode}` (ADR-0073)
     ├── bible/                          # film knowledge: the look and sound every shot is held to
     ├── characters/
     ├── locations/                      # <name>.md · <name>/sets/<set>/: a location's 3D set (ADR-0057)

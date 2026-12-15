@@ -1861,7 +1861,7 @@ Signing in does not turn the agent's own requests into operator requests.
 Sergio's tools sit beside whatever else your agent can do: its shell, its
 editor, its own skills. You choose what the studio does about work done
 outside its tools, per channel, series or film, in `settings.yaml`
-([ADR-0062](adr/0062-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md)):
+([ADR-0073](adr/0073-the-operator-chooses-how-far-the-agent-is-held-to-the-tools.md)):
 
 ```yaml
 # library/<channel>/settings.yaml, a series' settings.yaml, or a film's
