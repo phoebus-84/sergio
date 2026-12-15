@@ -67,6 +67,30 @@ describe("rendering a film safely", () => {
     }
   });
 
+  it("says nothing it cannot vouch for of a lease written by hand, held and live but missing its quality or its start, or naming no unit's key (#201)", async () => {
+    mkdirSync(join(root, "tide", ".cut"), { recursive: true });
+    const whole = { token: "by-hand", unit: "tide/010-shore/010-sky", quality: "preview", startedAt: new Date().toISOString(), pid: process.pid, host: hostname() };
+    const unknown = { unit: null, quality: null, startedAt: null, pid: null, host: null };
+    try {
+      writeFileSync(lease(), JSON.stringify(whole));
+      expect(readRenderLease(root, "tide")).toEqual({ unit: whole.unit, quality: "preview", startedAt: whole.startedAt, pid: process.pid, host: hostname() });
+      for (const partial of [
+        { ...whole, quality: undefined }, { ...whole, startedAt: undefined }, { ...whole, quality: "draft" },
+        { ...whole, startedAt: "this morning" }, { ...whole, startedAt: "" }, { ...whole, unit: "?" }, { ...whole, host: undefined },
+      ]) {
+        writeFileSync(lease(), JSON.stringify(partial));
+        expect(readRenderLease(root, "tide"), JSON.stringify(partial)).toEqual(unknown);
+      }
+      // Held all the same: a render beside it is refused.
+      await expect(withRenderLease(root, sea, "final", async () => "should not run")).rejects.toMatchObject({ code: "render-in-progress" });
+      // A field the lease does not have is not passed on.
+      writeFileSync(lease(), JSON.stringify({ ...whole, note: "mine" }));
+      expect(readRenderLease(root, "tide")).not.toHaveProperty("note");
+    } finally {
+      rmSync(lease(), { force: true });
+    }
+  });
+
   it("takes over a lease its holder left behind", async () => {
     mkdirSync(join(root, "tide", ".cut"), { recursive: true });
     const left = { token: "gone", unit: "tide/010-shore/010-sky", quality: "final", startedAt: new Date().toISOString(), host: hostname() };

@@ -330,13 +330,14 @@ export interface NextStep {
   todo: string;
 }
 
-export interface RenderInProgress {
-  /** The key of the unit asked for, `film/scene/shot` with `_` for a level; null while another process has taken the film's lease and not yet written it. */
-  unit: string | null;
-  /** The quality asked for; null while another process has taken the film's lease and not yet written it. */
-  quality: RenderQuality | null;
-  /** When it started; null while another process has taken the film's lease and not yet written it. */
-  startedAt: string | null;
+export type RenderInProgress = RenderKnown | RenderUnknown;
+
+export interface RenderKnown {
+  /** The key of the unit asked for, `film/scene/shot` with `_` for a level. */
+  unit: string;
+  quality: RenderQuality;
+  /** When it started. */
+  startedAt: string;
   /** Null until the renderer reports, and for a render another process started. */
   progress: {
     /** The key of the unit being rendered now: the one asked for, or one under it rendered on the way. */
@@ -346,6 +347,13 @@ export interface RenderInProgress {
     done: number;
     total: number;
   } | null;
+}
+
+export interface RenderUnknown {
+  unit: null;
+  quality: null;
+  startedAt: null;
+  progress: null;
 }
 
 export interface FilmTree {

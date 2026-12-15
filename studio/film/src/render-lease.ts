@@ -28,22 +28,20 @@ const BEAT_MS = 2_000;
 const LAPSE_MS = 20_000;
 
 /**
- * A render that holds a film's lease. Each field is null when another process
- * has taken the lease and not yet written it: it is held, and what it renders
- * is not known yet (#201).
+ * A render that holds a film's lease: what it renders, from when and where,
+ * or, when another process has taken the lease and not yet written it, or
+ * wrote it with less than this, nothing: all five null (#201). Never some.
  */
-export interface RenderLease {
-  /** The unit being rendered, as `film/scene/shot`. */
-  unit: string | null;
-  quality: "final" | "preview" | null;
-  startedAt: string | null;
-  pid: number | null;
-  host: string | null;
-}
+export type RenderLease =
+  | { /** The unit being rendered, as `film/scene/shot`. */ unit: string; quality: "final" | "preview"; startedAt: string; pid: number; host: string }
+  | { unit: null; quality: null; startedAt: null; pid: null; host: null };
 
-interface Held extends RenderLease {
-  token: string;
-}
+type Held = RenderLease & { token: string };
+
+/** `film/scene/shot`, `_` for a level: a unit's key. */
+const UNIT_KEY = /^[^/]+\/[^/]+\/[^/]+$/;
+/** An ISO time with its zone, as `new Date().toISOString()` writes it. */
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
 /** A lease another process has taken and not yet written. */
 const TAKING: Held = { token: "", unit: null, quality: null, startedAt: null, pid: null, host: null };
@@ -69,11 +67,11 @@ function alive(pid: number): boolean {
 
 /** The lease on disk when someone still holds it; null when there is none or it was left behind. */
 function held(file: string): Held | null {
-  let lease: Partial<Held>;
+  let lease: unknown;
   let touched: number;
   try {
     touched = statSync(file).mtimeMs;
-    lease = JSON.parse(readFileSync(file, "utf-8")) as Partial<Held>;
+    lease = JSON.parse(readFileSync(file, "utf-8"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     // Half a lease: its writer is between creating it and filling it, or crashed there.
@@ -83,10 +81,21 @@ function held(file: string): Held | null {
       return null;
     }
   }
-  if (typeof lease.token !== "string" || typeof lease.unit !== "string" || typeof lease.pid !== "number") return null;
+  // JSON that is no object (`null`, a number) is no lease's: as one half written.
+  if (typeof lease !== "object" || lease === null) return Date.now() - touched < LAPSE_MS ? { ...TAKING } : null;
+  const raw = lease as Record<string, unknown>;
+  if (typeof raw.token !== "string" || typeof raw.unit !== "string" || typeof raw.pid !== "number") return null;
   if (Date.now() - touched >= LAPSE_MS) return null;
-  if (lease.host === hostname() && !alive(lease.pid)) return null;
-  return lease as Held;
+  if (raw.host === hostname() && !alive(raw.pid)) return null;
+  // Held, by a process that is there. What it says of its render is passed on
+  // only whole: a lease written by hand, or by an older writer, that lacks a
+  // quality or a start, or names no unit's key, says nothing (#201).
+  const { token, unit, quality, startedAt, pid, host } = raw;
+  if (typeof unit !== "string" || !UNIT_KEY.test(unit) || (quality !== "final" && quality !== "preview") ||
+      typeof startedAt !== "string" || !TIME.test(startedAt) || Number.isNaN(Date.parse(startedAt)) || typeof host !== "string") {
+    return { ...TAKING, token };
+  }
+  return { token, unit, quality, startedAt, pid: pid as number, host };
 }
 
 /** What is being rendered of a film right now, by any process on this machine; null when nothing is. */

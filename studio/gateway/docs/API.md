@@ -307,7 +307,9 @@ with the path of what it is about in the cut; `409 render-in-progress` also
 names the unit being rendered in `rendering`. A render another process has
 taken the film's lease for and not yet written is said with null: `rendering:
 null` in that refusal, and `unit`, `quality` and `startedAt` null in the
-tree's `rendering` (#201; they were `?`, `final` and the empty string).
+tree's `rendering` (#201; they were `?`, `final` and the empty string): all
+three null, never some. A lease written with less than a unit's key, a
+quality and a start is read the same way.
 
 The cut's routes answer as `film-cut.schema.json` says (#190), each named in
 `FILM_CUT_ROUTES` of `@studio/contracts/src/film-cut.mjs`: `GET` and `PUT

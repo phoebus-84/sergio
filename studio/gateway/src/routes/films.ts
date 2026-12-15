@@ -203,7 +203,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       if (render) return answer({ unit: render.key, quality: render.quality, startedAt: render.startedAt, progress: render.progress });
       // A render another process started (the agent's, a stage's): it holds the film's lease, and its progress is its own.
       const elsewhere = readRenderLease(root, film);
-      return answer(elsewhere ? { unit: elsewhere.unit, quality: elsewhere.quality, startedAt: elsewhere.startedAt, progress: null } : null);
+      // Its unit, quality and start whole, or none of them (#201).
+      if (!elsewhere) return answer(null);
+      return answer(elsewhere.unit === null
+        ? { unit: null, quality: null, startedAt: null, progress: null }
+        : { unit: elsewhere.unit, quality: elsewhere.quality, startedAt: elsewhere.startedAt, progress: null });
     } catch (error) {
       return sendError(reply, error);
     }
