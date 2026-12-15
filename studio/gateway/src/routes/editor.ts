@@ -26,6 +26,7 @@ import {
   type TextWrite,
 } from "./workspace-files.js";
 import { journalEdit, originOf, unitOfLevel, type FileLevel } from "../journal/edits.js";
+import { noteCutWrites } from "../journal/cut-writes.js";
 import { TEXT_LIMIT, FILE_BODY_LIMIT } from "../lib/text-limit.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import type { EventBus } from "../events/bus.js";
@@ -158,6 +159,7 @@ async function putText(
       data: { change: "written", path: result.key, kind: "file", revision: result.revision, previous: keptId(result.previous), origin: originOf(request) },
     }, request.log);
   }
+  noteCutWrites(journal.root, request, [absPath], request.log);
   return written(result);
 }
 

@@ -30,6 +30,7 @@ import { GatewayError, ErrorCode } from "../errors/index.js";
 import { temporaryFor } from "../lib/write-temporary.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { journalEdit, originOf, unitOfLevel, type FileChangedData } from "../journal/edits.js";
+import { noteCutWrites } from "../journal/cut-writes.js";
 import {
   recordRevision,
   listRevisions,
@@ -551,6 +552,7 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "exists") return exists();
     if (result.outcome !== "written") return notAFile(reply, body.path);
     await journalFile(request, unit, { change: "created", path: result.key, kind: "file", revision: result.revision, previous: null });
+    noteCutWrites(root, request, [target], request.log);
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     const made: FileCreated = { path: body.path, kind: "file", revision: result.revision };
     return reply.status(201).send(made);
@@ -594,6 +596,7 @@ export function registerWorkspaceFileRoutes(
     }
 
     if (!written.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
+    noteCutWrites(root, request, written.map((file) => resolveInside(levelDir, file.path)).filter((abs): abs is string => abs !== null), request.log);
     const answer: FilesUploaded = { level, uploaded: written };
     return reply.status(201).send(answer);
   });
@@ -632,6 +635,8 @@ export function registerWorkspaceFileRoutes(
     await journalFile(request, unit, {
       change: "moved", path: storeKey(levelDir, from), to: storeKey(levelDir, to), kind: moving.isDirectory() ? "directory" : "file", previous: null,
     });
+    // A cut moved in, or a folder holding one (a unit's artifacts/, a unit).
+    noteCutWrites(root, request, moving.isDirectory() ? [path.join(to, "cut.json"), path.join(to, "artifacts", "cut.json")] : [to], request.log);
     const answer: FileMoved = { from: body.from, to: body.to };
     return reply.send(answer);
   });
@@ -663,6 +668,7 @@ export function registerWorkspaceFileRoutes(
     if (result.outcome === "outside") return refuseOutside(reply, relative);
     if (result.outcome !== "written") return notAFile(reply, relative);
     await journalFile(request, unit, { change: "written", path: result.key, kind: "file", revision: result.revision, previous: keptId(result.previous) });
+    noteCutWrites(root, request, [target], request.log);
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     const answer: FileWritten = { path: relative, revision: result.revision, previousRevision: result.previous?.id ?? null };
     return reply.header("X-Content-Revision", result.revision).send(answer);
@@ -746,6 +752,7 @@ export function registerWorkspaceFileRoutes(
         ...(revision && /^[0-9a-f]{16}$/.test(revision) ? { revision } : {}),
         previous: keptId(result.previous), restored: id,
       });
+      noteCutWrites(root, request, [target], request.log);
 
       // The pre-restore content is itself kept, so this is undoable.
       const answer: RevisionRestored = { path: relative, restored: id, previous: result.previous?.id ?? null };
