@@ -16,9 +16,10 @@
 // oldest `limit` entries after that id: a page that comes full may not be
 // all, and a client asks again after its last entry until one comes short.
 // A message is recorded before it is handed to the agent, so it is kept even
-// when the hand-over fails; that failure is recorded after it, as the end of
-// a turn that never ran. What the agent then says and does reaches the record
-// from the bus (SessionFeed), not from here.
+// when the hand-over fails; that failure is recorded after it, as a failed
+// turn-end that `answers` the message: it ends no turn, not even one in
+// progress. What the agent then says and does reaches the record from the bus
+// (SessionFeed), not from here.
 //
 // The agent may be one the gateway cannot converse with (Pi, until its RPC is
 // wired): the page says so in `agent.unavailable`, the record is still read,
@@ -128,7 +129,11 @@ export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentS
       await session.request("pva_steer", { guidance: text, references, answers: entry.id });
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      const failure = await record.append(unit.ref, { kind: "turn-end" as const, outcome: "failed" as const, error: `${manager.label} did not take the message: ${reason}` });
+      // It names the message it is about, so that no reader takes it for the
+      // end of a turn in progress (#217). A send that threw was not counted
+      // by the session (Claude's throws before it starts a turn), so the
+      // feed has no turn of it to close, and this goes past the feed.
+      const failure = await record.append(unit.ref, { kind: "turn-end" as const, outcome: "failed" as const, answers: entry.id, error: `${manager.label} did not take the message: ${reason}` });
       const answer: AgentMessageAnswer = { entry, handedOver: false, failure };
       return reply.status(502).send(answer);
     }

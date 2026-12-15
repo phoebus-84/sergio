@@ -86,6 +86,23 @@ test("a turn a person's message started names the entry it answers; one review a
   assert.notDeepEqual(validateAgentSession("AgentEntry", { ...byReview, answers: byMessage.answers }), []);
 });
 
+test("a turn-end that answers a message ends no turn: a message not taken, failed, with no cost and no count of turns (#217)", () => {
+  const notTaken = valid.AgentEntry.find((entry) => entry.kind === "turn-end" && entry.answers);
+  assert.equal(notTaken.outcome, "failed");
+  assert.ok(notTaken.error);
+  for (const outcome of ["done", "stopped"]) {
+    const { error: _, ...rest } = notTaken;
+    assert.notDeepEqual(validateAgentSession("AgentEntry", { ...rest, outcome }), [], outcome);
+  }
+  assert.notDeepEqual(validateAgentSession("AgentEntry", { ...notTaken, turns: 1 }), []);
+  assert.notDeepEqual(validateAgentSession("AgentEntry", { ...notTaken, costUsd: 0 }), []);
+  // A record written before `answers` was said still holds: its failure reads as it did.
+  const before = { id: "01M9FPAGPW0000000000000001", at: "2026-12-10T10:00:01.500Z", kind: "turn-end", outcome: "failed", error: "Claude did not take the message: no credentials" };
+  assert.deepEqual(validateAgentSession("AgentEntry", before), []);
+  const schemaSays = schema.$defs.TurnEndEntry.description;
+  assert.match(schemaSays, /with `answers` ends no turn/);
+});
+
 test("a message is said in words, about the unit or a path inside it", () => {
   assert.deepEqual(validateAgentSession("AgentMessage", { text: "Shorter, please." }), []);
   for (const text of ["", "   ", "\n\t"]) assert.notDeepEqual(validateAgentSession("AgentMessage", { text }), [], JSON.stringify(text));
@@ -96,10 +113,11 @@ test("a message is said in words, about the unit or a path inside it", () => {
   assert.notDeepEqual(validateAgentSession("AgentMessage", { text: "Look", references: [{ unit: "tide" }] }), []);
 });
 
-test("a message that could not be handed over says so, with the failed turn that was recorded", () => {
+test("a message that could not be handed over says so, with the failure that was recorded, which names the message", () => {
   const lost = valid.AgentMessageAnswer.find((answer) => answer.handedOver === false);
   assert.equal(lost.failure.kind, "turn-end");
   assert.equal(lost.failure.outcome, "failed");
+  assert.equal(lost.failure.answers, lost.entry.id);
   assert.notDeepEqual(validateAgentSession("AgentMessageAnswer", { ...lost, failure: { ...lost.failure, outcome: "done", error: undefined } }), []);
   const { failure: _, ...silent } = lost;
   assert.notDeepEqual(validateAgentSession("AgentMessageAnswer", silent), []);

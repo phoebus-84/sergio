@@ -10,8 +10,10 @@
 //
 // The record is fed in one place: SessionFeed, below, turns what the session
 // managers publish on the bus's `pi` channel into entries, and the message
-// route records a person's message through `append`. Neither depends on a
-// client being connected.
+// route records a person's message through `append`, and, when the agent
+// did not take it, a failed turn-end that `answers` it: that one ends no
+// turn, so it is not the feed's to count. Neither depends on a client being
+// connected.
 //
 // Appends for one unit are queued, so they land in the order they were asked
 // for and never interleave; each entry's id is a ULID that only increases

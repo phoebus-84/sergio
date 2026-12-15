@@ -477,8 +477,11 @@ refusal below has a schema in `@studio/contracts`,
   "artifacts/cut.json" }`). The person's entry is recorded first, then the
   turn is handed to the unit's session (made if there is none) and the
   answer is `{ entry, handedOver: true }`. When the hand-over fails, a
-  `turn-end` with `outcome: "failed"` and the reason is recorded after the
-  entry and the answer is `502 { entry, handedOver: false, failure }`.
+  `turn-end` with `outcome: "failed"`, the reason, and `answers` (the
+  entry's id) is recorded after the entry and the answer is `502 { entry,
+  handedOver: false, failure }`. That `turn-end` ends no turn, even when
+  it lands while one is in progress: it says the message it answers was
+  not taken.
 - **Stop.** Interrupts the turn in progress; `stopped` says whether there
   was one. The turn ends on the record as `stopped` when the agent's own
   end of it comes. A message sent as the turn before it ends may not be
@@ -500,7 +503,11 @@ one of: `person` (`text`, `references`); `turn-start` (`origin`:
 origin is a message); `agent` (`text`, `subagent`); `tool` (`name`,
 `toolUseId`); `tool-end` (`toolUseId`, `failed`); `turn-end` (`outcome`:
 `done`, `failed` or `stopped`; `costUsd` and `turns` when the agent says
-them; `error` when it failed). A tool's input and output are never
+them; `error` when it failed; `answers` when it is a message not taken).
+A `turn-end` without `answers` ends the first turn open; one with
+`answers` ends none (#217). A record written before `answers` was said
+holds a message not taken as a failed `turn-end` without it, right after
+the message with no `turn-start` between them. A tool's input and output are never
 recorded. Each entry, once written, is published on the event stream's
 `pi` channel as `session-entry`, with the unit's key as `episodeSlug` and
 `{ entry }` as data. The record is not a file the studio lists or edits:

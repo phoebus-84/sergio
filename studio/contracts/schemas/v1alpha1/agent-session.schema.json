@@ -142,19 +142,23 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "at", "kind", "outcome"],
-      "description": "A turn ended.",
+      "description": "A turn ended; or, when it has `answers`, a person's message was not taken. A turn-end without `answers` ends the turn in progress: the first one open, by its turn-start (a turn no send began has an end and no start). A turn-end with `answers` ends no turn, whatever stands before or after it: it says the message it names could not be handed to the agent, why in `error`, and that message has no turn of its own. A record written before `answers` was said holds such a failure as a failed turn-end without it, right after the message and with no turn-start between them.",
       "properties": {
         "id": { "$ref": "#/$defs/EntryId" },
         "at": { "type": "string", "format": "date-time" },
         "kind": { "const": "turn-end" },
         "outcome": { "$ref": "#/$defs/TurnOutcome" },
+        "answers": { "$ref": "#/$defs/EntryId", "description": "The person's entry that was not taken: present when, and only when, handing that message to the agent failed. Its outcome is then `failed`, and it carries no cost and no count of turns: no turn ran." },
         "costUsd": { "type": "number", "minimum": 0, "description": "What the agent's backend says the session has cost so far, in US dollars, when it says. An estimate, not a bill." },
         "turns": { "type": "integer", "minimum": 0, "description": "The model's round trips in the turn, when the backend says." },
         "error": { "type": "string", "minLength": 1, "description": "Why it failed. Present when, and only when, the outcome is `failed`." }
       },
       "if": { "type": "object", "required": ["outcome"], "properties": { "outcome": { "const": "failed" } } },
       "then": { "type": "object", "required": ["error"], "properties": { "error": true } },
-      "else": { "type": "object", "properties": { "error": false } }
+      "else": { "type": "object", "properties": { "error": false } },
+      "dependentSchemas": {
+        "answers": { "type": "object", "properties": { "outcome": { "const": "failed" }, "costUsd": false, "turns": false } }
+      }
     },
     "AgentEntry": {
       "oneOf": [
@@ -246,14 +250,14 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["entry", "handedOver", "failure"],
-      "description": "Answered 502: the message was recorded, and handing it to the agent failed (its session could not start, or refused it). The failed turn-end was recorded after it, so the record never holds a message as said and silently lost.",
+      "description": "Answered 502: the message was recorded, and handing it to the agent failed (its session could not start, or refused it). The failure was recorded after it as a failed turn-end that `answers` the message, so the record never holds a message as said and silently lost, and no reader takes the failure for the end of a turn in progress.",
       "properties": {
         "entry": { "$ref": "#/$defs/PersonEntry" },
         "handedOver": { "const": false },
         "failure": {
           "allOf": [
             { "$ref": "#/$defs/TurnEndEntry" },
-            { "type": "object", "required": ["outcome"], "properties": { "outcome": { "const": "failed" } } }
+            { "type": "object", "required": ["outcome", "answers"], "properties": { "outcome": { "const": "failed" }, "answers": { "$ref": "#/$defs/EntryId" } } }
           ]
         }
       }

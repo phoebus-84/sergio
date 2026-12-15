@@ -87,6 +87,8 @@ export interface TurnEndEntry {
   at: string;
   kind: "turn-end";
   outcome: TurnOutcome;
+  /** The person's entry that was not taken: present when, and only when, handing that message to the agent failed. Its outcome is then `failed`, and it carries no cost and no count of turns: no turn ran. */
+  answers?: EntryId;
   /** What the agent's backend says the session has cost so far, in US dollars, when it says. An estimate, not a bill. */
   costUsd?: number;
   /** The model's round trips in the turn, when the backend says. */
@@ -150,6 +152,7 @@ export interface NotHandedOver {
   handedOver: false;
   failure: TurnEndEntry & {
     outcome: "failed";
+    answers: EntryId;
   };
 }
 
