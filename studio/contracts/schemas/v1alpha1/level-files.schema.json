@@ -1,0 +1,260 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/level-files.schema.json",
+  "title": "A level's files through the gateway",
+  "description": "What the gateway answers about the files of a channel, a series and an episode (ADR-0063, #191): a level's listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, at `/api/channels/:channel`, `…/series/:series` and `…/episodes/:episode` alike, each followed by `/files`, `/upload`, `/move`, `/revisions` or `/revisions/restore`; a file read and written through the older `…/file/*` routes; and an episode's asset attempts. Every answer is built by the gateway and closed, but for the asset manifest and a stored revision's record, which it copies whole from their files and leaves open. Like the library's answers, these carry no `apiVersion` or `kind`.",
+  "$defs": {
+    "Level": {
+      "enum": ["channel", "series", "episode"],
+      "description": "The level whose folder the route works in."
+    },
+    "LevelPath": {
+      "type": "string",
+      "description": "A path inside the level's folder, forward-slashed, as the client named it or as the listing found it; empty for the level's folder itself."
+    },
+    "ContentRevision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$",
+      "description": "A file's text revision: the first 16 hexadecimal digits of the SHA-256 of its bytes. Sent back as `expectedRevision`, or in `If-Match`, to write over the file as it was read."
+    },
+    "SnapshotId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "A stored earlier state of a file: the time the file was last changed (an ISO time with `:` and `.` as `-`), `__`, and its content's revision, or `size-` and its size for a file too large to keep. Named in `…/revisions?id=` and `…/revisions/restore`."
+    },
+    "Presentation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["viewer", "actions"],
+      "description": "How the file asks to be shown: `resolvePresentation` of src/presentation.mjs for its content type.",
+      "properties": {
+        "viewer": { "enum": ["text", "markdown", "image", "video", "audio", "model-3d", "data-table", "timeline", "download"] },
+        "actions": { "type": "array", "items": { "enum": ["edit", "regenerate", "compare", "select", "restore", "download"] } }
+      }
+    },
+    "FileEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "path", "kind", "size", "updatedAt", "contentType", "presentation"],
+      "description": "A file or a folder in a level's listing.",
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "path": { "$ref": "#/$defs/LevelPath" },
+        "kind": { "enum": ["file", "directory"] },
+        "size": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }], "description": "Its bytes; null for a folder." },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "contentType": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }], "description": "Its media type as its name says it, when the gateway knows the name's extension; null for a folder or a name it does not know." },
+        "presentation": { "oneOf": [{ "$ref": "#/$defs/Presentation" }, { "type": "null" }], "description": "Null for a folder." },
+        "ignored": { "const": true, "description": "Present, and true, when a .uiignore rule leaves it out and the listing was asked to show it anyway." }
+      }
+    },
+    "LevelListing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "path", "entries", "ignored", "showIgnored"],
+      "description": "`GET {level}/files?path=&recursive=&showIgnored=`: what is in a folder of the level, folders first.",
+      "properties": {
+        "level": { "$ref": "#/$defs/Level" },
+        "path": { "$ref": "#/$defs/LevelPath" },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/FileEntry" } },
+        "ignored": { "type": "integer", "minimum": 0, "description": "How many entries the .uiignore rules matched (a folder once, not what is in it)." },
+        "showIgnored": { "type": "boolean" }
+      }
+    },
+    "FileCreated": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "kind", "revision"],
+          "properties": {
+            "path": { "$ref": "#/$defs/LevelPath" },
+            "kind": { "const": "file" },
+            "revision": { "$ref": "#/$defs/ContentRevision" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "kind"],
+          "properties": {
+            "path": { "$ref": "#/$defs/LevelPath" },
+            "kind": { "const": "directory" }
+          }
+        }
+      ],
+      "description": "`POST {level}/files`, sent 201: the file made, with its text's revision, or the folder."
+    },
+    "FilesUploaded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "uploaded"],
+      "description": "`POST {level}/upload`, sent 201: each file written, with its bytes.",
+      "properties": {
+        "level": { "$ref": "#/$defs/Level" },
+        "uploaded": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "size"],
+            "properties": {
+              "path": { "$ref": "#/$defs/LevelPath" },
+              "size": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "FileMoved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "description": "`POST {level}/move`: where it was, and where it is.",
+      "properties": {
+        "from": { "$ref": "#/$defs/LevelPath" },
+        "to": { "$ref": "#/$defs/LevelPath" }
+      }
+    },
+    "FileWritten": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "revision", "previousRevision"],
+      "description": "`PUT {level}/files`: the file's new revision, also in the `X-Content-Revision` header.",
+      "properties": {
+        "path": { "$ref": "#/$defs/LevelPath" },
+        "revision": { "$ref": "#/$defs/ContentRevision" },
+        "previousRevision": { "oneOf": [{ "$ref": "#/$defs/SnapshotId" }, { "type": "null" }], "description": "The stored state of what the write replaced, to restore it by; null when the file was new. A snapshot's id, not a content revision." }
+      }
+    },
+    "RevisionMeta": {
+      "type": "object",
+      "required": ["id", "createdAt", "size", "revision", "contentAvailable", "reason"],
+      "description": "A stored earlier state of a file, as the gateway recorded it in the level's .revisions/ folder; copied whole from that record, so open.",
+      "properties": {
+        "id": { "$ref": "#/$defs/SnapshotId" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "When the file was last changed before this state was kept." },
+        "size": { "type": "integer", "minimum": 0 },
+        "revision": { "type": "string", "minLength": 1, "description": "The state's content revision, or `size-` and its size when it was too large to keep." },
+        "contentAvailable": { "type": "boolean", "description": "False when the file was too large to keep: its record alone was." },
+        "reason": { "enum": ["edit", "restore", "delete"], "description": "What it was kept before." }
+      }
+    },
+    "RevisionList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "revisions"],
+      "description": "`GET {level}/revisions?path=`: a file's stored earlier states, newest first. With `id`, the route answers that state's bytes instead.",
+      "properties": {
+        "path": { "$ref": "#/$defs/LevelPath" },
+        "revisions": { "type": "array", "items": { "$ref": "#/$defs/RevisionMeta" } }
+      }
+    },
+    "RevisionRestored": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "restored", "previous"],
+      "description": "`POST {level}/revisions/restore`: the state brought back, and the one it replaced, itself kept.",
+      "properties": {
+        "path": { "$ref": "#/$defs/LevelPath" },
+        "restored": { "$ref": "#/$defs/SnapshotId" },
+        "previous": { "oneOf": [{ "$ref": "#/$defs/SnapshotId" }, { "type": "null" }], "description": "Null when there was no file to keep." }
+      }
+    },
+    "FileDeleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "deleted"],
+      "description": "`DELETE {level}/files?path=&recursive=`.",
+      "properties": {
+        "path": { "$ref": "#/$defs/LevelPath" },
+        "deleted": { "const": true }
+      }
+    },
+    "FileText": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "revision", "size", "mtime", "content"],
+      "description": "`GET …/file/*` of a text file, at the three levels: its text whole, with its revision (also in `X-Content-Revision`). Any other file is answered with its bytes.",
+      "properties": {
+        "path": { "$ref": "#/$defs/LevelPath" },
+        "revision": { "$ref": "#/$defs/ContentRevision" },
+        "size": { "type": "integer", "minimum": 0 },
+        "mtime": { "type": "string", "format": "date-time" },
+        "content": { "type": "string" }
+      }
+    },
+    "FolderListing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "entries"],
+      "description": "`GET …/episodes/:episode/file/*` of a folder: what is in it, folders first, names that start with a dot left out. The channel's and the series' `file/*` do not list a folder.",
+      "properties": {
+        "path": { "$ref": "#/$defs/LevelPath" },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "type"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "type": { "enum": ["file", "directory"] },
+              "size": { "type": "integer", "minimum": 0, "description": "A file's bytes; absent for a folder." },
+              "mtime": { "type": "string", "format": "date-time", "description": "Absent when it could not be looked at." }
+            }
+          }
+        }
+      }
+    },
+    "EpisodeFileRead": {
+      "oneOf": [{ "$ref": "#/$defs/FileText" }, { "$ref": "#/$defs/FolderListing" }],
+      "description": "`GET …/episodes/:episode/file/*`: a text file's FileText, or a folder's FolderListing. Any other file is answered with its bytes."
+    },
+    "EpisodeFileWritten": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "revision", "size", "mtime", "previousRevision"],
+      "description": "`PUT …/episodes/:episode/file/*`: the file's new revision, bytes and time, and the stored state of what it replaced.",
+      "properties": {
+        "path": { "$ref": "#/$defs/LevelPath" },
+        "revision": { "$ref": "#/$defs/ContentRevision" },
+        "size": { "type": "integer", "minimum": 0 },
+        "mtime": { "type": "string", "format": "date-time" },
+        "previousRevision": { "oneOf": [{ "$ref": "#/$defs/SnapshotId" }, { "type": "null" }], "description": "A snapshot's id, as FileWritten's; null when the file was new." }
+      }
+    },
+    "LevelFileWritten": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "revision", "path"],
+      "description": "`PUT /api/channels/:channel/file/*` and `PUT …/series/:series/file/*`: the file's new revision. The episode's route answers EpisodeFileWritten.",
+      "properties": {
+        "ok": { "const": true },
+        "revision": { "$ref": "#/$defs/ContentRevision" },
+        "path": { "$ref": "#/$defs/LevelPath" }
+      }
+    },
+    "AssetList": {
+      "type": "object",
+      "required": ["assets"],
+      "description": "`GET …/episodes/:episode/assets`: the episode's assets/manifest.json copied whole, so open (asset.schema.json's AssetManifest when the file holds it); `{ assets: [], updatedAt: null }` when there is none, or it is not JSON, or holds no list of assets.",
+      "properties": {
+        "assets": { "type": "array", "description": "As the file holds them: the route that selects reads each as a group, `{ sceneId, sceneTitle, attempts }`." },
+        "updatedAt": { "oneOf": [{ "type": "string" }, { "type": "null" }] }
+      }
+    },
+    "AssetSelected": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sceneId", "selected", "deselected"],
+      "description": "`POST …/episodes/:episode/assets/select`: the attempt chosen for its scene's role, and the others of that role, no longer chosen.",
+      "properties": {
+        "sceneId": { "type": "string" },
+        "selected": { "type": "string", "minLength": 1 },
+        "deselected": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

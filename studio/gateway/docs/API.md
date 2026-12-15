@@ -321,6 +321,19 @@ At each level (`/api/channels/:channel`, `…/series/:series`,
 files, and `{level}/revisions` keeps each file's earlier contents, under the
 file's path as resolved inside the level, however it was spelled.
 
+Each answer below, and an episode's assets', is a definition of
+`level-files.schema.json`, named for its route in `LEVEL_FILES_ROUTES` of
+`@studio/contracts/src/level-files.mjs` (#191): the listing `LevelListing`,
+a file made `FileCreated`, an upload `FilesUploaded`, a move `FileMoved`, a
+write `FileWritten`, a delete `FileDeleted`, the earlier states
+`RevisionList` and a restore `RevisionRestored`; through `…/file/*` a text
+`FileText`, the episode's read of a folder `FolderListing`, the episode's
+write `EpisodeFileWritten` and the channel's and the series'
+`LevelFileWritten`; `GET …/episodes/:episode/assets` `AssetList` (the
+manifest copied whole, open) and `POST …/assets/select` `AssetSelected`. The
+answers are the same at the three levels, but for `…/file/*`: only the
+episode's lists a folder, and its write answers more than the others'.
+
 | Route | |
 |---|---|
 | `GET {level}/file/*` | A file: a text as `{ path, revision, size, mtime, content }`, anything else as its bytes, streamed, with `Range`; a folder as its entries. A text is sent whole up to the limit of a text (below). A larger one is answered `413 PAYLOAD_TOO_LARGE` with `details: { size, limit }` and `Accept-Ranges: bytes`, and asked with a `Range` its bytes come as a medium's do: `206` with `Content-Range`, `416` past its end, its own `Content-Type`, and no revision: a client that needs one hashes the whole file's bytes, as the gateway does (below). Below the limit a `Range` is not read: the text comes whole, in JSON |

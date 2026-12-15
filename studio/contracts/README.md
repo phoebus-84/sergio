@@ -43,6 +43,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `gateway-event.schema.json` | Each kind of message of the gateway's event stream (`GET /events`, `GET /ws`) as a client receives it: the envelope, and the data of each channel and type, one definition per kind (#183); `validateGatewayEvent`, `gatewayEventDefinition` and `GATEWAY_EVENTS` in `src/gateway-events.mjs` |
 | `gateway-info.schema.json` | What the gateway is (`GET /`: its API's version, the release of Sergio and the contracts it runs with, the libraries it serves, its agent) and how its parts are (`GET /health`) (#185); `validateGatewayInfo` and `GATEWAY_INFO_ROUTES` in `src/gateway-info.mjs` |
 | `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196) or reads and changes a unit's manifest (#193), and how the film routes refuse; `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
+| `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
 
 ## The gateway's answers about the library
 
@@ -127,6 +128,22 @@ manifest copied whole, open, with its problems), and
 `FILM_UNIT_DEFINITIONS`, `FilmRefusal` included: how the film routes refuse. A unit is named by its `ref`; `path` is its
 folder as a full path on the machine the gateway runs on, and
 `createdFiles` and `existingFiles` are paths inside the library.
+
+## A level's files through the gateway
+
+`src/level-files.mjs` (ADR-0063, #191) names the answer of each route of a
+level's files (`LEVEL_FILES_ROUTES`), where `{level}` stands for each of
+`/api/channels/:channel`, `…/series/:series` and `…/episodes/:episode`: the
+answer is the same at the three. `validateLevelFiles(definition, doc)` holds
+a document to one of `LEVEL_FILES_DEFINITIONS`. The gateway builds each
+answer and it is closed, but for two it copies whole from a file: an
+episode's asset manifest (`AssetList`, asset.schema.json's AssetManifest
+when the file holds it) and a stored state's record (`RevisionMeta`). A
+file's text revision (`ContentRevision`) is the first 16 hexadecimal digits
+of its bytes' SHA-256; a stored state's id (`SnapshotId`), which a write
+names `previousRevision`, is another thing: the time of the state and its
+revision. An entry's `presentation` names the viewers and actions of
+`src/presentation.mjs`.
 
 ## Series templates
 

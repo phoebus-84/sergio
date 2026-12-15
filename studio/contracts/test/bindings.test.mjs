@@ -17,7 +17,7 @@ describe("TypeScript bindings", () => {
       "asset", "capability-binding", "edit-timeline", "editorial-artifact",
       "error-envelope", "identity", "journal-event", "pipeline-manifest",
       "narration", "provider-job", "review-thread", "vocabulary", "workspace", "series-template",
-      "library-answers", "agent-session", "gateway-event", "film-cut", "gateway-info", "film-units",
+      "library-answers", "agent-session", "gateway-event", "film-cut", "gateway-info", "film-units", "level-files",
     ];
     for (const name of expected) {
       assert.ok(existsSync(resolve(bindingsDir, `${name}.ts`)), `Missing binding: ${name}.ts`);

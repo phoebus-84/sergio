@@ -18,22 +18,13 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { TEXT_LIMIT } from "../lib/text-limit.js";
+import type { RevisionMeta } from "@studio/contracts/bindings/ts/level-files.ts";
 
 /** Files larger than this are recorded as metadata only, never copied: the one limit of a text. */
 export const MAX_SNAPSHOT_BYTES = TEXT_LIMIT;
 
-export interface RevisionMeta {
-  /** Sortable identifier: ISO timestamp + short content hash. */
-  id: string;
-  createdAt: string;
-  size: number;
-  /** Content hash of the snapshot. */
-  revision: string;
-  /** False when the file was too large to copy; metadata was kept instead. */
-  contentAvailable: boolean;
-  /** Why the snapshot was taken. */
-  reason: "edit" | "restore" | "delete";
-}
+/** One stored state of a file: RevisionMeta of level-files.schema.json (#191). */
+export type { RevisionMeta };
 
 const REVISIONS_DIR = ".revisions";
 
