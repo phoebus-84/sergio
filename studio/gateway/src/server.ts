@@ -34,6 +34,18 @@ import type { WorkspaceService } from "./workspace/service.js";
 import { FixtureWorkspaceService } from "./workspace/fixture-service.js";
 import { FileSystemWorkspaceService } from "./workspace/filesystem-service.js";
 
+/**
+ * The largest request body the gateway takes, in bytes (#242).
+ *
+ * Fastify's default is 1 MiB, which a text the gateway serves can exceed once
+ * its line ends and quotes are escaped as JSON: a text read could not always
+ * be written back. 16 MiB holds any text the editor is meant for (a snapshot
+ * of the earlier content is kept up to 8 MiB) and is still far from what a
+ * stray request could fill memory with. Uploads are multipart and capped on
+ * their own. A larger body is answered 413 with this limit in `details.limit`.
+ */
+export const BODY_LIMIT = 16 * 1024 * 1024;
+
 export interface GatewayInstance {
   app: ReturnType<typeof Fastify>;
   config: Config;
@@ -83,6 +95,7 @@ export async function createGateway(
   const libraryRoot = path.resolve(configuredLibrary);
 
   const app = Fastify({
+    bodyLimit: BODY_LIMIT,
     // Built in logging/index.ts, which also keeps a `?token=` value out of
     // every logged URL (avg-qr4.3 final review, I2).
     logger: gatewayLoggerOptions(config.logging),

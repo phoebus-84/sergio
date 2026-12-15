@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
-import { createGateway, type GatewayInstance } from "../src/server.js";
+import { createGateway, BODY_LIMIT, type GatewayInstance } from "../src/server.js";
 import { resolveInside, levelRoot, contentTypeFor } from "../src/routes/workspace-files.js";
 
 const TMP = resolve(".test-tmp/workspace-files");
@@ -456,5 +456,38 @@ describe("file revisions", () => {
     await write("guard.md", "x");
     expect((await fetch(`${ch()}/revisions?path=guard.md&id=nope`, { headers: auth() })).status).toBe(404);
     expect((await fetch(`${ch()}/revisions?path=guard.md&id=../../etc/passwd`, { headers: auth() })).status).toBe(404);
+  });
+
+  describe("a write the caller got wrong (#242)", () => {
+    it("takes a text of more than 1 MiB, as the read gives it", async () => {
+      const text = "line\n".repeat(300_000); // 1.5 MB, and more once its line ends are escaped
+      const res = await write("long.md", text);
+      expect(res.status).toBe(200);
+      expect(await fs.readFile(join(TMP2, "acme", "long.md"), "utf-8")).toBe(text);
+    });
+
+    it("answers a body over the limit 413, with the limit", async () => {
+      const res = await write("huge.md", "x".repeat(BODY_LIMIT + 1));
+      expect(res.status).toBe(413);
+      expect(await res.json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE", details: { limit: BODY_LIMIT } });
+    });
+
+    it("answers a content that is not a string 400", async () => {
+      const res = await fetch(`${ch()}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path: "n.md", content: 42 }) });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("BAD_REQUEST");
+      const created = await fetch(`${ch()}/files`, { method: "POST", headers: json(), body: JSON.stringify({ path: "m.md", content: 42 }) });
+      expect(created.status).toBe(400);
+    });
+
+    it("answers a path that names a folder, or goes through a file, 400", async () => {
+      await fs.mkdir(join(TMP2, "acme", "folder"), { recursive: true });
+      await write("plain.md", "x");
+      for (const path of ["folder", "plain.md/inside.md"]) {
+        const res = await write(path, "text");
+        expect(res.status, path).toBe(400);
+        expect((await res.json()).error).toBe("BAD_REQUEST");
+      }
+    });
   });
 });

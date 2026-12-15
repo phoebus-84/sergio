@@ -250,6 +250,10 @@ All errors follow a consistent envelope:
 }
 ```
 
+A request body is taken up to 16 MiB (`BODY_LIMIT` in `src/server.ts`);
+a larger one is answered 413 `PAYLOAD_TOO_LARGE`. Uploads are multipart
+and capped on their own.
+
 **Error codes:**
 
 | Code | HTTP | Meaning |

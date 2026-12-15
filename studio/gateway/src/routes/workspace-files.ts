@@ -126,6 +126,28 @@ export function resolveInside(levelDir: string, relative: string): string | null
 const fail = (reply: FastifyReply, status: number, error: string, message: string) =>
   reply.status(status).send({ error, message, correlationId: randomUUID() });
 
+const isDirectory = async (target: string): Promise<boolean> =>
+  fs.stat(target).then((stat) => stat.isDirectory(), () => false);
+
+/**
+ * Write a file, making its folders; false when the path cannot be a file's:
+ * it names a folder, or one of its folders is a file (#242).
+ */
+async function writeFileAt(target: string, content: Buffer): Promise<boolean> {
+  try {
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, content);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EISDIR" || code === "ENOTDIR" || code === "EEXIST") return false;
+    throw error;
+  }
+}
+
+const notAFile = (reply: FastifyReply, relative: string) =>
+  fail(reply, 400, "BAD_REQUEST", `Not a file's path: ${relative} names a folder, or goes through a file`);
+
 // ── Listing ─────────────────────────────────────────────────────────────────
 
 /** Names that are never content and are hidden from listings. */
@@ -245,8 +267,11 @@ export function registerWorkspaceFileRoutes(
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const body = request.body as { path?: string; kind?: "file" | "directory"; content?: string };
+    const body = request.body as { path?: string; kind?: "file" | "directory"; content?: unknown };
     if (!body?.path) return fail(reply, 400, "BAD_REQUEST", "path is required");
+    if (body.content !== undefined && typeof body.content !== "string") {
+      return fail(reply, 400, "BAD_REQUEST", "content is a string: the file's text");
+    }
 
     const levelDir = dirFor(request);
     const target = resolveInside(levelDir, body.path);
@@ -262,9 +287,8 @@ export function registerWorkspaceFileRoutes(
       return reply.status(201).send({ path: body.path, kind: "directory" });
     }
 
-    await fs.mkdir(path.dirname(target), { recursive: true });
     const content = Buffer.from(body.content ?? "", "utf-8");
-    await fs.writeFile(target, content);
+    if (!(await writeFileAt(target, content))) return notAFile(reply, body.path);
     return reply.status(201).send({
       path: body.path,
       kind: "file",
@@ -349,8 +373,11 @@ export function registerWorkspaceFileRoutes(
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const body = request.body as { path?: string; content?: string; expectedRevision?: string };
+    const body = request.body as { path?: string; content?: unknown; expectedRevision?: string };
     if (!body?.path) return fail(reply, 400, "BAD_REQUEST", "path is required");
+    if (body.content !== undefined && typeof body.content !== "string") {
+      return fail(reply, 400, "BAD_REQUEST", "content is a string: the file's text");
+    }
 
     const levelDir = dirFor(request);
     const target = resolveInside(levelDir, body.path);
@@ -372,10 +399,10 @@ export function registerWorkspaceFileRoutes(
       } catch { /* file is new; nothing to conflict with */ }
     }
 
+    if (await isDirectory(target)) return notAFile(reply, body.path);
     const previous = await recordRevision(levelDir, body.path, target, "edit");
-    await fs.mkdir(path.dirname(target), { recursive: true });
     const content = Buffer.from(body.content ?? "", "utf-8");
-    await fs.writeFile(target, content);
+    if (!(await writeFileAt(target, content))) return notAFile(reply, body.path);
 
     return reply.send({
       path: body.path,
