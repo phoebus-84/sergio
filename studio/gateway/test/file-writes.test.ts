@@ -194,6 +194,41 @@ describe("a text file written through either route (#211)", () => {
     ]);
   });
 
+  describe("a create through POST {level}/files", () => {
+    const create = (path: string, body: Record<string, unknown> = {}) =>
+      fetch(`${base}${LEVELS.channel.prefix}/files`, { method: "POST", headers: json(), body: JSON.stringify({ path, ...body }) });
+
+    it("refuses 403 a file or a folder made through a link that leads out of the level, and makes nothing", async () => {
+      const outside = await fs.mkdtemp(join(root, "outside-create-"));
+      await fs.symlink(outside, onDisk("channel", "outdir"));
+      const file = await create("outdir/created.md", { content: "mine" });
+      expect(file.status).toBe(403);
+      expect(await file.json()).toMatchObject({ error: "FORBIDDEN" });
+      const folder = await create("outdir/made", { kind: "directory" });
+      expect(folder.status).toBe(403);
+      expect(await fs.readdir(outside)).toEqual([]);
+    });
+
+    it("makes a file through a link inside the level where it leads, once", async () => {
+      await fs.mkdir(onDisk("channel", "real-dir"));
+      await fs.symlink("real-dir", onDisk("channel", "indir"));
+      const res = await create("indir/created.md", { content: "made" });
+      expect(res.status).toBe(201);
+      expect(await res.json()).toMatchObject({ path: "indir/created.md", kind: "file", revision: revisionOf("made") });
+      expect(await fs.readFile(onDisk("channel", "real-dir/created.md"), "utf-8")).toBe("made");
+      expect((await fs.lstat(onDisk("channel", "indir"))).isSymbolicLink()).toBe(true);
+      expect((await create("real-dir/created.md", { content: "again" })).status).toBe(409);
+      expect(await fs.readFile(onDisk("channel", "real-dir/created.md"), "utf-8")).toBe("made");
+    });
+
+    it("lets one of two creates of a file through, and answers the other 409", async () => {
+      const answers = await Promise.all([create("race.md", { content: "mine" }), create("race.md", { content: "theirs" })]);
+      expect(answers.map((res) => res.status).sort()).toEqual([201, 409]);
+      const winner = answers[0]!.status === 201 ? "mine" : "theirs";
+      expect(await fs.readFile(onDisk("channel", "race.md"), "utf-8")).toBe(winner);
+    });
+  });
+
   describe("If-Match on PUT …/file/*", () => {
     const put = (level: LevelName, path: string, content: string, ifMatch: string) =>
       fetch(`${base}${LEVELS[level].prefix}/file/${path}`, { method: "PUT", headers: { ...json(), "if-match": ifMatch }, body: JSON.stringify({ content }) });

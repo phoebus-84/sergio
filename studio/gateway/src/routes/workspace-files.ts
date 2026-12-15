@@ -261,39 +261,64 @@ async function realPathOf(target: string, depth = 0): Promise<string> {
   }
 }
 
+/** A path as the gateway writes, restores and deletes it: the real file, and its key in the level's store. */
+export interface RealTarget {
+  real: string;
+  key: string;
+}
+
+/**
+ * Where a path of the level really is, every symbolic link in it resolved;
+ * null when that is out of the level. The one check every route that changes
+ * a file goes through, so that one file, however it is spelled, has one lock
+ * and one store of earlier contents, and a link carries no change out of the
+ * level (the earlier contents are kept by level).
+ */
+export async function realTargetIn(levelDir: string, target: string): Promise<RealTarget | null> {
+  const realLevel = await realPathOf(path.resolve(levelDir));
+  const real = await realPathOf(target);
+  if (real !== realLevel && !real.startsWith(realLevel + path.sep)) return null;
+  return { real, key: storeKey(realLevel, real) };
+}
+
 /** What a write of a file's text did. */
 export type TextWrite =
   | { outcome: "written"; revision: string; previous: RevisionMeta | null; size: number; mtime: Date; key: string }
   | { outcome: "stale"; stale: Stale }
+  | { outcome: "exists" }
   | { outcome: "not-a-file" }
   | { outcome: "outside" }
   | { outcome: "too-large"; size: number; limit: number };
 
+export interface TextWriteOptions {
+  /** The revision read (or "*", or several, any of which will do); none writes or creates. */
+  expected?: string;
+  /** The largest text written; TEXT_LIMIT by default. */
+  limit?: number;
+  /** Make the file, refused (`exists`) when something is at its path. */
+  create?: boolean;
+}
+
 /**
- * Write a file's text, the one way every route that writes one does (#211):
- * one at a time per file, refused when the file moved on from `expected`,
- * keeping what it replaces as a revision, through a temporary file.
+ * Write a file's text, the one way every route that writes or makes one does
+ * (#211): one at a time per real file, refused when the file moved on from
+ * `expected`, keeping what it replaces as a revision, through a temporary
+ * file renamed over it, its mode kept.
  *
  * A path that is a symbolic link, or goes through one, is written where it
  * leads: the link stays a link, and the lock and the earlier contents are the
  * real file's. Where it leads out of the level, the write is refused
- * (`outside`): the earlier contents are kept by level, and a link must not
- * carry a write anywhere on the machine.
+ * (`outside`).
  */
-export async function writeText(
-  levelDir: string,
-  target: string,
-  content: Buffer,
-  expected?: string,
-  limit: number = TEXT_LIMIT,
-): Promise<TextWrite> {
+export async function writeText(levelDir: string, target: string, content: Buffer, options: TextWriteOptions = {}): Promise<TextWrite> {
+  const limit = options.limit ?? TEXT_LIMIT;
   if (content.length > limit) return { outcome: "too-large", size: content.length, limit };
-  const realLevel = await realPathOf(path.resolve(levelDir));
-  const real = await realPathOf(target);
-  if (real !== realLevel && !real.startsWith(realLevel + path.sep)) return { outcome: "outside" };
-  const key = storeKey(realLevel, real);
+  const where = await realTargetIn(levelDir, target);
+  if (!where) return { outcome: "outside" };
+  const { real, key } = where;
   return withFileLock(real, async () => {
-    const stale = await staleAgainst(real, expected);
+    if (options.create && (await fs.lstat(real).then(() => true, () => false))) return { outcome: "exists" };
+    const stale = await staleAgainst(real, options.expected);
     if (stale) return { outcome: "stale", stale };
     if (await isDirectory(real)) return { outcome: "not-a-file" };
     const previous = await recordRevision(levelDir, key, real, "edit");
@@ -477,24 +502,29 @@ export function registerWorkspaceFileRoutes(
     const levelDir = dirFor(request);
     const target = resolveInside(levelDir, body.path);
     if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
+    const exists = () => fail(reply, 409, "CONFLICT", `Already exists: ${body.path}`);
 
-    try {
-      await fs.access(target);
-      return fail(reply, 409, "CONFLICT", `Already exists: ${body.path}`);
-    } catch { /* expected */ }
-
+    // A folder, and a file, are made where the path really leads, and not
+    // through a link out of the level: a create wrote through one (#211).
     if (body.kind === "directory") {
-      await fs.mkdir(target, { recursive: true });
+      const where = await realTargetIn(levelDir, target);
+      if (!where) return refuseOutside(reply, body.path);
+      if (await fs.lstat(where.real).then(() => true, () => false)) return exists();
+      await fs.mkdir(where.real, { recursive: true });
       return reply.status(201).send({ path: body.path, kind: "directory" });
     }
 
     const content = Buffer.from(body.content ?? "", "utf-8");
-    if (content.length > textLimit) return refuseTooLarge(reply, body.path, content.length, textLimit);
-    if (!(await writeFileAt(target, content))) return notAFile(reply, body.path);
+    const result = await writeText(levelDir, target, content, { limit: textLimit, create: true });
+    if (result.outcome === "too-large") return refuseTooLarge(reply, body.path, result.size, result.limit);
+    if (result.outcome === "outside") return refuseOutside(reply, body.path);
+    if (result.outcome === "exists") return exists();
+    if (result.outcome !== "written") return notAFile(reply, body.path);
+    announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     return reply.status(201).send({
       path: body.path,
       kind: "file",
-      revision: computeRevision(content),
+      revision: result.revision,
     });
   });
 
@@ -588,11 +618,11 @@ export function registerWorkspaceFileRoutes(
 
     const relative = body.path;
     const content = Buffer.from(body.content ?? "", "utf-8");
-    const result = await writeText(levelDir, target, content, body.expectedRevision, textLimit);
+    const result = await writeText(levelDir, target, content, { expected: body.expectedRevision, limit: textLimit });
     if (result.outcome === "too-large") return refuseTooLarge(reply, relative, result.size, result.limit);
     if (result.outcome === "stale") return refuseStale(reply, relative, body.expectedRevision!, result.stale);
-    if (result.outcome === "not-a-file") return notAFile(reply, relative);
     if (result.outcome === "outside") return refuseOutside(reply, relative);
+    if (result.outcome !== "written") return notAFile(reply, relative);
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     return reply.header("X-Content-Revision", result.revision).send({
       path: relative,

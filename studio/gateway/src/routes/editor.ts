@@ -125,11 +125,11 @@ async function putText(
     return reply.status(400).send({ error: "BAD_REQUEST", message: "content is a string: the file's text", correlationId: randomUUID() });
   }
   const expected = revisionInIfMatch(ifMatch);
-  const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), expected, limit);
+  const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), { expected, limit });
   if (result.outcome === "too-large") return refuseTooLarge(reply, filePath, result.size, result.limit);
   if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);
   if (result.outcome === "outside") return refuseOutside(reply, filePath);
-  if (result.outcome === "not-a-file") {
+  if (result.outcome !== "written") {
     return reply.status(400).send({ error: "BAD_REQUEST", message: `Not a file's path: ${filePath} names a folder, or goes through a file`, correlationId: randomUUID() });
   }
   return written(result);
