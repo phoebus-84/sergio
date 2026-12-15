@@ -101,6 +101,20 @@ describe("operator-authorized one-attempt retry", () => {
     expect(value(await svc.grantRetry(REF, PIPELINE, "animatic", operator)).reason).toMatch(/changed/);
   });
 
+  it("is not used up by a claim given back: the next claim still runs on it (#237)", async () => {
+    const { svc } = await fixture();
+    await svc.grantRetry(REF, PIPELINE, "animatic", operator);
+    for (let i = 0; i < 2; i++) {
+      const claim = value(await svc.claim(REF, PIPELINE, { stage: "animatic" }));
+      expect(claim.status).toBe("claimed");
+      expect(value(await svc.complete(REF, PIPELINE, "animatic", { leaseId: claim.leaseId!, released: true })).status).toBe("released");
+    }
+    const claim = value(await svc.claim(REF, PIPELINE, { stage: "animatic" }));
+    expect(claim.status).toBe("claimed");
+    await fail(svc, claim);
+    expect(value(await svc.claim(REF, PIPELINE, { stage: "animatic" })).status).toBe("blocked");
+  });
+
   it("requires a reason and refuses stale, unneeded, running or unknown stages", async () => {
     const { svc, dir } = await fixture(); const before = await bytes(dir);
     expect(value(await svc.grantRetry(REF, PIPELINE, "animatic", { ...operator, note: " " })).status).toBe("blocked");

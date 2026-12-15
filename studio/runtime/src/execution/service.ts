@@ -90,10 +90,11 @@ function retryLimitRefusal(stageId: string, failures: number, limit: number): st
  * run, a retry of an attempt that failed or lapsed, or a rerun of finished
  * work. Null while it runs.
  */
-function claimKindOf(instance: { status: string; attempts: unknown[] }): ClaimKind | null {
+function claimKindOf(instance: { status: string; attempts: { outcome?: string }[] }): ClaimKind | null {
   if (instance.status === "running") return null;
   if (instance.status === "completed") return "rerun";
-  return instance.attempts.length === 0 ? "first" : "retry";
+  // A claim given back (#237) is not a try: a stage whose only claims were given back is run for the first time.
+  return instance.attempts.every((a) => a.outcome === "released") ? "first" : "retry";
 }
 
 /** How long `select()` holds a stage's lock: enough to verify and copy a large take. */
@@ -998,7 +999,8 @@ export class ExecutionService {
         return err({ code: "REPLAY_INVALID", message: `Journal and pipeline disagree: ${e instanceof Error ? e.message : String(e)}` });
       }
       const instance = this.toEngineInstance(derived.get(stageId)!, stage);
-      const last = instance.attempts[instance.attempts.length - 1];
+      // The last try: a claim given back (#237) is passed over, as the grant's binding passes it over.
+      const last = instance.attempts.filter((a) => a.outcome !== "released").at(-1);
       if (instance.status !== "failed" || !last) return blocked(`"${stageId}" is not failed`);
       if (last.number !== input.afterAttempt) return blocked(`"${stageId}" changed: last attempt is ${last.number}, not ${input.afterAttempt}`);
       const sm = new StageStateMachine(lock, DEFAULT_ENGINE_CONFIG);

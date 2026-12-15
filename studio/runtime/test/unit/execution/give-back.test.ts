@@ -81,6 +81,37 @@ describe("giving a claim back (#237)", () => {
     expect(stage.take?.attemptNumber).toBe(1);
   });
 
+  it("passes over given-back claims of a stage that failed below its limit, however many (#237)", async () => {
+    const { svc } = await setup();
+    for (let i = 0; i < DEFAULT_ENGINE_CONFIG.maxAttempts - 1; i++) {
+      const claimed = await svc.claim(REF, NIV, { stage: "brief" });
+      if (!claimed.ok || claimed.value.status !== "claimed") throw new Error(`claim ${i} failed`);
+      await svc.complete(REF, NIV, "brief", { leaseId: claimed.value.leaseId, failed: true, error: "it broke" });
+    }
+    for (let i = 0; i < DEFAULT_ENGINE_CONFIG.maxAttempts + 1; i++) {
+      const claimed = await svc.claim(REF, NIV, { stage: "brief" });
+      expect(claimed.ok && claimed.value.status).toBe("claimed");
+      if (!claimed.ok) return;
+      await svc.complete(REF, NIV, "brief", { leaseId: claimed.value.leaseId, released: true });
+      const stage = await brief(svc);
+      expect(stage.status).toBe("failed");
+      expect(stage.stateReasonCode).toBeUndefined();
+      expect(stage.claimKind).toBe("retry");
+    }
+    const again = await svc.claim(REF, NIV, { stage: "brief" });
+    expect(again.ok && again.value.status).toBe("claimed");
+  });
+
+  it("calls a claim after a given-back first claim a first run, not a retry (#237)", async () => {
+    const { svc } = await setup();
+    const claimed = await svc.claim(REF, NIV, { stage: "brief" });
+    if (!claimed.ok) throw new Error("claim failed");
+    await svc.complete(REF, NIV, "brief", { leaseId: claimed.value.leaseId, released: true });
+    expect((await brief(svc)).claimKind).toBe("first");
+    const dry = await svc.claim(REF, NIV, { stage: "brief", dryRun: true });
+    expect(dry.ok && dry.value.claimKind).toBe("first");
+  });
+
   it("refuses to give back a claim that is not the open one", async () => {
     const { svc } = await setup();
     const claimed = await svc.claim(REF, NIV, { stage: "brief" });
