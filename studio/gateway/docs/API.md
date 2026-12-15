@@ -257,7 +257,11 @@ All errors follow a consistent envelope:
 | `UNAUTHORIZED` | 401 | Missing or invalid Bearer token |
 | `NOT_FOUND` | 404 | Unknown route |
 | `VALIDATION` | 400 | Request body/param validation failure |
-| `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots) |
+| `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON); also any other 4xx a refusal carries, with that status |
+| `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`) |
+| `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit; `details.limit` is the limit in bytes |
+| `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
+| `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount |
 | `UNIT_NOT_FOUND` | 404 | A unit's session routes: no such unit in the library |
 | `AGENT_NOT_WIRED` | 503 | A unit's session routes: the gateway cannot converse with its agent |
 | `GATEWAY_NOT_READY` | 503 | Server not fully initialized |

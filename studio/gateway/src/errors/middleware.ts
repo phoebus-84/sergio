@@ -1,10 +1,25 @@
 import type { FastifyInstance } from "fastify";
-import { GatewayError, ErrorCode } from "./index.js";
+import { GatewayError, ErrorCode, type ErrorCodeType } from "./index.js";
+
+/** The code for a status a refusal already carries; any other 4xx is a BAD_REQUEST that keeps its status. */
+const CODE_FOR_STATUS: Record<number, ErrorCodeType> = {
+  400: ErrorCode.BAD_REQUEST,
+  403: ErrorCode.FORBIDDEN,
+  404: ErrorCode.NOT_FOUND,
+  413: ErrorCode.PAYLOAD_TOO_LARGE,
+  415: ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+  416: ErrorCode.RANGE_NOT_SATISFIABLE,
+};
 
 /**
  * Register global error handler on the Fastify instance.
  *
  * - GatewayErrors are serialized to the structured envelope.
+ * - An error that already carries a 4xx status (Fastify's own: a body that
+ *   does not parse or is too large; @fastify/static's: a range past the end,
+ *   a path with `..`) is the caller's mistake: it keeps its status, is
+ *   answered in the envelope with a code for it, and is not logged as a
+ *   fault (#243, #198).
  * - Unknown errors are wrapped and logged; the client sees a generic
  *   INTERNAL error to avoid leaking internals.
  */
@@ -24,10 +39,24 @@ export function registerErrorHandler(app: FastifyInstance): void {
       return reply.status(error.statusCode).send(error.toJSON());
     }
 
-    // Unknown error – log and return generic
     const correlationId =
       (request.headers["x-correlation-id"] as string) ?? undefined;
 
+    const status = error.statusCode;
+    if (typeof status === "number" && status >= 400 && status < 500) {
+      request.log.info({ err: { message: error.message, code: error.code, statusCode: status }, correlationId }, "Request refused");
+      const limit = request.routeOptions?.bodyLimit ?? app.initialConfig.bodyLimit;
+      const gwErr = new GatewayError({
+        code: CODE_FOR_STATUS[status] ?? ErrorCode.BAD_REQUEST,
+        message: status === 413 ? `The body is larger than this route takes: at most ${limit} bytes.` : error.message,
+        correlationId,
+        statusCode: status,
+        ...(status === 413 ? { details: { limit } } : {}),
+      });
+      return reply.status(status).send(gwErr.toJSON());
+    }
+
+    // Unknown error – log and return generic
     request.log.error({ err: error, correlationId }, "Unhandled error");
 
     const gwErr = new GatewayError({
