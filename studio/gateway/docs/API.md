@@ -152,24 +152,48 @@ parts.
 A stage's event is said when a unit's stages are read again and one is not
 in the state last read: when the unit's journal changes, when a claim found
 live runs out, and every 10 s for half an hour after the journal last
-changed. At its start the gateway reads every unit that keeps a journal
-once, saying nothing; a unit made since has each of its stages said at its
-first reading, from `previousState: "unknown"` (#236). A claim that runs out
-writes nothing: the gateway reads the unit again at the claim's `expiresAt`
-and says `stage.claim-lapsed` (`unit`, `stageId`, `holder`, `expiresAt`,
-`newState`), then the stage's own `stage.failed`. A stage that stands on another take, chosen through `POST
-…/stages/:stage/select` or selected by a completion, is said as
-`stage.take-selected` (`unit`, `stageId`, `attempt`, `previousAttempt`,
-`origin`, `locked`) whether or not its state moved (#244). Making a film, a
-scene or a shot publishes no event of its own: its files' `file-changed` say it.
+changed. A unit is read once at a time; a reading asked while one runs is
+done once after it.
 
-`file-changed` says what is at its `path` when it is said (#231):
-`change` is `written` (with `entry`, `file` or `folder`) or `removed`, and
-`unit` is the key of the unit the path is in, absent outside every unit.
-Changes of one path within half a second are one event. A file replaced by
-a rename (an atomic save, as `PUT …/file/*` makes) goes on being heard
-(#240): on Linux the gateway watches each folder of the library, on macOS
-and Windows the system watches the tree.
+At its start the gateway reads every unit that keeps a journal once, saying
+nothing (for hundreds of units this takes minutes). After that, a unit read
+for the first time says one event per stage, from `previousState:
+"unknown"` (#236). A client receives that burst:
+
+- for a unit made after the start;
+- for a unit that had no journal at the start, at its first journal write;
+- for a unit changed before the start's reading reached it, or whose
+  reading then failed;
+- once for each unit of a tree copied into the library.
+
+A claim that runs out writes nothing: the gateway reads the unit again at
+the claim's `expiresAt` and says `stage.claim-lapsed` (`unit`, `stageId`,
+`holder`, `expiresAt`, `newState`), then the stage's own `stage.failed`.
+That reading is an ordinary one: it says any transition it finds.
+
+`stage.take-selected` (`unit`, `stageId`, `attempt`, `previousAttempt`,
+`origin`, `locked`) is said whenever a stage stands on another take, whether
+or not its state moved (#244): when a person or the agent chooses one
+through `POST …/stages/:stage/select`, and also with every completion that
+selects its own take (`origin: "policy"`, `previousAttempt: null` for a
+stage's first). Making a film, a scene or a shot publishes no event of its
+own: its files' `file-changed` say it.
+
+`file-changed` (#231) has `unit`, the key of the unit the path is in (absent
+outside every unit), and `change`, which describes the path when the
+watcher flushes, about half a second after the last change of it: `written`
+(with `entry`, `file` or `folder`) when something is there, `removed` when
+nothing is. Changes of one path within that window are one event, so a
+write then a removal within it is only `removed`. A file replaced by a
+rename (an atomic save, as `PUT …/file/*` makes) goes on being heard
+(#240). On Linux the gateway watches each folder of the library (links are
+not followed). A folder moved in gives one event per path inside it; a
+folder removed gives `removed` for it and for each path in it; a folder
+moved out or renamed gives one `removed` for the folder itself (and,
+renamed within the library, `written` for its new name and each path in
+it).
+When the system has no watch to spare, the gateway warns once with how many
+folders go unheard. On macOS and Windows the system watches the tree.
 `render.progress` names in `data.unit` the unit being rendered as a person
 names it (`film/scene`), which is a unit under the one asked for during a
 cascade.
