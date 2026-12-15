@@ -6,17 +6,30 @@
     { "name": "an odd width", "code": "multipleOf", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": { "id": "mine", "width": 1921, "height": 1080, "fps": 24 } } },
     { "name": "a scene in two sequences", "code": "scene-placed-twice", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": { "id": "hd-24", "width": 1920, "height": 1080, "fps": 24 }, "sequences": [{ "id": "one", "scenes": ["010"] }, { "id": "two", "scenes": ["010"] }] } },
     { "name": "a sequence twice", "code": "duplicate-sequence", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": { "id": "hd-24", "width": 1920, "height": 1080, "fps": 24 }, "sequences": [{ "id": "one", "scenes": [] }, { "id": "one", "scenes": [] }] } },
-    { "name": "an unknown field", "code": "additionalProperties", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": { "id": "hd-24", "width": 1920, "height": 1080, "fps": 24 }, "budget": 3 } }
+    { "name": "an unknown field", "code": "additionalProperties", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": { "id": "hd-24", "width": 1920, "height": 1080, "fps": 24 }, "budget": 3 } },
+    {"name": "a date and time that cannot be (#199)", "code": "format", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "createdAt": "2026-13-45T99:99:99Z"}},
+    {"name": "a day the month does not have (#199)", "code": "format", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "createdAt": "2026-02-30T10:00:00Z"}},
+    {"name": "the 29th of February of a year that is not a leap year (#199)", "code": "format", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "createdAt": "2025-02-29T10:00:00Z"}},
+    {"name": "an hour past the day's last (#199)", "code": "format", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "createdAt": "2026-01-01T24:00:00Z"}},
+    {"name": "a zone that cannot be (#199)", "code": "format", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "createdAt": "2026-01-01T10:00:00+25:00"}},
+    {"name": "a key every object inherits: constructor (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "constructor": "x"}},
+    {"name": "a key every object inherits: toString (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "toString": "x"}},
+    {"name": "a key every object inherits: hasOwnProperty (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "hasOwnProperty": "x"}},
+    {"name": "a key every object inherits: valueOf (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "valueOf": "x"}},
+    {"name": "a key every object inherits: __proto__ (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "__proto__": "x"}},
+    {"name": "a key every object inherits, in the format (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24, "toString": "x"}}}
   ],
   "scenes": [
     { "name": "a slug with capitals", "code": "pattern", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "Kitchen", "title": "Kitchen" } },
     { "name": "a shot named twice", "code": "uniqueItems", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "shots": ["a", "a"] } },
-    { "name": "an unknown setting", "code": "enum", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "setting": "outside" } }
+    { "name": "an unknown setting", "code": "enum", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "setting": "outside" } },
+    {"name": "a key every object inherits, in a scene (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "kitchen", "title": "Kitchen", "constructor": {}}}
   ],
   "shots": [
     { "name": "no source", "code": "required", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Shot", "slug": "010", "title": "Wide" } },
     { "name": "an unknown source", "code": "enum", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Shot", "slug": "010", "title": "Wide", "source": "painted" } },
     { "name": "a zero duration", "code": "exclusiveMinimum", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Shot", "slug": "010", "title": "Wide", "source": "stock", "durationSeconds": 0 } },
-    { "name": "a line nobody says", "code": "required", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Shot", "slug": "010", "title": "Wide", "source": "stock", "dialogue": [{ "line": "Hello" }] } }
+    { "name": "a line nobody says", "code": "required", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Shot", "slug": "010", "title": "Wide", "source": "stock", "dialogue": [{ "line": "Hello" }] } },
+    {"name": "a shot made on a day there is not (#199)", "code": "format", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Shot", "slug": "sky", "title": "Sky", "source": "generated", "createdAt": "2026-04-31T08:00:00Z"}}
   ]
 }

@@ -5,6 +5,8 @@ import {
   sceneOrder, shotOrder, runningOrder, compareSlugs, timecode, formatRuntime, SHOT_SOURCES, SHOT_SOURCE_DESCRIPTIONS,
 } from "../src/film.mjs";
 import { check } from "../src/schema-lite.mjs";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
 
 const film = (extra = {}) => ({
   apiVersion: "studio.video/v1alpha1", kind: "Film", slug: "tide", title: "Tide",
@@ -99,5 +101,34 @@ describe("the browser's schema reader", () => {
     assert.deepEqual(check(schema, schema, { a: [1, 0, "x"], b: 1 }).map((p) => [p.code, p.path]), [
       ["minimum", "$.a[1]"], ["type", "$.a[2]"], ["additionalProperties", "$.b"],
     ]);
+  });
+
+  it("reads a date and time as ajv-formats does: the calendar, the hour and the zone, not the shape alone (#199)", () => {
+    const ajv = new Ajv2020({ strict: true });
+    addFormats(ajv);
+    const schema = { type: "string", format: "date-time" };
+    const byAjv = ajv.compile(schema);
+    const cases = [
+      "2026-12-15T10:00:00Z", "2026-12-15T10:00:00.123+01:00", "2024-02-29T00:00:00Z", "2026-12-15t10:00:00z",
+      "2026-12-15 10:00:00Z", "2026-12-15T10:00:00+0100", "2026-12-31T23:59:60Z", "2027-01-01T00:59:60+01:00",
+      "2026-13-45T99:99:99Z", "2026-02-30T10:00:00Z", "2025-02-29T10:00:00Z", "2026-04-31T08:00:00Z",
+      "2026-01-01T24:00:00Z", "2026-01-01T10:60:00Z", "2026-01-01T10:00:60Z", "2026-01-01T10:00:00+25:00",
+      "2026-01-01T10:00:00", "2026-00-10T10:00:00Z", "2026-01-00T10:00:00Z", "26-01-01T10:00:00Z",
+    ];
+    for (const value of cases) {
+      assert.equal(check(schema, schema, value).length === 0, byAjv(value), value);
+    }
+    assert.deepEqual(validateFilm(film({ createdAt: "2026-13-45T99:99:99Z" })).map((p) => [p.code, p.path]), [["format", "$.createdAt"]]);
+  });
+
+  it("knows a key every object inherits for no field: constructor, toString, hasOwnProperty, valueOf, __proto__ (#199)", () => {
+    for (const key of ["constructor", "toString", "hasOwnProperty", "valueOf", "__proto__"]) {
+      // As the yaml parser gives them: own keys of what it parses.
+      const doc = JSON.parse(JSON.stringify(film()).replace(/}$/, `,${JSON.stringify(key)}:"x"}`));
+      assert.ok(Object.prototype.hasOwnProperty.call(doc, key), key);
+      assert.deepEqual(validateManifest("film", doc).map((p) => [p.code, p.path]), [["additionalProperties", `$.${key}`]], key);
+    }
+    const required = { type: "object", required: ["toString"], properties: { toString: { type: "string" } } };
+    assert.deepEqual(check(required, required, {}).map((p) => p.code), ["required"]);
   });
 });
