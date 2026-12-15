@@ -8,6 +8,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { resolveConfig } from "../src/config.js";
+import { JOURNAL_PAGE_LIMIT } from "@studio/contracts/src/journal-answers.mjs";
 
 // ── Gateway client (extended) ────────────────────────────────────────────────
 
@@ -518,23 +519,34 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     name: "pva_journal",
     label: "Episode Journal",
     description:
-      "Read the episode event journal (JSONL). Optionally filter by event type.",
+      "Read a page of a unit's event journal: its last events, oldest first, at most `limit` (1 to " +
+      `${JOURNAL_PAGE_LIMIT.most}, ${JOURNAL_PAGE_LIMIT.default} when not given). The answer's \`earlier\` is the oldest event's id ` +
+      "when there are older ones: pass it as `before` for the page before. `malformed` counts the lines that are no event. " +
+      "Optionally filter by event type. A journal that cannot be read is an error, not an empty page.",
     parameters: Type.Object({
       channel: Type.String({ description: "Channel slug" }),
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
       eventType: Type.Optional(Type.String({ description: "Filter by event type" })),
-      limit: Type.Optional(Type.Number({ description: "Max events to return", default: 50 })),
+      limit: Type.Optional(Type.Integer({
+        description: "Most events in the page",
+        minimum: JOURNAL_PAGE_LIMIT.least,
+        maximum: JOURNAL_PAGE_LIMIT.most,
+        default: JOURNAL_PAGE_LIMIT.default,
+      })),
+      before: Type.Optional(Type.String({ description: "An event id: the page of events just before it (a page's `earlier`)" })),
     }),
     async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
       try {
         const client = await getClient();
         const queryParams = new URLSearchParams();
         if (params.eventType) queryParams.set("type", params.eventType);
-        if (params.limit) queryParams.set("limit", String(params.limit));
+        if (params.limit !== undefined) queryParams.set("limit", String(params.limit));
+        if (params.before) queryParams.set("before", params.before);
 
         const result = await client.fetch(
-          `/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/journal?${queryParams}`,
+          `/api/channels/${encodeURIComponent(params.channel)}/series/${encodeURIComponent(params.series)}` +
+            `/episodes/${encodeURIComponent(params.episode)}/journal?${queryParams}`,
         );
 
         return {

@@ -114,6 +114,19 @@ describe("pipeline tools — wire calls", () => {
     vi.unstubAllGlobals();
   });
 
+  it("pva_journal asks a bounded page and the page before an event, as the gateway takes them (#228)", async () => {
+    const tool = register().get("pva_journal");
+    const limit = tool.parameters.properties.limit;
+    expect([limit.type, limit.minimum, limit.maximum, limit.default]).toEqual(["integer", 1, 200, 50]);
+    expect(tool.parameters.properties.before.type).toBe("string");
+
+    const fetchMock = stubFetch({ unit: "chan/ser/ep1", events: [], earlier: null, malformed: 0 });
+    await tool.execute("call-1", { ...ref, limit: 20, before: "evt_01KCAW2Q000000000000000001", eventType: "take-selected" }, undefined, vi.fn(), undefined);
+    const url = new URL(fetchMock.mock.calls[0][0]);
+    expect(url.pathname).toBe("/api/channels/chan/series/ser/episodes/ep1/journal");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ type: "take-selected", limit: "20", before: "evt_01KCAW2Q000000000000000001" });
+  });
+
   it("pva_claim_stage posts to the claim route with the exact path segments", async () => {
     const fetchMock = stubFetch({ ok: true, outcome: { stageId: "brief", status: "claimed", leaseId: "lease-1" } });
     const tool = register().get("pva_claim_stage");

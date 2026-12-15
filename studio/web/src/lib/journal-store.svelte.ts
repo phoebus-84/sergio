@@ -1,13 +1,20 @@
 /**
  * The episode journal — what actually happened, in order.
  *
- * The gateway returns loosely-typed event records read off disk, so everything
- * here is defensive: an event missing a timestamp or a message is shown as the
- * partial record it is rather than dropped, because a journal that silently
- * omits malformed entries is worse than one that shows them plainly.
+ * The gateway answers a page of the unit's journal (UnitJournal in
+ * journal-answers.schema.json): its last events, oldest first, and how many
+ * lines it could not read as events (`malformed`), which the panel says
+ * rather than hiding. A journal the gateway cannot read is a refusal, shown
+ * as the error it is, never an empty journal. Everything here stays
+ * defensive: an event missing a timestamp or a message is shown as the
+ * partial record it is rather than dropped.
  */
 
+import type { UnitJournal } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import { getGatewayClient } from "./gateway.svelte.ts";
+
+/** How many of the latest events the panel reads. */
+export const JOURNAL_PAGE = 100;
 
 export type LogLevel = "INFO" | "WARN" | "ERROR";
 
@@ -78,6 +85,10 @@ class JournalStore {
   entries = $state<JournalEntry[]>([]);
   loading = $state(false);
   error = $state<string | null>(null);
+  /** Lines of the journal that are no event the gateway reads. */
+  malformed = $state(0);
+  /** Whether the journal holds events older than those shown. */
+  more = $state(false);
   /** The episode key the current entries belong to. */
   loadedFor = $state<string | null>(null);
 
@@ -88,17 +99,19 @@ class JournalStore {
     this.loading = true;
     this.error = null;
     try {
-      const data = await getGatewayClient().fetchJSON<{
-        events?: Array<Record<string, unknown>>;
-      }>(
+      const data = await getGatewayClient().fetchJSON<Partial<UnitJournal>>(
         `/api/channels/${encodeURIComponent(channel)}/series/${encodeURIComponent(series)}` +
-          `/episodes/${encodeURIComponent(episode)}/journal?limit=100`,
+          `/episodes/${encodeURIComponent(episode)}/journal?limit=${JOURNAL_PAGE}`,
       );
-      this.entries = normalise(data.events ?? []);
+      this.entries = normalise((data.events ?? []) as unknown as Array<Record<string, unknown>>);
+      this.malformed = typeof data.malformed === "number" ? data.malformed : 0;
+      this.more = typeof data.earlier === "string";
       this.loadedFor = episodeKey;
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
       this.entries = [];
+      this.malformed = 0;
+      this.more = false;
     } finally {
       this.loading = false;
     }
@@ -106,6 +119,8 @@ class JournalStore {
 
   clear(): void {
     this.entries = [];
+    this.malformed = 0;
+    this.more = false;
     this.loadedFor = null;
     this.error = null;
   }
