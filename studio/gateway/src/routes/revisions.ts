@@ -17,9 +17,10 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
+import { TEXT_LIMIT } from "../lib/text-limit.js";
 
-/** Files larger than this are recorded as metadata only, never copied. */
-export const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
+/** Files larger than this are recorded as metadata only, never copied: the one limit of a text. */
+export const MAX_SNAPSHOT_BYTES = TEXT_LIMIT;
 
 export interface RevisionMeta {
   /** Sortable identifier: ISO timestamp + short content hash. */
@@ -131,6 +132,27 @@ export async function listRevisions(
   }
 
   return metas.sort((a, b) => b.id.localeCompare(a.id));
+}
+
+/**
+ * Where one snapshot's bytes are, with their size; null when there is no such
+ * snapshot, or it was too large to keep. For a reader that streams them
+ * rather than holding them (#234).
+ */
+export async function revisionFile(
+  levelDir: string,
+  relPath: string,
+  id: string,
+): Promise<{ file: string; size: number } | null> {
+  // `id` comes from a caller; keep it to a single path segment.
+  if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
+  const file = path.join(storeFor(levelDir, relPath), id);
+  try {
+    const stat = await fs.stat(file);
+    return stat.isFile() ? { file, size: stat.size } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The bytes of one snapshot, or null when it was too large to keep. */

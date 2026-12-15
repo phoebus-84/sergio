@@ -18,6 +18,7 @@ import * as path from "node:path";
 import type { EventBus } from "./bus.js";
 import { createEvent } from "./bus.js";
 import { isSessionRecord } from "../agent/session-record.js";
+import { isWriteTemporary } from "../lib/write-temporary.js";
 import { unitKey } from "@studio/film";
 import { unitContaining } from "./production-watch.js";
 
@@ -112,6 +113,9 @@ export class WorkspaceWatcher {
     // A unit's record of its session with the agent changes with each thing
     // the agent says or does; `session-entry` announces it (ADR-0064).
     if (isSessionRecord(path.dirname(filename), path.basename(filename))) return;
+    // The file a save is written through before its rename: the save is
+    // said of the file it writes, once.
+    if (isWriteTemporary(filename)) return;
     this.pendingPaths.add(filename);
     this.scheduleFlush();
   }

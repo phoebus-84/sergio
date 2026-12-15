@@ -1,0 +1,10 @@
+{
+  "CutAssemble": [
+    {},
+    { "replace": true, "expectedRevision": 0 },
+    { "media": "project:footage/A001 C004.mov", "in": 0.5, "seconds": 2, "replace": true, "expectedRevision": 3 },
+    { "media": "assets/images/sky.png" },
+    { "transition": { "type": "dissolve", "duration": 6 }, "expectedRevision": 2 }
+  ],
+  "CutRevisionExpected": [0, 1, 12]
+}

@@ -244,10 +244,19 @@ works on a film's unit.
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
-| `POST …/cut/assemble` | Make the cut from what is under the unit, or bring it in step |
+| `POST …/cut/assemble` | Make the cut from what is under the unit, or bring it in step: `{ media?, in?, seconds?, replace?, transition?, expectedRevision? }`, `CutAssemble` in `film-cut.schema.json` (#250). A body it does not take (a field it does not name, a value of the wrong kind) is `400 bad-input` with its `problems`, and nothing is written. With `expectedRevision`, refused with `409 revision-conflict` when the cut moved on from it; `0` stands for no cut, or one with no revision (its status says `revision: null`), and guards a shot assembled with `replace` from a cut made or mended meanwhile |
 | `POST …/cut/frame` | One composed frame as an image: `{ frame, width? }` |
 | `POST …/cut/render` | Start a render: `{ quality, from?, to?, cascade?, force? }`, `quality` `final` or `preview`, left out or `null` it is final; any other quality is `400 bad-input` and starts nothing. Answers `202` at once; one render runs per film |
 | `DELETE /api/films/:film/render` | Stop the film's render in progress |
+
+A cut's revision is a whole number from 1. A `cut.json` written from
+outside with none a cut can have (none at all, 0, a negative, a fraction, a
+word, or one at `Number.MAX_SAFE_INTEGER` or past it, where one more is the
+same number) is named 0 by every writer: its status says `revision: null`
+(it used to echo the value, and the film's tree broke its schema, #249), no
+`cut.changed` is said of it, and a write or an edit guards it with
+`expectedRevision: 0`, which `PUT …/cut` with `ops` now accepts on a cut with
+no revision (it was refused 409, "at revision undefined").
 
 A render reports over the event stream as `render.started`,
 `render.progress`, `render.completed` and `render.failed`; an edit as
@@ -266,11 +275,82 @@ file's path as resolved inside the level, however it was spelled.
 
 | Route | |
 |---|---|
-| `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
+| `GET {level}/file/*` | A file: a text as `{ path, revision, size, mtime, content }`, anything else as its bytes, streamed, with `Range`; a folder as its entries. A text is sent whole up to the limit of a text (below). A larger one is answered `413 PAYLOAD_TOO_LARGE` with `details: { size, limit }` and `Accept-Ranges: bytes`, and asked with a `Range` its bytes come as a medium's do: `206` with `Content-Range`, `416` past its end, its own `Content-Type`, and no revision: a client that needs one hashes the whole file's bytes, as the gateway does (below). Below the limit a `Range` is not read: the text comes whole, in JSON |
+| `GET {level}/revisions?path=&id=` | One earlier content's bytes, streamed with its `Content-Length` and its file's type; `404 NOT_FOUND` for an id there is not |
+| `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`, answered `{ path, revision, previousRevision }`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
+| `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does: `{ content }` (the channel's and the series' also take the text as a plain body). `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` (it was a 500). The revision read goes in `If-Match`: bare, quoted (`"…"`, an ETag's form) or weak and quoted (`W/"…"`), all one revision; a list (`"…", "…"`) of which any will do, refused with `details.expectedRevision` the list; one that names nothing (`""`, `W/""`, an empty item) is `400 BAD_REQUEST` and writes nothing (it wrote unguarded); `*` writes over whatever is there and is refused `409 CONFLICT` (`currentRevision: null`) when no file is; none writes or creates. Before, a quoted revision was refused 409 whatever the file held, and `*` created a missing file. In `PUT {level}/files`, an `expectedRevision` of `"*"` means the same. The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
+| `POST {level}/files` | Create a file `{ path, kind?: "file", content? }`, answered `201 { path, kind, revision }`, or a folder `{ path, kind: "directory" }`; `409 CONFLICT` when something is at the path |
 | `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused with `409 CONFLICT` as the write is |
 
-Writes, restores and deletes of one file run one at a time: of two writes at
-the same revision, one is written and the other is answered 409.
+Both write routes write a file's text one way (#211;
+[ADR-0065](../../../docs/adr/0065-a-text-file-is-written-and-read-through-the-gateway-in-one-way.md)): what the file held is
+kept first as a revision (`reason: "edit"`, listed by `{level}/revisions` and
+put back by its restore); the text is written to a temporary file beside it,
+then renamed over it, keeping the replaced file's mode (a new file takes the
+default). A path that is a symbolic link, or goes through one, is written
+where it leads, inside the level: the link stays a link, and the earlier
+contents are kept under the real file's path. One that leads out of the level
+is refused `403 FORBIDDEN` and nothing is written. A rename makes a new file:
+another hard link to the old one keeps the old text, as it did with the
+episode's `file/*` before #211; the answer carries the new revision in
+`X-Content-Revision`; and a file of an episode or of a film's unit is said
+once on the event stream, `workspace` `artifact-written`, whichever route
+wrote it (a channel's or a series' file only by the watcher's
+`file-changed`). A temporary file left by a crash is neither cleaned nor
+said.
+
+A create, a restore and a delete resolve the path as a write does, and are
+refused `403 FORBIDDEN` where it leads out of the level. A create of a file
+is written as a write is, and refused `409 CONFLICT` when something is at
+its path; a create of a folder makes it where the path leads. A restore
+keeps what it replaces (`reason: "restore"`) but writes in place, not
+through a temporary file, and is not said as `artifact-written`. A delete
+keeps a file's content (`reason: "delete"`); a delete of a path that is a
+link removes the link, never what it names. Writes, creates, restores and
+deletes of one real file run one at a time, however its path is spelled
+(the file, or a link to it): of two changes at the same revision, one is
+made and the other is answered 409.
+
+**One limit for a text: 8 MiB of its bytes** (ADR-0065) (`TEXT_LIMIT` in
+`src/lib/text-limit.ts`). A read through `file/*` sends a text whole up to
+it, and beyond it in ranges only (#234). A write of a longer text, by any
+route (`PUT` and `POST {level}/files`, every `PUT …/file/*`), is answered
+`413 PAYLOAD_TOO_LARGE` with `details: { size, limit }`, its size in bytes
+once decoded, and nothing is written. What a write replaces is kept as an
+earlier content up to it. Each of those routes takes a body of up to twice
+the limit, 16 MiB (`FILE_BODY_LIMIT`): a text of the limit fits once its
+quotes, backslashes and line ends are escaped as JSON. Before, a text
+between 8 and 16 MiB could be written and not read back whole, and
+`PUT …/file/*` took no body over 1 MiB.
+
+A page of another origin that `allowedOrigins` holds reads these headers
+too: every answer names `X-Content-Revision`, `X-Last-Modified`,
+`Content-Range` and `Accept-Ranges` in `Access-Control-Expose-Headers`
+(`EXPOSED_HEADERS` in `src/server.ts`; #230). Before, such a page got the
+body and none of them: a medium's time, and which bytes of it a range
+brought, were unreadable to it.
+
+**A file's revision** is the first 16 hexadecimal digits of the SHA-256 of
+its bytes, as they are on disk: the `revision` of the answers, the
+`X-Content-Revision` header, and what `If-Match` and `expectedRevision` name.
+
+A write or a restore refused over a newer file is answered, by every route,
+
+```json
+{
+  "error": "CONFLICT",
+  "message": "File changed since it was read (expected 1a2b…, found 3c4d…)",
+  "correlationId": "uuid-v4",
+  "details": { "path": "treatment.md", "expectedRevision": "1a2b…", "currentRevision": "3c4d…" }
+}
+```
+
+with `currentRevision` `null` when the file is gone since it was read. Until
+#211 the episode's `PUT …/file/*` answered `{ error: "Conflict: file has
+been modified since last read", expectedRevision, currentRevision, path }`
+and wrote a file gone since it was read; `PUT {level}/files` and the restore
+had the two revisions only in `message`. The channel's and the series' `PUT
+…/file/*` took no `If-Match` at all, and answered with `text/plain`.
 
 ### A unit's session with the agent (authenticated)
 
@@ -352,9 +432,9 @@ All errors follow a consistent envelope:
 ```
 
 A request body is taken up to 1 MiB (`DEFAULT_BODY_LIMIT` in
-`src/server.ts`), except by `PUT` and `POST {level}/files`, which write a
-file's text and take up to 16 MiB (`FILE_BODY_LIMIT` in
-`src/routes/workspace-files.ts`). A larger body is answered 413
+`src/server.ts`), except by the routes that write a file's text (`PUT` and `POST
+{level}/files`, every `PUT …/file/*`), which take up to 16 MiB
+(`FILE_BODY_LIMIT` in `src/lib/text-limit.ts`, twice the limit of a text). A larger body is answered 413
 `PAYLOAD_TOO_LARGE` with the refusing route's limit in `details.limit`.
 Uploads are multipart and capped on their own.
 
@@ -366,8 +446,9 @@ Uploads are multipart and capped on their own.
 | `NOT_FOUND` | 404 | Unknown route |
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
+| `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details` |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`) |
-| `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit` |
+| `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
 | `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount |
 | `UNIT_NOT_FOUND` | 404 | A unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |

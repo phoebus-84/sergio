@@ -28,6 +28,7 @@ This catalog assigns every durable wire or workspace concept to one contract fam
 | `report` | Stage Attempt, Render Report, delivery QA finding, capability health, structured error | runtime and services | Pi, gateway, web | `vwc-5q0.5`, `vwc-5q0.6`, `vwc-5q0.7` |
 | `library-answers` | The gateway's answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree (ADR-0063) | gateway | web studio, desktop application | #184 |
 | `agent-session` | A unit's session with the agent: the record's entries (person, turn start, agent, tool, tool end, turn end) and the answers and body of the routes that read it, send a message and stop a turn (ADR-0064) | gateway | web studio, desktop application | #188 |
+| `film-cut` | What a client sends to a film's unit's cut: the assemble's body, and the revision a writer names, 0 for no cut or one with none (ADR-0063) | desktop application, web studio | gateway | #250 |
 | `gateway-event` | The gateway's event stream: the envelope and each kind's data, by channel and type (workspace, pipeline, review, pi, adapter) | gateway | web studio, desktop application | #183 |
 
 ## Ownership rules

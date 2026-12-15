@@ -39,6 +39,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `asset.schema.json` | Media asset metadata |
 | `library-answers.schema.json` | What the gateway answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree, one definition per route (ADR-0063); `validateLibraryAnswer` and `LIBRARY_ROUTES` in `src/library-answers.mjs` |
 | `agent-session.schema.json` | A unit's session with the agent: each entry of the record the gateway keeps in the unit's `journal/agent-session.jsonl` (a person's message, a turn's start and end, what the agent said, a tool called and ended), and the answers and the body of the routes that read it, send a message and stop a turn (ADR-0064); `validateAgentSession`, `AGENT_SESSION_ROUTES` and `PAGE_LIMIT` in `src/agent-session.mjs` |
+| `film-cut.schema.json` | What a client sends to the routes of a film's unit's cut through the gateway: the assemble's body, and the revision a writer names, 0 for no cut or one with none (#250); `validateFilmCut` and `FILM_CUT_BODIES` in `src/film-cut.mjs`. The answers wait for #190 |
 | `gateway-event.schema.json` | Each kind of message of the gateway's event stream (`GET /events`, `GET /ws`) as a client receives it: the envelope, and the data of each channel and type, one definition per kind (#183); `validateGatewayEvent`, `gatewayEventDefinition` and `GATEWAY_EVENTS` in `src/gateway-events.mjs` |
 
 ## The gateway's answers about the library
@@ -66,6 +67,17 @@ entry a line in the unit's `journal/agent-session.jsonl` (`AGENT_SESSION_PATH`
 in `src/layout.mjs`); an entry is closed, so a tool's input or output has no
 place in it. Like the library's answers, these carry no `apiVersion` or
 `kind`.
+
+## What a client sends to a unit's cut
+
+`src/film-cut.mjs` (ADR-0063, #250) names the body each route of a film's
+unit's cut takes (`FILM_CUT_BODIES`: the assemble's `CutAssemble` for now),
+and `validateFilmCut(definition, doc)` holds a document to one of
+`FILM_CUT_DEFINITIONS`. The gateway refuses a body that does not hold with
+`400 bad-input` and its problems. `CutRevisionExpected` is the revision a
+writer read: `0` stands for no cut, or one with no revision a cut can have,
+which the cut's status reports as `revision: null`. The cut itself is
+`cut-timeline.schema.json`; the routes' answers wait for #190.
 
 ## The gateway's event stream
 

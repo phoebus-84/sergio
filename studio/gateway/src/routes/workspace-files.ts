@@ -14,6 +14,7 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
+import { createReadStream } from "node:fs";
 import * as path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -24,11 +25,16 @@ import {
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
+import { EventBus, createEvent } from "../events/bus.js";
+import { GatewayError, ErrorCode } from "../errors/index.js";
+import { temporaryFor } from "../lib/write-temporary.js";
+import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import {
   recordRevision,
   listRevisions,
-  readRevision,
+  revisionFile,
   restoreRevision,
+  type RevisionMeta,
 } from "./revisions.js";
 
 export type Level = "channel" | "series" | "episode";
@@ -91,17 +97,8 @@ export function computeRevision(content: Buffer): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 16);
 }
 
-/**
- * The largest body the routes that write a file's text take, in bytes (#242).
- *
- * The gateway's default (1 MiB) is less than a text it serves can come to once
- * its line ends and quotes are escaped as JSON: a text read could not always be
- * written back. 16 MiB holds any text the editor is meant for (the earlier
- * content is kept up to 8 MiB). Only these routes take it: a body is read
- * before the token is checked, so a global limit this size would let any
- * caller make the gateway buffer 16 MiB.
- */
-export const FILE_BODY_LIMIT = 16 * 1024 * 1024;
+/** The largest body a route that writes a text takes (#242), derived from the one limit of a text. */
+export { FILE_BODY_LIMIT, TEXT_LIMIT };
 
 // ── Path safety ─────────────────────────────────────────────────────────────
 
@@ -167,9 +164,20 @@ export async function withFileLock<T>(target: string, work: () => Promise<T>): P
   }
 }
 
+/** Why a write at `expected` is refused: the file moved on to `currentRevision`, or is gone (null). */
+export interface Stale {
+  message: string;
+  currentRevision: string | null;
+}
+
 /** A refusal when the file is not at `expected`; null when it is, or nothing is expected. */
-async function staleAgainst(target: string, expected: string | undefined): Promise<string | null> {
-  if (!expected) return null;
+async function staleAgainst(target: string, expected: string | readonly string[] | undefined): Promise<Stale | null> {
+  if (!expected || (Array.isArray(expected) && expected.length === 0)) return null;
+  // `*`: whatever is there, but something is (If-Match: *).
+  if (expected === "*") {
+    const there = await fs.stat(target).then(() => true, () => false);
+    return there ? null : { message: "No file to write over: * asks for one that is there", currentRevision: null };
+  }
   let actual: string;
   try {
     actual = computeRevision(await fs.readFile(target));
@@ -177,33 +185,185 @@ async function staleAgainst(target: string, expected: string | undefined): Promi
     // The caller read the file at `expected`; it has gone since. Writing would
     // bring a deleted file back without a word (#239).
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return `File is gone since it was read at ${expected}`;
+      return { message: `File is gone since it was read at ${expected}`, currentRevision: null };
     }
     return null; // not a file's path: the write answers that
   }
-  return actual === expected ? null : `File changed since it was read (expected ${expected}, found ${actual})`;
+  const any = typeof expected === "string" ? [expected] : expected;
+  return any.includes(actual)
+    ? null
+    : { message: `File changed since it was read (expected ${expected}, found ${actual})`, currentRevision: actual };
 }
 
 const fail = (reply: FastifyReply, status: number, error: string, message: string) =>
   reply.status(status).send({ error, message, correlationId: randomUUID() });
 
+/**
+ * A write or a restore refused over a newer file, in the gateway's envelope
+ * with both revisions as fields (#211): `details.currentRevision` is null when
+ * the file is gone. Every route that writes a file's text refuses so; the
+ * episode's `file/*` used to answer `{ error: "Conflict: …", expectedRevision,
+ * currentRevision, path }`, and `{level}/files` had the revisions only inside
+ * its message.
+ */
+export function refuseStale(reply: FastifyReply, relative: string, expected: string | readonly string[], stale: Stale): FastifyReply {
+  const error = new GatewayError({
+    code: ErrorCode.CONFLICT,
+    message: stale.message,
+    details: { path: relative, expectedRevision: expected, currentRevision: stale.currentRevision },
+  });
+  return reply.status(error.statusCode).send(error.toJSON());
+}
+
 const isDirectory = async (target: string): Promise<boolean> =>
   fs.stat(target).then((stat) => stat.isDirectory(), () => false);
 
 /**
- * Write a file, making its folders; false when the path cannot be a file's:
- * it names a folder, or one of its folders is a file (#242).
+ * Write a file through a temporary one beside it, making its folders; false
+ * when the path cannot be a file's: it names a folder, or one of its folders
+ * is a file (#242). A reader never sees half a text, and a write that fails
+ * leaves the file as it was (#211). The file keeps the mode of the one it
+ * replaces (a script stays executable); a new one takes the default. A rename
+ * makes a new file: another hard link to the old one keeps the old text.
  */
 async function writeFileAt(target: string, content: Buffer): Promise<boolean> {
+  const temporary = temporaryFor(target);
   try {
+    const mode = await fs.stat(target).then((stat) => (stat.isFile() ? stat.mode & 0o7777 : null), () => null);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(target, content);
+    await fs.writeFile(temporary, content);
+    if (mode !== null) await fs.chmod(temporary, mode);
+    await fs.rename(temporary, target);
     return true;
   } catch (error) {
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "EISDIR" || code === "ENOTDIR" || code === "EEXIST") return false;
     throw error;
   }
+}
+
+/**
+ * A path with every symbolic link in it resolved, whether or not it is there
+ * yet: the real path of its nearest folder that is, and the rest as written.
+ * A link to nothing is followed to where it points.
+ */
+async function realPathOf(target: string, depth = 0): Promise<string> {
+  try {
+    return await fs.realpath(target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" || depth > 32) return target; // a loop, or a path through a file: the write answers it
+    const link = await fs.readlink(target).catch(() => null);
+    if (link !== null) return realPathOf(path.resolve(path.dirname(target), link), depth + 1);
+    const parent = path.dirname(target);
+    if (parent === target) return target;
+    return path.join(await realPathOf(parent, depth + 1), path.basename(target));
+  }
+}
+
+/** A path as the gateway writes, restores and deletes it: the real file, and its key in the level's store. */
+export interface RealTarget {
+  real: string;
+  key: string;
+}
+
+/**
+ * Where a path of the level really is, every symbolic link in it resolved;
+ * null when that is out of the level. The one check every route that changes
+ * a file goes through, so that one file, however it is spelled, has one lock
+ * and one store of earlier contents, and a link carries no change out of the
+ * level (the earlier contents are kept by level).
+ */
+export async function realTargetIn(levelDir: string, target: string): Promise<RealTarget | null> {
+  const realLevel = await realPathOf(path.resolve(levelDir));
+  const real = await realPathOf(target);
+  if (real !== realLevel && !real.startsWith(realLevel + path.sep)) return null;
+  return { real, key: storeKey(realLevel, real) };
+}
+
+/** What a write of a file's text did. */
+export type TextWrite =
+  | { outcome: "written"; revision: string; previous: RevisionMeta | null; size: number; mtime: Date; key: string }
+  | { outcome: "stale"; stale: Stale }
+  | { outcome: "exists" }
+  | { outcome: "not-a-file" }
+  | { outcome: "outside" }
+  | { outcome: "too-large"; size: number; limit: number };
+
+export interface TextWriteOptions {
+  /** The revision read (or "*", or several, any of which will do); none writes or creates. */
+  expected?: string | readonly string[];
+  /** The largest text written; TEXT_LIMIT by default. */
+  limit?: number;
+  /** Make the file, refused (`exists`) when something is at its path. */
+  create?: boolean;
+}
+
+/**
+ * Write a file's text, the one way every route that writes or makes one does
+ * (#211): one at a time per real file, refused when the file moved on from
+ * `expected`, keeping what it replaces as a revision, through a temporary
+ * file renamed over it, its mode kept.
+ *
+ * A path that is a symbolic link, or goes through one, is written where it
+ * leads: the link stays a link, and the lock and the earlier contents are the
+ * real file's. Where it leads out of the level, the write is refused
+ * (`outside`).
+ */
+export async function writeText(levelDir: string, target: string, content: Buffer, options: TextWriteOptions = {}): Promise<TextWrite> {
+  const limit = options.limit ?? TEXT_LIMIT;
+  if (content.length > limit) return { outcome: "too-large", size: content.length, limit };
+  const where = await realTargetIn(levelDir, target);
+  if (!where) return { outcome: "outside" };
+  const { real, key } = where;
+  return withFileLock(real, async () => {
+    if (options.create && (await fs.lstat(real).then(() => true, () => false))) return { outcome: "exists" };
+    const stale = await staleAgainst(real, options.expected);
+    if (stale) return { outcome: "stale", stale };
+    if (await isDirectory(real)) return { outcome: "not-a-file" };
+    const previous = await recordRevision(levelDir, key, real, "edit");
+    if (!(await writeFileAt(real, content))) return { outcome: "not-a-file" };
+    const stat = await fs.stat(real);
+    return { outcome: "written", revision: computeRevision(content), previous, size: stat.size, mtime: stat.mtime, key };
+  });
+}
+
+/** A text over the limit, refused: nothing is written. */
+export function refuseTooLarge(reply: FastifyReply, relative: string, size: number, limit: number): FastifyReply {
+  const error = new GatewayError({
+    code: ErrorCode.PAYLOAD_TOO_LARGE,
+    message: `${relative} would be ${size} bytes: a text is at most ${limit} bytes. It is not written.`,
+    details: { size, limit },
+  });
+  return reply.status(error.statusCode).send(error.toJSON());
+}
+
+/** A write refused because its path leads out of the level through a link. */
+export function refuseOutside(reply: FastifyReply, relative: string): FastifyReply {
+  const error = new GatewayError({
+    code: ErrorCode.FORBIDDEN,
+    message: `${relative} leads out of the level through a symbolic link: it is not written`,
+  });
+  return reply.status(error.statusCode).send(error.toJSON());
+}
+
+/**
+ * Say a unit's file written, once: `artifact-written` on the `workspace`
+ * channel. A file of a channel or a series is in no unit; the library's
+ * watcher says it, as it says every change.
+ */
+export function announceWrite(
+  bus: EventBus | undefined,
+  level: Level,
+  params: { channel: string; series?: string; episode?: string },
+  relative: string,
+  revision: string,
+  size: number,
+): void {
+  if (!bus || level !== "episode") return;
+  const unit = `${params.channel}/${params.series}/${params.episode}`;
+  bus.publish(createEvent("workspace", "artifact-written", { path: relative, episodeSlug: unit, revision, size }, unit));
 }
 
 const notAFile = (reply: FastifyReply, relative: string) =>
@@ -284,13 +444,18 @@ export interface FileRoutesOptions {
   level: Level;
   /** Route prefix, e.g. "/api/channels/:channel/series/:series". */
   prefix: string;
+  /** Where a unit's file written is said (#211). */
+  bus?: EventBus;
+  /** The largest text written; TEXT_LIMIT by default. Given small by tests. */
+  textLimit?: number;
 }
 
 export function registerWorkspaceFileRoutes(
   app: FastifyInstance,
   options: FileRoutesOptions,
 ): void {
-  const { root, level, prefix } = options;
+  const { root, level, prefix, bus } = options;
+  const textLimit = options.textLimit ?? TEXT_LIMIT;
 
   const dirFor = (req: FastifyRequest): string =>
     levelRoot(root, level, req.params as { channel: string; series?: string; episode?: string });
@@ -338,23 +503,29 @@ export function registerWorkspaceFileRoutes(
     const levelDir = dirFor(request);
     const target = resolveInside(levelDir, body.path);
     if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
+    const exists = () => fail(reply, 409, "CONFLICT", `Already exists: ${body.path}`);
 
-    try {
-      await fs.access(target);
-      return fail(reply, 409, "CONFLICT", `Already exists: ${body.path}`);
-    } catch { /* expected */ }
-
+    // A folder, and a file, are made where the path really leads, and not
+    // through a link out of the level: a create wrote through one (#211).
     if (body.kind === "directory") {
-      await fs.mkdir(target, { recursive: true });
+      const where = await realTargetIn(levelDir, target);
+      if (!where) return refuseOutside(reply, body.path);
+      if (await fs.lstat(where.real).then(() => true, () => false)) return exists();
+      await fs.mkdir(where.real, { recursive: true });
       return reply.status(201).send({ path: body.path, kind: "directory" });
     }
 
     const content = Buffer.from(body.content ?? "", "utf-8");
-    if (!(await writeFileAt(target, content))) return notAFile(reply, body.path);
+    const result = await writeText(levelDir, target, content, { limit: textLimit, create: true });
+    if (result.outcome === "too-large") return refuseTooLarge(reply, body.path, result.size, result.limit);
+    if (result.outcome === "outside") return refuseOutside(reply, body.path);
+    if (result.outcome === "exists") return exists();
+    if (result.outcome !== "written") return notAFile(reply, body.path);
+    announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
     return reply.status(201).send({
       path: body.path,
       kind: "file",
-      revision: computeRevision(content),
+      revision: result.revision,
     });
   });
 
@@ -448,20 +619,16 @@ export function registerWorkspaceFileRoutes(
 
     const relative = body.path;
     const content = Buffer.from(body.content ?? "", "utf-8");
-    return withFileLock(target, async () => {
-      // Optimistic concurrency: refuse a write based on a stale read.
-      const stale = await staleAgainst(target, body.expectedRevision);
-      if (stale) return fail(reply, 409, "CONFLICT", stale);
-
-      if (await isDirectory(target)) return notAFile(reply, relative);
-      const previous = await recordRevision(levelDir, storeKey(levelDir, target), target, "edit");
-      if (!(await writeFileAt(target, content))) return notAFile(reply, relative);
-
-      return reply.send({
-        path: relative,
-        revision: computeRevision(content),
-        previousRevision: previous?.id ?? null,
-      });
+    const result = await writeText(levelDir, target, content, { expected: body.expectedRevision, limit: textLimit });
+    if (result.outcome === "too-large") return refuseTooLarge(reply, relative, result.size, result.limit);
+    if (result.outcome === "stale") return refuseStale(reply, relative, body.expectedRevision!, result.stale);
+    if (result.outcome === "outside") return refuseOutside(reply, relative);
+    if (result.outcome !== "written") return notAFile(reply, relative);
+    announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
+    return reply.header("X-Content-Revision", result.revision).send({
+      path: relative,
+      revision: result.revision,
+      previousRevision: result.previous?.id ?? null,
     });
   });
 
@@ -484,14 +651,18 @@ export function registerWorkspaceFileRoutes(
     if (!key) return notAFile(reply, query.path);
 
     // With `id`, return that version's bytes rather than the list.
+    // Streamed, not read whole into memory (#234).
     if (query.id) {
-      const content = await readRevision(levelDir, key, query.id);
-      if (content === null) {
+      const stored = await revisionFile(levelDir, key, query.id);
+      if (stored === null) {
         return fail(reply, 404, "NOT_FOUND", `No such revision: ${query.id}`);
       }
-      const type = contentTypeFor(query.path);
-      if (type) reply.header("content-type", type);
-      return reply.send(isTextFile(query.path) ? content.toString("utf-8") : content);
+      const type = contentTypeFor(query.path)
+        ?? (isTextFile(query.path) ? "text/plain; charset=utf-8" : "application/octet-stream");
+      return reply
+        .header("content-type", type)
+        .header("content-length", String(stored.size))
+        .send(createReadStream(stored.file));
     }
 
     return reply.send({
@@ -517,13 +688,19 @@ export function registerWorkspaceFileRoutes(
 
     if (target === path.resolve(levelDir)) return notAFile(reply, body.path);
     const { path: relative, id, expectedRevision } = body;
-    return withFileLock(target, async () => {
+    // The real file, as a write names it: one lock and one store of earlier
+    // contents however the path is spelled, and no restore through a link
+    // out of the level (#211).
+    const where = await realTargetIn(levelDir, target);
+    if (!where) return refuseOutside(reply, relative);
+    if (!where.key) return notAFile(reply, relative);
+    return withFileLock(where.real, async () => {
       // With `expectedRevision`, the restore is refused as a write is when
       // the file moved on from the state the caller saw (#239).
-      const stale = await staleAgainst(target, expectedRevision);
-      if (stale) return fail(reply, 409, "CONFLICT", stale);
+      const stale = await staleAgainst(where.real, expectedRevision);
+      if (stale) return refuseStale(reply, relative, expectedRevision!, stale);
 
-      const result = await restoreRevision(levelDir, storeKey(levelDir, target), target, id);
+      const result = await restoreRevision(levelDir, where.key, where.real, id);
       if (!result) return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);
 
       // The pre-restore content is itself kept, so this is undoable.
@@ -549,11 +726,22 @@ export function registerWorkspaceFileRoutes(
     }
 
     // The stat under the lock too: a file removed between the two was a 500.
+    // The lock is the real file's, as a write's is; a path that leads out of
+    // the level through a link is refused (#211).
     const relative = query.path;
-    return withFileLock(target, async () => {
+    const where = await realTargetIn(levelDir, target);
+    if (!where) return refuseOutside(reply, relative);
+    if (!where.key) return fail(reply, 403, "FORBIDDEN", "Refusing to delete the workspace root");
+    return withFileLock(where.real, async () => {
+      // A path that is itself a link: the link is removed, never what it names.
+      if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
+        await fs.rm(target);
+        return reply.send({ path: relative, deleted: true });
+      }
+      const real = where.real;
       let stat;
       try {
-        stat = await fs.stat(target);
+        stat = await fs.stat(real);
       } catch {
         return fail(reply, 404, "NOT_FOUND", `No such path: ${relative}`);
       }
@@ -561,7 +749,7 @@ export function registerWorkspaceFileRoutes(
       // A non-empty directory needs explicit intent: deleting an episode's
       // artifacts by accident is not recoverable from here.
       if (stat.isDirectory()) {
-        const contents = await fs.readdir(target);
+        const contents = await fs.readdir(real);
         if (contents.length > 0 && query.recursive !== "true") {
           return fail(
             reply,
@@ -570,11 +758,11 @@ export function registerWorkspaceFileRoutes(
             `Directory is not empty (${contents.length} entries). Pass recursive=true to delete it and everything inside.`,
           );
         }
-        await fs.rm(target, { recursive: true, force: true });
+        await fs.rm(real, { recursive: true, force: true });
       } else {
         // Keep a copy so a delete is recoverable from the revision history.
-        await recordRevision(levelDir, storeKey(levelDir, target), target, "delete");
-        await fs.rm(target);
+        await recordRevision(levelDir, where.key, real, "delete");
+        await fs.rm(real);
       }
 
       return reply.send({ path: relative, deleted: true });

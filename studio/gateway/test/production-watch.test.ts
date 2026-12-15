@@ -77,6 +77,17 @@ describe("what changed in a production, from the files that changed", () => {
     expect(cutEvents().map((e) => e.data.by)).toEqual(["person"]);
   });
 
+  it("says nothing of a cut whose revision is none a cut can have, as its status says none", () => {
+    const cut = editCut(root, sky, [{ op: "set-clip", clip: "sky", set: { opacity: 0.8 } }], { editor: "agent" }).cut;
+    events.length = 0;
+    for (const revision of [1.5, -2, 0, Number.MAX_SAFE_INTEGER + 1, "two"]) {
+      writeFileSync(join(root, "tide/scenes/010-shore/shots/010-sky/artifacts/cut.json"), JSON.stringify({ ...cut, revision }));
+      changed("tide/scenes/010-shore/shots/010-sky/artifacts/cut.json");
+    }
+    expect(cutEvents()).toEqual([]);
+    writeFileSync(join(root, "tide/scenes/010-shore/shots/010-sky/artifacts/cut.json"), JSON.stringify(cut));
+  });
+
   it("says nothing for a file that is not a unit's cut", () => {
     writeFileSync(join(root, "tide", "footage", "cut.json"), "{}");
     changed("tide/footage/cut.json");

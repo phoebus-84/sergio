@@ -21,6 +21,8 @@ import { DEFAULT_FILM_PIPELINES, defaultPipeline, pipelineOf } from "@studio/run
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
 import { FILM_FORMATS } from "@studio/contracts/src/film.mjs";
 import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
+import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
+import type { CutAssemble } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
   FilmError, assembleCut, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
   nextSteps, readCut, readFootage, readManifest, readRenderLease, renderUnit, renderUnitFrame, setOrder, unitKey, unitLabel, unitOf, updateManifest, writeCut,
@@ -396,11 +398,19 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   });
 
   app.post(`${UNIT}/cut/assemble`, {
-    schema: { description: "Make the unit's cut, or bring it in step with what is under it: a shot from its media, a scene from its shots, the film from its scenes.", tags: ["films"] } as any,
+    schema: { description: "Make the unit's cut, or bring it in step with what is under it: a shot from its media, a scene from its shots, the film from its scenes. Body: CutAssemble in film-cut.schema.json, { media?, in?, seconds?, replace?, transition?, expectedRevision? }; expectedRevision 0 stands for no cut, or one with no revision.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
-      const result = await assembleCut(root, ref, (request.body ?? {}) as Parameters<typeof assembleCut>[2]);
+      // The body was passed whole to the film package, in no schema: a field
+      // misspelt was dropped without a word, and a revision sent as a word was
+      // compared as one (#250).
+      const body = request.body ?? {};
+      const problems = validateFilmCut("CutAssemble", body);
+      if (problems.length > 0) {
+        return reply.status(400).send({ error: "bad-input", message: `the assemble's body is not one it takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, problems });
+      }
+      const result = await assembleCut(root, ref, body as CutAssemble);
       publish("cut.changed", ref, { by: "assemble", revision: result.cut.revision });
       return { ...cutView(ref), notes: result.notes };
     } catch (error) {

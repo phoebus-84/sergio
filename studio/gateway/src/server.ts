@@ -39,10 +39,18 @@ import { FileSystemWorkspaceService } from "./workspace/filesystem-service.js";
  * Fastify's own default, written here on purpose. A body is read before the
  * token is checked, so this is what any caller, without a token, can make the
  * gateway buffer. The two routes that write a file's text take more
- * (`FILE_BODY_LIMIT` in routes/workspace-files.ts). A larger body is answered
+ * (`FILE_BODY_LIMIT` in lib/text-limit.ts). A larger body is answered
  * 413 with the refusing route's limit in `details.limit`.
  */
 export const DEFAULT_BODY_LIMIT = 1024 * 1024;
+
+/**
+ * The headers of the gateway's own answers that a page of another origin may
+ * read (#230): a file's revision (`file/*` and `{level}/files`), when it was
+ * last changed, and where a range sits and that ranges are taken (`file/*`,
+ * `/library/`).
+ */
+export const EXPOSED_HEADERS = Object.freeze(["X-Content-Revision", "X-Last-Modified", "Content-Range", "Accept-Ranges"]);
 
 export interface GatewayInstance {
   app: ReturnType<typeof Fastify>;
@@ -106,6 +114,10 @@ export async function createGateway(
   await app.register(fastifyCors, {
     origin: config.allowedOrigins.length > 0 ? config.allowedOrigins : ["http://localhost:5173", "http://localhost:5199"],
     credentials: false,
+    // The headers a file's read or write says what it is by (#230): a page of
+    // another origin reads only those named here, and could not tell a
+    // file's revision, its time, or which bytes of it a range brought.
+    exposedHeaders: [...EXPOSED_HEADERS],
   });
 
   // ── Logging ──────────────────────────────────────────────────────────────
@@ -301,7 +313,7 @@ export async function createGateway(
     ["series", "/api/channels/:channel/series/:series"],
     ["episode", "/api/channels/:channel/series/:series/episodes/:episode"],
   ] as const) {
-    registerWorkspaceFileRoutes(app, { root: libraryRoot, level, prefix });
+    registerWorkspaceFileRoutes(app, { root: libraryRoot, level, prefix, bus: events.bus });
     // Music written as code, at the same levels (ADR-0053).
     registerMusicRoutes(app, { root: libraryRoot, level, prefix });
   }

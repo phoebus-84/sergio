@@ -27,7 +27,7 @@ import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import {
   EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, episodePath, projectKind,
 } from "@studio/contracts/src/layout.mjs";
-import { cutPath, filmUnit, readCut, sceneUnit, shotUnit, unitKey, type UnitRef } from "@studio/film";
+import { cutPath, filmUnit, readCut, revisionOf, sceneUnit, shotUnit, unitKey, type UnitRef } from "@studio/film";
 import { createEvent, type EventBus, type EventChannel, type EventSubscriber, type GatewayEvent } from "./bus.js";
 import type { EventPublisher } from "./publisher.js";
 
@@ -170,8 +170,11 @@ export class ProductionWatch implements EventSubscriber {
       const ref = unitAt(root, folder);
       if (!ref || projectKind(root, ref.channel) !== "film") return;
       if (cutPath(root, ref) !== join(root, ...folder.split("/"), ...CUT_TIMELINE_PATH.split("/"))) return;
-      const revision = readCut(root, ref).cut?.revision;
-      if (typeof revision !== "number") return;
+      // The revision the cut's status says: none when it is not one a cut can
+      // have (a fraction, below 1, a word), and then no event, whose schema
+      // takes a whole number (#249).
+      const revision = revisionOf(readCut(root, ref).cut);
+      if (revision === 0) return;
       const key = unitKey(ref);
       const previous = this.revisions.get(key);
       if (previous === revision) return;

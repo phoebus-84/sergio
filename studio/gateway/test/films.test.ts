@@ -4,11 +4,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assembleCut, createFilm, createScene, createShot, editCut, filmUnit, sceneUnit, shotUnit } from "@studio/film";
+import { assembleCut, createFilm, createScene, createShot, cutPath, editCut, filmUnit, readCut, sceneUnit, shotUnit } from "@studio/film";
+import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 import { registerFilmRoutes } from "../src/routes/films.js";
 import { FileSystemWorkspaceService } from "../src/workspace/filesystem-service.js";
@@ -246,5 +247,75 @@ describe("a render's quality (#247)", () => {
     const { app } = await film();
     expect((await app.inject({ method: "GET", url: "/api/films/tide/units/_/_/cut/check" })).statusCode).toBe(200);
     expect((await app.inject({ method: "GET", url: "/api/films/tide/units/_/_/cut/check?quality=preview" })).statusCode).toBe(200);
+  });
+});
+
+describe("an assemble's body (#250)", () => {
+  const assemble = "/api/films/tide/units/010-shore/010-sky/cut/assemble";
+  const sky = shotUnit("tide", "010-shore", "010-sky");
+  const color = [{ op: "add-clip" as const, track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 12 } }];
+
+  /** The film, with a picture for the sky to be cut from. */
+  async function withPicture() {
+    const made = await film();
+    await mkdir(join(made.root, "tide/scenes/010-shore/shots/010-sky/assets/images"), { recursive: true });
+    spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=navy:size=160x90", "-frames:v", "1", join(made.root, "tide/scenes/010-shore/shots/010-sky/assets/images/sky.png")]);
+    return made;
+  }
+
+  for (const [what, body, code] of [
+    ["a field it does not take", { medium: "assets/images/sky.png" }, "additionalProperties"],
+    ["a revision that is not a number", { expectedRevision: "0" }, "type"],
+    ["a revision below none", { expectedRevision: -1 }, "minimum"],
+    ["a replace that is not true or false", { replace: "yes" }, "type"],
+  ] as const) {
+    it(`refuses ${what} as its schema does, and writes nothing`, async () => {
+      const { app, root } = await film();
+      expect(validateFilmCut("CutAssemble", body).map((p) => p.code)).toContain(code);
+      const res = await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/_/cut/assemble", payload: body });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ error: "bad-input" });
+      expect(res.json().problems.map((p: { code: string }) => p.code)).toContain(code);
+      expect(existsSync(cutPath(root, sceneUnit("tide", "010-shore")))).toBe(false);
+    });
+  }
+
+  it("takes each field its schema names", async () => {
+    const body = { media: "assets/images/sky.png", in: 0, seconds: 1, replace: true, expectedRevision: 0, transition: { type: "dissolve", duration: 6 } };
+    expect(validateFilmCut("CutAssemble", body)).toEqual([]);
+  });
+
+  it.skipIf(!hasFfmpeg)("guards a shot that had no cut with 0: refused once a cut is made meanwhile", async () => {
+    const { app, root } = await withPicture();
+    expect((await app.inject({ method: "GET", url: "/api/films/tide/units/010-shore/010-sky/cut" })).json()).toMatchObject({ exists: false });
+    editCut(root, sky, color);
+    const res = await app.inject({ method: "POST", url: assemble, payload: { replace: true, expectedRevision: 0 } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: "revision-conflict" });
+    expect(readCut(root, sky).cut?.tracks[0]!.clips[0]!.source).toEqual({ color: "#203050" });
+  });
+
+  it.skipIf(!hasFfmpeg)("guards a cut stored with no revision with 0: refused once a cut with a revision is there", async () => {
+    const { app, root } = await withPicture();
+    editCut(root, sky, color);
+    const broken = { ...readCut(root, sky).cut!, revision: undefined };
+    writeFileSync(cutPath(root, sky), JSON.stringify(broken));
+    expect((await app.inject({ method: "GET", url: "/api/films/tide/units/010-shore/010-sky/cut" })).json().status).toMatchObject({ state: "invalid-cut", cut: { revision: null } });
+    editCut(root, sky, [{ op: "set-clip", clip: "c", set: { duration: 24 } }], { expectedRevision: 0 });
+    const res = await app.inject({ method: "POST", url: assemble, payload: { replace: true, expectedRevision: 0 } });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({ error: "revision-conflict" });
+    expect(readCut(root, sky).cut).toMatchObject({ revision: 1 });
+  });
+
+  it.skipIf(!hasFfmpeg)("replaces with 0 where there is still no cut, or one with no revision", async () => {
+    const { app, root } = await withPicture();
+    const first = await app.inject({ method: "POST", url: assemble, payload: { replace: true, expectedRevision: 0 } });
+    expect(first.statusCode).toBe(200);
+    expect(first.json().cut).toMatchObject({ revision: 1 });
+    writeFileSync(cutPath(root, sky), JSON.stringify({ ...readCut(root, sky).cut!, revision: undefined }));
+    const again = await app.inject({ method: "POST", url: assemble, payload: { replace: true, expectedRevision: 0 } });
+    expect(again.statusCode).toBe(200);
+    expect(again.json().cut).toMatchObject({ revision: 1 });
   });
 });
