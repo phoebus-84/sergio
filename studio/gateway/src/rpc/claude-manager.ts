@@ -224,7 +224,7 @@ export function turnFor(episodeSlug: string, method: string, params: Record<stri
   }
 }
 
-/** A turn's cost is said to the billionth of a dollar: what is finer is a float's noise (0.25 - 0.1). */
+/** A turn's cost is said to the billionth of a dollar: what is finer is a float's noise (0.3 - 0.1). */
 const COST_STEP = 1e9;
 
 /**
