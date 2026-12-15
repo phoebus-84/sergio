@@ -426,6 +426,20 @@ for the operator (`outcome.status: "requested"`), and a rejection of one is refu
 `outcome.status: "blocked"`, `reasonCode: "operator"`, and nothing is recorded
 (#210). It used to be recorded as a request to approve, and answered as one.
 
+A decision says what it is about (#215). `GET …/status` gives a completed
+stage that has a review gate a `reviewOf`, and `GET …/takes` gives each stage
+with a selected take one: an opaque string naming the selected take's attempt
+and its files' bytes. Send it back as `reviewOf` in the body of `…/approve` or
+`…/reject`. If the stage's take is another, or its files are not those bytes,
+by the time the decision is made, nothing is written and the answer is `409
+CONFLICT` with `details: { stageId, reviewOf, currentReviewOf, attemptNumber
+}`: what was sent, and what is there now. The comparison is made under the
+stage's lock, with every file hashed, so a change `…/status` did not see is
+still caught. Without `reviewOf` the decision is made as before, and its
+record says so (`reviewOf: null`); a request to approve names nothing. A stage
+whose completion predates recorded digests has no `reviewOf` in `…/status`
+(its files would have to be hashed on every read); `…/takes` gives one.
+
 A take whose files are no longer as recorded (#232): `GET …/takes` gives each
 stage's `drifted` (the paths, as before) and `drift`, the same files each with
 its `kind`, `changed` (its bytes differ) or `missing` (it cannot be read); it
@@ -566,7 +580,7 @@ Uploads are multipart and capped on their own.
 | `NOT_FOUND` | 404 | Unknown route |
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
-| `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details` |
+| `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details`; and a stage's approval or rejection whose `reviewOf` no longer names what is there (#215), with `details.stageId`, `details.reviewOf`, `details.currentReviewOf` and `details.attemptNumber` |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`) |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |

@@ -4,11 +4,11 @@
 // All POST/DELETE operations require authentication.
 // GET operations are read-only projections.
 
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import type { RuntimeClient, EpisodeRef } from "../runtime/client.js";
 import type { WorkspaceService } from "../workspace/service.js";
 import { ErrorCode, GatewayError } from "../errors/index.js";
-import type { StageOutcome } from "@studio/runtime";
+import type { ExecutionError, Result, StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -131,6 +131,38 @@ function existingUnit(root: string, params: Record<string, string>): EpisodeRef 
     });
   }
   return ref;
+}
+
+/** `reviewOf` in the body of `…/approve` and `…/reject` (#215). */
+const REVIEW_OF_BODY = {
+  type: "string",
+  minLength: 1,
+  description:
+    "What the decision is about: the stage's reviewOf, as the status or the takes' listing gave it. " +
+    "Without it, the decision is made on the files as they are when it arrives, and its record says so.",
+} as const;
+
+/**
+ * The answer to a decision (#215): a decision about a stage that is no longer
+ * as the caller was shown it is a conflict, in the gateway's envelope, with
+ * what is there now; anything else is the service's outcome, as before.
+ */
+function decided(reply: FastifyReply, stageId: string, sent: string | undefined, outcome: Result<StageOutcome, ExecutionError>) {
+  if (!outcome.ok) return { ok: false, error: outcome.error };
+  if (outcome.value.status === "blocked" && outcome.value.reasonCode === "changed") {
+    const conflict = new GatewayError({
+      code: ErrorCode.CONFLICT,
+      message: outcome.value.reason ?? `"${stageId}" changed since it was shown`,
+      details: {
+        stageId,
+        reviewOf: sent ?? null,
+        currentReviewOf: outcome.value.reviewOf ?? null,
+        attemptNumber: outcome.value.attemptNumber ?? null,
+      },
+    });
+    return reply.status(conflict.statusCode).send(conflict.toJSON());
+  }
+  return { ok: true, outcome: outcome.value };
 }
 
 async function inheritedPipeline(workspace: WorkspaceService, ref: EpisodeRef, explicit?: string): Promise<string | undefined> {
@@ -675,7 +707,10 @@ export function registerProductionRoutes(
   // default in server.ts) only requests one.
   app.post("/api/channels/:channel/series/:series/episodes/:episode/stages/:stage/approve", {
     schema: {
-      description: "Approve a manual gate for a stage. Signed when the caller holds the operator key; otherwise recorded as a request for an operator to decide.",
+      description:
+        "Approve a manual gate for a stage. Signed when the caller holds the operator key; otherwise recorded as a request " +
+        "for an operator to decide. With reviewOf, the value the status or the takes' listing gave for the stage, it is " +
+        "recorded only when the stage is still as it was shown; otherwise 409 CONFLICT, with what is there now (#215).",
       tags: ["production"],
       params: {
         type: "object",
@@ -700,20 +735,22 @@ export function registerProductionRoutes(
             type: "boolean",
             description: "Ask an operator to decide, rather than approve. Always writes a request, whoever the caller is.",
           },
+          reviewOf: REVIEW_OF_BODY,
         },
       },
     },
-  }, async (request) => {
+  }, async (request, reply) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { note, request: asking } = (request.body ?? {}) as { note?: string; request?: boolean };
+    const { note, request: asking, reviewOf } = (request.body ?? {}) as { note?: string; request?: boolean; reviewOf?: string };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const outcome = await serviceFor(request).review(ref, pipeline, stageId, {
       decision: asking ? "requested" : "approved",
       principal: request.principal ?? "agent",
       ...(note !== undefined ? { note } : {}),
+      ...(reviewOf !== undefined ? { reviewOf } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return decided(reply, stageId, reviewOf, outcome);
   });
 
   // ── Reject stage ──────────────────────────────────────────────────────────
@@ -727,7 +764,8 @@ export function registerProductionRoutes(
       description:
         "Reject a manual gate for a stage, with a note explaining why. On a stage that declares " +
         "human review only the operator rejects: with another credential the outcome is blocked, " +
-        "reasonCode operator, and nothing is recorded (#210).",
+        "reasonCode operator, and nothing is recorded (#210). With reviewOf, as for approve: 409 CONFLICT " +
+        "when the stage is no longer as it was shown (#215).",
       tags: ["production"],
       params: {
         type: "object",
@@ -744,18 +782,20 @@ export function registerProductionRoutes(
         required: ["note"],
         properties: {
           note: { type: "string", minLength: 1 },
+          reviewOf: REVIEW_OF_BODY,
         },
       },
     },
-  }, async (request) => {
+  }, async (request, reply) => {
     const ref = existingUnit(options.libraryRoot, request.params as Record<string, string>);
     const stageId = (request.params as Record<string, string>).stage!;
-    const { note } = request.body as { note: string };
+    const { note, reviewOf } = request.body as { note: string; reviewOf?: string };
     const pipeline = await inheritedPipeline(workspace, ref) ?? DEFAULT_PIPELINE;
     const outcome = await serviceFor(request).review(ref, pipeline, stageId, {
       decision: "rejected", principal: request.principal ?? "agent", note,
+      ...(reviewOf !== undefined ? { reviewOf } : {}),
     });
-    return outcome.ok ? { ok: true, outcome: outcome.value } : { ok: false, error: outcome.error };
+    return decided(reply, stageId, reviewOf, outcome);
   });
 
   // ── Takes (avg-qr4.6) ─────────────────────────────────────────────────────
