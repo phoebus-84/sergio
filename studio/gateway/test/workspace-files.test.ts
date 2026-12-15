@@ -541,6 +541,25 @@ describe("file revisions", () => {
       }
     });
 
+    it("refuses a write, or a restore, at a revision of a file that is gone, and does not bring it back", async () => {
+      const read = await (await write("gone.md", "X")).json();
+      await write("gone.md", "Y", read.revision);
+      const [earlier] = await revisions("gone.md");
+      expect((await fetch(`${ch()}/files?path=gone.md`, { method: "DELETE", headers: auth() })).status).toBe(200);
+
+      const res = await write("gone.md", "mine", read.revision);
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe("CONFLICT");
+      const restore = await fetch(`${ch()}/revisions/restore`, {
+        method: "POST", headers: json(), body: JSON.stringify({ path: "gone.md", id: earlier.id, expectedRevision: revisionOf("Y") }),
+      });
+      expect(restore.status).toBe(409);
+      await expect(fs.stat(join(TMP2, "acme", "gone.md"))).rejects.toThrow();
+
+      // With no expectedRevision, a write still creates the file.
+      expect((await write("gone.md", "new")).status).toBe(200);
+    });
+
     it("refuses a restore made on a state the file has moved on from, and takes one made on its own", async () => {
       const a = await (await write("restore-race.md", "A")).json();
       const b = await (await write("restore-race.md", "B", a.revision)).json();

@@ -173,8 +173,13 @@ async function staleAgainst(target: string, expected: string | undefined): Promi
   let actual: string;
   try {
     actual = computeRevision(await fs.readFile(target));
-  } catch {
-    return null; // file is new; nothing to conflict with
+  } catch (error) {
+    // The caller read the file at `expected`; it has gone since. Writing would
+    // bring a deleted file back without a word (#239).
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return `File is gone since it was read at ${expected}`;
+    }
+    return null; // not a file's path: the write answers that
   }
   return actual === expected ? null : `File changed since it was read (expected ${expected}, found ${actual})`;
 }
