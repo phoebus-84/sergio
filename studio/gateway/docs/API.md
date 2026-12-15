@@ -515,9 +515,15 @@ the library; `500 JOURNAL_UNREADABLE` for a journal that is there and cannot
 be read, with the system's reason and no path; a unit with no journal yet is
 an empty page. It used to answer `{ events }`, the last `limit` lines read
 and parsed whole at each request, `limit=0` all of them, and `200 { events:
-[] }` for a journal it could not read. Each journal is indexed once and kept
-while its size, times and inode are unchanged; what was appended is read on
-its own, and a page reads its own lines alone.
+[] }` for a journal it could not read. Each journal is read once and kept
+while its device, inode, size, mtime and ctime are unchanged; what was
+appended is read on its own, and a page reads its own lines alone. The
+gateway keeps the lines of its journals (31 bytes a line, 35 where ids are
+out of the order of the lines) up to 128 MiB, some 4.3 million lines; a
+journal past that bound keeps a summary of a few hundred bytes, and its pages
+are read from its file backwards, as far as the page goes. A film read
+again is never read whole again: the lines kept are not dropped for another
+journal before they were left unread for a minute.
 
 `GET …/status` answers `{ ok, data: { pipeline, source, stages } }`, each
 stage as a claim by the caller would see it (#218): with the operator's key, a

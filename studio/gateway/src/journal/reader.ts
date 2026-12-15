@@ -3,31 +3,43 @@
 // ---------------------------------------------------------------------------
 // The journal route read and parsed a unit's whole `journal/events.jsonl` at
 // every request, whatever the limit, and a film's history is hundreds of
-// units with thousands of lines each. This keeps, for each journal read, an
-// index of its lines: where each event's line is in the file, its id and its
-// kind. A page reads only its own lines.
+// units with thousands of lines each. This keeps, for each journal read:
 //
-// What the index remembers is keyed on what says the file is the same one,
-// as `rememberedDigest` (studio/runtime/src/execution/takes.ts) keys a file's
-// digest: its device and inode, its size, its mtime and its ctime. A file
-// that only grew (the journal is appended to) is read from where the index
-// stopped, after checking that the byte before is still the end of a line; a
-// file that is another one, shrank, or changed at the same size is indexed
-// again. The index never serves a line it has not checked against the file:
-// each line read is parsed and its id compared with the one indexed, and a
-// difference indexes the file again.
+// - its summary, always: what says the file is the same one, how far it was
+//   read, how many events and how many lines that are no event it holds. A
+//   few hundred bytes a journal, whatever its length.
+// - a table of its lines, while the bound allows: where each event's line is
+//   in the file, its id and its kind, so that a page reads its own lines alone.
 //
-// It is bounded: at most `maxLines` lines are indexed across all journals,
-// the least recently read journals forgotten first. A line costs about 45
-// bytes (its id, its place, its kind), so the default bound, a million lines,
-// is some 45 MB. A journal is read in chunks, the event loop free between
-// them.
+// What says a file is the same one is keyed as `rememberedDigest`
+// (studio/runtime/src/execution/takes.ts) keys a file's digest: its device and
+// inode, its size, its mtime and its ctime. A file that only grew (a journal
+// is appended to) is read from where the summary stopped, after checking that
+// the byte before is still the end of a line; a file that is another one,
+// shrank, or changed at the same size is read again. A line served from a
+// table is checked against the file: it is parsed and its id compared with the
+// one in the table, and a difference reads the journal again.
+//
+// The bound is in bytes. A line of a table costs ENTRY_BYTES, 31 bytes (its id
+// packed in 17, where it starts in 8, its length in 4, its kind in 2), and 4
+// more in a journal whose ids are not in the order of its lines; a table is cut
+// to its length once read. The default, 128 MiB, holds some 4.3 million lines.
+// When a table would pass it, the tables not read for `idleMs` are dropped,
+// the least recently read first; the tables read since are never dropped for
+// another, so a film read again and again keeps those it holds. A journal
+// whose table does not fit keeps its summary only, and its pages are read
+// from its file backwards, as far as the page goes, from the mark (the first
+// event of every 64 KiB, kept with the summary) past the page's cursor: a read
+// of a film over the bound costs its pages, never the reading of its journals
+// whole again. A line met so is parsed and held to its schema only when the
+// page takes it. A table is made for it once it fits.
 //
 // A line is an event when it parses and journal-event.schema.json takes it
 // (isJournalEvent): one that does not is counted (`malformed`), never served.
 // An empty line is nothing. The last line of a file with no end of line yet
 // is read when it parses (a hand-written last line), and not counted when it
-// does not (a line being appended): it is read again when the file grows.
+// does not parse (a line being appended): it is read again when the file
+// grows, and counted once.
 // ---------------------------------------------------------------------------
 
 import { open, stat } from "node:fs/promises";
@@ -37,16 +49,59 @@ import type { JournalEvent } from "@studio/contracts/bindings/ts/journal-event.t
 
 export type { JournalEvent };
 
-/** How many lines are indexed across all journals, by default. */
-export const DEFAULT_MAX_LINES = 1_000_000;
+/** An id packed: the 26 characters after `evt_`, 5 bits each, in 17 bytes, in the order of the ids. */
+const ID_BYTES = 17;
+/** What a line of a table costs: its id, where it starts, its length, its kind. */
+export const ENTRY_BYTES = ID_BYTES + 8 + 4 + 2;
+/** What a line costs more in a journal whose ids are not in the order of its lines. */
+export const SORTED_BYTES = 4;
+/** The bound on the tables, by default. */
+export const DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
+/** How long a table read is kept from being dropped for another, by default. */
+export const DEFAULT_IDLE_MS = 60_000;
+/** How many journals' summaries are kept, by default. */
+export const DEFAULT_MAX_JOURNALS = 100_000;
 
-/** How much of a file is read at a time while indexing it. */
+/** How much of a file is read at a time while it is read whole. */
 const CHUNK_BYTES = 1 << 20;
+/** How much of a file is read at a time while it is read backwards for a page. */
+const SCAN_BYTES = 64 * 1024;
 
-/** The 26 characters after `evt_`. */
-const ID_BYTES = 26;
 const ID_PREFIX = "evt_";
 const NEWLINE = 0x0a;
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const VALUE = new Int8Array(128).fill(-1);
+for (let i = 0; i < CROCKFORD.length; i += 1) VALUE[CROCKFORD.charCodeAt(i)] = i;
+
+/** Pack `evt_` + 26 characters into 17 bytes at `at`, keeping their order. */
+function packId(id: string, out: Buffer, at: number): void {
+  out.fill(0, at, at + ID_BYTES);
+  out[at] = VALUE[id.charCodeAt(4)]!;
+  let bit = 0;
+  for (let i = 5; i < 30; i += 1) {
+    const value = VALUE[id.charCodeAt(i)]!;
+    for (let b = 4; b >= 0; b -= 1, bit += 1) {
+      if ((value >> b) & 1) out[at + 1 + (bit >> 3)]! |= 0x80 >> (bit & 7);
+    }
+  }
+}
+
+function unpackId(from: Buffer, at: number): string {
+  let id = ID_PREFIX + CROCKFORD[from[at]!]!;
+  let bit = 0;
+  for (let i = 0; i < 25; i += 1) {
+    let value = 0;
+    for (let b = 0; b < 5; b += 1, bit += 1) value = (value << 1) | ((from[at + 1 + (bit >> 3)]! >> (7 - (bit & 7))) & 1);
+    id += CROCKFORD[value]!;
+  }
+  return id;
+}
+
+const packed = (id: string): Buffer => {
+  const out = Buffer.alloc(ID_BYTES);
+  packId(id, out, 0);
+  return out;
+};
 
 /** What says a file is the same one. */
 interface FileKey {
@@ -59,20 +114,7 @@ interface FileKey {
 
 const keyOf = (s: Stats): FileKey => ({ dev: s.dev, ino: s.ino, size: s.size, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs });
 
-/** A growable array of numbers, typed. */
-class Column<T extends Float64Array | Uint32Array | Uint16Array> {
-  constructor(private make: (size: number) => T, public data: T = make(64)) {}
-  push(index: number, value: number): void {
-    if (index >= this.data.length) {
-      const bigger = this.make(this.data.length * 2);
-      bigger.set(this.data);
-      this.data = bigger;
-    }
-    this.data[index] = value;
-  }
-}
-
-/** The kinds met, each a small number: an index keeps two bytes a line for its kind. */
+/** The kinds met, each a small number: a table keeps two bytes a line for its kind. */
 const KINDS: string[] = [];
 const KIND_OF = new Map<string, number>();
 function kindNumber(type: string): number {
@@ -85,103 +127,200 @@ function kindNumber(type: string): number {
   return number;
 }
 
-/** One journal, indexed. Its lines are its events, in the order of the file. */
+/** The lines of one journal: its events, in the order of the file. */
+class LineTable {
+  count = 0;
+  capacity: number;
+  ids: Buffer;
+  starts: Float64Array;
+  lengths: Uint32Array;
+  kinds: Uint16Array;
+  /** The events' places in the order of their ids; none while that is the order of the file. */
+  sorted: Uint32Array | null = null;
+
+  constructor(capacity = 16) {
+    this.capacity = capacity;
+    this.ids = Buffer.alloc(capacity * ID_BYTES);
+    this.starts = new Float64Array(capacity);
+    this.lengths = new Uint32Array(capacity);
+    this.kinds = new Uint16Array(capacity);
+  }
+
+  get bytes(): number {
+    return this.capacity * (ENTRY_BYTES + (this.sorted ? SORTED_BYTES : 0));
+  }
+
+  private resize(capacity: number): void {
+    const ids = Buffer.alloc(capacity * ID_BYTES);
+    this.ids.copy(ids, 0, 0, this.count * ID_BYTES);
+    const starts = new Float64Array(capacity);
+    starts.set(this.starts.subarray(0, this.count));
+    const lengths = new Uint32Array(capacity);
+    lengths.set(this.lengths.subarray(0, this.count));
+    const kinds = new Uint16Array(capacity);
+    kinds.set(this.kinds.subarray(0, this.count));
+    if (this.sorted) {
+      const sorted = new Uint32Array(capacity);
+      sorted.set(this.sorted.subarray(0, this.count));
+      this.sorted = sorted;
+    }
+    Object.assign(this, { ids, starts, lengths, kinds, capacity });
+  }
+
+  /** Cut to its length: exactly, or when what it holds more is more than its growth leaves. */
+  trim(exact: boolean): void {
+    if (exact ? this.capacity > Math.max(1, this.count) : this.capacity - this.count > Math.max(16, this.count >> 2)) {
+      this.resize(Math.max(1, this.count));
+    }
+  }
+
+  compareAt(a: number, b: number): number {
+    return this.ids.compare(this.ids, b * ID_BYTES, (b + 1) * ID_BYTES, a * ID_BYTES, (a + 1) * ID_BYTES);
+  }
+
+  add(id: string, start: number, length: number, type: string): void {
+    const at = this.count;
+    if (at >= this.capacity) this.resize(this.capacity + Math.max(16, this.capacity >> 2));
+    packId(id, this.ids, at * ID_BYTES);
+    this.starts[at] = start;
+    this.lengths[at] = length;
+    this.kinds[at] = kindNumber(type);
+    this.count = at + 1;
+    // Ids grow along the file, but for two writers in one millisecond and a file
+    // put together from others: keep an order of the ids only then.
+    if (!this.sorted && at > 0 && this.compareAt(at - 1, at) > 0) {
+      this.sorted = new Uint32Array(this.capacity);
+      for (let i = 0; i < this.count; i += 1) this.sorted[i] = i;
+    }
+    if (this.sorted) this.sorted[at] = at;
+  }
+
+  /** Put `sorted` in the order of the ids, then of the lines. */
+  settle(): void {
+    if (!this.sorted) return;
+    const order = Array.from(this.sorted.subarray(0, this.count));
+    order.sort((a, b) => this.compareAt(a, b) || a - b);
+    this.sorted.set(order);
+  }
+
+  /** The place in the file's order of the event `rank` in the order of the ids. */
+  byRank(rank: number): number {
+    return this.sorted ? this.sorted[rank]! : rank;
+  }
+
+  /** -1, 0 or 1 as the id at a place is lower, the same or higher than `id` packed. */
+  compareTo(place: number, id: Buffer): number {
+    return this.ids.compare(id, 0, ID_BYTES, place * ID_BYTES, (place + 1) * ID_BYTES);
+  }
+}
+
+/** One journal: its summary, and its lines while the bound allows. */
 export class JournalIndex {
   key: FileKey;
-  /** How many bytes are indexed: up to the end of the last whole line. */
+  /** How many bytes were read: up to the end of the last whole line. */
   end = 0;
-  /** Whether a last line with no end of line was indexed: it is read again, whole, once the file grows. */
+  /** Whether a last line with no end of line was read as an event: read again, whole, once the file grows. */
   tail = false;
+  /** Lines counted in `malformed` from a last line with no end of line, read again when the file grows. */
+  tailMalformed = 0;
   /** How many events. */
   count = 0;
   /** Lines that are not an event this version reads. */
   malformed = 0;
-  ids = Buffer.alloc(64 * ID_BYTES);
-  starts = new Column((n) => new Float64Array(n));
-  lengths = new Column((n) => new Uint32Array(n));
-  kinds = new Column((n) => new Uint16Array(n));
-  /** The events' places in the order of their ids. */
-  sorted = new Column((n) => new Uint32Array(n));
+  /** Its lines, or null when the bound left it its summary only. */
+  table: LineTable | null = null;
+  /** What its lines cost when they were last kept: what keeping them again would cost. */
+  cost = 0;
+  /**
+   * The first event of each SCAN_BYTES of the file: where its line starts and
+   * its id. Where a reading backwards for a page starts: a few hundred bytes
+   * for a megabyte of journal.
+   */
+  marks: { offsets: number[]; ids: string[] } = { offsets: [], ids: [] };
+  /** The offset from which the next event is a mark. */
+  nextMark = 0;
   used = 0;
 
   constructor(readonly file: string, key: FileKey) {
     this.key = key;
   }
 
-  /** The id of the event at a place, as `evt_…`. */
-  idAt(index: number): string {
-    return ID_PREFIX + this.ids.toString("latin1", index * ID_BYTES, (index + 1) * ID_BYTES);
-  }
-
-  kindAt(index: number): string {
-    return KINDS[this.kinds.data[index]!]!;
-  }
-
-  private compareAt(a: number, b: number): number {
-    return this.ids.compare(this.ids, b * ID_BYTES, (b + 1) * ID_BYTES, a * ID_BYTES, (a + 1) * ID_BYTES);
-  }
-
-  /** -1, 0 or 1 as the id at a place is lower, the same or higher than `id` (its 26 characters). */
-  private compareTo(index: number, id: Buffer): number {
-    return this.ids.compare(id, 0, ID_BYTES, index * ID_BYTES, (index + 1) * ID_BYTES);
-  }
-
-  add(id: string, start: number, length: number, type: string): void {
-    const at = this.count;
-    if ((at + 1) * ID_BYTES > this.ids.length) {
-      const bigger = Buffer.alloc(this.ids.length * 2);
-      this.ids.copy(bigger);
-      this.ids = bigger;
+  /**
+   * Where a reading backwards for the events below `id` (or at it, with
+   * `orAt`) may start: the end of the file, or the mark past the first whose
+   * id is not below it (above it). Ids grow along a journal, but for writers
+   * in one millisecond: the mark past leaves a block for them.
+   */
+  startBelow(id: string | undefined, orAt = false): number {
+    const { offsets, ids } = this.marks;
+    if (id === undefined) return this.key.size;
+    let lo = 0;
+    let hi = ids.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ids[mid]! < id || (orAt && ids[mid] === id)) lo = mid + 1;
+      else hi = mid;
     }
-    this.ids.write(id.slice(ID_PREFIX.length), at * ID_BYTES, ID_BYTES, "latin1");
-    this.starts.push(at, start);
-    this.lengths.push(at, length);
-    this.kinds.push(at, kindNumber(type));
-    // Ids grow along the file, but for two writers in one millisecond: sort only then.
-    const last = at > 0 ? this.sorted.data[at - 1]! : -1;
-    this.sorted.push(at, at);
-    this.count = at + 1;
-    if (last >= 0 && this.compareAt(last, at) > 0) this.resort = true;
+    return lo + 1 < offsets.length ? offsets[lo + 1]! : this.key.size;
   }
 
-  /** Whether `sorted` must be sorted again before it is read. */
-  resort = false;
-
-  /** Put `sorted` in the order of the ids, when lines came in another. */
-  settle(): void {
-    if (!this.resort) return;
-    const order = Array.from(this.sorted.data.subarray(0, this.count));
-    order.sort((a, b) => this.compareAt(a, b) || a - b);
-    this.sorted.data.set(order);
-    this.resort = false;
+  /** Whether its lines are kept: else a page of it is read from the file backwards. */
+  get indexed(): boolean {
+    return this.table !== null;
   }
 
-  /** How many events have an id lower than `id`. */
-  below(id: string): number {
-    const wanted = Buffer.from(id.slice(ID_PREFIX.length), "latin1");
+  private lines(): LineTable {
+    if (!this.table) throw new Error("the journal's lines are not kept");
+    return this.table;
+  }
+
+  /** The id of the event at a place, as `evt_…`. */
+  idAt(place: number): string {
+    return unpackId(this.lines().ids, place * ID_BYTES);
+  }
+
+  /** Where the event at a place starts in the file. */
+  offsetAt(place: number): number {
+    return this.lines().starts[place]!;
+  }
+
+  kindAt(place: number): string {
+    return KINDS[this.lines().kinds[place]!]!;
+  }
+
+  /** The place in the file's order of the event `rank` in the order of (id, line). */
+  byRank(rank: number): number {
+    return this.lines().byRank(rank);
+  }
+
+  /**
+   * How many events come before `id` in the order of (id, line): those of a
+   * lower id, and those of the same id whose line starts before `offset`
+   * (none with 0, all with Infinity).
+   */
+  below(id: string, offset = 0): number {
+    const table = this.lines();
+    const wanted = packed(id);
     let lo = 0;
     let hi = this.count;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (this.compareTo(this.sorted.data[mid]!, wanted) < 0) lo = mid + 1;
+      if (table.compareTo(table.byRank(mid), wanted) < 0) lo = mid + 1;
       else hi = mid;
     }
+    while (lo < this.count && table.compareTo(table.byRank(lo), wanted) === 0 && table.starts[table.byRank(lo)]! < offset) lo += 1;
     return lo;
   }
 
-  /** The place of the event with this id in the file's order, or -1. */
-  placeOf(id: string): number {
-    const at = this.below(id);
-    if (at < this.count) {
-      const index = this.sorted.data[at]!;
-      if (this.idAt(index) === id) return index;
+  /** The place of the event with this id (and, when given, starting at this offset; else its last line), or -1. */
+  placeOf(id: string, offset?: number): number {
+    let found = -1;
+    for (let rank = this.below(id); rank < this.count; rank += 1) {
+      const place = this.byRank(rank);
+      if (this.idAt(place) !== id) break;
+      if (offset === undefined || this.offsetAt(place) === offset) found = place;
     }
-    return -1;
-  }
-
-  /** The place in the file's order of the event `rank` places below the highest id. */
-  byRank(rank: number): number {
-    return this.sorted.data[rank]!;
+    return found;
   }
 }
 
@@ -210,29 +349,100 @@ function reasonOf(error: unknown): string {
   return error instanceof Error && error.name !== "Error" ? `it could not be read (${error.name})` : "it could not be read";
 }
 
+/** An event read from a journal, with where its line starts. */
+export interface JournalLine {
+  offset: number;
+  event: JournalEvent;
+}
+
 /**
- * The journals of a library, each indexed once and kept current. One
- * reading of a journal at a time.
+ * A line met reading a journal backwards: where it starts, its id, and the
+ * event it is, parsed and held to its schema only when asked. Lines that are
+ * no event are not met.
+ */
+export interface ScannedLine {
+  offset: number;
+  id: string;
+  /** The event, or null when the line is none after all. */
+  event(): JournalEvent | null;
+}
+
+/** The id of a line written as the journal's writer writes it, read without parsing the line. */
+const ID_AT_HEAD = /^\{"apiVersion":"[^"\\]{1,64}","kind":"[^"\\]{1,64}","id":"(evt_[0-9A-HJKMNP-TV-Z]{26})"/;
+
+function scanned(chunk: Buffer, from: number, to: number, offset: number): ScannedLine | null {
+  const head = ID_AT_HEAD.exec(chunk.toString("latin1", from, Math.min(to, from + 200)));
+  if (head) {
+    // The chunk is the reading's own, made for it: kept, not copied.
+    const bytes = chunk.subarray(from, to);
+    let parsed: JournalEvent | null | undefined;
+    return {
+      offset,
+      id: head[1]!,
+      event() {
+        if (parsed === undefined) {
+          const read = parseLine(bytes, 0, bytes.length);
+          parsed = typeof read === "object" && read.id === head[1] ? read : null;
+        }
+        return parsed;
+      },
+    };
+  }
+  const read = parseLine(chunk, from, to);
+  if (typeof read !== "object") return null;
+  return { offset, id: read.id, event: () => read };
+}
+
+export interface JournalReaderOptions {
+  /** The bound on the tables of lines, in bytes. */
+  maxBytes?: number;
+  /** How long a table read is kept from being dropped for another. */
+  idleMs?: number;
+  /** How many journals' summaries are kept. */
+  maxJournals?: number;
+  /** The clock, in ms. */
+  now?: () => number;
+}
+
+/**
+ * The journals of a library, each read once and kept current. One reading of
+ * a journal at a time.
  */
 export class JournalReader {
   private readonly indexes = new Map<string, JournalIndex>();
   private readonly busy = new Map<string, Promise<unknown>>();
-  private lines = 0;
-  private clock = 0;
-  readonly maxLines: number;
+  private bytes = 0;
+  readonly maxBytes: number;
+  readonly idleMs: number;
+  readonly maxJournals: number;
+  private readonly now: () => number;
+  /** How many bytes of journals were read, all told: what the tests count. */
+  bytesRead = 0;
 
-  constructor(options: { maxLines?: number } = {}) {
-    this.maxLines = options.maxLines ?? DEFAULT_MAX_LINES;
+  constructor(options: JournalReaderOptions = {}) {
+    this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
+    this.idleMs = options.idleMs ?? DEFAULT_IDLE_MS;
+    this.maxJournals = options.maxJournals ?? DEFAULT_MAX_JOURNALS;
+    this.now = options.now ?? Date.now;
   }
 
-  /** How many lines the indexes hold now. */
+  /** How many bytes the tables hold now. */
+  get tableBytes(): number {
+    return this.bytes;
+  }
+
+  /** How many lines the tables hold now. */
   get indexedLines(): number {
-    return this.lines;
+    let lines = 0;
+    for (const index of this.indexes.values()) if (index.table) lines += index.table.count;
+    return lines;
   }
 
-  /** How many journals are indexed now. */
+  /** How many journals have their lines kept now. */
   get indexedJournals(): number {
-    return this.indexes.size;
+    let journals = 0;
+    for (const index of this.indexes.values()) if (index.table) journals += 1;
+    return journals;
   }
 
   /** One at a time per file. */
@@ -248,7 +458,7 @@ export class JournalReader {
   }
 
   /**
-   * The journal at `file`, indexed as the file is now; null when there is no
+   * The journal at `file`, read as the file is now; null when there is no
    * file. Throws JournalUnreadable when it cannot be read.
    */
   current(file: string): Promise<JournalIndex | null> {
@@ -272,49 +482,115 @@ export class JournalReader {
     }
     const key = keyOf(now);
     let index = this.indexes.get(file);
-    const same = index && index.key.dev === key.dev && index.key.ino === key.ino;
-    if (index && same && index.key.size === key.size && index.key.mtimeMs === key.mtimeMs && index.key.ctimeMs === key.ctimeMs) {
-      index.used = ++this.clock;
-      return index;
+    const same = index !== undefined && index.key.dev === key.dev && index.key.ino === key.ino;
+    const unchanged = same && index!.key.size === key.size && index!.key.mtimeMs === key.mtimeMs && index!.key.ctimeMs === key.ctimeMs;
+    // A summary whose lines now fit: read again, once, with them.
+    const promote = unchanged && !index!.table && this.room(index!.cost || Math.max(1, index!.count) * ENTRY_BYTES, index!);
+    if (unchanged && !promote) {
+      this.touch(index!);
+      return index!;
     }
     try {
-      if (index && same && !index.tail && key.size > index.key.size && (await this.endsALine(file, index.end))) {
+      if (index && same && !promote && !index.tail && key.size > index.key.size && (await this.endsALine(file, index.end))) {
         // Appended to: read what came after.
-        this.lines -= index.count;
+        if (index.table) this.bytes -= index.table.bytes;
         await this.read(index, key);
-        this.lines += index.count;
+        if (index.table) this.bytes += index.table.bytes;
       } else {
+        const keep = !index || index.table !== null || promote || this.room(0, null);
         this.forget(file);
         index = new JournalIndex(file, key);
+        if (keep) index.table = new LineTable();
         await this.read(index, key);
         this.indexes.set(file, index);
-        this.lines += index.count;
+        if (index.table) this.bytes += index.table.bytes;
       }
     } catch (error) {
       this.forget(file);
       if (error instanceof JournalUnreadable) throw error;
       throw new JournalUnreadable(reasonOf(error));
     }
-    index.used = ++this.clock;
-    this.bound(index);
+    this.touch(index);
+    index = this.fit(index);
+    this.prune(index);
     return index;
   }
 
-  /** Whether the byte before `end` is an end of line: what was indexed is still there. */
+  private touch(index: JournalIndex): void {
+    index.used = this.now();
+    // Most recently read last, for prune.
+    this.indexes.delete(index.file);
+    this.indexes.set(index.file, index);
+  }
+
+  /** Whether `bytes` more fit, once the tables not read for `idleMs` are dropped. */
+  private room(bytes: number, keep: JournalIndex | null): boolean {
+    if (this.bytes + bytes <= this.maxBytes) return true;
+    this.dropIdle(this.maxBytes - bytes, keep);
+    return this.bytes + bytes <= this.maxBytes;
+  }
+
+  /** Drop the tables not read for `idleMs`, least recently read first, until the tables hold `target` bytes. */
+  private dropIdle(target: number, keep: JournalIndex | null): void {
+    const now = this.now();
+    for (const index of this.indexes.values()) {
+      if (this.bytes <= target) return;
+      if (index === keep || !index.table || now - index.used < this.idleMs) continue;
+      this.drop(index);
+    }
+  }
+
+  /**
+   * Keep a journal's summary in place of it: the index itself is left as it
+   * is, with its lines, for a reading that holds it, and is not the reader's.
+   */
+  private drop(index: JournalIndex): JournalIndex {
+    const summary = new JournalIndex(index.file, index.key);
+    Object.assign(summary, {
+      end: index.end, tail: index.tail, tailMalformed: index.tailMalformed, count: index.count,
+      malformed: index.malformed, cost: index.cost, used: index.used, marks: index.marks, nextMark: index.nextMark,
+    });
+    if (index.table) this.bytes -= index.table.bytes;
+    this.indexes.set(index.file, summary);
+    return summary;
+  }
+
+  /** Hold the bound: drop idle tables, and if that is not enough, the table just read. What to answer with. */
+  private fit(index: JournalIndex): JournalIndex {
+    if (this.bytes <= this.maxBytes) return index;
+    this.dropIdle(this.maxBytes, index);
+    if (this.bytes > this.maxBytes && index.table) return this.drop(index);
+    return index;
+  }
+
+  /** Keep no more than `maxJournals` summaries: the least recently read go. */
+  private prune(keep: JournalIndex): void {
+    for (const index of this.indexes.values()) {
+      if (this.indexes.size <= this.maxJournals) return;
+      if (index !== keep) this.forget(index.file);
+    }
+  }
+
+  /** Whether the byte before `end` is an end of line: what was read is still there. */
   private async endsALine(file: string, end: number): Promise<boolean> {
     if (end === 0) return true;
     const handle = await open(file, "r");
     try {
       const byte = Buffer.alloc(1);
       const { bytesRead } = await handle.read(byte, 0, 1, end - 1);
+      this.bytesRead += bytesRead;
       return bytesRead === 1 && byte[0] === NEWLINE;
     } finally {
       await handle.close();
     }
   }
 
-  /** Index the file from where the index stopped to `key.size`. */
+  /** Read the file from where the index stopped to `key.size`. */
   private async read(index: JournalIndex, key: FileKey): Promise<void> {
+    const fresh = index.end === 0;
+    // The unended last line read before is read again, whole: not counted twice.
+    index.malformed -= index.tailMalformed;
+    index.tailMalformed = 0;
     const handle = await open(index.file, "r");
     try {
       let position = index.end;
@@ -324,6 +600,7 @@ export class JournalReader {
       while (position < key.size) {
         const { bytesRead } = await handle.read(buffer, 0, Math.min(CHUNK_BYTES, key.size - position), position);
         if (bytesRead === 0) break;
+        this.bytesRead += bytesRead;
         const chunk = carry.length > 0 ? Buffer.concat([carry, buffer.subarray(0, bytesRead)]) : buffer.subarray(0, bytesRead);
         const chunkStart = carry.length > 0 ? carryStart : position;
         position += bytesRead;
@@ -338,75 +615,71 @@ export class JournalReader {
       }
       // A last line with no end of line: read when it parses, and again, whole, when the file grows.
       index.tail = false;
-      if (carry.length > 0 && this.line(index, carry, 0, carry.length, carryStart, true)) index.tail = true;
+      if (carry.length > 0) {
+        const before = index.malformed;
+        if (this.line(index, carry, 0, carry.length, carryStart, true)) index.tail = true;
+        index.tailMalformed = index.malformed - before;
+      }
       index.key = key;
-      index.settle();
+      if (index.table) {
+        index.table.settle();
+        index.table.trim(fresh);
+        index.cost = index.table.bytes;
+      }
     } finally {
       await handle.close();
     }
   }
 
-  /** Index one line; whether it was an event. A last line that does not parse yet is not counted. */
+  /** Read one line; whether it was an event. A last line that does not parse yet is not counted. */
   private line(index: JournalIndex, chunk: Buffer, from: number, to: number, start: number, last = false): boolean {
-    let end = to;
-    if (end > from && chunk[end - 1] === 0x0d) end -= 1;
-    const text = chunk.toString("utf-8", from, end).trim();
-    if (text === "") return false;
-    let event: unknown;
-    try {
-      event = JSON.parse(text);
-    } catch {
-      if (!last) index.malformed += 1;
+    const read = parseLine(chunk, from, to);
+    if (read === EMPTY) return false;
+    if (read === UNPARSED || read === NOT_EVENT) {
+      if (!(last && read === UNPARSED)) index.malformed += 1;
       return false;
     }
-    if (!isJournalEvent(event)) {
-      index.malformed += 1;
-      return false;
+    index.count += 1;
+    index.table?.add(read.id, start, to - from, read.type);
+    if (start >= index.nextMark && !last) {
+      index.marks.offsets.push(start);
+      index.marks.ids.push(read.id);
+      index.nextMark = (Math.floor(start / SCAN_BYTES) + 1) * SCAN_BYTES;
     }
-    const { id, type } = event as { id: string; type: string };
-    index.add(id, start, to - from, type);
     return true;
   }
 
   private forget(file: string): void {
     const index = this.indexes.get(file);
     if (!index) return;
-    this.lines -= index.count;
+    if (index.table) this.bytes -= index.table.bytes;
     this.indexes.delete(file);
   }
 
-  /** Forget the least recently read journals until the bound holds, never the one just read. */
-  private bound(keep: JournalIndex): void {
-    if (this.lines <= this.maxLines) return;
-    const order = [...this.indexes.values()].filter((index) => index !== keep).sort((a, b) => a.used - b.used);
-    for (const index of order) {
-      if (this.lines <= this.maxLines) break;
-      this.forget(index.file);
-    }
-  }
-
   /**
-   * The events at these places of an indexed journal, read from the file and
-   * checked against the index: a line that is no longer the one indexed
-   * indexes the journal again, once, and is read from that.
+   * The events at these places of a journal whose lines are kept, read from
+   * the file and checked against the table: a line that is no longer the one
+   * kept reads the journal again, once, and is read from that.
    */
   async events(index: JournalIndex, places: number[]): Promise<JournalEvent[]> {
     const read = await this.readPlaces(index, places);
     if (read) return read;
+    const wanted = places.map((place) => ({ id: index.idAt(place), offset: index.offsetAt(place) }));
     const again = await this.exclusive(index.file, async () => {
       this.forget(index.file);
       return this.refresh(index.file);
     });
     if (!again) throw new JournalUnreadable("it was removed while it was read");
-    const ids = places.map((place) => index.idAt(place));
-    const retried = await this.readPlaces(again, ids.map((id) => again.placeOf(id)));
+    if (!again.table) throw new JournalUnreadable("it changed while it was read");
+    const retried = await this.readPlaces(again, wanted.map(({ id }) => again.placeOf(id)));
     if (!retried) throw new JournalUnreadable("it changed while it was read");
     return retried;
   }
 
   private async readPlaces(index: JournalIndex, places: number[]): Promise<JournalEvent[] | null> {
     if (places.length === 0) return [];
-    if (places.some((place) => place < 0)) return null;
+    if (places.some((place) => place < 0) || !index.table) return null;
+    const table = index.table;
     let handle;
     try {
       handle = await open(index.file, "r");
@@ -416,9 +689,10 @@ export class JournalReader {
     try {
       const out: JournalEvent[] = [];
       for (const place of places) {
-        const length = index.lengths.data[place]!;
+        const length = table.lengths[place]!;
         const bytes = Buffer.alloc(length);
-        const { bytesRead } = await handle.read(bytes, 0, length, index.starts.data[place]!);
+        const { bytesRead } = await handle.read(bytes, 0, length, table.starts[place]!);
+        this.bytesRead += bytesRead;
         if (bytesRead !== length) return null;
         let event: JournalEvent;
         try {
@@ -434,4 +708,72 @@ export class JournalReader {
       await handle.close();
     }
   }
+
+  /**
+   * The events of a journal from its last line backwards, each with where
+   * its line starts: what a page of a journal whose lines are not kept is
+   * read from, as far as the page goes. Reads the file as far as the index
+   * read it.
+   */
+  async *backwards(index: JournalIndex, from = index.key.size): AsyncGenerator<ScannedLine> {
+    let handle;
+    try {
+      handle = await open(index.file, "r");
+    } catch (error) {
+      throw new JournalUnreadable(reasonOf(error));
+    }
+    try {
+      let position = Math.min(from, index.key.size);
+      // The start of a line that began before `position`, read already.
+      let carry: Buffer = Buffer.alloc(0);
+      const buffer = Buffer.alloc(SCAN_BYTES);
+      while (position > 0) {
+        const start = Math.max(0, position - SCAN_BYTES);
+        let bytesRead: number;
+        try {
+          ({ bytesRead } = await handle.read(buffer, 0, position - start, start));
+        } catch (error) {
+          throw new JournalUnreadable(reasonOf(error));
+        }
+        this.bytesRead += bytesRead;
+        if (bytesRead !== position - start) break;
+        const chunk = Buffer.concat([buffer.subarray(0, bytesRead), carry]);
+        let to = chunk.length;
+        while (to > 0) {
+          const at = chunk.lastIndexOf(NEWLINE, to - 1);
+          if (at === -1) break;
+          const line = scanned(chunk, at + 1, to, start + at + 1);
+          if (line) yield line;
+          to = at;
+        }
+        carry = Buffer.from(chunk.subarray(0, to));
+        position = start;
+      }
+      if (position === 0 && carry.length > 0) {
+        const line = scanned(carry, 0, carry.length, 0);
+        if (line) yield line;
+      }
+    } finally {
+      await handle.close();
+    }
+  }
+}
+
+const EMPTY = 0;
+const UNPARSED = 1;
+const NOT_EVENT = 2;
+
+/** The event a line is, or why it is none: empty, not JSON, or not an event this version reads. */
+function parseLine(chunk: Buffer, from: number, to: number): JournalEvent | typeof EMPTY | typeof UNPARSED | typeof NOT_EVENT {
+  let end = to;
+  if (end > from && chunk[end - 1] === 0x0d) end -= 1;
+  const text = chunk.toString("utf-8", from, end).trim();
+  if (text === "") return EMPTY;
+  let event: unknown;
+  try {
+    event = JSON.parse(text);
+  } catch {
+    return UNPARSED;
+  }
+  return isJournalEvent(event) ? (event as JournalEvent) : NOT_EVENT;
 }
