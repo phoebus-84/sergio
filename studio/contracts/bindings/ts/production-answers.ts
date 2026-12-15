@@ -12,7 +12,7 @@ export interface UnitRef {
 
 export type StageState = "pending" | "runnable" | "running" | "blocked" | "failed" | "completed" | "awaiting_review" | "stale";
 
-export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale" | "completed" | "retry-limit" | "operator" | "changed" | "holder";
+export type StageReasonCode = "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit" | "operator" | "changed" | "holder";
 
 export type ClaimKind = "first" | "retry" | "rerun";
 
@@ -66,6 +66,8 @@ export interface StageStatusReport {
   /** What a review of the stage is about now (#215), on a stage in `awaiting_review` whose take's files can all be read; absent otherwise. */
   reviewOf?: ReviewOf;
   dependsOn: string[];
+  /** On a stale stage: the stages that depend on it directly, each refused `stale-upstream` until it has run again (#169). Absent otherwise. */
+  holds?: string[];
   /** The labels the manifest says the stage writes. */
   produces: string[];
   /** What the stage's history is missing, a sentence each; absent when nothing is. */

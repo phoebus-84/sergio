@@ -310,11 +310,11 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
     name: "pva_check_staleness",
     label: "Check Staleness",
     description:
-      "Which stages of a unit are stale, each with why: read from the unit's status (GET …/status), " +
+      "Which stages of a unit are stale, each with why and which stages it holds: read from the unit's status (GET …/status), " +
       "where a stage is stale when something it read changed since it ran (a stage upstream re-ran, " +
       "a pinned source changed) and the change was not accepted. A stage that depends on a stale " +
       "stage cannot run until that stage has run again (or, for a reviewed stage, been approved as " +
-      "it stands). What it does not see: a take whose files changed on disk since it was selected (GET …/takes says `drifted`), and a file changed " +
+      "it stands): a claim of it is refused, rerun asked or not, with reasonCode stale-upstream. What it does not see: a take whose files changed on disk since it was selected (GET …/takes says `drifted`), and a file changed " +
       "by hand that no stage or pin records. (#212: the staleness route this called always answered " +
       "that nothing was stale, and is gone.)",
     parameters: Type.Object({
@@ -327,7 +327,7 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
         const client = await getClient();
         const status = await client.fetch(
           `/api/channels/${params.channel}/series/${params.series}/episodes/${params.episode}/status`,
-        ) as { ok?: boolean; error?: { message?: string }; data?: { stages?: { stageId: string; state: string; stateReason?: string }[] } };
+        ) as { ok?: boolean; error?: { message?: string }; data?: { stages?: { stageId: string; state: string; stateReason?: string; holds?: string[] }[] } };
         if (status.ok !== true) {
           return {
             content: [{ type: "text", text: `Staleness check failed: ${status.error?.message ?? "the gateway refused the unit's status"}` }],
@@ -337,10 +337,18 @@ export function registerPipelineTools(pi: ExtensionAPI): void {
         }
         const stale = (status.data?.stages ?? [])
           .filter((stage) => stage.state === "stale")
-          .map((stage) => ({ stageId: stage.stageId, reason: stage.stateReason ?? "no reason given" }));
+          // What each holds is the status's (`holds`, #169): the stages a
+          // claim is refused for it (`stale-upstream`) until it has run again.
+          .map((stage) => ({
+            stageId: stage.stageId, reason: stage.stateReason ?? "no reason given",
+            ...(stage.holds && stage.holds.length > 0 ? { holds: stage.holds } : {}),
+          }));
         const text = stale.length === 0
           ? "No stage is stale. Not seen here: a selected take whose files drifted (GET …/takes), a file changed by hand that no stage or pin records."
-          : [`${stale.length} stale stage(s):`, ...stale.map((s) => `- ${s.stageId}: ${s.reason}`)].join("\n");
+          : [
+            `${stale.length} stale stage(s):`,
+            ...stale.map((s) => `- ${s.stageId}: ${s.reason}${s.holds ? `; holds ${s.holds.join(", ")} until it has run again` : ""}`),
+          ].join("\n");
         return {
           content: [{ type: "text", text }],
           details: { staleness: { stale } },

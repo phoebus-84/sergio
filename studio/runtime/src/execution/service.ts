@@ -38,6 +38,7 @@ import { DEFAULT_ENGINE_CONFIG, type StageInstance as EngineStageInstance } from
 import { FileLock } from "../ports/file-lock.js";
 import { currentRetryGrant, retryBinding } from "./retry-grant.js";
 import { declaredOutputsProblem } from "./declared-outputs.js";
+import { stalenessOf } from "./staleness-report.js";
 import { planRerun } from "../rerun/index.js";
 import type { RerunMode, RerunPlan } from "../rerun/index.js";
 import { propagate } from "../staleness/index.js";
@@ -79,6 +80,35 @@ function staleStages(
     if (staleness) stale.set(id, staleness);
   }
   return stale;
+}
+
+/**
+ * The refusal of a stage held by a stale stage it depends on, or null: one
+ * sentence, naming that stage, and one code, `stale-upstream`, whatever the
+ * held stage's own state (pending, failed, completed, stale itself). Shared
+ * by `whyBlocked`, a claim of finished work and `status`, so a claim is
+ * refused for it exactly where the status says so.
+ *
+ * The stale stage itself is not held by this (its own dependencies are what
+ * this asks about), so the way out is always open: run it again. A reviewed
+ * stage that the journal marked stale has a second one, because a grant that
+ * lands after the mark reads as the operator accepting it as it stands.
+ */
+function heldByStale(
+  stage: ResolvedStage, stages: ResolvedStage[], stale: Map<string, Staleness>,
+): Refusal | null {
+  const stageId = stage.definition.id;
+  for (const depId of stage.definition.dependsOn ?? []) {
+    const staleness = stale.get(depId);
+    if (!staleness) continue;
+    const reviewed = stages.find((s) => s.definition.id === depId)?.definition.gates.review !== "none";
+    return {
+      code: "stale-upstream",
+      reason: `"${stageId}" cannot run: ${staleness.reason}; run "${depId}" again first` +
+        (staleness.marked && reviewed ? `, or have it approved as it stands` : ""),
+    };
+  }
+  return null;
 }
 
 /** Whether two takes are the same files with the same bytes. */
@@ -501,6 +531,13 @@ export class ExecutionService {
             stateReasonCode = "review";
           }
         }
+        // Held by a stale stage upstream, whatever else is said of it: a
+        // claim of it is refused for that first, rerun asked or not.
+        const held = heldByStale(stage, stages, stale);
+        if (held) {
+          stateReason = held.reason;
+          stateReasonCode = held.code;
+        }
       } else if (instance.status === "running") {
         state = "running";
       } else if (instance.status === "failed") {
@@ -585,6 +622,12 @@ export class ExecutionService {
           },
         } : {}),
       });
+    }
+
+    // What each stale stage holds: the stages a claim is refused for it.
+    const { holds } = stalenessOf(reports);
+    for (const report of reports) {
+      if (holds[report.stageId]) report.holds = holds[report.stageId];
     }
 
     return ok({ ref, pipeline, stages: reports });
@@ -755,22 +798,9 @@ export class ExecutionService {
     // it — a claim went through, so the word described a problem the service
     // then helped make worse. It is a refusal now, on the same footing as an
     // unmet dependency, and for the operator too: who is asking does not
-    // change what the dependency was made from.
-    //
-    // The stale stage itself is not refused here (its own dependencies are
-    // what this asks about), so the way out is always open: run it again. A
-    // reviewed stage has a second one, because `staleStages` reads a grant
-    // that lands after the mark as the operator accepting it as it stands.
-    for (const depId of stage.definition.dependsOn ?? []) {
-      const staleness = stale.get(depId);
-      if (!staleness) continue;
-      const reviewed = stages.find((s) => s.definition.id === depId)?.definition.gates.review !== "none";
-      return {
-        code: "stale",
-        reason: `"${stageId}" cannot run: ${staleness.reason}; run "${depId}" again first` +
-          (staleness.marked && reviewed ? `, or have it approved as it stands` : ""),
-      };
-    }
+    // change what the dependency was made from. See `heldByStale`.
+    const held = heldByStale(stage, stages, stale);
+    if (held) return held;
 
     // ── Attendance ────────────────────────────────────────────────────────
     // `gates.autopilot: false` means "a person has to be at the controls for
@@ -1001,6 +1031,11 @@ export class ExecutionService {
       await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value),
     );
     const kind = claimKindOf(derived.get(stageId)!);
+    // Finished work built on a stale stage is held by it whether a rerun is
+    // asked or not, as `status` says: running it again would build on the
+    // same stale inputs, and the way out is to run that stage first.
+    const held = kind === "rerun" ? heldByStale(stage, stages, stale) : null;
+    if (held) return blocked(held.reason, held.code);
     if (kind === "rerun" && !opts.rerun) {
       let waits = false;
       if (stage.definition.gates.review !== "none") {

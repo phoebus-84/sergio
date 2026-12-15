@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------------
 // Which stages are stale, read off a status report
 // ---------------------------------------------------------------------------
-// `status()` decides what is stale; this only gathers it. Kept apart from the
-// service because it is the same answer for every caller that wants the list
-// rather than the pipeline: the studio's stale counts, the agent's
-// `pva_check_staleness`, the CLI.
+// `status()` decides what is stale; this only gathers it, and `status()`
+// gives each stale stage what it holds from it. Kept apart from the service
+// because it is the same answer for every caller that has a status and wants
+// the list rather than the pipeline.
 // ---------------------------------------------------------------------------
 
 import type { StageStatusReport } from "./types.js";
@@ -12,7 +12,10 @@ import type { StageStatusReport } from "./types.js";
 export interface StalenessSummary {
   /** Completed stages that no longer describe what they depend on. */
   stale: string[];
-  /** Stages that are not stale themselves and cannot run because a stage they depend on is. */
+  /**
+   * Stages that cannot run because a stage they depend on is stale: held by
+   * it (`stale-upstream`), a stale stage among them.
+   */
   affected: string[];
   staleCount: number;
   affectedCount: number;
@@ -28,7 +31,6 @@ export function stalenessOf(stages: StageStatusReport[]): StalenessSummary {
   const holds: Record<string, string[]> = {};
   const affected: string[] = [];
   for (const stage of stages) {
-    if (ids.has(stage.stageId)) continue;
     const held = stage.dependsOn.filter((dep) => ids.has(dep));
     if (held.length === 0) continue;
     affected.push(stage.stageId);

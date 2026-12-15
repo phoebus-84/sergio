@@ -169,6 +169,25 @@ describe("pipeline tools — wire calls", () => {
     expect(result.content[0].text).toMatch(/narration: script re-ran since this stage ran/);
   });
 
+  it("pva_check_staleness says which stages each stale stage holds, as the status says (#169)", async () => {
+    stubFetch({
+      ok: true,
+      data: {
+        pipeline: "narrated", source: "journal",
+        stages: [
+          { stageId: "script", name: "Script", status: "completed", state: "completed", dependsOn: [] },
+          { stageId: "narration", name: "Narration", status: "completed", state: "stale", stateReason: "\"narration\" is stale: an upstream stage changed after it ran", stateReasonCode: "stale", dependsOn: ["script"], holds: ["render"] },
+          { stageId: "render", name: "Render", status: "pending", state: "blocked", stateReason: "\"render\" cannot run: \"narration\" is stale: an upstream stage changed after it ran; run \"narration\" again first", stateReasonCode: "stale-upstream", dependsOn: ["narration"] },
+        ],
+      },
+    });
+    const result = await register().get("pva_check_staleness").execute("call-1", ref, undefined, vi.fn(), undefined);
+    expect(result.details.staleness).toEqual({
+      stale: [{ stageId: "narration", reason: "\"narration\" is stale: an upstream stage changed after it ran", holds: ["render"] }],
+    });
+    expect(result.content[0].text).toMatch(/narration: .*; holds render until it has run again/);
+  });
+
   it("pva_check_staleness says nothing is stale only when status says so", async () => {
     stubFetch({ ok: true, data: { pipeline: "narrated", source: "journal", stages: [{ stageId: "script", name: "Script", status: "completed", state: "completed", dependsOn: [] }] } });
     const result = await register().get("pva_check_staleness").execute("call-1", ref, undefined, vi.fn(), undefined);

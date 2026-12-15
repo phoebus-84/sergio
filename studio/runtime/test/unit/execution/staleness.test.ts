@@ -214,7 +214,7 @@ describe("a stage that ran again with other bytes marks its dependents stale", (
     // is the rerun the journal used to say nothing about.
     const { svc, dir, state } = await chain(counting);
 
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
 
     const marked = (await journal(dir)).filter((e) => e.type === "staleness-marked").at(-1)!;
     expect((marked.data as any).trigger).toBe("upstream");
@@ -225,7 +225,7 @@ describe("a stage that ran again with other bytes marks its dependents stale", (
   it("marks nothing when the rerun wrote the same bytes", async () => {
     const { svc, dir, state } = await chain(writer);
 
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
 
     expect((await journal(dir)).map((e) => e.type)).not.toContain("staleness-marked");
     expect((await state("gated"))!.state).not.toBe("stale");
@@ -235,7 +235,7 @@ describe("a stage that ran again with other bytes marks its dependents stale", (
 describe("a stale dependency holds its dependents", () => {
   it("refuses to run a stage whose dependency is stale, and says which to run first", async () => {
     const { svc, state } = await chain(counting);
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     expect((await state("gated"))!.state).toBe("stale");
 
     const out = await svc.run(REF, "review-chain", { stage: "downstream" });
@@ -246,7 +246,7 @@ describe("a stale dependency holds its dependents", () => {
 
   it("refuses the claim an out-of-process performer makes, the same way", async () => {
     const { svc } = await chain(counting);
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
 
     const out = await svc.claim(REF, "review-chain", { stage: "downstream" });
 
@@ -256,26 +256,26 @@ describe("a stale dependency holds its dependents", () => {
 
   it("lets the stale stage itself run again, and then its dependent", async () => {
     const { svc, state } = await chain(counting);
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
 
-    const gated = await svc.run(REF, "review-chain", { stage: "gated" });
+    const gated = await svc.run(REF, "review-chain", { stage: "gated", rerun: true });
     expect(gated.ok && gated.value.status).not.toBe("blocked");
     expect((await state("gated"))!.state).not.toBe("stale");
 
-    const downstream = await svc.run(REF, "review-chain", { stage: "downstream" });
+    const downstream = await svc.run(REF, "review-chain", { stage: "downstream", rerun: true });
     expect(downstream.ok && downstream.value.status).toBe("completed");
     expect((await state("downstream"))!.state).toBe("completed");
   });
 
   it("is lifted by the operator accepting the stale stage as it stands", async () => {
     const { svc, state } = await chain(counting);
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
     expect((await state("gated"))!.state).toBe("stale");
 
     await svc.review(REF, "review-chain", "gated", { decision: "approved", principal: "operator" });
 
     expect((await state("gated"))!.state).not.toBe("stale");
-    const out = await svc.run(REF, "review-chain", { stage: "downstream" });
+    const out = await svc.run(REF, "review-chain", { stage: "downstream", rerun: true });
     expect(out.ok && out.value.status).toBe("completed");
   });
 
@@ -288,7 +288,7 @@ describe("a stale dependency holds its dependents", () => {
     });
     await svc.run(REF, "review-chain", { stage: "upstream" });
     await svc.run(REF, "review-chain", { stage: "gated" });
-    await svc.run(REF, "review-chain", { stage: "upstream" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
 
     const st = await svc.status(REF, "review-chain");
     const downstream = st.ok && st.value.stages.find((s) => s.stageId === "downstream")!;

@@ -30,5 +30,6 @@
   {"name": "a stage's takes with no drift said", "definition": "StageTakesReport", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/drift"}]},
   {"name": "a refusal that is ok", "definition": "ProductionRefusal", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/ok", "value": true}]},
   {"name": "a refusal in the gateway's envelope", "definition": "ProductionRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/error/code"}]},
-  {"name": "a refusal of a code the runtime does not have", "definition": "ExecutionError", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/code", "value": "CONFLICT"}]}
+  {"name": "a refusal of a code the runtime does not have", "definition": "ExecutionError", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/code", "value": "CONFLICT"}]},
+  {"name": "a stale stage that holds no stage it names", "definition": "StageStatusReport", "base": 5, "code": "minItems", "patch": [{"op": "replace", "path": "/holds", "value": []}]}
 ]

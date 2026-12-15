@@ -345,6 +345,10 @@ export type StageState =
  *   own work, or the review gate could not be asked.
  * - `budget`: no budget guard is configured, or the guard refuses.
  * - `stale`: what it was built on changed after it ran.
+ * - `stale-upstream`: a stage it depends on is stale; the sentence names it.
+ *   A claim of it is refused until that stage has run again (or, for a
+ *   reviewed stage the journal marked stale, been approved as it stands),
+ *   whatever its own state and whether a rerun is asked (#169).
  * - `completed`: a claim's alone: the stage has completed (it may wait for
  *   its review), and a claim runs it again only when asked for a rerun (#235).
  * - `retry-limit`: it failed as many times in a row as its retry limit
@@ -358,7 +362,7 @@ export type StageState =
  *   stage for themselves, or the lease named is not the open one.
  */
 export type StageReasonCode =
-  | "dependencies" | "attendance" | "review" | "budget" | "stale" | "completed" | "retry-limit"
+  | "dependencies" | "attendance" | "review" | "budget" | "stale" | "stale-upstream" | "completed" | "retry-limit"
   | "operator" | "changed" | "holder";
 
 /**
@@ -429,6 +433,12 @@ export interface StageStatusReport {
   reviewOf?: string;
   /** The stage ids this stage is built on, as the manifest declares them. */
   dependsOn: string[];
+  /**
+   * On a stale stage: the stages that depend on it directly, which a claim is
+   * refused for it (`stale-upstream`) until it has run again. Absent
+   * otherwise.
+   */
+  holds?: string[];
   /**
    * The artifact labels the manifest says this stage will write.
    *

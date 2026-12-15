@@ -131,8 +131,8 @@ describe("a changed source", () => {
     expect(held.ok && held.value.reason).toMatch(/"gated" cannot run: "upstream" is stale: .*renew the pin to accept the new version; run "upstream" again first/);
 
     await svc.renewPin(REF, "review-chain", "poesia", "human");
-    await svc.run(REF, "review-chain", { stage: "upstream" });
-    const freed = await svc.run(REF, "review-chain", { stage: "gated" });
+    await svc.run(REF, "review-chain", { stage: "upstream", rerun: true });
+    const freed = await svc.run(REF, "review-chain", { stage: "gated", rerun: true });
     expect(freed.ok && freed.value.status).not.toBe("blocked");
   });
 

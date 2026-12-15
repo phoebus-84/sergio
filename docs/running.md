@@ -1367,7 +1367,12 @@ and the stage becomes runnable again.
 A stage named with `--stage` that has completed, or waits for its review, is
 not claimed again unless `--rerun` says so (#235): without it the answer is
 `blocked` with `reasonCode: "completed"` (`"stale"` for a stale stage, which
-a rerun brings up to date), and nothing is written. A claim and
+a rerun brings up to date), and nothing is written. A stage that depends on a
+stale stage is held by it whatever its own state, rerun asked or not:
+`blocked` with `reasonCode: "stale-upstream"` and a sentence naming the stale
+stage.
+The status says the same of it, and gives a stale stage `holds`, the stages
+it holds. A claim and
 its dry run say what the claim is as `claimKind`: `first`, `retry` (the stage
 failed, or its claim lapsed) or `rerun`. `vpr rerun` asks for its reruns
 itself.
@@ -1670,8 +1675,10 @@ node studio/runtime/dist/src/cli.js select my-channel/my-series/ep001 illustrati
   A stage that runs again with other bytes does the same.
 - **A stale stage holds the stages after it.** A stage that depends on a stale
   one cannot be claimed until the stale one has run again (or, when it has a
-  review gate and was marked stale by a new take, been approved as it stands).
-  `pva_check_staleness` lists each stale stage with why, and what it holds.
+  review gate and was marked stale by a new take, been approved as it stands):
+  the claim is `blocked` with `reasonCode: "stale-upstream"`, and the status
+  says so of the held stage and lists under the stale one's `holds` what it
+  holds. `pva_check_staleness` reads both from the status.
 - **Candidates are never pruned.** An episode that runs a stage many times
   keeps every result.
 

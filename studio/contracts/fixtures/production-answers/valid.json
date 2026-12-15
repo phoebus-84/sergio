@@ -415,6 +415,53 @@
       "produces": [
         "brief"
       ]
+    },
+    {
+      "stageId": "illustrations",
+      "name": "Illustrations",
+      "status": "completed",
+      "attempts": 1,
+      "outputArtifacts": [
+        "artifacts/frames/s1.png"
+      ],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": true,
+      "state": "stale",
+      "stateReason": "\"illustrations\" is stale: an upstream stage changed after it ran",
+      "stateReasonCode": "stale",
+      "claimKind": "rerun",
+      "dependsOn": [
+        "script"
+      ],
+      "holds": [
+        "compose"
+      ],
+      "produces": [
+        "illustrations"
+      ]
+    },
+    {
+      "stageId": "compose",
+      "name": "Compose",
+      "status": "pending",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": true,
+      "state": "blocked",
+      "stateReason": "\"compose\" cannot run: \"illustrations\" is stale: an upstream stage changed after it ran; run \"illustrations\" again first",
+      "stateReasonCode": "stale-upstream",
+      "claimKind": "first",
+      "dependsOn": [
+        "illustrations"
+      ],
+      "produces": [
+        "compose"
+      ]
     }
   ],
   "StageOutcome": [

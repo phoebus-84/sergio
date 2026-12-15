@@ -9,7 +9,7 @@ const stage = (stageId: string, state: StageStatusReport["state"], dependsOn: st
 });
 
 describe("stalenessOf", () => {
-  it("lists the stale stages with their reasons, and the stages each one holds", () => {
+  it("lists the stale stages with their reasons, and the stages each one holds, a stale one among them", () => {
     const summary = stalenessOf([
       stage("script", "completed"),
       stage("pictures", "stale", ["script"], '"pictures" is stale: an upstream stage changed after it ran'),
@@ -18,11 +18,13 @@ describe("stalenessOf", () => {
       stage("captions", "runnable", ["script"]),
     ]);
     expect(summary.stale).toEqual(["pictures", "edit"]);
-    expect(summary.affected).toEqual(["render"]);
+    // A stale stage that depends on a stale stage is held by it too: a claim
+    // of "edit", rerun or not, is refused until "pictures" has run again.
+    expect(summary.affected).toEqual(["edit", "render"]);
     expect(summary.staleCount).toBe(2);
-    expect(summary.affectedCount).toBe(1);
+    expect(summary.affectedCount).toBe(2);
     expect(summary.reasons.pictures).toMatch(/upstream stage changed/);
-    expect(summary.holds).toEqual({ edit: ["render"] });
+    expect(summary.holds).toEqual({ pictures: ["edit"], edit: ["render"] });
   });
 
   it("is empty when nothing is stale", () => {
