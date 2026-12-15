@@ -61,8 +61,10 @@ export function reviewRecordsOf(events: readonly { type?: unknown; at?: unknown;
   return records;
 }
 
-/** A unit's review records, in the order its journal holds them; none when it keeps no journal. */
-export async function readReviewRecords(libraryRoot: string, ref: EpisodeRef): Promise<UnitReviewRecord[]> {
+type ParsedEvent = { type?: unknown; at?: unknown; actor?: unknown; data?: unknown };
+
+/** A unit's parsed journal; empty when it keeps none. */
+async function readEvents(libraryRoot: string, ref: EpisodeRef): Promise<ParsedEvent[]> {
   const file = path.join(episodePath(libraryRoot, ref.channel, ref.series, ref.episode), "journal", "events.jsonl");
   let contents: string;
   try {
@@ -71,5 +73,39 @@ export async function readReviewRecords(libraryRoot: string, ref: EpisodeRef): P
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
-  return reviewRecordsOf(parseJournal(contents) as never[]);
+  return parseJournal(contents) as ParsedEvent[];
+}
+
+/** A unit's review records, in the order its journal holds them; none when it keeps no journal. */
+export async function readReviewRecords(libraryRoot: string, ref: EpisodeRef): Promise<UnitReviewRecord[]> {
+  return reviewRecordsOf(await readEvents(libraryRoot, ref));
+}
+
+/** The events that put new work under a stage's review: a completion, or another take selected. */
+const WORK_EVENTS = new Set(["stage-completed", "take-selected"]);
+
+/**
+ * The rejection of each stage's work under review (#209): its last review
+ * answer when that is a rejection and no work was completed or selected for
+ * the stage after it. A request asked again with no new work (the agent's
+ * `pva_request_approval`) leaves the rejection standing; a completion or a
+ * selection puts other work under review, which the rejection did not see.
+ * Compared by place in the journal, which only grows, not by `at`.
+ */
+export async function readStandingRejections(libraryRoot: string, ref: EpisodeRef): Promise<Map<string, UnitReviewRecord>> {
+  const events = await readEvents(libraryRoot, ref);
+  const answers = new Map<string, { index: number; record: UnitReviewRecord }>();
+  const work = new Map<string, number>();
+  events.forEach((event, index) => {
+    const stageId = (event.data as { stageId?: unknown } | undefined)?.stageId;
+    if (typeof stageId !== "string") return;
+    if (typeof event.type === "string" && WORK_EVENTS.has(event.type)) work.set(stageId, index);
+    const [record] = reviewRecordsOf([event]);
+    if (record && record.decision !== "requested") answers.set(stageId, { index, record });
+  });
+  const standing = new Map<string, UnitReviewRecord>();
+  for (const [stageId, { index, record }] of answers) {
+    if (record.decision === "rejected" && index > (work.get(stageId) ?? -1)) standing.set(stageId, record);
+  }
+  return standing;
 }

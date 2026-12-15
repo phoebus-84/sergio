@@ -15,7 +15,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { isName, unitFolder } from "../agent/session-record.js";
 import { FilmError, existingUnitDir, filmUnit, levelOf, listScenes, listShots, sceneUnit, shotUnit, unitKey, unitOf } from "@studio/film";
 import type { ReviewsWaiting, WaitingReview } from "../contracts/types.js";
-import { readReviewRecords, type UnitReviewRecord } from "../runtime/reviews.js";
+import { readReviewRecords, readStandingRejections, type UnitReviewRecord } from "../runtime/reviews.js";
 
 /** A single execute call advances at most this many stages before returning. */
 const MAX_STAGES_PER_EXECUTE = 20;
@@ -568,14 +568,12 @@ export function registerProductionRoutes(
         const stages = status.value.stages.filter((s) => s.state === "awaiting_review");
         if (stages.length === 0) continue;
         const records = await readReviewRecords(options.libraryRoot, ref);
+        // The rejection of the work under review only: not one of earlier work
+        // since completed again or replaced by another take.
+        const rejections = await readStandingRejections(options.libraryRoot, ref);
         for (const stage of stages) {
           const own = records.filter((r) => r.stageId === stage.stageId);
           const lastRequest = own.filter((r) => r.decision === "requested").at(-1);
-          // The rejection of the work under review only: one written before the
-          // last request answered earlier work, since done again and asked anew.
-          // Compared by place in the journal, which only grows, not by `at`.
-          const last = own.at(-1);
-          const lastAnswer = last && last.decision !== "requested" ? last : undefined;
           const entry: WaitingReview = {
             unit,
             ref: { ...ref },
@@ -584,7 +582,7 @@ export function registerProductionRoutes(
             name: stage.name || stage.stageId,
             outputArtifacts: stage.outputArtifacts,
             request: recordOf(lastRequest),
-            rejection: lastAnswer?.decision === "rejected" ? recordOf(lastAnswer) : null,
+            rejection: recordOf(rejections.get(stage.stageId)),
           };
           answer.waiting.push(entry);
         }

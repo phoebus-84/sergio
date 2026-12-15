@@ -127,6 +127,36 @@ describe("GET /api/films/:film/reviews/waiting and review.* events (#209)", () =
     publisher.stop();
   });
 
+  it("keeps showing a rejection when a review is asked again with no new work", async () => {
+    const root = await mkdtemp(join(tmpdir(), "gw-reviews-waiting-"));
+    roots.push(root);
+    createFilm(root, { slug: "a-film", title: "A film" });
+    createScene(root, { film: "a-film", slug: "010-shore", title: "The shore" });
+    const app = Fastify();
+    app.addHook("preHandler", async (req) => {
+      (req as { principal?: string }).principal = req.headers["x-test-principal"] === "operator" ? "operator" : "agent";
+    });
+    const workspace = { getEpisode: async () => ({ pipeline: "film-scene" }) } as unknown as WorkspaceService;
+    registerProductionRoutes(app, {} as unknown as RuntimeClient, workspace, { libraryRoot: root, operatorKey: "k" });
+    await app.ready();
+    const post = async (path: string, payload: Record<string, unknown>, headers: Record<string, string> = OPERATOR) =>
+      (await app.inject({ method: "POST", url: `${SCENE_URL}${path}`, headers, payload })).json();
+    const waiting = async () =>
+      (await app.inject({ method: "GET", url: "/api/films/a-film/reviews/waiting", headers: OPERATOR })).json();
+
+    const claim = await post("/stages/direction/claim", {});
+    await writeFile(join(root, "a-film", "scenes", "010-shore", "artifacts", "scene-direction.md"), "# Direction\n");
+    await post("/stages/direction/complete", { outputs: ["artifacts/scene-direction.md"], leaseId: claim.outcome.leaseId });
+    await post("/stages/direction/reject", { note: "the coverage is thin" });
+    // The agent asks again, having done nothing (pva_request_approval).
+    expect((await post("/stages/direction/approve", { request: true, note: "please look again" }, {})).ok).toBe(true);
+
+    const list = await waiting();
+    expect(list.waiting).toHaveLength(1);
+    expect(list.waiting[0].request).toMatchObject({ origin: "agent", note: "please look again" });
+    expect(list.waiting[0].rejection).toMatchObject({ origin: "human", note: "the coverage is thin" });
+  });
+
   it("answers 404 for a film that is not in the library", async () => {
     const root = await mkdtemp(join(tmpdir(), "gw-reviews-waiting-"));
     roots.push(root);
