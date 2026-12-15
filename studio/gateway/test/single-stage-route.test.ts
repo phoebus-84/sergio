@@ -21,6 +21,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { validateProductionAnswer } from "@studio/contracts/src/production-answers.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway } from "../src/server.js";
@@ -233,10 +234,15 @@ describe("POST /stages/:stage/execute", () => {
   });
 });
 
-// ── GET /staleness ──────────────────────────────────────────────────────────
+// ── What a stale stage holds, said by GET /status ───────────────────────────
+// The branch added a staleness route that listed the stale stages and what
+// each holds; main removed the staleness route (#212), and which stages are
+// stale is the status's. What a stale stage holds is said there now: `holds`
+// on the stale stage, `stale-upstream` on each stage it holds, and a claim
+// of one is refused with that code (#169).
 
-describe("GET /staleness", () => {
-  it("names the stale stages, why, and the stages they hold", async () => {
+describe("GET /status says what a stale stage holds", () => {
+  it("names the stale stage, why, the stages it holds, and refuses a claim of one of them for it", async () => {
     const { app, dir } = await appWithEpisode();
     await seedUpTo(dir, "brief", "script", "art-direction");
     await appendJournalEvent(dir, {
@@ -244,27 +250,32 @@ describe("GET /staleness", () => {
       data: { stageId: "brief", trigger: "brief", affected: [{ stageId: "script", path: ["brief", "script"] }] },
     });
 
-    const res = await app.inject({ method: "GET", url: `${BASE}/staleness` });
     const status = await app.inject({ method: "GET", url: `${BASE}/status` });
-    await app.close();
+    expect(validateProductionAnswer("StatusAnswer", status.json())).toEqual([]);
+    const stages = status.json().data.stages as { stageId: string; state: string; stateReason?: string; stateReasonCode?: string; holds?: string[]; dependsOn: string[] }[];
+    const script = stages.find((s) => s.stageId === "script")!;
+    expect(script.state).toBe("stale");
+    expect(script.stateReason).toMatch(/"script" is stale: an upstream stage changed after it ran/);
+    // Every stage that reads the script waits for it, and is named.
+    const readers = stages.filter((s) => s.dependsOn.includes("script")).map((s) => s.stageId);
+    expect(readers).toContain("art-direction");
+    expect(script.holds).toEqual(readers);
+    expect(stages.filter((s) => s.stageId !== "script").every((s) => s.holds === undefined)).toBe(true);
+    const art = stages.find((s) => s.stageId === "art-direction")!;
+    expect(art.stateReasonCode).toBe("stale-upstream");
+    expect(art.stateReason).toMatch(/"art-direction" cannot run: "script" is stale: .*; run "script" again first/);
 
-    const body = res.json();
-    expect(body.ok).toBe(true);
-    expect(body.stale).toEqual(["script"]);
-    expect(body.staleCount).toBe(1);
-    expect(body.reasons.script).toMatch(/"script" is stale: an upstream stage changed after it ran/);
-    // Every stage that reads the script waits for it; the pipeline view says the same.
-    expect(body.affected).toContain("art-direction");
-    expect(body.holds.script).toEqual(body.affected);
-    const stages = status.json().data.stages as { stageId: string; state: string }[];
-    expect(stages.filter((s) => s.state === "stale").map((s) => s.stageId)).toEqual(body.stale);
+    const claim = await app.inject({ method: "POST", url: `${BASE}/stages/art-direction/claim`, payload: { dryRun: true, rerun: true } });
+    await app.close();
+    expect(claim.json().outcome).toMatchObject({ status: "blocked", reasonCode: "stale-upstream" });
   });
 
-  it("is empty for an episode nothing happened to", async () => {
+  it("names no stage held for an episode nothing happened to", async () => {
     const { app } = await appWithEpisode();
-    const res = await app.inject({ method: "GET", url: `${BASE}/staleness` });
+    const status = await app.inject({ method: "GET", url: `${BASE}/status` });
     await app.close();
-    expect(res.json()).toMatchObject({ ok: true, stale: [], affected: [], staleCount: 0, affectedCount: 0 });
+    const stages = status.json().data.stages as { holds?: string[]; stateReasonCode?: string; state: string }[];
+    expect(stages.some((s) => s.holds !== undefined || s.stateReasonCode === "stale-upstream" || s.state === "stale")).toBe(false);
   });
 });
 
