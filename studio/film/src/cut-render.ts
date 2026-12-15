@@ -313,7 +313,7 @@ export function cutStatus(root: string, ref: UnitRef): CutStatus {
   const timeline = stored.cut;
   const frames = cutDuration(timeline);
   const cut = {
-    exists: true, revision: timeline.revision, frames, seconds: frames / timeline.format.fps,
+    exists: true, revision: revisionOf(timeline) || null, frames, seconds: frames / timeline.format.fps,
     clips: timeline.tracks.reduce((count, track) => count + track.clips.length, 0), tracks: timeline.tracks.length,
   };
   const forFinal = resolveCut(root, ref, timeline, { quality: "final" });

@@ -75,13 +75,15 @@ export interface WriteCutOptions extends CutLockOptions {
 
 /**
  * The revision a writer names a stored cut by: its own when it is a whole
- * number from 1, else 0, as for no cut at all. A cut broken from outside may
+ * number from 1 that one more still counts, else 0, as for no cut at all. A cut broken from outside may
  * hold none, or a word; its status says `revision: null` (#249), and a writer
  * that read it guards its write with 0 (#250).
  */
 export function revisionOf(cut: CutTimeline | null | undefined): number {
   const revision: unknown = cut?.revision;
-  return typeof revision === "number" && Number.isInteger(revision) && revision >= 1 ? revision : 0;
+  // Below Number.MAX_SAFE_INTEGER: there, one more is the same number, and the
+  // guard of a write (`current + 1`, compared) stops guarding.
+  return typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 1 && revision < Number.MAX_SAFE_INTEGER ? revision : 0;
 }
 
 /** Check and write a cut. The caller holds the cut's lock. */
