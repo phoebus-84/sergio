@@ -202,51 +202,80 @@ function belowCursor(index: JournalIndex, unit: string, cursor: Cursor | undefin
   return index.below(cursor.id, cursor.offset ?? -1);
 }
 
-/** The millisecond an id was made in: its first ten characters after `evt_`. */
-const millisecondOf = (id: string) => id.slice(4, 14);
+/** Whether a line comes before another in a unit's order: by id, then by where it starts, highest first. */
+const higher = (a: ScannedLine, b: ScannedLine) => (a.id !== b.id ? a.id > b.id : a.offset > b.offset);
 
 /**
- * The `limit` highest events below `before` of a journal whose lines are not
- * kept, read from the end of its file backwards. Ids grow along a journal but
- * for writers in one millisecond, so the reading stops at the first line of a
- * millisecond older than the lowest kept.
+ * The `limit` highest events after the cursor of a journal whose lines are
+ * not kept, read from its file. Its ids are not taken to grow along the file
+ * (a journal merged by git, ADR-0045, or written by clocks that disagree):
+ * its blocks are read highest first by their highest id, those whose ids are
+ * all above the cursor not at all, and the reading stops at the first block
+ * whose ids are all below the lowest kept, once the page is full.
  */
 async function topFromFile(reader: JournalReader, index: JournalIndex, unit: string, limit: number, cursor: Cursor | undefined) {
   const lines: ScannedLine[] = [];
   let more = false;
-  for await (const line of reader.backwards(index, index.startBelow(cursor?.id, true))) {
-    const { id } = line;
-    if (!afterCursor(id, unit, line.offset, cursor)) continue;
-    const lowest = lines.at(-1)?.id;
-    if (lines.length >= limit && lowest !== undefined) {
-      if (millisecondOf(id) < millisecondOf(lowest)) {
+  const blocks = index.blocks()
+    .filter((block) => !cursor || block.min <= cursor.id)
+    .sort((a, b) => (a.max !== b.max ? (a.max < b.max ? 1 : -1) : b.start - a.start));
+  let next = 0;
+  for (; next < blocks.length; next += 1) {
+    const block = blocks[next]!;
+    if (lines.length >= limit && block.max < lines.at(-1)!.id) break;
+    for await (const line of reader.block(index, block)) {
+      if (!afterCursor(line.id, unit, line.offset, cursor)) continue;
+      let at = lines.length;
+      while (at > 0 && higher(line, lines[at - 1]!)) at -= 1;
+      if (at >= limit) {
+        if (!more && line.event()) more = true;
+        continue;
+      }
+      lines.splice(at, 0, line);
+      if (lines.length > limit) {
+        lines.pop();
+        more = true;
+      }
+    }
+  }
+  // The blocks left: whether one of them holds an event after the cursor.
+  for (; !more && next < blocks.length; next += 1) {
+    const block = blocks[next]!;
+    // Its lowest id is an event's, and below the cursor's: it is one.
+    if (!cursor || block.min < cursor.id) {
+      more = true;
+      break;
+    }
+    for await (const line of reader.block(index, block)) {
+      if (afterCursor(line.id, unit, line.offset, cursor) && line.event()) {
         more = true;
         break;
       }
-      if (id <= lowest) {
-        more = true;
-        continue;
-      }
-    }
-    let at = lines.length;
-    while (at > 0 && lines[at - 1]!.id < id) at -= 1;
-    lines.splice(at, 0, line);
-    if (lines.length > limit) {
-      lines.pop();
-      more = true;
     }
   }
   return { lines, more };
 }
 
-/** A page of a unit's journal whose lines are not kept, read from the end of its file backwards. */
+/**
+ * A page of a unit's journal whose lines are not kept, read from its file
+ * backwards: from the cursor's line, which is read first to know it is the
+ * event the cursor names, or, for a cursor that is an id alone, from the
+ * last line with that id; from the end with none.
+ */
 async function unitPageFromFile(reader: JournalReader, index: JournalIndex, limit: number, cursor: Cursor | undefined, type: string | undefined) {
   let found = cursor === undefined;
+  let from: number | undefined;
+  if (cursor?.offset !== undefined) {
+    const line = await reader.lineAt(index, cursor.offset);
+    if (!line || line.id !== cursor.id || !line.event()) return { found: false, events: [], older: false };
+    found = true;
+    from = cursor.offset;
+  }
   const events: JournalLine[] = [];
   let older = false;
-  for await (const line of reader.backwards(index, cursor === undefined ? undefined : index.startBelow(cursor.id, true))) {
+  for await (const line of reader.backwards(index, from)) {
     if (!found) {
-      found = line.id === cursor!.id && (cursor!.offset === undefined || line.offset === cursor!.offset) && line.event() !== null;
+      found = line.id === cursor!.id && line.event() !== null;
       continue;
     }
     const event = line.event();
@@ -414,12 +443,14 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     while (page.length < limit && heads.size > 0) {
       const head = heads.pop();
       const { unit, at } = head;
-      page.push(head);
-      read[unit]!.taken += 1;
+      const source = read[unit]!;
+      // A line read from a file whose head names an id and that is no event after all is not one: passed over.
+      if (!source.lines || source.lines[at]!.event()) page.push(head);
+      source.taken += 1;
       headOf(unit, at + 1);
     }
     const remaining = read.some((source) =>
-      source.lines ? source.taken < source.lines.length || source.more : source.taken < source.below!);
+      source.lines ? source.more || source.lines.slice(source.taken).some((line) => line.event()) : source.taken < source.below!);
 
     // Read each unit's lines of the page together.
     const events = new Map<string, JournalEvent>();

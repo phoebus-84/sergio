@@ -6,8 +6,9 @@
 // units with thousands of lines each. This keeps, for each journal read:
 //
 // - its summary, always: what says the file is the same one, how far it was
-//   read, how many events and how many lines that are no event it holds. A
-//   few hundred bytes a journal, whatever its length.
+//   read, how many events and how many lines that are no event it holds, and
+//   its blocks (below). A few hundred bytes a journal, and some 2 KB for each
+//   megabyte of it.
 // - a table of its lines, while the bound allows: where each event's line is
 //   in the file, its id and its kind, so that a page reads its own lines alone.
 //
@@ -27,11 +28,15 @@
 // When a table would pass it, the tables not read for `idleMs` are dropped,
 // the least recently read first; the tables read since are never dropped for
 // another, so a film read again and again keeps those it holds. A journal
-// whose table does not fit keeps its summary only, and its pages are read
-// from its file backwards, as far as the page goes, from the mark (the first
-// event of every 64 KiB, kept with the summary) past the page's cursor: a read
-// of a film over the bound costs its pages, never the reading of its journals
-// whole again. A line met so is parsed and held to its schema only when the
+// whose table does not fit keeps its summary only, with its blocks (some 64
+// KiB of lines each, with the lowest and the highest id of their events), and
+// its pages are read from its file: a unit's backwards from the cursor's
+// line; a film's from the blocks whose ids may be on the page, highest
+// first. Ids are not taken to grow along a file (a journal merged by git,
+// ADR-0045, holds blocks of lines in any order): a block is skipped only on
+// its ids. A read of a film over the bound costs its pages, never the reading
+// of its journals whole again; a journal much out of order costs the blocks
+// its ids are spread over. A line met so is parsed and held to its schema only when the
 // page takes it. A table is made for it once it fits.
 //
 // A line is an event when it parses and journal-event.schema.json takes it
@@ -214,6 +219,14 @@ class LineTable {
   }
 }
 
+/** A part of a journal: the events whose lines start from `start` to before `end`, their ids from `min` to `max`. */
+export interface JournalBlock {
+  start: number;
+  end: number;
+  min: string;
+  max: string;
+}
+
 /** One journal: its summary, and its lines while the bound allows. */
 export class JournalIndex {
   key: FileKey;
@@ -232,12 +245,16 @@ export class JournalIndex {
   /** What its lines cost when they were last kept: what keeping them again would cost. */
   cost = 0;
   /**
-   * The first event of each SCAN_BYTES of the file: where its line starts and
-   * its id. Where a reading backwards for a page starts: a few hundred bytes
-   * for a megabyte of journal.
+   * The file in blocks of some SCAN_BYTES: where each starts (the line of the
+   * first event at or past each SCAN_BYTES), and the lowest and the highest
+   * id of the events whose lines start in it. What a page of a journal whose
+   * lines are not kept is read from: some 2 KB for a megabyte of journal.
+   * The ids are not taken to grow along the file: a journal merged by git
+   * (ADR-0045) or written by clocks that disagree holds blocks of lines in
+   * any order, and a block is read when its ids may be on the page.
    */
-  marks: { offsets: number[]; ids: string[] } = { offsets: [], ids: [] };
-  /** The offset from which the next event is a mark. */
+  marks: { offsets: number[]; mins: string[]; maxes: string[] } = { offsets: [], mins: [], maxes: [] };
+  /** The offset from which the next event starts a block. */
   nextMark = 0;
   used = 0;
 
@@ -245,23 +262,10 @@ export class JournalIndex {
     this.key = key;
   }
 
-  /**
-   * Where a reading backwards for the events below `id` (or at it, with
-   * `orAt`) may start: the end of the file, or the mark past the first whose
-   * id is not below it (above it). Ids grow along a journal, but for writers
-   * in one millisecond: the mark past leaves a block for them.
-   */
-  startBelow(id: string | undefined, orAt = false): number {
-    const { offsets, ids } = this.marks;
-    if (id === undefined) return this.key.size;
-    let lo = 0;
-    let hi = ids.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (ids[mid]! < id || (orAt && ids[mid] === id)) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo + 1 < offsets.length ? offsets[lo + 1]! : this.key.size;
+  /** Its blocks, in the order of the file: where each starts and ends, and its lowest and highest id. */
+  blocks(): JournalBlock[] {
+    const { offsets, mins, maxes } = this.marks;
+    return offsets.map((start, i) => ({ start, end: offsets[i + 1] ?? this.key.size, min: mins[i]!, max: maxes[i]! }));
   }
 
   /** Whether its lines are kept: else a page of it is read from the file backwards. */
@@ -641,10 +645,18 @@ export class JournalReader {
     }
     index.count += 1;
     index.table?.add(read.id, start, to - from, read.type);
-    if (start >= index.nextMark && !last) {
-      index.marks.offsets.push(start);
-      index.marks.ids.push(read.id);
+    const { marks } = index;
+    if (start >= index.nextMark) {
+      marks.offsets.push(start);
+      marks.mins.push(read.id);
+      marks.maxes.push(read.id);
       index.nextMark = (Math.floor(start / SCAN_BYTES) + 1) * SCAN_BYTES;
+    } else {
+      // A last line with no end of line read again, whole, once the file grew,
+      // is met twice: the bounds stay the same.
+      const block = marks.offsets.length - 1;
+      if (read.id < marks.mins[block]!) marks.mins[block] = read.id;
+      if (read.id > marks.maxes[block]!) marks.maxes[block] = read.id;
     }
     return true;
   }
@@ -704,6 +716,79 @@ export class JournalReader {
         out.push(event);
       }
       return out;
+    } finally {
+      await handle.close();
+    }
+  }
+
+  /** The events of a block of a journal, from its last line back to its first: the block read in one go. */
+  async *block(index: JournalIndex, block: JournalBlock): AsyncGenerator<ScannedLine> {
+    const length = Math.min(block.end, index.key.size) - block.start;
+    if (length <= 0) return;
+    let handle;
+    try {
+      handle = await open(index.file, "r");
+    } catch (error) {
+      throw new JournalUnreadable(reasonOf(error));
+    }
+    let chunk: Buffer;
+    try {
+      const buffer = Buffer.alloc(length);
+      let bytesRead: number;
+      try {
+        ({ bytesRead } = await handle.read(buffer, 0, length, block.start));
+      } catch (error) {
+        throw new JournalUnreadable(reasonOf(error));
+      }
+      this.bytesRead += bytesRead;
+      chunk = buffer.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+    for (let to = chunk.length; to > 0;) {
+      const at = chunk.lastIndexOf(NEWLINE, to - 1);
+      const line = scanned(chunk, at + 1, to, block.start + at + 1);
+      if (line) yield line;
+      to = at;
+    }
+  }
+
+  /**
+   * The event whose line starts at `offset` of a journal, read from the file;
+   * null when no line starts there or it is no event.
+   */
+  async lineAt(index: JournalIndex, offset: number): Promise<ScannedLine | null> {
+    if (offset < 0 || offset >= index.key.size) return null;
+    let handle;
+    try {
+      handle = await open(index.file, "r");
+    } catch (error) {
+      throw new JournalUnreadable(reasonOf(error));
+    }
+    try {
+      const from = Math.max(0, offset - 1);
+      const parts: Buffer[] = [];
+      for (let position = from; position < index.key.size;) {
+        const buffer = Buffer.alloc(Math.min(SCAN_BYTES, index.key.size - position));
+        let bytesRead: number;
+        try {
+          ({ bytesRead } = await handle.read(buffer, 0, buffer.length, position));
+        } catch (error) {
+          throw new JournalUnreadable(reasonOf(error));
+        }
+        this.bytesRead += bytesRead;
+        if (bytesRead === 0) break;
+        const read = buffer.subarray(0, bytesRead);
+        parts.push(read);
+        position += bytesRead;
+        if (read.indexOf(NEWLINE, parts.length === 1 && offset > 0 ? 1 : 0) !== -1) break;
+      }
+      const bytes = Buffer.concat(parts);
+      // A line starts there: at the file's start, or after an end of line.
+      if (offset > 0 && bytes[0] !== NEWLINE) return null;
+      const head = offset - from;
+      const end = bytes.indexOf(NEWLINE, head);
+      return scanned(bytes, head, end === -1 ? bytes.length : end, offset);
     } finally {
       await handle.close();
     }

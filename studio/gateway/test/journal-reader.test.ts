@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
-import { appendFile, mkdtemp, open, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, open, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appendJournalEvent, buildJournalEvent } from "@studio/contracts/src/journal.mjs";
@@ -229,5 +229,113 @@ describe("what the reader holds to (#228)", () => {
     });
     await writeFile(file, `${other.join("\n")}\n`);
     await expect(reader.events(index, [0, 1])).rejects.toThrow(/changed while it was read/);
+  });
+});
+
+describe("a journal whose lines are not in the order of their ids, over the reader's bound (#228)", () => {
+  // Journals are merged with git's union merge (ADR-0045): two branches'
+  // blocks of lines can sit in either order, and writers' clocks disagree.
+  // Whatever the order of a journal's lines, the pages of a reader that keeps
+  // none of them are those of one that keeps them all, entry for entry, on
+  // both routes, at any limit.
+  const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  const encode = (value: number, length: number) => {
+    let out = "";
+    for (let i = 0; i < length; i += 1) {
+      out = CROCKFORD[value % 32]! + out;
+      value = Math.floor(value / 32);
+    }
+    return out;
+  };
+  const BASE = Date.UTC(2026, 0, 1);
+  /** An id of a millisecond after BASE, with `n` for its random part. */
+  const idOf = (ms: number, n: number) => `evt_${encode(BASE + ms, 10)}${encode(n, 16)}`;
+  type Spec = Array<[number, number]>;
+  const range = (count: number, ms: (i: number) => number, n: (i: number) => number): Spec =>
+    Array.from({ length: count }, (_, i) => [ms(i), n(i)] as [number, number]);
+  const pad = "p".repeat(300);
+
+  /** Each unit's lines, by the ids they carry, in the order of the file. */
+  const shapes: Record<string, Spec> = {
+    // The film's journal: in order.
+    film: range(300, (i) => i * 10, (i) => i),
+    // Two blocks swapped: the newer branch's lines first, the older's appended after.
+    scene: [...range(400, (i) => 100_000 + i, (i) => i), ...range(400, (i) => 50_000 + i, (i) => i)],
+    // Two branches interleaved by blocks of 40, their times overlapping.
+    "010-interleaved": Array.from({ length: 10 }, (_, b) => range(40, (i) => (b % 2 === 0 ? 20_000 : 20_003) + (b >> 1) * 400 + i * 10, (i) => b * 100 + i)).flat(),
+    // In order, and one stray line, older than all, at the end.
+    "020-stray": [...range(500, (i) => 30_000 + i, (i) => i), [1, 0]],
+    // One millisecond for all: a swap told by the ids' random part alone.
+    "030-same-ms": [...range(300, () => 70_000, (i) => 1000 + i), ...range(300, () => 70_000, (i) => i)],
+    // In order.
+    "040-plain": range(300, (i) => 60_000 + i * 3, (i) => i),
+  };
+
+  async function film() {
+    const { createFilm, createScene, createShot } = await import("@studio/film");
+    const root = await mkdtemp(join(tmpdir(), "gw-journal-order-"));
+    roots.push(root);
+    createFilm(root, { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
+    createScene(root, { film: "tide", slug: "010-shore", title: "The shore" });
+    const folders: Record<string, { dir: string; ref: { channel: string; series: string; episode: string } }> = {
+      film: { dir: join(root, "tide"), ref: { channel: "tide", series: "_", episode: "_" } },
+      scene: { dir: join(root, "tide", "scenes", "010-shore"), ref: { channel: "tide", series: "010-shore", episode: "_" } },
+    };
+    for (const shot of Object.keys(shapes).filter((name) => /^\d/.test(name))) {
+      createShot(root, { film: "tide", scene: "010-shore", slug: shot, title: shot, source: "generated" });
+      folders[shot] = { dir: join(root, "tide", "scenes", "010-shore", "shots", shot), ref: { channel: "tide", series: "010-shore", episode: shot } };
+    }
+    for (const [name, spec] of Object.entries(shapes)) {
+      const { dir, ref } = folders[name]!;
+      const lines = spec.map(([ms, n], i) => {
+        const type = i % 3 === 0 ? "approval-granted" : "approval-requested";
+        const event = buildJournalEvent({ type, actor: "runtime", episode: ref, data: { stageId: "plan", note: `${name}-${i}-${pad}` } });
+        return JSON.stringify({ ...event, id: idOf(ms, n) });
+      });
+      await mkdir(join(dir, "journal"), { recursive: true });
+      await writeFile(join(dir, "journal", "events.jsonl"), `${lines.join("\n")}\n`);
+    }
+    return { root, folders };
+  }
+
+  it("pages the film and each unit as a reader that keeps every line does", async () => {
+    const Fastify = (await import("fastify")).default;
+    const { registerJournalRoutes } = await import("../src/routes/journal.js");
+    const { root, folders } = await film();
+    const bounded = new JournalReader({ maxBytes: 1 });
+    const apps = await Promise.all([bounded, new JournalReader()].map(async (reader) => {
+      const app = Fastify();
+      registerJournalRoutes(app, { root, reader });
+      await app.ready();
+      return app;
+    }));
+    const get = async (app: (typeof apps)[number], url: string) => {
+      const response = await app.inject({ method: "GET", url });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json() as { entries?: Array<{ unit: string; event: { id: string } }>; events?: Array<{ id: string }>; earlier: string | null };
+    };
+    /** Every page from the newest, both readers side by side; what the bounded one said. */
+    const walk = async (url: string, limit: number) => {
+      const said: string[] = [];
+      let cursor = "";
+      for (;;) {
+        const [a, b] = [await get(apps[0]!, `${url}limit=${limit}${cursor}`), await get(apps[1]!, `${url}limit=${limit}${cursor}`)];
+        expect(a).toEqual(b);
+        said.push(...(a.entries?.map((e) => `${e.unit} ${e.event.id}`) ?? a.events!.map((e) => e.id)));
+        if (!a.earlier) return said;
+        cursor = `&before=${encodeURIComponent(a.earlier)}`;
+      }
+    };
+    const total = Object.values(shapes).reduce((sum, spec) => sum + spec.length, 0);
+    for (const limit of [7, 50, 200]) expect(await walk("/api/films/tide/journal?", limit)).toHaveLength(total);
+    for (const [name, spec] of Object.entries(shapes)) {
+      const { ref } = folders[name]!;
+      const url = `/api/channels/${ref.channel}/series/${ref.series}/episodes/${ref.episode}/journal?`;
+      for (const limit of [7, 200]) expect(await walk(url, limit)).toHaveLength(spec.length);
+      expect(await walk(`${url}type=approval-granted&`, 50)).toHaveLength(Math.ceil(spec.length / 3));
+    }
+    // The bounded reader kept no line: it answered every page from the files.
+    expect(bounded.indexedJournals).toBe(0);
+    await Promise.all(apps.map((app) => app.close()));
   });
 });

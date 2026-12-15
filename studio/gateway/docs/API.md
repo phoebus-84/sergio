@@ -548,8 +548,13 @@ while its device, inode, size, mtime and ctime are unchanged; what was
 appended is read on its own, and a page reads its own lines alone. The
 gateway keeps the lines of its journals (31 bytes a line, 35 where ids are
 out of the order of the lines) up to 128 MiB, some 4.3 million lines; a
-journal past that bound keeps a summary of a few hundred bytes, and its pages
-are read from its file backwards, as far as the page goes. A film read
+journal past that bound keeps a summary (a few hundred bytes, and some 2 KB
+a megabyte of journal: where each block of some 64 KiB of lines starts, with
+the lowest and the highest id in it), and its pages are read from its file:
+a unit's backwards from the cursor's line, a film's from the blocks whose ids
+may be on the page. The pages are the same whatever the order of a journal's
+lines (one merged by git holds two branches' lines in blocks, ADR-0045); one
+whose ids are spread across its blocks costs more of them a page. A film read
 again is never read whole again: the lines kept are not dropped for another
 journal before they were left unread for a minute.
 
