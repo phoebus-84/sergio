@@ -1,0 +1,15 @@
+[
+  {"name": "a limit of nothing, which is not everything", "definition": "JournalQuery", "base": 1, "code": "minimum", "patch": [{"op": "replace", "path": "/limit", "value": 0}]},
+  {"name": "a limit past the bound", "definition": "FilmJournalQuery", "base": 1, "code": "maximum", "patch": [{"op": "replace", "path": "/limit", "value": 201}]},
+  {"name": "a cursor that is no event id", "definition": "FilmJournalQuery", "base": 1, "code": "pattern", "patch": [{"op": "replace", "path": "/before", "value": "01KCAW2Q000000000000000002"}]},
+  {"name": "a query with a field the route does not take", "definition": "FilmJournalQuery", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/type", "value": "cut-changed"}]},
+  {"name": "a unit's page that does not say what it could not read", "definition": "UnitJournal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/malformed"}]},
+  {"name": "a unit's page with a line no event", "definition": "UnitJournal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/events/0/id"}]},
+  {"name": "a film's page whose entry says no unit", "definition": "FilmJournal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/entries/0/unit"}]},
+  {"name": "a film's page that does not say what it could not read", "definition": "FilmJournal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/unread"}]},
+  {"name": "an unread unit with no reason", "definition": "FilmJournal", "base": 0, "code": "minLength", "patch": [{"op": "replace", "path": "/unread/0/reason", "value": ""}]},
+  {"name": "a unit of a level there is not", "definition": "FilmJournalEntry", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/level", "value": "act"}]},
+  {"name": "an undo that is a route of its own", "definition": "Undo", "base": 0, "code": "oneOf", "patch": [{"op": "replace", "path": "/kind", "value": "undo"}]},
+  {"name": "an undo of a take with no guard", "definition": "Undo", "base": 1, "code": "oneOf", "patch": [{"op": "remove", "path": "/body/expected"}]},
+  {"name": "a refusal of a code the route does not give", "definition": "JournalRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "NOT_FOUND"}]}
+]
