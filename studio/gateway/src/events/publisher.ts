@@ -14,10 +14,11 @@
 //
 // When the gateway starts, the server has the publisher read every unit that
 // keeps a journal once (`prime`), publishing nothing: that is the state the
-// first change is compared to. A unit it did not find then, one made since,
-// has nothing to compare with when it is first read: that reading publishes
-// each of its stages, from `unknown` (#236). Before `prime` is called (a
-// publisher a test makes) the first reading of any unit publishes nothing.
+// first change is compared to. From then on a unit read for the first time
+// outside priming says each of its stages, from `unknown` (#236): one made
+// since the start, one whose journal was made since, and one that changed
+// before priming reached it or whose priming read failed. Before `prime` is
+// called (a publisher a test makes) the first reading of a unit says nothing.
 // A unit is read once at a time: a reading asked while one runs follows it.
 //
 // A claim that lapses writes nothing in the journal, so no file event wakes
@@ -98,8 +99,8 @@ const AFTER_EXPIRY_MS = 50;
 
 /** A unit's reading in progress: what it was asked as, and the one asked while it runs. */
 interface ReadingSlot {
-  current: { pipeline?: string };
-  again: { pipeline?: string } | null;
+  current: { pipeline?: string; quiet: boolean };
+  again: { pipeline?: string; quiet: boolean } | null;
   done: Promise<void>;
 }
 
@@ -112,8 +113,8 @@ export class EventPublisher {
   private knownStages = new Map<string, StageState[]>();
   private watched = new Map<string, { ref: EpisodeRef; pipeline?: string; touched: number }>();
   private interval: ReturnType<typeof setInterval> | null = null;
-  /** The units there were when `prime` was called; null before. */
-  private primed: Set<string> | null = null;
+  /** Whether `prime` was called: from then on, a unit read for the first time outside priming says its stages. */
+  private priming = false;
   /** By unit: the reading in progress, and whether another was asked while it ran (one at a time, coalesced). */
   private reading = new Map<string, ReadingSlot>();
   /** By unit: the timer that reads it again when its earliest live claim runs out. */
@@ -157,12 +158,14 @@ export class EventPublisher {
    * are first read, and that reading says their stages.
    */
   async prime(units: EpisodeRef[], pipelineOf?: (ref: EpisodeRef) => Promise<string | undefined>): Promise<void> {
-    const keys = units.map((ref) => `${ref.channel}/${ref.series}/${ref.episode}`);
-    this.primed = new Set([...(this.primed ?? []), ...keys]);
+    this.priming = true;
     for (const ref of units) {
       if (this.stopped) return;
       const pipeline = pipelineOf ? await pipelineOf(ref).catch(() => undefined) : undefined;
-      await this.pollStatus(ref, pipeline);
+      // Quiet: a unit no reading has kept yet is kept as it is now. A unit
+      // read in the meantime (a change came first) is compared as usual, and
+      // one whose reading fails stays unread, so its next reading says it.
+      await this.pollStatus(ref, pipeline, true);
     }
   }
 
@@ -192,15 +195,19 @@ export class EventPublisher {
    * reading asked while one runs is run once after it, whatever number were
    * asked, and every caller is answered when that one is done. Two readings
    * side by side could say one transition twice, or keep the older reading.
+   * `quiet` is priming's: it is kept only when every reading asked was quiet.
    */
-  private pollStatus(target: EpisodeRef, pipeline?: string): Promise<void> {
+  private pollStatus(target: EpisodeRef, pipeline?: string, quiet = false): Promise<void> {
     const key = `${target.channel}/${target.series}/${target.episode}`;
     const running = this.reading.get(key);
     if (running) {
-      running.again = { pipeline: pipeline ?? running.again?.pipeline };
+      // A change asked about during priming's first reading may be in what
+      // that reading reads: it is not kept in silence then.
+      if (!quiet) running.current.quiet = false;
+      running.again = { pipeline: pipeline ?? running.again?.pipeline, quiet: (running.again?.quiet ?? true) && quiet };
       return running.done;
     }
-    const slot: ReadingSlot = { current: { pipeline }, again: null, done: Promise.resolve() };
+    const slot: ReadingSlot = { current: { pipeline, quiet }, again: null, done: Promise.resolve() };
     slot.done = (async () => {
       for (;;) {
         await this.readOnce(target, slot.current);
@@ -214,8 +221,8 @@ export class EventPublisher {
     return slot.done;
   }
 
-  /** One reading, and what moved since the last. */
-  private async readOnce(target: EpisodeRef, asked: { pipeline?: string }): Promise<void> {
+  /** One reading; `asked.quiet` is looked at once the status is read, as a poll may clear it meanwhile. */
+  private async readOnce(target: EpisodeRef, asked: { pipeline?: string; quiet: boolean }): Promise<void> {
     const pipeline = asked.pipeline;
     try {
       const result = await this.readStatus(target, pipeline ?? DEFAULT_PIPELINE);
@@ -229,9 +236,12 @@ export class EventPublisher {
       }));
       const key = `${target.channel}/${target.series}/${target.episode}`;
       const previous = this.knownStages.get(key);
-      // Nothing read of it before: a unit new to the gateway says its stages,
-      // one that was there when it started (or any, before `prime`) says nothing.
-      const announce = previous !== undefined || (this.primed !== null && !this.primed.has(key));
+      // Nothing read of it before: once the gateway has begun priming, a unit
+      // read for the first time outside priming says its stages (a unit made
+      // since the start, or one changed before priming reached it: saying
+      // too much beats saying nothing). Priming's own first reading, and any
+      // before `prime`, says nothing.
+      const announce = previous !== undefined || (this.priming && !asked.quiet);
 
       if (announce) {
         // Detect transitions

@@ -130,6 +130,48 @@ describe("a stage's event", () => {
     }
   });
 
+  it("says the first change of a unit whose priming read had not come yet", async () => {
+    const root = library("tide", "reef");
+    const tide = filmUnit("tide");
+    const reef = filmUnit("reef");
+    const { bus, seen } = capture();
+    const publisher = new EventPublisher({ bus, libraryRoot: root, operatorKey: null });
+    // Priming reads tide, then waits on reef's pipeline: reef is not read yet.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let asked!: () => void;
+    const reached = new Promise<void>((resolve) => { asked = resolve; });
+    const priming = publisher.prime([tide, reef], async (ref) => {
+      if (ref.channel === "reef") { asked(); await held; }
+      return "film-project";
+    });
+    await reached;
+
+    await start(root, reef, "development");
+    await publisher.pollForEpisode(reef, "film-project");
+    expect(seen.find((e) => e.type === "stage.started")).toMatchObject({ data: { unit: "reef/_/_", stageId: "development", previousState: "unknown" } });
+
+    release();
+    await priming;
+    // The priming read that comes after compares with what was read: nothing new.
+    const after = seen.length;
+    await publisher.pollForEpisode(reef, "film-project");
+    expect(seen.length).toBe(after);
+  });
+
+  it("says the first reading of a unit whose priming read failed", async () => {
+    const root = library("tide");
+    const tide = filmUnit("tide");
+    const { bus, seen } = capture();
+    const publisher = new EventPublisher({ bus, libraryRoot: root, operatorKey: null });
+    // A pipeline there is not: the priming read fails, and tide is not primed.
+    await publisher.prime([tide], async () => "no-such-pipeline");
+    expect(seen).toEqual([]);
+    await start(root, tide, "development");
+    await publisher.pollForEpisode(tide, "film-project");
+    expect(seen.find((e) => e.type === "stage.started")).toMatchObject({ data: { unit: "tide/_/_", previousState: "unknown" } });
+  });
+
   it("reads one unit once at a time: a poll asked during a reading runs once after it", async () => {
     const tide = filmUnit("tide");
     const { bus, seen } = capture();
@@ -163,5 +205,27 @@ describe("a stage's event", () => {
     expect(readings).toHaveLength(3);
     expect(most).toBe(1);
     expect(seen.map((e) => e.type)).toEqual(["stage.started"]);
+  });
+
+  it("does not keep in silence a priming reading that a change was asked about during", async () => {
+    const tide = filmUnit("tide");
+    const { bus, seen } = capture();
+    const readings: ((state: string) => void)[] = [];
+    const publisher = new EventPublisher({
+      bus, libraryRoot: "unused", operatorKey: null,
+      readStatus: async () => {
+        const state = await new Promise<string>((resolve) => readings.push(resolve));
+        return { ok: true, value: { stages: [{ stageId: "development", state, lease: { state: "none" } }] } } as never;
+      },
+    });
+    const priming = publisher.prime([tide]);
+    await expect.poll(() => readings.length).toBe(1);
+    // The stage moved, and its journal's change is heard while priming reads it.
+    const poll = publisher.pollForEpisode(tide);
+    readings[0]!("running");
+    await expect.poll(() => readings.length).toBe(2);
+    readings[1]!("running");
+    await Promise.all([priming, poll]);
+    expect(seen.map((e) => [e.type, e.data.previousState])).toEqual([["stage.started", "unknown"]]);
   });
 });
