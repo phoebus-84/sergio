@@ -311,6 +311,17 @@ tree's `rendering` (#201; they were `?`, `final` and the empty string): all
 three null, never some. A lease written with less than a unit's key, a
 quality and a start is read the same way.
 
+An edit of the cut (`PUT …/cut`, `POST …/cut/assemble`) and a change of the
+manifest or the control (`PUT …/manifest`, `PUT …/control`) that changed a
+value append a line to the unit's journal once made (#229, ADR-0070):
+`cut-changed` (`change`, `edit` or `assemble`; `revision` and
+`previousRevision`; how many `clips` and `tracks`) or `manifest-changed`
+(`document`, `manifest` or `control`; the `keys` that changed), each with
+`origin`, `human` for the operator's key and `agent` for the gateway's token.
+The cut before is not kept: nothing puts it back. A line that cannot be
+appended is said in the gateway's log; the change stands and its answer is
+the same.
+
 The cut's routes answer as `film-cut.schema.json` says (#190), each named in
 `FILM_CUT_ROUTES` of `@studio/contracts/src/film-cut.mjs`: `GET` and `PUT
 …/cut` `CutAnswer`, `{ unit, level, cut, exists, hash, status }` (`cut` as
@@ -328,6 +339,17 @@ At each level (`/api/channels/:channel`, `…/series/:series`,
 `…/episodes/:episode`), `{level}/files` lists, creates, writes and deletes
 files, and `{level}/revisions` keeps each file's earlier contents, under the
 file's path as resolved inside the level, however it was spelled.
+
+When the level is a unit's folder (an episode; a film or a scene through the
+channel's and the series' routes; a shot), each change made through these
+routes and `…/file/*` appends a `file-changed` line to that unit's journal
+(#229, ADR-0070): `change` (`created`, `written`, `uploaded`, `moved`,
+`deleted`, `restored`), `path` from the unit's folder, `kind`, `to` for a
+move, `revision` when a text was written, `previous` (the id of the earlier
+content kept, which `{level}/revisions/restore` takes; null when none was),
+`restored`, and `origin`. A channel's and a series' own files have no
+journal. The line never fails the change: one that cannot be appended is
+said in the gateway's log.
 
 Each answer below, and an episode's assets', is a definition of
 `level-files.schema.json`, named for its route in `LEVEL_FILES_ROUTES` of

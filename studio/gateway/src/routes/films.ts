@@ -32,6 +32,7 @@ import {
 import { EventBus, createEvent } from "../events/bus.js";
 import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer } from "../contracts/types.js";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
+import { journalEdit, originOf } from "../journal/edits.js";
 
 interface FilmRouteOptions {
   root: string;
@@ -103,6 +104,24 @@ function treeForBrowser(tree: FilmTree) {
     scenes: tree.scenes.map((scene: SceneNode) => ({ ...withUrls(scene), shots: scene.shots.map((shot: ShotNode) => withUrls(shot)) })),
     next: nextSteps(tree),
   };
+}
+
+/** A document read as a mapping: anything else is an empty one. */
+function mappingOf(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/**
+ * The top-level keys whose value differs between two readings of a document,
+ * added and removed ones included, in name order: what a `manifest-changed`
+ * line names (#229). Values are compared as JSON.
+ */
+function changedKeys(before: unknown, after: unknown): string[] {
+  const a = mappingOf(before);
+  const b = mappingOf(after);
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+    .filter((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]))
+    .sort();
 }
 
 /** One render the gateway started and has not seen finish. */
@@ -290,6 +309,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       // a body with nothing to set read it as a manifest missing, 200.
       existingUnitDir(root, ref);
       const body = (request.body ?? {}) as { set?: Record<string, unknown>; order?: string[] };
+      const before = readManifest<Record<string, unknown>>(root, ref).manifest;
       if (body.set && Object.keys(body.set).length > 0) {
         for (const key of ["slug", "kind", "apiVersion"]) {
           if (key in body.set) return reply.status(400).send({ error: "bad-input", message: `"${key}" is what the unit is: it is not changed` });
@@ -304,6 +324,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         });
       }
       if (Array.isArray(body.order)) setOrder(root, ref, body.order);
+      const keys = changedKeys(before, readManifest<Record<string, unknown>>(root, ref).manifest);
+      if (keys.length > 0) await journalEdit(root, ref, { type: "manifest-changed", data: { document: "manifest", keys, origin: originOf(request) } }, request.log);
       publish("unit.manifest-changed", ref, {});
       return manifestView(ref);
     } catch (error) {
@@ -366,6 +388,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       } catch { /* written new */ }
       // An empty or absent file has no mapping to set a key in: start one.
       const document = source.trim() ? parseDocument(source) : new Document({});
+      const before = mappingOf(document.toJS());
       for (const [key, value] of Object.entries(body)) {
         if (!(CONTROL_KEYS[level] as readonly string[]).includes(key)) {
           return reply.status(400).send({ error: "bad-input", message: `a ${level} declares ${CONTROL_KEYS[level].join(", ")}; not "${key}"` });
@@ -375,6 +398,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         else return reply.status(400).send({ error: "bad-input", message: `"${String(value)}" is not a pipeline id` });
       }
       writeFileSync(file, document.toString());
+      const keys = changedKeys(before, mappingOf(document.toJS()));
+      if (keys.length > 0) await journalEdit(root, ref, { type: "manifest-changed", data: { document: "control", keys, origin: originOf(request) } }, request.log);
       publish("unit.control-changed", ref, {});
       return controlView(ref);
     } catch (error) {
@@ -383,6 +408,24 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   });
 
   // ── A unit's cut ───────────────────────────────────────────────────────
+
+  /**
+   * The cut just written, journaled (#229, ADR-0070): how, the revision
+   * before and after, its clips and tracks, and whose credential asked. The
+   * cut before is not kept, so nothing here can put it back.
+   */
+  const journalCut = (request: FastifyRequest, ref: UnitRef, change: "edit" | "assemble", cut: CutTimeline) =>
+    journalEdit(root, ref, {
+      type: "cut-changed",
+      data: {
+        change,
+        revision: cut.revision,
+        previousRevision: cut.revision - 1,
+        clips: cut.tracks.reduce((count, track) => count + track.clips.length, 0),
+        tracks: cut.tracks.length,
+        origin: originOf(request),
+      },
+    }, request.log);
 
   /** A unit's cut as its routes answer it: CutAnswer in film-cut.schema.json (#190). */
   const cutView = (ref: UnitRef): CutAnswer => {
@@ -422,6 +465,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       if (Array.isArray(body.ops)) written = editCut(root, ref, body.ops, { editor: "person", expectedRevision: body.expectedRevision }).cut;
       else if (body.cut) written = writeCut(root, ref, body.cut, { expectedRevision: body.expectedRevision });
       else return reply.status(400).send({ error: "bad-input", message: "give cut or ops" });
+      await journalCut(request, ref, "edit", written);
       publish("cut.changed", ref, { by: "person", revision: written.revision, previousRevision: body.expectedRevision });
       return cutView(ref);
     } catch (error) {
@@ -443,6 +487,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         return reply.status(400).send({ error: "bad-input", message: `the assemble's body is not one it takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, problems });
       }
       const result = await assembleCut(root, ref, body as CutAssemble);
+      await journalCut(request, ref, "assemble", result.cut);
       publish("cut.changed", ref, { by: "assemble", revision: result.cut.revision });
       const answer: CutAssembled = { ...cutView(ref), notes: result.notes };
       return answer;
