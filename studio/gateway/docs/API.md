@@ -460,8 +460,10 @@ refusal below has a schema in `@studio/contracts`,
 (`…` is `/api/channels/:channel/series/:series`.)
 
 - **Read.** `{ unit, agent, state, session, entries, earlier }`: the unit
-  with its `level`; the agent (`backend`, `label`); `state` is `none` (no
-  live session), `idle` or `working`; `session` is the live session
+  with its `level`; the agent (`backend`, `label`, and `unavailable`: why
+  it cannot take a message or be stopped through the gateway, the sentence
+  the 503 below gives, or `null` when it can); `state` is `none` (no live
+  session: never started, or ended), `idle` or `working`; `session` is the live session
   (`sessionId`, `createdAt`, `lastActiveAt`) or `null`; `entries` oldest
   first, the latest page by default. `?limit=` is 1 to 200 (50 by default),
   `?before=<id>` the page before, `?after=<id>` what came since (to catch up
@@ -488,8 +490,9 @@ refusal below has a schema in `@studio/contracts`,
   take (with `details.problems`), recording nothing; `404 UNIT_NOT_FOUND`
   on all three for a unit that is not there; `503 AGENT_NOT_WIRED` for a
   message or a stop when the gateway cannot converse with its agent (Pi,
-  until vsg-e57.6: the read still answers, with `state: "none"` and what
-  the record holds, and no process is started).
+  until vsg-e57.6: the read still answers, with `state: "none"`, the
+  reason in `agent.unavailable` and what the record holds, and no process
+  is started).
 
 An entry has `id` (a ULID, increasing along the record) and `at`, and is
 one of: `person` (`text`, `references`); `turn-start` (`origin`:

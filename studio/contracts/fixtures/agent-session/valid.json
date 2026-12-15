@@ -2,7 +2,7 @@
   "AgentSessionPage": [
     {
       "unit": { "channel": "open-source-atlas", "series": "runtime-guides", "episode": "pipeline-runtime-tour", "level": "episode" },
-      "agent": { "backend": "claude", "label": "Claude" },
+      "agent": { "backend": "claude", "label": "Claude", "unavailable": null },
       "state": "idle",
       "session": { "sessionId": "claude-1765360800000-ab12", "createdAt": "2026-12-10T10:00:00.000Z", "lastActiveAt": "2026-12-10T10:00:16.500Z" },
       "entries": [
@@ -20,7 +20,7 @@
     },
     {
       "unit": { "channel": "tide", "series": "010-shore", "episode": "020-close", "level": "shot" },
-      "agent": { "backend": "claude", "label": "Claude" },
+      "agent": { "backend": "claude", "label": "Claude", "unavailable": null },
       "state": "working",
       "session": { "sessionId": "claude-1765360800000-cd34", "createdAt": "2026-12-10T10:00:00.000Z", "lastActiveAt": "2026-12-10T10:00:13.500Z" },
       "entries": [
@@ -31,7 +31,7 @@
     },
     {
       "unit": { "channel": "tide", "series": "_", "episode": "_", "level": "film" },
-      "agent": { "backend": "pi", "label": "Pi" },
+      "agent": { "backend": "pi", "label": "Pi", "unavailable": "Pi RPC not yet wired (vsg-e57.6)" },
       "state": "none",
       "session": null,
       "entries": [],
@@ -39,7 +39,7 @@
     },
     {
       "unit": { "channel": "tide", "series": "010-shore", "episode": "_", "level": "scene" },
-      "agent": { "backend": "claude", "label": "Claude" },
+      "agent": { "backend": "claude", "label": "Claude", "unavailable": null },
       "state": "none",
       "session": null,
       "entries": [

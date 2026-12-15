@@ -170,16 +170,20 @@
     "SessionState": {
       "type": "string",
       "enum": ["none", "idle", "working"],
-      "description": "Where the unit's live session stands: there is none (never started, ended, or the agent's backend cannot converse through the gateway), it waits (`idle`), or a turn is in progress (`working`)."
+      "description": "Where the unit's live session stands: there is none (never started, or ended), it waits (`idle`), or a turn is in progress (`working`). Whether the agent can converse through the gateway at all is not a state: the page's `agent.unavailable` says it."
     },
     "AgentBackendName": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["backend", "label"],
-      "description": "The agent the gateway runs (AVG_AGENT_BACKEND), as GET / names it.",
+      "required": ["backend", "label", "unavailable"],
+      "description": "The agent the gateway runs (AVG_AGENT_BACKEND), as GET / names it, and whether a person can converse with it through the gateway.",
       "properties": {
         "backend": { "type": "string", "enum": ["pi", "claude"] },
-        "label": { "type": "string", "minLength": 1, "description": "Its name as people read it." }
+        "label": { "type": "string", "minLength": 1, "description": "Its name as people read it." },
+        "unavailable": {
+          "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
+          "description": "Why the agent cannot take a message or be stopped through the gateway, in the words its 503 AGENT_NOT_WIRED gives (Pi, until its RPC is wired); null when it can. Known before anything is written: a client shows it in place of a field to write in."
+        }
       }
     },
     "LiveSession": {

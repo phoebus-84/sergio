@@ -21,8 +21,9 @@
 // from the bus (SessionFeed), not from here.
 //
 // The agent may be one the gateway cannot converse with (Pi, until its RPC is
-// wired): the record is still read, and a message or a stop is refused with
-// AGENT_NOT_WIRED, before any session is made.
+// wired): the page says so in `agent.unavailable`, the record is still read,
+// and a message or a stop is refused with AGENT_NOT_WIRED and that sentence,
+// before any session is made.
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -83,7 +84,9 @@ function queryOf(raw: Record<string, unknown>): Record<string, unknown> {
 
 export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentSessionRouteOptions): void {
   const { root, manager, record } = options;
-  const agent = { backend: manager.backend, label: manager.label };
+  // Whether the agent takes messages is known before anything is written:
+  // the page says it in the words the two refusals give (#213).
+  const agent = { backend: manager.backend, label: manager.label, unavailable: manager.unavailable };
 
   app.get<{ Params: UnitParams; Querystring: Record<string, unknown> }>(`${PREFIX}/session`, {
     schema: { description: "A unit's session with the agent: its state and a page of what was said and done, oldest first.", tags: ["agent"] } as never,

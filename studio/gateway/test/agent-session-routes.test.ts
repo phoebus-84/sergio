@@ -21,6 +21,7 @@ import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
+import { PI_NOT_WIRED } from "../src/rpc/process-manager.js";
 import type { GatewayEvent } from "../src/events/bus.js";
 
 const CHANNEL = "open-source-atlas";
@@ -247,12 +248,19 @@ describe("a unit's session with the agent, on the Claude backend", () => {
     const page = await read(running, EPISODE_UNIT);
     expect(page).toEqual({
       unit: { channel: CHANNEL, series: SERIES, episode: EPISODE, level: "episode" },
-      agent: { backend: "claude", label: "Claude" },
+      agent: { backend: "claude", label: "Claude", unavailable: null },
       state: "none",
       session: null,
       entries: [],
       earlier: null,
     });
+  });
+
+  it("says on every unit's page that the agent takes messages, before anything is written (#213)", async () => {
+    for (const unit of [EPISODE_UNIT, unitPath(FILM, "_", "_"), unitPath(FILM, SCENE, "_"), unitPath(FILM, SCENE, SHOT)]) {
+      const page = await read(running, unit);
+      expect(page.agent, unit).toEqual({ backend: "claude", label: "Claude", unavailable: null });
+    }
   });
 
   for (const [level, channel, series, episode] of [
@@ -592,7 +600,7 @@ describe("a unit's session with the agent, on the Pi backend", () => {
 
   it("reads the record with no live session, and refuses the message and the stop as not wired, starting nothing", async () => {
     const page = await read(running, EPISODE_UNIT);
-    expect(page.agent).toEqual({ backend: "pi", label: "Pi" });
+    expect(page.agent).toEqual({ backend: "pi", label: "Pi", unavailable: PI_NOT_WIRED });
     expect(page.state).toBe("none");
     expect(page.session).toBeNull();
     expect(shape(page.entries)).toEqual(["person:Said to Claude, yesterday."]);
@@ -601,7 +609,8 @@ describe("a unit's session with the agent, on the Pi backend", () => {
       const answer = await running.request(`${EPISODE_UNIT}/${path}`, { method: "POST", body });
       expect(answer.status, path).toBe(503);
       refused(answer.body, "AGENT_NOT_WIRED");
-      expect(answer.body.message).toMatch(/Pi RPC not yet wired/);
+      // The page said it first, in the refusal's own words (#213).
+      expect(answer.body.message).toContain(page.agent.unavailable!);
     }
     expect((await read(running, EPISODE_UNIT)).entries).toEqual(page.entries);
     expect((await running.request("/api/pi/sessions")).body).toEqual({ sessions: [] });

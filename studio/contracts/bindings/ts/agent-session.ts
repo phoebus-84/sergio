@@ -103,6 +103,8 @@ export interface AgentBackendName {
   backend: "pi" | "claude";
   /** Its name as people read it. */
   label: string;
+  /** Why the agent cannot take a message or be stopped through the gateway, in the words its 503 AGENT_NOT_WIRED gives (Pi, until its RPC is wired); null when it can. Known before anything is written: a client shows it in place of a field to write in. */
+  unavailable: string | null;
 }
 
 export interface LiveSession {

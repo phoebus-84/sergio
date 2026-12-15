@@ -6,6 +6,8 @@
   { "name": "an entry of a kind the record does not keep", "definition": "AgentSessionPage", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/entries/2/kind", "value": "thinking" }] },
   { "name": "an earlier page named by something that is not an id", "definition": "AgentSessionPage", "base": 1, "code": "oneOf", "patch": [{ "op": "replace", "path": "/earlier", "value": "page-2" }] },
   { "name": "a backend the gateway does not run", "definition": "AgentSessionPage", "base": 2, "code": "enum", "patch": [{ "op": "replace", "path": "/agent/backend", "value": "gpt" }] },
+  { "name": "a page that does not say whether the agent takes messages", "definition": "AgentSessionPage", "base": 2, "code": "required", "patch": [{ "op": "remove", "path": "/agent/unavailable" }] },
+  { "name": "an agent unavailable for no reason said", "definition": "AgentSessionPage", "base": 2, "code": "oneOf", "patch": [{ "op": "replace", "path": "/agent/unavailable", "value": "" }] },
   { "name": "a message recorded with no references said", "definition": "AgentEntry", "base": 0, "code": "oneOf", "patch": [{ "op": "remove", "path": "/references" }] },
   { "name": "an entry recorded at no time a clock gives", "definition": "AgentEntry", "base": 3, "code": "oneOf", "patch": [{ "op": "replace", "path": "/at", "value": "this morning" }] },
   { "name": "a tool call with its input recorded", "definition": "AgentEntry", "base": 4, "code": "oneOf", "patch": [{ "op": "add", "path": "/input", "value": { "apiKey": "never" } }] },
