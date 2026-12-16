@@ -217,3 +217,32 @@ describe("names that differ only by case are the same file on a disk that does n
     }
   });
 });
+
+describe("a unit that travels or goes whole takes its cut and its record with it", () => {
+  const SCENE_LEVEL = "/api/channels/tide/series/010-shore";
+  const cutOf = async (app: Awaited<ReturnType<typeof held>>["app"], shot: string) =>
+    (await app.inject({ method: "GET", url: `/api/films/tide/units/010-shore/${shot}/cut` })).json();
+
+  it("the agent renames a shot's folder: its cut is still held where it went", async () => {
+    const { app } = await held();
+    const res = await app.inject({ method: "POST", url: `${SCENE_LEVEL}/move`, payload: { from: "shots/010-sky", to: "shots/020-sky" } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((await cutOf(app, "020-sky")).outside).toMatchObject({ held: true });
+  });
+
+  it("the agent renames a shot's folder whose cut is not held: not held where it went", async () => {
+    const { app } = await held();
+    expect((await app.inject({ method: "POST", url: `${SHOT}/cut/accept`, headers: OPERATOR })).statusCode).toBe(200);
+    const res = await app.inject({ method: "POST", url: `${SCENE_LEVEL}/move`, payload: { from: "shots/010-sky", to: "shots/020-sky" } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect((await cutOf(app, "020-sky")).outside).toBeNull();
+  });
+
+  it("the agent deletes a shot's folder, as before; its artifacts folder alone is not the agent's to move or delete", async () => {
+    const { app, refused } = await held();
+    await refused(await app.inject({ method: "POST", url: `${SHOT_LEVEL}/move`, payload: { from: "artifacts", to: "kept" } }), "artifacts moved alone");
+    await refused(await app.inject({ method: "DELETE", url: `${SHOT_LEVEL}/files?path=artifacts&recursive=true` }), "artifacts deleted alone");
+    const res = await app.inject({ method: "DELETE", url: `${SCENE_LEVEL}/files?path=shots/010-sky&recursive=true` });
+    expect(res.statusCode, res.body).toBe(200);
+  });
+});

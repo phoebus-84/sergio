@@ -177,6 +177,13 @@ export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): Fa
  * here: each cut record and settings.yaml under `from` is gone, and, for a
  * move, is at its place under `to` with the same text. A file that is not a
  * folder is itself.
+ *
+ * A record whose unit's folder is `from` or inside it is no change: the unit
+ * travels whole, its cut and its record together, or goes whole (main's
+ * answer to a unit renamed, moved or deleted, which releases nothing). Its
+ * `artifacts` folder alone, or the record alone, is still a change: taken
+ * away, it leaves a cut with nothing to compare; brought into another unit,
+ * a cut with a record the agent chose.
  */
 export async function changesOfTree(from: string, to: string | null): Promise<FileChange[]> {
   const changes: FileChange[] = [];
@@ -186,6 +193,15 @@ export async function changesOfTree(from: string, to: string | null): Promise<Fi
       const text = await fs.readFile(file).catch(() => null);
       changes.push({ absolute: path.join(to, path.relative(from, file)), after: text });
     }
+  };
+  /** Whether `file` is at a unit's record place, and that unit's folder is `from` or inside it. */
+  const travelsWithItsUnit = (file: string): boolean => {
+    const parts = path.resolve(file).split(path.sep);
+    const record = CUT_RECORD_PATH.split("/");
+    if (fold(parts.slice(-record.length).join("/")) !== fold(CUT_RECORD_PATH)) return false;
+    const unit = parts.slice(0, -record.length).join(path.sep);
+    const inside = path.relative(path.resolve(from), unit);
+    return !inside.startsWith("..") && !path.isAbsolute(inside);
   };
   const stat = await fs.lstat(from).catch(() => null);
   if (!stat) return changes;
@@ -197,7 +213,8 @@ export async function changesOfTree(from: string, to: string | null): Promise<Fi
     for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
       const file = path.join(dir, entry.name);
       if (entry.isDirectory()) await walk(file);
-      else if (fold(entry.name) === SETTINGS || fold(entry.name) === fold(path.basename(CUT_RECORD_PATH))) await add(file);
+      else if (fold(entry.name) === SETTINGS) await add(file);
+      else if (fold(entry.name) === fold(path.basename(CUT_RECORD_PATH)) && !travelsWithItsUnit(file)) await add(file);
     }
   };
   await walk(from);
