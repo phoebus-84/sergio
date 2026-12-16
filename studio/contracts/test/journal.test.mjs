@@ -402,6 +402,18 @@ describe("the journal's lines for an edit through the gateway (ADR-0070)", () =>
     assert.equal(validate(constant), false);
   });
 
+  it("takes a person keeping a cut changed outside the tools, with what it touched, and only a person's (ADR-0073)", async () => {
+    const validate = await validator();
+    const kept = buildJournalEvent({ type: "cut-changed", actor: "human", episode: ref, data: { change: "accept", revision: 3, previousRevision: 2, clips: 1, tracks: 1, touched: ['clip "c"'], origin: "human" } });
+    assert.equal(validate(kept), true, JSON.stringify(validate.errors));
+    const byAgent = buildJournalEvent({ type: "cut-changed", actor: "gateway", episode: ref, data: { change: "accept", revision: 3, previousRevision: 2, clips: 1, tracks: 1, touched: [], origin: "agent" } });
+    assert.equal(validate(byAgent), false);
+    const unsaid = buildJournalEvent({ type: "cut-changed", actor: "human", episode: ref, data: { change: "accept", revision: 3, previousRevision: 2, clips: 1, tracks: 1, origin: "human" } });
+    assert.equal(validate(unsaid), false);
+    const onAnEdit = buildJournalEvent({ type: "cut-changed", actor: "human", episode: ref, data: { change: "edit", revision: 3, previousRevision: 2, clips: 1, tracks: 1, touched: [], origin: "human" } });
+    assert.equal(validate(onAnEdit), false);
+  });
+
   it("replays a journal that holds them to the states it replays to without them", async () => {
     const { readFile } = await import("node:fs/promises");
     const { deriveExecutionState, leaseState } = await import("../src/execution-state.mjs");

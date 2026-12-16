@@ -165,13 +165,15 @@ describe("film routes", () => {
     // Who wrote it is the credential, not a constant (#229).
     expect(events.at(-1)).toMatchObject({ type: "cut.changed", episodeSlug: "tide/010-shore/010-sky", data: { by: "human", change: "edit" } });
 
+    // The clip is a person's lock: the whole cuts below are a person's edits (the agent's is refused, #266).
     const cut = first.json().cut;
     cut.tracks[0].clips[0].duration = 48;
-    expect((await app.inject({ method: "PUT", url, payload: { cut, expectedRevision: 1 } })).json().cut).toMatchObject({ revision: 2 });
-    expect((await app.inject({ method: "PUT", url, payload: { cut, expectedRevision: 1 } })).statusCode).toBe(409);
-    expect((await app.inject({ method: "PUT", url, payload: { cut } })).statusCode).toBe(400);
+    const person = { "x-test-principal": "operator" };
+    expect((await app.inject({ method: "PUT", url, headers: person, payload: { cut, expectedRevision: 1 } })).json().cut).toMatchObject({ revision: 2 });
+    expect((await app.inject({ method: "PUT", url, headers: person, payload: { cut, expectedRevision: 1 } })).statusCode).toBe(409);
+    expect((await app.inject({ method: "PUT", url, headers: person, payload: { cut } })).statusCode).toBe(400);
     cut.tracks[0].clips[0].duration = 0;
-    const invalid = await app.inject({ method: "PUT", url, payload: { cut, expectedRevision: 2 } });
+    const invalid = await app.inject({ method: "PUT", url, headers: person, payload: { cut, expectedRevision: 2 } });
     expect(invalid.statusCode).toBe(422);
     expect(invalid.json().problems[0].path).toBe("$.tracks[0].clips[0].duration");
 
@@ -179,6 +181,37 @@ describe("film routes", () => {
     expect(assembled.json().notes).toEqual(["010-sky: added, 48 frames (its cut)", "020-wave: added, 48 frames (a placeholder: it has no cut yet)"]);
     const check = (await app.inject({ method: "GET", url: "/api/films/tide/units/010-shore/_/cut/check" })).json();
     expect(check.problems.map((p: { code: string }) => p.code)).toEqual(["unit-not-rendered", "unit-not-rendered"]);
+    await app.close();
+  });
+
+  it("holds a cut changed outside the tools against a lock, until a person keeps it", async () => {
+    const { app, root } = await film();
+    const shot = shotUnit("tide", "010-shore", "010-sky");
+    const url = "/api/films/tide/units/010-shore/010-sky/cut";
+    editCut(root, shot, [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#101820" }, duration: 24, locked: true } }], { editor: "person" });
+
+    // Written straight to the file, as an agent with a shell would.
+    const file = join(root, "tide", "scenes", "010-shore", "shots", "010-sky", "artifacts", "cut.json");
+    const cut = JSON.parse(readFileSync(file, "utf-8"));
+    cut.tracks[0].clips[0].duration = 12;
+    writeFileSync(file, JSON.stringify(cut));
+
+    const view = (await app.inject({ method: "GET", url })).json();
+    expect(view.outside).toMatchObject({ held: true, touched: ['clip "c"'], mode: "guarded" });
+    expect(view.status).toMatchObject({ state: "blocked", outside: { held: true } });
+    expect(view.status.reason).toMatch(/changed outside the studio's tools/);
+    const check = (await app.inject({ method: "GET", url: `${url}/check` })).json();
+    expect(check.problems[0]).toMatchObject({ code: "outside-change", severity: "error" });
+
+    // Keeping it is a person's: the agent's credential is refused (ADR-0073).
+    const byAgent = await app.inject({ method: "POST", url: `${url}/accept` });
+    expect(byAgent.statusCode).toBe(403);
+    expect(byAgent.json().error).toBe("operator");
+    const kept = await app.inject({ method: "POST", url: `${url}/accept`, headers: { "x-test-principal": "operator" } });
+    expect(kept.statusCode).toBe(200);
+    expect(kept.json()).toMatchObject({ outside: null, cut: { revision: 1 } });
+    expect(kept.json().cut.tracks[0].clips[0].duration).toBe(12);
+    expect(kept.json().status.reason).not.toMatch(/outside/);
     await app.close();
   });
 

@@ -99,12 +99,32 @@ export function buildTakeSelection({
  * because the alternative lets an unattended rerun displace exactly the take
  * a lock exists to protect. A forged lock can only make things stricter.
  *
+ * A locked take is replaced only by the operator's next selection: one that
+ * verifies under the key, or, with no key, one taken at its word as above. A
+ * later completion that selects itself, an agent's or a policy's selection,
+ * and an operator's selection whose signature fails are not written by the
+ * service once a take is locked, so in a journal they are lines someone
+ * appended; each stays a candidate where it is one, changes nothing, and is
+ * listed in `refused`. This is the rule reviews already follow: the latest
+ * verified human decision governs (gate-review.mjs).
+ *
  * Events naming a stage outside `stageIds` are ignored; deriveExecutionState
  * already refuses those for the same journal.
  */
 export function deriveTakes(events, stageIds, opts = {}) {
   const takes = new Map();
-  for (const stageId of stageIds) takes.set(stageId, { stageId, candidates: [], selected: null });
+  for (const stageId of stageIds) takes.set(stageId, { stageId, candidates: [], selected: null, refused: [] });
+  /** Whether the operator's take stands against this record; if so, the record is listed and skipped. */
+  const heldByOperator = (entry, event, attemptNumber, why) => {
+    if (!entry.selected?.locked) return false;
+    entry.refused.push({
+      type: event.type,
+      attemptNumber,
+      at: event.data?.at ?? event.at,
+      reason: `${why}; the operator selected attempt ${entry.selected.attemptNumber}, and only the operator can change it`,
+    });
+    return true;
+  };
 
   for (const event of events) {
     const data = event.data ?? {};
@@ -120,7 +140,7 @@ export function deriveTakes(events, stageIds, opts = {}) {
           outputs: data.digests.map(({ path: p, sha256 }) => ({ path: p, sha256 })),
         };
         entry.candidates.push(candidate);
-        if (data.selected !== false) {
+        if (data.selected !== false && !heldByOperator(entry, event, candidate.attemptNumber, "a completion selected itself")) {
           entry.selected = {
             attemptNumber: candidate.attemptNumber,
             leaseId: candidate.leaseId,
@@ -132,7 +152,7 @@ export function deriveTakes(events, stageIds, opts = {}) {
             verified: null,
           };
         }
-      } else if (data.selected !== false) {
+      } else if (data.selected !== false && !heldByOperator(entry, event, data.attemptNumber, "a completion selected itself")) {
         // A completion from before candidates were kept. Still the stage's
         // take — that is what it was when it was written — but with no copy
         // to restore and no hashes to compare, so it can never be selected
@@ -160,6 +180,11 @@ export function deriveTakes(events, stageIds, opts = {}) {
           (opts.episode === undefined || data.episode === opts.episode);
       }
       const outputs = Array.isArray(binding.outputs) ? binding.outputs : [];
+      const operators = origin === "human" && verified !== false;
+      if (!operators && heldByOperator(entry, event, binding.attemptNumber,
+        origin === "human" ? "a selection signed as the operator's does not verify" : `a selection by ${origin ?? "nobody"} followed`)) {
+        continue;
+      }
       entry.selected = {
         attemptNumber: binding.attemptNumber,
         leaseId: binding.leaseId,
@@ -167,7 +192,7 @@ export function deriveTakes(events, stageIds, opts = {}) {
         at: data.at ?? event.at,
         outputs,
         paths: outputs.map((d) => d.path),
-        locked: origin === "human" && verified !== false,
+        locked: operators,
         verified,
       };
     }

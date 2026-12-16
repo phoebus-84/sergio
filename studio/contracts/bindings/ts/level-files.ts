@@ -148,3 +148,13 @@ export interface AssetSelected {
   selected: string;
   deselected: string[];
 }
+
+export interface FileRefusal {
+  error: "operator";
+  message: string;
+  correlationId: string;
+  details?: {
+    /** The path refused, as the request named it (for a move, the side refused; for a folder, the file in it). */
+    path: string;
+  };
+}

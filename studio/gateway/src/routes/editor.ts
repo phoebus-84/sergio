@@ -18,6 +18,7 @@ import {
   contentTypeFor,
   isTextFile,
   writeText,
+  realTargetIn,
   refuseStale,
   refuseOutside,
   refuseTooLarge,
@@ -26,6 +27,8 @@ import {
   type TextWrite,
 } from "./workspace-files.js";
 import { journalEdit, originOf, unitOfLevel, type FileLevel } from "../journal/edits.js";
+import { noteCutWrites } from "../journal/cut-writes.js";
+import { refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
 import { TEXT_LIMIT, FILE_BODY_LIMIT } from "../lib/text-limit.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import type { EventBus } from "../events/bus.js";
@@ -145,7 +148,14 @@ async function putText(
   }
   // The unit whose journal says the write (#229): read before it, as the folder may be made by it.
   const unit = unitOfLevel(journal.root, journal.level, journal.params);
-  const result = await writeText(levelDir, absPath, Buffer.from(content, "utf-8"), { expected, limit });
+  // What a held cut stands on is a person's (ADR-0073), wherever the path really leads.
+  const text = Buffer.from(content, "utf-8");
+  const real = await realTargetIn(levelDir, absPath);
+  const refusal = refusedToAgent(journal.root, request, [
+    { absolute: absPath, after: text, named: filePath }, ...(real ? [{ absolute: real.real, after: text, named: filePath }] : []),
+  ]);
+  if (refusal) return refuseToAgent(reply, refusal);
+  const result = await writeText(levelDir, absPath, text, { expected, limit });
   if (result.outcome === "too-large") return refuseTooLarge(reply, filePath, result.size, result.limit);
   if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);
   if (result.outcome === "outside") return refuseOutside(reply, filePath);
@@ -158,6 +168,7 @@ async function putText(
       data: { change: "written", path: result.key, kind: "file", revision: result.revision, previous: keptId(result.previous), origin: originOf(request) },
     }, request.log);
   }
+  noteCutWrites(journal.root, request, [absPath], request.log);
   return written(result);
 }
 

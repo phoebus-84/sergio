@@ -72,15 +72,19 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["change", "revision", "previousRevision", "clips", "tracks", "origin"],
-      "description": "`cut-changed` (ADR-0070, #229): a unit's cut was written through the gateway, edited (`PUT {unit}/cut`) or assembled (`POST {unit}/cut/assemble`). The cut before is not kept: the line names it by its revision only.",
+      "description": "`cut-changed` (ADR-0070, #229): a unit's cut was written through the gateway, edited (`PUT {unit}/cut`) or assembled (`POST {unit}/cut/assemble`), or a person kept it as it is on disk after it was changed outside the studio's tools (`POST {unit}/cut/accept`, ADR-0073). The cut before is not kept: the line names it by its revision only.",
       "properties": {
-        "change": { "enum": ["edit", "assemble"], "description": "An edit of the cut, or an assembly from what is under the unit." },
-        "revision": { "type": "integer", "minimum": 1, "description": "The cut's revision once written." },
-        "previousRevision": { "type": "integer", "minimum": 0, "description": "The revision it had before; 0 when there was no cut, or one with no revision a cut can have." },
+        "change": { "enum": ["edit", "assemble", "accept"], "description": "An edit of the cut, an assembly from what is under the unit, or a person keeping the cut as it is on disk (`accept`: the gateway wrote no cut, only the cut's record)." },
+        "revision": { "type": "integer", "minimum": 1, "description": "The cut's revision once written; for `accept`, the revision of the cut kept." },
+        "previousRevision": { "type": "integer", "minimum": 0, "description": "The revision it had before; 0 when there was no cut, or one with no revision a cut can have. For `accept`, the revision the studio had last stored." },
         "clips": { "type": "integer", "minimum": 0, "description": "How many clips the written cut holds, on all its tracks." },
         "tracks": { "type": "integer", "minimum": 0, "description": "How many tracks it holds." },
+        "touched": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Only on `accept`: what a person had locked that the kept change went against, a phrase each; empty when it touched nothing locked." },
         "origin": { "$ref": "#/$defs/Origin" }
-      }
+      },
+      "if": { "properties": { "change": { "const": "accept" } }, "required": ["change"] },
+      "then": { "required": ["touched"], "properties": { "touched": { "type": "array" }, "origin": { "const": "human" } } },
+      "else": { "properties": { "touched": false } }
     },
     "FileChangedData": {
       "type": "object",

@@ -65,6 +65,16 @@ describe("pipeline tools", () => {
     expect(literals).not.toContain("rerun-affected");
   });
 
+  it("pva_check_staleness says what a stale stage costs: its dependents cannot run", () => {
+    // It used to say "not implemented" — the route behind it answered [] to
+    // everyone. It reads the status projection now, and the description has
+    // to carry the consequence, because that is what the producer acts on.
+    const byName = register();
+    const tool = byName.get("pva_check_staleness");
+    expect(tool.description).not.toMatch(/not implemented/i);
+    expect(tool.description).toMatch(/cannot run until that stage has run again/);
+  });
+
   it("pva_check_staleness says it reads the stages' state from status, and what it does not see (#212)", () => {
     const byName = register();
     const tool = byName.get("pva_check_staleness");
@@ -157,6 +167,25 @@ describe("pipeline tools — wire calls", () => {
     });
     expect(result.content[0].text).toMatch(/2 stale stage\(s\)/);
     expect(result.content[0].text).toMatch(/narration: script re-ran since this stage ran/);
+  });
+
+  it("pva_check_staleness says which stages each stale stage holds, as the status says (#169)", async () => {
+    stubFetch({
+      ok: true,
+      data: {
+        pipeline: "narrated", source: "journal",
+        stages: [
+          { stageId: "script", name: "Script", status: "completed", state: "completed", dependsOn: [] },
+          { stageId: "narration", name: "Narration", status: "completed", state: "stale", stateReason: "\"narration\" is stale: an upstream stage changed after it ran", stateReasonCode: "stale", dependsOn: ["script"], holds: ["render"] },
+          { stageId: "render", name: "Render", status: "pending", state: "blocked", stateReason: "\"render\" cannot run: \"narration\" is stale: an upstream stage changed after it ran; run \"narration\" again first", stateReasonCode: "stale-upstream", dependsOn: ["narration"] },
+        ],
+      },
+    });
+    const result = await register().get("pva_check_staleness").execute("call-1", ref, undefined, vi.fn(), undefined);
+    expect(result.details.staleness).toEqual({
+      stale: [{ stageId: "narration", reason: "\"narration\" is stale: an upstream stage changed after it ran", holds: ["render"] }],
+    });
+    expect(result.content[0].text).toMatch(/narration: .*; holds render until it has run again/);
   });
 
   it("pva_check_staleness says nothing is stale only when status says so", async () => {

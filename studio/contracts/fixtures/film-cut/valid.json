@@ -70,6 +70,7 @@
       },
       "exists": true,
       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "outside": null,
       "status": {
         "cut": {
           "exists": true,
@@ -97,6 +98,7 @@
       "cut": null,
       "exists": false,
       "hash": null,
+      "outside": null,
       "status": {
         "state": "no-cut",
         "reason": "the-long-shift/020-ward/020-bed has no cut yet (artifacts/cut.json)",
@@ -124,6 +126,7 @@
       "cut": null,
       "exists": true,
       "hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "outside": null,
       "status": {
         "state": "invalid-cut",
         "reason": "the cut cannot be used: $ artifacts/cut.json is not JSON: Expected property name or '}' in JSON at position 2 (line 1 column 3)",
@@ -161,6 +164,7 @@
       },
       "exists": true,
       "hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "outside": null,
       "status": {
         "state": "invalid-cut",
         "reason": "the cut cannot be used: $.revision must be integer",
@@ -183,6 +187,92 @@
         "final": null,
         "preview": null,
         "children": []
+      }
+    },
+    {
+      "unit": {
+        "channel": "tide",
+        "series": "010-shore",
+        "episode": "010-sky"
+      },
+      "level": "shot",
+      "cut": {
+        "apiVersion": "studio.video/v1alpha1",
+        "kind": "CutTimeline",
+        "unit": {
+          "channel": "tide",
+          "series": "010-shore",
+          "episode": "010-sky"
+        },
+        "revision": 1,
+        "format": {
+          "id": "hd-24",
+          "width": 1920,
+          "height": 1080,
+          "fps": 24
+        },
+        "tracks": [
+          {
+            "id": "v1",
+            "kind": "video",
+            "clips": [
+              {
+                "id": "c",
+                "source": {
+                  "color": "#203050"
+                },
+                "at": 0,
+                "duration": 12
+              }
+            ]
+          }
+        ]
+      },
+      "exists": true,
+      "hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "outside": {
+        "hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "revision": 1,
+        "recorded": {
+          "revision": 1,
+          "by": "person",
+          "at": "2026-08-01T10:00:00.000Z"
+        },
+        "touched": [
+          "clip \"c\""
+        ],
+        "mode": "guarded",
+        "held": true
+      },
+      "status": {
+        "cut": {
+          "exists": true,
+          "revision": 1,
+          "frames": 12,
+          "seconds": 0.5,
+          "clips": 1,
+          "tracks": 2
+        },
+        "problems": [],
+        "final": null,
+        "preview": null,
+        "children": [],
+        "state": "blocked",
+        "reason": "the cut of tide/010-shore/010-sky was changed outside the studio's tools since revision 1, against what a person locked (clip \"c\"). It is not edited, assembled or rendered until a person keeps it as it is (saving it in the editor does) or what was locked is put back",
+        "outside": {
+          "hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "revision": 1,
+          "recorded": {
+            "revision": 1,
+            "by": "person",
+            "at": "2026-08-01T10:00:00.000Z"
+          },
+          "touched": [
+            "clip \"c\""
+          ],
+          "mode": "guarded",
+          "held": true
+        }
       }
     }
   ],
@@ -228,6 +318,7 @@
       },
       "exists": true,
       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "outside": null,
       "status": {
         "cut": {
           "exists": true,
@@ -289,6 +380,7 @@
       },
       "exists": true,
       "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "outside": null,
       "status": {
         "cut": {
           "exists": true,

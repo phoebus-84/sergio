@@ -192,6 +192,17 @@ Work around a lock: that is what it asks for. If a locked clip makes the
 cut impossible (it overlaps what must go there), stop and say so, with the
 clip's id and what is in the way.
 
+Change a cut with `pva_edit_cut` and `pva_assemble_cut`, not by writing
+`artifacts/cut.json`. The studio keeps a record of the cut it last stored
+(`artifacts/cut-record.json`) and notices a cut that was changed some other
+way: `pva_check_cut` says so. When such a change goes against a lock — a
+locked clip changed, moved, removed or unlocked, or a lock set — the cut is
+held: no edit, no assembly, no render, until a person keeps it as it is in
+the editor or what was locked is put back. Put it back if it was your
+change; otherwise say what `pva_check_cut` reports and stop. Where the
+operator's `settings.yaml` says `agent: {mode: free}` the change is recorded
+and accepted instead; the tools still refuse an operation on what is locked.
+
 A person edits the same `cut.json` in the studio. Their edits arrive as
 new revisions. Always read before you write.
 

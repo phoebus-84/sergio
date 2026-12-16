@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/level-files.schema.json",
   "title": "A level's files through the gateway",
-  "description": "What the gateway answers about the files of a channel, a series and an episode (ADR-0063, #191): a level's listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, at `/api/channels/:channel`, `…/series/:series` and `…/episodes/:episode` alike, each followed by `/files`, `/upload`, `/move`, `/revisions` or `/revisions/restore`; a file read and written through the older `…/file/*` routes; and an episode's asset attempts. Every answer is built by the gateway and closed, but for the asset manifest and a stored revision's record, which it copies whole from their files and leaves open. Like the library's answers, these carry no `apiVersion` or `kind`.",
+  "description": "What the gateway answers about the files of a channel, a series and an episode (ADR-0063, #191): a level's listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, at `/api/channels/:channel`, `…/series/:series` and `…/episodes/:episode` alike, each followed by `/files`, `/upload`, `/move`, `/revisions` or `/revisions/restore`; a file read and written through the older `…/file/*` routes; and an episode's asset attempts; and how the agent's credential is refused what is a person's (`FileRefusal`). Every answer is built by the gateway and closed, but for the asset manifest and a stored revision's record, which it copies whole from their files and leaves open. Like the library's answers, these carry no `apiVersion` or `kind`.",
   "$defs": {
     "Level": {
       "enum": ["channel", "series", "episode"],
@@ -254,6 +254,25 @@
         "sceneId": { "type": "string" },
         "selected": { "type": "string", "minLength": 1 },
         "deselected": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "FileRefusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error", "message", "correlationId"],
+      "description": "How a route of a level's files refuses the agent's credential what is a person's (ADR-0073): 403 `operator`, for a write, a make, an upload, a move from or to, a delete or a restore of a film unit's `artifacts/cut-record.json` at any level, or of a `settings.yaml` whose result changes the operator's `agent.mode`; `PUT …/file/*` refuses the same. Nothing is changed. A person's credential is not refused. The routes' other refusals are in the gateway's own envelope, which has no schema yet (#186).",
+      "properties": {
+        "error": { "const": "operator" },
+        "message": { "type": "string", "minLength": 1 },
+        "correlationId": { "type": "string", "minLength": 1 },
+        "details": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path"],
+          "properties": {
+            "path": { "type": "string", "minLength": 1, "description": "The path refused, as the request named it (for a move, the side refused; for a folder, the file in it)." }
+          }
+        }
       }
     }
   }

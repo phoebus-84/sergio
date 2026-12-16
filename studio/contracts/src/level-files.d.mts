@@ -4,7 +4,7 @@
 export type LevelFilesDefinition =
   | "LevelListing" | "FileCreated" | "FilesUploaded" | "FileMoved" | "FileWritten" | "FileDeleted"
   | "RevisionList" | "RevisionRestored" | "FileText" | "FolderListing" | "EpisodeFileRead" | "EpisodeFileWritten"
-  | "LevelFileWritten" | "AssetList" | "AssetSelected" | "FileEntry" | "RevisionMeta";
+  | "LevelFileWritten" | "AssetList" | "AssetSelected" | "FileEntry" | "RevisionMeta" | "FileRefusal";
 
 /** Each route's answer, by the definition of level-files.schema.json that describes it; `{level}` stands for the three levels' prefixes. */
 export declare const LEVEL_FILES_ROUTES: Readonly<{

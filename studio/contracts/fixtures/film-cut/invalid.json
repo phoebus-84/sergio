@@ -18,5 +18,8 @@
   {"name": "a problem with no severity", "definition": "CutCheck", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/problems/0/severity"}]},
   {"name": "a render at a quality there is not", "definition": "CutRenderStarted", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/quality", "value": "draft"}]},
   {"name": "a render that names no unit", "definition": "CutRenderStarted", "base": 0, "code": "minLength", "patch": [{"op": "replace", "path": "/rendering", "value": ""}]},
-  {"name": "a stop that names nothing", "definition": "RenderStopping", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/stopping", "value": null}]}
+  {"name": "a stop that names nothing", "definition": "RenderStopping", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/stopping", "value": null}]},
+  {"name": "a cut that does not say whether it was changed outside the tools", "definition": "CutAnswer", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/outside"}]},
+  {"name": "a change outside the tools in a mode there is not", "definition": "CutAnswer", "base": 4, "code": "oneOf", "patch": [{"op": "replace", "path": "/outside/mode", "value": "loose"}]},
+  {"name": "a held cut whose status does not say what it was held for", "definition": "CutAnswer", "base": 4, "code": "enum", "patch": [{"op": "replace", "path": "/status/outside/recorded/by", "value": "someone"}]}
 ]

@@ -355,5 +355,13 @@
       "path": "",
       "entries": []
     }
+  ],
+  "FileRefusal": [
+    {
+      "error": "operator",
+      "message": "artifacts/cut-record.json is what the studio holds a cut to: it is a person's to change, not the agent's. Nothing was changed",
+      "correlationId": "0f9c2f0e-7d0a-4f43-9d0c-5e3b8a1c2d10",
+      "details": { "path": "artifacts/cut-record.json" }
+    }
   ]
 }

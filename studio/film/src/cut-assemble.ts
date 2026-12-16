@@ -152,7 +152,7 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
     notes.push(`the shot asks for ${seconds.toFixed(2)} s and its media has ${available.toFixed(2)} s from ${start} s: the last frame holds for the rest`);
   }
   track.clips = [{ id: "take", source, at: 0, duration: secondsToFrames(seconds, fps), ...(start > 0 ? { in: start } : {}) }];
-  const written = writeCut(root, ref, cut, { expectedRevision: options.expectedRevision ?? revisionOf(cut) });
+  const written = writeCut(root, ref, cut, { expectedRevision: options.expectedRevision ?? revisionOf(cut), by: "assemble" });
   notes.unshift(`cut from ${"path" in source ? source.path : `the film's ${source.project}`}: ${seconds.toFixed(2)} s${start > 0 ? ` from ${start} s` : ""}`);
   return { cut: written, notes, frames: cutDuration(written), seconds: cutDuration(written) / fps };
 }
@@ -242,7 +242,7 @@ export async function assembleCut(root: string, ref: UnitRef, options: AssembleO
     laid.push(clip);
   }
   track.clips = laid;
-  const written = writeCut(root, ref, cut, { expectedRevision: options.expectedRevision ?? revisionOf(cut) });
+  const written = writeCut(root, ref, cut, { expectedRevision: options.expectedRevision ?? revisionOf(cut), by: "assemble" });
   if (notes.length === 0) notes.push(`already in step with its ${order.length} ${what}${order.length === 1 ? "" : "s"}`);
   return { cut: written, notes, frames: cutDuration(written), seconds: cutDuration(written) / fps };
 }

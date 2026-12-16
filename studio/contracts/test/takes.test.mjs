@@ -112,6 +112,51 @@ describe("deriveTakes", () => {
     assert.equal(takes.selected.verified, null);
   });
 
+  it("keeps the operator's take when an unsigned selection is appended after it", () => {
+    const signed = signReceipt(selection(1, "human", A), KEY);
+    const events = [
+      completed(1, { digests: digests(A) }),
+      completed(2, { digests: digests(B) }),
+      event("take-selected", signed),
+      event("take-selected", selection(2, "agent", B)),
+    ];
+    const takes = deriveTakes(events, ["script"], { key: KEY, episode: EPISODE }).get("script");
+    assert.equal(takes.selected.attemptNumber, 1);
+    assert.equal(takes.selected.locked, true);
+    assert.equal(takes.refused.length, 1);
+    assert.equal(takes.refused[0].attemptNumber, 2);
+    assert.match(takes.refused[0].reason, /only the operator/);
+  });
+
+  it("keeps the operator's take when a completion that selects itself is appended after it", () => {
+    const signed = signReceipt(selection(1, "human", A), KEY);
+    const events = [completed(1, { digests: digests(A) }), event("take-selected", signed), completed(2, { digests: digests(B) })];
+    const takes = deriveTakes(events, ["script"], { key: KEY, episode: EPISODE }).get("script");
+    assert.equal(takes.selected.attemptNumber, 1);
+    assert.equal(takes.candidates.length, 2, "the later completion is still a candidate");
+    assert.equal(takes.refused[0].attemptNumber, 2);
+  });
+
+  it("keeps the operator's take when a selection with a forged signature is appended after it", () => {
+    const signed = signReceipt(selection(1, "human", A), KEY);
+    const forged = { ...selection(2, "human", B), signature: "f".repeat(64) };
+    const events = [completed(1, { digests: digests(A) }), completed(2, { digests: digests(B) }),
+      event("take-selected", signed), event("take-selected", forged)];
+    const takes = deriveTakes(events, ["script"], { key: KEY, episode: EPISODE }).get("script");
+    assert.equal(takes.selected.attemptNumber, 1);
+    assert.equal(takes.selected.verified, true);
+  });
+
+  it("lets the operator's next signed selection replace the operator's take", () => {
+    const events = [completed(1, { digests: digests(A) }), completed(2, { digests: digests(B) }),
+      event("take-selected", signReceipt(selection(1, "human", A), KEY)),
+      event("take-selected", signReceipt(selection(2, "human", B), KEY))];
+    const takes = deriveTakes(events, ["script"], { key: KEY, episode: EPISODE }).get("script");
+    assert.equal(takes.selected.attemptNumber, 2);
+    assert.equal(takes.selected.locked, true);
+    assert.deepEqual(takes.refused, []);
+  });
+
   it("ignores stages the pipeline does not declare", () => {
     const takes = deriveTakes([completed(1, { digests: digests(A) })], ["brief"]);
     assert.equal(takes.has("script"), false);

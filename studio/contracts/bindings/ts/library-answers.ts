@@ -263,6 +263,28 @@ export interface CutStatus {
   final: RenderPointer | null;
   preview: RenderPointer | null;
   children: CutChild[];
+  /** How the cut differs from what the studio last stored, when it was changed outside its tools; absent otherwise. While `held`, `state` is `blocked`. */
+  outside?: CutDrift;
+}
+
+export interface CutDrift {
+  /** The SHA-256 of the cut file's bytes as found. */
+  hash: string;
+  /** The revision the found cut carries; null when it has none a cut can have. */
+  revision: number | null;
+  /** What the studio last stored of the cut. */
+  recorded: {
+    revision: number;
+    /** Who stored it: through the store by a person, the agent or an assembly; `outside` when the studio took note of bytes it did not write; `unknown` for a cut older than the record. */
+    by: "agent" | "person" | "assemble" | "outside" | "unknown";
+    at: string;
+  };
+  /** What a person had locked that the change went against (a clip or a track changed, moved or removed; a lock set or lifted), a phrase each; empty when nothing locked was touched. */
+  touched: string[];
+  /** The operator's mode for the unit, from the film's settings.yaml (`agent.mode`). */
+  mode: "guarded" | "free";
+  /** True in guarded mode when the change touched something locked and the cut still reads as one (a cut that cannot be read is `invalid-cut`, not held): the cut is not edited by the agent, assembled or rendered until a person keeps it (`POST …/cut/accept`, or a save of the cut by a person) or what was locked is put back. */
+  held: boolean;
 }
 
 export interface UnitRender {

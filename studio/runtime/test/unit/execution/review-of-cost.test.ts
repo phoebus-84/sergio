@@ -69,7 +69,9 @@ async function waiting(files: number) {
         }
         const written: string[] = [];
         for (let i = 0; i < files; i++) {
-          const file = join(dir, "artifacts", "gated", `${String(i).padStart(4, "0")}.txt`);
+          // The first is markdown: the manifest declares `gated.md`, and a
+          // completion is held to a file of each declared kind.
+          const file = join(dir, "artifacts", "gated", `${String(i).padStart(4, "0")}.${i === 0 ? "md" : "txt"}`);
           await writeFile(file, `file ${i}`);
           written.push(file);
         }

@@ -12,6 +12,10 @@
 // which is refused under a budget (nothing to check against the cap) and
 // recorded as unpriced without one.
 //
+// A call the operator's subscription covers (pictures through openai-codex,
+// on a ChatGPT plan) charges nothing per call: `includedCall` records it at
+// zero and holds it to no budget.
+//
 // This keeps the TOOLS honest. Pi's environment still holds FAL_KEY, so a
 // `curl` from its shell reaches fal with no reservation — that is the
 // same-user boundary avg-qr4.8 owns, and nothing here pretends otherwise.
@@ -20,7 +24,7 @@
 import { load as loadYaml } from "js-yaml";
 import { listProfiles } from "@av/fal-media";
 import {
-  withSpend, resolveBudgetEnvelope, settleSpend, toMicros,
+  SpendRefused, withSpend, resolveBudgetEnvelope, settleSpend, toMicros,
   type Money, type SpendCall,
 } from "@studio/contracts/src/budget.mjs";
 
@@ -81,6 +85,47 @@ export async function paidCall<T>(
     // open, so the budget keeps counting it until someone looks.
     onLedgerError: (e) => console.warn(`spend ledger: ${e.message}`),
   });
+}
+
+/**
+ * A call the operator's subscription covers: nothing is charged per call.
+ *
+ * It is on the ledger all the same, at zero and named as the subscription's,
+ * so the episode's record says how its pictures were made and "free" is not
+ * "unrecorded". It is never held to the budget — a budget caps money, and
+ * this spends none — and a ledger that cannot be written does not stop it:
+ * refusing free work over bookkeeping would cost the operator a picture to
+ * protect nothing.
+ *
+ * A provider that bills per call is not this: that goes through `paidCall`.
+ */
+export async function includedCall<T>(
+  target: PaidCallTarget,
+  call: Omit<PaidCall, "estimate">,
+  perform: () => Promise<T>,
+): Promise<T> {
+  const ref = { channel: target.channel, series: target.series, episode: target.episode };
+  const { envelope, ledgerDir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
+  const nothing: Money = { currency: envelope?.currency ?? "USD", micros: 0 };
+  const warn = (e: Error): void => console.warn(`spend ledger: ${e.message}`);
+  let reached = false;
+  try {
+    return await withSpend(ledgerDir, {
+      episode: ref, actor: "pi",
+      capability: call.capability, provider: call.provider, profile: `${call.model} (subscription)`, purpose: call.purpose,
+      // No envelope: there is no price to hold against a limit.
+      estimate: nothing, priced: true, envelope: null,
+    }, async () => {
+      reached = true;
+      // `sending()` is never marked: a failure here charged nothing, so the
+      // reservation is released, not settled.
+      return { value: await perform(), cost: nothing };
+    }, { onLedgerError: warn });
+  } catch (error) {
+    if (!(error instanceof SpendRefused) || reached) throw error;
+    warn(error);
+    return perform();
+  }
 }
 
 /** A provider's cost report as ledger money, or null when it sent none. */

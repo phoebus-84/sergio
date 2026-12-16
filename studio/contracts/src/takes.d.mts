@@ -32,10 +32,20 @@ export interface SelectedTake {
   verified: boolean | null;
 }
 
+/** A record that would have displaced the operator's take, and did not. */
+export interface RefusedSelection {
+  type: string;
+  attemptNumber: number;
+  at: string;
+  reason: string;
+}
+
 export interface StageTakes {
   stageId: string;
   candidates: Candidate[];
   selected: SelectedTake | null;
+  /** Records after the operator's selection that only the operator could have made count; in file order. */
+  refused: RefusedSelection[];
 }
 
 export interface TakeSelection {

@@ -291,10 +291,10 @@ export type {
 // Execution (one meaning for run/status/rerun)
 export {
   ExecutionService, dependenciesMet, agentClaimMaxTtl, JournalReviewGate, REVIEW_SATISFIED_BY,
-  JournalBudgetGuard, readEpisodeBudget, ledgerDirOf, declaresPaidCapability,
+  JournalBudgetGuard, readEpisodeBudget, ledgerDirOf, declaresPaidCapability, stalenessOf,
 } from "./execution/index.js";
 export type {
-  BudgetReport,
+  BudgetReport, StalenessSummary,
   DispatchContext, StageDispatcher, BudgetGuard, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
   OutcomeStatus, StageOutcome, StageStatusReport, StageState, StageReasonCode, ClaimKind, EpisodeStatus,
   ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict,

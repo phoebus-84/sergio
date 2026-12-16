@@ -19,16 +19,18 @@ export type EventData = Record<string, unknown>;
 export type Origin = "human" | "agent";
 
 export interface CutChangedData {
-  /** An edit of the cut, or an assembly from what is under the unit. */
-  change: "edit" | "assemble";
-  /** The cut's revision once written. */
+  /** An edit of the cut, an assembly from what is under the unit, or a person keeping the cut as it is on disk (`accept`: the gateway wrote no cut, only the cut's record). */
+  change: "edit" | "assemble" | "accept";
+  /** The cut's revision once written; for `accept`, the revision of the cut kept. */
   revision: number;
-  /** The revision it had before; 0 when there was no cut, or one with no revision a cut can have. */
+  /** The revision it had before; 0 when there was no cut, or one with no revision a cut can have. For `accept`, the revision the studio had last stored. */
   previousRevision: number;
   /** How many clips the written cut holds, on all its tracks. */
   clips: number;
   /** How many tracks it holds. */
   tracks: number;
+  /** Only on `accept`: what a person had locked that the kept change went against, a phrase each; empty when it touched nothing locked. */
+  touched?: string[];
   origin: Origin;
 }
 
