@@ -165,13 +165,15 @@ describe("film routes", () => {
     // Who wrote it is the credential, not a constant (#229).
     expect(events.at(-1)).toMatchObject({ type: "cut.changed", episodeSlug: "tide/010-shore/010-sky", data: { by: "human", change: "edit" } });
 
+    // The clip is a person's lock: the whole cuts below are a person's edits (the agent's is refused, #266).
     const cut = first.json().cut;
     cut.tracks[0].clips[0].duration = 48;
-    expect((await app.inject({ method: "PUT", url, payload: { cut, expectedRevision: 1 } })).json().cut).toMatchObject({ revision: 2 });
-    expect((await app.inject({ method: "PUT", url, payload: { cut, expectedRevision: 1 } })).statusCode).toBe(409);
-    expect((await app.inject({ method: "PUT", url, payload: { cut } })).statusCode).toBe(400);
+    const person = { "x-test-principal": "operator" };
+    expect((await app.inject({ method: "PUT", url, headers: person, payload: { cut, expectedRevision: 1 } })).json().cut).toMatchObject({ revision: 2 });
+    expect((await app.inject({ method: "PUT", url, headers: person, payload: { cut, expectedRevision: 1 } })).statusCode).toBe(409);
+    expect((await app.inject({ method: "PUT", url, headers: person, payload: { cut } })).statusCode).toBe(400);
     cut.tracks[0].clips[0].duration = 0;
-    const invalid = await app.inject({ method: "PUT", url, payload: { cut, expectedRevision: 2 } });
+    const invalid = await app.inject({ method: "PUT", url, headers: person, payload: { cut, expectedRevision: 2 } });
     expect(invalid.statusCode).toBe(422);
     expect(invalid.json().problems[0].path).toBe("$.tracks[0].clips[0].duration");
 

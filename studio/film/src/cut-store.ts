@@ -27,7 +27,7 @@ import type { FilmManifest } from "@studio/contracts/src/film.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock, type CutLockOptions } from "./cut-lock.js";
 import {
-  describeDrift, driftOf, modeOf, readCutRecord, recordPath,
+  describeDrift, driftOf, lockedTouched, modeOf, readCutRecord, recordPath,
   type CutDrift, type CutRecord, type CutWriter, type OutsideChange,
 } from "./cut-record.js";
 import { FilmError, existingUnitDir, filmUnit, readManifest, unitDir, unitLabel, type UnitRef } from "./units.js";
@@ -127,12 +127,34 @@ export function revisionOf(cut: CutTimeline | null | undefined): number {
   return typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 1 && revision < Number.MAX_SAFE_INTEGER ? revision : 0;
 }
 
+/**
+ * Refuse the agent a cut that does not keep what a person locked as it was:
+ * a locked clip or track changed, moved or removed, a track holding a locked
+ * clip removed, or a lock set or taken off. One rule, `lockedTouched`, for
+ * the agent's operations, its whole cut and a change found outside the
+ * tools; refused as an operation on a locked clip is (`bad-edit`), in either
+ * mode: the mode is about work done outside the tools.
+ */
+export function refuseLockedToAgent(before: CutTimeline | null, after: CutTimeline): void {
+  if (!before) return;
+  const touched = lockedTouched(before, after);
+  if (touched.length === 0) return;
+  const locks = touched.filter((what) => what.startsWith("the lock on "));
+  const kept = touched.filter((what) => !what.startsWith("the lock on "));
+  const said = [
+    ...(kept.length > 0 ? [`${kept.join(", ")} ${kept.length > 1 ? "are" : "is"} locked by a person`] : []),
+    ...(locks.length > 0 ? [`only a person locks or unlocks (${locks.join(", ")})`] : []),
+  ];
+  throw new FilmError(`the agent's cut was not written: ${said.join("; ")}`, "bad-edit");
+}
+
 /** Check and write a cut, and record what was written. The caller holds the cut's lock. */
 function storeCut(
   root: string, ref: UnitRef, cut: CutTimeline, expectedRevision: number | undefined, stillHeld: () => void, by: CutWriter,
 ): CutTimeline {
   const stored = readCut(root, ref);
   refuseHeld(ref, stored, by);
+  if (by === "agent") refuseLockedToAgent(stored.cut, cut);
   const current = revisionOf(stored.cut);
   if (expectedRevision !== undefined && expectedRevision !== current) {
     throw new FilmError(
@@ -434,6 +456,9 @@ export function applyCutOps(cut: CutTimeline, ops: readonly CutOp[], editor: Edi
         refuse(index, "is not an operation on a cut");
     }
   });
+  // Each operation is refused above with what it did; this is the rule they
+  // stand for, the one a whole cut is held to as well.
+  if (editor === "agent") refuseLockedToAgent(cut, next);
   return next;
 }
 

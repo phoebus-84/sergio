@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  CUT_RECORD_PATH, acceptOutsideCut, assembleCut, describeDrift, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut,
-  lockedTouched, readCut, readCutRecord, renderUnit, sceneUnit, shotUnit, unitDir, type CutTimeline,
+  CUT_RECORD_PATH, FilmError, acceptOutsideCut, assembleCut, describeDrift, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut,
+  lockedTouched, readCut, readCutRecord, renderUnit, sceneUnit, shotUnit, unitDir, writeCut, type CutTimeline,
 } from "../src/index.js";
 
 let root: string;
@@ -80,6 +80,36 @@ describe("a write through the store", () => {
     expect(readCutRecord(root, scene)!.by).toBe("agent");
     expect(readCut(root, scene).outside).toBeNull();
   });
+});
+
+describe("the agent's whole cut, in either mode", () => {
+  const cut = (): CutTimeline => structuredClone(readCut(root, scene).cut!);
+  const whole = (change: (cut: CutTimeline) => void): CutTimeline => { const next = cut(); change(next); return next; };
+  for (const mode of ["guarded", "free"] as const) {
+    it(`${mode}: is refused what the agent's operations are refused, as they are`, () => {
+      if (mode === "free") free();
+      const refusals: [string, CutTimeline][] = [
+        ["changes a locked clip", whole((c) => { clipOf(c, "020-sea").duration = 12; })],
+        ["moves it", whole((c) => { clipOf(c, "020-sea").at += 4; })],
+        ["removes it", whole((c) => { c.tracks[0]!.clips = c.tracks[0]!.clips.filter((clip) => clip.id !== "020-sea"); })],
+        ["unlocks it", whole((c) => { delete clipOf(c, "020-sea").locked; })],
+        ["locks another", whole((c) => { clipOf(c, "010-sky").locked = true; })],
+        ["removes the track that holds it", whole((c) => { c.tracks[0]!.id = "v2"; })],
+      ];
+      const before = readCut(root, scene).hash;
+      for (const [what, next] of refusals) {
+        let refused: unknown;
+        try { writeCut(root, scene, next, { by: "agent" }); } catch (error) { refused = error; }
+        expect(refused, what).toBeInstanceOf(FilmError);
+        expect((refused as FilmError).code, what).toBe("bad-edit");
+        expect((refused as Error).message, what).toMatch(/locked by a person|only a person locks or unlocks/);
+      }
+      expect(readCut(root, scene).hash).toBe(before);
+      // What a person locked is left alone: the rest is the agent's to change, and a person's all of it.
+      expect(writeCut(root, scene, whole((c) => { clipOf(c, "010-sky").duration = 12; }), { by: "agent" }).revision).toBe(3);
+      expect(writeCut(root, scene, whole((c) => { clipOf(c, "020-sea").duration = 12; }), { by: "person" }).revision).toBe(4);
+    });
+  }
 });
 
 describe("a cut changed outside the tools, guarded (the default)", () => {

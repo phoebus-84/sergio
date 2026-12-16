@@ -216,6 +216,24 @@ describe("every writer of a cut leaves its record: written through it, the cut i
     expect(answer.status.state).toBe("invalid-cut");
   });
 
+  it("the agent's whole cut through the cut's route: refused what its operations are refused, in either mode (#266)", async () => {
+    for (const settings of [undefined, "agent:\n  mode: free\n"]) {
+      const { app, againstTheLock, view } = await gateway(settings);
+      const before = await view();
+      const res = await app.inject({ method: "PUT", url: `${SHOT}/cut`, payload: { expectedRevision: 1, cut: JSON.parse(againstTheLock(5)) } });
+      expect(res.statusCode, res.body).toBe(400);
+      expect(validateFilmUnits("FilmRefusal", res.json())).toEqual([]);
+      expect(res.json()).toMatchObject({ error: "bad-edit" });
+      expect(res.json().message).toMatch(/clip "held" is locked by a person/);
+      // As the operation is.
+      const op = await app.inject({ method: "PUT", url: `${SHOT}/cut`, payload: { expectedRevision: 1, ops: [{ op: "set-clip", clip: "held", set: { duration: 5 } }] } });
+      expect([op.statusCode, op.json().error]).toEqual([400, "bad-edit"]);
+      const after = await view();
+      expect(after.hash).toBe(before.hash);
+      expect(after.outside).toBeNull();
+    }
+  });
+
   it("finds a unit's cut by its path, and nothing else", async () => {
     const { root } = await gateway();
     expect(cutUnitAt(root, cutPath(root, SHOT_REF))).toEqual(SHOT_REF);
