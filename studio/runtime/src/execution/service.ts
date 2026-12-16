@@ -1653,9 +1653,11 @@ export class ExecutionService {
     // can be taken again on the inputs as they are now.
     const changedUnder = changedSinceClaim(events.value, stageId, leaseId);
     if (changedUnder) {
-      const what = changedUnder.startsWith("pin:") ? `source pin "${changedUnder.slice(4)}" was renewed` : `"${changedUnder}" changed`;
-      const reason = `"${stageId}" cannot be completed: ${what} after it was claimed, so this work is on ` +
-        `inputs that are no longer there; take "${stageId}" again`;
+      // What the journal says happened: a stage ran again (into other bytes,
+      // or the same bytes of a stage that had been approved), or a pin was renewed.
+      const what = changedUnder.startsWith("pin:") ? `source pin "${changedUnder.slice(4)}" was renewed` : `"${changedUnder}" ran again`;
+      const reason = `"${stageId}" cannot be completed: ${what} after "${stageId}" was claimed, so this work may rest on ` +
+        `inputs that are no longer the ones it read; take "${stageId}" again`;
       if (!held()) return lapsed(open);
       const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, reason);
       if (!recorded) return unrecorded(`failed ("${reason}")`);

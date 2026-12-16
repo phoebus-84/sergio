@@ -253,7 +253,7 @@ describe("a completion on inputs that changed after the claim", () => {
     must(await svc.run(REF, D, { stage: "top", rerun: true }));
     const done = must(await svc.complete(REF, D, "left", { leaseId: claimed.leaseId!, outputs: ["artifacts/left.md"] }));
     expect(done).toMatchObject({ status: "failed", reasonCode: "stale-upstream" });
-    expect(done.reason).toMatch(/"left" cannot be completed: "top" changed after it was claimed/);
+    expect(done.reason).toMatch(/"left" cannot be completed: "top" ran again after "left" was claimed/);
     // Recorded, it would have read as newer than the change: completed, holding nothing.
     const status = must(await svc.status(REF, D));
     expect(status.stages.find((s) => s.stageId === "left")!.state).toBe("failed");

@@ -349,8 +349,9 @@ export type StageState =
  *   A claim of it is refused until that stage has run again (or, for a
  *   reviewed stage the journal marked stale, been approved as it stands),
  *   whatever its own state and whether a rerun is asked (#169): taken or
- *   running too, whoever asks and however it was taken. A completion whose
- *   inputs changed after it was claimed fails with it.
+ *   running too, whoever asks and however it was taken. A completion after
+ *   a stage above it ran again (or a source pin was renewed) since the claim
+ *   fails with it.
  * - `completed`: a claim's alone: the stage has completed (it may wait for
  *   its review), and a claim runs it again only when asked for a rerun (#235).
  * - `retry-limit`: it failed as many times in a row as its retry limit

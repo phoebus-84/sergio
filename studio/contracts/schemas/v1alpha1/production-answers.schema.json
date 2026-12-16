@@ -21,7 +21,7 @@
     },
     "StageReasonCode": {
       "enum": ["dependencies", "attendance", "review", "budget", "stale", "stale-upstream", "completed", "retry-limit", "operator", "changed", "holder"],
-      "description": "What holds a stage, beside the sentence that says it (#218). `stale-upstream`: a stage it depends on is stale, and the sentence names it; a claim of it is refused, rerun asked or not, taken or running, whoever asks, until that stage has run again or, for a reviewed stage the journal marked stale, been approved as it stands (#169). On a completion: the stage's inputs changed after it was claimed, and the attempt failed."
+      "description": "What holds a stage, beside the sentence that says it (#218). `stale-upstream`: a stage it depends on is stale, and the sentence names it; a claim of it is refused, rerun asked or not, taken or running, whoever asks, until that stage has run again or, for a reviewed stage the journal marked stale, been approved as it stands (#169). On a completion: a stage it depends on ran again (or a source pin was renewed) after it was claimed, and the attempt failed."
     },
     "ClaimKind": {
       "enum": ["first", "retry", "rerun"],
