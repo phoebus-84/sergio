@@ -207,6 +207,15 @@ describe("every writer of a cut leaves its record: written through it, the cut i
     expect(held.status.state).toBe("blocked");
   });
 
+  it("a person's text that does not read as a cut: not held, a cut that cannot be used", async () => {
+    const { app, view } = await gateway();
+    const res = await app.inject({ method: "PUT", url: `${SHOT_LEVEL}/files`, headers: OPERATOR, payload: { path: "artifacts/cut.json", content: "{ not json" } });
+    expect(res.statusCode, res.body).toBe(200);
+    const answer = await view();
+    expect(answer.outside).toMatchObject({ held: false, mode: "guarded" });
+    expect(answer.status.state).toBe("invalid-cut");
+  });
+
   it("finds a unit's cut by its path, and nothing else", async () => {
     const { root } = await gateway();
     expect(cutUnitAt(root, cutPath(root, SHOT_REF))).toEqual(SHOT_REF);

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  CUT_RECORD_PATH, acceptOutsideCut, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut,
+  CUT_RECORD_PATH, acceptOutsideCut, assembleCut, describeDrift, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut,
   lockedTouched, readCut, readCutRecord, renderUnit, sceneUnit, shotUnit, unitDir, type CutTimeline,
 } from "../src/index.js";
 
@@ -121,6 +121,21 @@ describe("a cut changed outside the tools, guarded (the default)", () => {
     outside((cut) => { delete clipOf(cut, "020-sea").locked; });
     expect(() => editCut(root, scene, [{ op: "set-clip", clip: "020-sea", set: { duration: 6 } }], { editor: "agent" }))
       .toThrow(/changed outside the studio's tools/);
+  });
+
+  it("is not held when it cannot be read: it is a cut that cannot be used, not a breach of a lock", () => {
+    for (const text of ["{ not json", JSON.stringify({ tracks: "none" })]) {
+      writeFileSync(cutPath(root, scene), text);
+      const drift = readCut(root, scene).outside!;
+      // What was locked is not in it, and says so; nothing is held for it.
+      expect(drift.touched).toEqual(['clip "020-sea"']);
+      expect(drift.held).toBe(false);
+      expect(drift.mode).toBe("guarded");
+      const status = cutStatus(root, scene);
+      expect(status.state).toBe("invalid-cut");
+      expect(describeDrift("the scene", drift)).toMatch(/cannot be read/);
+      expect(describeDrift("the scene", drift)).not.toMatch(/agent\.mode: free/);
+    }
   });
 
   it("is released when what was locked is put back", () => {

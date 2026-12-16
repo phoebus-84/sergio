@@ -144,7 +144,9 @@ export function driftOf(
     // Only a revision a cut can have; a word or a fraction found on disk is none (#249).
     hash, revision: typeof cut?.revision === "number" && Number.isSafeInteger(cut.revision) && cut.revision >= 1 ? cut.revision : null,
     recorded: { revision: record.revision, by: record.by, at: record.at },
-    touched, mode: chosen, held: chosen === "guarded" && touched.length > 0,
+    // A cut that cannot be read is one nobody can build on, and its status
+    // says so (`invalid-cut`); it is not a breach of a lock to hold.
+    touched, mode: chosen, held: chosen === "guarded" && touched.length > 0 && cut !== null,
   };
 }
 
@@ -153,7 +155,10 @@ export function describeDrift(label: string, drift: CutDrift): string {
   const since = `the cut of ${label} was changed outside the studio's tools since revision ${drift.recorded.revision}`;
   if (drift.touched.length === 0) return `${since}; nothing a person locked was touched`;
   const what = `${drift.touched.slice(0, 5).join(", ")}${drift.touched.length > 5 ? ` and ${drift.touched.length - 5} more` : ""}`;
-  return drift.held
-    ? `${since}, against what a person locked (${what}). It is not edited, assembled or rendered until a person keeps it as it is (saving it in the editor does) or what was locked is put back`
-    : `${since}, against what a person locked (${what}); accepted because settings.yaml says agent.mode: free`;
+  if (drift.held) {
+    return `${since}, against what a person locked (${what}). It is not edited, assembled or rendered until a person keeps it as it is (saving it in the editor does) or what was locked is put back`;
+  }
+  return drift.mode === "free"
+    ? `${since}, against what a person locked (${what}); accepted because settings.yaml says agent.mode: free`
+    : `${since}, and it cannot be read, so what a person locked (${what}) is not in it. It is not held for that: it cannot be used until it reads as a cut`;
 }

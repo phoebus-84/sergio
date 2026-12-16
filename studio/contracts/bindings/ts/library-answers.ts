@@ -283,7 +283,7 @@ export interface CutDrift {
   touched: string[];
   /** The operator's mode for the unit, from the film's settings.yaml (`agent.mode`). */
   mode: "guarded" | "free";
-  /** True in guarded mode when the change touched something locked: the cut is not edited by the agent, assembled or rendered until a person keeps it (`POST …/cut/accept`, or a save of the cut by a person) or what was locked is put back. */
+  /** True in guarded mode when the change touched something locked and the cut still reads as one (a cut that cannot be read is `invalid-cut`, not held): the cut is not edited by the agent, assembled or rendered until a person keeps it (`POST …/cut/accept`, or a save of the cut by a person) or what was locked is put back. */
   held: boolean;
 }
 
