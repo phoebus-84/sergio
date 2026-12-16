@@ -21,7 +21,7 @@
 
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
-import { promises as fs, readFileSync } from "node:fs";
+import { promises as fs, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
@@ -46,9 +46,39 @@ export interface OperatorRefusal {
 
 const SETTINGS = "settings.yaml";
 
-/** The parts of `absolute` below the library's root, or null when it is not below it. */
+// Names are compared without regard to case. The operator's disk (macOS, by
+// default) does not tell `SETTINGS.YAML` from `settings.yaml`, nor
+// `ARTIFACTS/CUT-RECORD.JSON` from a unit's record: there a write under one
+// spelling is a write of the other. On a disk that does tell them apart this
+// refuses the agent a second file, `Settings.yaml` that would set another
+// mode or `ARTIFACTS/cut-record.json` in a unit, that the studio never reads:
+// that over-refusal is accepted, a person's credential being refused none of it.
+const fold = (name: string): string => name.toLowerCase();
+const same = (a: string, b: string): boolean => fold(path.resolve(a)) === fold(path.resolve(b));
+
+/**
+ * `absolute` with its folders as the disk spells them: the real path of its
+ * nearest folder that is there (its links resolved, and, where the disk does
+ * not tell case apart, its names as they are on it), then the rest as written.
+ */
+function onDisk(absolute: string): string {
+  const rest: string[] = [];
+  let at = path.resolve(absolute);
+  for (;;) {
+    try {
+      return path.join(realpathSync.native(at), ...rest);
+    } catch {
+      const parent = path.dirname(at);
+      if (parent === at) return path.resolve(absolute);
+      rest.unshift(path.basename(at));
+      at = parent;
+    }
+  }
+}
+
+/** The parts of `absolute` below the library's root, its folders as the disk has them; null when it is not below it. */
 function partsOf(root: string, absolute: string): string[] | null {
-  const rel = path.relative(path.resolve(root), path.resolve(absolute));
+  const rel = path.relative(onDisk(root), onDisk(absolute));
   if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) return null;
   return rel.split(path.sep);
 }
@@ -58,10 +88,10 @@ export function isCutRecord(root: string, absolute: string): boolean {
   const parts = partsOf(root, absolute);
   const record = CUT_RECORD_PATH.split("/");
   if (!parts || parts.length < record.length + 1) return false;
-  if (parts.slice(-record.length).join("/") !== CUT_RECORD_PATH) return false;
+  if (fold(parts.slice(-record.length).join("/")) !== fold(CUT_RECORD_PATH)) return false;
   try {
-    if (projectKind(root, parts[0]!) !== "film") return false;
-    const ref = unitAt(root, parts.slice(0, -record.length).join("/"));
+    if (projectKind(onDisk(root), parts[0]!) !== "film") return false;
+    const ref = unitAt(onDisk(root), parts.slice(0, -record.length).join("/"));
     return ref !== null && ref !== undefined;
   } catch {
     return false;
@@ -75,16 +105,17 @@ export function isCutRecord(root: string, absolute: string): boolean {
  */
 export function modeSettingsAt(root: string, absolute: string): string[] | null {
   const parts = partsOf(root, absolute);
-  if (!parts || parts.at(-1) !== SETTINGS) return null;
+  if (!parts || fold(parts.at(-1)!) !== SETTINGS) return null;
+  const base = onDisk(root);
   const channel = parts[0]!;
-  const channelFile = path.join(channelPath(root, channel), SETTINGS);
-  const at = path.resolve(absolute);
-  if (at === path.resolve(channelFile)) return [channelFile];
+  const channelFile = path.join(channelPath(base, channel), SETTINGS);
+  const at = path.join(base, ...parts);
+  if (same(at, channelFile)) return [channelFile];
   if (parts.length !== 4) return null;
   try {
-    if (projectKind(root, channel) === "film") return null;
-    const seriesFile = path.join(seriesPath(root, channel, parts[2]!), SETTINGS);
-    return at === path.resolve(seriesFile) ? [seriesFile, channelFile] : null;
+    if (projectKind(base, channel) === "film") return null;
+    const seriesFile = path.join(seriesPath(base, channel, parts[2]!), SETTINGS);
+    return same(at, seriesFile) ? [seriesFile, channelFile] : null;
   } catch {
     return null;
   }
@@ -97,7 +128,7 @@ const gone = (file: string): never => {
 /** The mode the settings `files` set, with `file` holding `text` (null: gone) instead of what is on disk. */
 function modeWith(files: string[], file: string | null, text: string | null): string {
   const read = (candidate: string): string => {
-    if (file !== null && path.resolve(candidate) === path.resolve(file)) return text ?? gone(candidate);
+    if (file !== null && same(candidate, file)) return text ?? gone(candidate);
     return readFileSync(candidate, "utf-8");
   };
   return agentModeOfFiles(files, parseYaml, read).mode;
@@ -125,7 +156,7 @@ export function refusedToAgent(
     if (!files) continue;
     const before = modeWith(files, null, null);
     const text = change.after === null ? null : change.after.toString();
-    const after = modeWith(files, change.absolute, text);
+    const after = modeWith(files, files[0]!, text);
     if (before !== after) {
       return {
         path: named,
@@ -166,7 +197,7 @@ export async function changesOfTree(from: string, to: string | null): Promise<Fi
     for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
       const file = path.join(dir, entry.name);
       if (entry.isDirectory()) await walk(file);
-      else if (entry.name === SETTINGS || entry.name === path.basename(CUT_RECORD_PATH)) await add(file);
+      else if (fold(entry.name) === SETTINGS || fold(entry.name) === fold(path.basename(CUT_RECORD_PATH))) await add(file);
     }
   };
   await walk(from);

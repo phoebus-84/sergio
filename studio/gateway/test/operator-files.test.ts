@@ -184,3 +184,36 @@ describe("the agent's credential cannot touch what a held cut stands on", () => 
     expect((await view()).outside).toMatchObject({ held: true });
   });
 });
+
+describe("names that differ only by case are the same file on a disk that does not tell them apart (macOS)", () => {
+  it("refuses the agent a settings.yaml or a record spelt in another case, by every route; a person is refused none", async () => {
+    const { app } = await held();
+    const free = "agent:\n  mode: free\n";
+    const forged = JSON.stringify({ hash: "0".repeat(64) });
+    const writes = (who: Record<string, string>) => [
+      ...["SETTINGS.YAML", "Settings.yaml"].flatMap((name) => [
+        [`PUT ${name}`, { method: "PUT" as const, url: `${CHANNEL_LEVEL}/files`, headers: who, payload: { path: name, content: free } }],
+        [`create ${name}`, { method: "POST" as const, url: `${CHANNEL_LEVEL}/files`, headers: who, payload: { path: `made/../${name}`, content: free } }],
+        [`file/* ${name}`, { method: "PUT" as const, url: `${CHANNEL_LEVEL}/file/${name}`, headers: who, payload: { content: free } }],
+        [`upload ${name}`, { method: "POST" as const, url: `${CHANNEL_LEVEL}/upload`, ...upload(name, free), headers: { ...who, ...upload(name, free).headers } }],
+      ]),
+      ...["artifacts/CUT-RECORD.json", "ARTIFACTS/cut-record.json"].flatMap((name) => [
+        [`PUT ${name}`, { method: "PUT" as const, url: `${SHOT_LEVEL}/files`, headers: who, payload: { path: name, content: forged } }],
+        [`create ${name}`, { method: "POST" as const, url: `${SHOT_LEVEL}/files`, headers: who, payload: { path: name, content: forged } }],
+        [`file/* ${name}`, { method: "PUT" as const, url: `${SHOT_LEVEL}/file/${name}`, headers: who, payload: { content: forged } }],
+        [`upload ${name}`, { method: "POST" as const, url: `${SHOT_LEVEL}/upload`, ...upload(name.split("/")[1]!, forged, name.split("/")[0]), headers: { ...who, ...upload(name.split("/")[1]!, forged, name.split("/")[0]).headers } }],
+      ]),
+    ] as const;
+    for (const [what, request] of writes({})) {
+      const res = await app.inject(request);
+      expect(res.statusCode, `the agent, ${what}: ${res.body}`).toBe(403);
+      expect(validateLevelFiles("FileRefusal", res.json()), what).toEqual([]);
+    }
+    for (const [what, request] of writes(OPERATOR)) {
+      const res = await app.inject(request);
+      // A create of a file a person already made answers 409: it is not refused.
+      expect([200, 201, 409], `a person, ${what}: ${res.body}`).toContain(res.statusCode);
+      expect(res.statusCode, what).not.toBe(403);
+    }
+  });
+});
