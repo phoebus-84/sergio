@@ -32,5 +32,7 @@
   {"name": "an asset listing with no list of assets", "definition": "AssetList", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/assets"}]},
   {"name": "an asset listing whose assets are not a list", "definition": "AssetList", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/assets", "value": {}}]},
   {"name": "a selection of no attempt", "definition": "AssetSelected", "base": 0, "code": "minLength", "patch": [{"op": "replace", "path": "/selected", "value": ""}]},
-  {"name": "a selection that says a field of its own", "definition": "AssetSelected", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/ok", "value": true}]}
+  {"name": "a selection that says a field of its own", "definition": "AssetSelected", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/ok", "value": true}]},
+  {"name": "a refusal of a person's file under another code", "definition": "FileRefusal", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/error", "value": "FORBIDDEN"}]},
+  {"name": "a refusal of a person's file that names no path", "definition": "FileRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/details/path"}]}
 ]

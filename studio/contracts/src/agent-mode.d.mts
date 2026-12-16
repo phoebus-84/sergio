@@ -27,3 +27,10 @@ export declare function agentMode(
 
 /** The mode governing a series' episode, from its directory: the series' settings.yaml, else the channel's. */
 export declare function agentModeOfEpisode(episodeDir: string, parse: (text: string) => unknown): AgentModeSetting;
+
+/** The mode the first of `files` that declares one sets, with `read` in place of the disk (an absent file throws `code: "ENOENT"`). */
+export declare function agentModeOfFiles(
+  files: readonly string[],
+  parse: (text: string) => unknown,
+  read?: (file: string) => string,
+): AgentModeSetting;

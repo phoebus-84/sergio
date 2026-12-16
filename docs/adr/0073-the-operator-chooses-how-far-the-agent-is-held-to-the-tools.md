@@ -75,6 +75,10 @@ Rules that follow:
   free" is the default answer.
 - Noticing needs something to compare with. A film cut's is `artifacts/cut-record.json`,
   written by every write through the store: the cut as stored and the hash of its bytes.
+- Through the studio's routes the credential is known, so the record and the mode are a
+  person's: the gateway refuses the agent's credential a write, a move, a delete or a
+  restore of a cut's record, and of a `settings.yaml` that would change `agent.mode`
+  (403 `operator`), as it refuses it keeping a held cut. A shell is still not held.
 
 ## Consequences
 

@@ -87,12 +87,23 @@ export function agentModeOfEpisode(episodeDir, parse) {
   return modeFrom([path.join(seriesDir, "settings.yaml"), path.join(channelDir, "settings.yaml")], parse);
 }
 
-function modeFrom(files, parse) {
+/**
+ * The mode the first of `files` that declares one sets, as `agentMode` reads
+ * it, with `read` in place of the disk: how a caller about to write, move or
+ * remove one of them asks what the mode would be after (an absent file
+ * throws an error whose `code` is "ENOENT"). `files` nearest first, as
+ * `agentModeSettingsFiles` lists them.
+ */
+export function agentModeOfFiles(files, parse, read = (file) => readFileSync(file, "utf-8")) {
+  return modeFrom(files, parse, read);
+}
+
+function modeFrom(files, parse, read = (file) => readFileSync(file, "utf-8")) {
   for (const file of files) {
     const guarded = { mode: "guarded", from: file };
     let text;
     try {
-      text = readFileSync(file, "utf-8");
+      text = read(file);
     } catch (error) {
       if (error?.code === "ENOENT") continue;
       return guarded;

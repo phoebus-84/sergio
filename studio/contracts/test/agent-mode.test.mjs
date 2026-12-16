@@ -1,9 +1,9 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { agentMode, agentModeFromSettings, agentModeOfEpisode } from "../src/agent-mode.mjs";
+import { agentMode, agentModeFromSettings, agentModeOfEpisode, agentModeOfFiles } from "../src/agent-mode.mjs";
 
 // The tests need a YAML parser only for these shapes; JSON is YAML.
 const parse = (text) => JSON.parse(text);
@@ -86,5 +86,21 @@ describe("agentMode", () => {
     assert.equal(agentMode(root, shot, parse).mode, "guarded");
     write(join(root, "film", "settings.yaml"), { agent: { mode: "free" } });
     assert.deepEqual(agentMode(root, shot, parse), { mode: "free", from: join(root, "film", "settings.yaml") });
+  });
+});
+
+describe("agentModeOfFiles", () => {
+  it("reads as agentMode does, and with a text in place of a file says what the mode would be", () => {
+    write(channelSettings(), { agent: { mode: "free" } });
+    const files = [seriesSettings(), channelSettings()];
+    assert.deepEqual(agentModeOfFiles(files, parse), agentMode(root, REF, parse));
+    const instead = (file, text) => (f) => {
+      if (f !== file) return readFileSync(f, "utf-8");
+      if (text === null) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      return text;
+    };
+    assert.equal(agentModeOfFiles(files, parse, instead(seriesSettings(), JSON.stringify({ agent: { mode: "guarded" } }))).mode, "guarded");
+    assert.equal(agentModeOfFiles(files, parse, instead(channelSettings(), null)).mode, "guarded");
+    assert.equal(agentModeOfFiles(files, parse, instead(channelSettings(), JSON.stringify({ budget: {} }))).mode, "guarded");
   });
 });

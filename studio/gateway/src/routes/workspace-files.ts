@@ -31,6 +31,7 @@ import { temporaryFor } from "../lib/write-temporary.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { journalEdit, originOf, unitOfLevel, type FileChangedData } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
+import { changesOfTree, refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
 import {
   recordRevision,
   listRevisions,
@@ -546,6 +547,10 @@ export function registerWorkspaceFileRoutes(
     }
 
     const content = Buffer.from(body.content ?? "", "utf-8");
+    // What a held cut stands on is a person's (ADR-0073), wherever the path really leads.
+    const made = await realTargetIn(levelDir, target);
+    const refusal = refusedToAgent(root, request, [{ absolute: target, after: content, named: body.path }, ...(made ? [{ absolute: made.real, after: content, named: body.path }] : [])]);
+    if (refusal) return refuseToAgent(reply, refusal);
     const result = await writeText(levelDir, target, content, { limit: textLimit, create: true });
     if (result.outcome === "too-large") return refuseTooLarge(reply, body.path, result.size, result.limit);
     if (result.outcome === "outside") return refuseOutside(reply, body.path);
@@ -554,8 +559,8 @@ export function registerWorkspaceFileRoutes(
     await journalFile(request, unit, { change: "created", path: result.key, kind: "file", revision: result.revision, previous: null });
     noteCutWrites(root, request, [target], request.log);
     announceWrite(bus, level, request.params as { channel: string }, result.key, result.revision, result.size);
-    const made: FileCreated = { path: body.path, kind: "file", revision: result.revision };
-    return reply.status(201).send(made);
+    const answer: FileCreated = { path: body.path, kind: "file", revision: result.revision };
+    return reply.status(201).send(answer);
   });
 
   // ── Upload (any type) ─────────────────────────────────────────────────
@@ -574,7 +579,10 @@ export function registerWorkspaceFileRoutes(
     const written: Array<{ path: string; size: number }> = [];
 
     // A `dir` field may precede the files to place them in a subdirectory.
+    // Every file is read before any is written, so that one refused (a
+    // person's file, ADR-0073) leaves none of the others written.
     let targetDir = "";
+    const files: Array<{ rel: string; abs: string; buffer: Buffer }> = [];
     for await (const part of (request as any).parts()) {
       if (part.type === "field" && part.fieldname === "dir") {
         targetDir = String(part.value);
@@ -587,8 +595,12 @@ export function registerWorkspaceFileRoutes(
       if (!abs) {
         return fail(reply, 403, "FORBIDDEN", `Path escapes the workspace: ${rel}`);
       }
+      files.push({ rel, abs, buffer: await part.toBuffer() });
+    }
+    const refusal = refusedToAgent(root, request, files.map(({ rel, abs, buffer }) => ({ absolute: abs, after: buffer, named: rel })));
+    if (refusal) return refuseToAgent(reply, refusal);
+    for (const { rel, abs, buffer } of files) {
       await fs.mkdir(path.dirname(abs), { recursive: true });
-      const buffer = await part.toBuffer();
       await fs.writeFile(abs, buffer);
       written.push({ path: rel, size: buffer.length });
       // What an upload replaces is not kept: nothing to restore.
@@ -629,6 +641,10 @@ export function registerWorkspaceFileRoutes(
       await fs.access(to);
       return fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
     } catch { /* expected */ }
+    // What a held cut stands on is a person's (ADR-0073): moved from, or to.
+    const refusal = refusedToAgent(root, request, (await changesOfTree(from, to))
+      .map((change) => ({ ...change, named: path.relative(levelDir, change.absolute).split(path.sep).join("/") })));
+    if (refusal) return refuseToAgent(reply, refusal);
 
     await fs.mkdir(path.dirname(to), { recursive: true });
     await fs.rename(from, to);
@@ -662,6 +678,10 @@ export function registerWorkspaceFileRoutes(
     const relative = body.path;
     const content = Buffer.from(body.content ?? "", "utf-8");
     const unit = unitFor(request);
+    // What a held cut stands on is a person's (ADR-0073), wherever the path really leads.
+    const real = await realTargetIn(levelDir, target);
+    const refusal = refusedToAgent(root, request, [{ absolute: target, after: content, named: relative }, ...(real ? [{ absolute: real.real, after: content, named: relative }] : [])]);
+    if (refusal) return refuseToAgent(reply, refusal);
     const result = await writeText(levelDir, target, content, { expected: body.expectedRevision, limit: textLimit });
     if (result.outcome === "too-large") return refuseTooLarge(reply, relative, result.size, result.limit);
     if (result.outcome === "stale") return refuseStale(reply, relative, body.expectedRevision!, result.stale);
@@ -744,6 +764,13 @@ export function registerWorkspaceFileRoutes(
       const stale = expectedRevision === null ? await presentAt(where.real) : await staleAgainst(where.real, expectedRevision);
       if (stale) return refuseStale(reply, relative, expectedRevision!, stale);
 
+      // What a held cut stands on is a person's (ADR-0073): the text it would hold is the kept one.
+      const kept = await revisionFile(levelDir, where.key, id);
+      if (kept) {
+        const after = await fs.readFile(kept.file);
+        const refusal = refusedToAgent(root, request, [{ absolute: target, after, named: relative }, { absolute: where.real, after, named: relative }]);
+        if (refusal) return refuseToAgent(reply, refusal);
+      }
       const result = await restoreRevision(levelDir, where.key, where.real, id);
       if (!result) return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);
       const revision = result.restored?.revision;
@@ -785,6 +812,11 @@ export function registerWorkspaceFileRoutes(
     if (!where) return refuseOutside(reply, relative);
     if (!where.key) return fail(reply, 403, "FORBIDDEN", "Refusing to delete the workspace root");
     const unit = unitFor(request);
+    // What a held cut stands on is a person's (ADR-0073): the file, or any under the folder.
+    const refusal = refusedToAgent(root, request, [
+      ...(await changesOfTree(target, null)), ...(where.real !== target ? await changesOfTree(where.real, null) : []),
+    ].map((change) => ({ ...change, named: path.relative(levelDir, change.absolute).split(path.sep).join("/") || relative })));
+    if (refusal) return refuseToAgent(reply, refusal);
     return withFileLock(where.real, async () => {
       // A path that is itself a link: the link is removed, never what it names.
       if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
