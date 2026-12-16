@@ -111,6 +111,24 @@ function heldByStale(
   return null;
 }
 
+/**
+ * The stage upstream whose change marked `stageId` stale after the claim
+ * `leaseId` was taken, or null: the trigger of the first `staleness-marked`
+ * naming it that comes after the claim's `stage-leased`.
+ */
+function changedSinceClaim(events: readonly JournalEvent[], stageId: string, leaseId: string): string | null {
+  const leased = events.findIndex((e) => e.type === "stage-leased" &&
+    (e.data as { stageId?: string; leaseId?: string } | undefined)?.stageId === stageId &&
+    (e.data as { leaseId?: string } | undefined)?.leaseId === leaseId);
+  if (leased < 0) return null;
+  for (const event of events.slice(leased + 1)) {
+    if (event.type !== "staleness-marked") continue;
+    const data = event.data as { trigger?: string; affected?: { stageId: string }[] } | undefined;
+    if ((data?.affected ?? []).some((a) => a.stageId === stageId)) return data?.trigger ?? "a stage upstream";
+  }
+  return null;
+}
+
 /** Whether two takes are the same files with the same bytes. */
 function sameFiles(a: ArtifactHash[], b: ArtifactHash[]): boolean {
   if (a.length !== b.length) return false;
@@ -540,6 +558,14 @@ export class ExecutionService {
         }
       } else if (instance.status === "running") {
         state = "running";
+        // Taken or running on top of a stage that has since gone stale: its
+        // claim is refused for that, whoever asks and however it was taken,
+        // and so is its completion.
+        const held = heldByStale(stage, stages, stale);
+        if (held) {
+          stateReason = held.reason;
+          stateReasonCode = held.code;
+        }
       } else if (instance.status === "failed") {
         state = "failed";
         // What a claim of it would be refused for, for who asks, in the
@@ -984,6 +1010,20 @@ export class ExecutionService {
     const agentTtl = this.agentClaimTtl(opts.ttlMs);
     if (opts.forAgent && typeof agentTtl === "string") return blocked(agentTtl);
 
+    // A stage built on a stage that is now stale is held by it, as `status`
+    // says: finished work, whether a rerun is asked or not, since running it
+    // again would build on the same stale inputs; and a stage taken or
+    // running, whoever asks and however it was taken, since its work is on
+    // inputs that have changed under it. The way out is to run that stage first.
+    const stale = staleStages(
+      events.value, stages, derived,
+      await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value),
+    );
+    const kind = claimKindOf(derived.get(stageId)!);
+    const taken = derived.get(stageId)!.status === "running";
+    const held = kind === "rerun" || taken ? heldByStale(stage, stages, stale) : null;
+    if (held) return blocked(held.reason, held.code);
+
     // The agent's claim of a stage the operator took for it is answered with
     // that claim: the agent is not handed an id by anyone, and nothing is
     // written, since nothing new was taken. A run is not answered so.
@@ -1026,16 +1066,6 @@ export class ExecutionService {
     // twice, or from a view a moment out of date, ran finished work again,
     // with what it spends, or a stage a person was about to approve. Asked
     // before every gate, so a dry run says it too and nothing is spent.
-    const stale = staleStages(
-      events.value, stages, derived,
-      await pinStaleness(this.options.libraryRoot, ref, episodeDir, resolved.value),
-    );
-    const kind = claimKindOf(derived.get(stageId)!);
-    // Finished work built on a stale stage is held by it whether a rerun is
-    // asked or not, as `status` says: running it again would build on the
-    // same stale inputs, and the way out is to run that stage first.
-    const held = kind === "rerun" ? heldByStale(stage, stages, stale) : null;
-    if (held) return blocked(held.reason, held.code);
     if (kind === "rerun" && !opts.rerun) {
       let waits = false;
       if (stage.definition.gates.review !== "none") {
@@ -1610,6 +1640,27 @@ export class ExecutionService {
       if (!recorded) return unrecorded(`failed ("${message}")`);
       return ok({
         stageId, status: "failed", reason: message, outputs: [],
+        attemptNumber, leaseId, durationMs: Date.now() - startedAt,
+      });
+    }
+
+    // Work done on inputs that changed under it: a stage upstream completed
+    // into other bytes after this attempt was claimed, and the journal marked
+    // this stage stale for it. Recorded, the completion would read as newer
+    // than that change, so neither stale nor holding anything below it, while
+    // it rests on the inputs that were replaced. The attempt fails, as one
+    // that does not deliver what its manifest declares does, and the stage
+    // can be taken again on the inputs as they are now.
+    const changedUnder = changedSinceClaim(events.value, stageId, leaseId);
+    if (changedUnder) {
+      const what = changedUnder.startsWith("pin:") ? `source pin "${changedUnder.slice(4)}" was renewed` : `"${changedUnder}" changed`;
+      const reason = `"${stageId}" cannot be completed: ${what} after it was claimed, so this work is on ` +
+        `inputs that are no longer there; take "${stageId}" again`;
+      if (!held()) return lapsed(open);
+      const recorded = await this.recordFailure(episodeDir, ref, sm, instance, stageId, leaseId, attemptNumber, reason);
+      if (!recorded) return unrecorded(`failed ("${reason}")`);
+      return ok({
+        stageId, status: "failed", reason, reasonCode: "stale-upstream", outputs: [],
         attemptNumber, leaseId, durationMs: Date.now() - startedAt,
       });
     }

@@ -1368,9 +1368,11 @@ A stage named with `--stage` that has completed, or waits for its review, is
 not claimed again unless `--rerun` says so (#235): without it the answer is
 `blocked` with `reasonCode: "completed"` (`"stale"` for a stale stage, which
 a rerun brings up to date), and nothing is written. A stage that depends on a
-stale stage is held by it whatever its own state, rerun asked or not:
-`blocked` with `reasonCode: "stale-upstream"` and a sentence naming the stale
-stage.
+stale stage is held by it whatever its own state, rerun asked or not, and
+taken or running too, whoever asks: `blocked` with `reasonCode:
+"stale-upstream"` and a sentence naming the stale stage. A completion of a
+stage whose inputs changed after it was claimed fails with the same code, and
+the stage can be taken again on the inputs as they are now.
 The status says the same of it, and gives a stale stage `holds`, the stages
 it holds. A claim and
 its dry run say what the claim is as `claimKind`: `first`, `retry` (the stage

@@ -348,7 +348,9 @@ export type StageState =
  * - `stale-upstream`: a stage it depends on is stale; the sentence names it.
  *   A claim of it is refused until that stage has run again (or, for a
  *   reviewed stage the journal marked stale, been approved as it stands),
- *   whatever its own state and whether a rerun is asked (#169).
+ *   whatever its own state and whether a rerun is asked (#169): taken or
+ *   running too, whoever asks and however it was taken. A completion whose
+ *   inputs changed after it was claimed fails with it.
  * - `completed`: a claim's alone: the stage has completed (it may wait for
  *   its review), and a claim runs it again only when asked for a rerun (#235).
  * - `retry-limit`: it failed as many times in a row as its retry limit
