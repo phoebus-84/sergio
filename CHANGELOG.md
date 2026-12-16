@@ -5,6 +5,37 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.6.0](https://github.com/phoebus-84/sergio/compare/v0.5.0...v0.6.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* stale stages block, completions deliver what they declare, and the operator chooses how far the agent is held to the tools ([#169](https://github.com/phoebus-84/sergio/issues/169))
+* **gateway:** a library file is served only to a signed address, the gateway answers only under its own names, and /health sends no key to a provider ([#268](https://github.com/phoebus-84/sergio/issues/268))
+* **gateway:** a film's journal can be read page by page, an edit through the gateway is written in it, and an entry says how to undo it ([#267](https://github.com/phoebus-84/sergio/issues/267))
+* **contracts:** a client can hold the gateway's answers about films, files, stages and the cut to a schema ([#261](https://github.com/phoebus-84/sergio/issues/261))
+* **pipeline:** a review names the take it decides about, and a stage taken for the agent is closed only by its holder ([#260](https://github.com/phoebus-84/sergio/issues/260))
+* **pipeline:** a stage answers for who asks, finished work runs again only when asked, and a claim can be given back ([#258](https://github.com/phoebus-84/sergio/issues/258))
+* **gateway:** every route writes a text file one way, and a text has one limit ([#257](https://github.com/phoebus-84/sergio/issues/257))
+
+### Added
+
+* **contracts:** a client can hold the gateway's answers about films, files, stages and the cut to a schema ([#261](https://github.com/phoebus-84/sergio/issues/261)) ([cc3cd16](https://github.com/phoebus-84/sergio/commit/cc3cd1604e77b70e1dbb1c1a4b7767d10a9eda7c))
+* **gateway:** a film's journal can be read page by page, an edit through the gateway is written in it, and an entry says how to undo it ([#267](https://github.com/phoebus-84/sergio/issues/267)) ([fa195fa](https://github.com/phoebus-84/sergio/commit/fa195fa71242497b9d33469d276cb2b8479cf65c))
+* measures of a delivered file in one package, a calibrated index of consistency with references, and audited film renders ([#170](https://github.com/phoebus-84/sergio/issues/170)) ([aa6c50b](https://github.com/phoebus-84/sergio/commit/aa6c50b262b008843b1256b2412ca9368a0f3c43))
+* stale stages block, completions deliver what they declare, and the operator chooses how far the agent is held to the tools ([#169](https://github.com/phoebus-84/sergio/issues/169)) ([10b80b5](https://github.com/phoebus-84/sergio/commit/10b80b5e8b37b79da6cacf136e24c76c3572696e))
+
+
+### Fixed
+
+* **gateway:** a gateway that is stopped stops, even while a client listens for its events ([#263](https://github.com/phoebus-84/sergio/issues/263)) ([ab17f31](https://github.com/phoebus-84/sergio/commit/ab17f31bde59ff86e329049ef51caa0e7630b3eb))
+* **gateway:** a library file is served only to a signed address, the gateway answers only under its own names, and /health sends no key to a provider ([#268](https://github.com/phoebus-84/sergio/issues/268)) ([c73a6cf](https://github.com/phoebus-84/sergio/commit/c73a6cfb8ed82963d1b59744b9b0a33135cf191d))
+* **gateway:** every route writes a text file one way, and a text has one limit ([#257](https://github.com/phoebus-84/sergio/issues/257)) ([f16a086](https://github.com/phoebus-84/sergio/commit/f16a08625b1faedea1a3b568f7d0f4428a413617))
+* **gateway:** the agent session page says whether the agent takes messages, and a turn says what it cost ([#259](https://github.com/phoebus-84/sergio/issues/259)) ([fa9e6ae](https://github.com/phoebus-84/sergio/commit/fa9e6ae52e63d1f90324009b294e1a498dee8f03))
+* **gateway:** the event stream says which unit, file and take an event is about, and has a schema ([#256](https://github.com/phoebus-84/sergio/issues/256)) ([69fa0ae](https://github.com/phoebus-84/sergio/commit/69fa0ae4329e2e8e48990e7c7f761c4fb6467db2))
+* **pipeline:** a review names the take it decides about, and a stage taken for the agent is closed only by its holder ([#260](https://github.com/phoebus-84/sergio/issues/260)) ([d737e48](https://github.com/phoebus-84/sergio/commit/d737e4864b34c76182944adb95b3eca687e324f3))
+* **pipeline:** a stage answers for who asks, finished work runs again only when asked, and a claim can be given back ([#258](https://github.com/phoebus-84/sergio/issues/258)) ([9554a71](https://github.com/phoebus-84/sergio/commit/9554a712ac8c212dfb61eae49d2e6d6151df91e8))
+
 ## [0.5.0](https://github.com/phoebus-84/sergio/compare/v0.4.2...v0.5.0) (2026-12-15)
 
 
