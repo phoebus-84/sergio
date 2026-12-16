@@ -14,6 +14,7 @@ import { defaultRenderConcurrency, renderBrowsers, renderSegmentFrames } from ".
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { defectFindings, measureDefects, type DefectFinding } from "@av/media-measure";
 import { auditExpectation, auditRender, EditTimelineSchema, renderTimeline, type AuditFinding, type AuditResult, type RenderResult, type RenderTimelineOptions } from "@av/remotion-composer";
 import { validateEditTimeline } from "@studio/contracts/src/edit-timeline.mjs";
 import { outputProfile } from "@studio/contracts/src/output-profiles.mjs";
@@ -352,6 +353,17 @@ export interface EpisodeRenderOptions extends BuildOptions {
   render?: (options: RenderTimelineOptions) => Promise<RenderResult>;
 }
 
+/**
+ * What measuring the rendered file found beyond what the audit holds it to:
+ * black, a picture that does not change while the sound goes on, a hole in
+ * the sound, samples at full scale, each with its time. Reported, never a
+ * reason to refuse a render: a held still or a second of black may be what
+ * the script asked for, and the file cannot say.
+ */
+export type RenderDefects =
+  | { measured: true; findings: DefectFinding[] }
+  | { measured: false; error: string };
+
 export interface EpisodeRender {
   renderId: string;
   outputPath: string;
@@ -364,6 +376,8 @@ export interface EpisodeRender {
   result: RenderResult;
   /** What the audit checked; it passed, or the render would have thrown RenderAuditError. */
   audit: AuditResult;
+  /** The file's defects, as the report has them. */
+  defects: RenderDefects;
   /** How many Chrome tabs rendered it, chosen for this machine as it was then. */
   concurrency: number;
 }
@@ -423,6 +437,11 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
     throw error;
   }
   result = { ...result, path: outputPath };
+  // Measured beside the audit, which reads the same file: what it finds is reported, and so is not finding out.
+  const measuring: Promise<RenderDefects> = measureDefects(outputPath).then(
+    (found): RenderDefects => ({ measured: true, findings: defectFindings(found) }),
+    (error: unknown): RenderDefects => ({ measured: false, error: error instanceof Error ? error.message : String(error) }),
+  );
   // An audit that cannot run (FFmpeg missing or failing) is recorded like a failed one: the render stays, never current.
   let audit: AuditResult | null = null;
   let auditError: string | null = null;
@@ -431,6 +450,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   } catch (error) {
     auditError = error instanceof Error ? error.message : String(error);
   }
+  const defects = await measuring;
 
   // The exact text rendered: a later version is compared with it section by section.
   writeAtomically(join(outputDir, snapshot), decision.text);
@@ -444,6 +464,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
     ...(current.warnings.length > 0 ? { warnings: current.warnings } : {}),
     render: { ...result, path: `${renderId}.mp4` },
     audit: audit === null ? { passed: false, error: auditError } : audit.passed ? { passed: true, checks: audit.checks } : { passed: false, checks: audit.checks, findings: audit.findings },
+    defects,
   }));
   if (audit === null) throw new RenderAuditError(renderId, [{ code: "audit-unavailable", message: `the audit could not run: ${auditError}` }]);
   if (!audit.passed) throw new RenderAuditError(renderId, audit.findings);
@@ -460,6 +481,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
     validation: current.validation,
     result,
     audit,
+    defects,
     concurrency,
   };
 }
