@@ -1,0 +1,254 @@
+# ADR-0074: An integration describes itself, and the studio hands it its services
+
+## Status
+
+Proposed. Nothing here is implemented: this record says what was measured in
+the code, what is decided, and in which order it is done. It keeps the rule of
+ADR-0032 (`packages/*` never import `studio/*`) and restates its reason.
+It adds to ADR-0015 (capabilities are provider-neutral) and ADR-0048 (a tool
+is written once and served to any harness); it leaves both as they are.
+
+## Context
+
+ADR-0032 drew one line: a package knows nothing of the studio, so that it can
+be used without it. Two things are true today.
+
+**The reason given has not happened.** All twenty `@av/*` packages are
+`"private": true`, none is published, and nothing outside this repository
+uses one.
+
+**Adding anything still means changing the studio.** Measured on `main` at
+v0.6.0, over the 180 changes since June:
+
+- 66 changes touch `packages/`; 37 of them (56%) also touch `studio/`.
+- `studio/agent/extensions/index.ts` changed in 27 of them,
+  `compose.config.json` in 22, the vocabulary in 13.
+- 14 changes added a `*-tools.ts` file to `studio/agent/src/`. Every one of
+  them also edited `extensions/index.ts`; 7 edited the executive producer's
+  `SKILL.md`; 7 edited `studio/agent/package.json`; the smallest of them
+  (one tool, no new package) is four files: the tool, its test,
+  `extensions/index.ts` and `tests/extension.test.ts`, which keeps the list
+  of tool names by hand.
+- `studio/agent/src/` is 23,898 lines in 69 files against about 40,000 in all
+  the packages together. 43 of those files (18,370 lines) register a tool or
+  import an `@av/*` package: they are integrations. The other 26 (5,528
+  lines) are what the integrations lean on. `capability-tools.ts` alone is
+  2,476 lines and registers 27 tools of a dozen providers.
+
+`docs/contributing.md` already says it of its own eight-step checklist: "This
+is still too many manual integration points."
+
+### Why the line turns into "everything is written in the studio"
+
+The rule forbids a package to import the studio. That alone costs little. What
+costs is that **the studio's services can be reached only by importing them
+from inside `studio/agent/src/`**. Counted over the tool files:
+
+| What an integration imports | Files that import it |
+|---|---|
+| `./rented.js` (the one budgeted door to a rented machine) | 15 |
+| `./config.js` (settings, keys by reference) | 14 |
+| `./trust-guards.js` (a path stays inside its unit) | 12 |
+| `./machines.js` | 10 |
+| `./workspace-target.js` (episode, channel source or film unit) | 9 |
+| `./spend.js` (reserve, call, settle on the unit's ledger) | 8 |
+| `@studio/contracts/src/layout.mjs` | 27 |
+| `@studio/contracts/src/budget.mjs` | 13 |
+
+An integration needs these to keep the studio's promises: nothing is written
+outside the unit, nothing is spent that was not reserved, every result has its
+receipt and its line in the journal. A package may not import them, and there
+is no other way to be given them. So the only place an integration can be
+written is the studio itself. The line is sound; what is missing is the other
+half, a way for the studio to **hand** its services to code that does not
+import it.
+
+### Where "declared, not coded" already works
+
+Much of the studio is already open in exactly this way, and none of it needed
+the application to know what it loads:
+
+- ComfyUI workflows are declarations (`@av/comfyui`): a graph with
+  placeholders, its inputs and outputs, the packs and models it requires with
+  the url of each, and first guesses for a rented GPU. They are read from the
+  package, from the library and from a channel or a film
+  (`studio/agent/src/comfyui-workflows.ts`).
+- A job is a `<name>.job.yaml` (`@av/jobs`) found in the studio, in a channel
+  or in a kit, and run by one tool, `pva_run_job`, on this machine, a fixed
+  workstation or a rented one. A library's job runs on this machine only when
+  the operator approved it (`approvedLocalShell`).
+- `studio/agent/src/executors.ts` chooses where a job runs from settings and
+  says of its keys: "this module does not list them, so a new job type needs
+  no change here."
+- `@av/machines` has a provider interface (`ProviderDefinition`,
+  `registerProvider`). Only the two built-in providers call it, because
+  nothing loads code from outside.
+- A series release carries its compiler and validator as sealed code, checked
+  by hash before it runs (ADR-0041). Kits, pipelines and skills live in the
+  library (ADR-0042, ADR-0044, ADR-0066).
+
+What is closed is the other side: tools, capabilities and whatever spends
+money or writes into a unit.
+
+### The case that raised the question: rented machines
+
+Issue #248 asks to move RunPod rentals out of this repository, because a new
+model on a rented GPU means work in the studio's code. Read against `main`:
+
+- **A ComfyUI model needs no studio code**, if its workflow is declared with
+  the url of every model: `comfyui-rented.ts` installs from the declarations
+  (`installPlan`) and refuses a model with no url. That is what the code
+  says; it was not tried for this record, and #226 says every engine's first
+  estimate on a rented machine is still assumed.
+- **Anything that is not ComfyUI does.** Five files in `studio/agent/src/`
+  each bind one engine to the rented door: `comfyui-rented.ts`,
+  `qwen-rented.ts`, `rented-render.ts`, `blender-place.ts` and `job-tools.ts`.
+  A sixth engine is a sixth file there, unless it fits a `job.yaml`.
+- **The door itself is in the agent.** `rented.ts` (1,037 lines) holds the
+  approval, the estimate, the reservation, the lease and the settlement
+  (#224). It cannot move to a package, because it reads the unit's budget.
+- **The roles are a closed list.** `ROLES` in `packages/machines/src/file.ts`
+  is five names; a role's fields are checked one by one.
+- **The machine is declared before the run.** A rented machine is a
+  `provision` block in the machines file, with its types in the order to try
+  and a price ceiling. The RunPod provider tries those types in that order
+  and reads the provider's catalog only to hold a type to the ceiling; the
+  planner compares the declared machines, cheapest first. Choosing among
+  everything the provider has in stock at the moment of the run, and
+  replacing a machine that downloads slowly, are done nowhere. Both would be
+  a provider's behaviour behind `Provisioner.start`.
+
+So the complaint is right about the shape, and the code shows where: the door
+that keeps the money honest lives where only the studio's own files can reach
+it.
+
+## Decision
+
+**1. The line of ADR-0032 stays, for another reason.** A package does not
+know the studio because a provider must not know the production: that is what
+lets it be tested without a library, keeps the gateway and the runtime free of
+every provider, and is the condition for the rest of this record. Being
+"reusable outside" is no longer the reason given.
+
+**2. An integration is one module that describes itself.** It lives in one
+folder and exports one description:
+
+- its id and version;
+- the tools it adds, each with its name, its schema and its `execute`;
+- the capabilities it provides and what it requires (binaries, keys by name,
+  machine roles);
+- how it says whether it is ready;
+- the skills, jobs and workflows it brings.
+
+`extensions/index.ts`, the list of tool names in the tests, the tools named in
+the executive producer's skill, the component in `compose.config.json` and the
+reference pages are **made from the descriptions**. Adding an integration adds
+a folder and nothing else.
+
+**3. The studio hands an integration its services; the integration never
+imports them.** A tool's `execute` receives them as an argument. The first
+version of that argument is exactly what the tool files import today, no more:
+
+| Service | What it is today |
+|---|---|
+| the unit and its paths | `workspace-target.ts`, `trust-guards.ts`, the contracts' layout |
+| money on the unit's ledger | `spend.ts` (`paidCall`), the contracts' budget |
+| a rented machine | `rented.ts` (`runRented`), `executors.ts`, `machines.ts` |
+| results | a file never overwritten, its receipt beside it, its line in the journal |
+| settings and keys | `config.ts`: a key is named, never handed over as a value |
+
+The types of that argument are one small package on the `packages/` side,
+with no import of the studio; `studio/agent` implements it. An integration
+depends on that package only, so `check:boundaries` keeps passing and gains
+one rule: an integration imports neither `@studio/*` nor a file of
+`studio/agent/src/`.
+
+**4. What the studio promises is kept by the services, not by each tool.**
+A tool that writes into a unit does it through the service that guards the
+path and leaves the receipt; one that spends does it through the service that
+reserves first. The record of a cut (ADR-0073), a signed decision and the
+operator's mode stay the studio's own code and are no integration's business.
+
+**5. It is done in three steps, and each can be the last.**
+
+- **Step 1, inside this repository, with no promise to anyone.** The
+  interface is written from three integrations moved onto it, not before:
+  one small (archive media), one paid (a fal video model) and the rented door
+  with one engine on it. Registration is generated. The interface may change
+  freely until the third is done.
+- **Step 2, from outside the repository.** An integration is loaded from the
+  studio folder or a library, named by the hash of what was loaded and
+  approved by the operator before its code runs, as a sealed release and a
+  library's job are today. Its version is written in the receipt of what it
+  made. A capability it adds has a name in its own namespace; two
+  integrations that claim one capability are refused until the operator
+  chooses (ADR-0015: no silent choice).
+- **Step 3, a published interface with versions.** Only when someone outside
+  writes an integration. Until then no change of the interface is a breaking
+  change.
+
+**6. The production is not an integration.** The runtime, the contracts, the
+gateway, a film and its cut, an episode, the journal and what the studio
+guarantees stay the application. Integrations provide capabilities:
+generating, synthesising, rendering, measuring, renting.
+
+**7. A tool server beside the studio stays possible, and is not this.** A
+harness can already be given another MCP server, and its tools need nothing
+from this record. What they make is not reserved on a unit's budget, not
+guarded inside a unit and not in its journal, unless a studio tool records it
+afterwards. That is right for work that spends nothing of a unit's and writes
+nothing into it, and wrong for the rest.
+
+**8. For #248 this means:** renting can leave this repository as soon as the
+rented door is a service (step 1) and outside code can be loaded (step 2).
+Choosing a GPU at the moment of the run and replacing a slow one belong
+behind `Provisioner.start`, in whichever repository the provider lives. A
+job's declaration (the memory it needs, its models' urls, its graph, its
+first estimates) is what a ComfyUI workflow here already declares; the two
+should be one format, not two. Whether rentals move before step 2, as a tool
+server whose receipt a studio tool reads, is #248's own decision.
+
+## Alternatives considered
+
+- **Stay as it is.** Costs nothing now and keeps every change free to cross
+  the whole tree. Every new capability keeps costing eight steps, and from
+  four files to over a hundred, and whoever writes one keeps having to write
+  it in the studio.
+- **Let packages import the studio.** The glue moves into the packages and
+  every provider depends on a version of the contracts. Nothing gets smaller,
+  and a provider can no longer be tested alone.
+- **A plugin interface for everything, now.** 18,370 lines to move during an
+  alpha, with an interface designed before three uses of it exist, and a
+  promise of stability to authors who do not exist yet.
+- **Every integration its own tool server.** The cheapest to start and truly
+  separate, but each one must rebuild the budget, the guard and the receipt,
+  and the studio can vouch for none of them (decision 7).
+
+## Consequences
+
+- A new tool is one folder: its description, its code, its test, its skill.
+- `capability-tools.ts` is taken apart by provider as integrations move; it
+  is not rewritten in one change.
+- The 5,528 lines the integrations lean on become a named surface. That is
+  work of its own: today they are reached as files, with whatever each
+  happens to export.
+- The glue does not shrink. The same lines are written; they are written in
+  one place per integration and can be written outside this repository.
+- From step 2 on, code that the application did not review runs with the
+  operator's rights. The operator's approval by hash is the only guard, as it
+  is for a library's job; an integration is not sandboxed.
+- From step 3 on, the interface cannot change as freely as the gateway's
+  answers did in v0.6.0.
+
+Not known, and said here so that it is not taken for known:
+
+- How much of an integration's code is the same in every integration (schema,
+  guard, call, receipt) and could be written once. Step 1 measures it.
+- Whether the engine as packaged per system (ADR-0062) can load code from the
+  studio folder at run time. Step 2 has to show it before it promises it.
+- Whether the rented paths work against a real provider through the tools:
+  #226 says a Remotion batch has not run live through them.
+
+Rough sizes, in changes of the size the gateway's groups were in December:
+step 1 two to three, step 2 three to five more, step 3 unknown until there is
+an outside author.
