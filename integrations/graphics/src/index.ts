@@ -5,7 +5,9 @@
 // parameters name is the one service it uses.
 // ---------------------------------------------------------------------------
 
-import { mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type, type Static } from "typebox";
 import { defineIntegration, UNIT_PARAMS, type StudioServices } from "@av/integration";
@@ -41,12 +43,19 @@ export default defineIntegration({
           const outPath = join(gfxDir, `${params.contentKind}.png`);
 
           const fontSize = params.contentKind === "title-card" ? 96 : 48;
-          const { execSync } = await import("node:child_process");
-          execSync(
-            `ffmpeg -y -f lavfi -i "color=c=black:s=${params.width ?? 1920}x${params.height ?? 1080}:d=1" ` +
-            `-vf "drawtext=text='${params.text.replace(/'/g, "\\'")}':fontsize=${fontSize}:fontcolor=white:x=(w-text_w)/2:y=(h-text_h)/2" ` +
-            `-frames:v 1 "${outPath}" 2>/dev/null`,
-          );
+          // No shell, and the text in a file named relative to ffmpeg's folder, so that no path needs escaping: whatever it holds ($(…), quotes, :, %, \, new lines) is drawn, never run or parsed.
+          const scratch = mkdtempSync(join(tmpdir(), "pva-graphics-"));
+          try {
+            const textFile = join(scratch, "text.txt");
+            writeFileSync(textFile, params.text);
+            execFileSync("ffmpeg", [
+              "-y", "-f", "lavfi", "-i", `color=c=black:s=${params.width ?? 1920}x${params.height ?? 1080}:d=1`,
+              "-vf", `drawtext=textfile=text.txt:expansion=none:fontsize=${fontSize}:fontcolor=white:x=(w-text_w)/2:y=(h-text_h)/2`,
+              "-frames:v", "1", outPath,
+            ], { cwd: scratch, stdio: ["ignore", "ignore", "ignore"] });
+          } finally {
+            rmSync(scratch, { recursive: true, force: true });
+          }
 
           return {
             content: [{ type: "text" as const, text: `✅ ${params.contentKind} rendered: ${outPath}` }],
