@@ -64,7 +64,7 @@ export function workspaceOf(libraryRoot: string, p: WorkspaceParams): Workspace 
 export async function guardWorkspacePath(libraryRoot: string, ws: Workspace, relative: string): Promise<TrustCheck> {
   const withinLibrary = await guardPath(libraryRoot, path.relative(libraryRoot, ws.dir));
   if (!withinLibrary.allowed) return withinLibrary;
-  return guardPath(ws.dir, relative);
+  return guardPath(ws.dir, relative, ws.kind);
 }
 
 /** The episode a paid call is charged to; a source has no budget. */

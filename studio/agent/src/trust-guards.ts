@@ -96,9 +96,12 @@ export interface GuardContext {
 
 /**
  * Validate a path is within the library root.
- * Prevents path traversal attacks.
+ * Prevents path traversal attacks, by the path's text and by its real place:
+ * a symbolic link that leads out of the root is refused (PATH_LINK_ESCAPE).
+ * `within` names the root in that refusal (the library, or the unit a
+ * caller guards with it).
  */
-export async function guardPath(libraryRoot: string, targetPath: string): Promise<TrustCheck> {
+export async function guardPath(libraryRoot: string, targetPath: string, within = "library root"): Promise<TrustCheck> {
   if (!targetPath || typeof targetPath !== "string") {
     return { allowed: false, reason: "Invalid path", code: "INVALID_PATH" };
   }
@@ -132,7 +135,7 @@ export async function guardPath(libraryRoot: string, targetPath: string): Promis
   if (!place.inside) {
     return {
       allowed: false,
-      reason: `Path "${targetPath}" escapes library root through a symbolic link`,
+      reason: `Path "${targetPath}" escapes ${within} through a symbolic link`,
       code: PATH_LINK_ESCAPE,
     };
   }
@@ -217,7 +220,7 @@ export async function guardEpisodePath(
   );
   if (!withinLibrary.allowed) return withinLibrary;
 
-  return guardPath(episodeDir, artifactPath ?? "");
+  return guardPath(episodeDir, artifactPath ?? "", "episode");
 }
 
 /**
