@@ -268,7 +268,43 @@ describe("a cut asked of a unit that is not there is 404 no-unit, and nothing is
   });
 });
 
-describe("a runtime's refusal is not 'try again'", () => {
+describe("a production route asked of a unit that is not there writes nothing, and a runtime's refusal is not 'try again'", () => {
+  // The snapshot made the folders of whatever it was asked, and a channel
+  // asked of no library then showed in GET /api/channels; init the same.
+  const units: [string, string, Record<string, string>][] = [
+    ["/api/channels/ghost/series/gs/episodes/ge", "CHANNEL_NOT_FOUND", { level: "channel", unit: "ghost" }],
+    ["/api/channels/kitchen/series/gs/episodes/ge", "SERIES_NOT_FOUND", { level: "series", unit: "kitchen/gs" }],
+    ["/api/channels/kitchen/series/basics/episodes/ge", "EPISODE_NOT_FOUND", { level: "episode", unit: "kitchen/basics/ge" }],
+    ["/api/channels/tide/series/099-gone/episodes/_", "SCENE_NOT_FOUND", { level: "scene", unit: "tide/099-gone" }],
+  ];
+  for (const [unit, code, details] of units) {
+    it(`POST ${unit}/snapshot is 404 ${code}, and nothing is written`, async () => {
+      const before = await listTree(library);
+      const res = await gateway.app.inject({ method: "POST", url: `${unit}/snapshot`, headers: auth, payload: {} });
+      expect(res.statusCode, res.body).toBe(404);
+      heldToTheShape(`a snapshot of ${unit}`, 404, res.body);
+      expect(res.json()).toMatchObject({ error: code, details });
+      expect(await listTree(library)).toEqual(before);
+    });
+  }
+
+  for (const [unit, code] of units.slice(0, 2)) {
+    it(`POST ${unit}/init is 404 ${code}: an episode is made in a series that is there, and nothing is written`, async () => {
+      const before = await listTree(library);
+      const res = await gateway.app.inject({ method: "POST", url: `${unit}/init`, headers: auth, payload: {} });
+      expect(res.statusCode, res.body).toBe(404);
+      heldToTheShape(`an init of ${unit}`, 404, res.body);
+      expect(res.json().error).toBe(code);
+      expect(await listTree(library)).toEqual(before);
+    });
+  }
+
+  it("a channel asked of no library is not listed after", async () => {
+    await gateway.app.inject({ method: "POST", url: "/api/channels/ghost/series/gs/episodes/ge/snapshot", headers: auth, payload: {} });
+    const channels = await gateway.app.inject({ method: "GET", url: "/api/channels", headers: auth });
+    expect(channels.json().map((c: { slug: string }) => c.slug)).not.toContain("ghost");
+  });
+
   it("a snapshot of an episode whose pipeline is not there is 422 RUNTIME_REFUSED, not retryable", async () => {
     const episode = join(library, "kitchen", "series", "basics", "episodes", "ep-lost-pipe");
     await mkdir(episode, { recursive: true });

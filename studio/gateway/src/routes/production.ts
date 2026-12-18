@@ -6,8 +6,8 @@
 
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { runtimeRefusal, type RuntimeClient, type EpisodeRef } from "../runtime/client.js";
-import type { WorkspaceService } from "../workspace/service.js";
-import { ErrorCode, GatewayError } from "../errors/index.js";
+import type { WorkspaceService, NotInLibrary } from "../workspace/service.js";
+import { ErrorCode, GatewayError, type ErrorCodeType } from "../errors/index.js";
 import type { ExecutionError, Result, StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
@@ -134,6 +134,12 @@ function existingUnit(root: string, params: Record<string, string>): EpisodeRef 
   return ref;
 }
 
+/** Refuse a unit that is not in the library, 404 with the first missing level's code (#200). */
+function refuseMissing(missing: NotInLibrary | null): void {
+  if (!missing) return;
+  throw new GatewayError({ code: missing.code as ErrorCodeType, message: missing.message, details: missing.details, statusCode: 404 });
+}
+
 /** `reviewOf` in the body of `…/approve` and `…/reject` (#215). */
 const REVIEW_OF_BODY = {
   type: "string",
@@ -250,6 +256,9 @@ export function registerProductionRoutes(
     },
   }, async (request) => {
     const ref = parseEpisode(request.params as Record<string, string>);
+    // The runtime makes the folders of what it is asked: a unit not in the
+    // library would be made by its snapshot (#200).
+    refuseMissing(await workspace.missing(ref));
     const pipeline = await inheritedPipeline(workspace, ref);
     const result = await runtime.resolve(ref, pipeline);
     if (!result.ok) throw runtimeRefusal(result, options.libraryRoot);
@@ -905,6 +914,9 @@ export function registerProductionRoutes(
     },
   }, async (request) => {
     const ref = parseEpisode(request.params as Record<string, string>);
+    // An episode is made in a series that is there: init made the channel and
+    // the series of any names it was asked (#200).
+    refuseMissing(await workspace.missing({ channel: ref.channel, series: ref.series }));
     const { pipeline } = request.body as { pipeline?: string };
     const result = await runtime.init(ref, pipeline);
     if (!result.ok) throw runtimeRefusal(result, options.libraryRoot);
