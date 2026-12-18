@@ -8,7 +8,7 @@
 import type { ServerResponse } from "node:http";
 import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
-import { ErrorCode, GatewayError } from "../errors/index.js";
+import { ErrorCode, GatewayError, refuse } from "../errors/index.js";
 
 // ── Event types ─────────────────────────────────────────────────────────────
 
@@ -279,50 +279,57 @@ export class EventStreamManager {
 
     // ── WebSocket ────────────────────────────────────────────────────────
 
-    fastify.get("/ws", { websocket: true }, (socket: WebSocket, req) => {
-      const url = new URL(req.url ?? "/", "http://localhost");
-      const queryToken = url.searchParams.get("token");
+    fastify.route({
+      method: "GET",
+      url: "/ws",
+      // Asked without an upgrade, /ws answers in the one error shape (ADR-0078);
+      // the plugin's own answer was a 404 with an empty body.
+      handler: (_request, reply) => refuse(reply, 404, ErrorCode.NOT_FOUND, "/ws answers a WebSocket upgrade only."),
+      wsHandler: (socket: WebSocket, req) => {
+        const url = new URL(req.url ?? "/", "http://localhost");
+        const queryToken = url.searchParams.get("token");
 
-      if (!queryToken || !accepted.includes(queryToken)) {
-        socket.send(
-          JSON.stringify({
-            type: "error",
-            error: "UNAUTHORIZED",
-            message: "Invalid or missing WebSocket token.",
-          }) + "\n",
-        );
-        socket.close(4001, "Unauthorized");
-        return;
-      }
+        if (!queryToken || !accepted.includes(queryToken)) {
+          socket.send(
+            JSON.stringify({
+              type: "error",
+              error: "UNAUTHORIZED",
+              message: "Invalid or missing WebSocket token.",
+            }) + "\n",
+          );
+          socket.close(4001, "Unauthorized");
+          return;
+        }
 
-      const sub = createWSSubscriber(socket);
-      this.bus.subscribe(sub);
+        const sub = createWSSubscriber(socket);
+        this.bus.subscribe(sub);
 
-      sub.send({
-        schema: "gateway-event/v1alpha1",
-        id: makeEventId(),
-        channel: "workspace",
-        type: "connected",
-        timestamp: new Date().toISOString(),
-        data: { protocol: "websocket" },
-      });
+        sub.send({
+          schema: "gateway-event/v1alpha1",
+          id: makeEventId(),
+          channel: "workspace",
+          type: "connected",
+          timestamp: new Date().toISOString(),
+          data: { protocol: "websocket" },
+        });
 
-      // Ping/pong
-      socket.on("message", (raw: Buffer | ArrayBuffer | Buffer[]) => {
-        try {
-          const data = Buffer.isBuffer(raw) ? raw : Array.isArray(raw) ? Buffer.concat(raw) : Buffer.from(raw);
-          const msg = JSON.parse(data.toString());
-          if (msg.type === "ping") {
-            socket.send(JSON.stringify({ type: "pong" }) + "\n");
-          }
-          if (msg.type === "subscribe" && msg.channels) {
-            sub.channels = msg.channels as EventChannel[];
-          }
-        } catch { /* ignore */ }
-      });
+        // Ping/pong
+        socket.on("message", (raw: Buffer | ArrayBuffer | Buffer[]) => {
+          try {
+            const data = Buffer.isBuffer(raw) ? raw : Array.isArray(raw) ? Buffer.concat(raw) : Buffer.from(raw);
+            const msg = JSON.parse(data.toString());
+            if (msg.type === "ping") {
+              socket.send(JSON.stringify({ type: "pong" }) + "\n");
+            }
+            if (msg.type === "subscribe" && msg.channels) {
+              sub.channels = msg.channels as EventChannel[];
+            }
+          } catch { /* ignore */ }
+        });
 
-      socket.on("close", () => this.bus.unsubscribe(sub));
-      socket.on("error", () => this.bus.unsubscribe(sub));
+        socket.on("close", () => this.bus.unsubscribe(sub));
+        socket.on("error", () => this.bus.unsubscribe(sub));
+      },
     });
   }
 }

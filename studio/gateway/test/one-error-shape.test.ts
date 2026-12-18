@@ -29,7 +29,7 @@ const THERE: Record<string, string> = {
 };
 
 /** Routes whose answer never ends, or that ask something outside the gateway: not walked. */
-const NOT_WALKED = new Set(["/events", "/ws", "/health", "/api/events"]);
+const NOT_WALKED = new Set(["/events", "/health", "/api/events"]);
 
 function urlOf(route: string, names: (param: string) => string): string {
   return route
@@ -207,6 +207,12 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
       heldToTheShape(`${what}, with an empty correlation id`, empty.statusCode, empty.body);
       expect(empty.json().correlationId, what).toMatch(/^[0-9a-f-]{36}$/);
     }
+  });
+
+  it("answers /ws asked without an upgrade in it", async () => {
+    const res = await gateway.app.inject({ method: "GET", url: "/ws" });
+    expect(res.statusCode).toBe(404);
+    heldToTheShape("/ws without an upgrade", 404, res.body);
   });
 
   it("refuses without a credential in it", async () => {
