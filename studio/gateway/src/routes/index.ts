@@ -13,7 +13,7 @@ import { registerSeriesEpisodeRoutes } from "./series-episode.js";
 import type { PiRpcHealth } from "../rpc/health.js";
 import type { AdapterBridge } from "../rpc/adapter-bridge.js";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
-import { PI_NOT_WIRED } from "../rpc/process-manager.js";
+import { PI_NOT_WIRED } from "../rpc/health.js";
 import type { GatewayInfo } from "../contracts/types.js";
 
 /**

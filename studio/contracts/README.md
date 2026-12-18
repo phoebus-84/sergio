@@ -123,12 +123,13 @@ film-units' `FilmRefusal`.
 
 `src/gateway-events.mjs` (#183) names the definition of
 `gateway-event.schema.json` each kind of event is, by its channel and type
-(`GATEWAY_EVENTS`; `CLAUDE_EVENTS` for the Claude backend's turn events on the
-`pi` channel, told from Pi's of the same name by `backend: "claude"`), and
+(`GATEWAY_EVENTS`; `AGENT_EVENTS` for the events of a unit's session with the
+agent on the `pi` channel, which name their backend, `"pi"` or `"claude"`;
+`CLAUDE_EVENTS` for the one only Claude's sessions publish), and
 `validateGatewayEvent(event)` holds an event to the kind it names. The
 gateway's tests hold every event it publishes to it; a client holds what it
-receives to it at its edge. What the gateway builds is closed; what Pi sends
-is forwarded open (`PiEvent`). The stream is not resumable: an event's id is
+receives to it at its edge. Every event is one the gateway builds, and
+closed: Pi's own events are read by the gateway, never forwarded (ADR-0075). The stream is not resumable: an event's id is
 ordered within one run of the gateway only, and the gateway keeps no event
 once sent.
 

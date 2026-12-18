@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { spawn } from "node:child_process";
-import { PiRpcClient, RpcTimeoutError, RpcDisconnectedError, isRpcEvent, isRpcError, isRpcResult, uuid, piSpawnEnv, agentGatewayUrl } from "../src/rpc/client.js";
+import { PiRpcClient, PiCommandError, RpcTimeoutError, RpcDisconnectedError, uuid, piSpawnEnv, agentGatewayUrl, MAX_PI_LINE_BYTES } from "../src/rpc/client.js";
 import { PassThrough } from "node:stream";
 
 // ── Mock setup ──────────────────────────────────────────────────────────────
@@ -26,6 +26,7 @@ vi.mock("node:child_process", () => {
         kill: vi.fn((signal?: string) => {
           proc.killed = true;
           proc.emit("exit", 0, signal ?? "SIGTERM");
+          proc.emit("close", 0, signal ?? "SIGTERM");
           return true;
         }),
       });
@@ -46,10 +47,17 @@ async function readStdinWritten(): Promise<string> {
   return (getStdin()?.read()?.toString() ?? "");
 }
 
+/** The lines written to Pi's stdin since the last read, parsed. */
+async function commandsWritten(): Promise<Array<Record<string, unknown>>> {
+  return (await readStdinWritten()).split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
 function extractId(written: string): string | null {
   const m = written.match(/"id":"(rpc-[^"]+)"/);
   return m ? m[1]! : null;
 }
+
+const tick = () => new Promise((r) => setTimeout(r, 10));
 
 // ── Tests ───────────────────────────────────────────────────────────────────
 
@@ -82,7 +90,7 @@ describe("PiRpcClient", () => {
 
     it("rejects requests when disconnected", async () => {
       const c = new PiRpcClient();
-      await expect(c.request("test.ping")).rejects.toThrow(RpcDisconnectedError);
+      await expect(c.request({ type: "get_state" })).rejects.toThrow(RpcDisconnectedError);
     });
   });
 
@@ -136,60 +144,170 @@ describe("PiRpcClient", () => {
     });
   });
 
-  describe("request / response", () => {
-    it("sends request and resolves", async () => {
+  // Pi's RPC (docs/rpc.md of @earendil-works/pi-coding-agent): a command is
+  // `{id, type, ...fields}`; its answer is `{id, type: "response", command,
+  // success, data?, error?}` with `error` as text; an event is a flat object
+  // with its `type`. The client spoke `{id, method, params}` and read
+  // `result` and `error: {code, message}`, which Pi does not (#206).
+  describe("commands and Pi's answers", () => {
+    it("writes a command as Pi reads it, and resolves with the answer's data", async () => {
       const c = new PiRpcClient();
       await c.connect();
-      const promise = c.request("test.ping", { hello: "world" });
-      const written = await readStdinWritten();
-      expect(written).toContain('"method":"test.ping"');
-      const id = extractId(written);
-      expect(id).toBeTruthy();
+      const promise = c.request({ type: "get_state" });
+      const [written] = await commandsWritten();
+      expect(written).toEqual({ id: expect.stringMatching(/^rpc-/), type: "get_state" });
+      expect(written).not.toHaveProperty("method");
+      expect(written).not.toHaveProperty("params");
 
-      getStdout()?.write(JSON.stringify({ id, result: { pong: true } }) + "\n");
-      expect(await promise).toEqual({ pong: true });
+      getStdout()?.write(JSON.stringify({ id: written!.id, type: "response", command: "get_state", success: true, data: { isStreaming: false } }) + "\n");
+      expect(await promise).toEqual({ isStreaming: false });
     });
 
-    it("handles error responses", async () => {
+    it("writes a prompt with its words and how it is queued while a turn runs", async () => {
       const c = new PiRpcClient();
       await c.connect();
-      const promise = c.request("test.fail");
-      const written = await readStdinWritten();
-      const id = extractId(written);
+      const promise = c.request({ type: "prompt", message: "Operator guidance", streamingBehavior: "steer" });
+      const [written] = await commandsWritten();
+      expect(written).toEqual({ id: expect.any(String), type: "prompt", message: "Operator guidance", streamingBehavior: "steer" });
+      getStdout()?.write(JSON.stringify({ id: written!.id, type: "response", command: "prompt", success: true }) + "\n");
+      expect(await promise).toBeUndefined();
+    });
 
-      getStdout()?.write(JSON.stringify({ id, error: { code: -32600, message: "Invalid request" } }) + "\n");
-      await expect(promise).rejects.toThrow("Invalid request");
+    it("rejects with Pi's own words when Pi refuses a command", async () => {
+      const c = new PiRpcClient();
+      await c.connect();
+      const promise = c.request({ type: "prompt", message: "Hello" });
+      const [written] = await commandsWritten();
+      getStdout()?.write(JSON.stringify({ id: written!.id, type: "response", command: "prompt", success: false, error: "No API key found for the selected model." }) + "\n");
+      const error = await promise.catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(PiCommandError);
+      expect((error as PiCommandError).message).toBe("No API key found for the selected model.");
+      expect((error as PiCommandError).command).toBe("prompt");
+    });
+
+    it("says what was refused when Pi gives no reason", async () => {
+      const c = new PiRpcClient();
+      await c.connect();
+      const promise = c.request({ type: "abort" });
+      const [written] = await commandsWritten();
+      getStdout()?.write(JSON.stringify({ id: written!.id, type: "response", command: "abort", success: false }) + "\n");
+      await expect(promise).rejects.toThrow(/Pi refused "abort"/);
+    });
+
+    it("takes answers in any order, by id", async () => {
+      const c = new PiRpcClient();
+      await c.connect();
+      const first = c.request({ type: "abort" });
+      const second = c.request({ type: "get_state" });
+      const [a, b] = await commandsWritten();
+      getStdout()?.write(JSON.stringify({ id: b!.id, type: "response", command: "get_state", success: true, data: 2 }) + "\n");
+      getStdout()?.write(JSON.stringify({ id: a!.id, type: "response", command: "abort", success: true }) + "\n");
+      expect(await second).toBe(2);
+      expect(await first).toBeUndefined();
+    });
+
+    it("says on stderr a refusal of a line it cannot tie to a command, and keeps going", async () => {
+      const c = new PiRpcClient();
+      await c.connect();
+      const lines: string[] = [];
+      c.on("stderr", (l) => lines.push(l));
+      getStdout()?.write(JSON.stringify({ type: "response", command: "parse", success: false, error: "Failed to parse command" }) + "\n");
+      await tick();
+      expect(lines).toEqual([expect.stringMatching(/Failed to parse command/)]);
+      const promise = c.request({ type: "get_state" });
+      const [written] = await commandsWritten();
+      getStdout()?.write(JSON.stringify({ id: written!.id, type: "response", command: "get_state", success: true, data: {} }) + "\n");
+      expect(await promise).toEqual({});
+    });
+
+    it("hands the answer over before any line Pi wrote after it, in the same breath", async () => {
+      const c = new PiRpcClient();
+      await c.connect();
+      const order: string[] = [];
+      c.on("event", (e) => order.push(e.type));
+      const promise = c.request({ type: "prompt", message: "Go" }, undefined, (r) => order.push(`answer:${r.success}`));
+      const [written] = await commandsWritten();
+      getStdout()?.write(`${JSON.stringify({ id: written!.id, type: "response", command: "prompt", success: true })}\n${JSON.stringify({ type: "agent_start" })}\n`);
+      await promise;
+      expect(order).toEqual(["answer:true", "agent_start"]);
+    });
+
+    it("is gone a second after Pi exits, when its output is never closed", async () => {
+      const c = new PiRpcClient();
+      await c.connect();
+      latestMock.emit("exit", 0, null);
+      expect(c.currentState).toBe("connected");
+      await new Promise((r) => setTimeout(r, 1100));
+      expect(c.currentState).toBe("reconnecting");
     });
 
     it("times out", async () => {
       const c = new PiRpcClient({ defaultTimeoutMs: 100 });
       await c.connect();
-      await expect(c.request("test.slow", {}, 50)).rejects.toThrow(RpcTimeoutError);
+      await expect(c.request({ type: "get_state" }, 50)).rejects.toThrow(RpcTimeoutError);
     });
 
-    it("notify sends fire-and-forget", async () => {
+    it("rejects what is waiting when Pi exits, with what Pi last said on stderr", async () => {
       const c = new PiRpcClient();
       await c.connect();
-      c.notify("test.fire", { x: 1 });
-      const written = await readStdinWritten();
-      expect(written).toContain('"method":"test.fire"');
-      expect(written).not.toContain('"id":');
-      expect(c.pendingCount).toBe(0);
+      const promise = c.request({ type: "get_state" });
+      await readStdinWritten();
+      getStderr()?.write("No models available.\n");
+      await tick();
+      latestMock.emit("exit", 1, null);
+      latestMock.emit("close", 1, null);
+      const error = await promise.catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(RpcDisconnectedError);
+      expect((error as Error).message).toMatch(/exited \(code=1.*No models available\./);
     });
   });
 
   describe("events", () => {
-    it("emits typed events from stdout", async () => {
+    it("emits Pi's events, whose fields stand beside their type", async () => {
       const c = new PiRpcClient();
       await c.connect();
       const events: any[] = [];
       c.on("event", (e) => events.push(e));
 
-      getStdout()?.write(JSON.stringify({ type: "stage.started", data: { stageId: "write-brief" } }) + "\n");
-      await new Promise((r) => setTimeout(r, 10));
-      expect(events.length).toBe(1);
-      expect(events[0].type).toBe("stage.started");
-      expect(events[0].data.stageId).toBe("write-brief");
+      getStdout()?.write(JSON.stringify({ type: "tool_execution_start", toolCallId: "call_1", toolName: "bash", args: { command: "ls" } }) + "\n");
+      await tick();
+      expect(events).toEqual([{ type: "tool_execution_start", data: { toolCallId: "call_1", toolName: "bash", args: { command: "ls" } } }]);
+    });
+  });
+
+  // An extension's dialog blocks Pi until it is answered (docs/rpc.md,
+  // "Extension UI Protocol"); nobody is there to answer it, so it is refused.
+  describe("an extension's requests to a person", () => {
+    for (const method of ["select", "confirm", "input", "editor"]) {
+      it(`refuses a ${method} dialog at once, by its id, and says so`, async () => {
+        const c = new PiRpcClient();
+        await c.connect();
+        const asked: any[] = [];
+        const events: any[] = [];
+        c.on("ui-request", (r) => asked.push(r));
+        c.on("event", (e) => events.push(e));
+        getStdout()?.write(JSON.stringify({ type: "extension_ui_request", id: "ui-1", method, title: "Allow?", options: ["Yes", "No"] }) + "\n");
+        expect(await commandsWritten()).toEqual([{ type: "extension_ui_response", id: "ui-1", cancelled: true }]);
+        expect(asked).toEqual([{ id: "ui-1", method, title: "Allow?", dialog: true }]);
+        expect(events).toEqual([]);
+      });
+    }
+
+    it("answers nothing to what needs no answer (a status, a notice), and is not taken for a command's answer", async () => {
+      const c = new PiRpcClient();
+      await c.connect();
+      const asked: any[] = [];
+      c.on("ui-request", (r) => asked.push(r));
+      const promise = c.request({ type: "get_state" });
+      const [written] = await commandsWritten();
+      getStdout()?.write(JSON.stringify({ type: "extension_ui_request", id: written!.id, method: "notify", message: "No gateway token found", notifyType: "warning" }) + "\n");
+      getStdout()?.write(JSON.stringify({ type: "extension_ui_request", id: "ui-2", method: "setStatus", statusKey: "pva", statusText: "ready" }) + "\n");
+      expect(await commandsWritten()).toEqual([]);
+      expect(asked.map((r) => [r.method, r.dialog])).toEqual([["notify", false], ["setStatus", false]]);
+      expect(asked[0]).toMatchObject({ message: "No gateway token found", notifyType: "warning" });
+      expect(c.pendingCount).toBe(1);
+      getStdout()?.write(JSON.stringify({ id: written!.id, type: "response", command: "get_state", success: true, data: 1 }) + "\n");
+      expect(await promise).toBe(1);
     });
   });
 
@@ -203,6 +321,7 @@ describe("PiRpcClient", () => {
       await new Promise((r) => setTimeout(r, 10));
       expect(lines).toContain("warning: disk low");
       expect(lines).toContain("info: retry");
+      expect(c.lastStderr).toBe("info: retry");
     });
 
     it("recentStderr returns and clears", async () => {
@@ -219,11 +338,11 @@ describe("PiRpcClient", () => {
     it("handles CRLF line endings", async () => {
       const c = new PiRpcClient();
       await c.connect();
-      const promise = c.request("test.crlf");
+      const promise = c.request({ type: "get_state" });
       const written = await readStdinWritten();
       const id = extractId(written);
 
-      getStdout()?.write(JSON.stringify({ id, result: "ok" }) + "\r\n");
+      getStdout()?.write(JSON.stringify({ id, type: "response", command: "get_state", success: true, data: "ok" }) + "\r\n");
       expect(await promise).toBe("ok");
     });
 
@@ -234,7 +353,7 @@ describe("PiRpcClient", () => {
       c.on("event", (e) => events.push(e));
 
       const text = "Line one\u2028Line two\u2029Paragraph end";
-      getStdout()?.write(JSON.stringify({ type: "content", data: { text } }) + "\n");
+      getStdout()?.write(JSON.stringify({ type: "content", text }) + "\n");
       await new Promise((r) => setTimeout(r, 10));
       expect(events.length).toBe(1);
       expect(events[0].type).toBe("content");
@@ -247,10 +366,40 @@ describe("PiRpcClient", () => {
       const events: any[] = [];
       c.on("event", (e) => events.push(e));
 
-      getStdout()?.write('{"type":"e1","data":{"n":1}}\n{"type":"e2","data":{"n":2}}\n{"type":"e3","data":{"n":3}}\n');
+      getStdout()?.write('{"type":"e1","n":1}\n{"type":"e2","n":2}\n{"type":"e3","n":3}\n');
       await new Promise((r) => setTimeout(r, 10));
       expect(events.length).toBe(3);
       expect(events.map((e) => e.data.n)).toEqual([1, 2, 3]);
+    });
+
+    it("reads a line as long as a picture's result: its bound is 16 MiB", async () => {
+      expect(MAX_PI_LINE_BYTES).toBe(16 * 1024 * 1024);
+      const c = new PiRpcClient();
+      await c.connect();
+      const events: any[] = [];
+      c.on("event", (e) => events.push(e));
+      const data = "A".repeat(4 * 1024 * 1024);
+      const line = JSON.stringify({ type: "tool_execution_end", toolCallId: "c1", result: { content: [{ type: "image", data, mimeType: "image/png" }] }, isError: false }) + "\n";
+      const stdout = getStdout()!;
+      for (let i = 0; i < line.length; i += 65_536) stdout.write(line.slice(i, i + 65_536));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(events).toHaveLength(1);
+      expect(events[0].data.result.content[0].data).toHaveLength(data.length);
+    });
+
+    it("says a line over its bound, by its size in bytes, and reads the next", async () => {
+      const c = new PiRpcClient({ maxLineBytes: 100 });
+      await c.connect();
+      const events: any[] = [];
+      const dropped: number[] = [];
+      c.on("event", (e) => events.push(e));
+      c.on("dropped", (bytes) => dropped.push(bytes));
+      const long = JSON.stringify({ type: "tool_execution_end", text: "é".repeat(60) });
+      getStdout()!.write(long.slice(0, 40));
+      getStdout()!.write(long.slice(40) + "\n" + '{"type":"after"}\n');
+      await new Promise((r) => setTimeout(r, 10));
+      expect(dropped).toEqual([Buffer.byteLength(long)]);
+      expect(events.map((e) => e.type)).toEqual(["after"]);
     });
 
     it("skips empty and whitespace-only lines", async () => {
@@ -259,7 +408,7 @@ describe("PiRpcClient", () => {
       const events: any[] = [];
       c.on("event", (e) => events.push(e));
 
-      getStdout()?.write('\n  \n{"type":"e1","data":{}}\n\n{"type":"e2","data":{}}\n');
+      getStdout()?.write('\n  \n{"type":"e1"}\n\n{"type":"e2"}\n');
       await new Promise((r) => setTimeout(r, 10));
       expect(events.length).toBe(2);
     });
@@ -273,6 +422,7 @@ describe("PiRpcClient", () => {
       c.on("state", (s) => states.push(s));
 
       latestMock.emit("exit", 1, null);
+      latestMock.emit("close", 1, null);
       await new Promise((r) => setTimeout(r, 10));
       expect(states).toContain("reconnecting");
       expect(c.currentState).toBe("reconnecting");
@@ -284,21 +434,6 @@ describe("PiRpcClient", () => {
       const ids = new Set<string>();
       for (let i = 0; i < 100; i++) ids.add(uuid());
       expect(ids.size).toBe(100);
-    });
-
-    it("isRpcEvent detects events", () => {
-      expect(isRpcEvent({ type: "e", data: {} } as any)).toBe(true);
-      expect(isRpcEvent({ id: "1", result: {} } as any)).toBe(false);
-    });
-
-    it("isRpcError detects errors", () => {
-      expect(isRpcError({ id: "1", error: { code: 1, message: "err" } } as any)).toBe(true);
-      expect(isRpcError({ id: "1", result: {} } as any)).toBe(false);
-    });
-
-    it("isRpcResult detects results", () => {
-      expect(isRpcResult({ id: "1", result: {} } as any)).toBe(true);
-      expect(isRpcResult({ type: "e", data: {} } as any)).toBe(false);
     });
   });
 });

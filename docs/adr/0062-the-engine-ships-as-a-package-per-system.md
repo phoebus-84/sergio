@@ -11,6 +11,9 @@ GitHub's runners, from pull requests (the first consequence has what each weighs
 Attaching them to a release has not run yet. Supersedes nothing: the checkout of
 [ADR-0058](0058-sergio-works-in-a-studio-folder.md) stays the way a person installs
 Sergio.
+Amended by [ADR-0075](0075-the-gateway-drives-pi-over-its-rpc.md): the Pi in
+`node_modules` is now one the gateway may start, run by the gateway's own Node, after
+a `pi` in the usual install folders and before one on PATH, when it is recent enough.
 
 ## Context
 

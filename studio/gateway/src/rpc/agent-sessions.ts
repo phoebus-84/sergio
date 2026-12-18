@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
+import type { ComponentHealth } from "../health/index.js";
 
 export type { SessionHandle, SessionIdentity };
 
@@ -46,6 +47,12 @@ export interface AgentSessionManager {
   listSessions(): SessionIdentity[];
   shutdownSession(episodeSlug: string): Promise<void>;
   readonly activeSessions: number;
+  /**
+   * The agent's own word on its health, for GET /health, when it has one:
+   * whether it can be used, and why not. Optional: health reports an agent
+   * without it by what POST /api/pi/start did.
+   */
+  health?(): Omit<ComponentHealth, "lastChecked">;
 }
 
 /** The backend named by AVG_AGENT_BACKEND, defaulting to Pi. */

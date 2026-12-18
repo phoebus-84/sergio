@@ -1,12 +1,11 @@
-export { PiRpcClient, RpcErrorCode, RpcTimeoutError, RpcDisconnectedError } from "./client.js";
+export { PiRpcClient, PiCommandError, RpcErrorCode, RpcTimeoutError, RpcDisconnectedError } from "./client.js";
 export type {
   RequestId,
-  RpcRequest,
-  RpcResult,
-  RpcError,
+  PiCommand,
+  PiResponse,
+  PiUiRequest,
   RpcEvent,
-  RpcMessage,
   RpcClientOptions,
   RpcState,
 } from "./client.js";
-export { uuid, isRpcEvent, isRpcError, isRpcResult } from "./client.js";
+export { uuid } from "./client.js";

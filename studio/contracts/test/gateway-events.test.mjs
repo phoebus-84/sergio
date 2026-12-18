@@ -47,21 +47,26 @@ test("every invalid event is refused with the rule it names", () => {
   }
 });
 
-test("a Claude event is told from Pi's of the same type by the backend it names", () => {
-  const claude = valid.ClaudeTurnEnded[0];
-  assert.equal(gatewayEventDefinition(claude), "ClaudeTurnEnded");
-  const { backend: _, ...pi } = claude.data;
-  assert.equal(gatewayEventDefinition({ ...claude, data: pi }), "PiEvent");
-  assert.deepEqual(validateGatewayEvent({ ...claude, data: pi }), []);
+test("an agent's event is told by the backend it names, and one that names none is no event of the gateway's", () => {
+  const claude = valid.AgentTurnEnded[0];
+  const pi = valid.AgentTurnEnded.find((event) => event.data.backend === "pi");
+  assert.equal(gatewayEventDefinition(claude), "AgentTurnEnded");
+  assert.equal(gatewayEventDefinition(pi), "AgentTurnEnded");
+  const { backend: _, ...none } = claude.data;
+  assert.equal(gatewayEventDefinition({ ...claude, data: none }), null);
+  assert.deepEqual(validateGatewayEvent({ ...claude, data: none }).map((p) => p.code), ["unknown-event"]);
 });
 
-test("what the gateway builds is closed; what Pi sends is forwarded open", () => {
+test("every event is one the gateway builds, closed: Pi's own events are not forwarded (ADR-0075)", () => {
   const cut = structuredClone(valid.CutChanged[0]);
   cut.data.extra = 1;
   assert.ok(validateGatewayEvent(cut).some((p) => p.code === "additionalProperties"));
-  const pi = structuredClone(valid.PiEvent[0]);
-  pi.data.anything = { at: "all" };
-  assert.deepEqual(validateGatewayEvent(pi), []);
+  const said = structuredClone(valid.AgentSaid.find((event) => event.data.backend === "pi"));
+  said.data.message = { role: "assistant" };
+  assert.ok(validateGatewayEvent(said).some((p) => p.code === "additionalProperties"));
+  const streamed = { ...said, type: "message_update", data: { backend: "pi", assistantMessageEvent: { type: "text_delta", delta: "Read" } } };
+  assert.deepEqual(validateGatewayEvent(streamed).map((p) => p.code), ["unknown-event"]);
+  assert.equal(schema.$defs.PiEvent, undefined);
 });
 
 test("a kind no gateway publishes is refused, and so is what is not an event", () => {
