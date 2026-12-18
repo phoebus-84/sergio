@@ -14,6 +14,8 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
+import type { ReviewMessage, ReviewMessageAdded, ReviewThread, ReviewThreadList } from "@studio/contracts/bindings/ts/review-thread.ts";
+import { validateReviewThread } from "@studio/contracts/src/review-thread.mjs";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -22,33 +24,53 @@ interface ReviewRouteOptions {
   bus?: EventBus;
 }
 
-export interface ReviewMessage {
-  /** Unique ID within the thread. */
-  id: string;
-  /** "operator" or "pi" */
-  author: "operator" | "pi";
-  /** Message text (markdown). */
-  body: string;
-  /** ISO-8601 timestamp. */
-  timestamp: string;
-  /** Optional status badge. */
-  status?: "open" | "resolved" | "wont-fix" | "acknowledged";
-  /** Agent epoch/attempt indicator. */
-  agentStatus?: "thinking" | "executing" | "waiting" | "done";
+// A thread is the contracts' ReviewThread (review-thread.schema.json, ADR-0080):
+// what is stored is what is served, so its types are the bindings generated
+// from the schema, and test/review-thread-answers.test.ts holds every answer
+// of these routes to it (#187).
+export type { ReviewMessage, ReviewThread };
+
+/** A thread as its file holds it: read and written whole, so a field the contract does not name is kept on disk. */
+type StoredThread = ReviewThread & Record<string, unknown>;
+
+/**
+ * The thread a stored file holds, as the contract has it: the fields it names
+ * and no other, or null when the file is not a thread (#187). A thread the
+ * gateway wrote, now or before, is one; a file written by hand may not be.
+ */
+function served(stored: unknown): ReviewThread | null {
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return null;
+  const raw = stored as Record<string, unknown>;
+  const thread = {
+    id: raw.id,
+    anchor: raw.anchor,
+    episodeSlug: raw.episodeSlug,
+    messages: Array.isArray(raw.messages) ? raw.messages.map(messageOf) : raw.messages,
+    createdAt: raw.createdAt,
+    updatedAt: raw.updatedAt,
+  };
+  return validateReviewThread("ReviewThread", thread).length === 0 ? (thread as ReviewThread) : null;
 }
 
-export interface ReviewThread {
-  /** Unique thread ID. */
-  id: string;
-  /** Anchor: e.g. "script/scene-3", "render/outro", "narration/all" */
-  anchor: string;
-  /** Episode slug. */
-  episodeSlug: string;
-  /** Messages ordered by time. */
-  messages: ReviewMessage[];
-  /** ISO-8601 timestamps. */
-  createdAt: string;
-  updatedAt: string;
+/** A message as the contract has it: the fields it names, those the file has. */
+function messageOf(stored: unknown): unknown {
+  if (!stored || typeof stored !== "object" || Array.isArray(stored)) return stored;
+  const raw = stored as Record<string, unknown>;
+  const message: Record<string, unknown> = { id: raw.id, author: raw.author, body: raw.body, timestamp: raw.timestamp };
+  if (raw.status !== undefined) message.status = raw.status;
+  if (raw.agentStatus !== undefined) message.agentStatus = raw.agentStatus;
+  return message;
+}
+
+/** A thread's file that is there and holds no thread: answered as one that cannot be read. */
+class NotAThread extends Error {}
+
+/** A thread's file, as it holds it and as the contract has it; NotAThread when it holds none. */
+async function readThread(filePath: string): Promise<{ stored: StoredThread; thread: ReviewThread }> {
+  const stored = JSON.parse(await fs.readFile(filePath, "utf-8")) as StoredThread;
+  const thread = served(stored);
+  if (!thread) throw new NotAThread(`${path.basename(filePath)} is not a review thread`);
+  return { stored, thread };
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -126,9 +148,10 @@ export function registerReviewRoutes(
       for (const file of files) {
         if (!file.endsWith(".json") || seen.has(file)) continue;
         try {
-          const thread = JSON.parse(await fs.readFile(path.join(dir, file), "utf-8"));
-          // The episode's reviews/ also holds other records; a thread has an id and its messages.
-          if (!thread || typeof thread.id !== "string" || !Array.isArray(thread.messages)) continue;
+          // The episode's reviews/ also holds other records: a file that is
+          // not a thread is not one of the list (#187).
+          const thread = served(JSON.parse(await fs.readFile(path.join(dir, file), "utf-8")));
+          if (!thread) continue;
           seen.add(file);
           threads.push(thread);
         } catch {
@@ -136,7 +159,8 @@ export function registerReviewRoutes(
         }
       }
     }
-    return reply.send({ threads });
+    const answer: ReviewThreadList = { threads };
+    return reply.send(answer);
   });
 
   // ── GET /api/channels/:c/series/:s/episodes/:e/reviews/:id ──────────
@@ -163,8 +187,8 @@ export function registerReviewRoutes(
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId!);
 
     try {
-      const raw = await fs.readFile(filePath, "utf-8");
-      return reply.send(JSON.parse(raw));
+      const { thread: answer } = await readThread(filePath);
+      return reply.send(answer);
     } catch (e: any) {
       if (e.code === "ENOENT") {
         return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
@@ -243,7 +267,7 @@ export function registerReviewRoutes(
       ));
     }
 
-    return reply.status(201).send(thread);
+    return reply.status(201).send(served(thread));
   });
 
   // ── POST /api/channels/:c/series/:s/episodes/:e/reviews/:id/messages ─
@@ -282,10 +306,9 @@ export function registerReviewRoutes(
 
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId!);
 
-    let thread: ReviewThread;
+    let thread: StoredThread;
     try {
-      const raw = await fs.readFile(filePath, "utf-8");
-      thread = JSON.parse(raw);
+      thread = (await readThread(filePath)).stored;
     } catch (e: any) {
       if (e.code === "ENOENT") {
         return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
@@ -316,7 +339,8 @@ export function registerReviewRoutes(
       ));
     }
 
-    return reply.status(201).send({ thread, message });
+    const answer: ReviewMessageAdded = { thread: served(thread)!, message: messageOf(message) as ReviewMessage };
+    return reply.status(201).send(answer);
   });
 
   // ── PATCH /api/channels/:c/series/:s/episodes/:e/reviews/:id/messages/:mid ─
@@ -353,10 +377,9 @@ export function registerReviewRoutes(
 
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId!);
 
-    let thread: ReviewThread;
+    let thread: StoredThread;
     try {
-      const raw = await fs.readFile(filePath, "utf-8");
-      thread = JSON.parse(raw);
+      thread = (await readThread(filePath)).stored;
     } catch (e: any) {
       if (e.code === "ENOENT") {
         return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
@@ -386,7 +409,7 @@ export function registerReviewRoutes(
       ));
     }
 
-    return reply.send(thread);
+    return reply.send(served(thread));
   });
 
   // ── PATCH thread-level resolve ─────────────────────────────────────
@@ -412,10 +435,9 @@ export function registerReviewRoutes(
     const { channel, series, episode, threadId } = request.params;
     const filePath = threadFilePath(root, channel!, series!, episode!, threadId!);
 
-    let thread: ReviewThread;
+    let thread: StoredThread;
     try {
-      const raw = await fs.readFile(filePath, "utf-8");
-      thread = JSON.parse(raw);
+      thread = (await readThread(filePath)).stored;
     } catch (e: any) {
       if (e.code === "ENOENT") return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
       request.log.error({ err: e }, "review thread could not be read");
@@ -433,6 +455,6 @@ export function registerReviewRoutes(
       bus.publish(createEvent("review", "thread-resolved", { threadId }, `${channel}/${series}/${episode}`));
     }
 
-    return reply.send(thread);
+    return reply.send(served(thread));
   });
 }

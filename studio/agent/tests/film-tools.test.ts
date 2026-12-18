@@ -83,6 +83,15 @@ describe("film tools", () => {
     await run("pva_update_unit", { film: "tide", scene: "010-shore", order: ["010-sky", "020-sea"] });
   });
 
+  it("writes the fields and the order in one write: an order refused leaves the fields as they were", async () => {
+    const file = join(root, "tide/scenes/010-shore/scene.yaml");
+    const before = readFileSync(file, "utf-8");
+    const refused = await run("pva_update_unit", { film: "tide", scene: "010-shore", set: { timeOfDay: "night" }, order: ["010-sky", "010-sky"] });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toMatch(/twice/);
+    expect(readFileSync(file, "utf-8")).toBe(before);
+  });
+
   it("lists the effects a cut can use", async () => {
     const all = await run("pva_cut_effects", {});
     expect(all.text).toMatch(/^Picture · Light\n {2}exposure — Brighter or darker, in stops\. stops -3…3 EV \(default 0\)/);

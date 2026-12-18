@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectKind, episodePath, SELF } from "@studio/contracts/src/layout.mjs";
 import {
-  FilmError, annotateFootage, applyCutOps, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutStatus, editCut,
+  FilmError, ManifestConflict, annotateFootage, changeManifest, applyCutOps, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutStatus, editCut,
   filmTree, filmUnit, ingestFootage, inspectMedia, listFilms, listScenes, listShots, nextSteps, readCut, readFootage,
   readManifest, readPointer, renderUnit, renderUnitFrame, sceneUnit, searchFootage, setOrder, shotUnit, unitOf, updateManifest, writeCut,
 } from "../src/index.js";
@@ -81,6 +81,21 @@ describe("making a film", () => {
     setOrder(root, filmUnit("tide"), ["010-shore", "020-lamp", "005-loose"]);
     expect(listScenes(root, "tide").scenes.map((s) => [s.scene, s.sequence])).toEqual([["010-shore", "night"], ["020-lamp", "night"], ["005-loose", "unsequenced"]]);
     expect(() => setOrder(root, sceneUnit("tide", "010-shore"), ["a", "a"])).toThrow(/twice/);
+  });
+
+  it("changes a manifest only in the state the writer read it in, when it names one (#194)", () => {
+    const scene = sceneUnit("tide", "010-shore");
+    const path = join(root, "tide", "scenes", "010-shore", "scene.yaml");
+    const read = readManifest(root, scene);
+    expect(read.hash).toMatch(/^[0-9a-f]{64}$/);
+    writeFileSync(path, `${readFileSync(path, "utf-8")}summary: By hand.\n`);
+    const moved = readFileSync(path, "utf-8");
+    expect(() => changeManifest(root, scene, { set: { timeOfDay: "night" }, order: ["010-sky", "020-wave"] }, { expectedHash: read.hash! })).toThrow(ManifestConflict);
+    expect(readFileSync(path, "utf-8")).toBe(moved);
+    const now = readManifest(root, scene).hash!;
+    changeManifest(root, scene, { set: { timeOfDay: "night" }, order: ["010-sky", "020-wave"] }, { expectedHash: now });
+    expect(readManifest(root, scene).manifest).toMatchObject({ timeOfDay: "night", summary: "By hand.", shots: ["010-sky", "020-wave"] });
+    expect(readManifest(root, scene).hash).not.toBe(now);
   });
 });
 
