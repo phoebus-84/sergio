@@ -70,6 +70,12 @@ export interface ClaudeManagerOptions {
   env?: NodeJS.ProcessEnv;
   /** This gateway's address and token, handed to each session and its pva server. */
   gateway?: AgentGateway;
+  /**
+   * How long a call to a live session's controls (setModel,
+   * applyFlagSettings, supportedModels) may take before it is taken as
+   * failed (CHOICE_CALL_TIMEOUT_MS).
+   */
+  choiceTimeoutMs?: number;
 }
 
 /**
@@ -81,6 +87,14 @@ export const DEFAULT_ALLOWED_TOOLS = ["mcp__pva", "Skill", "Read", "Write", "Edi
 
 /** Variables naming the Claude Code session a process runs in; never passed on. */
 export const INHERITED_SESSION_ENV = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"];
+
+/**
+ * What the query that only lists the models is not given of a session's
+ * environment: the gateway's address and agent token, the library, the
+ * keys file and the hooks' state folder, which only Sergio's tools and hooks
+ * read, and it loads neither.
+ */
+const LISTING_LEAVES_OUT = ["AVG_GATEWAY_URL", "AVG_GATEWAY_TOKEN", "SERGIO_ENV_FILE", "AVG_LIBRARY_ROOT", "AVG_CLAUDE_STATE_DIR"];
 
 /** The repository root, found through the agent package the MCP server ships in. */
 /**
@@ -256,6 +270,7 @@ class ClaudeSession {
     private readonly stateDir: string,
     private readonly runChoice: RunChoiceKeeper,
     private readonly stderr: (line: string) => void = () => {},
+    private readonly choiceTimeoutMs: number = CHOICE_CALL_TIMEOUT_MS,
   ) {
     const now = new Date().toISOString();
     this.identity = {
@@ -315,21 +330,28 @@ class ClaudeSession {
     if (!query?.setModel || !query.applyFlagSettings) return;
     const { effort } = this.runChoice.choice;
     const model = this.runChoice.model;
+    const given = this.choiceVersion;
     this.choiceVersion = version;
+    // Each call is bounded: one that does not answer in time is taken as
+    // failed, and the words waiting behind it go to the session as it is.
     this.ready = this.ready.then(async () => {
       try {
-        await query.setModel!(model ?? undefined);
-        await query.applyFlagSettings!({ effortLevel: (effort as EffortLevel | null) ?? null });
+        await withTimeout(query.setModel!(model ?? undefined), this.choiceTimeoutMs, "Claude Code did not answer setModel in time");
+        await withTimeout(query.applyFlagSettings!({ effortLevel: (effort as EffortLevel | null) ?? null }), this.choiceTimeoutMs, "Claude Code did not answer applyFlagSettings in time");
       } catch (err) {
+        // What it runs is not known to be the choice: never said as held.
         this.choiceFailed = true;
+        this.choiceVersion = given;
         this.stderr(`Claude did not take the model and level chosen (${model ?? "its default"}, ${effort ?? "the model's default"}): ${err instanceof Error ? err.message : String(err)}. The session keeps what it runs; the unit's next session runs the choice.`);
       }
     });
   }
 
-  /** The models Claude can run, asked of this session's query. */
+  /** The models Claude can run, asked of this session's query: bounded like every call to its controls. */
   async supportedModels(): Promise<ModelInfo[] | null> {
-    return this.query?.supportedModels ? this.query.supportedModels() : null;
+    return this.query?.supportedModels
+      ? withTimeout(this.query.supportedModels(), this.choiceTimeoutMs, "Claude Code did not list its models in time")
+      : null;
   }
 
   /**
@@ -501,6 +523,9 @@ export class ClaudeSessionManager implements AgentSessionManager {
   private readonly maxProcesses: number;
   private readonly evictionScanMs: number;
 
+  /** Who leaves a question about the models when the manager stops. */
+  private readonly leaving = new Set<() => void>();
+
   constructor(private readonly options: ClaudeManagerOptions) {
     this.env = options.env ?? process.env;
     this.queryFn = options.queryFn ?? null;
@@ -524,19 +549,29 @@ export class ClaudeSessionManager implements AgentSessionManager {
    */
   private async askModels(): Promise<ModelsSaid> {
     const live = [...this.sessions.values()].find((session) => session.alive);
-    const asked = live ? await live.supportedModels() : null;
-    if (asked) return { models: asked.map(claudeModel) };
+    if (live) {
+      try {
+        const asked = await this.unlessStopped(live.supportedModels());
+        if (asked) return { models: asked.map(claudeModel) };
+      } catch (err) {
+        return { reason: err instanceof Error ? err.message : String(err) };
+      }
+    }
     const queryFn = await this.query();
     const stateDir = mkdtempSync(join(tmpdir(), "pva-claude-models-"));
     const input = new InputQueue();
     const abort = new AbortController();
     try {
       const base = this.sdkOptions("", stateDir);
+      // A query that only lists the models needs the login and the PATH, not
+      // what a session's tools and hooks read: no gateway, library or keys file.
+      const env = { ...base.env } as Record<string, string>;
+      for (const key of LISTING_LEAVES_OUT) delete env[key];
       const query = queryFn({
         prompt: input,
         options: {
           cwd: base.cwd,
-          env: base.env,
+          env,
           settingSources: [],
           mcpServers: {},
           strictMcpConfig: true,
@@ -547,7 +582,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
         },
       });
       if (!query.supportedModels) return { reason: "This Claude Agent SDK does not list its models." };
-      const listed = await withTimeout(query.supportedModels(), MODELS_TIMEOUT_MS, "Claude Code did not list its models in time");
+      const listed = await this.unlessStopped(withTimeout(query.supportedModels(), MODELS_TIMEOUT_MS, "Claude Code did not list its models in time"));
       return { models: listed.map(claudeModel) };
     } finally {
       input.close();
@@ -579,7 +614,16 @@ export class ClaudeSessionManager implements AgentSessionManager {
     }
   }
 
+  /** `promise`, or a refusal as soon as the manager stops: a question is never what holds a stop. */
+  private unlessStopped<T>(promise: Promise<T>): Promise<T> {
+    let leave!: () => void;
+    const stopped = new Promise<never>((_, reject) => { leave = () => reject(new Error("The gateway is stopping.")); });
+    this.leaving.add(leave);
+    return Promise.race([promise, stopped]).finally(() => this.leaving.delete(leave));
+  }
+
   async stop(): Promise<void> {
+    for (const leave of [...this.leaving]) leave();
     if (this.evictionTimer) {
       clearInterval(this.evictionTimer);
       this.evictionTimer = null;
@@ -611,6 +655,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
       stateDir,
       this.runChoice,
       (line) => this.options.bus.publish(createEvent("adapter", "pi-stderr", { episodeSlug, sessionId: session.identity.sessionId, line }, episodeSlug)),
+      this.options.choiceTimeoutMs ?? CHOICE_CALL_TIMEOUT_MS,
     );
     this.sessions.set(episodeSlug, session);
 
@@ -786,6 +831,14 @@ export class ClaudeSessionManager implements AgentSessionManager {
 
 /** How long Claude Code has to list its models when asked only for that. */
 const MODELS_TIMEOUT_MS = 30_000;
+/**
+ * How long a call to a live query's controls may take (setModel,
+ * applyFlagSettings, supportedModels): a control request to a Claude Code
+ * already running, answered at once in practice, so a call slower than this
+ * is not going to answer. Below LIST_WAIT_MS, so that a choice still holds to
+ * the list a probe can give when a live session does not answer.
+ */
+export const CHOICE_CALL_TIMEOUT_MS = 10_000;
 
 /** A model of Claude's, as the SDK lists it (ModelInfo), in the words of GET /api/agent/models. */
 export function claudeModel(info: ModelInfo): AgentModel {

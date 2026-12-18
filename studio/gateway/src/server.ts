@@ -200,8 +200,10 @@ export async function createGateway(
   refuseInsideLibrary(libraryRoot, [
     ...(config.token.preShared ? [] : [{ what: "token file", file: config.token.file }]),
     { what: "operator key file", file: operatorKeyFile },
-    // The agent's model and effort are the studio's, not the film's (ADR-0078): kept beside the operator key by default.
-    ...(config.agentChoiceFile ? [{ what: "agent choice file", file: config.agentChoiceFile }] : []),
+    // The agent's model and effort are the studio's, not the film's (ADR-0078):
+    // kept beside the operator key by default. Its place is judged by its
+    // entry, not by where a link there leads: a write renames a file over it.
+    { what: "agent choice file", file: runChoiceFilePath(config.agentChoiceFile, operatorKeyFile), entry: true },
   ]);
   const operatorKey = resolveOperatorKey(operatorKeyFile);
   const authMiddleware = createAuthMiddleware(token, operatorKey, config.token.allowDevToken);
@@ -537,10 +539,12 @@ function realish(file: string): string {
 }
 
 /** Throws, naming the file, when any credential file lies inside the served library root. */
-function refuseInsideLibrary(libraryRoot: string, files: { what: string; file: string }[]): void {
+function refuseInsideLibrary(libraryRoot: string, files: { what: string; file: string; entry?: boolean }[]): void {
   const root = realish(libraryRoot);
-  for (const { what, file } of files) {
-    const relative = path.relative(root, realish(file));
+  for (const { what, file, entry } of files) {
+    // An entry is where its name is (its folder's real path), wherever a link there leads.
+    const place = entry ? path.join(realish(path.dirname(path.resolve(file))), path.basename(file)) : realish(file);
+    const relative = path.relative(root, place);
     if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
       throw new Error(
         `Refusing to start: the ${what} "${path.resolve(file)}" is inside the library root "${libraryRoot}", ` +

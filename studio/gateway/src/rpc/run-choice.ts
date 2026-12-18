@@ -19,6 +19,7 @@ import { dirname, join } from "node:path";
 import type { AgentModel, AgentModels, ChoiceTakesHold, RunChoice } from "@studio/contracts/bindings/ts/gateway-info.ts";
 import type { AgentBackend } from "./agent-sessions.js";
 import { temporaryFor } from "../lib/write-temporary.js";
+import { validateGatewayInfo } from "@studio/contracts/src/gateway-info.mjs";
 
 export type { AgentModel, AgentModels, ChoiceTakesHold, RunChoice };
 
@@ -32,6 +33,13 @@ export type ModelsSaid = { models: AgentModel[] } | { reason: string };
 export const MODELS_KEPT_MS = 10 * 60_000;
 /** How long a list that could not be asked is answered so before it is asked again. */
 export const MODELS_RETRY_MS = 10_000;
+/**
+ * The longest a choice with a model or a level waits for the list to be held
+ * to: past it, the choice is kept unchecked. Above the slowest a backend takes
+ * to start a process only to answer (Claude Code's 30 s bound is the longest
+ * one may take, but a start takes a few seconds), below a client's patience.
+ */
+export const LIST_WAIT_MS = 20_000;
 
 /** Whether a session runs the present choice, or when it will. */
 export type SessionChoice = "held" | ChoiceTakesHold;
@@ -53,6 +61,8 @@ export class RunChoiceKeeper {
   private kept: { answer: AgentModels; until: number } | null = null;
   private asking: Promise<AgentModels> | null = null;
   version = 0;
+  /** How long a choice waits for the list (LIST_WAIT_MS). */
+  listWaitMs = LIST_WAIT_MS;
 
   constructor(
     readonly backend: AgentBackend,
@@ -109,6 +119,20 @@ export class RunChoiceKeeper {
       return answer;
     })().finally(() => { this.asking = null; });
     return this.asking;
+  }
+
+  /**
+   * The list, or null when the backend has not said it within `listWaitMs`:
+   * the question goes on, and its answer is kept for the next one.
+   */
+  async modelsWithin(): Promise<AgentModels | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), this.listWaitMs); });
+    try {
+      return await Promise.race([this.models(), late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -174,31 +198,52 @@ export function runChoiceFilePath(configured: string | undefined, operatorKeyFil
  * not one, is nothing chosen, and said once.
  */
 export class RunChoiceFile {
+  /** What was said of the file already: each thing once. */
+  private readonly said = new Set<string>();
+
   constructor(readonly path: string, private readonly warn: (message: string) => void = () => {}) {}
+
+  private sayOnce(message: string): void {
+    if (this.said.has(message)) return;
+    this.said.add(message);
+    this.warn(message);
+  }
 
   private readAll(): Record<string, unknown> {
     let text: string;
     try {
       text = readFileSync(this.path, "utf-8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.warn(`The agent's choice in ${this.path} could not be read (${(error as Error).message}): nothing is chosen.`);
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") this.sayOnce(`The agent's choice in ${this.path} could not be read (${code ?? "unreadable"}): nothing is chosen.`);
       return {};
     }
     try {
       const doc = JSON.parse(text) as { choices?: unknown };
       return doc && typeof doc.choices === "object" && doc.choices !== null && !Array.isArray(doc.choices) ? doc.choices as Record<string, unknown> : {};
-    } catch (error) {
-      this.warn(`The agent's choice in ${this.path} is not JSON (${(error as Error).message}): nothing is chosen.`);
+    } catch {
+      // The parser's message may quote the file: only where it is is said.
+      this.sayOnce(`The agent's choice in ${this.path} is not JSON: nothing is chosen.`);
       return {};
     }
   }
 
-  /** The choice kept for `backend`, or nothing chosen. */
+  /**
+   * The choice kept for `backend`, or nothing chosen: held to the schema a
+   * PUT is held to, so that a hand-edited file gives a backend nothing it
+   * would refuse there. What does not hold is said once, by its fields' names.
+   */
   read(backend: AgentBackend): RunChoice {
-    const kept = this.readAll()[backend] as Record<string, unknown> | undefined;
-    if (!kept || typeof kept !== "object") return { ...NO_CHOICE };
-    const part = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value : null);
-    return { model: part(kept.model), effort: part(kept.effort) };
+    const kept = this.readAll()[backend];
+    if (kept === undefined) return { ...NO_CHOICE };
+    const problems = validateGatewayInfo("RunChoice", kept);
+    if (problems.length > 0) {
+      const fields = [...new Set(problems.map(({ path }) => path.replace(/^\$\.?/, "") || "the choice"))].join(", ");
+      this.sayOnce(`The agent's choice for ${backend} in ${this.path} is not one (${fields}): nothing is chosen.`);
+      return { ...NO_CHOICE };
+    }
+    const { model, effort } = kept as RunChoice;
+    return { model, effort };
   }
 
   /** Keeps `choice` for `backend`, the other backends' as they were. */

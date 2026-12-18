@@ -13,7 +13,7 @@
 // is held to the schema @studio/contracts has for it.
 
 import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -189,6 +189,12 @@ function scriptedClaude(saysEffort = false) {
     get held() { return gate !== null; },
     release() { gate?.(); },
     modelsAsked: 0,
+    /** How setModel answers: at once, with a refusal, or never. */
+    setModel: "ok" as "ok" | "fail" | "hang",
+    /** supportedModels never answers. */
+    modelsHang: false,
+    /** supportedModels answers after this long. */
+    modelsDelayMs: 0,
     /** The units' sessions: the queries started with Sergio's tools, not those started only to list the models. */
     get sessions() { return runs.filter((run) => (run.options.mcpServers as Record<string, unknown> | undefined)?.pva !== undefined); },
     fn: (({ prompt, options }) => {
@@ -213,6 +219,8 @@ function scriptedClaude(saysEffort = false) {
         interrupt: vi.fn(async () => undefined),
         setModel: async (model?: string) => {
           run.calls.push(`setModel:${model ?? "(default)"}`);
+          if (script.setModel === "fail") throw new Error("the model cannot be changed now");
+          if (script.setModel === "hang") await new Promise(() => {});
           state.model = model ?? "claude-opus-5-5";
         },
         applyFlagSettings: async (settings: { effortLevel?: string | null }) => {
@@ -222,6 +230,8 @@ function scriptedClaude(saysEffort = false) {
         supportedModels: async () => {
           script.modelsAsked += 1;
           run.asked += 1;
+          if (script.modelsHang) await new Promise(() => {});
+          if (script.modelsDelayMs) await tick(script.modelsDelayMs);
           return CLAUDE_MODELS;
         },
       });
@@ -230,8 +240,12 @@ function scriptedClaude(saysEffort = false) {
   return script;
 }
 
-function claude(script = scriptedClaude(), env: NodeJS.ProcessEnv = { PATH: "/usr/bin" }) {
-  return (libraryRoot: string, bus: EventBus) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: script.fn, env });
+function claude(script = scriptedClaude(), env: NodeJS.ProcessEnv = { PATH: "/usr/bin" }, bounds: { choiceTimeoutMs?: number; listWaitMs?: number } = {}) {
+  return (libraryRoot: string, bus: EventBus) => {
+    const manager = new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: script.fn, env, ...(bounds.choiceTimeoutMs ? { choiceTimeoutMs: bounds.choiceTimeoutMs } : {}) });
+    if (bounds.listWaitMs) manager.runChoice.listWaitMs = bounds.listWaitMs;
+    return manager;
+  };
 }
 
 describe("the choice of the Claude agent's model and effort", () => {
@@ -415,6 +429,94 @@ describe("the choice of the Claude agent's model and effort", () => {
   });
 });
 
+describe("a Claude session that does not take a change, or does not answer", () => {
+  it("says the change waits for the unit's next session when setModel fails, never that the session runs it", async () => {
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script));
+    await say(running, "First.");
+    await waitFor(() => script.sessions[0]?.received.length === 1, "the first turn");
+    await until(running, "idle");
+    script.setModel = "fail";
+    expect((await choose(running, { model: "sonnet", effort: null })).status).toBe(200);
+    await say(running, "Second.");
+    await waitFor(() => script.sessions[0]!.received.length === 2, "the second turn");
+    const read = await until(running, "idle");
+    expect(read.session?.runs).toEqual({ model: "claude-opus-5-5", effort: null, choice: "next-session" });
+  });
+
+  it("hands the message over with the model it has when setModel never answers, and says the change waits for the next session", async () => {
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script, { PATH: "/usr/bin" }, { choiceTimeoutMs: 200 }));
+    await say(running, "First.");
+    await waitFor(() => script.sessions[0]?.received.length === 1, "the first turn");
+    await until(running, "idle");
+    script.setModel = "hang";
+    expect((await choose(running, { model: "sonnet", effort: null })).status).toBe(200);
+    await say(running, "Second.");
+    await waitFor(() => script.sessions[0]!.received.length === 2, "the second message handed over");
+    const read = await until(running, "idle");
+    expect(read.session?.runs?.choice).toBe("next-session");
+  });
+
+  it("answers the list, a choice and a clear within their bounds when a live session never says its models, and stops", async () => {
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script, { PATH: "/usr/bin" }, { choiceTimeoutMs: 200, listWaitMs: 300 }));
+    await say(running, "First.");
+    await waitFor(() => script.sessions[0]?.received.length === 1, "the first turn");
+    await until(running, "idle");
+    script.modelsHang = true;
+    // Clearing needs no list: it is answered without asking for one.
+    const cleared = await choose(running, { model: null, effort: null });
+    expect(cleared.body).toMatchObject({ choice: { model: null, effort: null }, checked: true });
+    expect(script.modelsAsked).toBe(0);
+    const chosen = await choose(running, { model: "sonnet", effort: null });
+    expect(chosen.status).toBe(200);
+    expect(chosen.body).toMatchObject({ choice: { model: "sonnet", effort: null }, checked: false, unchecked: expect.any(String) });
+    const list = await models(running);
+    expect(list).toMatchObject({ known: false, reason: expect.any(String) });
+    const stopped = Date.now();
+    await running.stop();
+    expect(Date.now() - stopped).toBeLessThan(5_000);
+  }, 30_000);
+
+  it("gives no change for a message sent while a turn runs: it waits for the turn after", async () => {
+    const script = scriptedClaude();
+    script.hold = true;
+    const running = await gatewayOver(library(), claude(script));
+    await say(running, "First.");
+    await waitFor(() => script.held, "the held turn");
+    expect((await choose(running, { model: "haiku", effort: null })).status).toBe(200);
+    await say(running, "During.");
+    await tick(50);
+    expect(script.sessions[0]!.calls).toEqual([]);
+    script.hold = false;
+    script.release();
+    await waitFor(() => script.sessions[0]!.received.length === 2, "the message sent during the turn");
+    expect(script.sessions[0]!.received[1]!.model).toBe("claude-opus-5-5");
+    await waitFor(() => script.sessions[0]!.calls.length === 2, "the change given once no turn is open");
+    expect(script.sessions[0]!.calls).toEqual(["setModel:haiku", "effortLevel:(default)"]);
+  });
+
+  it("asks the SDK once for two lists asked at once", async () => {
+    const script = scriptedClaude();
+    script.modelsDelayMs = 200;
+    const running = await gatewayOver(library(), claude(script));
+    await Promise.all([models(running), models(running)]);
+    expect(script.modelsAsked).toBe(1);
+  });
+
+  it("starts the query that lists the models without the gateway's token, its address or the agent's .env", async () => {
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script, { PATH: "/usr/bin", AVG_GATEWAY_TOKEN: "agent-token", AVG_GATEWAY_URL: "http://127.0.0.1:1", SERGIO_ENV_FILE: "/repo/.env" }));
+    await models(running);
+    const env = script.runs[0]!.options.env as Record<string, string>;
+    expect(env.PATH).toBe("/usr/bin");
+    expect(env).not.toHaveProperty("AVG_GATEWAY_TOKEN");
+    expect(env).not.toHaveProperty("AVG_GATEWAY_URL");
+    expect(env).not.toHaveProperty("SERGIO_ENV_FILE");
+  });
+});
+
 describe("a choice that cannot be held to a list", () => {
   it("is kept unchecked, and the answer says why", async () => {
     const script = scriptedClaude();
@@ -470,6 +572,48 @@ describe("the file the choice is kept in", () => {
     expect(file.read("claude")).toEqual({ model: null, effort: null });
     expect(warned).toHaveLength(1);
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("reads a choice the schema does not take as nothing chosen, saying once where and which field, never its value", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-choice-file-"));
+    const warned: string[] = [];
+    const file = new RunChoiceFile(join(dir, RUN_CHOICE_FILE), (message) => warned.push(message));
+    writeFileSync(file.path, JSON.stringify({ choices: { claude: { model: "claude opus", effort: "Very High" }, codex: { model: "gpt-6.2-sol", effort: "low" } } }));
+    expect(file.read("claude")).toEqual({ model: null, effort: null });
+    expect(file.read("claude")).toEqual({ model: null, effort: null });
+    expect(file.read("codex")).toEqual({ model: "gpt-6.2-sol", effort: "low" });
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain(file.path);
+    expect(warned[0]).toContain("model");
+    expect(warned[0]).not.toContain("claude opus");
+    expect(warned[0]).not.toContain("Very High");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("starts with nothing chosen from a hand-edited file, GET / holding to its schema", async () => {
+    const keys = mkdtempSync(join(tmpdir(), "agent-choice-keys-"));
+    writeFileSync(join(keys, RUN_CHOICE_FILE), JSON.stringify({ choices: { claude: { model: "claude opus", effort: "Very High" } } }));
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script), keys);
+    expect((await info(running)).agent).toMatchObject({ choice: { model: null, effort: null } });
+  });
+
+  it("refuses to start when the configured file's place is in the library, even as a link to a file outside it", async () => {
+    const root = library();
+    const outside = mkdtempSync(join(tmpdir(), "agent-choice-outside-"));
+    writeFileSync(join(outside, RUN_CHOICE_FILE), "{}");
+    symlinkSync(join(outside, RUN_CHOICE_FILE), join(root, RUN_CHOICE_FILE));
+    const keys = mkdtempSync(join(tmpdir(), "agent-choice-keys-"));
+    const config = loadConfig();
+    config.port = 0;
+    config.host = "127.0.0.1";
+    config.token.file = join(keys, "token");
+    config.operatorKey.file = join(keys, "operator-key");
+    config.libraryRoots = [root];
+    config.logging.level = "error";
+    config.agentChoiceFile = join(root, RUN_CHOICE_FILE);
+    await expect(createGateway(config, resolveToken(config.token), undefined, { agent: ({ libraryRoot, bus }) => claude()(libraryRoot, bus) }))
+      .rejects.toThrow(/agent choice file .* is inside the library root/);
   });
 });
 
@@ -617,6 +761,23 @@ describe("the choice of Codex's model and effort", () => {
     // The thread's own, as thread/start said them.
     expect(codex.requests("turn/start")[2]).toMatchObject({ model: "scripted", effort: "medium" });
     expect((await until(running, "idle")).session?.runs).toEqual({ model: "scripted", effort: "medium", choice: "held" });
+  }, 30_000);
+
+  it("says a clear waits for the next session when the thread started with a chosen model, whose own model Codex never said", async () => {
+    const codex = scriptedCodex();
+    const running = await gatewayOver(library(), codex.make);
+    expect((await choose(running, { model: "gpt-6.2-sol", effort: "high" })).status).toBe(200);
+    await say(running, "First.");
+    await waitFor(() => codex.lines("received.jsonl").length === 1, "the first turn");
+    expect(codex.requests("thread/start")[0]).toMatchObject({ model: "gpt-6.2-sol" });
+    await until(running, "idle");
+    expect((await choose(running, { model: null, effort: null })).status).toBe(200);
+    await say(running, "Second.");
+    await waitFor(() => codex.lines("received.jsonl").length === 2, "the second turn");
+    // What thread/start answered was the choice's model, not the thread's own: there is nothing to give back.
+    expect(codex.requests("turn/start")[1]).not.toHaveProperty("model");
+    const read = await until(running, "idle");
+    expect(read.session?.runs?.choice).toBe("next-session");
   }, 30_000);
 
   it("gives a message sent while a turn runs no change: it is steered into that turn, and the change waits for the next turn/start", async () => {

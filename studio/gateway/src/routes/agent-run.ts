@@ -11,7 +11,8 @@
 // change run it; a live one takes it at its next turn, or its unit's next
 // session, as `takesHold` says. A model the backend says it cannot run, or a
 // level the model does not take, is refused 422 when the list is known; when
-// it is not, the choice is kept unchecked and the answer says why. Neither
+// it is not, or is not said within a bounded while, the choice is kept
+// unchecked and the answer says why; a clear asks for no list. Neither
 // route starts a turn. Their answers are gateway-info.schema.json's.
 // ---------------------------------------------------------------------------
 
@@ -69,9 +70,15 @@ export function registerAgentRunRoutes(app: FastifyInstance, { manager, file }: 
     }
     const choice = request.body as RunChoice;
     const keeper = manager!.runChoice!;
-    const list = await keeper.models();
-    let unchecked: string | null = list.known ? null : `${manager!.label}'s models could not be asked: ${list.reason}`;
-    if (list.known) {
+    // A clear needs no list; a choice waits for it a bounded while (LIST_WAIT_MS), then is kept unchecked.
+    const clears = choice.model === null && choice.effort === null;
+    const list = clears ? null : await keeper.modelsWithin();
+    let unchecked: string | null = clears || list?.known
+      ? null
+      : list
+        ? `${manager!.label}'s models could not be asked: ${list.reason}`
+        : `${manager!.label} did not say its models within ${keeper.listWaitMs / 1000} s.`;
+    if (list?.known) {
       const held = checkChoice(manager!.label, choice, list.models, keeper.defaultModel);
       if (held && "error" in held) return refuse(reply, 422, held.error, held.message);
       if (held) unchecked = held.unchecked;

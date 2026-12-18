@@ -526,15 +526,22 @@ class CodexSession {
     for (const wake of this.waitingForTurn.splice(0)) wake();
   }
 
-  /** The thread starts as Codex said it: what a cleared choice gives back. */
+  /**
+   * The thread starts as Codex said it. What a cleared choice gives back is
+   * what the thread runs with nothing chosen, known only when its start
+   * carried no model: one started with a chosen model answers that model,
+   * and the level Codex took with it, not its own. Then nothing is known to
+   * give back, and a clear waits for the unit's next session.
+   */
   started(answer: Record<string, unknown> | null): void {
     const model = str(answer?.model);
     const effort = str(answer?.reasoningEffort);
-    this.baseline = { model, effort };
+    const chosenAtStart = this.runChoice.choice.model !== null;
+    this.baseline = chosenAtStart ? { model: null, effort: null } : { model, effort };
     this.said = { model, effort };
     this.choiceVersion = this.runChoice.version;
     // A model chosen was given to thread/start: what the thread runs is the choice's.
-    this.overridden = { model: this.runChoice.choice.model !== null, effort: false };
+    this.overridden = { model: chosenAtStart, effort: false };
   }
 
   /** What the thread runs, as Codex said it, and whether it runs the present choice. */
@@ -553,18 +560,28 @@ class CodexSession {
   private overrides(): Record<string, unknown> {
     const { model, effort } = this.runChoice.choice;
     const given: Record<string, unknown> = {};
+    let stuck = false;
     if (model !== null) given.model = model;
-    else if (this.overridden.model && this.baseline.model) given.model = this.baseline.model;
+    else if (this.overridden.model) {
+      if (this.baseline.model) given.model = this.baseline.model;
+      else stuck = true;
+    }
     if (effort !== null) given.effort = effort;
     else if (this.overridden.effort) {
       const known = this.runChoice.known;
-      const back = this.baseline.effort ?? (known ? modelNamed(known, String(given.model ?? this.baseline.model ?? ""))?.defaultEffort ?? null : null);
+      const runs = typeof given.model === "string" ? given.model : stuck ? null : this.baseline.model;
+      const back = this.baseline.effort ?? (known && runs ? modelNamed(known, runs)?.defaultEffort ?? null : null);
       if (back) given.effort = back;
-      else this.choiceStuck = true;
+      else stuck = true;
     }
-    // A part chosen is in place; one given back is the thread's own again, unless it could not be.
-    this.overridden = { model: model !== null, effort: effort !== null || (this.overridden.effort && !("effort" in given)) };
-    this.choiceVersion = this.runChoice.version;
+    // A part chosen is in place; one given back is the thread's own again; one that could not be stays as it was.
+    this.overridden = {
+      model: model !== null || (this.overridden.model && !("model" in given)),
+      effort: effort !== null || (this.overridden.effort && !("effort" in given)),
+    };
+    // Never said as held while it runs something the choice is not: it takes the choice at its unit's next session.
+    this.choiceStuck = stuck;
+    if (!stuck) this.choiceVersion = this.runChoice.version;
     return given;
   }
 
