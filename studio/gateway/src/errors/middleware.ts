@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { UnitNameError } from "@studio/contracts/src/layout.mjs";
-import { GatewayError, ErrorCode, type ErrorCodeType } from "./index.js";
+import { GatewayError, ErrorCode, correlationFor, withoutLibraryPlace, type ErrorCodeType } from "./index.js";
 
 /** The code for a status a refusal already carries; any other 4xx is a BAD_REQUEST that keeps its status. */
 const CODE_FOR_STATUS: Record<number, ErrorCodeType> = {
@@ -10,6 +10,7 @@ const CODE_FOR_STATUS: Record<number, ErrorCodeType> = {
   413: ErrorCode.PAYLOAD_TOO_LARGE,
   415: ErrorCode.UNSUPPORTED_MEDIA_TYPE,
   416: ErrorCode.RANGE_NOT_SATISFIABLE,
+  429: ErrorCode.TOO_MANY_REQUESTS,
 };
 
 /**
@@ -25,25 +26,30 @@ const CODE_FOR_STATUS: Record<number, ErrorCodeType> = {
  *   is the caller's mistake too, wherever a route resolved it: 400 (#233).
  * - Unknown errors are wrapped and logged; the client sees a generic
  *   INTERNAL error to avoid leaking internals.
+ * - Whatever message it passes on, the library roots' places are taken out
+ *   of it: a path in the library is said relative to it (#255).
  */
-export function registerErrorHandler(app: FastifyInstance): void {
+export function registerErrorHandler(app: FastifyInstance, options: { libraryRoots?: readonly string[] } = {}): void {
+  const roots = options.libraryRoots ?? [];
+  /** A body as it is sent: no message or detail passed on says where the library is on the machine (#255). */
+  const placeless = <T>(body: T): T => roots.reduce((out, root) => withoutLibraryPlace(out, root), body);
   app.setErrorHandler((error, request, reply) => {
     // Fastify validation errors
     if (error.validation) {
       const gwErr = new GatewayError({
         code: ErrorCode.VALIDATION,
         message: error.message,
+        correlationId: correlationFor(request),
         details: { validation: error.validation },
       });
-      return reply.status(gwErr.statusCode).send(gwErr.toJSON());
+      return reply.status(gwErr.statusCode).send(placeless(gwErr.toJSON()));
     }
 
     if (error instanceof GatewayError) {
-      return reply.status(error.statusCode).send(error.toJSON());
+      return reply.status(error.statusCode).send(placeless(error.toJSON()));
     }
 
-    const correlationId =
-      (request.headers["x-correlation-id"] as string) ?? undefined;
+    const correlationId = correlationFor(request);
 
     if (error instanceof UnitNameError) {
       const gwErr = new GatewayError({
@@ -52,7 +58,7 @@ export function registerErrorHandler(app: FastifyInstance): void {
         correlationId,
         details: { reason: error.code },
       });
-      return reply.status(gwErr.statusCode).send(gwErr.toJSON());
+      return reply.status(gwErr.statusCode).send(placeless(gwErr.toJSON()));
     }
 
     const status = error.statusCode;
@@ -69,7 +75,7 @@ export function registerErrorHandler(app: FastifyInstance): void {
         statusCode: status,
         ...(overBodyLimit ? { details: { limit } } : {}),
       });
-      return reply.status(status).send(gwErr.toJSON());
+      return reply.status(status).send(placeless(gwErr.toJSON()));
     }
 
     // Unknown error – log and return generic
@@ -81,6 +87,6 @@ export function registerErrorHandler(app: FastifyInstance): void {
       correlationId,
     });
 
-    return reply.status(gwErr.statusCode).send(gwErr.toJSON());
+    return reply.status(gwErr.statusCode).send(placeless(gwErr.toJSON()));
   });
 }

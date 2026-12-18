@@ -44,7 +44,7 @@
     },
     "SeriesList": {
       "type": "array",
-      "description": "GET /api/channels/{channel}/series: a channel's series, or a film's scenes in running order. A channel that is not in the library is answered 404 CHANNEL_NOT_FOUND.",
+      "description": "GET /api/channels/{channel}/series: a channel's series, or a film's scenes in running order. A channel or a film that is not in the library is answered 404 CHANNEL_NOT_FOUND (LibraryRefusal). One that holds none is answered empty.",
       "items": { "$ref": "#/$defs/SeriesSummary" }
     },
     "EpisodeStatus": {
@@ -69,7 +69,7 @@
     },
     "EpisodeList": {
       "type": "array",
-      "description": "GET /api/channels/{channel}/series/{series}/episodes: a series' episodes, or a scene's shots in cutting order. Empty, never 404, for a series or a scene that is not there.",
+      "description": "GET /api/channels/{channel}/series/{series}/episodes: a series' episodes, or a scene's shots in cutting order. A channel that is not in the library is answered 404 CHANNEL_NOT_FOUND, a series of the channel that is not there 404 SERIES_NOT_FOUND, a scene of the film that is not there 404 SCENE_NOT_FOUND (LibraryRefusal, #200). A series or a scene that is there and holds none is answered empty.",
       "items": { "$ref": "#/$defs/EpisodeSummary" }
     },
     "StageState": {
@@ -224,8 +224,28 @@
       }
     },
     "EpisodeDetailAnswer": {
-      "description": "GET /api/channels/{channel}/series/{series}/episodes/{episode}: the episode's detail. An episode that is not in the library is answered 200 with null, not 404.",
-      "oneOf": [{ "$ref": "#/$defs/EpisodeDetail" }, { "type": "null" }]
+      "description": "GET /api/channels/{channel}/series/{series}/episodes/{episode}: the episode's detail, or a film's unit's (`_` for a level itself). What is not in the library is answered 404 with the code of the first level that is not there: CHANNEL_NOT_FOUND, SERIES_NOT_FOUND or SCENE_NOT_FOUND, EPISODE_NOT_FOUND or SHOT_NOT_FOUND (LibraryRefusal, #200). It was answered 200 with null.",
+      "$ref": "#/$defs/EpisodeDetail"
+    },
+    "LibraryNotFoundCode": {
+      "type": "string",
+      "enum": ["CHANNEL_NOT_FOUND", "SERIES_NOT_FOUND", "SCENE_NOT_FOUND", "EPISODE_NOT_FOUND", "SHOT_NOT_FOUND"],
+      "description": "Which level of what a route named is not in the library, the first from the top: a channel or a film; a channel's series or a film's scene; a series' episode or a scene's shot."
+    },
+    "LibraryRefusal": {
+      "type": "object",
+      "allOf": [{ "$ref": "gateway-error.schema.json#/$defs/GatewayError" }],
+      "description": "How the library's listing and an episode's detail refuse what is not there (#200): 404, in the gateway's error (gateway-error.schema.json), with the code of the level that is missing and, in `details`, that level and the unit as it was named, `channel/series/episode` cut at that level. A unit the layout cannot place (a film's shot named without its scene) is 400 BAD_REQUEST.",
+      "properties": {
+        "error": { "anyOf": [{ "$ref": "#/$defs/LibraryNotFoundCode" }, { "const": "BAD_REQUEST" }] },
+        "details": {
+          "type": "object",
+          "properties": {
+            "level": { "enum": ["channel", "film", "series", "scene", "episode", "shot"] },
+            "unit": { "type": "string", "minLength": 1, "description": "What is not there, as the route named it: `channel`, `channel/series` or `channel/series/episode`." }
+          }
+        }
+      }
     },
     "FilmSummary": {
       "type": "object",

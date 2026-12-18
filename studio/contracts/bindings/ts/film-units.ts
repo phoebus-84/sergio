@@ -6,6 +6,7 @@
 
 import type { StyleScaffold } from "./style";
 import type { FilmLevel, UnitRef, ManifestProblem, CutProblem, UnitManifest } from "./library-answers";
+import type { GatewayError } from "./gateway-error";
 
 export type LibraryFile = string;
 
@@ -55,11 +56,12 @@ export interface UnitManifestAnswer {
   problems: ManifestProblem[];
 }
 
-export interface FilmRefusal {
-  error: string;
-  message: string;
-  /** What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document. */
-  problems?: (ManifestProblem | CutProblem)[];
-  /** With `render-in-progress`: the unit being rendered, as `film/scene/shot` with `_` for a level, so a client can show it or wait for it; null while another process has taken the film's render lease and not yet written what it renders (#201). */
-  rendering?: string | null;
-}
+export type FilmRefusal = GatewayError & {
+  /** What there is to say beside the message: a document's problems, the unit being rendered; what the gateway says of its own refusals (a body's `limit`, a unit's `reason`). */
+  details?: {
+    /** What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document. */
+    problems?: (ManifestProblem | CutProblem)[];
+    /** With `render-in-progress`: the unit being rendered, as `film/scene/shot` with `_` for a level, so a client can show it or wait for it; null while another process has taken the film's render lease and not yet written what it renders (#201). */
+    rendering?: string | null;
+  };
+};

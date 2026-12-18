@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/film-cut.schema.json",
   "title": "A unit's cut, through the gateway",
-  "description": "What a client of the gateway sends to the routes of a film's unit's cut, `/api/films/:film/units/:scene/:shot/cut…`, and what they answer (ADR-0063, #250, #190). The cut itself is cut-timeline.schema.json, where its renders stand library-answers.schema.json's CutStatus. A render's progress and its end are said on the event stream (gateway-event.schema.json: render.started, render.progress, render.completed, render.failed).",
+  "description": "What a client of the gateway sends to the routes of a film's unit's cut, `/api/films/:film/units/:scene/:shot/cut…`, and what they answer (ADR-0063, #250, #190). The cut itself is cut-timeline.schema.json, where its renders stand library-answers.schema.json's CutStatus. A render's progress and its end are said on the event stream (gateway-event.schema.json: render.started, render.progress, render.completed, render.failed). A unit that is not there is refused 404 `no-unit` (film-units' FilmRefusal) by every route of its cut, its read, its write, an assemble, a check, a frame, a render and an accept alike, and nothing is written (#254); a unit that is there with no cut is answered as one, `exists: false`.",
   "$defs": {
     "CutRevisionExpected": {
       "type": "integer",
@@ -87,7 +87,7 @@
         "outside",
         "status"
       ],
-      "description": "GET …/cut, PUT …/cut once written, and POST …/cut/accept once kept: the unit's cut, whether its file is there, its file's hash, how it differs from what the studio last stored (`outside`), and where its renders stand. The revision a writer sends back as `expectedRevision` is the cut's own `revision` (`status.cut.revision`, null for none a cut can have: send 0).",
+      "description": "GET …/cut, PUT …/cut once written, and POST …/cut/accept once kept: the unit's cut, whether its file is there, its file's hash, how it differs from what the studio last stored (`outside`), and where its renders stand. The revision a writer sends back as `expectedRevision` is the cut's own `revision` (`status.cut.revision`, null for none a cut can have: send 0). `exists: false` is a unit that is there with no cut; a unit that is not there is 404 `no-unit` (#254).",
       "properties": {
         "unit": {
           "$ref": "library-answers.schema.json#/$defs/UnitRef"

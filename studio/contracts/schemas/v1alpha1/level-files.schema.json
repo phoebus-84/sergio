@@ -258,13 +258,10 @@
     },
     "FileRefusal": {
       "type": "object",
-      "additionalProperties": false,
-      "required": ["error", "message", "correlationId"],
-      "description": "How a route of a level's files refuses the agent's credential what is a person's (ADR-0073): 403 `operator`, for a write, a make, an upload, a move from or to, a delete or a restore of a film unit's `artifacts/cut-record.json` at any level, or of a `settings.yaml` whose result changes the operator's `agent.mode`; `PUT …/file/*` refuses the same. Nothing is changed. A person's credential is not refused. The routes' other refusals are in the gateway's own envelope, which has no schema yet (#186).",
+      "allOf": [{ "$ref": "gateway-error.schema.json#/$defs/GatewayError" }],
+      "description": "How a route of a level's files refuses the agent's credential what is a person's (ADR-0073): 403 `operator`, for a write, a make, an upload, a move from or to, a delete or a restore of a film unit's `artifacts/cut-record.json` at any level, or of a `settings.yaml` whose result changes the operator's `agent.mode`; `PUT …/file/*` refuses the same. Nothing is changed. A person's credential is not refused. The routes' other refusals are in the gateway's error too (gateway-error.schema.json), with codes of their own: `NOT_FOUND` for a file that is not there (`details.path` as it was asked), `BAD_REQUEST` for a path that names a folder where a file is read, `FORBIDDEN` for one that leads out of the level, `CONFLICT`, `PAYLOAD_TOO_LARGE` (#255).",
       "properties": {
         "error": { "const": "operator" },
-        "message": { "type": "string", "minLength": 1 },
-        "correlationId": { "type": "string", "minLength": 1 },
         "details": {
           "type": "object",
           "additionalProperties": false,
@@ -281,13 +278,11 @@
     },
     "EngineRecordRefusal": {
       "type": "object",
-      "additionalProperties": false,
-      "required": ["error", "message", "correlationId", "details"],
+      "allOf": [{ "$ref": "gateway-error.schema.json#/$defs/GatewayError" }],
+      "required": ["details"],
       "description": "How every route of a level's files that changes something refuses a record only the engine writes (#264): 403 `ENGINE_RECORD`, to any credential, for a write, a make, an upload, a move from or to, a delete or a restore of one, at any level and through any link or spelling that reaches it, and for a move or a delete of a folder that holds one without its unit (a unit moved or deleted whole takes its records with it). `PUT …/file/*` refuses the same. Nothing is changed; reading the record stays.",
       "properties": {
         "error": { "const": "ENGINE_RECORD" },
-        "message": { "type": "string", "minLength": 1 },
-        "correlationId": { "type": "string", "minLength": 1 },
         "details": {
           "type": "object",
           "additionalProperties": false,

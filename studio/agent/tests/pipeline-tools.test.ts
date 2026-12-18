@@ -195,6 +195,18 @@ describe("pipeline tools — wire calls", () => {
     expect(result.content[0].text).toMatch(/No stage is stale/);
   });
 
+  it("a refusal names its code and says the gateway's message, not only the status (ADR-0079)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      statusText: "Not Found",
+      json: async () => ({ error: "EPISODE_NOT_FOUND", message: "There is no episode ep1 in the series ser.", correlationId: "c-1", details: { level: "episode", unit: "chan/ser/ep1" } }),
+    }));
+    const result = await register().get("pva_journal").execute("call-1", ref, undefined, vi.fn(), undefined);
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe("Journal read failed: Gateway 404 EPISODE_NOT_FOUND: There is no episode ep1 in the series ser.");
+  });
+
   it("pva_check_staleness passes on a status the gateway refused", async () => {
     stubFetch({ ok: false, error: { code: "PIPELINE_INVALID", message: "the pipeline does not parse" } });
     const result = await register().get("pva_check_staleness").execute("call-1", ref, undefined, vi.fn(), undefined);

@@ -16,7 +16,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import * as path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   channelPath,
   seriesPath,
@@ -28,7 +28,8 @@ import { isSessionRecord } from "../agent/session-record.js";
 import { entryLockIn, placeIn, realPathOf, recordTouched, type FilePlace, type RecordHit } from "../workspace/file-place.js";
 import { withFileLocks } from "../workspace/file-locks.js";
 import { EventBus, createEvent } from "../events/bus.js";
-import { GatewayError, ErrorCode } from "../errors/index.js";
+import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
+import { missingIn } from "../workspace/filesystem-service.js";
 import { temporaryFor } from "../lib/write-temporary.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { journalEdit, originOf, unitOfLevel, type FileChangedData } from "../journal/edits.js";
@@ -190,8 +191,7 @@ async function presentAt(target: string): Promise<Stale | null> {
   return { message: "A file is at this path now: the restore asked that none be", currentRevision };
 }
 
-const fail = (reply: FastifyReply, status: number, error: string, message: string) =>
-  reply.status(status).send({ error, message, correlationId: randomUUID() });
+const fail = (reply: FastifyReply, status: number, error: string, message: string) => refuse(reply, status, error, message);
 
 /**
  * A write or a restore refused over a newer file, in the gateway's envelope
@@ -502,6 +502,17 @@ export function registerWorkspaceFileRoutes(
    * ADR-0070), read before the change: the level's own folder when it is a
    * unit in the library, else none (a channel's, a series' own files).
    */
+  /**
+   * A write is made in a level that is there: these routes made the folders
+   * of any channel, series or episode they were asked, and the unit then
+   * showed in the library (#200). Refused 404 with the first missing level's
+   * code, before any lock is taken or anything written.
+   */
+  const unitThere = async (req: FastifyRequest, reply: FastifyReply) => {
+    const missing = await missingIn([root], req.params as { channel: string; series?: string; episode?: string });
+    if (missing) return refuse(reply, 404, missing.code, missing.message, missing.details);
+  };
+
   const unitFor = (req: FastifyRequest) =>
     unitOfLevel(root, level, req.params as { channel: string; series?: string; episode?: string });
   /** Say a change in the unit's journal, once it is made; nothing for a level that is no unit. */
@@ -538,6 +549,7 @@ export function registerWorkspaceFileRoutes(
 
   // ── Create (file or directory) ────────────────────────────────────────
   app.post(`${prefix}/files`, {
+    preHandler: unitThere,
     bodyLimit: FILE_BODY_LIMIT,
     schema: {
       description: `Create an empty file or a directory at the ${level} level.`,
@@ -594,6 +606,7 @@ export function registerWorkspaceFileRoutes(
 
   // ── Upload (any type) ─────────────────────────────────────────────────
   app.post(`${prefix}/upload`, {
+    preHandler: unitThere,
     schema: {
       description: `Upload one or more files of any type to the ${level} level.`,
       tags: ["workspace"],
@@ -665,6 +678,7 @@ export function registerWorkspaceFileRoutes(
 
   // ── Move / rename ─────────────────────────────────────────────────────
   app.post(`${prefix}/move`, {
+    preHandler: unitThere,
     schema: {
       description: `Move or rename a file or directory within the ${level} level.`,
       tags: ["workspace"],
@@ -731,6 +745,7 @@ export function registerWorkspaceFileRoutes(
 
   // ── Write, snapshotting the previous content ──────────────────────────
   app.put(`${prefix}/files`, {
+    preHandler: unitThere,
     bodyLimit: FILE_BODY_LIMIT,
     schema: {
       description: `Write a file at the ${level} level, keeping the previous version: { path, content, expectedRevision? }, refused with 409 when the file moved on from expectedRevision.`,
@@ -810,6 +825,7 @@ export function registerWorkspaceFileRoutes(
   });
 
   app.post(`${prefix}/revisions/restore`, {
+    preHandler: unitThere,
     schema: {
       description: `Restore a stored version over the live file at the ${level} level: { path, id, expectedRevision? }, refused with 409 when the file moved on from expectedRevision, or, with expectedRevision null, when a file is there.`,
       tags: ["workspace"],
@@ -869,6 +885,7 @@ export function registerWorkspaceFileRoutes(
 
   // ── Delete ────────────────────────────────────────────────────────────
   app.delete(`${prefix}/files`, {
+    preHandler: unitThere,
     schema: {
       description: `Delete a file or directory at the ${level} level.`,
       tags: ["workspace"],

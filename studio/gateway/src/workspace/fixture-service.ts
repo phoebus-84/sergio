@@ -1,4 +1,5 @@
 import type { EpisodeStatus } from "../contracts/types";
+import { notInLibrary, type NotInLibrary } from "./service.js";
 
 // The canned answers below predate the library's schemas (ADR-0063) and do
 // not meet them: a project without its `kind`, an episode without its
@@ -194,6 +195,14 @@ export class FixtureWorkspaceService {
         updatedAt: "2026-01-01T00:00:00Z",
       }
     );
+  }
+
+  /** What of a reference the fixtures do not hold (#200): a channel or a series they do not list; every episode of one they do is there. */
+  async missing(ref: { channel: string; series?: string; episode?: string }): Promise<NotInLibrary | null> {
+    if (!(await this.listChannels()).some((channel) => channel.slug === ref.channel)) return notInLibrary("channel", "channel", ref);
+    if (ref.series === undefined) return null;
+    if (!(await this.listSeries(ref.channel)).some((series) => series.slug === ref.series)) return notInLibrary("channel", "series", ref);
+    return null;
   }
 
   async findEvents(

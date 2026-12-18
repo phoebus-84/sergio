@@ -35,7 +35,7 @@ import { createLibrarySigner } from "./auth/library-signature.js";
 import { registerLibraryMount } from "./routes/library.js";
 import { registerProviderKeyRoutes, type ProviderKeyOptions } from "./health/provider-keys.js";
 import { configuredHostNames, hostAllowed } from "./auth/host.js";
-import { ErrorCode, GatewayError } from "./errors/index.js";
+import { ErrorCode, GatewayError, withRequestCorrelation } from "./errors/index.js";
 import { resolveOperatorKey } from "./auth/token.js";
 import { OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { createRuntimeClient, type RuntimeClient } from "./runtime/client.js";
@@ -79,6 +79,12 @@ export interface GatewayInstance {
    * a walk of the whole library, never repeated at a status reading.
    */
   misplacedPipelines: Promise<string[]>;
+  /**
+   * Every route the gateway serves, as registered: what a test walks to hold
+   * each one's refusals to the one error shape (ADR-0079), with the schema of
+   * its body when it declares one.
+   */
+  routes: ReadonlyArray<{ method: string; url: string; body?: unknown }>;
 }
 
 export interface GatewayOptions {
@@ -128,6 +134,17 @@ export async function createGateway(
     // Trust only loopback proxies by default
     trustProxy: config.host === "127.0.0.1" || config.host === "::1" || config.host === "localhost",
   });
+
+  // Every route, as it is registered: before any is (ADR-0079).
+  const routes: { method: string; url: string; body?: unknown }[] = [];
+  app.addHook("onRoute", (route) => {
+    const body = (route.schema as { body?: unknown } | undefined)?.body;
+    for (const method of [route.method].flat()) routes.push({ method, url: route.url, ...(body ? { body } : {}) });
+  });
+
+  // Every refusal says the id its request sent, or the one made for it,
+  // whatever built it (ADR-0079).
+  app.addHook("onSend", async (request, reply, payload) => withRequestCorrelation(request, reply, payload));
 
   // ── Plugins ──────────────────────────────────────────────────────────────
   await app.register(fastifyWebsocket);
@@ -228,7 +245,7 @@ export async function createGateway(
   });
 
   // ── Global error handler ─────────────────────────────────────────────────
-  registerErrorHandler(app);
+  registerErrorHandler(app, { libraryRoots: [...new Set([libraryRoot, ...config.libraryRoots.map((root) => path.resolve(root))])] });
 
   // ── Event bus ───────────────────────────────────────────────────────────
   const events = new EventStreamManager();
@@ -439,6 +456,7 @@ export async function createGateway(
     events,
     runtime,
     misplacedPipelines: misplaced,
+    routes,
     start: async () => {
       await watcher.start();
       const addr = await app.listen({

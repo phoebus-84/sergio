@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://video.studio/schemas/v1alpha1/error-envelope.schema.json",
   "title": "Sergio error envelope schema",
-  "description": "Canonical error envelope for all cross-process error boundaries (gateway HTTP, runtime CLI, adapter jobs). Owned by video-workspace-contracts per ADR-0028.",
+  "description": "Error envelope for a cross-process boundary that is not the gateway's HTTP (the runtime CLI, an adapter job), owned by the contracts per ADR-0028. Nothing emits it yet. The gateway answers its HTTP errors in gateway-error.schema.json's GatewayError, not in this envelope (ADR-0079).",
   "$defs": {
     "ErrorBody": {
       "type": "object",

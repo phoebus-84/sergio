@@ -9,6 +9,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { resolveConfig } from "../src/config.js";
 import { JOURNAL_PAGE_LIMIT } from "@studio/contracts/src/journal-answers.mjs";
+import { gatewayRefusal } from "./gateway-refusal.js";
 
 // ── Gateway client (extended) ────────────────────────────────────────────────
 
@@ -25,10 +26,7 @@ function createClient(baseUrl: string, token: string): GatewayClient {
         ...init,
         headers: { ...headers, ...(init.headers as Record<string, string> || {}) },
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({ error: res.statusText })) as { error?: string };
-        throw new Error(`Gateway ${res.status}: ${body.error ?? res.statusText}`);
-      }
+      if (!res.ok) throw await gatewayRefusal(res);
       return res.json();
     },
   };

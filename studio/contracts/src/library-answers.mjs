@@ -11,6 +11,7 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import filmSchema from "../schemas/v1alpha1/film.schema.json" with { type: "json" };
+import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/library-answers.schema.json" with { type: "json" };
 
 /** Each route's answer, by the definition of library-answers.schema.json that describes it. */
@@ -25,11 +26,12 @@ export const LIBRARY_ROUTES = Object.freeze({
   "POST /api/library/signatures": "LibrarySignatures",
 });
 
-/** The definitions that are a route's whole answer. */
-export const LIBRARY_ANSWERS = Object.freeze(Object.values(LIBRARY_ROUTES));
+/** The definitions that are a route's whole answer: each route's, and how the listing and the detail refuse what is not there (#200). */
+export const LIBRARY_ANSWERS = Object.freeze([...Object.values(LIBRARY_ROUTES), "LibraryRefusal"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(gatewayError);
 ajv.addSchema(filmSchema).addSchema(schema);
 
 /** `/scenes/0/narration` as `$.scenes[0].narration`: the paths the film's checks report. */

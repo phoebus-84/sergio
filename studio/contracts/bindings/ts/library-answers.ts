@@ -4,6 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { GatewayError } from "./gateway-error";
 import type { FilmFormat } from "./film";
 
 export type Name = string;
@@ -174,7 +175,18 @@ export interface EpisodeDetail {
   staleCount?: number;
 }
 
-export type EpisodeDetailAnswer = EpisodeDetail | null;
+export type EpisodeDetailAnswer = EpisodeDetail;
+
+export type LibraryNotFoundCode = "CHANNEL_NOT_FOUND" | "SERIES_NOT_FOUND" | "SCENE_NOT_FOUND" | "EPISODE_NOT_FOUND" | "SHOT_NOT_FOUND";
+
+export type LibraryRefusal = GatewayError & {
+  error?: LibraryNotFoundCode | "BAD_REQUEST";
+  details?: {
+    level?: "channel" | "film" | "series" | "scene" | "episode" | "shot";
+    /** What is not there, as the route named it: `channel`, `channel/series` or `channel/series/episode`. */
+    unit?: string;
+  };
+};
 
 export interface FilmSummary {
   slug: Name;

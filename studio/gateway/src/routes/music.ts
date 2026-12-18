@@ -18,6 +18,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { existsSync, statSync } from "node:fs";
 import { MusicError, checkMusic, listMusic, musicReadiness, renderMusic, type MusicCheckRequest, type MusicRequest } from "@studio/episode";
 import { levelRoot, resolveInside, type Level } from "./workspace-files.js";
+import { refuse, refuseCarried } from "../errors/index.js";
 
 export interface MusicRoutesOptions {
   root: string;
@@ -30,10 +31,9 @@ const STATUS_OF: Record<string, number> = {
   "bad-request": 400, "no-such-piece": 404, "bad-code": 422, "no-browser": 503, "render-failed": 500,
 };
 
-function sendError(reply: FastifyReply, error: unknown): FastifyReply {
-  if (error instanceof MusicError) {
-    return reply.status(STATUS_OF[error.code] ?? 500).send({ error: error.code, message: error.message, problems: error.problems });
-  }
+/** A piece's refusal, in the one shape: its problems in `details.problems`, no path of the machine (ADR-0079). */
+function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
+  if (error instanceof MusicError) return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error);
   throw error;
 }
 
@@ -48,11 +48,11 @@ export function registerMusicRoutes(app: FastifyInstance, options: MusicRoutesOp
     const levelDir = levelRoot(root, level, request.params as { channel: string; series?: string; episode?: string });
     const dir = typeof within === "string" && within !== "" ? resolveInside(levelDir, within) : levelDir;
     if (!dir) {
-      void reply.status(403).send({ error: "forbidden", message: "within leads out of the workspace" });
+      void refuse(reply, 403, "forbidden", "within leads out of the workspace", { within: String(within) });
       return null;
     }
     if (!existsSync(dir) || !statSync(dir).isDirectory()) {
-      void reply.status(404).send({ error: "no-workspace", message: `there is no such ${level}${within ? ` directory ${String(within)}` : ""}` });
+      void refuse(reply, 404, "no-workspace", `there is no such ${level}${within ? ` directory ${String(within)}` : ""}`);
       return null;
     }
     return dir;
@@ -76,7 +76,7 @@ export function registerMusicRoutes(app: FastifyInstance, options: MusicRoutesOp
     try {
       return await checkMusic(dir, check);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -90,13 +90,13 @@ export function registerMusicRoutes(app: FastifyInstance, options: MusicRoutesOp
     const dir = workspaceOf(request, reply, within);
     if (!dir) return reply;
     if (rendering.has(dir)) {
-      return reply.status(409).send({ error: "render-in-progress", message: "a piece of this workspace is being rendered: wait for it" });
+      return refuse(reply, 409, "render-in-progress", "a piece of this workspace is being rendered: wait for it");
     }
     rendering.add(dir);
     try {
       return await renderMusic(dir, render);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     } finally {
       rendering.delete(dir);
     }

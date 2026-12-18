@@ -123,7 +123,7 @@ describe("film routes", () => {
     expect(changed.json().manifest).toMatchObject({ size: "wide", durationSeconds: 2.5 });
     const refused = await app.inject({ method: "PUT", url, payload: { set: { size: "enormous" } } });
     expect(refused.statusCode).toBe(422);
-    expect(refused.json().problems[0]).toMatchObject({ code: "enum", path: "$.size" });
+    expect(refused.json().details.problems[0]).toMatchObject({ code: "enum", path: "$.size" });
     expect((await app.inject({ method: "PUT", url, payload: { set: { slug: "other" } } })).statusCode).toBe(400);
     const ordered = await app.inject({ method: "PUT", url: "/api/films/tide/units/010-shore/_/manifest", payload: { order: ["020-wave", "010-sky"] } });
     expect(ordered.json().manifest.shots).toEqual(["020-wave", "010-sky"]);
@@ -175,7 +175,7 @@ describe("film routes", () => {
     cut.tracks[0].clips[0].duration = 0;
     const invalid = await app.inject({ method: "PUT", url, headers: person, payload: { cut, expectedRevision: 2 } });
     expect(invalid.statusCode).toBe(422);
-    expect(invalid.json().problems[0].path).toBe("$.tracks[0].clips[0].duration");
+    expect(invalid.json().details.problems[0].path).toBe("$.tracks[0].clips[0].duration");
 
     const assembled = await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/_/cut/assemble", payload: {} });
     expect(assembled.json().notes).toEqual(["010-sky: added, 48 frames (its cut)", "020-wave: added, 48 frames (a placeholder: it has no cut yet)"]);
@@ -318,7 +318,7 @@ describe("an assemble's body (#250)", () => {
       const res = await app.inject({ method: "POST", url: "/api/films/tide/units/010-shore/_/cut/assemble", payload: body });
       expect(res.statusCode).toBe(400);
       expect(res.json()).toMatchObject({ error: "bad-input" });
-      expect(res.json().problems.map((p: { code: string }) => p.code)).toContain(code);
+      expect(res.json().details.problems.map((p: { code: string }) => p.code)).toContain(code);
       expect(existsSync(cutPath(root, sceneUnit("tide", "010-shore")))).toBe(false);
     });
   }

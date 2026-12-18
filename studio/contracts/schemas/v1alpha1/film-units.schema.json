@@ -166,7 +166,7 @@
         "manifest",
         "problems"
       ],
-      "description": "GET and PUT /api/films/:film/units/:scene/:shot/manifest: the unit's manifest as it is on disk, with what is wrong with it. A unit whose folder is there answers 200 even when its manifest is not: `manifest` null with the problem `missing`, or `yaml` for a file that does not parse. A unit that is not there is 404 `no-unit`, a film that is not there 404 `not-a-film` (FilmRefusal).",
+      "description": "GET and PUT /api/films/:film/units/:scene/:shot/manifest: the unit's manifest as it is on disk, with what is wrong with it. A unit whose folder is there answers 200 even when its manifest is not: `manifest` null with the problem `missing`, or `yaml` for a file that does not parse. A unit that is not there is 404 `no-unit` (FilmRefusal).",
       "properties": {
         "unit": {
           "$ref": "library-answers.schema.json#/$defs/UnitRef"
@@ -189,38 +189,28 @@
     },
     "FilmRefusal": {
       "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "error",
-        "message"
-      ],
-      "description": "How a film route refuses when the route itself builds the refusal: a code a client switches on, a sentence it shows, and, when the refusal is about a document, what is wrong with it. The status says the kind: 400 for a request the route does not take (`bad-input`, `bad-slug`, …), 404 for what is not there (`no-unit`, `not-a-film`, …), 403 for what is a person's to do and was asked with the agent's credential (`operator`: keeping a cut changed outside the tools), 409 for a conflict (`outside-change`: a cut held because it was changed outside the tools against a lock), 422 for a manifest that would not hold (`bad-manifest`). A unit the layout cannot place (a shot named without its scene) is the route's own refusal, `bad-unit`. Not every refusal of a film route is one: a request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the gateway's own envelope, `{ error, message, correlationId, details? }`, which has no schema yet (#186).",
+      "allOf": [{ "$ref": "gateway-error.schema.json#/$defs/GatewayError" }],
+      "description": "How a film route refuses when the route itself builds the refusal, in the gateway's error (gateway-error.schema.json, ADR-0079): a code a client switches on, a sentence it shows, and, when the refusal is about a document, what is wrong with it in `details.problems`. The status says the kind: 400 for a request the route does not take (`bad-input`, `bad-slug`, …), 404 for what is not there (`no-unit`, `not-a-film`, …), 403 for what is a person's to do and was asked with the agent's credential (`operator`: keeping a cut changed outside the tools), 409 for a conflict (`outside-change`: a cut held because it was changed outside the tools against a lock; `render-in-progress`, with `retryable`), 422 for a manifest that would not hold (`bad-manifest`). A unit the layout cannot place (a shot named without its scene) is the route's own refusal, `bad-unit`. A request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the same shape with the gateway's own codes (`BAD_REQUEST`, `PAYLOAD_TOO_LARGE`, `UNAUTHORIZED`). The problems and the unit being rendered were beside `error` until #186; they are in `details`.",
       "properties": {
-        "error": {
-          "type": "string",
-          "minLength": 1
-        },
-        "message": {
-          "type": "string",
-          "minLength": 1
-        },
-        "problems": {
-          "type": "array",
-          "items": {
-            "anyOf": [
-              {
-                "$ref": "library-answers.schema.json#/$defs/ManifestProblem"
+        "details": {
+          "type": "object",
+          "description": "What there is to say beside the message: a document's problems, the unit being rendered; what the gateway says of its own refusals (a body's `limit`, a unit's `reason`).",
+          "properties": {
+            "problems": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  { "$ref": "library-answers.schema.json#/$defs/ManifestProblem" },
+                  { "$ref": "library-answers.schema.json#/$defs/CutProblem" }
+                ]
               },
-              {
-                "$ref": "library-answers.schema.json#/$defs/CutProblem"
-              }
-            ]
-          },
-          "description": "What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document."
-        },
-        "rendering": {
-          "oneOf": [{ "type": "string", "pattern": "^[^/]+/[^/]+/[^/]+$" }, { "type": "null" }],
-          "description": "With `render-in-progress`: the unit being rendered, as `film/scene/shot` with `_` for a level, so a client can show it or wait for it; null while another process has taken the film's render lease and not yet written what it renders (#201)."
+              "description": "What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document."
+            },
+            "rendering": {
+              "oneOf": [{ "type": "string", "pattern": "^[^/]+/[^/]+/[^/]+$" }, { "type": "null" }],
+              "description": "With `render-in-progress`: the unit being rendered, as `film/scene/shot` with `_` for a level, so a client can show it or wait for it; null while another process has taken the film's render lease and not yet written what it renders (#201)."
+            }
+          }
         }
       }
     }

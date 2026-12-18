@@ -119,14 +119,23 @@ describe("TypeScript bindings", () => {
     assert.ok(content.includes("holds?: Hold[];"));
   });
 
-  it("generates the gateway's answers about the library, an episode's null and a film's format included (ADR-0063)", () => {
+  it("generates the gateway's answers about the library, a film's format and how a missing unit is refused included (ADR-0063, #200)", () => {
     const content = readBinding("library-answers");
     for (const name of ["ChannelSummary", "SeriesSummary", "EpisodeSummary", "EpisodeDetail", "FilmSummary", "FilmTree", "SceneNode", "ShotNode"]) {
       assert.ok(content.includes(`export interface ${name} {`), name);
     }
-    assert.ok(content.includes("export type EpisodeDetailAnswer = EpisodeDetail | null;"));
+    assert.ok(content.includes("export type EpisodeDetailAnswer = EpisodeDetail;"));
+    assert.ok(content.includes("export type LibraryRefusal = GatewayError & {"));
     assert.ok(content.includes("export type UnitManifest = Record<string, unknown> | null;"));
     assert.ok(content.includes('import type { FilmFormat } from "./film";'));
+  });
+
+  it("generates the gateway's one HTTP error, which each family's refusal narrows (ADR-0079, #186)", () => {
+    const content = readBinding("gateway-error");
+    assert.ok(content.includes("export interface GatewayError {"));
+    assert.ok(content.includes("retryable?: boolean;"));
+    assert.ok(readBinding("film-units").includes("export type FilmRefusal = GatewayError & {"));
+    assert.ok(readBinding("journal-answers").includes("export type JournalRefusal = GatewayError & {"));
   });
 
   it("generates a unit's session with the agent: each kind of entry, and the two answers a message can have (ADR-0064)", () => {

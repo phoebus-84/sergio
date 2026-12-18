@@ -10,6 +10,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/journal-answers.schema.json" with { type: "json" };
 import journalEvent from "../schemas/v1alpha1/journal-event.schema.json" with { type: "json" };
 import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
@@ -43,6 +44,7 @@ export const JOURNAL_PAGE_LIMIT = Object.freeze({
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(gatewayError);
 ajv.addSchema(journalEvent);
 ajv.addSchema(agentSession);
 ajv.addSchema(schema);

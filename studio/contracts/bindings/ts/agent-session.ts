@@ -5,6 +5,7 @@
  */
 
 import type { ModelId, EffortLevel, RunChoice, DefaultModel, ChoiceTakesHold } from "./gateway-info";
+import type { GatewayError } from "./gateway-error";
 
 export type EntryId = string;
 
@@ -182,10 +183,6 @@ export interface AgentStopAnswer {
 
 export type AgentSessionErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "AGENT_NOT_WIRED";
 
-export interface AgentSessionError {
-  error: AgentSessionErrorCode;
-  message: string;
-  correlationId: string;
-  /** What was wrong, when there is more to say: a body's problems, each with its path. */
-  details?: Record<string, unknown>;
-}
+export type AgentSessionError = GatewayError & {
+  error?: AgentSessionErrorCode;
+};

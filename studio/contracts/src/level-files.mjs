@@ -14,6 +14,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/level-files.schema.json" with { type: "json" };
 
 const EPISODE = "/api/channels/:channel/series/:series/episodes/:episode";
@@ -46,6 +47,7 @@ export const LEVEL_FILES_DEFINITIONS = Object.freeze([...LEVEL_FILES_ANSWERS, "F
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(gatewayError);
 ajv.addSchema(schema);
 
 /** `/entries/0/size` as `$.entries[0].size`. */

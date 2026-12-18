@@ -391,8 +391,8 @@
           ]
         }
       ]
-    },
-    null
+    }
+    
   ],
   "FilmList": [
     [
@@ -1229,5 +1229,12 @@
       ]
     },
     { "expires": 1767225600, "signed": [] }
+  ],
+  "LibraryRefusal": [
+    {"error": "CHANNEL_NOT_FOUND", "message": "Channel not found: nowhere", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e31", "details": {"level": "channel", "unit": "nowhere"}},
+    {"error": "SERIES_NOT_FOUND", "message": "There is no series nowhere in the channel kitchen.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e32", "details": {"level": "series", "unit": "kitchen/nowhere"}},
+    {"error": "SCENE_NOT_FOUND", "message": "There is no scene 099-nowhere in the film tide.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e33", "details": {"level": "scene", "unit": "tide/099-nowhere"}},
+    {"error": "SHOT_NOT_FOUND", "message": "There is no shot 090-gone in the scene tide/010-shore.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e34", "details": {"level": "shot", "unit": "tide/010-shore/090-gone"}},
+    {"error": "BAD_REQUEST", "message": "A film's shot is inside a scene: tide/_/010-wave names none", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e35", "details": {"reason": "SHOT_OUTSIDE_SCENE"}}
   ]
 }

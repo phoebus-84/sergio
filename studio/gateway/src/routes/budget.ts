@@ -23,6 +23,7 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { readEpisodeBudget, ledgerDirOf, type BudgetReport as LedgerReport } from "@studio/runtime";
 import { releaseSpend } from "@studio/contracts/src/budget.mjs";
+import { refuse } from "../errors/index.js";
 
 type EpisodeParams = { channel: string; series: string; episode: string };
 
@@ -110,11 +111,10 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
     try {
       return reply.send(await buildBudgetReport(root, p));
     } catch (e) {
-      // A ledger that cannot be read is not a ledger that says $0.
-      return reply.code(500).send({
-        error: "BUDGET_UNREADABLE",
-        message: `The episode's spend ledger cannot be read: ${e instanceof Error ? e.message : String(e)}`,
-      });
+      // A ledger that cannot be read is not a ledger that says $0. Why is
+      // logged: the system's message names where the library is (#255).
+      request.log.error({ err: e }, "spend ledger unreadable");
+      return refuse(reply, 500, "BUDGET_UNREADABLE", "The episode's spend ledger cannot be read: see the gateway's log.");
     }
   });
 
@@ -135,10 +135,7 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
   }, async (request: FastifyRequest, reply: FastifyReply) => {
     const { reserveId, ...p } = request.params as EpisodeParams & { reserveId: string };
     if (request.principal !== "operator") {
-      return reply.code(403).send({
-        error: "OPERATOR_REQUIRED",
-        message: "Only the operator can release a reservation: it frees budget. Nothing was recorded.",
-      });
+      return refuse(reply, 403, "OPERATOR_REQUIRED", "Only the operator can release a reservation: it frees budget. Nothing was recorded.");
     }
     const note = (request.body as { note?: string } | undefined)?.note?.trim();
     const released = await releaseSpend(await ledgerDirOf(root, p), {
@@ -147,7 +144,7 @@ export function registerBudgetRoutes(app: FastifyInstance, root: string): void {
     });
     if (!released.ok) {
       const code = released.code === "BUDGET_NOT_OPEN" ? 409 : released.code === "BUDGET_INVALID" ? 400 : 503;
-      return reply.code(code).send({ error: released.code, message: released.reason });
+      return refuse(reply, code, released.code, released.reason);
     }
     return reply.send({ released: reserveId, budget: await buildBudgetReport(root, p) });
   });
