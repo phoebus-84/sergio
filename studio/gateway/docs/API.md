@@ -380,9 +380,9 @@ names for one unit; one rule now answers all of them (`unitTitle` in
 | Route | Answer |
 |---|---|
 | `GET /api/channels` | `ChannelList`: the channels and the films, each with its `kind` |
-| `GET /api/channels/:channel/series` | `SeriesList`: a channel's series, a film's scenes in running order; `404 CHANNEL_NOT_FOUND` for a project that is not there |
-| `GET /api/channels/:channel/series/:series/episodes` | `EpisodeList`: a series' episodes, a scene's shots; `[]` for a series that is not there |
-| `GET /api/channels/:channel/series/:series/episodes/:episode` | `EpisodeDetailAnswer`: an episode or a film's unit in detail; `200 null` for one that is not there |
+| `GET /api/channels/:channel/series` | `SeriesList`: a channel's series, a film's scenes in running order; `[]` for a project that is there with none; `404 CHANNEL_NOT_FOUND` for a project that is not there |
+| `GET /api/channels/:channel/series/:series/episodes` | `EpisodeList`: a series' episodes, a scene's shots; `[]` for a series that is there with none; `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or `SCENE_NOT_FOUND`, `LibraryRefusal`, for one that is not there (#200; it answered `[]`) |
+| `GET /api/channels/:channel/series/:series/episodes/:episode` | `EpisodeDetailAnswer`: an episode or a film's unit in detail; `404` `CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`, `SCENE_NOT_FOUND`, `EPISODE_NOT_FOUND` or `SHOT_NOT_FOUND`, the first level that is not there, `LibraryRefusal` with `details.level` and `details.unit` (#200; it answered `200 null`) |
 | `GET /api/films` | `FilmList`: each film with what of its `film.yaml` the film's schema takes (#202): `title` when it is a non-empty string (else `null`), `logline` when it is a string, `format` when it is a format the schema takes (else `null`). A film whose `film.yaml` breaks its schema is listed all the same, and its tree says what is wrong; the list used to copy the values unchecked, and one such film broke the whole answer's schema |
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
 | `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the stage's last answer when it is a rejection and no work was completed or take selected for the stage since, so the rejection of the work under review, standing through a request asked again with no new work; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
@@ -405,7 +405,7 @@ works on a film's unit.
 | `GET /api/films/:film/tree` | The film in running order: every scene and shot with its manifest, its cut, where its renders stand, what to do next, and the render in progress |
 | `GET /api/films/:film/reviews/waiting` | What waits for a person's review in the film, with the request and the last rejection of each stage (#209); kept current by `review.requested`, `review.answered` and the stages' events |
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry |
-| `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds. Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`). A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`); a film that is not there `404 not-a-film` |
+| `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds. Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`). A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`), and a film that is not there too |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, or to add a track holding a locked clip (#229). A whole `cut` is not held to the locks: it is written as it is sent, by either key, so the gateway token can still replace a person's locked clips that way |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
@@ -439,15 +439,14 @@ folder as a full path on the machine the gateway runs on; the two lists are
 paths inside the library. Making never overwrites: asked again, a unit is
 answered `201` with what it found in `existingFiles`. A client holds these
 answers with `validateFilmUnits` from `@studio/contracts/src/film-units.mjs`.
-What a film route refuses itself is `{ error, message, problems? }`,
-`FilmRefusal` of the same schema: `error` the code (`bad-input`, `bad-unit`
-for a shot named without its scene, `no-unit`, `not-a-film`,
-`bad-manifest`, …), `problems` what is wrong with the document it is about.
-A request refused before the route runs is not: a body that does not parse
-(`400 BAD_REQUEST`), one larger than the route takes (`413
-PAYLOAD_TOO_LARGE`, `details.limit`) and one with no credential (`401
-UNAUTHORIZED`) are answered in the gateway's own envelope, `{ error, message,
-correlationId, details? }`, which has no schema yet (#186).
+What a film route refuses is the gateway's one error (below), `FilmRefusal`
+of the same schema: `error` the code (`bad-input`, `bad-unit` for a shot
+named without its scene, `no-unit`, `not-a-film`, `bad-manifest`, …),
+`details.problems` what is wrong with the document it is about. The problems
+were beside the code until #186. A request refused before the route runs (a
+body that does not parse, `400 BAD_REQUEST`; one larger than the route
+takes, `413 PAYLOAD_TOO_LARGE` with `details.limit`; no credential, `401
+UNAUTHORIZED`) is in the same shape.
 
 A cut's revision is a whole number from 1. A `cut.json` written from
 outside with none a cut can have (none at all, 0, a negative, a fraction, a
@@ -472,9 +471,14 @@ the revision the cut was at before the write; it used to be the request's
 revision is 0). `render.completed` and a unit's render pointers in the tree
 (`status.final`, `status.preview`) carry `frames`, `durationSeconds` and,
 for a render made since #245, `fps`, `width` and `height`; a pointer written
-before has none of the three. A refusal carries `{ error, message, problems }`, each problem
+before has none of the three. A refusal carries its problems in `details.problems`, each problem
 with the path of what it is about in the cut; `409 render-in-progress` also
-names the unit being rendered in `rendering`. A render another process has
+names the unit being rendered in `details.rendering`, and says
+`retryable: true`. Every cut route (`GET` and `PUT …/cut`, `…/cut/check`,
+`…/cut/accept`, `…/cut/assemble`, `…/cut/frame`, `…/cut/render`) asked of a
+scene or a shot that is not there answers `404 no-unit` before anything else,
+and writes nothing (#254): the read answered `exists: false`, the check 200,
+the render `409 no-cut`, the acceptance 403. A render another process has
 taken the film's lease for and not yet written is said with null: `rendering:
 null` in that refusal, and `unit`, `quality` and `startedAt` null in the
 tree's `rendering` (#201; they were `?`, `final` and the empty string): all
@@ -678,7 +682,7 @@ ok: false, error }`, `ProductionRefusal`, `error` the runtime's
 `ExecutionError` (`code`, `message`). A request the gateway refuses before
 the service decides (a body its schema does not take, a `reviewOf` not of its
 form: `400 VALIDATION`; a stale one: `409 CONFLICT`; no credential) is
-answered in the gateway's envelope, which has no schema yet (#186). The
+answered in the gateway's one error (below). The
 stages, outcomes and takes are closed: a field the runtime adds goes into
 the schema with it. The other routes' answers have no schema yet.
 
@@ -941,16 +945,36 @@ The web studio's agent bar posts to `/api/intent`, which no gateway mounts
 
 ## Error Responses
 
-All errors follow a consistent envelope:
+Every refusal of every route is one shape (ADR-0078, #186), `GatewayError`
+of `@studio/contracts` (`gateway-error.schema.json`, held with
+`validateGatewayError`):
 
 ```json
 {
   "error": "ERROR_CODE",
   "message": "Human-readable description",
   "correlationId": "uuid-v4",
-  "details": {}
+  "details": {},
+  "retryable": true
 }
 ```
+
+`error` is a code, `SCREAMING_SNAKE` for the gateway's own and `kebab-case`
+for a family's (`no-unit`, `render-in-progress`); `correlationId` is the
+request's `x-correlation-id`; `details` is absent when there is nothing to
+add; `retryable` is said, `true`, only by a refusal that means "not now"
+(`GATEWAY_NOT_READY`, `RUNTIME_UNREACHABLE`, `RUNTIME_TIMEOUT`,
+`PI_DISCONNECTED`, `PI_TIMEOUT`, `ADAPTER_UNREACHABLE`, `TOO_MANY_REQUESTS`,
+`render-in-progress`, `cut-busy`). Nothing else is added. A family's refusal
+(`FilmRefusal`, `FileRefusal`, `JournalRefusal`, `LibraryRefusal`, …) narrows
+it. No refusal says where the library is on the gateway's machine (#255): a
+file of a level that is not there is `404 NOT_FOUND` with `details.path` as
+asked (a channel's and a series' `file/*` answered Node's message, with the
+full path; the episode's `{ error: "File not found", path }`), a folder asked
+as a file `400 BAD_REQUEST` (it was a 500), a path out of the level `403
+FORBIDDEN` (it was `{ error: "Path traversal not allowed" }`). A route's
+refusals are held to this by `test/one-error-shape.test.ts`, which asks every
+route the gateway registers.
 
 A request body is taken up to 1 MiB (`DEFAULT_BODY_LIMIT` in
 `src/server.ts`), except by the routes that write a file's text (`PUT` and `POST
@@ -964,7 +988,12 @@ Uploads are multipart and capped on their own.
 | Code | HTTP | Meaning |
 |------|------|---------|
 | `UNAUTHORIZED` | 401 | Missing or invalid Bearer token; a library file asked without a signed address or a token |
-| `NOT_FOUND` | 404 | Unknown route |
+| `NOT_FOUND` | 404 | Unknown route; a file of a level that is not there, with `details.path` |
+| `CHANNEL_NOT_FOUND` | 404 | A channel or a film that is not there, with `details.level` and `details.unit` |
+| `SERIES_NOT_FOUND` · `SCENE_NOT_FOUND` | 404 | A series, or a film's scene, that is not there (#200) |
+| `EPISODE_NOT_FOUND` · `SHOT_NOT_FOUND` | 404 | An episode, or a scene's shot, that is not there (#200) |
+| `THREAD_NOT_FOUND` · `MESSAGE_NOT_FOUND` | 404 | A review thread, or a message of one, that is not there, with `details.threadId` (and `details.messageId`) |
+| `TOO_MANY_REQUESTS` | 429 | Asked too often; `retryable` |
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
 | `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details`; and a stage's approval or rejection whose `reviewOf` no longer names what is there (#215), with `details.stageId`, `details.reviewOf`, `details.currentReviewOf` and `details.attemptNumber` |
@@ -972,7 +1001,7 @@ Uploads are multipart and capped on their own.
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
-| `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount |
+| `RANGE_NOT_SATISFIABLE` | 416 | A `Range` past the end of a file on the library mount or of a level's `file/*`, with `details.size` (the medium's answered an empty body) |
 | `JOURNAL_UNREADABLE` | 500 | `GET …/journal`: the unit's journal is there and cannot be read; `message` has the system's reason (`EISDIR`, `EACCES`…), never a path |
 | `UNIT_NOT_FOUND` | 404 | A film's journal; a unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
 | `AGENT_NOT_WIRED` | 503 | A unit's session routes: the gateway cannot converse with its agent |
