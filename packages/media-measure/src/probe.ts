@@ -44,7 +44,7 @@ const rate = (r: string | undefined): number => {
 /** A file's streams and length; `unreadable` when FFprobe cannot say. */
 export async function probeMedia(file: string, tools: Tools = {}): Promise<MediaFacts> {
   const probed = await run(ffprobeOf(tools), ["-v", "error", "-show_entries",
-    "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,sample_rate,channels,nb_frames,duration", "-of", "json", "-i", file]);
+    "format=duration:stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,sample_rate,channels,nb_frames,duration", "-of", "json", "-i", file], tools.signal);
   if (probed.code !== 0) throw new MeasureError("unreadable", `ffprobe could not read ${file}: ${probed.stderr.trim().slice(-400)}`);
   let read: { format?: { duration?: string }; streams?: Stream[] };
   try {

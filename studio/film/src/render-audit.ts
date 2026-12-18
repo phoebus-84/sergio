@@ -60,7 +60,9 @@ const onlyReported = (finding: DeliveryFinding): boolean => finding.code === "lo
  * Audit the file a render made against what the renderer says it made.
  * Never throws: an audit that could not run is a render that did not pass.
  */
-export async function auditCutRender(file: string, result: RenderCutResult, level: FilmLevel, options: { range?: boolean } = {}): Promise<CutRenderAudit> {
+export async function auditCutRender(file: string, result: RenderCutResult, level: FilmLevel, options: { range?: boolean; signal?: AbortSignal } = {}): Promise<CutRenderAudit> {
+  // The render's own signal: a cancelled render ends the measures' FFmpeg too. The caller tells a cancel from a failed audit.
+  const signal = options.signal ? { signal: options.signal } : {};
   // Only the film is brought to a delivery loudness: a shot and a scene keep the levels they were mixed at, and may be silent.
   // A range is a look at part of the film, never its render: three frames of it, or a stretch where nothing sounds, are no fault.
   const promised = level === "film" && result.hasAudio && !options.range ? result.loudness?.target ?? null : null;
@@ -68,7 +70,7 @@ export async function auditCutRender(file: string, result: RenderCutResult, leve
   const measurable = result.durationSeconds >= LOUDNESS_BLOCK_SECONDS;
   const target = measurable ? promised : null;
   // Measured beside the audit, which reads the same file.
-  const measuring: Promise<RenderDefects> = measureDefects(file).then(
+  const measuring: Promise<RenderDefects> = measureDefects(file, signal).then(
     (found): RenderDefects => ({ measured: true, findings: defectFindings(found) }),
     (error: unknown): RenderDefects => ({ measured: false, error: said(error) }),
   );
@@ -88,7 +90,7 @@ export async function auditCutRender(file: string, result: RenderCutResult, leve
       frames: result.frames,
       audio: result.hasAudio ? {} : false,
       ...(target ? { loudness: { integrated: target.integrated, truePeak: target.truePeak } } : {}),
-    });
+    }, signal);
     const held = delivered.findings.filter((f) => !onlyReported(f));
     const reported = delivered.findings.filter(onlyReported);
     audit = held.length === 0

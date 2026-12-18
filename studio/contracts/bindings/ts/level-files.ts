@@ -151,6 +151,38 @@ export interface AssetSelected {
   deselected: string[];
 }
 
+export interface MediaMeasure {
+  /** The file, as the request named it. */
+  path: LevelPath;
+  /** The SHA-256 of the file's bytes the measure is of. */
+  hash: string;
+  /** A moving picture (with or without sound), a sound, a still picture, or anything else. */
+  kind: "film" | "sound" | "picture" | "other";
+  bytes: number;
+  /** Its length; null for a picture, for `other`, and for a film or sound whose length FFprobe cannot say. */
+  durationSeconds: number | null;
+  /** The picture's size as it is shown (a rotated phone clip turned); null for a sound and for `other`. */
+  width: number | null;
+  height: number | null;
+  /** Frames a second of a film; null otherwise. */
+  fps: number | null;
+  hasSound: boolean;
+  /** A small still (JPEG, 320 pixels wide) of a film's middle or of a picture, fetched with the same credential: the same address with `?part=poster`. Null for a sound, for `other`, and when none could be made. */
+  posterUrl: string | null;
+  /** A film's contact sheet (JPEG: a grid of stamped stills, as footage has), made at its first ask: `?part=sheet`. Null for anything but a film with a length. */
+  sheetUrl: string | null;
+  /** The peaks of its sound (MediaPeaks): `?part=peaks`. Null without sound, and when they could not be made. */
+  peaksUrl: string | null;
+  measuredAt: string;
+  /** Why the file is `other`: not a media file, or what FFprobe said of it. */
+  reason?: string;
+}
+
+export interface MediaPeaks {
+  window: number;
+  peaks: number[][];
+}
+
 export type FileRefusal = GatewayError & {
   error?: "operator";
   details?: {

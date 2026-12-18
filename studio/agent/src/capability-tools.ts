@@ -1819,6 +1819,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
               const line = bar(progress, Date.now());
               if (line) onUpdate?.({ content: [{ type: "text" as const, text: line }], details: { progress } });
             },
+            // Cancelled while the render is read back: its measures end, and nothing of it is kept.
+            ...(signal ? { signal } : {}),
           });
           const mb = (render.result.sizeBytes / 1024 / 1024).toFixed(1);
           const engine = (render.result as Partial<RemoteRenderResult & SharedRenderResult>).engine;

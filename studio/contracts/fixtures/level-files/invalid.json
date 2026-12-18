@@ -37,5 +37,11 @@
   {"name": "a refusal of a person's file that names no path", "definition": "FileRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/details/path"}]},
   {"name": "a refusal of an engine's record under another code", "definition": "EngineRecordRefusal", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/error", "value": "FORBIDDEN"}]},
   {"name": "a refusal of an engine's record that says not which", "definition": "EngineRecordRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/details/record"}]},
-  {"name": "a refusal of a record the engine does not keep", "definition": "EngineRecordRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/details/record", "value": "notes"}]}
+  {"name": "a refusal of a record the engine does not keep", "definition": "EngineRecordRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/details/record", "value": "notes"}]},
+  {"name": "a measure of a kind there is not", "definition": "MediaMeasure", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/kind", "value": "video"}]},
+  {"name": "a measure that says not which bytes it is of", "definition": "MediaMeasure", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/hash"}]},
+  {"name": "a measure kept by a hash that is not a SHA-256", "definition": "MediaMeasure", "base": 1, "code": "pattern", "patch": [{"op": "replace", "path": "/hash", "value": "sha256:abc"}]},
+  {"name": "a measure that says a field of its own", "definition": "MediaMeasure", "base": 2, "code": "additionalProperties", "patch": [{"op": "add", "path": "/thumbnail", "value": "x.jpg"}]},
+  {"name": "peaks without their window", "definition": "MediaPeaks", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/window"}]},
+  {"name": "a peak past full scale", "definition": "MediaPeaks", "base": 0, "code": "maximum", "patch": [{"op": "replace", "path": "/peaks/1/1", "value": 1.5}]}
 ]

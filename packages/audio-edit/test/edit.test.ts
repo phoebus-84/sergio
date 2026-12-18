@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { rmSync, symlinkSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { analyzeAudio, place, quietestPoint, renderRecipe, scan, type Recipe } from "../src/index.js";
@@ -148,6 +149,28 @@ describe("analysis", () => {
     expect(a.loudness.integrated).toBeLessThan(-5);
     tone(dir, "hot.wav", 440, 1, 6, true);
     expect((await scan(join(dir, "hot.wav"))).clipped).toBeGreaterThan(1000);
+  });
+
+  it("gives its peaks over a wider window when asked, still reading the sound as a stream", async () => {
+    framed(dir, "w.wav", 0.5, 1, 0.5);
+    const wide = await scan(join(dir, "w.wav"), { window: 0.1 });
+    expect(wide.peaks.length).toBe(20);
+    expect(wide.peaks[0]).toEqual([0, 0]);
+    expect(wide.peaks[10]![1]).toBeGreaterThan(0.3);
+  });
+
+  it("ends its FFmpeg on the signal and says it was stopped", async () => {
+    // A named pipe no one writes to: FFmpeg waits on it until it is ended.
+    const pipe = join(dir, "never-written.wav");
+    expect(spawnSync("mkfifo", [pipe]).status).toBe(0);
+    const controller = new AbortController();
+    const scanning = scan(pipe, { signal: controller.signal });
+    const running = () => spawnSync("pgrep", ["-f", pipe], { encoding: "utf8" }).stdout.trim();
+    for (let i = 0; i < 50 && running() === ""; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(running()).not.toBe("");
+    controller.abort();
+    await expect(scanning).rejects.toMatchObject({ code: "cancelled" });
+    expect(running()).toBe("");
   });
 
   it("finds the quietest point between two times", () => {

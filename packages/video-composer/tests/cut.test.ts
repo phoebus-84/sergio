@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -186,6 +186,29 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     expect(await probeFile(file("music.wav"))).toMatchObject({ kind: "audio", hasVideo: false, audioChannels: 1 });
     await expect(probeFile(file("nope.mp4"))).rejects.toMatchObject({ code: "missing-file" });
     await expect(probeFile(file("identity.cube"))).rejects.toMatchObject({ code: "unreadable-media" });
+  });
+
+  it("takes a still of a JPEG, and refuses a still it did not make", async () => {
+    // FFmpeg 6.1 reads no frame of a JPEG it is asked to seek in, even to 0, and exits 0 having written nothing.
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=4000x3000", "-frames:v", "1", file("big.jpg"));
+    expect((await probeFile(await extractStill(file("big.jpg"), 0, file("stills/big.jpg"), { width: 320 }))).width).toBe(320);
+    // Past the end of a clip there is no frame: said, never a path to nothing.
+    // FFmpeg 6 exits 0 having written nothing (`no-frame`); FFmpeg 9 fails (`ffmpeg-failed`).
+    await expect(extractStill(file("a.mp4"), 60, file("stills/after.jpg"))).rejects.toMatchObject({ code: expect.stringMatching(/^(no-frame|ffmpeg-failed)$/) });
+    expect(existsSync(file("stills/after.jpg"))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("leaves no still behind, whichever way FFmpeg says it made none", async () => {
+    // Two stand-ins for the two ways: one writes an empty file and exits 0, the other writes it and fails.
+    const standIn = (name: string, exit: number) => {
+      writeFileSync(file(name), `#!/bin/sh\nfor a; do out="$a"; done\n: > "$out"\nexit ${exit}\n`);
+      chmodSync(file(name), 0o755);
+      return file(name);
+    };
+    await expect(extractStill(file("a.mp4"), 1, file("stills/quiet.jpg"), { ffmpegPath: standIn("ffmpeg-quiet", 0) })).rejects.toMatchObject({ code: "no-frame" });
+    expect(existsSync(file("stills/quiet.jpg"))).toBe(false);
+    await expect(extractStill(file("a.mp4"), 1, file("stills/failed.jpg"), { ffmpegPath: standIn("ffmpeg-failing", 1) })).rejects.toMatchObject({ code: "ffmpeg-failed" });
+    expect(existsSync(file("stills/failed.jpg"))).toBe(false);
   });
 
   it("renders a cut to the frame, to its loudness, and keeps what it made", async () => {

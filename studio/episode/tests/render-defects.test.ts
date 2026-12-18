@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { renderEpisode, RenderAuditError } from "../src/episode-render.js";
@@ -18,6 +18,8 @@ const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
 
 let deliver: string | null = null;
 let findings: { code: string; message: string }[] = [];
+/** Ended once the file is made, as a cancel that comes while it is read back. */
+let cancelAfterRender: AbortController | null = null;
 
 vi.mock("@av/remotion-composer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@av/remotion-composer")>();
@@ -27,6 +29,7 @@ vi.mock("@av/remotion-composer", async (importOriginal) => {
       mkdirSync(dirname(options.outputPath), { recursive: true });
       if (deliver) copyFileSync(deliver, options.outputPath);
       else writeFileSync(options.outputPath, "fake mp4");
+      cancelAfterRender?.abort();
       return {
         path: options.outputPath,
         durationSeconds: options.timeline.durationInFrames / options.timeline.fps,
@@ -72,6 +75,7 @@ beforeEach(() => {
   specEpisode(dir(), REF);
   deliver = null;
   findings = [];
+  cancelAfterRender = null;
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -113,5 +117,14 @@ describe("renderEpisode reports the defects of the file it rendered", () => {
     const report = JSON.parse(readFileSync(at(`output/${error.renderId}.report.json`), "utf-8"));
     expect(report.defects.measured).toBe(true);
     expect(report.defects.findings.map((f: { code: string }) => f.code)).toContain("black");
+  });
+
+  it.skipIf(!hasFfmpeg)("ends its measures on the render's signal, keeps nothing and moves nothing", async () => {
+    deliver = flawed(join(clips, "flawed-cancelled.mp4"));
+    cancelAfterRender = new AbortController();
+    const error = (await renderEpisode(dir(), { episodeRef: REF, signal: cancelAfterRender.signal }).catch((e: unknown) => e)) as Error;
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toMatch(/cancelled/);
+    expect(readdirSync(at("output")).filter((f) => f.endsWith(".mp4") || f.endsWith(".report.json") || f === "current.json")).toEqual([]);
   });
 });

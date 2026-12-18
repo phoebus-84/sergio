@@ -124,7 +124,7 @@ async function videoLocality(before: string, after: string, frames: { before: nu
         `[1:v:0]trim=start_frame=${p.after}:end_frame=${p.after + length},setpts=PTS-STARTPTS[a]`,
         "[a][b]ssim=stats_file=-:shortest=1",
       ].join(";");
-      const done = await run(ffmpegOf(options), ["-v", "error", "-i", before, "-i", after, "-filter_complex", graph, "-f", "null", "-"]);
+      const done = await run(ffmpegOf(options), ["-v", "error", "-i", before, "-i", after, "-filter_complex", graph, "-f", "null", "-"], options.signal);
       if (done.code !== 0) throw new MeasureError("unreadable", `ffmpeg could not compare the pictures: ${done.stderr.trim().slice(-300)}`);
       let seen = 0;
       for (const line of done.stdout.toString().split("\n")) {
@@ -155,7 +155,7 @@ async function videoLocality(before: string, after: string, frames: { before: nu
 
 /** A file's sound as mono samples at `rate`. Held whole: four bytes a sample. */
 async function samples(file: string, rate: number, tools: Tools): Promise<Float32Array> {
-  const done = await run(ffmpegOf(tools), ["-v", "error", "-i", file, "-map", "0:a:0", "-ac", "1", "-ar", String(rate), "-f", "f32le", "-acodec", "pcm_f32le", "-"]);
+  const done = await run(ffmpegOf(tools), ["-v", "error", "-i", file, "-map", "0:a:0", "-ac", "1", "-ar", String(rate), "-f", "f32le", "-acodec", "pcm_f32le", "-"], tools.signal);
   if (done.code !== 0) throw new MeasureError("unreadable", `ffmpeg could not decode the sound of ${file}: ${done.stderr.trim().slice(-300)}`);
   const bytes = done.stdout;
   const out = new Float32Array(Math.floor(bytes.length / 4));

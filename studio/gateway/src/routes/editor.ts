@@ -186,7 +186,7 @@ function parseEpisode(params: Record<string, string | undefined>) {
 }
 
 /** A path that leads out of its level, refused: as it was asked, never as it resolved. */
-function refuseOutsideLevel(reply: FastifyReply, filePath: string, level: FileLevel): FastifyReply {
+export function refuseOutsideLevel(reply: FastifyReply, filePath: string, level: FileLevel): FastifyReply {
   return refuse(reply, 403, ErrorCode.FORBIDDEN, `${filePath} leads out of the ${level}`, { path: filePath });
 }
 
@@ -197,7 +197,7 @@ function refuseOutsideLevel(reply: FastifyReply, filePath: string, level: FileLe
  * channel's and the series' routes answered Node's message, which carries
  * the library's place on the machine.
  */
-function refuseRead(request: FastifyRequest, reply: FastifyReply, error: unknown, filePath: string): FastifyReply {
+export function refuseRead(request: FastifyRequest, reply: FastifyReply, error: unknown, filePath: string): FastifyReply {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   if (code === "ENOENT" || code === "ENOTDIR") {
     return refuse(reply, 404, ErrorCode.NOT_FOUND, `No such file: ${filePath}`, { path: filePath });

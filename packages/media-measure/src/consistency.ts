@@ -167,7 +167,7 @@ const scaled = (size: { width: number; height: number }): string => `scale=${siz
 
 /** An image file (or a video's first frame) at an embedder's size. */
 export async function loadPicture(file: string, size: { width: number; height: number }, tools: Tools = {}): Promise<Picture> {
-  const done = await run(ffmpegOf(tools), ["-v", "error", "-i", file, "-frames:v", "1", "-vf", scaled(size), "-f", "rawvideo", "-"]);
+  const done = await run(ffmpegOf(tools), ["-v", "error", "-i", file, "-frames:v", "1", "-vf", scaled(size), "-f", "rawvideo", "-"], tools.signal);
   const bytes = size.width * size.height * 3;
   if (done.code !== 0 || done.stdout.length < bytes) throw new MeasureError("unreadable", `ffmpeg could not read a picture from ${file}: ${done.stderr.trim().slice(-300) || "no frame"}`);
   return { ...size, rgb: new Uint8Array(done.stdout.subarray(0, bytes)) };
@@ -192,7 +192,7 @@ export async function videoPictures(file: string, every: number, size: { width: 
       if (failed) continue;
       pending.push(new Promise<void>((resolve) => resolve(onPicture(picture, at))).catch((error: unknown) => { failed ??= { error }; }));
     }
-  });
+  }, tools.signal);
   if (done.code !== 0) throw new MeasureError("unreadable", `ffmpeg could not read the frames of ${file}: ${done.stderr.trim().slice(-300)}`);
   await Promise.all(pending);
   if (failed) throw (failed as { error: unknown }).error;

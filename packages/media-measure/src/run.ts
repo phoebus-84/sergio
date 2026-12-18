@@ -1,5 +1,8 @@
 // Running FFmpeg and FFprobe: the ones every other step uses (FFMPEG_PATH,
-// FFPROBE_PATH, else on the PATH), their output whole or as it arrives.
+// FFPROBE_PATH, else on the PATH), their output whole or as it arrives. A
+// caller's signal ends them: on it the child is killed, and the measure is
+// refused as `aborted` once the child is gone. A time-out is a signal too
+// (`AbortSignal.timeout(ms)`).
 
 import { spawn } from "node:child_process";
 
@@ -9,7 +12,8 @@ export type MeasureErrorCode =
   | "no-audio"        // the measure needs sound and the file has none
   | "differs"         // two files that must share a size or a frame rate do not
   | "bad-options"     // what was asked makes no sense
-  | "uncalibrated";   // a consistency index with nothing to calibrate it against
+  | "uncalibrated"    // a consistency index with nothing to calibrate it against
+  | "aborted";        // the caller's signal ended the measure (cancelled or timed out)
 
 /** Why a measure could not be taken. A file with defects is never an error: it is a result. */
 export class MeasureError extends Error {
@@ -19,10 +23,12 @@ export class MeasureError extends Error {
   }
 }
 
-/** The FFmpeg and FFprobe to run. */
+/** The FFmpeg and FFprobe to run, and the signal that ends them. */
 export interface Tools {
   ffmpeg?: string;
   ffprobe?: string;
+  /** Ends every FFmpeg and FFprobe the measure started; the measure is then refused as `aborted`. */
+  signal?: AbortSignal;
 }
 
 export const ffmpegOf = (tools: Tools = {}): string => tools.ffmpeg ?? (process.env.FFMPEG_PATH || "ffmpeg");
@@ -34,29 +40,73 @@ export interface Ran {
   stderr: string;
 }
 
-/** Run a command to its end and keep what it wrote. */
-export function run(command: string, args: string[]): Promise<Ran> {
+const stopped = (signal: AbortSignal, command: string): MeasureError => {
+  const reason: unknown = signal.reason;
+  const why = reason instanceof Error && reason.name === "TimeoutError" ? "timed out" : "was stopped";
+  return new MeasureError("aborted", `${command} ${why} before it finished`);
+};
+
+/**
+ * Start a command, give its standard output to `onChunk`, and settle when it
+ * has exited. On the signal the child is killed, and the promise is refused
+ * only once it is gone: no measure answers while its child still runs.
+ */
+function spawned(command: string, args: string[], onChunk: (chunk: Buffer) => void, signal: AbortSignal | undefined): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(stopped(signal, command)); return; }
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
-    const out: Buffer[] = [];
     let stderr = "";
-    child.stdout.on("data", (d: Buffer) => out.push(d));
+    const kill = () => { child.kill("SIGKILL"); };
+    signal?.addEventListener("abort", kill, { once: true });
+    child.stdout.on("data", onChunk);
     child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code: code ?? -1, stdout: Buffer.concat(out), stderr }));
+    child.on("error", (error) => { signal?.removeEventListener("abort", kill); reject(error); });
+    child.on("close", (code) => {
+      signal?.removeEventListener("abort", kill);
+      if (signal?.aborted) reject(stopped(signal, command));
+      else resolve({ code: code ?? -1, stderr });
+    });
   });
 }
 
+/** Run a command to its end and keep what it wrote. */
+export async function run(command: string, args: string[], signal?: AbortSignal): Promise<Ran> {
+  const out: Buffer[] = [];
+  const done = await spawned(command, args, (d) => out.push(d), signal);
+  return { ...done, stdout: Buffer.concat(out) };
+}
+
 /** Run a command and hand its standard output on as it arrives: for sound and pictures too long to hold. */
-export function stream(command: string, args: string[], onChunk: (chunk: Buffer) => void): Promise<{ code: number; stderr: string }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stderr = "";
-    child.stdout.on("data", onChunk);
-    child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code: code ?? -1, stderr }));
-  });
+export function stream(command: string, args: string[], onChunk: (chunk: Buffer) => void, signal?: AbortSignal): Promise<{ code: number; stderr: string }> {
+  return spawned(command, args, onChunk, signal);
+}
+
+/**
+ * A measure's own signal, ended by the caller's or by `end()`, and the passes
+ * it started (`track`). `end()` stops what still runs and waits for every
+ * pass to settle: a measure that answers early, or fails, leaves no child
+ * behind. Call it once the measure is done, whatever its outcome.
+ */
+export function ownSignal(outer: AbortSignal | undefined): { signal: AbortSignal; track: <T>(pass: Promise<T>) => Promise<T>; end: () => Promise<void> } {
+  const own = new AbortController();
+  const passes: Promise<unknown>[] = [];
+  const follow = () => own.abort(outer!.reason);
+  if (outer?.aborted) own.abort(outer.reason);
+  else outer?.addEventListener("abort", follow, { once: true });
+  return {
+    signal: own.signal,
+    track: (pass) => {
+      passes.push(pass);
+      // Read when its turn comes; never an unhandled refusal while another pass is awaited.
+      pass.catch(() => undefined);
+      return pass;
+    },
+    end: async () => {
+      outer?.removeEventListener("abort", follow);
+      if (!own.signal.aborted) own.abort(new MeasureError("aborted", "the measure ended before this pass"));
+      await Promise.allSettled(passes);
+    },
+  };
 }
 
 /** A stretch of a file, in seconds. */
