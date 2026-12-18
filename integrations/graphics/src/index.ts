@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
 // pva_render_graphics: a still graphic for a unit (ADR-0074, step 1)
 // ---------------------------------------------------------------------------
-// Moved unchanged from studio/agent/src/capability-tools.ts. The unit the
-// parameters name is the one service it uses.
+// Moved from studio/agent/src/capability-tools.ts. It works in a unit, and
+// the unit's folder is all it needs of the studio.
 // ---------------------------------------------------------------------------
 
 import { execFileSync } from "node:child_process";
@@ -10,10 +10,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type, type Static } from "typebox";
-import { defineIntegration, UNIT_PARAMS, type StudioServices } from "@av/integration";
+import { defineIntegration, type UnitToolCall } from "@av/integration";
 
+/** Its own parameters; the studio adds those that name the unit before them. */
 const parameters = Type.Object({
-  ...UNIT_PARAMS,
   contentKind: Type.Union([
     Type.Literal("title-card"),
     Type.Literal("overlay"),
@@ -33,11 +33,12 @@ export default defineIntegration({
       name: "pva_render_graphics",
       label: "Render Graphics",
       description: "Render graphics content: title cards, lower thirds, diagrams, overlays.",
+      unit: true,
       parameters,
-      async execute(params: Static<typeof parameters>, services: StudioServices) {
+      async execute(params: Static<typeof parameters>, call: UnitToolCall) {
         try {
           // For MVP, generate simple PNG via ffmpeg drawtext
-          const dir = services.unit.of(params).dir;
+          const dir = call.unit.dir;
           const gfxDir = join(dir, "artifacts", "graphics");
           mkdirSync(gfxDir, { recursive: true });
           const outPath = join(gfxDir, `${params.contentKind}.png`);

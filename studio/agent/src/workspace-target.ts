@@ -10,16 +10,27 @@
 
 import { existsSync, statSync } from "node:fs";
 import * as path from "node:path";
-import { UNIT_PARAMS, type Unit, type UnitParams } from "@av/integration";
+import { Type } from "typebox";
 import { episodePath, sourcePath, SELF } from "@studio/contracts/src/layout.mjs";
 import { guardPath, type TrustCheck } from "./trust-guards.js";
 
-/** The parameters that name a unit; one definition, shared with integrations (ADR-0074). */
-export const WORKSPACE_PARAMS = UNIT_PARAMS;
+export const WORKSPACE_PARAMS = {
+  channel: Type.String({ description: "Channel slug; or a film's slug" }),
+  series: Type.Optional(Type.String({ description: "Series slug, with episode; in a film, the scene, or _ for the film itself" })),
+  episode: Type.Optional(Type.String({ description: "Episode slug, with series; in a film, the shot, or _ for the scene itself" })),
+  source: Type.Optional(Type.String({ description: "Instead of series and episode: a channel source's name (library/<channel>/sources/<name>)" })),
+};
 
-export type WorkspaceParams = UnitParams;
+export interface WorkspaceParams {
+  channel: string;
+  series?: string;
+  episode?: string;
+  source?: string;
+}
 
-export type Workspace = Unit;
+export type Workspace =
+  | { kind: "episode"; dir: string; label: string; channel: string; series: string; episode: string }
+  | { kind: "source"; dir: string; label: string; channel: string; source: string };
 
 const SLUG = /^[a-z0-9][a-z0-9._-]*$/i;
 

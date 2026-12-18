@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { checkIntegration, type IntegrationTool, type StudioServices, type UnitParams } from "@av/integration";
+import { checkIntegration, type Unit, type UnitTool, type UnitToolCall } from "@av/integration";
 import graphics from "../src/index.ts";
 
 /** pva_render_graphics against a unit the test hands it, and an ffmpeg that records how it was called. */
@@ -32,15 +32,13 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const services = (asked: UnitParams[] = []): StudioServices => ({
-  unit: {
-    of(params) {
-      asked.push(params);
-      return { kind: "episode", dir: join(root, "unit"), label: "c/s/e", channel: params.channel, series: "s", episode: "e" };
-    },
-  },
+/** A call in a unit the test hands the tool; `read` counts how often the tool asked for it. */
+const callIn = (unit: () => Unit, read = { count: 0 }): UnitToolCall => ({
+  toolCallId: "call", signal: undefined, onUpdate: undefined, services: {},
+  get unit() { read.count += 1; return unit(); },
 });
-const tool: IntegrationTool = graphics.tools.find((t) => t.name === "pva_render_graphics")!;
+const inUnit = () => callIn(() => ({ dir: join(root, "unit"), label: "c/s/e" }));
+const tool = graphics.tools.find((t) => t.name === "pva_render_graphics") as UnitTool;
 
 describe("the graphics integration", () => {
   it("describes itself validly", () => {
@@ -49,11 +47,11 @@ describe("the graphics integration", () => {
   });
 
   it("draws into the unit's artifacts/graphics, the title card larger", { skip: !posix }, async () => {
-    const asked: UnitParams[] = [];
-    const params = { channel: "c", series: "s", episode: "e", contentKind: "title-card", text: "It's here" };
-    const result = await tool.execute(params, services(asked), { toolCallId: "call" });
+    const read = { count: 0 };
+    const result = await tool.execute({ contentKind: "title-card", text: "It's here" }, callIn(() => ({ dir: join(root, "unit"), label: "c/s/e" }), read));
     const out = join(root, "unit", "artifacts", "graphics", "title-card.png");
-    assert.deepEqual(asked, [params]);
+    assert.equal(read.count, 1);
+    assert.equal(tool.unit, true);
     assert.deepEqual(result, { content: [{ type: "text", text: `✅ title-card rendered: ${out}` }], details: { outputPath: out } });
     assert.ok(existsSync(out));
     const args = readFileSync(join(root, "args"), "utf-8");
@@ -64,15 +62,15 @@ describe("the graphics integration", () => {
   it("hands the text to ffmpeg as text: no shell runs what is in it", { skip: !posix }, async () => {
     const pwned = join(root, "pwned");
     const text = `$(touch ${pwned}) \`touch ${pwned}\` "; touch ${pwned}; " 50% a:b 'q' back\\slash\nsecond line`;
-    const result = await tool.execute({ channel: "c", series: "s", episode: "e", contentKind: "overlay", text }, services(), { toolCallId: "call" });
+    const result = await tool.execute({ contentKind: "overlay", text }, inUnit());
     assert.equal(existsSync(pwned), false, "a command in the text ran");
     assert.equal(result.isError, undefined);
     assert.equal(readFileSync(join(root, "text"), "utf-8"), text);
   });
 
   it("says a unit it cannot resolve as a failed result", async () => {
-    const failing: StudioServices = { unit: { of: () => { throw new Error('"../x" is not a slug'); } } };
-    const result = await tool.execute({ channel: "../x", contentKind: "overlay", text: "t" }, failing, { toolCallId: "call" });
+    const failing = callIn(() => { throw new Error('"../x" is not a slug'); });
+    const result = await tool.execute({ contentKind: "overlay", text: "t" }, failing);
     assert.deepEqual(result, { content: [{ type: "text", text: '❌ Failed: "../x" is not a slug' }], details: {}, isError: true });
   });
 });
