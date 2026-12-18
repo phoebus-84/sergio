@@ -14,6 +14,8 @@ import { dirname, join } from "node:path";
 
 const renders: Array<{ timeline: any; outputPath: string; cacheDir?: string }> = [];
 let failNext: Error | null = null;
+/** Run while the fake render runs: what a caller does in the meantime. */
+let duringRender: (() => void) | null = null;
 
 vi.mock("@av/remotion-composer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@av/remotion-composer")>();
@@ -25,6 +27,7 @@ vi.mock("@av/remotion-composer", async (importOriginal) => {
       renders.push({ timeline: options.timeline, outputPath: options.outputPath, cacheDir: options.cacheDir });
       mkdirSync(dirname(options.outputPath), { recursive: true });
       writeFileSync(options.outputPath, "fake mp4");
+      duringRender?.();
       if (failNext) {
         const error = failNext;
         failNext = null;
@@ -57,6 +60,7 @@ beforeEach(() => {
   process.env.AVG_LIBRARY_ROOT = root;
   renders.length = 0;
   failNext = null;
+  duringRender = null;
 });
 
 afterEach(() => {
@@ -79,11 +83,11 @@ function episode(): void {
   file("artifacts/timing.json", JSON.stringify({ scenes: [{ sceneId: "s1", durationSeconds: 2 }, { sceneId: "s2", durationSeconds: 3 }] }));
 }
 
-async function tool(name: string, params: Record<string, unknown> = {}) {
+async function tool(name: string, params: Record<string, unknown> = {}, signal?: AbortSignal) {
   const { registerCapabilityTools } = await import("../src/capability-tools.js");
   const tools = new Map<string, { execute: (...a: unknown[]) => Promise<any> }>();
   registerCapabilityTools({ registerTool: (t: { name: string }) => tools.set(t.name, t as never) } as never);
-  return tools.get(name)!.execute("call-1", { channel: CHANNEL, series: SERIES, episode: EPISODE, ...params }, undefined, undefined, undefined);
+  return tools.get(name)!.execute("call-1", { channel: CHANNEL, series: SERIES, episode: EPISODE, ...params }, signal, undefined, undefined);
 }
 
 const readJson = (relative: string) => JSON.parse(readFileSync(at(relative), "utf-8"));
@@ -130,6 +134,17 @@ describe("pva_compose_video", () => {
     expect(renders[0]!.cacheDir).toBe(at(".cache/remotion"));
     expect(current.renderId.endsWith(report.timeline.hash.slice(7, 15))).toBe(true);
     expect(readdirSync(at("output")).filter((f) => f.includes("partial"))).toEqual([]);
+  });
+
+  it("keeps nothing of a render its caller cancelled while it ran, and moves no current.json", async () => {
+    episode();
+    const caller = new AbortController();
+    duringRender = () => caller.abort();
+    const ended = await tool("pva_compose_video", {}, caller.signal).catch((error: unknown) => error);
+    expect(ended instanceof Error ? ended.message : ended.content[0].text).toMatch(/cancelled/);
+    expect(renders).toHaveLength(1);
+    expect(existsSync(at("output/current.json"))).toBe(false);
+    expect(readdirSync(at("output")).filter((f) => f.endsWith(".mp4") || f.endsWith(".report.json"))).toEqual([]);
   });
 
   it("renders the timeline as it stands when nothing changed", async () => {
