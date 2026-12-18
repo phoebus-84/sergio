@@ -317,12 +317,14 @@ const usd = (value: unknown): value is number => typeof value === "number" && Nu
 /**
  * What the backend says of a turn's end, when it says it: the session's
  * running cost (`costUsd`), the turn's own (`turnCostUsd`), and how many
- * model round trips the turn took (#214).
+ * model round trips the turn took (#214). A backend that says no cost in
+ * money (`costKnown: false`, Codex) leaves both costs out: its 0 is no cost.
  */
 function spent(data: Record<string, unknown>): { costUsd?: number; turnCostUsd?: number; turns?: number } {
+  const known = data.costKnown !== false;
   return {
-    ...(usd(data.costUsd) ? { costUsd: data.costUsd } : {}),
-    ...(usd(data.turnCostUsd) ? { turnCostUsd: data.turnCostUsd } : {}),
+    ...(known && usd(data.costUsd) ? { costUsd: data.costUsd } : {}),
+    ...(known && usd(data.turnCostUsd) ? { turnCostUsd: data.turnCostUsd } : {}),
     ...(Number.isInteger(data.turns) && (data.turns as number) >= 0 ? { turns: data.turns as number } : {}),
   };
 }

@@ -6,6 +6,7 @@ import { registerRoutes } from "./routes/index.js";
 import { EventStreamManager, createEvent, type EventBus } from "./events/bus.js";
 import { PiProcessManager } from "./rpc/process-manager.js";
 import { ClaudeSessionManager, agentEnvFile, resolveRepoRoot } from "./rpc/claude-manager.js";
+import { CodexSessionManager } from "./rpc/codex-manager.js";
 import { agentGatewayUrl, type AgentGateway } from "./rpc/client.js";
 import { agentBackendFrom, type AgentSessionManager } from "./rpc/agent-sessions.js";
 import { WorkspaceWatcher } from "./events/watcher.js";
@@ -245,17 +246,20 @@ export async function createGateway(
   // sessions per episode, idle ones evicted. The start route used to build a
   // throwaway manager per request and never spawn anything. Pi unless
   // AVG_AGENT_BACKEND=claude, which runs the same tools under the Claude
-  // Agent SDK instead.
+  // Agent SDK instead, or AVG_AGENT_BACKEND=codex, under `codex app-server`.
   // The agents reach this gateway with its own token: the folders they start
   // in hold none, and a .env may hold an old one (#118).
   const gateway = { url: agentGatewayUrl(config.host, config.port), token };
   /** The address this gateway wrote to the address file, removed when it stops. */
   let writtenAddress: string | null = null;
+  const backend = options.agent ? null : agentBackendFrom();
   const piManager: AgentSessionManager = options.agent
     ? options.agent({ libraryRoot, bus: events.bus, gateway })
-    : agentBackendFrom() === "claude"
+    : backend === "claude"
       ? new ClaudeSessionManager({ libraryRoot, bus: events.bus, gateway })
-      : new PiProcessManager({ libraryRoot, bus: events.bus, gateway });
+      : backend === "codex"
+        ? new CodexSessionManager({ libraryRoot, bus: events.bus, gateway })
+        : new PiProcessManager({ libraryRoot, bus: events.bus, gateway });
 
   // Each unit's session with the agent is kept in the unit's folder
   // (ADR-0064), fed from what the manager publishes, whether or not a client

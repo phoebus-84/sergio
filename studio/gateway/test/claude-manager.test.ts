@@ -88,11 +88,12 @@ function make(bus = new EventBus(), env: NodeJS.ProcessEnv = { PATH: "/usr/bin" 
 }
 
 describe("backend choice", () => {
-  it("is Pi unless AVG_AGENT_BACKEND says claude", () => {
+  it("is Pi unless AVG_AGENT_BACKEND says claude or codex", () => {
     expect(agentBackendFrom({})).toBe("pi");
     expect(agentBackendFrom({ AVG_AGENT_BACKEND: "claude" })).toBe("claude");
     expect(agentBackendFrom({ AVG_AGENT_BACKEND: " Claude " })).toBe("claude");
-    expect(() => agentBackendFrom({ AVG_AGENT_BACKEND: "gpt" })).toThrow(/pi" or "claude/);
+    expect(agentBackendFrom({ AVG_AGENT_BACKEND: "codex" })).toBe("codex");
+    expect(() => agentBackendFrom({ AVG_AGENT_BACKEND: "gpt" })).toThrow(/"pi", "claude" or "codex"/);
   });
 });
 
