@@ -2,89 +2,104 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://video.studio/schemas/v1alpha1/review-thread.schema.json",
   "title": "Sergio review thread schema",
-  "description": "Canonical schema for review threads — persistent conversations anchored to a specific revision and location within an episode. Owned by video-workspace-contracts per ADR-0028.",
+  "description": "A review thread: a person's and the agent's conversation about one thing of a unit (an episode, or a film's shot, scene or the film itself), kept as one file, `reviews/<id>.json`, in the unit, and served by the gateway's review routes as it is stored (ADR-0080, #187). The stored thread is the contract: the web studio, the agent's context and the desktop application read it, and the libraries hold threads in this shape. Until #187 this schema described a thread no code wrote or read (apiVersion, kind, a status of its own, an anchor as an object, `comments`); ADR-0080 says why it moved. Like the gateway's answers, a thread carries no `apiVersion` or `kind`.",
   "$defs": {
-    "ThreadStatus": {
+    "ReviewAuthor": {
       "type": "string",
-      "enum": ["open", "resolved", "wontfix"]
+      "enum": ["operator", "pi"],
+      "description": "Who wrote a message: `operator`, a person through the studio; `pi`, the agent."
     },
-    "TargetType": {
+    "ReviewMessageStatus": {
       "type": "string",
-      "enum": ["artifact", "scene", "asset-attempt", "narration-segment", "deliverable"]
+      "enum": ["open", "resolved", "wont-fix", "acknowledged"],
+      "description": "Where a message stands. A thread has no status of its own: it is open while one of its messages is, and resolving a thread (`PATCH …/resolve`) marks every message `resolved`."
     },
-    "AnchorLocation": {
+    "AgentStatus": {
+      "type": "string",
+      "enum": ["thinking", "executing", "waiting", "done"],
+      "description": "Where the agent stands on the message, when it said."
+    },
+    "ReviewMessage": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {
-        "line": { "type": "integer", "minimum": 1 },
-        "timecodeSec": { "type": "number", "minimum": 0 },
-        "sceneId": { "type": "string", "minLength": 1 }
-      }
-    },
-    "ReviewAnchor": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["targetType", "targetPath"],
-      "properties": {
-        "targetType": { "$ref": "#/$defs/TargetType" },
-        "targetPath": { "type": "string", "minLength": 1 },
-        "revision": {
-          "type": "string",
-          "minLength": 1
-        },
-        "location": { "$ref": "#/$defs/AnchorLocation" }
-      }
-    },
-    "CommentAuthor": {
-      "type": "string",
-      "enum": ["human", "pi", "system"]
-    },
-    "ReviewComment": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "at", "author", "body"],
+      "required": ["id", "author", "body", "timestamp"],
+      "description": "One message of a thread, in the order written.",
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "^cmt_[0-9A-HJKMNP-TV-Z]{26}$"
+          "minLength": 1,
+          "description": "Unique in its thread; the gateway makes `msg-<milliseconds>-<random>`."
         },
-        "at": {
+        "author": { "$ref": "#/$defs/ReviewAuthor" },
+        "body": {
           "type": "string",
-          "format": "date-time"
+          "description": "The message, as Markdown."
         },
-        "author": { "$ref": "#/$defs/CommentAuthor" },
-        "body": { "type": "string", "minLength": 1 },
-        "sentToPi": { "type": "boolean", "default": false }
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it was written."
+        },
+        "status": { "$ref": "#/$defs/ReviewMessageStatus" },
+        "agentStatus": { "$ref": "#/$defs/AgentStatus" }
       }
     },
     "ReviewThread": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["apiVersion", "kind", "id", "createdAt", "status", "anchor", "comments"],
+      "required": ["id", "anchor", "episodeSlug", "messages", "createdAt", "updatedAt"],
+      "description": "A review thread as it is stored in `reviews/<id>.json` and served: GET …/reviews/:threadId, POST …/reviews (201), PATCH …/messages/:messageId and PATCH …/resolve. The gateway serves the fields named here and no other a file may hold beside them; a file that is not a thread is not served (the list leaves it out).",
       "properties": {
-        "apiVersion": {
-          "type": "string",
-          "const": "studio.video/v1alpha1"
-        },
-        "kind": {
-          "type": "string",
-          "const": "ReviewThread"
-        },
         "id": {
           "type": "string",
-          "pattern": "^rth_[0-9A-HJKMNP-TV-Z]{26}$"
+          "minLength": 1,
+          "description": "Unique in its unit, and its file's name without `.json`; the gateway makes `review-<milliseconds>-<random>`. Not identity.schema.json's `rth_` id, which no thread has."
+        },
+        "anchor": {
+          "type": "string",
+          "description": "What the thread is about, as `<kind>/<target>`: `render/<file>`, `script/scene-3`, `cut/clip/<id>`, `narration/all`. The kind is the part before the first `/`; a client that knows it can show the target, one that does not shows the anchor as it is. ADR-0012's anchor to an exact revision, range or timecode is not stored yet: it is to be added beside this one, optional, so threads stored before keep reading."
+        },
+        "episodeSlug": {
+          "type": "string",
+          "pattern": "^[^/]+/[^/]+/[^/]+$",
+          "description": "The unit the thread is in, as `channel/series/episode`; in a film, `film/scene/shot` with `_` for the level itself (ADR-0050)."
+        },
+        "messages": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ReviewMessage" },
+          "description": "In the order written; empty for a thread opened with no body."
         },
         "createdAt": {
           "type": "string",
           "format": "date-time"
         },
-        "status": { "$ref": "#/$defs/ThreadStatus" },
-        "anchor": { "$ref": "#/$defs/ReviewAnchor" },
-        "comments": {
-          "type": "array",
-          "minItems": 1,
-          "items": { "$ref": "#/$defs/ReviewComment" }
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When a message was last added or changed."
         }
+      }
+    },
+    "ReviewThreadList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["threads"],
+      "description": "GET …/reviews: the unit's threads, those in the unit and those written where threads used to go (a library's layout 1), each once.",
+      "properties": {
+        "threads": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ReviewThread" }
+        }
+      }
+    },
+    "ReviewMessageAdded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["thread", "message"],
+      "description": "POST …/reviews/:threadId/messages (201): the thread with the message added, and the message.",
+      "properties": {
+        "thread": { "$ref": "#/$defs/ReviewThread" },
+        "message": { "$ref": "#/$defs/ReviewMessage" }
       }
     }
   }

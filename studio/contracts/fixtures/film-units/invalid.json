@@ -18,5 +18,13 @@
   {"name": "a render in progress of the unit ?, which is no unit's key (#201)", "definition": "FilmRefusal", "base": 5, "code": "oneOf", "patch": [{"op": "replace", "path": "/details/rendering", "value": "?"}]},
   {"name": "a render in progress that names its unit by number", "definition": "FilmRefusal", "base": 5, "code": "oneOf", "patch": [{"op": "replace", "path": "/details/rendering", "value": 3}]},
   {"name": "the problems beside the code, as before #186", "definition": "FilmRefusal", "base": 3, "code": "additionalProperties", "patch": [{"op": "add", "path": "/problems", "value": []}]},
-  {"name": "a refusal with no correlation id", "definition": "FilmRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/correlationId"}]}
+  {"name": "a refusal with no correlation id", "definition": "FilmRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/correlationId"}]},
+  {"name": "a manifest read with no word on its state (#194)", "definition": "UnitManifestAnswer", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/hash"}]},
+  {"name": "a state that is not a SHA-256", "definition": "UnitManifestAnswer", "base": 0, "code": "oneOf", "patch": [{"op": "replace", "path": "/hash", "value": "sha256:3f5b"}]},
+  {"name": "a change that names its state as the cut's revision", "definition": "UnitManifestChange", "base": 1, "code": "additionalProperties", "patch": [{"op": "add", "path": "/expectedRevision", "value": 3}]},
+  {"name": "a change that names its state by a part of it", "definition": "UnitManifestChange", "base": 1, "code": "oneOf", "patch": [{"op": "replace", "path": "/expectedHash", "value": "3f5b1c0e"}]},
+  {"name": "a change whose state is a number", "definition": "UnitManifestChange", "base": 1, "code": "oneOf", "patch": [{"op": "replace", "path": "/expectedHash", "value": 0}]},
+  {"name": "an order that names a unit by its title", "definition": "UnitManifestChange", "base": 2, "code": "pattern", "patch": [{"op": "add", "path": "/order/-", "value": "The lamp"}]},
+  {"name": "fields to set given as a list", "definition": "UnitManifestChange", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/set", "value": ["title"]}]},
+  {"name": "a conflict that says the state the manifest is in by a part of it", "definition": "FilmRefusal", "base": 7, "code": "oneOf", "patch": [{"op": "replace", "path": "/details/hash", "value": "9c2e"}]}
 ]

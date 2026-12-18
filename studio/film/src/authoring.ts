@@ -7,7 +7,11 @@
 // its own knowledge folders, so the same tools work at each.
 //
 // A manifest is changed through `updateManifest`, which checks the result
-// against the contract before writing it and keeps the file's comments.
+// against the contract before writing it and keeps the file's comments. A
+// writer that names the state it read (the file's hash, ReadManifest's
+// `hash`) is refused when the file moved on since: the comparison is made on
+// the bytes the change is applied to, in the same synchronous read, change
+// and rename, so no write of this process comes between them (#194).
 // ---------------------------------------------------------------------------
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -21,7 +25,7 @@ import {
   DEFAULT_FILM_FORMAT, FILM_API_VERSION, filmFormat, validateManifest,
   type FilmFormat, type FilmManifest, type SceneManifest, type ShotManifest, type ShotSource,
 } from "@studio/contracts/src/film.mjs";
-import { FilmError, assertSlug, filmUnit, levelOf, manifestName, readManifest, sceneUnit, shotUnit, unitDir, unitLabel, type UnitRef } from "./units.js";
+import { FilmError, assertSlug, filmUnit, levelOf, manifestHash, manifestName, readManifest, sceneUnit, shotUnit, unitDir, unitLabel, type UnitRef } from "./units.js";
 
 /** What making a unit did; `level` is the level made, so a film's result says `film`. */
 export interface CreateResult<L extends "film" | "scene" | "shot" = "film" | "scene" | "shot"> {
@@ -272,22 +276,61 @@ export function createShot(root: string, input: CreateShotInput): CreateResult<"
   return result;
 }
 
+export interface ManifestWriteOptions {
+  /**
+   * The state the change was made on: the manifest's `hash` as it was read,
+   * null for no file. The change is refused (`revision-conflict`) when the
+   * file is no longer in that state (a file appeared, went, or its bytes
+   * changed), and nothing is written. Left out, the change is applied to the
+   * manifest as it is, as before.
+   */
+  expectedHash?: string | null;
+}
+
+/** A conflict of a manifest's state: the state the writer named, and the one the file is in. */
+export class ManifestConflict extends FilmError {
+  constructor(message: string, readonly expectedHash: string | null, readonly hash: string | null) {
+    super(message, "revision-conflict");
+  }
+}
+
+function refuseMovedOn(ref: UnitRef, bytes: Buffer | null, expectedHash: string | null | undefined): void {
+  if (expectedHash === undefined) return;
+  const hash = bytes === null ? null : manifestHash(bytes);
+  if (hash === expectedHash) return;
+  const name = manifestName(levelOf(ref));
+  const how = expectedHash === null ? "appeared" : hash === null ? "went" : "changed";
+  throw new ManifestConflict(
+    `the ${name} of ${unitLabel(ref)} ${how} since it was read: read it again and repeat the change`,
+    expectedHash,
+    hash,
+  );
+}
+
+/** A manifest file's bytes, or null when there is none. */
+function manifestBytes(path: string): Buffer | null {
+  try {
+    return readFileSync(path);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Change a unit's manifest: `change` gets the parsed document and returns the
  * new one, which must hold under the contract or nothing is written. The
  * file's comments and key order are kept where the change leaves them alone.
  */
 export function updateManifest<T extends FilmManifest | SceneManifest | ShotManifest>(
-  root: string, ref: UnitRef, change: (manifest: T) => T,
+  root: string, ref: UnitRef, change: (manifest: T) => T, options: ManifestWriteOptions = {},
 ): T {
   const level = levelOf(ref);
   const path = join(unitDir(root, ref), manifestName(level));
-  let source: string;
-  try {
-    source = readFileSync(path, "utf-8");
-  } catch {
-    throw new FilmError(`${unitLabel(ref)} has no ${manifestName(level)}`, "no-unit");
-  }
+  const bytes = manifestBytes(path);
+  // The state first: a file that appeared or went since it was read is that.
+  refuseMovedOn(ref, bytes, options.expectedHash);
+  if (bytes === null) throw new FilmError(`${unitLabel(ref)} has no ${manifestName(level)}`, "no-unit");
+  const source = bytes.toString("utf-8");
   const document = parseDocument(source);
   if (document.errors.length > 0) throw new FilmError(`${manifestName(level)} of ${unitLabel(ref)} does not parse: ${document.errors[0]!.message.split("\n")[0]}`, "bad-manifest");
   const current = document.toJS() as T;
@@ -307,36 +350,78 @@ export function updateManifest<T extends FilmManifest | SceneManifest | ShotMani
 }
 
 /** The order a film's scenes or a scene's shots are cut in, as its manifest should state it. */
-export function setOrder(root: string, ref: UnitRef, order: string[]): void {
-  for (const name of order) assertSlug("unit", name);
-  if (new Set(order).size !== order.length) throw new FilmError("the order names a unit twice", "bad-input");
-  const level = levelOf(ref);
-  if (level === "scene") {
-    updateManifest<SceneManifest>(root, ref, (scene) => ({ ...scene, shots: order }));
-    return;
+export function setOrder(root: string, ref: UnitRef, order: string[], options: ManifestWriteOptions = {}): void {
+  changeManifest(root, ref, { order }, options);
+}
+
+/** What a change of a manifest asks: fields to set (null removes one) and the order of what is under the unit. */
+export interface ManifestChange {
+  set?: Record<string, unknown>;
+  order?: string[];
+}
+
+/**
+ * Set fields of a unit's manifest and the order of what is under it, in one
+ * write: both hold and are written, or neither is. The order of a scene's
+ * shots or of a film's scenes is kept in the unit's own manifest (scene.yaml
+ * `shots`, film.yaml `sequences`), so `expectedHash` covers both.
+ */
+export function changeManifest<T extends FilmManifest | SceneManifest | ShotManifest>(
+  root: string, ref: UnitRef, change: ManifestChange, options: ManifestWriteOptions = {},
+): T {
+  const { set, order } = change;
+  if (set) {
+    for (const key of ["slug", "kind", "apiVersion"]) {
+      if (key in set) throw new FilmError(`"${key}" is what the unit is: it is not changed`, "bad-input");
+    }
   }
-  if (level !== "film") throw new FilmError("a shot has nothing to order", "bad-unit");
-  updateManifest<FilmManifest>(root, ref, (film) => {
-    // Scenes keep the sequence they are in; the order moves them inside it and moves the sequences themselves.
-    const sequences = Array.isArray(film.sequences) ? film.sequences : [];
-    const where = new Map<string, string>();
-    for (const sequence of sequences) for (const scene of sequence.scenes) where.set(scene, sequence.id);
-    const rebuilt = new Map<string, NonNullable<FilmManifest["sequences"]>[number]>();
-    for (const scene of order) {
-      const id = where.get(scene);
-      if (!id) continue;
-      if (!rebuilt.has(id)) rebuilt.set(id, { ...sequences.find((s) => s.id === id)!, scenes: [] });
-      rebuilt.get(id)!.scenes.push(scene);
+  const level = levelOf(ref);
+  if (order) {
+    for (const name of order) assertSlug("unit", name);
+    if (new Set(order).size !== order.length) throw new FilmError("the order names a unit twice", "bad-input");
+    if (level === "shot") throw new FilmError("a shot has nothing to order", "bad-unit");
+  }
+  if ((!set || Object.keys(set).length === 0) && !order) {
+    // Nothing to change: the state alone is compared, and nothing is written.
+    // A write would give the file back as the YAML writer lays it out, and a
+    // file written by hand would change its bytes, and its hash, for nothing.
+    const bytes = manifestBytes(join(unitDir(root, ref), manifestName(level)));
+    refuseMovedOn(ref, bytes, options.expectedHash);
+    // No file and nothing to change is what it was before a state was named:
+    // the caller answers the manifest as it reads it, `missing`.
+    return (bytes === null ? null : parseDocument(bytes.toString("utf-8")).toJS()) as T;
+  }
+  return updateManifest<T>(root, ref, (manifest) => {
+    let next = { ...manifest } as Record<string, unknown>;
+    for (const [key, value] of Object.entries(set ?? {})) {
+      if (value === null) delete next[key];
+      else next[key] = value;
     }
-    const loose = order.filter((scene) => !where.has(scene));
-    const next = [...rebuilt.values(), ...sequences.filter((s) => !rebuilt.has(s.id)).map((s) => ({ ...s, scenes: s.scenes.filter((scene) => !order.includes(scene)) }))];
-    if (loose.length > 0) {
-      const rest = next.find((s) => s.id === "unsequenced");
-      if (rest) rest.scenes.push(...loose.filter((scene) => !rest.scenes.includes(scene)));
-      else next.push({ id: "unsequenced", title: "Unsequenced", scenes: loose });
-    }
-    return { ...film, sequences: next };
-  });
+    if (order) next = level === "scene" ? { ...next, shots: order } : ordered(next as unknown as FilmManifest, order) as unknown as Record<string, unknown>;
+    return next as unknown as T;
+  }, options);
+}
+
+/** A film's manifest with its scenes in `order`: each keeps the sequence it is in, the order moves it inside it and moves the sequences themselves. */
+function ordered(film: FilmManifest, order: string[]): FilmManifest {
+  const sequences = Array.isArray(film.sequences) ? film.sequences : [];
+  const where = new Map<string, string>();
+  for (const sequence of sequences) for (const scene of sequence.scenes) where.set(scene, sequence.id);
+  const rebuilt = new Map<string, NonNullable<FilmManifest["sequences"]>[number]>();
+  for (const scene of order) {
+    const id = where.get(scene);
+    if (!id) continue;
+    if (!rebuilt.has(id)) rebuilt.set(id, { ...sequences.find((s) => s.id === id)!, scenes: [] });
+    rebuilt.get(id)!.scenes.push(scene);
+  }
+  const loose = order.filter((scene) => !where.has(scene));
+  const next = [...rebuilt.values(), ...sequences.filter((s) => !rebuilt.has(s.id)).map((s) => ({ ...s, scenes: s.scenes.filter((scene) => !order.includes(scene)) }))];
+  if (loose.length > 0) {
+    const rest = next.find((s) => s.id === "unsequenced");
+    if (rest) rest.scenes.push(...loose.filter((scene) => !rest.scenes.includes(scene)));
+    else next.push({ id: "unsequenced", title: "Unsequenced", scenes: loose });
+  }
+  return { ...film, sequences: next };
 }
 
 export { readManifest };

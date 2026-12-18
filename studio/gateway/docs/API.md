@@ -417,7 +417,7 @@ works on a film's unit.
 | `GET /api/films/:film/tree` | The film in running order: every scene and shot with its manifest, its cut, where its renders stand, what to do next, and the render in progress |
 | `GET /api/films/:film/reviews/waiting` | What waits for a person's review in the film, with the request and the last rejection of each stage (#209); kept current by `review.requested`, `review.answered` and the stages' events |
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry |
-| `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds. Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`). A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`), and a film that is not there too |
+| `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set?, order?, expectedHash? }`, `UnitManifestChange` (#194): the fields and the order written together, only when the result holds; with `expectedHash`, only when the file is still in that state, else `409 revision-conflict` and nothing written (below). Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems, hash }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`) and `hash`, the state it is in. A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`), and a film that is not there too |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, or to add a track holding a locked clip (#229). A whole `cut` is not held to the locks: it is written as it is sent, by either key, so the gateway token can still replace a person's locked clips that way |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
@@ -531,6 +531,49 @@ stand, `CutStatus` of `library-answers.schema.json`); `POST …/cut/assemble`
 problems }`; `POST …/cut/render` `CutRenderStarted`, `{ rendering, quality,
 startedAt }`; `DELETE /api/films/:film/render` `RenderStopping`, `{ stopping
 }`.
+
+### A manifest's state (#194)
+
+A manifest's answer says which state its file is in: `hash`, the SHA-256 of
+the file's bytes in hexadecimal, as the cut's answer has its own (`null` when
+there is no file). A digest, not a revision: the agent and a person edit a
+manifest on disk, the file has nowhere to keep a count that a hand edit would
+not leave behind, and a digest needs nothing stored. A change sends it back
+as `expectedHash`; when the file is no longer in that state the change is
+refused `409 revision-conflict` with `details: { expectedHash, hash }` (the
+state named, the state now), and nothing is written: read the manifest
+again and repeat the change. The state is compared on the bytes the change
+is applied to, in the same read, change and atomic rename as the write. Inside
+the gateway that is one step: two changes sent at once with the same hash
+are one `200` and one `409`. The agent's tools and a person's editor write
+the same files from other processes, through no lock of the gateway's, so
+the hash narrows the window in which a change can land on one it did not
+see; it does not close it.
+
+The order of what is under a unit (`order`) is kept in that unit's own
+manifest (a scene's `shots`, a film's `sequences`), so `expectedHash` covers
+it with the fields; the manifests of the scenes or shots it orders are not
+read. Fields and order are one write: an order refused leaves the fields
+unwritten too (they were written before the order was checked).
+
+A read that found no file answers `hash: null`, and a change sends that
+back as it is: `expectedHash: null` holds while there is still no file, and
+the change is then answered as one of a unit with no manifest was before
+(nothing to set or order, `200` with the problem `missing`; a field or an
+order, `404 no-unit`); once a file has appeared it is `409
+revision-conflict` with `expectedHash: null`. A state named for a file that
+has gone since is `409` with `hash: null`. A change with nothing to set and
+no order (`{ expectedHash }`, `{}`, `{ set: {} }`) compares the state and
+writes nothing, so a file written by hand keeps its bytes and its hash; a
+`set` whose values equal the file's still writes it back, laid out by the
+YAML writer, as it did before #194.
+
+`expectedHash` is optional: without it a change is applied to the manifest
+as it is, as before, so two writers that change different fields both keep
+theirs. The body is held to `UnitManifestChange`: one it does not take (a
+field it does not name, `expectedRevision` among them, or a state that is
+neither 64 hexadecimal digits nor null) is `400 bad-input` with its `problems`, rather
+than a state dropped without a word.
 
 ### A level's files (authenticated)
 
@@ -882,6 +925,37 @@ operator; the agent only a claim taken for the agent. Otherwise `…/complete`
 nothing is written. This is new: the gateway's token completed or gave back the
 operator's own claim of such a stage with its id. A claim renewal is not
 offered; take a longer `ttlMs`.
+
+### A unit's review threads (authenticated)
+
+A review thread is a person's and the agent's conversation about one thing of
+a unit (an episode, or a film's shot, scene or the film with `_` for the
+level), one file per thread in the unit's `reviews/`. What the routes answer
+is the thread as it is stored, and that is the contract (ADR-0080, #187):
+`review-thread.schema.json`, held by the gateway's tests on every route and
+by a client with `validateReviewThread` from
+`@studio/contracts/src/review-thread.mjs`.
+
+| Route | Answer |
+|---|---|
+| `GET …/episodes/:episode/reviews` | `ReviewThreadList`: `{ threads }`, the unit's threads and those written where threads went before layout 2, each once. A file of `reviews/` that is not a thread is not listed |
+| `GET …/reviews/:threadId` | `ReviewThread`; `404 THREAD_NOT_FOUND` for none by that id, `500 INTERNAL` for a file that is there and is not a thread |
+| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one `operator` message `open` when there is a body; a unit that is not there is refused 404 (ADR-0079) and nothing is made |
+| `POST …/reviews/:threadId/messages` | `{ author, body, status?, agentStatus? }` · `201` `ReviewMessageAdded`: `{ thread, message }` |
+| `PATCH …/reviews/:threadId/messages/:messageId` | `{ status?, agentStatus?, body? }` · `ReviewThread`; `404 MESSAGE_NOT_FOUND` |
+| `PATCH …/reviews/:threadId/resolve` | `ReviewThread`, every message `resolved` |
+
+A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
+`anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,
+`cut/clip/<id>`); `episodeSlug` the unit as `channel/series/episode`; each
+message `{ id, author, body, timestamp, status?, agentStatus? }`, `author`
+`operator` or `pi`, `status` `open`, `resolved`, `wont-fix` or
+`acknowledged`, `agentStatus` `thinking`, `executing`, `waiting` or `done`.
+A thread has no status of its own: it is open while one of its messages is.
+The answer has the fields the schema names and no other a file may hold
+beside them; the file keeps them. Until #187 the contract described another
+thread (`apiVersion`, `kind`, a thread `status`, an anchor object,
+`comments`) that no route served.
 
 ### A unit's session with the agent (authenticated)
 
