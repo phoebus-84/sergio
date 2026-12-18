@@ -7,7 +7,7 @@
 // review it in a browser, and the levels of its sound.
 // ---------------------------------------------------------------------------
 
-import { stat, mkdir } from "node:fs/promises";
+import { stat, mkdir, rm } from "node:fs/promises";
 import * as path from "node:path";
 import { runProcess } from "../process-runner.js";
 import { fileIdentity } from "./identity.js";
@@ -101,11 +101,23 @@ async function ffmpeg(args: string[], tools: Tools, what: string): Promise<strin
   return result.stderr;
 }
 
-/** One frame of a picture file as a JPEG or PNG (by the output's extension), `width` pixels wide. */
+/**
+ * One frame of a picture file as a JPEG or PNG (by the output's extension),
+ * `width` pixels wide. Refused `no-frame` when FFmpeg wrote none (an instant
+ * past the end): it exits 0 then, having written nothing.
+ */
 export async function extractStill(file: string, atSeconds: number, output: string, options: Tools & { width?: number } = {}): Promise<string> {
   await mkdir(path.dirname(output), { recursive: true });
   const scale = options.width ? ["-vf", `scale=${options.width}:-2`] : [];
-  await ffmpeg(["-ss", String(Math.max(0, atSeconds)), "-i", file, "-frames:v", "1", ...scale, "-q:v", "3", output], options, `a still of ${path.basename(file)}`);
+  // No seek for the first frame: FFmpeg 6.1 reads no frame of a JPEG it is asked to seek in, even to 0.
+  const seek = atSeconds > 0 ? ["-ss", String(atSeconds)] : [];
+  await rm(output, { force: true });
+  await ffmpeg([...seek, "-i", file, "-frames:v", "1", ...scale, "-q:v", "3", output], options, `a still of ${path.basename(file)}`);
+  const made = await stat(output).catch(() => null);
+  if (!made || made.size === 0) {
+    await rm(output, { force: true });
+    throw new MediaError(`no frame of ${path.basename(file)} at ${atSeconds} s: FFmpeg wrote none`, "no-frame", file);
+  }
   return output;
 }
 
