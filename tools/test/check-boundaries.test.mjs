@@ -75,6 +75,48 @@ test("an integration that imports or depends on another integration, or on the s
   ]);
 });
 
+test("a dependency whose value reaches into the repository is caught, whatever its name", () => {
+  const found = violations({
+    "integrations/thing/package.json": { name: "@integration/thing", dependencies: {
+      "@av/tool": "workspace:*",
+      agent: "file:../../studio/agent",
+      linked: "link:../../studio/agent",
+      g: "workspace:@integration/graphics",
+      contracts: "npm:@studio/contracts@*",
+      "@av/fine": "npm:@av/tool@*",
+    } },
+  });
+  assert.deepEqual(found.map((p) => p.split(" — ")[0]), [
+    "integrations/thing/package.json depends on agent (file:../../studio/agent)",
+    "integrations/thing/package.json depends on linked (link:../../studio/agent)",
+    "integrations/thing/package.json depends on g (workspace:@integration/graphics)",
+    "integrations/thing/package.json depends on contracts (npm:@studio/contracts@*)",
+  ]);
+});
+
+test("every other way an integration could reach the studio is caught", () => {
+  const cases = {
+    "absolute.ts": 'import x from "/home/someone/sergio/studio/agent/src/spend.js";\n',
+    "file-url.ts": 'import x from "file:///home/someone/sergio/studio/agent/src/spend.js";\n',
+    "template.ts": "const m = await import(`@studio/${'agent'}`);\n",
+    "variable.ts": "const name = '@studio/agent'; const m = await import(name);\n",
+    "create-require.ts": 'import { createRequire } from "node:module";\nconst r = createRequire(import.meta.url);\nr("@studio/agent");\n',
+    "require-variable.cjs": "const n = '@studio/agent'; module.exports = require(n);\n",
+    "subpath.ts": 'import x from "@av/integration/../../studio/agent/src/spend.js";\n',
+    "view.jsx": 'import x from "@studio/agent";\n',
+    "mod.mjs": 'export { x } from "@studio/agent";\n',
+    "mod.cjs": 'module.exports = require("@studio/agent");\n',
+    "mod.mts": 'import x = require("@studio/agent");\n',
+    "mod.cts": 'import "@studio/agent";\n',
+    "refs.ts": '/// <reference path="../../../studio/agent/src/spend.ts" />\n/// <reference types="@studio/contracts" />\nexport {};\n',
+    "harness.ts": 'import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";\nexport type A = ExtensionAPI;\n',
+  };
+  const found = violations(Object.fromEntries(Object.entries(cases).map(([file, text]) => [`integrations/thing/src/${file}`, text])));
+  for (const file of Object.keys(cases)) {
+    assert.ok(found.some((p) => p.startsWith(`integrations/thing/src/${file} `)), `${file} was not caught:\n${found.join("\n")}`);
+  }
+});
+
 test("a package that imports the studio is still caught", () => {
   const found = violations({ "packages/tool/src/bad.ts": 'import { x } from "@studio/contracts";\n' });
   assert.equal(found.length, 1);
