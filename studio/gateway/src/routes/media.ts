@@ -65,11 +65,18 @@ function answerOf(params: LevelParams, filePath: string, kept: KeptMeasure): Med
   };
 }
 
-/** A measure that could not be given, in the one shape. */
+/**
+ * A measure that could not be given, in the one shape. A client that went
+ * away is answered nothing: its connection is closed, and no other client is
+ * ever handed its going.
+ */
 function refuseMeasure(reply: FastifyReply, error: MeasureRefusal, filePath: string): FastifyReply {
   if (error.code === "tools-missing") return refuse(reply, 503, ErrorCode.FFMPEG_UNAVAILABLE, error.message, { path: filePath });
   if (error.code === "timed-out") return refuse(reply, 503, ErrorCode.MEASURE_TIMEOUT, `${filePath} could not be measured in time: ${error.message}`, { path: filePath });
-  return refuse(reply, 499, "cancelled", `the measure of ${filePath} was stopped`, { path: filePath });
+  if (error.code === "stopping") return refuse(reply, 503, ErrorCode.GATEWAY_NOT_READY, `The gateway is stopping: ${filePath} was not measured`, { path: filePath });
+  reply.hijack();
+  reply.raw.destroy();
+  return reply;
 }
 
 /**

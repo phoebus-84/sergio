@@ -737,7 +737,10 @@ out of it, `403 FORBIDDEN`; a file that is not there `404 NOT_FOUND`; a
 folder `400 BAD_REQUEST`, and so is a pipe or a device, which would hold
 the read that hashes it. FFmpeg or FFprobe missing on the gateway's machine
 is `503 FFMPEG_UNAVAILABLE`; a measure past its time-out (2 minutes) `503
-MEASURE_TIMEOUT`, `retryable`. A client that goes away is answered nothing.
+MEASURE_TIMEOUT`, `retryable`; one the gateway's stop ended `503
+GATEWAY_NOT_READY`, `retryable`. A client that goes away is answered
+nothing, and its going reaches no other client: one that asks after the
+last waiting one left starts a measure of its own.
 
 A measure is made at the first ask and kept by the SHA-256 of the file's
 bytes in the project's `.cache/media/<hash>/` (`measure.json`, `poster.jpg`,
@@ -1195,7 +1198,7 @@ Uploads are multipart and capped on their own.
 | `MODEL_NOT_OFFERED` | 422 | `PUT /api/agent/choice`: a model the agent's backend does not offer |
 | `EFFORT_NOT_OFFERED` | 422 | `PUT /api/agent/choice`: a level the model does not take |
 | `AGENT_NOT_CHOOSABLE` | 503 | The agent's model routes: the gateway runs no agent, or its model cannot be chosen |
-| `GATEWAY_NOT_READY` | 503 | Server not fully initialized |
+| `GATEWAY_NOT_READY` | 503 | Server not fully initialized, or stopping (a measure of `GET {level}/media/*` it ended); `retryable` |
 | `RUNTIME_UNREACHABLE` | 503 | The runtime could not be started, or stopped before it answered; `retryable` |
 | `RUNTIME_TIMEOUT` | 503 | The runtime did not answer in time; `retryable` |
 | `RUNTIME_REFUSED` | 422 | `POST …/snapshot`, `POST …/init`: the runtime ran and refused (a pipeline that is not there, a declaration that does not parse), in the words it printed with the library's place taken out, `details.exitCode`; never `retryable` (a snapshot answered every failure `503 RUNTIME_UNREACHABLE`, retryable, and init `200 { ok: false, error }` with the runtime's own text) |

@@ -51,9 +51,14 @@ export interface KeptPeaks {
   peaks: [number, number][];
 }
 
-/** Why a measure could not be given. A file that is not media, or broken, is no refusal: it is `other`. */
+/**
+ * Why a measure could not be given. A file that is not media, or broken, is
+ * no refusal: it is `other`. `gone` reaches only an asker whose own signal
+ * ended: a measure is ended for its going only when nobody else waits, and
+ * one who asks after that starts another.
+ */
 export class MeasureRefusal extends Error {
-  constructor(readonly code: "tools-missing" | "timed-out" | "stopped", message: string) {
+  constructor(readonly code: "tools-missing" | "timed-out" | "stopping" | "gone", message: string) {
     super(message);
     this.name = "MeasureRefusal";
   }
@@ -203,7 +208,7 @@ export class MediaMeasures {
 
   /** End every measure that runs or waits: the gateway is stopping. */
   stop(): void {
-    for (const flight of this.flights.values()) flight.controller.abort(new MeasureRefusal("stopped", "the gateway is stopping"));
+    for (const flight of this.flights.values()) flight.controller.abort(new MeasureRefusal("stopping", "the gateway is stopping"));
   }
 
   /** How many measures run now, and how many wait for a turn. */
@@ -227,7 +232,7 @@ export class MediaMeasures {
         promise: this.turn(controller.signal, () => {
           const timer = setTimeout(() => controller.abort(new MeasureRefusal("timed-out", `the measure took more than ${Math.round(this.timeoutMs / 1000)} s`)), this.timeoutMs);
           return work(controller.signal).finally(() => clearTimeout(timer));
-        }).finally(() => this.flights.delete(key)),
+        }).finally(() => { if (this.flights.get(key) === started) this.flights.delete(key); }),
       };
       started.promise.catch(() => undefined);
       this.flights.set(key, started as Flight<unknown>);
@@ -241,8 +246,12 @@ export class MediaMeasures {
         if (left) return;
         left = true;
         joined.waiters -= 1;
-        if (joined.waiters === 0) joined.controller.abort(new MeasureRefusal("stopped", "nobody waits for the measure any more"));
-        reject(new MeasureRefusal("stopped", "the request went away"));
+        if (joined.waiters === 0) {
+          joined.controller.abort(new MeasureRefusal("gone", "nobody waits for the measure any more"));
+          // Ended, it may still be settling: one who asks now starts another, never shares this one's end.
+          if (this.flights.get(key) === joined) this.flights.delete(key);
+        }
+        reject(new MeasureRefusal("gone", "the request went away"));
       };
       if (signal?.aborted) return leave();
       signal?.addEventListener("abort", leave, { once: true });
@@ -365,7 +374,7 @@ export const keptFile = (dir: string, part: "poster" | "peaks" | "sheet"): strin
 
 function refusalOf(signal: AbortSignal): MeasureRefusal {
   const reason: unknown = signal.reason;
-  return reason instanceof MeasureRefusal ? reason : new MeasureRefusal("stopped", "the measure was stopped");
+  return reason instanceof MeasureRefusal ? reason : new MeasureRefusal("gone", "the measure was ended");
 }
 
 /** A part made: a file of its own (no link), that holds something. */

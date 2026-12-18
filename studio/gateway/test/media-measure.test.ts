@@ -83,6 +83,14 @@ async function slowProbe(marker: string): Promise<string> {
   return file;
 }
 
+/** An FFprobe that would sleep a minute and is deaf to SIGTERM: an ended measure of it settles only at the SIGKILL that follows, 3 s later. */
+async function deafProbe(marker: string): Promise<string> {
+  const file = join(root, "..", `deaf-ffprobe-${marker}`);
+  await writeFile(file, `#!/bin/sh\ntrap '' TERM\nexec sleep ${marker}\n`);
+  await chmod(file, 0o755);
+  return file;
+}
+
 /** What is kept under the project, and any half-made measure. */
 const kept = async (): Promise<string[]> => (existsSync(store()) ? (await readdir(store())).sort() : []);
 
@@ -353,7 +361,7 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     expect(running(`sleep ${marker}`)).toHaveLength(1);
     stop.abort();
     const ended = await Promise.all(asks);
-    expect(ended.map((e) => (e as { code?: string }).code)).toEqual(["stopped", "stopped"]);
+    expect(ended.map((e) => (e as { code?: string }).code)).toEqual(["gone", "gone"]);
     expect(await until(() => running(`sleep ${marker}`).length === 0)).toBe(true);
     expect(await until(() => measures.load.running === 0 && measures.load.waiting === 0)).toBe(true);
     expect(await kept()).toEqual([]);
@@ -379,7 +387,7 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     const asked = measures.hashOf(big, leaving.signal).catch((e: unknown) => e);
     expect(await until(() => measures.load.running === 1)).toBe(true);
     leaving.abort();
-    expect(((await asked) as { code?: string }).code).toBe("stopped");
+    expect(((await asked) as { code?: string }).code).toBe("gone");
     expect(await until(() => measures.load.running === 0, 1000)).toBe(true);
 
     // A measure holds the only turn: a hash waits for it, reading nothing.
@@ -391,8 +399,8 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     expect(await until(() => measures.load.waiting === 1)).toBe(true);
     expect(measures.hashed).toBe(4); // fresh twice, big, take.wav: big's second read has not started
     measures.stop();
-    expect(((await waiting) as { code?: string }).code).toBe("stopped");
-    expect(((await measuring) as { code?: string }).code).toBe("stopped");
+    expect(((await waiting) as { code?: string }).code).toBe("stopping");
+    expect(((await measuring) as { code?: string }).code).toBe("stopping");
     expect(measures.hashed).toBe(4);
     expect(await until(() => measures.load.running === 0 && measures.load.waiting === 0)).toBe(true);
   });
@@ -415,5 +423,39 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     expect(running(`sleep ${marker}`)).toEqual([]);
     expect(measures.started).toBe(0);
     expect(await kept()).toEqual([]);
+  });
+
+  it("starts a fresh measure for a client that asks just after the last one left, never handing it the other's cancellation", async () => {
+    const marker = `66.${process.pid}6`;
+    await serve({ ffprobePath: await deafProbe(marker) });
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
+    await mkdir(store(), { recursive: true });
+    const take = join(unit(), "assets", "take.wav");
+    const first = new AbortController();
+    const left = measures.measure(take, store(), { signal: first.signal }).catch((e: unknown) => e);
+    expect(await until(() => running(`sleep ${marker}`).length === 1)).toBe(true);
+    first.abort();
+    await left;
+    // The first measure's FFprobe has not ended yet: it waits for its SIGKILL.
+    const second = new AbortController();
+    const asked = measures.measure(take, store(), { signal: second.signal }).catch((e: unknown) => e);
+    expect(await until(() => measures.started === 2, 2000)).toBe(true);
+    expect(running(`sleep ${marker}`)).toHaveLength(2);
+    second.abort();
+    await asked;
+    expect(await until(() => running(`sleep ${marker}`).length === 0, 10_000)).toBe(true);
+    expect(await kept()).toEqual([]);
+  });
+
+  it("answers a measure the gateway's stop ended as the gateway stopping, in the one shape", async () => {
+    const marker = `67.${process.pid}7`;
+    await serve({ ffprobePath: await slowProbe(marker) });
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
+    const asked = get(`${EPISODE}/media/assets/take.wav`);
+    expect(await until(() => running(`sleep ${marker}`).length === 1)).toBe(true);
+    measures.stop();
+    const stopping = refused(await asked, 503, "GATEWAY_NOT_READY");
+    expect(stopping.retryable).toBe(true);
+    expect(await until(() => running(`sleep ${marker}`).length === 0)).toBe(true);
   });
 });
