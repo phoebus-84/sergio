@@ -1,0 +1,139 @@
+// ---------------------------------------------------------------------------
+// The studio's side of an integration (ADR-0074, step 1)
+// ---------------------------------------------------------------------------
+// An integration (integrations/<id>/) describes itself and never imports the
+// studio. This module turns its description into Pi tools, so that it is
+// registered, and served over MCP, exactly as a tool written here is, and
+// builds what each call receives: the unit when the tool works in one, the
+// services, the call's signal, onUpdate and id.
+//
+// The integration never sees the studio's words. For a tool that declares
+// `unit: true` the unit's parameters (WORKSPACE_PARAMS) are added to its
+// schema here, resolved here (workspaceOf: names are slugs, one unit and
+// only one), and taken out of what the tool receives: it gets the unit's
+// folder and label.
+// ---------------------------------------------------------------------------
+
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
+import { Type } from "typebox";
+import { checkIntegration, type Integration, type IntegrationTool, type ObjectSchema, type StudioServices, type ToolCall, type Unit, type UnitToolCall } from "@av/integration";
+import { WORKSPACE_PARAMS, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
+import { INTEGRATIONS } from "./integrations.generated.js";
+
+const UNIT_KEYS = Object.keys(WORKSPACE_PARAMS);
+/** Which of the unit's parameters are required: channel. */
+const UNIT_REQUIRED: string[] = Type.Object(WORKSPACE_PARAMS).required ?? [];
+
+/** Where the library is, read at each call. */
+export const libraryRootNow = (): string => process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
+
+/** The services a call receives, for one library. Empty until an integration needs one. */
+export function studioServices(_libraryRoot: string): StudioServices {
+  return {};
+}
+
+/** A tool's schema as the harness sees it: for a unit tool, the unit's parameters first, then its own. */
+export function publishedSchema(tool: IntegrationTool): ObjectSchema {
+  if (!tool.unit) return tool.parameters;
+  const { type: _type, properties, required, ...options } = tool.parameters;
+  const schema = Type.Object({ ...WORKSPACE_PARAMS, ...properties } as never, options as never) as unknown as ObjectSchema;
+  // Required is said, not inferred: a plain JSON Schema's properties carry no TypeBox marks.
+  const all = [...UNIT_REQUIRED, ...(required ?? [])];
+  if (all.length > 0) schema.required = all;
+  else delete schema.required;
+  return schema;
+}
+
+/** What one call of a tool receives; built anew for every call. */
+export function callFor(
+  tool: IntegrationTool,
+  params: Record<string, unknown>,
+  call: { toolCallId: string; signal: AbortSignal | undefined; onUpdate: ((update: unknown) => void) | undefined },
+  libraryRoot: string,
+): { params: Record<string, unknown>; call: ToolCall | UnitToolCall } {
+  const base: ToolCall = { toolCallId: call.toolCallId, signal: call.signal, onUpdate: call.onUpdate, services: studioServices(libraryRoot) };
+  if (!tool.unit) return { params, call: base };
+  const own: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params ?? {})) if (!UNIT_KEYS.includes(key)) own[key] = value;
+  let unit: Unit | undefined;
+  // Resolved when the tool first reads it, so that a unit that cannot be named fails inside the tool, as before.
+  const withUnit = Object.defineProperty(base, "unit", {
+    enumerable: true,
+    get(): Unit {
+      if (!unit) {
+        const ws = workspaceOf(libraryRoot, params as unknown as WorkspaceParams);
+        unit = { dir: ws.dir, label: ws.label };
+      }
+      return unit;
+    },
+  }) as UnitToolCall;
+  return { params: own, call: withUnit };
+}
+
+/**
+ * Register every integration's tools with Pi. A description that is not valid,
+ * a unit tool whose parameters name the unit's own, or a tool name claimed
+ * twice (by two integrations, or by an integration and a tool written here:
+ * `taken`) stops the extension from loading: nothing is registered half.
+ */
+export function registerIntegrations(
+  pi: ExtensionAPI,
+  integrations: readonly unknown[] = INTEGRATIONS,
+  options: { taken?: ReadonlySet<string>; libraryRoot?: () => string } = {},
+): void {
+  const problems: string[] = [];
+  const claimed = new Map<string, string>();
+  for (const integration of integrations) {
+    const found = checkIntegration(integration);
+    problems.push(...found);
+    if (found.length > 0) continue;
+    const { id, tools } = integration as Integration;
+    for (const tool of tools) {
+      const other = claimed.get(tool.name) ?? (options.taken?.has(tool.name) ? "a tool of studio/agent" : undefined);
+      if (other !== undefined) problems.push(`${tool.name} is claimed by ${other} and ${id}`);
+      claimed.set(tool.name, id);
+      if (tool.unit) {
+        const clash = UNIT_KEYS.filter((key) => key in tool.parameters.properties);
+        if (clash.length > 0) problems.push(`${id}: ${tool.name} works in a unit, so its parameters may not name ${clash.join(", ")}: the studio adds them`);
+      }
+    }
+  }
+  if (problems.length > 0) throw new Error(`integrations not registered:\n${problems.map((p) => `- ${p}`).join("\n")}`);
+
+  const libraryRoot = options.libraryRoot ?? libraryRootNow;
+  for (const integration of integrations as readonly Integration[]) {
+    for (const tool of integration.tools) {
+      pi.registerTool({
+        name: tool.name,
+        label: tool.label,
+        description: tool.description,
+        parameters: publishedSchema(tool) as never,
+        execute: (toolCallId, params, signal, onUpdate) => {
+          const made = callFor(tool, params as Record<string, unknown>, { toolCallId, signal, onUpdate: onUpdate as ((update: unknown) => void) | undefined }, libraryRoot());
+          return tool.execute(made.params, made.call as UnitToolCall) as never;
+        },
+      });
+    }
+  }
+}
+
+/**
+ * Pi's API as the tools written here see it, noting each name they register,
+ * so that an integration cannot take one: Pi would keep one of the two in
+ * silence, and the MCP server would refuse to start.
+ */
+export function noteToolNames(pi: ExtensionAPI, names: Set<string>): ExtensionAPI {
+  return new Proxy(pi, {
+    get(target, key, receiver) {
+      if (key === "registerTool") {
+        return (tool: { name: string }) => {
+          names.add(tool.name);
+          return (target.registerTool as (tool: unknown) => unknown)(tool);
+        };
+      }
+      const value = Reflect.get(target, key, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}

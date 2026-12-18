@@ -19,6 +19,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // which must be available as devDependencies.
 import createExtension from "../extensions/index.js";
 import type { PvaVersionResult, PvaDiagnostics } from "../extensions/index.js";
+import { INTEGRATIONS } from "../src/integrations.generated.js";
 
 // ---------------------------------------------------------------------------
 // Minimal mock of ExtensionAPI + ExtensionContext
@@ -129,9 +130,12 @@ describe("extensions/index.ts — tool registration", () => {
   });
 
   it("registers the expected suite of production tools", () => {
-    expect(mockPi.tools.length).toBe(119);
+    // The tools written here, by hand; an integration's come from its description (ADR-0074).
+    const integrationTools = INTEGRATIONS.flatMap((integration) => integration.tools.map((tool) => tool.name));
+    expect(integrationTools).toContain("pva_render_graphics");
+    expect(mockPi.tools.length).toBe(118 + integrationTools.length);
     const names = mockPi.tools.map((t) => t.name).sort();
-    expect(names).toEqual([
+    expect(names).toEqual([...integrationTools, ...[
       "pva_align_take",
       "pva_analyze_audio",
       "pva_apply_style",
@@ -215,7 +219,6 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_register_take",
       "pva_release_model",
       "pva_render_cut",
-      "pva_render_graphics",
       "pva_render_terminal",
       "pva_render_vector_animation",
       "pva_report_issue",
@@ -251,7 +254,7 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_version",
       "pva_voices",
       "pva_write_narration_manifest",
-    ]);
+    ]].sort());
   });
 
   it("pva_version parameters is an empty object schema", () => {

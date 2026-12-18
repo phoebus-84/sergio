@@ -1,0 +1,23 @@
+{
+  "name": "@av/integration",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "What an integration is and what the studio hands it (ADR-0074): the description an integration exports (id, version, tools), what each call of its tools receives, and the check of a description. Imports nothing of the studio and nothing of the harness, and names none of the studio's things.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.0",
+    "typebox": ">=1.1.0"
+  }
+}
