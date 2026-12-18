@@ -38,7 +38,7 @@ import { retargetClip, type RetargetReport } from "./retarget.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_SHEET_TOOL } from "./rig-sheet-tools.js";
 import { paidCall, providerCost } from "./spend.js";
-import { guardEpisodePath, writePlace } from "./trust-guards.js";
+import { guardEpisodePath, writePlace, writePlaceSync } from "./trust-guards.js";
 
 export const RETARGET_TOOL = "pva_retarget_clip";
 export const MOTION_TOOL = "pva_generate_motion";
@@ -66,6 +66,9 @@ const usd = (amount: number) => `$${Number(amount.toFixed(4))}`;
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 export interface CarryRequest {
+  /** The library and the episode the clip is written in: the clip and its provenance are refused outside them. */
+  libraryRoot: string;
+  episodeDir: string;
   /** The rig, absolute. */
   rigFull: string;
   /** The file the motion is in (.glb or .fbx), absolute. */
@@ -95,6 +98,15 @@ export interface Carried {
 /** Where a rig's clip of this name goes. */
 export const clipPathOf = (rigFull: string, name: string) => join(dirname(rigFull), `${basename(rigFull).replace(/\.glb$/i, "")}.clip.${name}.glb`);
 
+/** Where a rig's clip and its provenance go, links resolved: refused when either leaves the episode. */
+export function clipPlaces(libraryRoot: string, episodeDir: string, rigFull: string, name: string): { clip: string; provenance: string } {
+  const clip = clipPathOf(rigFull, name);
+  return {
+    clip: writePlaceSync(libraryRoot, episodeDir, clip),
+    provenance: writePlaceSync(libraryRoot, episodeDir, clip.replace(/\.glb$/, ".provenance.json")),
+  };
+}
+
 /** Read a motion out of one file and write it, on the rig's skeleton, beside the rig. */
 export async function carryClip(request: CarryRequest, extra: Record<string, unknown> = {}): Promise<Carried> {
   const work = mkdtempSync(join(tmpdir(), "clip-carry-"));
@@ -106,10 +118,10 @@ export async function carryClip(request: CarryRequest, extra: Record<string, unk
       ...(request.faces ? { faces: request.faces } : {}), ...(request.sourceFaces ? { sourceFaces: request.sourceFaces } : {}),
       ...(request.inPlace ? { inPlace: true } : {}), ...(request.map ? { map: request.map } : {}),
     });
-    const clipFull = clipPathOf(request.rigFull, request.name);
+    // Built beside the rig, so a link there, dangling or not, could lead out: both places are checked first.
+    const { clip: clipFull, provenance: provenanceFull } = clipPlaces(request.libraryRoot, request.episodeDir, request.rigFull, request.name);
     writeFileSync(clipFull, bytes);
     const exam = examineRig(bytes);
-    const provenanceFull = clipFull.replace(/\.glb$/, ".provenance.json");
     writeFileSync(provenanceFull, `${JSON.stringify({
       version: 1,
       clip: basename(clipFull),
@@ -227,7 +239,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
       freshClip(rigFull, params.name, params.overwrite);
       onUpdate?.({ content: [{ type: "text" as const, text: `Reading the motion in ${params.sourcePath}…` }], details: { rigPath: params.rigPath } });
       const carried = await carryClip({
-        rigFull, sourceFull, name: params.name,
+        libraryRoot: LIBRARY_ROOT, episodeDir: dir, rigFull, sourceFull, name: params.name,
         ...(params.action ? { action: params.action } : {}), ...(params.faces ? { faces: params.faces } : {}), ...(params.sourceFaces ? { sourceFaces: params.sourceFaces } : {}),
         ...(params.inPlace ? { inPlace: true } : {}), ...(params.map ? { map: params.map } : {}), ...(signal ? { signal } : {}),
       }, { tool: RETARGET_TOOL });
@@ -265,8 +277,11 @@ export function registerMotionTools(pi: ExtensionAPI): void {
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
       const rigFull = await inEpisode(params, params.rigPath, "Rig", /\.glb$/i);
       freshClip(rigFull, params.name, params.overwrite);
-      const motionDir = join(dir, "assets", "motion");
-      const motionFull = join(motionDir, `${params.name}.fbx`);
+      // Everything it will write is placed before anything is spent: a link out of the episode is refused for free.
+      const motionDir = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "motion"));
+      const motionFull = await writePlace(LIBRARY_ROOT, dir, join(motionDir, `${params.name}.fbx`));
+      await writePlace(LIBRARY_ROOT, dir, join(motionDir, `${params.name}.provenance.json`));
+      clipPlaces(LIBRARY_ROOT, dir, rigFull, params.name);
       if (existsSync(motionFull) && !params.overwrite) throw new Error(`assets/motion/${params.name}.fbx already exists: pick another name, or pass overwrite: true`);
       const config = await resolveConfig();
       if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
@@ -339,7 +354,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
       let carried;
       try {
         carried = await carryClip({
-          rigFull, sourceFull: motionFull, name: params.name,
+          libraryRoot: LIBRARY_ROOT, episodeDir: dir, rigFull, sourceFull: motionFull, name: params.name,
           ...(params.faces ? { faces: params.faces } : {}), ...(params.inPlace ? { inPlace: true } : {}), ...(signal ? { signal } : {}),
         }, { tool: MOTION_TOOL, generation });
       } catch (error) {
