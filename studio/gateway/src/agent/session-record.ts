@@ -23,12 +23,13 @@
 
 import { statSync } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
-import { AGENT_SESSION_FILE, AGENT_SESSION_PATH, episodePath } from "@studio/contracts/src/layout.mjs";
+import { dirname, join } from "node:path";
+import { AGENT_SESSION_PATH, episodePath } from "@studio/contracts/src/layout.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
 import { validateAgentSession } from "@studio/contracts/src/agent-session.mjs";
 import type { AgentEntry, EntryId } from "@studio/contracts/bindings/ts/agent-session.ts";
 import type { EventBus, EventSubscriber, GatewayEvent } from "../events/bus.js";
+import { isAgentSessionRecord } from "../workspace/engine-records.js";
 
 export type { AgentEntry, EntryId };
 
@@ -91,7 +92,8 @@ export function unitFromKey(key: string): UnitRef | null {
  * `session-entry` does. It is read through the unit's session route.
  */
 export function isSessionRecord(dir: string, name: string): boolean {
-  return name === AGENT_SESSION_FILE && basename(dir) === dirname(AGENT_SESSION_PATH);
+  // Decided with the engine's other records, in one place (#264).
+  return isAgentSessionRecord(dir, name);
 }
 
 /** One directory's name, never a way out of the library. */

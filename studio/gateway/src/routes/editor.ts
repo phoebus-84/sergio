@@ -21,6 +21,7 @@ import {
   realTargetIn,
   refuseStale,
   refuseOutside,
+  refuseRecord,
   refuseTooLarge,
   announceWrite,
   keptId,
@@ -155,7 +156,8 @@ async function putText(
     { absolute: absPath, after: text, named: filePath }, ...(real ? [{ absolute: real.real, after: text, named: filePath }] : []),
   ]);
   if (refusal) return refuseToAgent(reply, refusal);
-  const result = await writeText(levelDir, absPath, text, { expected, limit });
+  const result = await writeText(levelDir, absPath, text, { root: journal.root, expected, limit, named: filePath });
+  if (result.outcome === "record") return refuseRecord(reply, result.hit);
   if (result.outcome === "too-large") return refuseTooLarge(reply, filePath, result.size, result.limit);
   if (result.outcome === "stale") return refuseStale(reply, filePath, expected!, result.stale);
   if (result.outcome === "outside") return refuseOutside(reply, filePath);

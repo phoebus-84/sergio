@@ -34,5 +34,8 @@
   {"name": "a selection of no attempt", "definition": "AssetSelected", "base": 0, "code": "minLength", "patch": [{"op": "replace", "path": "/selected", "value": ""}]},
   {"name": "a selection that says a field of its own", "definition": "AssetSelected", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/ok", "value": true}]},
   {"name": "a refusal of a person's file under another code", "definition": "FileRefusal", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/error", "value": "FORBIDDEN"}]},
-  {"name": "a refusal of a person's file that names no path", "definition": "FileRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/details/path"}]}
+  {"name": "a refusal of a person's file that names no path", "definition": "FileRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/details/path"}]},
+  {"name": "a refusal of an engine's record under another code", "definition": "EngineRecordRefusal", "base": 0, "code": "const", "patch": [{"op": "replace", "path": "/error", "value": "FORBIDDEN"}]},
+  {"name": "a refusal of an engine's record that says not which", "definition": "EngineRecordRefusal", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/details/record"}]},
+  {"name": "a refusal of a record the engine does not keep", "definition": "EngineRecordRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/details/record", "value": "notes"}]}
 ]

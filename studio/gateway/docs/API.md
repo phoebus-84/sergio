@@ -520,8 +520,13 @@ startedAt }`; `DELETE /api/films/:film/render` `RenderStopping`, `{ stopping
 
 At each level (`/api/channels/:channel`, `…/series/:series`,
 `…/episodes/:episode`), `{level}/files` lists, creates, writes and deletes
-files, and `{level}/revisions` keeps each file's earlier contents, under the
-file's path as resolved inside the level, however it was spelled.
+files, and `{level}/revisions` keeps each file's earlier contents, in the
+store of the level that holds the file, whichever level's route names it
+(#251, [ADR-0077](../../../docs/adr/0077-one-file-one-key.md)): an episode's
+file written through the channel's routes is kept in the episode's
+`.revisions`, as through the episode's. What a channel's or a series' store
+kept of a file below it before is read with the rest, newest first, and
+restored from, and never written again.
 
 When the level is a unit's folder (an episode; a film or a scene through the
 channel's and the series' routes; a shot), each change made through these
@@ -553,10 +558,13 @@ episode's lists a folder, and its write answers more than the others'.
 |---|---|
 | `GET {level}/file/*` | A file: a text as `{ path, revision, size, mtime, content }`, anything else as its bytes, streamed, with `Range`; a folder as its entries. A text is sent whole up to the limit of a text (below). A larger one is answered `413 PAYLOAD_TOO_LARGE` with `details: { size, limit }` and `Accept-Ranges: bytes`, and asked with a `Range` its bytes come as a medium's do: `206` with `Content-Range`, `416` past its end, its own `Content-Type`, and no revision: a client that needs one hashes the whole file's bytes, as the gateway does (below). Below the limit a `Range` is not read: the text comes whole, in JSON |
 | `GET {level}/revisions?path=&id=` | One earlier content's bytes, streamed with its `Content-Length` and its file's type; `404 NOT_FOUND` for an id there is not |
-| `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`, answered `{ path, revision, previousRevision }`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
-| `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does: `{ content }` (the channel's and the series' also take the text as a plain body). `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` (it was a 500). The revision read goes in `If-Match`: bare, quoted (`"…"`, an ETag's form) or weak and quoted (`W/"…"`), all one revision; a list (`"…", "…"`) of which any will do, refused with `details.expectedRevision` the list; one that names nothing (`""`, `W/""`, an empty item) is `400 BAD_REQUEST` and writes nothing (it wrote unguarded); `*` writes over whatever is there and is refused `409 CONFLICT` (`currentRevision: null`) when no file is; none writes or creates. Before, a quoted revision was refused 409 whatever the file held, and `*` created a missing file. In `PUT {level}/files`, an `expectedRevision` of `"*"` means the same. The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
-| `POST {level}/files` | Create a file `{ path, kind?: "file", content? }`, answered `201 { path, kind, revision }`, or a folder `{ path, kind: "directory" }`; `409 CONFLICT` when something is at the path |
-| `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused with `409 CONFLICT` as the write is; `expectedRevision: null` asks that no file be at the path (the undo of a delete), refused with `409` and the file's revision when one is |
+| `PUT {level}/files` | Write a file's text: `{ path, content, expectedRevision? }`, answered `{ path, revision, previousRevision }`. A record only the engine writes (below): `403 ENGINE_RECORD`. With `expectedRevision`, refused with `409 CONFLICT` when the file moved on from it, or is gone since it was read; without it, the file is written or created. `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` |
+| `PUT {level}/file/*` | Write a file's text as `PUT {level}/files` does, refused `403 ENGINE_RECORD` as it is: `{ content }` (the channel's and the series' also take the text as a plain body). `content` not a string, or a path that names a folder or goes through a file: `400 BAD_REQUEST` (it was a 500). The revision read goes in `If-Match`: bare, quoted (`"…"`, an ETag's form) or weak and quoted (`W/"…"`), all one revision; a list (`"…", "…"`) of which any will do, refused with `details.expectedRevision` the list; one that names nothing (`""`, `W/""`, an empty item) is `400 BAD_REQUEST` and writes nothing (it wrote unguarded); `*` writes over whatever is there and is refused `409 CONFLICT` (`currentRevision: null`) when no file is; none writes or creates. Before, a quoted revision was refused 409 whatever the file held, and `*` created a missing file. In `PUT {level}/files`, an `expectedRevision` of `"*"` means the same. The episode's answers `{ path, revision, size, mtime, previousRevision }`, the channel's and the series' `{ ok, revision, path }` |
+| `POST {level}/files` | Create a file `{ path, kind?: "file", content? }`, answered `201 { path, kind, revision }`, or a folder `{ path, kind: "directory" }`; `409 CONFLICT` when something is at the path; `403 ENGINE_RECORD` for a record only the engine writes, or a folder in one |
+| `POST {level}/upload` | Files of any type, multipart, with an optional `dir` field first, answered `201 { level, uploaded }`. Every file is decided before any is written: one refused leaves none of the others written. A file whose path names a folder, or goes through a file: `400 BAD_REQUEST`, nothing written (it was a 500, after the files before it were written). One whose path leads out of the level through a link: `403 FORBIDDEN`, nothing written; it used to be written outside the level, which was a defect. A record only the engine writes: `403 ENGINE_RECORD` |
+| `POST {level}/move` | `{ from, to }`, answered `{ from, to }`; `404` with no `from`, `409 CONFLICT` with something at `to`; `403 ENGINE_RECORD` moving a record only the engine writes, a folder that holds one without its owner, or a file onto one's place. A link moved is the link |
+| `DELETE {level}/files?path=&recursive=` | Answered `{ path, deleted: true }`; a folder not empty needs `recursive=true` (else `409`); `403 ENGINE_RECORD` for a record only the engine writes, or a folder that holds one without its owner (a unit deleted whole takes its journal with it). A link deleted is the link, never what it leads to |
+| `POST {level}/revisions/restore` | Put an earlier content back: `{ path, id, expectedRevision? }`, refused `403 ENGINE_RECORD` over a record only the engine writes, and with `409 CONFLICT` as the write is; `expectedRevision: null` asks that no file be at the path (the undo of a delete), refused with `409` and the file's revision when one is |
 
 Both write routes write a file's text one way (#211;
 [ADR-0065](../../../docs/adr/0065-a-text-file-is-written-and-read-through-the-gateway-in-one-way.md)): what the file held is
@@ -586,6 +594,30 @@ link removes the link, never what it names. Writes, creates, restores and
 deletes of one real file run one at a time, however its path is spelled
 (the file, or a link to it): of two changes at the same revision, one is
 made and the other is answered 409.
+
+Every change of a file takes the lock of its one key (#251,
+[ADR-0077](../../../docs/adr/0077-one-file-one-key.md)): the real path of its
+nearest folder that exists plus the rest, case folded where the level's file
+system folds it, so two spellings and a link are one file. A write, a
+restore, a create, an upload (all its files at once), a move (both its paths
+at once) and a delete take it; a folder's lock holds every file under it.
+
+The records only the engine writes are refused to every route here that
+changes something, `403 ENGINE_RECORD` with `details: { path, record }`
+(`EngineRecordRefusal` of `level-files.schema.json`; #264), to any
+credential, at every level, through any link or spelling: a unit's
+`journal/events.jsonl` (`journal`) and `journal/agent-session.jsonl`
+(`agent-session`), an episode's `artifacts/layout-sheet/review.json`
+(`sheet-review`), a series' `templates/<id>/references/<ref>.json` and its
+withdrawal (`reference`), anything in an episode's `reviews/references/`
+(`reference-snapshot`), the render and report a reference that is not
+withdrawn names (`reference-source`), and anything in a `.revisions`
+(`revisions`). Reading them stays. A folder that holds one is refused too,
+unless the record's owner is in it (a unit moved or deleted whole). So an
+episode whose render a standing reference names is not renamed, moved or
+deleted, short of its whole series: the refusal says the way out, which is
+the operator's withdrawal of the reference (`vpr reference withdraw`). The
+list is `src/workspace/engine-records.ts`.
 
 **One limit for a text: 8 MiB of its bytes** (ADR-0065) (`TEXT_LIMIT` in
 `src/lib/text-limit.ts`). A read through `file/*` sends a text whole up to
@@ -936,6 +968,7 @@ Uploads are multipart and capped on their own.
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
 | `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details`; and a stage's approval or rejection whose `reviewOf` no longer names what is there (#215), with `details.stageId`, `details.reviewOf`, `details.currentReviewOf` and `details.attemptNumber` |
+| `ENGINE_RECORD` | 403 | A route of a level's files asked to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |
 | `UNSUPPORTED_MEDIA_TYPE` | 415 | A body of a content type no parser takes |
