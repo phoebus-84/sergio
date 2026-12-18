@@ -76,11 +76,12 @@ function refuseMeasure(reply: FastifyReply, error: MeasureRefusal, filePath: str
  * A signal that ends when the client has gone before its answer was sent:
  * the measure it waits for is then ended too, unless someone else waits.
  */
-function goneSignal(reply: FastifyReply): AbortSignal {
+function goneSignal(request: FastifyRequest, reply: FastifyReply): AbortSignal {
   const controller = new AbortController();
   reply.raw.once("close", () => {
     if (!reply.raw.writableFinished) controller.abort();
   });
+  if (request.raw.socket?.destroyed) controller.abort();
   return controller.signal;
 }
 
@@ -99,6 +100,8 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
         },
       },
     }, async (request: FastifyRequest, reply: FastifyReply) => {
+      // Heard first: a client may go while its file is found, stated or hashed.
+      const signal = goneSignal(request, reply);
       const params = request.params as LevelParams;
       const filePath = params["*"] ?? "";
       const part = (request.query as { part?: Part }).part;
@@ -126,7 +129,6 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
       if (!(await placeIn(root, project, store))) {
         return refuse(reply, 403, ErrorCode.FORBIDDEN, `the project's ${MEASURES_DIR.split(path.sep).join("/")} leads out of it: no measure is kept there`, { path: filePath });
       }
-      const signal = goneSignal(reply);
       try {
         // Kept under the cache folder's real place: what lies under it is then never followed through a link.
         const realStore = await realPathOf(store);

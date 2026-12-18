@@ -745,8 +745,11 @@ bytes in the project's `.cache/media/<hash>/` (`measure.json`, `poster.jpg`,
 no revision, no journal and no repository (`.cache/` is the machine's own,
 ADR-0081). A second ask reads it; a changed file has another hash and is
 measured again; the same bytes anywhere in the project are measured once.
-The hash is read once while the file stays the same file (its identity,
-size and times, as git's index does). What it costs is bounded: one measure
+The hash is remembered while the file stays the same file (its identity,
+size and times, as git's index does), unless it changed in the last 3
+seconds. Reading it is bounded as a measure is: one read of a file at a
+time, under the same ceiling and time-out, ended when its last client goes
+or the gateway stops. What a measure costs is bounded: one measure
 of a file at a time (the other asks wait for it and have the same answer),
 two at once in all (the others wait for a turn, and start nothing if their
 client goes first), a time-out on each, and its FFmpeg killed when the last

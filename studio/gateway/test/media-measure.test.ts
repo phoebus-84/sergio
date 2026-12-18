@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import * as http from "node:http";
@@ -356,6 +356,64 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     expect(ended.map((e) => (e as { code?: string }).code)).toEqual(["stopped", "stopped"]);
     expect(await until(() => running(`sleep ${marker}`).length === 0)).toBe(true);
     expect(await until(() => measures.load.running === 0 && measures.load.waiting === 0)).toBe(true);
+    expect(await kept()).toEqual([]);
+  });
+
+  it("reads one hash of a file at a time, waits its turn under the ceiling, and ends it when its asker goes or the gateway stops", async () => {
+    const marker = `64.${process.pid}4`;
+    await serve({ ffprobePath: await slowProbe(marker), atOnce: 1 });
+    // Changed just now: its hash is not remembered, but two asks at once read it once.
+    await writeFile(join(unit(), "assets", "fresh.txt"), "fresh\n");
+    const fresh = join(unit(), "assets", "fresh.txt");
+    const [a, b] = await Promise.all([measures.hashOf(fresh), measures.hashOf(fresh)]);
+    expect(a).toBe(b);
+    expect(measures.hashed).toBe(1);
+    await measures.hashOf(fresh);
+    expect(measures.hashed).toBe(2);
+
+    // A sparse file of 4 GB: its hash would take seconds, and takes no disk.
+    const big = join(unit(), "assets", "big.bin");
+    await writeFile(big, "");
+    await truncate(big, 4 * 1024 ** 3);
+    const leaving = new AbortController();
+    const asked = measures.hashOf(big, leaving.signal).catch((e: unknown) => e);
+    expect(await until(() => measures.load.running === 1)).toBe(true);
+    leaving.abort();
+    expect(((await asked) as { code?: string }).code).toBe("stopped");
+    expect(await until(() => measures.load.running === 0, 1000)).toBe(true);
+
+    // A measure holds the only turn: a hash waits for it, reading nothing.
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
+    await mkdir(store(), { recursive: true });
+    const measuring = measures.measure(join(unit(), "assets", "take.wav"), store()).catch((e: unknown) => e);
+    expect(await until(() => running(`sleep ${marker}`).length === 1)).toBe(true);
+    const waiting = measures.hashOf(big).catch((e: unknown) => e);
+    expect(await until(() => measures.load.waiting === 1)).toBe(true);
+    expect(measures.hashed).toBe(4); // fresh twice, big, take.wav: big's second read has not started
+    measures.stop();
+    expect(((await waiting) as { code?: string }).code).toBe("stopped");
+    expect(((await measuring) as { code?: string }).code).toBe("stopped");
+    expect(measures.hashed).toBe(4);
+    expect(await until(() => measures.load.running === 0 && measures.load.waiting === 0)).toBe(true);
+  });
+
+  it("ends the hash of a client that went away while it was read, and measures nothing", async () => {
+    const marker = `65.${process.pid}5`;
+    await serve({ ffprobePath: await slowProbe(marker) });
+    const big = join(unit(), "assets", "big.wav");
+    await writeFile(big, "");
+    await truncate(big, 4 * 1024 ** 3);
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const port = (app.server.address() as { port: number }).port;
+    const request = http.get({ host: "127.0.0.1", port, path: `${EPISODE}/media/assets/big.wav` });
+    request.on("error", () => undefined);
+    expect(await until(() => measures.load.running === 1)).toBe(true);
+    request.destroy();
+    // Read whole, its hash would take seconds more.
+    expect(await until(() => measures.load.running === 0, 1000)).toBe(true);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(running(`sleep ${marker}`)).toEqual([]);
+    expect(measures.started).toBe(0);
     expect(await kept()).toEqual([]);
   });
 });

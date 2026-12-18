@@ -112,9 +112,12 @@ export class MediaMeasures {
   private running = 0;
   private readonly waiting: { start: () => void }[] = [];
   private readonly flights = new Map<string, Flight<unknown>>();
-  private readonly hashes = new Map<string, Promise<string>>();
+  /** The hashes read of files settled, by the file's identity. */
+  private readonly hashes = new Map<string, string>();
   /** Measures started, sheets included: what a test counts to see that a kept one is not made again. */
   started = 0;
+  /** Hashes started: what a test counts to see that a file is read once. */
+  hashed = 0;
 
   constructor(options: MediaMeasuresOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? MEASURE_TIMEOUT_MS;
@@ -127,21 +130,33 @@ export class MediaMeasures {
   }
 
   /**
-   * The file's content hash, hex: read once while the file stays the same
-   * file (its identity, size and times), as git's index does. Reading it is
-   * bounded by the file's size, and shared: no asker's going ends it.
+   * The file's content hash, hex: remembered while the file stays the same
+   * file (its identity, size and times), as git's index does, unless it
+   * changed just now. A read costs as a measure does, and is bounded as one
+   * is: one read of a file at a time (the others ask wait for it), counted
+   * under the ceiling, ended on its time-out, when the gateway stops, and
+   * when every asker has gone (`signal`).
    */
-  async hashOf(file: string): Promise<string> {
+  async hashOf(file: string, signal?: AbortSignal): Promise<string> {
     const identity = await fileIdentity(file);
     const known = this.hashes.get(identity);
     if (known) return known;
-    const reading = hashFile(file);
-    const stat = await fs.stat(file);
-    if (Date.now() - Math.max(stat.mtimeMs, stat.ctimeMs) < SETTLED_MS) return reading;
-    reading.catch(() => this.hashes.delete(identity));
-    if (this.hashes.size >= 4096) this.hashes.delete(this.hashes.keys().next().value!);
-    this.hashes.set(identity, reading);
-    return reading;
+    return this.join(`hash:${identity}`, async (own) => {
+      this.hashed += 1;
+      const stat = await fs.stat(file);
+      let hex: string;
+      try {
+        hex = await hashFile(file, own);
+      } catch (error) {
+        if (own.aborted) throw refusalOf(own);
+        throw error;
+      }
+      if (Date.now() - Math.max(stat.mtimeMs, stat.ctimeMs) >= SETTLED_MS) {
+        if (this.hashes.size >= 4096) this.hashes.delete(this.hashes.keys().next().value!);
+        this.hashes.set(identity, hex);
+      }
+      return hex;
+    }, signal);
   }
 
   /**
@@ -152,11 +167,16 @@ export class MediaMeasures {
    * ended.
    */
   async measure(file: string, store: string, options: { media?: boolean; signal?: AbortSignal } = {}): Promise<{ measure: KeptMeasure; dir: string }> {
-    const hex = await this.hashOf(file);
+    const hex = await this.hashOf(file, options.signal);
     const dir = path.join(store, hex);
     const kept = await readKept(dir);
     if (kept) return { measure: kept, dir };
-    const measure = await this.join(hex, async (signal) => (await readKept(dir)) ?? this.make(file, store, hex, options.media !== false, signal), options.signal);
+    const measure = await this.join(hex, async (signal) => {
+      const again = await readKept(dir);
+      if (again) return again;
+      this.started += 1;
+      return this.make(file, store, hex, options.media !== false, signal);
+    }, options.signal);
     return { measure, dir };
   }
 
@@ -166,6 +186,7 @@ export class MediaMeasures {
     if (await madeFile(sheet)) return sheet;
     return this.join(`${path.basename(dir)}:sheet`, async (own) => {
       if (await madeFile(sheet)) return sheet;
+      this.started += 1;
       const partial = path.join(dir, `.${KEPT.sheet}.${process.pid}.${(made += 1)}.partial.jpg`);
       try {
         const done = await this.tool(own, () => contactSheet(file, partial, {
@@ -204,7 +225,6 @@ export class MediaMeasures {
       const started: Flight<T> = {
         controller, waiters: 0,
         promise: this.turn(controller.signal, () => {
-          this.started += 1;
           const timer = setTimeout(() => controller.abort(new MeasureRefusal("timed-out", `the measure took more than ${Math.round(this.timeoutMs / 1000)} s`)), this.timeoutMs);
           return work(controller.signal).finally(() => clearTimeout(timer));
         }).finally(() => this.flights.delete(key)),
@@ -373,9 +393,9 @@ async function readKept(dir: string): Promise<KeptMeasure | null> {
   return kept;
 }
 
-/** sha256 of a file, hex, read as a stream. */
-async function hashFile(file: string): Promise<string> {
+/** sha256 of a file, hex, read as a stream that `signal` ends. */
+async function hashFile(file: string, signal: AbortSignal): Promise<string> {
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+  for await (const chunk of createReadStream(file, { signal })) hash.update(chunk as Buffer);
   return hash.digest("hex");
 }
