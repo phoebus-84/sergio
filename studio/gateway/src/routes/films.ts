@@ -342,6 +342,8 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       // The fields and the order in one write, the state compared on the
       // bytes that write changes (changeManifest): a field set and an order
       // refused no longer leave the field written (#194).
+      // A change with nothing to set and no order writes nothing: with a
+      // state, the state alone is compared.
       if (setting || order !== undefined || expectedHash !== undefined) {
         changeManifest(root, ref, { ...(setting ? { set } : {}), ...(order !== undefined ? { order } : {}) }, { expectedHash });
       }

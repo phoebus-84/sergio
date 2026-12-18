@@ -372,6 +372,20 @@ export function changeManifest<T extends FilmManifest | SceneManifest | ShotMani
     if (new Set(order).size !== order.length) throw new FilmError("the order names a unit twice", "bad-input");
     if (level === "shot") throw new FilmError("a shot has nothing to order", "bad-unit");
   }
+  if ((!set || Object.keys(set).length === 0) && !order) {
+    // Nothing to change: the state alone is compared, and nothing is written.
+    // A write would give the file back as the YAML writer lays it out, and a
+    // file written by hand would change its bytes, and its hash, for nothing.
+    const path = join(unitDir(root, ref), manifestName(level));
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(path);
+    } catch {
+      throw new FilmError(`${unitLabel(ref)} has no ${manifestName(level)}`, "no-unit");
+    }
+    refuseMovedOn(ref, bytes, options.expectedHash);
+    return parseDocument(bytes.toString("utf-8")).toJS() as T;
+  }
   return updateManifest<T>(root, ref, (manifest) => {
     let next = { ...manifest } as Record<string, unknown>;
     for (const [key, value] of Object.entries(set ?? {})) {

@@ -203,6 +203,22 @@ describe("a manifest changed on the state it was read in (#194)", () => {
     expect(await readFile(files.shore, "utf-8")).toBe(before);
   });
 
+  it("writes nothing for a change that changes nothing: a state alone is compared, and the file is left byte for byte", async () => {
+    const { answer, refusal, files } = await library();
+    // Written by hand: a long quoted line and spaces the writer would not keep.
+    const hand = (await readFile(files.sky, "utf-8")).replace("title: The sky", `title:    "${"A sky that goes on and on ".repeat(5).trim()}"`);
+    await writeFile(files.sky, hand);
+    const read = await answer(GET, SKY, undefined, 200);
+    const kept = await answer(PUT, SKY, { expectedHash: read.hash }, 200);
+    expect(kept.hash).toBe(read.hash);
+    expect(await readFile(files.sky, "utf-8")).toBe(hand);
+    await refusal("PUT", SKY, { expectedHash: "0".repeat(64) }, 409, "revision-conflict");
+    for (const body of [{}, { set: {} }]) {
+      expect((await answer(PUT, SKY, body, 200)).hash).toBe(read.hash);
+      expect(await readFile(files.sky, "utf-8")).toBe(hand);
+    }
+  });
+
   it("refuses a body it does not take, 400 bad-input, rather than drop a state misspelt", async () => {
     const { refusal, files } = await library();
     const before = await readFile(files.sky, "utf-8");
