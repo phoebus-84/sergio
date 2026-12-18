@@ -16,7 +16,6 @@ import { registerPipelineTools } from "../src/pipeline-tools.js";
 import { registerCapabilityTools } from "../src/capability-tools.js";
 import { noteToolNames, registerIntegrations } from "../src/integration-host.js";
 import { INTEGRATIONS } from "../src/integrations.generated.js";
-import { registerWanTools } from "../src/wan-tools.js";
 import { registerFlux3MaxTools } from "../src/flux3-max-tools.js";
 import { registerAvatarTools } from "../src/avatar-tools.js";
 import { registerBlenderTools } from "../src/blender-tools.js";
@@ -334,7 +333,6 @@ export default function (pi: ExtensionAPI): void {
 
   registerCapabilityTools(studio);
   registerFlux3MaxTools(studio);
-  registerWanTools(studio);
   registerAvatarTools(studio);
   registerBlenderTools(studio);
   registerJobTools(studio);

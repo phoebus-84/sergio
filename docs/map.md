@@ -56,6 +56,7 @@ rule that splits `packages/` from `studio/`, and each workspace's README for its
 ## Integrations (`@integration/*`: nothing of this repository but `@av/*`; ADR-0074)
 
 - `integrations/graphics/` (`@integration/graphics`): Still graphics for a unit: a title card, an overlay, a lower third or an end card as a PNG, drawn with FFmpeg's drawtext
+- `integrations/wan/` (`@integration/wan`): Wan 2.2 A14B turbo image-to-video through fal.ai: one still of a unit animated into a ~5 s clip, a closed loop when it ends on the same image, paid on the unit's ledger
 
 ## Outside the Bun workspace
 

@@ -1,8 +1,8 @@
 /**
  * The services the studio hands an integration (ADR-0074), the real ones, on a
  * scratch library: money is spend.ts's paidCall on the unit's ledger, a path
- * is the studio's guard, a key is read as config.ts reads it. No provider is
- * called and no real key is read.
+ * is the studio's guard, a key is read as config.ts reads it. The provider is
+ * a stubbed `fetch`: nothing leaves the machine, nothing is spent, no real key.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +12,8 @@ import { join } from "node:path";
 import type { Integration, PaidOutcome, Spend, UnitServices, UnitToolCall } from "@av/integration";
 import type { Money, SpendCall } from "@studio/contracts/src/budget.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
-import { callFor } from "../src/integration-host.js";
+import { callFor, registerIntegrations } from "../src/integration-host.js";
+import { INTEGRATIONS } from "../src/integrations.generated.js";
 import { guardEpisodePath } from "../src/trust-guards.js";
 import { sourcePath } from "@studio/contracts/src/layout.mjs";
 
@@ -26,6 +27,8 @@ export type MoneyIsMicros = Fits<Money, { currency: string; micros: number }>;
 const CHANNEL = "chan";
 const SERIES = "ser";
 const EPISODE = "ep";
+const ENDPOINT = "fal-ai/wan/v2.2-a14b/image-to-video/turbo";
+const QUEUE = `https://queue.fal.run/${ENDPOINT}`;
 
 let root: string;
 let dir: string;
@@ -134,5 +137,57 @@ describe("services.keys", () => {
     const undeclared = keys.get("ELEVENLABS_API_KEY");
     await expect(undeclared).rejects.toThrow("sample did not declare the key ELEVENLABS_API_KEY");
     await expect(undeclared).rejects.not.toThrow(/not-for-this-integration/);
+  });
+});
+
+describe("pva_generate_wan_video, with the studio's services", () => {
+  interface Registered { execute(id: string, params: unknown, signal?: AbortSignal, onUpdate?: unknown): Promise<{ details: Record<string, unknown> }> }
+  let tool: Registered;
+  let reservedWhenSent: string[] | undefined;
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    reservedWhenSent = undefined;
+    fetchMock = vi.fn(async (url: string, init?: { method?: string }) => {
+      if (url === QUEUE && init?.method === "POST") {
+        reservedWhenSent = journal().map((e) => e.type);
+        return Response.json({ request_id: "req-1", status_url: `${QUEUE}/requests/req-1/status`, response_url: `${QUEUE}/requests/req-1` });
+      }
+      if (url.endsWith("/requests/req-1/status")) return Response.json({ status: "COMPLETED" });
+      if (url.endsWith("/requests/req-1")) return Response.json({ video: { url: "https://cdn.example/wan.mp4", content_type: "video/mp4" } });
+      if (url === "https://cdn.example/wan.mp4") return new Response(Buffer.from("mp4 bytes"), { status: 200 });
+      throw new Error(`unexpected fetch ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const tools = new Map<string, Registered>();
+    registerIntegrations({ registerTool: (t: Registered & { name: string }) => tools.set(t.name, t) } as never, INTEGRATIONS, { libraryRoot: () => root });
+    tool = tools.get("pva_generate_wan_video")!;
+  });
+
+  const generate = (extra: Record<string, unknown> = {}) => tool.execute("call-1", {
+    channel: CHANNEL, series: SERIES, episode: EPISODE, name: "fuoco", prompt: "only the flame moves", imagePath: "assets/crops/fuoco.png", ...extra,
+  });
+
+  it("is reserved before the request leaves and settled after, at the price of the resolution asked for", async () => {
+    budget(1_000_000);
+    setEnv("FAL_KEY", "fal-key-for-tests");
+    await generate({ resolution: "580p" });
+    expect(reservedWhenSent).toEqual(["spend-reserved"]);
+    const events = journal();
+    expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(events[0]!.data).toMatchObject({ capability: "video.generate", provider: "fal", profile: "wan/v2.2-a14b/image-to-video/turbo@v1", purpose: "clip fuoco", estimate: { currency: "USD", micros: 75_000 } });
+    expect(events[1]!.data).toMatchObject({ cost: { micros: 75_000 } });
+    expect(readFileSync(join(dir, "assets", "video", "wan", "fuoco.mp4"), "utf-8")).toBe("mp4 bytes");
+  });
+
+  it("is refused over the budget, outside the unit and without its key, before fal is called", async () => {
+    budget(90_000);
+    setEnv("FAL_KEY", "fal-key-for-tests");
+    await expect(generate()).rejects.toThrow(/budget/);
+    await expect(generate({ imagePath: "../../../../secret.png" })).rejects.toThrow(/escapes library root/);
+    setEnv("FAL_KEY", undefined);
+    await expect(generate()).rejects.toThrow(/^FAL_KEY env var not set$/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(journal()).toEqual([]);
   });
 });
