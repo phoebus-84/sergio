@@ -95,14 +95,18 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
       if (method === "HEAD" || method === "OPTIONS" || NOT_WALKED.has(url) || url.startsWith("/docs")) continue;
       // A name of its own: some writes make the folders they write in.
       const target = urlOf(url, () => "walked-nowhere");
+      const correlation = `walk-${asked.length}`;
       const res = await gateway.app.inject({
         method: method as "GET",
         url: target,
-        headers: { ...auth, ...(method === "GET" || method === "DELETE" ? {} : { "content-type": "application/json" }) },
+        headers: { ...auth, "x-correlation-id": correlation, ...(method === "GET" || method === "DELETE" ? {} : { "content-type": "application/json" }) },
         ...(method === "GET" || method === "DELETE" ? {} : { payload: "{}" }),
       });
       asked.push(`${method} ${url}`);
-      if (res.statusCode >= 400) heldToTheShape(`${method} ${target}`, res.statusCode, res.body);
+      if (res.statusCode >= 400) {
+        heldToTheShape(`${method} ${target}`, res.statusCode, res.body);
+        expect(res.json().correlationId, `${method} ${target} echoes the id it was sent`).toBe(correlation);
+      }
     }
     expect(asked.length).toBeGreaterThan(80);
     expect(await listTree(library)).toEqual(before);
@@ -177,6 +181,32 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
     expect(seen(`return reply.status(error.statusCode).send(error.toJSON());`)).toEqual([]);
     expect(seen(`return reply.status(201).send(answer);`)).toEqual([]);
     expect(seen(`return reply.status(201).send({ thread, message });`)).toEqual([]);
+  });
+
+  // The id a request sends is the one its refusal says, whatever built the
+  // refusal; an empty one is no id, and one is made (the schema's minLength).
+  it("echoes the correlation id a request sent, and makes one for an empty id", async () => {
+    const asked: [string, string, string, unknown?][] = [
+      ["a record only the engine writes", "POST", "/api/channels/kitchen/series/basics/episodes/ep-one/files", { path: "journal/events.jsonl", content: "" }],
+      ["a route that is not there", "GET", "/api/nowhere"],
+      ["a path out of the channel", "GET", "/api/channels/kitchen/file/..%2F..%2Fsecret"],
+      ["a thread that is not there", "GET", "/api/channels/kitchen/series/basics/episodes/ep-one/reviews/nowhere"],
+      ["a unit the production routes do not find", "GET", "/api/channels/kitchen/series/basics/episodes/nowhere/status"],
+      ["a body that does not parse", "POST", "/api/channels/kitchen/series/basics/episodes/ep-one/reviews", "{"],
+    ];
+    for (const [what, method, url, payload] of asked) {
+      const send = (id: string) => gateway.app.inject({
+        method: method as "GET", url,
+        headers: { ...auth, "x-correlation-id": id, ...(payload !== undefined ? { "content-type": "application/json" } : {}) },
+        ...(payload !== undefined ? { payload: typeof payload === "string" ? payload : JSON.stringify(payload) } : {}),
+      });
+      const echoed = await send("sent-by-the-test");
+      expect(echoed.statusCode, `${what}: ${echoed.body}`).toBeGreaterThanOrEqual(400);
+      expect(echoed.json().correlationId, what).toBe("sent-by-the-test");
+      const empty = await send("");
+      heldToTheShape(`${what}, with an empty correlation id`, empty.statusCode, empty.body);
+      expect(empty.json().correlationId, what).toMatch(/^[0-9a-f-]{36}$/);
+    }
   });
 
   it("refuses without a credential in it", async () => {

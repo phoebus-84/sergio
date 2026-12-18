@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { UnitNameError } from "@studio/contracts/src/layout.mjs";
-import { GatewayError, ErrorCode, type ErrorCodeType } from "./index.js";
+import { GatewayError, ErrorCode, correlationFor, type ErrorCodeType } from "./index.js";
 
 /** The code for a status a refusal already carries; any other 4xx is a BAD_REQUEST that keeps its status. */
 const CODE_FOR_STATUS: Record<number, ErrorCodeType> = {
@@ -34,6 +34,7 @@ export function registerErrorHandler(app: FastifyInstance): void {
       const gwErr = new GatewayError({
         code: ErrorCode.VALIDATION,
         message: error.message,
+        correlationId: correlationFor(request),
         details: { validation: error.validation },
       });
       return reply.status(gwErr.statusCode).send(gwErr.toJSON());
@@ -43,8 +44,7 @@ export function registerErrorHandler(app: FastifyInstance): void {
       return reply.status(error.statusCode).send(error.toJSON());
     }
 
-    const correlationId =
-      (request.headers["x-correlation-id"] as string) ?? undefined;
+    const correlationId = correlationFor(request);
 
     if (error instanceof UnitNameError) {
       const gwErr = new GatewayError({

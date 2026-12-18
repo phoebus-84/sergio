@@ -33,7 +33,7 @@ import { createLibrarySigner } from "./auth/library-signature.js";
 import { registerLibraryMount } from "./routes/library.js";
 import { registerProviderKeyRoutes, type ProviderKeyOptions } from "./health/provider-keys.js";
 import { configuredHostNames, hostAllowed } from "./auth/host.js";
-import { ErrorCode, GatewayError } from "./errors/index.js";
+import { ErrorCode, GatewayError, withRequestCorrelation } from "./errors/index.js";
 import { resolveOperatorKey } from "./auth/token.js";
 import { OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { createRuntimeClient, type RuntimeClient } from "./runtime/client.js";
@@ -139,6 +139,10 @@ export async function createGateway(
     const body = (route.schema as { body?: unknown } | undefined)?.body;
     for (const method of [route.method].flat()) routes.push({ method, url: route.url, ...(body ? { body } : {}) });
   });
+
+  // Every refusal says the id its request sent, or the one made for it,
+  // whatever built it (ADR-0078).
+  app.addHook("onSend", async (request, reply, payload) => withRequestCorrelation(request, reply, payload));
 
   // ── Plugins ──────────────────────────────────────────────────────────────
   await app.register(fastifyWebsocket);

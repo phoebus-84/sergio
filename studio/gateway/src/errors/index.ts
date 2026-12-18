@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import * as path from "node:path";
-import type { FastifyReply } from "fastify";
+import type { FastifyReply, FastifyRequest } from "fastify";
 
 // ── Error codes ──────────────────────────────────────────────────────────────
 
@@ -107,10 +107,46 @@ export function errorAnswer(
   };
 }
 
-/** The correlation id a request sent, when it sent one. */
+/** The ids made for requests that sent none, kept while the request is. */
+const madeIds = new WeakMap<object, string>();
+
+/**
+ * A request's correlation id: the one it sent in `x-correlation-id` when it
+ * sent one that is not empty, else one made for it, the same each time it is
+ * asked. Every refusal says it, and the log lines about the request too.
+ */
+export function correlationFor(request: FastifyRequest): string {
+  const header = request.headers?.["x-correlation-id"];
+  const sent = (Array.isArray(header) ? header : [header]).find((id): id is string => typeof id === "string" && id.length > 0);
+  if (sent) return sent;
+  let made = madeIds.get(request);
+  if (!made) madeIds.set(request, (made = randomUUID()));
+  return made;
+}
+
+/** The correlation id of the request a reply answers. */
 export function correlationOf(reply: FastifyReply): string | undefined {
-  const sent = reply.request?.headers?.["x-correlation-id"];
-  return typeof sent === "string" && sent.length > 0 ? sent : undefined;
+  return reply.request ? correlationFor(reply.request) : undefined;
+}
+
+/**
+ * Say the request's correlation id in an error body about to be sent,
+ * whatever built it: a GatewayError made without the request, a plugin's.
+ * Registered by the server as an onSend hook; a body that is not the one
+ * shape is sent as it is.
+ */
+export function withRequestCorrelation(request: FastifyRequest, reply: FastifyReply, payload: unknown): unknown {
+  if (reply.statusCode < 400 || typeof payload !== "string") return payload;
+  if (!String(reply.getHeader("content-type") ?? "").includes("json")) return payload;
+  let body: unknown;
+  try {
+    body = JSON.parse(payload);
+  } catch {
+    return payload;
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body) || !("error" in body) || !("correlationId" in body)) return payload;
+  const id = correlationFor(request);
+  return (body as { correlationId: unknown }).correlationId === id ? payload : JSON.stringify({ ...body, correlationId: id });
 }
 
 /**
