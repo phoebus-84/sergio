@@ -75,4 +75,17 @@ describe.skipIf(!hasFfmpeg)("a file measured by a whole gateway", () => {
     expect(validateGatewayError(peaks.json())).toEqual([]);
     expect(peaks.body).not.toContain(library);
   }, 60_000);
+
+  it("lets a client keep a measure and its poster, and asks it whether they still hold", async () => {
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=64x36", "-frames:v", "1", join(unit(), "assets", "small.png"));
+    const res = await get(`${EPISODE}/media/assets/small.png`);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["cache-control"]).toBe("private, no-cache");
+    const again = await get(`${EPISODE}/media/assets/small.png`, { "if-none-match": res.headers.etag as string });
+    expect(again.statusCode).toBe(304);
+    expect(again.headers["cache-control"]).toBe("private, no-cache");
+    const poster = await get(`${EPISODE}/media/assets/small.png?part=poster`);
+    expect(poster.headers["cache-control"]).toBe("private, no-cache");
+    expect((await get(`${EPISODE}/media/assets/small.png?part=poster`, { "if-none-match": poster.headers.etag as string })).statusCode).toBe(304);
+  }, 60_000);
 });

@@ -247,6 +247,42 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     expect(readFileSync(join(outside, "poster.jpg")).equals(planted)).toBe(true);
   });
 
+  it("tags an answer and each part by the file's hash, answers 304 to a tag it gave, and starts no measure for it while the kept one stands", async () => {
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=2",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", join(unit(), "assets", "sky.mp4"));
+    await writeFile(join(unit(), "assets", "notes.txt"), "a text\n");
+    const first = await get(`${EPISODE}/media/assets/sky.mp4`);
+    const hex = first.json().hash.slice(7);
+    expect(first.headers.etag).toBe(`W/"${hex}"`);
+    expect(first.headers["cache-control"]).toBe("private, no-cache");
+    const ask = (url: string, tag: string) => app.inject({ method: "GET", url, headers: { "if-none-match": tag } });
+
+    const same = await ask(`${EPISODE}/media/assets/sky.mp4`, `W/"${hex}"`);
+    expect(same.statusCode).toBe(304);
+    expect(same.body).toBe("");
+    expect(same.headers.etag).toBe(`W/"${hex}"`);
+    expect(same.headers["cache-control"]).toBe("private, no-cache");
+    for (const part of ["poster", "peaks", "sheet"]) {
+      const res = await get(`${EPISODE}/media/assets/sky.mp4?part=${part}`);
+      expect(res.statusCode).toBe(200);
+      expect(res.headers.etag).toBe(`W/"${hex}-${part}"`);
+      expect(res.headers["cache-control"]).toBe("private, no-cache");
+      expect((await ask(`${EPISODE}/media/assets/sky.mp4?part=${part}`, `"other", W/"${hex}-${part}"`)).statusCode).toBe(304);
+      // Another part's tag is not this part's.
+      expect((await ask(`${EPISODE}/media/assets/sky.mp4?part=${part}`, `W/"${hex}"`)).statusCode).toBe(200);
+    }
+    expect(measures.started).toBe(2); // the film, its sheet
+    // The kept measure gone: a tag the client holds starts the measure again before it is answered.
+    await rm(join(store(), hex), { recursive: true });
+    expect((await ask(`${EPISODE}/media/assets/sky.mp4`, `W/"${hex}"`)).statusCode).toBe(304);
+    expect(measures.started).toBe(3);
+    expect(await kept()).toEqual([hex]);
+    // A text is tagged too, and nothing of it is kept.
+    const text = await get(`${EPISODE}/media/assets/notes.txt`);
+    expect((await ask(`${EPISODE}/media/assets/notes.txt`, text.headers.etag as string)).statusCode).toBe(304);
+    expect(measures.started).toBe(3);
+  });
+
   it("measures a file at the level it is asked of, and a film's unit as an episode", async () => {
     await mkdir(join(root, "acme", "series", "s1", "music"), { recursive: true });
     ffmpeg("-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=1", join(root, "acme", "series", "s1", "music", "bed.wav"));

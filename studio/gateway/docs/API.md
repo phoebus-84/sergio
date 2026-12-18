@@ -725,6 +725,13 @@ are the same route with `?part=`, fetched with the same credential:
 | `sheet` | A film's contact sheet (JPEG), as footage has: made at its first ask, then kept |
 | `peaks` | `MediaPeaks`: `{ window, peaks: [[low, high], …] }`, the lowest and highest sample of the channels' mix per `window` seconds, as an edited recording's `.peaks.json`. 10 ms, wider for a sound longer than 10 000 windows (100 s), so no answer holds more than 10 000 pairs |
 
+The answer and each part carry an `ETag` made of the file's hash and the
+part (`W/"<hex>"`, `W/"<hex>-poster"`), weak since a measure made again holds
+the same values at another time, and `Cache-Control: private, no-cache`: a
+client may keep them, and asks with `If-None-Match` whether they still hold.
+A tag that does is answered `304`, from the kept measure, measuring nothing
+while it stands.
+
 A part is listed only when its file was made and holds something. A part a
 file does not have is `404 NOT_FOUND` with `details: { path, part }`, and so
 is one cleaned away between its measure and its read. A kept measure whose

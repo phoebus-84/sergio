@@ -173,8 +173,8 @@ export class MediaMeasures {
    * holding them is named. `signal` is the asker's: when every asker has
    * gone, the measure is ended.
    */
-  async measure(file: string, store: string, options: { media?: boolean; signal?: AbortSignal } = {}): Promise<{ measure: KeptMeasure; dir: string }> {
-    const hex = await this.hashOf(file, options.signal);
+  async measure(file: string, store: string, options: { media?: boolean; signal?: AbortSignal; hash?: string } = {}): Promise<{ measure: KeptMeasure; dir: string }> {
+    const hex = options.hash ?? (await this.hashOf(file, options.signal));
     const dir = path.join(store, hex);
     if (options.media === false) return { measure: other(`sha256:${hex}`, (await fs.stat(file)).size, "not a media file"), dir };
     const kept = await readKept(dir);

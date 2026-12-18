@@ -50,6 +50,17 @@ function refuseHidden(reply: FastifyReply, filePath: string): FastifyReply {
   return refuse(reply, 404, ErrorCode.NOT_FOUND, `No such file: ${filePath}`, { path: filePath });
 }
 
+/**
+ * Whether an `If-None-Match` names `tag`, compared weakly as RFC 9110 says
+ * for it: the tags are weak, since a measure made again holds the same
+ * values with another time.
+ */
+function tagged(header: string | string[] | undefined, tag: string): boolean {
+  if (header === undefined) return false;
+  const bare = (value: string) => value.trim().replace(/^W\//, "");
+  return [header].flat().join(",").split(",").some((value) => value.trim() === "*" || bare(value) === bare(tag));
+}
+
 /** The level's route as the request named it, each name encoded: where the answer's addresses start. */
 function levelUrl(params: LevelParams): string {
   const e = encodeURIComponent;
@@ -154,14 +165,25 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
         // Kept under the cache folder's real place: what lies under it is then never followed through a link.
         const realStore = await realPathOf(store);
         await fs.mkdir(realStore, { recursive: true });
-        const { measure, dir } = await measures.measure(place.real, realStore, { media: !isTextFile(place.real), signal });
-        if (!part) return reply.send(answerOf(params, filePath, measure));
+        const media = !isTextFile(place.real);
+        const hex = await measures.hashOf(place.real, signal);
+        // Tagged by the file's hash, and the part: a client keeps it, and asks whether it still holds.
+        const tag = `W/"${hex}${part ? `-${part}` : ""}"`;
+        const unchanged = () => reply.code(304).header("ETag", tag).header("Cache-Control", "private, no-cache").send();
+        const asked = tagged(request.headers["if-none-match"], tag);
+        // Read from what is kept, which measures nothing while it stands: a tag is answered only of a measure that is there.
+        const { measure, dir } = await measures.measure(place.real, realStore, { media, signal, hash: hex });
+        if (!part) {
+          if (asked) return unchanged();
+          return reply.header("ETag", tag).header("Cache-Control", "private, no-cache").send(answerOf(params, filePath, measure));
+        }
 
         let file: string | null = null;
         if (part === "poster" && measure.poster) file = keptFile(dir, "poster");
         if (part === "peaks" && measure.peaks) file = keptFile(dir, "peaks");
         if (part === "sheet" && measure.kind === "film" && measure.durationSeconds) file = await measures.sheet(place.real, dir, measure, signal);
         if (!file) return refuse(reply, 404, ErrorCode.NOT_FOUND, `${filePath} has no ${part}: ${measure.kind === "other" ? "it is not media" : measure.kind === "film" && part === "sheet" ? "FFmpeg made none" : `it is a ${measure.kind}${part === "poster" ? " FFmpeg made no still of" : ""}`}`, { path: filePath, part });
+        if (asked) return unchanged();
         // Opened before the answer starts: a part cleaned away meanwhile is
         // refused in the one shape, never a stream that fails after its headers.
         let opened: fs.FileHandle | undefined;
@@ -176,7 +198,8 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
         return reply
           .header("Content-Type", part === "peaks" ? "application/json" : "image/jpeg")
           .header("Content-Length", size)
-          .header("ETag", `"${measure.hash.slice("sha256:".length)}-${part}"`)
+          .header("ETag", tag)
+          .header("Cache-Control", "private, no-cache")
           .send(opened.createReadStream());
       } catch (error) {
         if (error instanceof MeasureRefusal) return refuseMeasure(reply, error, filePath);
