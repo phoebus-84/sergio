@@ -99,8 +99,12 @@ export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentS
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "The query is not one this route takes.", problems(found));
     const { limit = PAGE_LIMIT.default, before, after } = query as AgentSessionQuery;
 
-    const page = await record.read(unit.ref, { limit, ...(before ? { before } : {}), ...(after ? { after } : {}) });
+    // The state is taken before the entries: what ended the turn was asked
+    // to be written before the session read idle, and a read waits for what
+    // was asked before it. Taken after, a turn could end between the two and
+    // the page say idle without the turn's end.
     const live = manager.unavailable === null ? manager.peek(unit.key) : null;
+    const page = await record.read(unit.ref, { limit, ...(before ? { before } : {}), ...(after ? { after } : {}) });
     const state: SessionState = live === null ? "none" : live.working ? "working" : "idle";
     const answer: AgentSessionPage = {
       unit: { ...unit.ref, level: unitLevel(root, unit.ref) as UnitLevel },
