@@ -237,6 +237,13 @@ describe("a manifest changed on the state it was read in (#194)", () => {
     expect(await readFile(join(bare, "scene.yaml"), "utf-8")).toBe(made);
   });
 
+  it("answers two changes sent at once on the same state with one 200 and one 409", async () => {
+    const { app, answer } = await library();
+    const read = await answer(GET, SKY, undefined, 200);
+    const both = await Promise.all(["Dusk", "Dawn"].map((notes) => app.inject({ method: "PUT", url: SKY, payload: { set: { notes }, expectedHash: read.hash } })));
+    expect(both.map((r) => r.statusCode).sort()).toEqual([200, 409]);
+  });
+
   it("refuses a body it does not take, 400 bad-input, rather than drop a state misspelt", async () => {
     const { refusal, files } = await library();
     const before = await readFile(files.sky, "utf-8");

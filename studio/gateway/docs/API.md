@@ -543,7 +543,12 @@ as `expectedHash`; when the file is no longer in that state the change is
 refused `409 revision-conflict` with `details: { expectedHash, hash }` (the
 state named, the state now), and nothing is written: read the manifest
 again and repeat the change. The state is compared on the bytes the change
-is applied to, in the same read, change and atomic rename as the write.
+is applied to, in the same read, change and atomic rename as the write. Inside
+the gateway that is one step: two changes sent at once with the same hash
+are one `200` and one `409`. The agent's tools and a person's editor write
+the same files from other processes, through no lock of the gateway's, so
+the hash narrows the window in which a change can land on one it did not
+see; it does not close it.
 
 The order of what is under a unit (`order`) is kept in that unit's own
 manifest (a scene's `shots`, a film's `sequences`), so `expectedHash` covers
