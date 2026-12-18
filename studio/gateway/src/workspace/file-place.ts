@@ -132,8 +132,9 @@ export interface RecordHit {
   path: string;
 }
 
-async function recordAtPath(level: RealLevel, target: string): Promise<EngineRecord | null> {
-  for (const where of new Set([await entryPathOf(target), await realPathOf(target)])) {
+async function recordAtPath(level: RealLevel, target: string, entryOnly = false): Promise<EngineRecord | null> {
+  const places = entryOnly ? [await entryPathOf(target)] : [await entryPathOf(target), await realPathOf(target)];
+  for (const where of new Set(places)) {
     const names = namesIn(level, where);
     const record = names && engineRecordAt(names, level.folds);
     if (record) return record;
@@ -201,7 +202,8 @@ async function treeUnder(dir: string): Promise<string[][]> {
 
 /**
  * The record a change of `target` would touch, if any: `target` itself,
- * reached through a link or not; with `tree`, a file or folder under it (a
+ * reached through a link or not (but a link itself, with `tree`, is judged by
+ * its own place: a delete or a move takes the link); with `tree`, a file or folder under it (a
  * folder deleted or moved takes what it holds), but for one whose owner is
  * in the folder too (a unit deleted or renamed whole keeps its journal as it
  * was, with it); with `to`, the same at the place a move takes it, and every
@@ -214,14 +216,17 @@ export async function recordTouched(
   options: { tree?: boolean; to?: { target: string; named: string } } = {},
 ): Promise<RecordHit | null> {
   const level = await realLevelOf(levelDir);
-  const own = await recordAtPath(level, target);
+  // A link deleted or moved is the link, never what it leads to: judged by
+  // its own place, and nothing under it is taken.
+  const isLink = options.tree ? await fs.lstat(target).then((stat) => stat.isSymbolicLink(), () => false) : false;
+  const own = await recordAtPath(level, target, isLink);
   if (own) return { record: own, path: named };
   const to = options.to;
   if (to) {
     const record = await recordAtPath(level, to.target);
     if (record) return { record, path: to.named };
   }
-  if (!options.tree) return null;
+  if (!options.tree || isLink) return null;
   const real = await realPathOf(target);
   const isFolder = await fs.lstat(real).then((stat) => stat.isDirectory(), () => false);
   if (!isFolder) return null;

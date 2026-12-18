@@ -260,6 +260,26 @@ describe("the engine's records, refused to the file routes (#264)", () => {
         expect((await res.json()).content).toBe(before.text);
       });
 
+      it("removes or moves a link to the journal, or to its folder, and never what it leads to", async () => {
+        const del = (path: string) => fetch(`${base}${prefix}/files?path=${encodeURIComponent(path)}&recursive=true`, { method: "DELETE", headers: auth() });
+        const move = (from: string, to: string) => fetch(`${base}${prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from, to }) });
+        await fs.symlink("journal", at(...EPISODE, "j"));
+        await fs.symlink("journal/events.jsonl", at(...EPISODE, "events-link.jsonl"));
+        expect((await move(`${toEpisode}j`, `${toEpisode}j2`)).status).toBe(200);
+        expect((await fs.lstat(at(...EPISODE, "j2"))).isSymbolicLink()).toBe(true);
+        expect((await del(`${toEpisode}j2`)).status).toBe(200);
+        await expect(fs.lstat(at(...EPISODE, "j2"))).rejects.toThrow();
+        expect((await move(`${toEpisode}events-link.jsonl`, `${toEpisode}renamed.jsonl`)).status).toBe(200);
+        // Writing through it is still refused.
+        await refused(await fetch(`${base}${prefix}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path: `${toEpisode}renamed.jsonl`, content: "" }) }));
+        expect((await del(`${toEpisode}renamed.jsonl`)).status).toBe(200);
+        await expect(fs.lstat(at(...EPISODE, "renamed.jsonl"))).rejects.toThrow();
+        // The journal keeps every line it had (the episode's own routes say what they did after them).
+        expect(journalState().text.startsWith(before.text)).toBe(true);
+        expect(journalState().stages).toEqual(before.stages);
+        expect((await fs.lstat(at(...EPISODE, "journal"))).isDirectory()).toBe(true);
+      });
+
       it("refuses the journal reached through a link, to its folder or to the file", async () => {
         await fs.symlink("journal", at(...EPISODE, "j"));
         await fs.symlink("journal/events.jsonl", at(...EPISODE, "events-link.jsonl"));
