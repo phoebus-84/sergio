@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { imageGenerationStatus, voiceWorkerStatus } from "../src/capability-status.js";
+import { imageGenerationStatus, videoGenerationStatus, voiceWorkerStatus } from "../src/capability-status.js";
 
 /**
  * pva_capability_status tells the truth (avg-twq, avg-07q): the voice worker
@@ -127,5 +127,16 @@ describe("imageGenerationStatus", () => {
     });
     expect(status.available).toBe(false);
     expect(status.detail).toBe("fal.ai not ready (FAL_KEY not set); openai-codex not ready (no login in Pi). Pass channel and series for the route a series uses");
+  });
+});
+
+describe("videoGenerationStatus", () => {
+  it("reports Wan beside MiniMax, each ready only with FAL_KEY", () => {
+    const ready = videoGenerationStatus(true);
+    expect(ready["video-generation"].available).toBe(true);
+    expect(ready["video-generation-flux3-max"]).toMatchObject({ available: true, detail: expect.stringContaining("pva_generate_flux3_max_video") });
+    expect(ready["video-generation-wan"]).toMatchObject({ available: true, detail: expect.stringContaining("pva_generate_wan_video") });
+    expect(videoGenerationStatus(false)["video-generation-flux3-max"]).toEqual({ available: false, detail: "FAL_KEY not set" });
+    expect(videoGenerationStatus(false)["video-generation-wan"]).toEqual({ available: false, detail: "FAL_KEY not set" });
   });
 });

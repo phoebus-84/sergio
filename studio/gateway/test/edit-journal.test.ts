@@ -230,12 +230,13 @@ describe("a file changed through the gateway is journaled in the unit whose fold
     const at = (path: string) => `${SHOT_LEVEL}${path}`;
     const FILM_LEVEL = "/api/channels/tide/series/_/episodes/_";
     const lines = (await journal("shot")).length;
-    // The shot's journal rewritten through its own level, a note made beside it, and the journal through the film's level.
+    // The shot's journal, refused to the file routes (#264), a note made beside it, and the journal through the film's level.
     const current = await app.inject({ method: "GET", url: at("/files?path=journal/events.jsonl") });
     expect(current.statusCode, current.body).toBe(200);
     const text = current.json().content as string;
     const own = await app.inject({ method: "PUT", url: at("/files"), headers: OPERATOR, payload: { path: "journal/events.jsonl", content: text, expectedRevision: current.json().revision } });
-    expect(own.statusCode, own.body).toBe(200);
+    expect(own.statusCode, own.body).toBe(403);
+    expect(own.json().error).toBe("ENGINE_RECORD");
     const note = await app.inject({ method: "POST", url: at("/files"), headers: OPERATOR, payload: { path: "journal/notes.md", content: "a note\n" } });
     expect(note.statusCode, note.body).toBe(201);
     const moved = await app.inject({ method: "POST", url: at("/move"), payload: { from: "journal/notes.md", to: "notes.md" } });
