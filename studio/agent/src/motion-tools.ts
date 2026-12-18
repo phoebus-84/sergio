@@ -38,7 +38,7 @@ import { retargetClip, type RetargetReport } from "./retarget.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_SHEET_TOOL } from "./rig-sheet-tools.js";
 import { paidCall, providerCost } from "./spend.js";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, writePlace } from "./trust-guards.js";
 
 export const RETARGET_TOOL = "pva_retarget_clip";
 export const MOTION_TOOL = "pva_generate_motion";
@@ -320,8 +320,8 @@ export function registerMotionTools(pi: ExtensionAPI): void {
       const fetched = await fetch(output.url, { signal });
       if (!fetched.ok) throw new Error(`Failed to download the motion (fal request ${result.providerRequestId}): HTTP ${fetched.status}`);
       const motionBytes = Buffer.from(await fetched.arrayBuffer());
-      mkdirSync(motionDir, { recursive: true });
-      writeFileSync(motionFull, motionBytes);
+      mkdirSync(await writePlace(LIBRARY_ROOT, dir, motionDir), { recursive: true });
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, motionFull), motionBytes);
       const seed = result.details?.["seed"] !== undefined ? Number(result.details["seed"]) : params.seed;
       const generation = {
         provider: "fal.ai", model: "Hunyuan Motion", endpointId: hunyuanMotion.endpointId, profileId: result.profileId,
@@ -330,7 +330,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
         ...(params.guidance !== undefined ? { guidance: params.guidance } : {}),
         estimatedCost: { amount: HUNYUAN_MOTION.priceUsd, currency: "USD" }, cost: result.cost,
       };
-      writeFileSync(join(motionDir, `${params.name}.provenance.json`), `${JSON.stringify({
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(motionDir, `${params.name}.provenance.json`)), `${JSON.stringify({
         version: 1, file: `${params.name}.fbx`, sha256: sha256(motionBytes), bytes: motionBytes.length, ...generation, completedAt: result.completedAt.toISOString(),
       }, null, 2)}\n`);
 

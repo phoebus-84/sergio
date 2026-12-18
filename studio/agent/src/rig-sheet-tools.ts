@@ -25,7 +25,7 @@ import { RIG_AXES, RIG_FACINGS, RIG_SHEET_LIMITS, rigSheet, type RigAxis, type R
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, RIG_SHEET_FRAMES, runBlenderAt } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, writePlace } from "./trust-guards.js";
 
 export const RIG_SHEET_TOOL = "pva_rig_sheet";
 
@@ -218,11 +218,11 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
           if (file === `${base}.poses.png` || file === `${base}.sheet.json` || (file.startsWith(clipPrefix) && file.endsWith(".sheet.png"))) rmSync(join(home, file), { force: true });
         }
         const posesFile = `${base}.poses.png`;
-        copyFileSync(join(outputDir, report.poses.sheet), join(home, posesFile));
+        copyFileSync(join(outputDir, report.poses.sheet), await writePlace(LIBRARY_ROOT, dir, join(home, posesFile)));
         const clipFiles: Record<string, string> = {};
         for (const clip of report.clips) {
           const file = `${clipPrefix}${slug(clip.name)}.sheet.png`;
-          copyFileSync(join(outputDir, clip.sheet), join(home, file));
+          copyFileSync(join(outputDir, clip.sheet), await writePlace(LIBRARY_ROOT, dir, join(home, file)));
           clipFiles[clip.name] = file;
         }
         const kept: RigSheetReport = {
@@ -234,7 +234,7 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
           }),
         };
         const sheetPath = join(home, `${base}.sheet.json`);
-        writeFileSync(sheetPath, `${JSON.stringify({
+        writeFileSync(await writePlace(LIBRARY_ROOT, dir, sheetPath), `${JSON.stringify({
           version: 1,
           rigFile: basename(rigFull),
           rigSha256,

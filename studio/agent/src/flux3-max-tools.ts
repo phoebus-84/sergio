@@ -17,7 +17,7 @@ import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { paidCall, providerCost } from "./spend.js";
-import { guardEpisodePath, readCheckedFile } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 
 export const FLUX3_MAX_TEXT_PROFILE_ID = "blackforestlabs/flux-3-max/text-to-video@v1";
 export const FLUX3_MAX_IMAGE_PROFILE_ID = "blackforestlabs/flux-3-max/image-to-video@v1";
@@ -142,7 +142,7 @@ export async function generateFlux3MaxVideo(
 
   // The name is taken before anything is spent: a second call with the same
   // name, at the same moment, is refused here instead of overwriting this one.
-  mkdirSync(videoDir, { recursive: true });
+  mkdirSync(await writePlace(libraryRoot, dir, videoDir), { recursive: true });
   try {
     closeSync(openSync(outputPath, "wx"));
   } catch (error) {
@@ -208,7 +208,7 @@ export async function generateFlux3MaxVideo(
     const download = await fetch(output.url, { signal });
     if (!download.ok) throw new Error(`Failed to download FLUX 3 Max output: HTTP ${download.status}`);
     const data = Buffer.from(await download.arrayBuffer());
-    writeFileSync(outputPath, data);
+    writeFileSync(await writePlace(libraryRoot, dir, outputPath), data);
     written = true;
 
     const provenance = {
@@ -239,7 +239,7 @@ export async function generateFlux3MaxVideo(
       outputSha256: createHash("sha256").update(data).digest("hex"),
       completedAt: result.completedAt.toISOString(),
     };
-    writeFileSync(provenancePath, JSON.stringify(provenance, null, 2), { flag: "wx" });
+    writeFileSync(await writePlace(libraryRoot, dir, provenancePath), JSON.stringify(provenance, null, 2), { flag: "wx" });
     return { outputPath, provenancePath, costUsd: result.cost?.amount ?? estimatedCost, seed, size: data.length };
   } finally {
     // No clip was written: the name is free again.

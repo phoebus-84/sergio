@@ -15,7 +15,7 @@ import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRendere
 import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machines } from "@av/machines";
 import { dirname, extname, join } from "node:path";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
-import { guardEpisodePath, readCheckedFile } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
 import {
   loadVectorAnimationSpec,
@@ -513,8 +513,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           ...(params.key ? { key: params.key } : {}), ...(params.mode ? { mode: params.mode as "major" | "minor" } : {}),
         });
         const dir = dirname(guard.resolved!);
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(guard.resolved!, wav);
+        mkdirSync(await writePlace(LIBRARY_ROOT, where(params).dir, dir), { recursive: true });
+        writeFileSync(await writePlace(LIBRARY_ROOT, where(params).dir, guard.resolved!), wav);
         const receipt = {
           generator: "studio-procedural-sound@1",
           kind: params.kind,
@@ -526,7 +526,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           wavSha256: createHash("sha256").update(wav).digest("hex"),
           createdAt: new Date().toISOString(),
         };
-        writeFileSync(join(dir, `${params.soundId}.sound.json`), `${JSON.stringify(receipt, null, 2)}\n`);
+        writeFileSync(await writePlace(LIBRARY_ROOT, where(params).dir, join(dir, `${params.soundId}.sound.json`)), `${JSON.stringify(receipt, null, 2)}\n`);
         // Two files for one asset id stop the compile (ambiguous-asset): say which to remove.
         const twins = readdirSync(dir).filter((name) =>
           name !== `${params.soundId}.wav` && name.toLowerCase().startsWith(`${params.soundId.toLowerCase()}.`) &&
@@ -593,7 +593,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       throw new Error(`image generation with fal is paid, and a source has no budget: set image.provider: openai-codex in the channel's pipeline.yaml, fetch an archive picture (pva_fetch_media), or generate it in an episode`);
     }
     const imgDir = join(dir, "assets", "images");
-    mkdirSync(imgDir, { recursive: true });
+    mkdirSync(await writePlace(LIBRARY_ROOT, dir, imgDir), { recursive: true });
     const referenceImages: CodexReferenceImage[] = [];
     for (const relativePath of params.referenceImagePaths ?? []) {
       const guard = await guardWorkspacePath(LIBRARY_ROOT, where(params), relativePath,
@@ -645,12 +645,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           })();
 
     const fileName = `${params.sceneId}.${result.extension}`;
-    const outPath = join(imgDir, fileName);
+    const outPath = await writePlace(LIBRARY_ROOT, dir, join(imgDir, fileName));
     if (params.outputWidth !== undefined && params.outputHeight !== undefined) {
       const sourceDir = join(imgDir, "source");
-      mkdirSync(sourceDir, { recursive: true });
+      mkdirSync(await writePlace(LIBRARY_ROOT, dir, sourceDir), { recursive: true });
       const sourcePath = join(sourceDir, fileName);
-      writeFileSync(sourcePath, result.data);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, sourcePath), result.data);
       // Asynchronous: images drawn at once must not wait on each other's ffmpeg.
       const normalized = await runProcess("ffmpeg", [
         "-y",
@@ -663,7 +663,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         throw new Error(`Image normalization failed: ${(normalized.stderr || normalized.stdout).trim().slice(-1000)}`);
       }
     } else {
-      writeFileSync(outPath, result.data);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, outPath), result.data);
     }
 
     const outputSize = statSync(outPath).size;
@@ -911,11 +911,11 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const data = Buffer.from(await download.arrayBuffer());
 
         const videoDir = join(dir, "assets", "video");
-        mkdirSync(videoDir, { recursive: true });
+        mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
         const outputPath = join(videoDir, `${params.shotId}.mp4`);
         const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
-        writeFileSync(outputPath, data);
-        writeFileSync(provenancePath, JSON.stringify({
+        writeFileSync(await writePlace(LIBRARY_ROOT, dir, outputPath), data);
+        writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), JSON.stringify({
           version: 1,
           provider: "fal.ai",
           profileId: result.profileId,
@@ -996,13 +996,13 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
         const animationDir = join(dir, "assets", "animation");
         const artifactsDir = join(dir, "artifacts");
-        mkdirSync(animationDir, { recursive: true });
-        mkdirSync(artifactsDir, { recursive: true });
+        mkdirSync(await writePlace(LIBRARY_ROOT, dir, animationDir), { recursive: true });
+        mkdirSync(await writePlace(LIBRARY_ROOT, dir, artifactsDir), { recursive: true });
         const concatPath = join(artifactsDir, "minimax-concat.txt");
         const quoteForConcat = (value: string) => value.replace(/'/g, "'\\''");
-        writeFileSync(concatPath, resolvedClips.map((clip) => `file '${quoteForConcat(clip)}'`).join("\n") + "\n");
+        writeFileSync(await writePlace(LIBRARY_ROOT, dir, concatPath), resolvedClips.map((clip) => `file '${quoteForConcat(clip)}'`).join("\n") + "\n");
 
-        const outputPath = join(animationDir, outputName);
+        const outputPath = await writePlace(LIBRARY_ROOT, dir, join(animationDir, outputName));
         const ffmpeg = spawnSync("ffmpeg", [
           "-y",
           "-f", "concat",
@@ -1270,8 +1270,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         if (clone) {
           if (params.instruct) throw new Error("a clone voice takes no instruct: its manner is the reference's");
           const c = await synthesizeWithClone(clone[1]!, params.text, params.language, params.seed, sampling);
-          mkdirSync(narrationDir, { recursive: true });
-          copyFileSync(c.wav_path, destPath);
+          mkdirSync(await writePlace(LIBRARY_ROOT, dir, narrationDir), { recursive: true });
+          copyFileSync(c.wav_path, await writePlace(LIBRARY_ROOT, dir, destPath));
           const wavSha256 = createHash("sha256").update(readFileSync(destPath)).digest("hex");
           if (wavSha256 !== c.wav_sha256) throw new Error("the clone's WAV changed between the worker and the workspace");
           const receipt = {
@@ -1293,7 +1293,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             createdAt: c.created_at ?? new Date().toISOString(),
             ...(c.warning ? { warning: c.warning } : {}),
           };
-          writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+          writeFileSync(await writePlace(LIBRARY_ROOT, dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
           return {
             content: [{ type: "text" as const, text: `✅ ${params.sceneId} — ${c.duration_seconds.toFixed(1)}s, clone voice ${c.voice_id} (${receipt.language}) → ${destPath}; receipt ${receiptPath}${c.warning ? ` ⚠️ ${c.warning}` : ""}` }],
             details: { audioPath: destPath, durationSec: c.duration_seconds, receiptPath, receipt },
@@ -1302,8 +1302,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const result = await synthesizeSpeech(params.text, voice, params.speed ?? 1.0, params.instruct, params.language, sampling, params.seed);
 
         // Copy audio to the workspace's artifacts/narration/
-        mkdirSync(narrationDir, { recursive: true });
-        copyFileSync(result.audioPath, destPath);
+        mkdirSync(await writePlace(LIBRARY_ROOT, dir, narrationDir), { recursive: true });
+        copyFileSync(result.audioPath, await writePlace(LIBRARY_ROOT, dir, destPath));
         // The receipt: which job, model and speaker made this WAV, beside it (avg-vzb).
         const r = result.result;
         const receipt = {
@@ -1325,7 +1325,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           durationSeconds: result.durationSec,
           createdAt: r.completed_at ?? r.created_at ?? new Date().toISOString(),
         };
-        writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+        writeFileSync(await writePlace(LIBRARY_ROOT, dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
 
         return {
           content: [{

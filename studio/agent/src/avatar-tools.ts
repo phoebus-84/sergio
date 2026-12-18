@@ -45,7 +45,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
-import { guardEpisodePath, readCheckedFile } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { paidCall, providerCost } from "./spend.js";
 
@@ -375,8 +375,8 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       if (!download.ok) throw new Error(`Failed to download the avatar clip (fal request ${result.providerRequestId}): HTTP ${download.status}`);
       const data = Buffer.from(await download.arrayBuffer());
 
-      mkdirSync(videoDir, { recursive: true });
-      writeFileSync(outputPath, data);
+      mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, outputPath), data);
       const provenance = {
         version: 1,
         provider: "fal.ai",
@@ -404,7 +404,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         outputSha256: createHash("sha256").update(data).digest("hex"),
         completedAt: result.completedAt.toISOString(),
       };
-      writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify(provenance, null, 2)}\n`);
 
       return {
         content: [{

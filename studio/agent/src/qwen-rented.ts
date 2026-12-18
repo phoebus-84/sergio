@@ -30,6 +30,7 @@ import { finished } from "node:stream/promises";
 import { fingerprint, readEstimates, type Machine } from "@av/machines";
 import { checkVoiceConsent } from "./comfyui-speech.js";
 import { estimateLine, estimateRented, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
+import { writePlace } from "./trust-guards.js";
 
 export const QWEN_RENTED_PROVIDER = "qwen";
 /** The job type of the executor estimates this is measured as: one second of speech. */
@@ -283,7 +284,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
       const spoken = await session.exec(session.destination, `~/qwen-venv/bin/python ${REMOTE_DIR}/qwen_tts_batch.py`, { stdin: JSON.stringify(request), onStderrLine: log, signal: session.signal });
       if (spoken.code !== 0) throw new Error(`the speech runner failed on ${machine.name} (exit ${spoken.code}): ${spoken.stderr.split("\n").filter((l) => l.trim()).slice(-4).join(" | ")}`);
       const results = parseResults(spoken.stdout, checked.map((c) => c.line.sceneId));
-      mkdirSync(narrationDir, { recursive: true });
+      mkdirSync(await writePlace(o.libraryRoot, o.dir, narrationDir), { recursive: true });
       const rented = {
         machine: machine.name, provider: machine.provision!.provider, type: session.lease.type, ...(session.lease.region ? { region: session.lease.region } : {}),
         lease: session.lease.id, pricePerHour: session.lease.pricePerHour, ledger: o.unit ? `${o.unit.channel}/${o.unit.series}/${o.unit.episode}` : "library",
@@ -296,7 +297,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
         const file = results.files.find((f) => f.name === c.line.sceneId)!;
         const part = join(narrationDir, `${c.line.sceneId}.wav.${batchId}.part`);
         parts.set(c.line.sceneId, part);
-        const sink = createWriteStream(part);
+        const sink = createWriteStream(await writePlace(o.libraryRoot, o.dir, part));
         const got = await session.exec(session.destination, `cat ${remoteOut}/${c.line.sceneId}.wav`, { stdout: sink, signal: session.signal });
         if (!sink.writableFinished) await finished(sink).catch(() => undefined);
         if (got.code !== 0) {
@@ -322,7 +323,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
       for (const c of checked) {
         const file = results.files.find((f) => f.name === c.line.sceneId)!;
         const audioPath = join(narrationDir, `${c.line.sceneId}.wav`);
-        renameSync(parts.get(c.line.sceneId)!, audioPath);
+        renameSync(parts.get(c.line.sceneId)!, await writePlace(o.libraryRoot, o.dir, audioPath));
         const model = results.models[c.mode]!;
         const receipt: Record<string, unknown> = {
           provider: QWEN_RENTED_PROVIDER,
@@ -343,7 +344,7 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
           createdAt: new Date().toISOString(),
         };
         const receiptPath = join(narrationDir, `${c.line.sceneId}.synthesis.json`);
-        writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+        writeFileSync(await writePlace(o.libraryRoot, o.dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
         takes.push({ sceneId: c.line.sceneId, audioPath, receiptPath, durationSeconds: file.seconds, receipt });
         log(`${c.line.sceneId}: ${file.seconds.toFixed(1)} s → artifacts/narration/${c.line.sceneId}.wav`);
       }

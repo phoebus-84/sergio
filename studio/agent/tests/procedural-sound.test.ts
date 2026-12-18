@@ -127,6 +127,20 @@ describe("pva_synthesize_sound", () => {
     expect(result.content[0].text).toContain("sm-rain.mp3");
   });
 
+  it("writes no receipt through a link out placed at its name (#280)", async () => {
+    const { mkdirSync, readdirSync, symlinkSync } = await import("node:fs");
+    const outside = mkdtempSync(join(tmpdir(), "pva-sound-outside-"));
+    try {
+      mkdirSync(sounds(), { recursive: true });
+      symlinkSync(join(outside, "receipt.json"), join(sounds(), "sm-sea.sound.json"));
+      const result = await tool({ soundId: "sm-sea", kind: "sea", durationSeconds: 1 });
+      expect(result.isError).toBe(true);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a sound id that is not a plain name, and writes nothing", async () => {
     const result = await tool({ soundId: "../x", kind: "sea", durationSeconds: 1 });
     expect(result.isError).toBe(true);

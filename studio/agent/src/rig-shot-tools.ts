@@ -31,6 +31,7 @@ import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLi
 import { APPROVED_USD_PARAM } from "./rented.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { CLIP_NAME, resolveRig } from "./rig-source.js";
+import { writePlace } from "./trust-guards.js";
 import { rigShotFrames } from "./shot-frames.js";
 import { directionOf, faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
 
@@ -128,15 +129,15 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
           ...(frames !== undefined ? { frames, approvedUsd: params.approvedUsd } : {}),
         });
-        mkdirSync(videoDir, { recursive: true });
-        copyFileSync(mediaPath, videoFull);
+        mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
+        copyFileSync(mediaPath, await writePlace(LIBRARY_ROOT, dir, videoFull));
         const bytes = readFileSync(videoFull);
         const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
         // The take, as long as the shot, beside it; and how the mouth followed it.
         const speech = line ? `${params.shotId}.speech.wav` : null;
         if (line) await speechTrack([{ audio: line.built.audio, at: 0 }], report.seconds, join(videoDir, speech!), signal);
         const sync = line && report.face ? syncOf(line, report.face.areas, report.fps, 0) : null;
-        writeFileSync(provenancePath, `${JSON.stringify({
+        writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify({
           version: 1, tool: RIG_SHOT_TOOL, file: `${params.shotId}.mp4`, sha256: sha256(bytes), bytes: bytes.length,
           ...(cast ? { cast } : {}),
           rig: rigShown, rigSha256: sha256(readFileSync(rigFull)),

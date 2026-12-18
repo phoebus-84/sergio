@@ -64,7 +64,7 @@ import { ATLAS_ENV_KEYS, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
-import { guardPath, readCheckedFile } from "./trust-guards.js";
+import { guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
 
 export const LOCATION_SET_TOOL = "pva_location_set";
 export const LOCATION_VIEWS_TOOL = "pva_location_views";
@@ -563,8 +563,8 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
   async function keep(ctx: StepContext, asset: TaskAsset, directory: string, stem: string, extension: string): Promise<FileRecord> {
     const bytes = await ctx.client().download({ ...(asset.assetId ? { assetId: asset.assetId } : {}), ...(asset.url ? { url: asset.url } : {}) }, ctx.signal);
     const named = pictureExtension(bytes) ?? extension;
-    mkdirSync(directory, { recursive: true });
-    writeFileSync(join(directory, `${stem}${named}`), bytes);
+    mkdirSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, directory), { recursive: true });
+    writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(directory, `${stem}${named}`)), bytes);
     return { file: `${stem}${named}`, sha256: sha256(bytes), bytes: bytes.byteLength };
   }
 
@@ -634,9 +634,9 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
         asked: { pictures: pictures.map((picture) => picture.sha256), size, refinePoses: params.refinePoses ?? false },
         prepare: async (client) => {
           // The set begins here: once the step is reserved, and before anything is sent, so a job taken up later finds what it was for.
-          mkdirSync(ctx.place.dir, { recursive: true });
+          mkdirSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, ctx.place.dir), { recursive: true });
           writeRecord(ctx.place, record);
-          writeFileSync(join(ctx.place.dir, "licence.json"), json(licenceOf(ctx.settings)));
+          writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(ctx.place.dir, "licence.json")), json(licenceOf(ctx.settings)));
           const assets = [];
           for (const [index, picture] of pictures.entries()) {
             ctx.say(`Uploading ${picture.file} (${index + 1}/${pictures.length})…`);
@@ -649,7 +649,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const done = await paidStep(ctx, step);
       const frames = readPosedFrames(done.run.operation.response);
       framesFor(frames, "what Atlas returned");
-      writeFileSync(join(ctx.place.dir, "posed.json"), json({ operationId: done.run.operation.id, frames }));
+      writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(ctx.place.dir, "posed.json")), json({ operationId: done.run.operation.id, frames }));
       // The depth and confidence maps: kept, so the set does not live only in the project at World Labs.
       const kept: string[] = [];
       for (const [index, frame] of frames.entries()) {
@@ -801,7 +801,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const stills: FileRecord[] = [];
       for (const [index, frame] of generated.entries()) stills.push(await keep(ctx, frame.imageAsset, viewsDir, String(index + 1).padStart(6, "0"), ".jpg"));
       const promptUsed = done.run.operation.response?.["promptUsed"];
-      writeFileSync(join(viewsDir, "views.json"), json({
+      writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(viewsDir, "views.json")), json({
         viewsId: params.viewsId, operationId: done.run.operation.id, path: kind, described, width, height, depth: withDepth,
         ...(typeof promptUsed === "string" ? { promptUsed } : {}),
         cameras: targets.map(wireCamera), stills,
@@ -973,7 +973,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const bytes = await ctx.client().download({ ...(mesh.assetId ? { assetId: mesh.assetId } : {}), ...(mesh.url ? { url: mesh.url } : {}) }, signal);
       const holds = summarizeModel(bytes);
       if (holds.format !== "glb") throw new Error(`what Atlas returned for ${done.run.operation.id} is not a binary glTF: it was paid for and is not kept as a set's mesh; read ${ctx.place.shown}/provenance/`);
-      writeFileSync(join(ctx.place.dir, `${meshId}.glb`), bytes);
+      writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(ctx.place.dir, `${meshId}.glb`)), bytes);
       const posedAt = existsSync(join(ctx.place.dir, "posed.json"))
         ? readFrames<PosedResult>(ctx.place, "posed.json").map((frame) => frame.camera?.extrinsics?.position ?? [])
         : [];

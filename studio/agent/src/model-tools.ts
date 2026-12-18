@@ -36,7 +36,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
-import { guardEpisodePath, readCheckedFile } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { paidCall, providerCost } from "./spend.js";
 import { IDENTITY, multiply, nodeMatrix, readGlb, type GltfDocument, type Mat4 } from "./glb.js";
@@ -351,12 +351,12 @@ export function registerModelTools(pi: ExtensionAPI): void {
       const extension = summary.format === "glb" ? ".glb" : summary.format === "fbx" ? ".fbx" : [".glb", ".fbx", ".obj", ".usdz"].includes(named) ? named : ".glb";
       const modelFile = `${params.modelId}${extension}`;
 
-      mkdirSync(modelDir, { recursive: true });
+      mkdirSync(await writePlace(LIBRARY_ROOT, dir, modelDir), { recursive: true });
       // A retake may come back as another kind of file (a quad mesh is an FBX): what the name held before goes.
       for (const entry of readdirSync(modelDir)) {
         if (entry.startsWith(`${params.modelId}.`)) rmSync(join(modelDir, entry), { force: true });
       }
-      writeFileSync(join(modelDir, modelFile), data);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, modelFile)), data);
 
       // The preview render is a convenience: a model without one is still a model.
       let previewFile: string | null = null;
@@ -368,7 +368,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
             const pictureBytes = Buffer.from(await picture.arrayBuffer());
             const pictureType = pictureExtension(pictureBytes) ?? PREVIEW_EXTENSIONS[preview.contentType] ?? (extname(preview.fileName ?? "").toLowerCase() || ".webp");
             previewFile = `${params.modelId}.preview${pictureType}`;
-            writeFileSync(join(modelDir, previewFile), pictureBytes);
+            writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, previewFile)), pictureBytes);
           }
         } catch { /* no preview */ }
       }
@@ -400,7 +400,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
         holds: summary,
         completedAt: result.completedAt.toISOString(),
       };
-      writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify(provenance, null, 2)}\n`);
 
       return {
         content: [{

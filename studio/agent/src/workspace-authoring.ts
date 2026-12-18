@@ -28,6 +28,7 @@ import {
   EPISODES_CONTAINER,
 } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
+import { writePlace } from "./trust-guards.js";
 
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
@@ -106,9 +107,9 @@ async function writeExclusive(
   result: WorkspaceCreateResult,
 ): Promise<void> {
   assertContained(root, target);
-  await mkdir(path.dirname(target), { recursive: true });
+  await mkdir(await writePlace(root, root, path.dirname(target)), { recursive: true });
   try {
-    await writeFile(target, content, { encoding: "utf-8", flag: constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY });
+    await writeFile(await writePlace(root, root, target), content, { encoding: "utf-8", flag: constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY });
     result.createdFiles.push(path.relative(root, target));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -157,7 +158,7 @@ export async function createChannelWorkspace(input: CreateChannelInput, libraryR
   const root = libraryRoot ?? (await resolveConfig()).libraryRoot;
   const dir = channelPath(root, input.slug);
   assertContained(root, dir);
-  await mkdir(dir, { recursive: true });
+  await mkdir(await writePlace(root, root, dir), { recursive: true });
 
   const result: WorkspaceCreateResult = {
     kind: "channel",
@@ -182,7 +183,7 @@ export async function createChannelWorkspace(input: CreateChannelInput, libraryR
   // `series/` is created up front so an empty channel still looks like Layout 2
   // rather than like a channel whose series happen to be missing.
   for (const relative of [...CHANNEL_KNOWLEDGE, SERIES_CONTAINER]) {
-    await mkdir(path.join(dir, relative), { recursive: true });
+    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
   }
   if (input.pipelineYaml !== undefined) {
     await writeExclusive(root, path.join(dir, "pipeline.yaml"), `${input.pipelineYaml.trim()}\n`, result);
@@ -208,7 +209,7 @@ export async function createSeriesWorkspace(input: CreateSeriesInput, libraryRoo
   // channel's own knowledge folders.
   const dir = seriesPath(root, input.channel, input.slug);
   assertContained(root, dir);
-  await mkdir(dir, { recursive: true });
+  await mkdir(await writePlace(root, root, dir), { recursive: true });
 
   const result: WorkspaceCreateResult = {
     kind: "series",
@@ -233,7 +234,7 @@ export async function createSeriesWorkspace(input: CreateSeriesInput, libraryRoo
   await writeExclusive(root, path.join(dir, "visual-bible.md"), `# Visual Bible for ${input.title.trim()}\n`, result);
   // Series knowledge folders, plus the container its episodes live in.
   for (const relative of [...SERIES_KNOWLEDGE, EPISODES_CONTAINER]) {
-    await mkdir(path.join(dir, relative), { recursive: true });
+    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
   }
   if (input.pipelineYaml !== undefined) {
     await writeExclusive(root, path.join(dir, "pipeline.yaml"), `${input.pipelineYaml.trim()}\n`, result);
@@ -260,7 +261,7 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
   const dir = episodePath(root, input.channel, input.series, input.slug);
   assertContained(root, dir);
   for (const relative of ["artifacts", "assets/animation", "assets/audio", "output", "production", "reviews"]) {
-    await mkdir(path.join(dir, relative), { recursive: true });
+    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
   }
 
   const result: WorkspaceCreateResult = {
@@ -289,7 +290,7 @@ export async function createEpisodeWorkspace(input: CreateEpisodeInput, libraryR
   const now = new Date().toISOString();
   await writeExclusive(root, path.join(dir, "episode.yaml"), `# Episode ${input.slug}\nslug: ${input.slug}\ntitle: ${input.title.trim()}\ncreatedAt: ${now}\n`, result);
   for (const relative of ["source", "prompts", "assets/images", "assets/graphics", "attempts", "journal"]) {
-    await mkdir(path.join(dir, relative), { recursive: true });
+    await mkdir(await writePlace(root, root, path.join(dir, relative)), { recursive: true });
   }
   await writeExclusive(root, path.join(dir, "assets", "manifest.json"), jsonDocument({
     apiVersion: "v1alpha1",

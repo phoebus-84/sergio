@@ -29,7 +29,7 @@ import { FACINGS, readGlb, type Facing } from "./glb.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_STRAIN_MARKS } from "./rig-sheet-tools.js";
 import { applyStand, standFigure, type Stand } from "./stand.js";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, writePlace } from "./trust-guards.js";
 
 export const RELEASE_TOOL = "pva_release_model";
 
@@ -181,7 +181,7 @@ async function releaseFace(
 
   const work = join(formDir, `.${releaseId}.making-${process.pid}`);
   rmSync(work, { recursive: true, force: true });
-  mkdirSync(work, { recursive: true });
+  mkdirSync(await writePlace(libraryRoot, found.dir, work), { recursive: true });
   const files: ReleasedForm["files"] = [];
   const keep = (file: string, to: string) => {
     mkdirSync(dirname(join(work, to)), { recursive: true });
@@ -195,7 +195,7 @@ async function releaseFace(
     const faced = keepFace(face, keep);
     const record: ReleasedForm = { ...sourceRecord, face: faced, files, madeAt: new Date().toISOString() };
     writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
-    renameSync(work, folder);
+    renameSync(work, await writePlace(libraryRoot, found.dir, folder));
     let recorded;
     try {
       updateCharacter(libraryRoot, found.owner, id, { form: { id: formId, can: canWithFace(form.can ?? {}, face) } });
@@ -366,7 +366,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       // ── Assemble the release beside where it will stand, then put it there ──
       const work = join(formDir, `.${releaseId}.making-${process.pid}`);
       rmSync(work, { recursive: true, force: true });
-      mkdirSync(work, { recursive: true });
+      mkdirSync(await writePlace(LIBRARY_ROOT, found.dir, work), { recursive: true });
       const files: ReleasedForm["files"] = [];
       const makers: FormMaker[] = [];
       const keep = (from: string, to: string, content?: Uint8Array): void => {
@@ -470,7 +470,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         };
         writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
 
-        renameSync(work, folder);
+        renameSync(work, await writePlace(LIBRARY_ROOT, found.dir, folder));
         let recorded;
         try {
           const plainCan = { ...(existing?.can ?? {}), actions: clips.map((clip) => clip.name), views: VIEWS };

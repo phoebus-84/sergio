@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { guardEpisodePath, guardPath, readCheckedFile, type ReadCheckedOptions, type TrustCheck } from "../src/trust-guards.js";
+import { guardEpisodePath, guardPath, readCheckedFile, writePlace, type ReadCheckedOptions, type TrustCheck } from "../src/trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "../src/workspace-target.js";
 
 const CHANNEL = "chan";
@@ -273,4 +273,23 @@ describe("readCheckedFile, when a link is swapped in between the check and the r
     expect(outsideReads).toBe(0);
     expect(inside).toBeGreaterThan(0);
   }, 20_000);
+});
+
+describe("writePlace: a file a tool names itself, guarded right before it is written", () => {
+  it("gives the place of a file of the unit, and refuses one a link leads out", async () => {
+    const unit = episodeDir();
+    mkdirSync(join(unit, "assets", "video"), { recursive: true });
+    expect(await writePlace(root, unit, join(unit, "assets", "video", "a.mp4"))).toBe(join(unit, "assets", "video", "a.mp4"));
+    symlinkSync(join(outside, "a.provenance.json"), join(unit, "assets", "video", "a.provenance.json"));
+    await expect(writePlace(root, unit, join(unit, "assets", "video", "a.provenance.json"))).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
+    symlinkSync(outside, join(unit, "assets", "away"), "dir");
+    await expect(writePlace(root, unit, join(unit, "assets", "away", "new", "b.mp4"))).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
+    await expect(writePlace(root, unit, join(outside, "c.mp4"))).rejects.toThrow();
+  });
+
+  it("refuses any file of a unit whose own folder is a link out of the library", async () => {
+    mkdirSync(join(root, CHANNEL, "series", SERIES, "episodes"), { recursive: true });
+    symlinkSync(outside, episodeDir(), "dir");
+    await expect(writePlace(root, episodeDir(), join(episodeDir(), "a.mp4"))).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
+  });
 });

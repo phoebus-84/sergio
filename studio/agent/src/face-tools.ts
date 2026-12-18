@@ -26,6 +26,7 @@ import { faceTrack, parseFeels, parseLooks, type FaceTrack } from "@av/face";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { validateFaceTimeline } from "@studio/contracts/src/face-timeline.mjs";
+import { writePlace } from "./trust-guards.js";
 
 export const FACE_TIMELINE_TOOL = "pva_face_timeline";
 export const MAKE_FACE_TOOL = "pva_make_face";
@@ -236,11 +237,11 @@ export function registerFaceTools(pi: ExtensionAPI): void {
         const root = join(dir, "artifacts", "face");
         const name = freeName(root, params.role ?? basename(rig.rigFull).replace(/\.glb$/i, ""));
         const kept = join(root, name);
-        mkdirSync(kept, { recursive: true });
-        for (const file of FACE_FILES) copyFileSync(join(made.outputDir, made.report.face, file), join(kept, file));
-        copyFileSync(join(made.outputDir, made.report.sheet), join(kept, "sheet.png"));
+        mkdirSync(await writePlace(LIBRARY_ROOT, dir, kept), { recursive: true });
+        for (const file of FACE_FILES) copyFileSync(join(made.outputDir, made.report.face, file), await writePlace(LIBRARY_ROOT, dir, join(kept, file)));
+        copyFileSync(join(made.outputDir, made.report.sheet), await writePlace(LIBRARY_ROOT, dir, join(kept, "sheet.png")));
         const sheet = { ...made.report, rig: rig.rigShown, ...(rig.cast ? { cast: rig.cast } : {}), face: ".", sheet: "sheet.png" };
-        writeFileSync(join(kept, "sheet.json"), JSON.stringify(sheet, null, 2) + "\n");
+        writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(kept, "sheet.json")), JSON.stringify(sheet, null, 2) + "\n");
         const shown = `artifacts/face/${name}`;
         return {
           content: [{ type: "text" as const, text: [describeFaceSheet(made.report, shown), ...placeLines(where, made.machine)].join("\n") }],

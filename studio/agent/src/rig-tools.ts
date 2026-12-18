@@ -43,7 +43,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
-import { guardEpisodePath, readCheckedFile } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { paidCall, providerCost } from "./spend.js";
 import { FACINGS, turnToFaceZ, type Facing } from "./glb.js";
 import { describeRigExam, examineRig, type RigExam } from "./rig-exam.js";
@@ -353,12 +353,12 @@ export function registerRigTools(pi: ExtensionAPI): void {
       const rigKind = modelExtension(rigBytes) ?? ([".glb", ".fbx"].includes(extname(rigOutput.fileName ?? "").toLowerCase()) ? extname(rigOutput.fileName!).toLowerCase() : ".glb");
       const rigFile = `${params.rigId}${rigKind}`;
 
-      mkdirSync(modelDir, { recursive: true });
+      mkdirSync(await writePlace(LIBRARY_ROOT, dir, modelDir), { recursive: true });
       // A second attempt may come back with other files: what the name held before goes.
       for (const entry of readdirSync(modelDir)) {
         if (entry.startsWith(`${params.rigId}.`)) rmSync(join(modelDir, entry), { force: true });
       }
-      writeFileSync(join(modelDir, rigFile), rigBytes);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, rigFile)), rigBytes);
       const files: { role: string; file: string; sha256: string; bytes: number }[] = [
         { role: "rig", file: rigFile, sha256: createHash("sha256").update(rigBytes).digest("hex"), bytes: rigBytes.length },
       ];
@@ -377,7 +377,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
             : output.role === "rig-fbx" ? `${params.rigId}.fbx`
             : null;
           if (!file || file === rigFile) continue;
-          writeFileSync(join(modelDir, file), bytes);
+          writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, file)), bytes);
           files.push({ role: output.role, file, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length });
           if (clip) clips.push({ name: clip, file, exam: examineRig(bytes) });
         } catch {
@@ -411,7 +411,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
         clips: clips.map((clip) => ({ name: clip.name, file: clip.file, clips: clip.exam.clips, findings: clip.exam.findings })),
         completedAt: result.completedAt.toISOString(),
       };
-      writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify(provenance, null, 2)}\n`);
 
       const clipLines = clips.map((clip) => {
         const inside = clip.exam.clips.find((one) => !one.still) ?? clip.exam.clips[0];

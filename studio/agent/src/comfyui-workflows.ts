@@ -45,7 +45,7 @@ import {
   comfyUiConfig, comfyUiEndpoint, comfyUiEndpointOn, COMFYUI_CONFIG_RELATIVE, COMFYUI_NOT_CONFIGURED, describeEndpoint, onServer, serverOf, type ComfyUiEndpoint,
 } from "./comfyui-speech.js";
 import { guardWorkspacePath, workspaceOf, WORKSPACE_PARAMS, type Workspace } from "./workspace-target.js";
-import { readCheckedFile } from "./trust-guards.js";
+import { readCheckedFile, writePlace } from "./trust-guards.js";
 import { findMachine, LOCAL } from "@av/machines";
 import { runComfyUiBatchRented, rentedSummaryLine } from "./comfyui-rented.js";
 import { chooseExecutor } from "./executors.js";
@@ -420,7 +420,7 @@ export async function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, o
     const placed = await guardWorkspacePath(r.libraryRoot, r.ws, path);
     if (!placed.allowed) throw new Error(`${path}: ${placed.reason ?? "rejected"}`);
     const absolute = placed.resolved!;
-    mkdirSync(dirname(absolute), { recursive: true });
+    mkdirSync(await writePlace(r.libraryRoot, r.ws.dir, dirname(absolute)), { recursive: true });
     writeFileSync(`${absolute}.tmp`, output.bytes, { flag: "wx" });
     renameSync(`${absolute}.tmp`, absolute);
     const durationSeconds = output.role === "image" ? null : mediaSeconds(absolute);
@@ -433,7 +433,7 @@ export async function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, o
       },
     };
     const receiptPath = `${path}${RECEIPT_SUFFIX}`;
-    writeFileSync(`${absolute}${RECEIPT_SUFFIX}`, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
+    writeFileSync(await writePlace(r.libraryRoot, r.ws.dir, `${absolute}${RECEIPT_SUFFIX}`), `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
     written.push({ path, receiptPath, role: output.role, bytes: output.bytes.length, durationSeconds });
   }
 

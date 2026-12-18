@@ -219,6 +219,24 @@ export async function readCheckedFile(root: string, resolved: string, options: R
 }
 
 /**
+ * Where to write `target`, a file or folder of the unit at `unitDir` (itself
+ * in the library at `libraryRoot`): the guard's place for it, asked right
+ * before the write. Throws the guard's refusal (a PathRefused with its code)
+ * when the target's real place is outside the unit, or the unit's outside the
+ * library. For a tool that builds its own output paths: every file it writes
+ * goes through here, not only the folder (#280).
+ */
+export async function writePlace(libraryRoot: string, unitDir: string, target: string): Promise<string> {
+  const unitRelative = path.relative(path.resolve(libraryRoot), path.resolve(unitDir));
+  // A unit that is the root itself (a caller that knows only the unit) is checked against itself alone.
+  const unit = unitRelative === "" ? { allowed: true } as TrustCheck : await guardPath(libraryRoot, unitRelative);
+  if (!unit.allowed) throw new PathRefused(unit.reason ?? `the unit ${unitDir} is outside the library`, unit.code ?? PATH_LINK_ESCAPE);
+  const check = await guardPath(unitDir, path.relative(path.resolve(unitDir), path.resolve(target)), "its unit");
+  if (!check.allowed) throw new PathRefused(check.reason ?? `${target} is outside its unit`, check.code ?? PATH_LINK_ESCAPE);
+  return check.resolved!;
+}
+
+/**
  * Validate that a candidate path is within the episode directory.
  *
  * Containment is checked against the episode, not the library. Checking the
