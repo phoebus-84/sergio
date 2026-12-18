@@ -293,3 +293,39 @@ describe("writePlace: a file a tool names itself, guarded right before it is wri
     await expect(writePlace(root, episodeDir(), join(episodeDir(), "a.mp4"))).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
   });
 });
+
+/** Whether the disk the temporary folder is on folds case (macOS's and Windows' usually do; Linux's do not). */
+const foldsCase = (() => {
+  const probe = mkdtempSync(join(tmpdir(), "pva-case-"));
+  try {
+    writeFileSync(join(probe, "Probe"), "");
+    return existsSync(join(probe, "probe"));
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
+// Run only where the disk folds case: every tool passes through these guards, so a false refusal there would stop everything.
+describe.skipIf(!foldsCase)("on a disk that folds case", () => {
+  let unit: string;
+  beforeEach(() => {
+    unit = episodeDir();
+    mkdirSync(join(unit, "assets", "Crops"), { recursive: true });
+    writeFileSync(join(unit, "assets", "Crops", "Fuoco.png"), "png");
+  });
+
+  it("allows a path spelled in another case than on disk, and gives back a place that reads", async () => {
+    const check = await guardEpisodePath(root, CHANNEL, SERIES, EPISODE, "assets/crops/FUOCO.png");
+    expect(check.allowed, check.reason).toBe(true);
+    expect(readFileSync(check.resolved!, "utf-8")).toBe("png");
+    expect((await readCheckedFile(unit, check.resolved!)).toString()).toBe("png");
+    const viaLibrary = await guardPath(root, join(CHANNEL.toUpperCase(), "series", SERIES, "episodes", EPISODE, "assets", "CROPS", "fuoco.png"));
+    expect(viaLibrary.allowed, viaLibrary.reason).toBe(true);
+  });
+
+  it("refuses a link out spelled in another case", async () => {
+    symlinkSync(outside, join(unit, "assets", "Away"), "dir");
+    expect(await guardEpisodePath(root, CHANNEL, SERIES, EPISODE, "assets/AWAY/secret.png")).toMatchObject({ allowed: false, code: "PATH_LINK_ESCAPE" });
+    expect(await guardEpisodePath(root, CHANNEL, SERIES, EPISODE, "assets/away/new.png")).toMatchObject({ allowed: false, code: "PATH_LINK_ESCAPE" });
+  });
+});
