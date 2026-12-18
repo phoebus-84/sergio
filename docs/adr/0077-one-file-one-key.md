@@ -73,3 +73,7 @@ file had several names, and the gateway decided by the name:
   removes it.
 - Case folding is tested by the function that decides it, with both answers;
   this repository's machines keep case, so no test runs on a disk that folds.
+- Known limit: whether case folds is decided once per level's folder, by its
+  ASCII letters. A unit reached through a link onto a volume that folds case
+  otherwise than the level's folder is not told apart: its files are keyed as
+  the level's file system would key them.

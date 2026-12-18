@@ -157,6 +157,10 @@ describe("the engine's records, refused to the file routes (#264)", () => {
       };
       expect(await probeCaseFolding("/lib/acme", disk(["Notes.md"], true))).toBe(true);
       expect(await probeCaseFolding("/lib/acme", disk(["Notes.md"], false))).toBe(false);
+      // A name whose other case is not one letter for one (ß, SS) tells nothing: one with an ASCII letter does.
+      expect(await probeCaseFolding("/lib/acme", disk(["ß", "Notes.md"], true))).toBe(true);
+      expect(await probeCaseFolding("/lib/acme", disk(["ß", "Notes.md"], false))).toBe(false);
+      expect(await probeCaseFolding("/lib/acme", disk(["ß", "é"], true))).toBe(true);
       // No name with a letter in the folder: the folder's own name, then a file made for it.
       expect(await probeCaseFolding("/lib/acme", disk(["1"], true))).toBe(true);
       expect(await probeCaseFolding("/lib/acme", disk(["1"], false))).toBe(false);

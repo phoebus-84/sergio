@@ -50,15 +50,21 @@ export interface CaseProbeFs {
   rm(file: string, options: { force: true }): Promise<void>;
 }
 
+/**
+ * A name with its ASCII letters in the other case, the rest as it is: a
+ * letter whose other case is not one letter (`ß`, `SS`) would make a name
+ * the disk cannot be asked about.
+ */
 const swapCase = (name: string): string =>
-  [...name].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join("");
+  name.replace(/[A-Za-z]/g, (c) => (c >= "a" ? c.toUpperCase() : c.toLowerCase()));
+const hasLetter = (name: string): boolean => /[A-Za-z]/.test(name);
 
 /**
  * Whether the file system that holds `dir` folds case there: whether a name
  * and the same name in the other case are one entry. Asked of the disk, not
  * guessed from the platform (a Mac can have a volume that keeps case, Linux a
- * folder that folds it): an entry of the folder that has a letter is looked
- * up in the other case; failing one, the folder's own name; failing that, a
+ * folder that folds it): an entry of the folder that has an ASCII letter is
+ * looked up with its ASCII letters in the other case; failing one, the folder's own name; failing that, a
  * file made for it beside the others, named as a save's temporary file is so
  * the watcher does not say it, and removed. Null when nothing could tell.
  */
@@ -68,13 +74,10 @@ export async function probeCaseFolding(dir: string, look: CaseProbeFs = fs as un
     return y !== null && x.ino === y.ino && x.dev === y.dev;
   };
   try {
-    for (const name of await look.readdir(dir)) {
-      const other = swapCase(name);
-      if (other !== name) return await same(path.join(dir, name), path.join(dir, other));
-    }
-    const name = path.basename(dir);
-    const other = swapCase(name);
-    if (other !== name && path.dirname(dir) !== dir) return await same(dir, path.join(path.dirname(dir), other));
+    const name = (await look.readdir(dir)).find(hasLetter);
+    if (name !== undefined) return await same(path.join(dir, name), path.join(dir, swapCase(name)));
+    const own = path.basename(dir);
+    if (hasLetter(own) && path.dirname(dir) !== dir) return await same(dir, path.join(path.dirname(dir), swapCase(own)));
   } catch {
     return null;
   }
