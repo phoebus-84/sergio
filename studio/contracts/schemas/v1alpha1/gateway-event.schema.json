@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/gateway-event.schema.json",
   "title": "The gateway's event stream, as a client receives it (ADR-0063, #183)",
-  "description": "Each message of GET /events (server-sent events, one `data:` line a message) and of GET /ws (WebSocket, one JSON document a line) is a GatewayEvent: an envelope (`schema`, `id`, `channel`, `type`, `timestamp`, `data`, `episodeSlug` when the event is about one unit) whose `data` is defined by its channel and type, one definition per kind (src/gateway-events.mjs: GATEWAY_EVENTS). What the gateway builds is closed; what Pi sends is forwarded open (PiEvent). Not resumable: the gateway keeps no event once sent, and neither route takes a `since` or a `Last-Event-ID`; a client that reconnects reads again what it shows (a unit's status, its cut, its session with `?after=`) instead of asking for what it missed. `review` `intent-received` and `intent-failed`, and `pi` `ui-request`, are described as the gateway's code publishes them, though no route mounts that code today. Versioned by the contracts version the gateway reports at GET / (ADR-0062).",
+  "description": "Each message of GET /events (server-sent events, one `data:` line a message) and of GET /ws (WebSocket, one JSON document a line) is a GatewayEvent: an envelope (`schema`, `id`, `channel`, `type`, `timestamp`, `data`, `episodeSlug` when the event is about one unit) whose `data` is defined by its channel and type, one definition per kind (src/gateway-events.mjs: GATEWAY_EVENTS). Every event is one the gateway builds, and closed: Pi's own events are read by the gateway, not forwarded (ADR-0075). Not resumable: the gateway keeps no event once sent, and neither route takes a `since` or a `Last-Event-ID`; a client that reconnects reads again what it shows (a unit's status, its cut, its session with `?after=`) instead of asking for what it missed. `review` `intent-received` and `intent-failed`, and `pi` `ui-request`, are described as the gateway's code publishes them, though no route mounts that code today. Versioned by the contracts version the gateway reports at GET / (ADR-0062).",
   "$defs": {
     "GatewayEvent": {
       "oneOf": [
@@ -97,34 +97,31 @@
           "$ref": "#/$defs/PiStateChanged"
         },
         {
-          "$ref": "#/$defs/ClaudeTurnStarted"
+          "$ref": "#/$defs/AgentTurnStarted"
         },
         {
           "$ref": "#/$defs/ClaudeSessionReady"
         },
         {
-          "$ref": "#/$defs/ClaudeMessage"
+          "$ref": "#/$defs/AgentSaid"
         },
         {
-          "$ref": "#/$defs/ClaudeToolStarted"
+          "$ref": "#/$defs/AgentToolStarted"
         },
         {
-          "$ref": "#/$defs/ClaudeToolEnded"
+          "$ref": "#/$defs/AgentToolEnded"
         },
         {
-          "$ref": "#/$defs/ClaudeTurnCancelled"
+          "$ref": "#/$defs/AgentTurnCancelled"
         },
         {
-          "$ref": "#/$defs/ClaudeTurnEnded"
+          "$ref": "#/$defs/AgentTurnEnded"
         },
         {
-          "$ref": "#/$defs/ClaudeError"
+          "$ref": "#/$defs/AgentError"
         },
         {
           "$ref": "#/$defs/UiRequest"
-        },
-        {
-          "$ref": "#/$defs/PiEvent"
         },
         {
           "$ref": "#/$defs/PiStderr"
@@ -145,7 +142,15 @@
     "ClaudeBackend": {
       "type": "string",
       "const": "claude",
-      "description": "Said by the Claude backend's events, which the gateway builds; Pi's are forwarded as Pi sent them and do not say it."
+      "description": "Said by an event only the Claude backend publishes."
+    },
+    "AgentBackend": {
+      "type": "string",
+      "enum": [
+        "pi",
+        "claude"
+      ],
+      "description": "The backend whose session the event is about. The gateway builds every event of the agent's channel, for either backend, from what the agent did (ADR-0075): Pi's own events are read, not forwarded."
     },
     "ConnectedData": {
       "type": "object",
@@ -907,7 +912,7 @@
       "description": "The gateway started a session with the agent for a unit.",
       "properties": {
         "backend": {
-          "$ref": "#/$defs/ClaudeBackend"
+          "$ref": "#/$defs/AgentBackend"
         },
         "episodeSlug": {
           "type": "string",
@@ -940,7 +945,7 @@
       "description": "A unit's session with the agent ended.",
       "properties": {
         "backend": {
-          "$ref": "#/$defs/ClaudeBackend"
+          "$ref": "#/$defs/AgentBackend"
         },
         "episodeSlug": {
           "type": "string"
@@ -976,20 +981,6 @@
             "reconnecting",
             "shutdown"
           ]
-        }
-      }
-    },
-    "PiEventData": {
-      "type": "object",
-      "description": "An event Pi sent, forwarded as Pi sent it (open): its fields are Pi's.",
-      "not": {
-        "required": [
-          "backend"
-        ],
-        "properties": {
-          "backend": {
-            "const": "claude"
-          }
         }
       }
     },
@@ -1111,7 +1102,7 @@
         }
       }
     },
-    "ClaudeTurnStartedData": {
+    "AgentTurnStartedData": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1122,7 +1113,7 @@
       "description": "A turn was handed to the agent.",
       "properties": {
         "backend": {
-          "$ref": "#/$defs/ClaudeBackend"
+          "$ref": "#/$defs/AgentBackend"
         },
         "episodeSlug": {
           "type": "string",
@@ -1176,7 +1167,7 @@
         }
       }
     },
-    "ClaudeMessageData": {
+    "AgentSaidData": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1188,7 +1179,7 @@
       "description": "What the agent said.",
       "properties": {
         "backend": {
-          "$ref": "#/$defs/ClaudeBackend"
+          "$ref": "#/$defs/AgentBackend"
         },
         "episodeSlug": {
           "type": "string",
@@ -1202,7 +1193,7 @@
         }
       }
     },
-    "ClaudeToolStartedData": {
+    "AgentToolStartedData": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1214,7 +1205,7 @@
       "description": "The agent called a tool. Its input is not said.",
       "properties": {
         "backend": {
-          "$ref": "#/$defs/ClaudeBackend"
+          "$ref": "#/$defs/AgentBackend"
         },
         "episodeSlug": {
           "type": "string",
@@ -1228,7 +1219,7 @@
         }
       }
     },
-    "ClaudeToolEndedData": {
+    "AgentToolEndedData": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1240,7 +1231,7 @@
       "description": "A tool ended. What it answered is not said.",
       "properties": {
         "backend": {
-          "$ref": "#/$defs/ClaudeBackend"
+          "$ref": "#/$defs/AgentBackend"
         },
         "episodeSlug": {
           "type": "string",
@@ -1254,7 +1245,7 @@
         }
       }
     },
-    "ClaudeTurnCancelledData": {
+    "AgentTurnCancelledData": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1266,7 +1257,7 @@
       "description": "The turn was stopped.",
       "properties": {
         "backend": {
-          "$ref": "#/$defs/ClaudeBackend"
+          "$ref": "#/$defs/AgentBackend"
         },
         "episodeSlug": {
           "type": "string",
@@ -1275,26 +1266,26 @@
         "costUsd": {
           "type": "number",
           "minimum": 0,
-          "description": "The SDK's total_cost_usd: the running total of the session (its query() call), not the turn's cost. An estimate, not a bill."
+          "description": "The running total of the session, not the turn's cost: under Claude the SDK's total_cost_usd (over its query() call); under Pi the sum of what its messages' usage says they cost, since its process started. An estimate, not a bill."
         },
         "turnCostUsd": {
           "type": "number",
           "minimum": 0,
-          "description": "The turn's own cost, to the billionth of a dollar: costUsd less the total at the session's turn before it; for a turn the SDK folded several sends into, all of them together. Absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total."
+          "description": "The turn's own cost, to the billionth of a dollar; for a turn the agent folded several sends into, all of them together. Under Claude, costUsd less the total at the session's turn before it, absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. Under Pi, the sum of what the turn's messages cost by their usage."
         },
         "turns": {
           "type": "integer",
           "minimum": 0,
-          "description": "The model's round trips in the turn (num_turns)."
+          "description": "The model's round trips in the turn: num_turns under Claude, Pi's turn_end events under Pi."
         },
         "queued": {
           "type": "integer",
           "minimum": 0,
-          "description": "Sends still waiting, when the SDK counts them."
+          "description": "Sends still waiting, when the backend counts them: the SDK's count under Claude; 0 under Pi, which ends a turn only once it has settled with nothing left to do."
         }
       }
     },
-    "ClaudeTurnEndedData": {
+    "AgentTurnEndedData": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1308,7 +1299,7 @@
       "description": "The turn ended.",
       "properties": {
         "backend": {
-          "$ref": "#/$defs/ClaudeBackend"
+          "$ref": "#/$defs/AgentBackend"
         },
         "episodeSlug": {
           "type": "string",
@@ -1324,29 +1315,34 @@
           "type": "string",
           "description": "What the agent answered, when it succeeded."
         },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the turn failed, when the backend says it in words (Pi: the model's error)."
+        },
         "costUsd": {
           "type": "number",
           "minimum": 0,
-          "description": "The SDK's total_cost_usd: the running total of the session (its query() call), not the turn's cost. An estimate, not a bill."
+          "description": "The running total of the session, not the turn's cost: under Claude the SDK's total_cost_usd (over its query() call); under Pi the sum of what its messages' usage says they cost, since its process started. An estimate, not a bill."
         },
         "turnCostUsd": {
           "type": "number",
           "minimum": 0,
-          "description": "The turn's own cost, to the billionth of a dollar: costUsd less the total at the session's turn before it; for a turn the SDK folded several sends into, all of them together. Absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total."
+          "description": "The turn's own cost, to the billionth of a dollar; for a turn the agent folded several sends into, all of them together. Under Claude, costUsd less the total at the session's turn before it, absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. Under Pi, the sum of what the turn's messages cost by their usage."
         },
         "turns": {
           "type": "integer",
           "minimum": 0,
-          "description": "The model's round trips in the turn (num_turns)."
+          "description": "The model's round trips in the turn: num_turns under Claude, Pi's turn_end events under Pi."
         },
         "queued": {
           "type": "integer",
           "minimum": 0,
-          "description": "Sends still waiting, when the SDK counts them."
+          "description": "Sends still waiting, when the backend counts them: the SDK's count under Claude; 0 under Pi, which ends a turn only once it has settled with nothing left to do."
         }
       }
     },
-    "ClaudeErrorData": {
+    "AgentErrorData": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1357,7 +1353,7 @@
       "description": "The agent's session failed.",
       "properties": {
         "backend": {
-          "$ref": "#/$defs/ClaudeBackend"
+          "$ref": "#/$defs/AgentBackend"
         },
         "episodeSlug": {
           "type": "string",
@@ -2621,7 +2617,7 @@
         }
       }
     },
-    "ClaudeTurnStarted": {
+    "AgentTurnStarted": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2633,7 +2629,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`pi` `agent_start` from the Claude backend.",
+      "description": "`pi` `agent_start`, which the gateway builds for either backend.",
       "properties": {
         "schema": {
           "type": "string",
@@ -2654,7 +2650,7 @@
           "$ref": "#/$defs/Timestamp"
         },
         "data": {
-          "$ref": "#/$defs/ClaudeTurnStartedData"
+          "$ref": "#/$defs/AgentTurnStartedData"
         },
         "episodeSlug": {
           "type": "string",
@@ -2705,7 +2701,7 @@
         }
       }
     },
-    "ClaudeMessage": {
+    "AgentSaid": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2717,7 +2713,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`pi` `message_end` from the Claude backend.",
+      "description": "`pi` `message_end`, which the gateway builds for either backend.",
       "properties": {
         "schema": {
           "type": "string",
@@ -2738,7 +2734,7 @@
           "$ref": "#/$defs/Timestamp"
         },
         "data": {
-          "$ref": "#/$defs/ClaudeMessageData"
+          "$ref": "#/$defs/AgentSaidData"
         },
         "episodeSlug": {
           "type": "string",
@@ -2747,7 +2743,7 @@
         }
       }
     },
-    "ClaudeToolStarted": {
+    "AgentToolStarted": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2759,7 +2755,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`pi` `tool_execution_start` from the Claude backend.",
+      "description": "`pi` `tool_execution_start`, which the gateway builds for either backend.",
       "properties": {
         "schema": {
           "type": "string",
@@ -2780,7 +2776,7 @@
           "$ref": "#/$defs/Timestamp"
         },
         "data": {
-          "$ref": "#/$defs/ClaudeToolStartedData"
+          "$ref": "#/$defs/AgentToolStartedData"
         },
         "episodeSlug": {
           "type": "string",
@@ -2789,7 +2785,7 @@
         }
       }
     },
-    "ClaudeToolEnded": {
+    "AgentToolEnded": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2801,7 +2797,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`pi` `tool_execution_end` from the Claude backend.",
+      "description": "`pi` `tool_execution_end`, which the gateway builds for either backend.",
       "properties": {
         "schema": {
           "type": "string",
@@ -2822,7 +2818,7 @@
           "$ref": "#/$defs/Timestamp"
         },
         "data": {
-          "$ref": "#/$defs/ClaudeToolEndedData"
+          "$ref": "#/$defs/AgentToolEndedData"
         },
         "episodeSlug": {
           "type": "string",
@@ -2831,7 +2827,7 @@
         }
       }
     },
-    "ClaudeTurnCancelled": {
+    "AgentTurnCancelled": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2843,7 +2839,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`pi` `agent_cancelled` from the Claude backend.",
+      "description": "`pi` `agent_cancelled`, which the gateway builds for either backend.",
       "properties": {
         "schema": {
           "type": "string",
@@ -2864,7 +2860,7 @@
           "$ref": "#/$defs/Timestamp"
         },
         "data": {
-          "$ref": "#/$defs/ClaudeTurnCancelledData"
+          "$ref": "#/$defs/AgentTurnCancelledData"
         },
         "episodeSlug": {
           "type": "string",
@@ -2873,7 +2869,7 @@
         }
       }
     },
-    "ClaudeTurnEnded": {
+    "AgentTurnEnded": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2885,7 +2881,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`pi` `agent_end` from the Claude backend.",
+      "description": "`pi` `agent_end`, which the gateway builds for either backend.",
       "properties": {
         "schema": {
           "type": "string",
@@ -2906,7 +2902,7 @@
           "$ref": "#/$defs/Timestamp"
         },
         "data": {
-          "$ref": "#/$defs/ClaudeTurnEndedData"
+          "$ref": "#/$defs/AgentTurnEndedData"
         },
         "episodeSlug": {
           "type": "string",
@@ -2915,7 +2911,7 @@
         }
       }
     },
-    "ClaudeError": {
+    "AgentError": {
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -2927,7 +2923,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`pi` `agent_error` from the Claude backend.",
+      "description": "`pi` `agent_error`, which the gateway builds for either backend.",
       "properties": {
         "schema": {
           "type": "string",
@@ -2948,7 +2944,7 @@
           "$ref": "#/$defs/Timestamp"
         },
         "data": {
-          "$ref": "#/$defs/ClaudeErrorData"
+          "$ref": "#/$defs/AgentErrorData"
         },
         "episodeSlug": {
           "type": "string",
@@ -2991,57 +2987,6 @@
         },
         "data": {
           "$ref": "#/$defs/UiRequestData"
-        },
-        "episodeSlug": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The key the unit's session with the agent is kept under."
-        }
-      }
-    },
-    "PiEvent": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "schema",
-        "id",
-        "channel",
-        "type",
-        "timestamp",
-        "data",
-        "episodeSlug"
-      ],
-      "description": "`pi`, any other type: an event Pi sent, forwarded with Pi's type and data (Pi backend).",
-      "properties": {
-        "schema": {
-          "type": "string",
-          "const": "gateway-event/v1alpha1"
-        },
-        "id": {
-          "$ref": "#/$defs/EventId"
-        },
-        "channel": {
-          "type": "string",
-          "const": "pi"
-        },
-        "type": {
-          "type": "string",
-          "minLength": 1,
-          "not": {
-            "enum": [
-              "session-entry",
-              "session-created",
-              "session-closed",
-              "state-changed",
-              "ui-request"
-            ]
-          }
-        },
-        "timestamp": {
-          "$ref": "#/$defs/Timestamp"
-        },
-        "data": {
-          "$ref": "#/$defs/PiEventData"
         },
         "episodeSlug": {
           "type": "string",

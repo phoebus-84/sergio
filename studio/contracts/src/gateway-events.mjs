@@ -58,24 +58,32 @@ export const GATEWAY_EVENTS = Object.freeze({
 });
 
 /**
- * The Claude backend's turn events, by type: published on the `pi` channel
- * with `backend: "claude"` in their data. Pi's own events of the same names
- * are forwarded as Pi sent them, and are a `PiEvent`.
+ * The events of a unit's session with the agent, by type: published on the
+ * `pi` channel, built by the gateway for either backend, with the backend in
+ * their data (`backend: "pi"` or `"claude"`). Pi's own events are read by
+ * the gateway and never forwarded (ADR-0075).
  */
-export const CLAUDE_EVENTS = Object.freeze({
-  agent_start: "ClaudeTurnStarted",
-  "session-ready": "ClaudeSessionReady",
-  message_end: "ClaudeMessage",
-  tool_execution_start: "ClaudeToolStarted",
-  tool_execution_end: "ClaudeToolEnded",
-  agent_cancelled: "ClaudeTurnCancelled",
-  agent_end: "ClaudeTurnEnded",
-  agent_error: "ClaudeError",
+export const AGENT_EVENTS = Object.freeze({
+  agent_start: "AgentTurnStarted",
+  message_end: "AgentSaid",
+  tool_execution_start: "AgentToolStarted",
+  tool_execution_end: "AgentToolEnded",
+  agent_cancelled: "AgentTurnCancelled",
+  agent_end: "AgentTurnEnded",
+  agent_error: "AgentError",
 });
 
-/** Every event definition: one per kind, and `PiEvent` for what Pi sends. */
+/** The events of the agent's channel only the Claude backend publishes. */
+export const CLAUDE_EVENTS = Object.freeze({
+  "session-ready": "ClaudeSessionReady",
+});
+
+/** The backends whose events the agent's channel carries. */
+export const AGENT_BACKENDS = Object.freeze(["pi", "claude"]);
+
+/** Every event definition: one per kind. */
 export const GATEWAY_EVENT_DEFINITIONS = Object.freeze([
-  ...new Set([...Object.values(GATEWAY_EVENTS), ...Object.values(CLAUDE_EVENTS), "PiEvent"]),
+  ...new Set([...Object.values(GATEWAY_EVENTS), ...Object.values(AGENT_EVENTS), ...Object.values(CLAUDE_EVENTS)]),
 ]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
@@ -97,7 +105,7 @@ function pathOf(pointer) {
 
 /**
  * The definition an event is held to, from its channel, its type and, on the
- * `pi` channel, whether the Claude backend built it; null for a kind the
+ * `pi` channel, the backend it names; null for a kind the
  * gateway does not publish.
  */
 export function gatewayEventDefinition(event) {
@@ -106,9 +114,10 @@ export function gatewayEventDefinition(event) {
   if (typeof channel !== "string" || typeof type !== "string") return null;
   const known = GATEWAY_EVENTS[`${channel} ${type}`];
   if (known) return known;
-  if (channel !== "pi") return null;
-  if (data && typeof data === "object" && data.backend === "claude" && CLAUDE_EVENTS[type]) return CLAUDE_EVENTS[type];
-  return "PiEvent";
+  if (channel !== "pi" || !data || typeof data !== "object") return null;
+  if (data.backend === "claude" && CLAUDE_EVENTS[type]) return CLAUDE_EVENTS[type];
+  if (AGENT_BACKENDS.includes(data.backend) && AGENT_EVENTS[type]) return AGENT_EVENTS[type];
+  return null;
 }
 
 /**
