@@ -159,6 +159,7 @@ export class ExtensionBridge {
 // ── Fastify routes ──────────────────────────────────────────────────────────
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import { refuse } from "../errors/index.js";
 
 export function registerUiBridgeRoutes(
   app: FastifyInstance,
@@ -196,7 +197,7 @@ export function registerUiBridgeRoutes(
     });
 
     if (!success) {
-      return reply.status(404).send({ error: "UI request not found or already resolved", requestId });
+      return refuse(reply, 404, "NOT_FOUND", `No UI request ${requestId} is waiting: it was never asked, or is already answered.`, { requestId });
     }
 
     return reply.send({ acknowledged: true, requestId });

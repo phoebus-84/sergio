@@ -3,7 +3,7 @@ import type { Config } from "../config/schema.js";
 import type { WorkspaceService } from "../workspace/service.js";
 import type { RuntimeClient } from "../runtime/client.js";
 import { collectHealth, gatewayHealth } from "../health/index.js";
-import { ErrorCode, GatewayError } from "../errors/index.js";
+import { ErrorCode, GatewayError, refuse } from "../errors/index.js";
 import { canonicalizeRoots } from "../lib/roots.js";
 import { engineVersions } from "../lib/versions.js";
 import { registerWorkspaceRoutes } from "./workspace.js";
@@ -160,18 +160,12 @@ export function registerRoutes(
       // agent process spawned and RPC connected" — while handing it
       // EventBus.prototype instead of the bus. Nothing was ever spawned.
       if (!piManager) {
-        return reply.status(503).send({
-          error: "PI_UNAVAILABLE",
-          message: "No Pi process manager is configured on this gateway.",
-        });
+        return refuse(reply, 503, "PI_UNAVAILABLE", "No Pi process manager is configured on this gateway.");
       }
 
       const body = (request.body ?? {}) as { episode?: string };
       if (!body.episode) {
-        return reply.status(400).send({
-          error: "BAD_REQUEST",
-          message: "episode is required, as <channel>/<series>/<episode>: Pi sessions are per episode.",
-        });
+        return refuse(reply, 400, ErrorCode.BAD_REQUEST, "episode is required, as <channel>/<series>/<episode>: Pi sessions are per episode.");
       }
 
       try {
@@ -186,7 +180,9 @@ export function registerRoutes(
         });
       } catch (err: any) {
         piHealth.setError(err.message);
-        return reply.status(500).send({ error: "PI_START_FAILED", message: err.message });
+        // Said in the gateway's words: the agent's own may name where the library is (#255).
+        request.log.error({ err }, "agent did not start");
+        return refuse(reply, 500, "PI_START_FAILED", `${piManager.label} did not start for ${body.episode}: see the gateway's log.`);
       }
     });
 

@@ -1,0 +1,201 @@
+// Every error the gateway serves over HTTP is one shape, gateway-error.schema.json's
+// GatewayError (ADR-0078, #186), and none says where the library is on the
+// machine (#255). A whole gateway over a scratch library: every route it
+// registers is asked, once with names that are in no library and once, for
+// a read, with names that are, and every answer of 400 or more is held to
+// the schema. A route added in a fourth shape fails here.
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createFilm, createScene, createShot } from "@studio/film";
+import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
+import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
+import { loadConfig } from "../src/config/index.js";
+import { resolveToken } from "../src/auth/index.js";
+import { createGateway, type GatewayInstance } from "../src/server.js";
+
+let dir: string;
+let library: string;
+let gateway: GatewayInstance;
+let auth: Record<string, string>;
+
+/** What a route is asked with, by the name of its parameter, when it names what is there. */
+const THERE: Record<string, string> = {
+  channel: "kitchen", series: "basics", episode: "ep-one",
+  film: "tide", scene: "010-shore", shot: "010-sky",
+};
+
+/** Routes whose answer never ends, or that ask something outside the gateway: not walked. */
+const NOT_WALKED = new Set(["/events", "/ws", "/health", "/api/events"]);
+
+function urlOf(route: string, names: (param: string) => string): string {
+  return route
+    .split("/")
+    .map((part) => (part.startsWith(":") ? encodeURIComponent(names(part.slice(1))) : part === "*" ? "nowhere.md" : part))
+    .join("/");
+}
+
+/** The answer's body, held to the one shape and to what it must never say. */
+function heldToTheShape(what: string, status: number, raw: string): void {
+  let body: unknown;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    throw new Error(`${what} answered ${status} with a body that is not JSON: ${raw.slice(0, 200)}`);
+  }
+  expect(validateGatewayError(body), `${what} answered ${status}: ${raw.slice(0, 400)}`).toEqual([]);
+  expect(raw, `${what} names the library's place on the machine`).not.toContain(library);
+  expect(raw, `${what} carries a system error's text`).not.toMatch(/ENOENT|EISDIR|EACCES/);
+}
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "gw-one-error-shape-"));
+  library = join(dir, "library");
+  await mkdir(join(dir, "keys"), { recursive: true });
+  await mkdir(join(library, "kitchen", "series", "basics", "episodes", "ep-one", "artifacts"), { recursive: true });
+  await mkdir(join(library, "kitchen", "series", "empty", "episodes"), { recursive: true });
+  await mkdir(join(library, "kitchen", "notes"), { recursive: true });
+  await writeFile(join(library, "kitchen", "channel.json"), JSON.stringify({ title: "Kitchen" }));
+  await mkdir(join(library, "kitchen", "series", "basics", "notes"), { recursive: true });
+  createFilm(library, { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
+  createScene(library, { film: "tide", slug: "010-shore", title: "The shore" });
+  createShot(library, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
+
+  vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
+  vi.stubEnv("AVG_OPERATOR_KEY_FILE", undefined);
+  const config = loadConfig();
+  config.port = 0;
+  config.host = "127.0.0.1";
+  config.token.file = join(dir, "keys", "token");
+  config.operatorKey.file = join(dir, "keys", "operator-key");
+  config.libraryRoots = [library];
+  gateway = await createGateway(config, resolveToken(config.token));
+  auth = { authorization: `Bearer ${gateway.token}` };
+});
+
+afterAll(async () => {
+  await gateway?.stop();
+  vi.unstubAllEnvs();
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("every route's refusals are the gateway's one error (#186)", () => {
+  it("knows the routes it serves", () => {
+    expect(gateway.routes.length).toBeGreaterThan(80);
+    expect(gateway.routes).toContainEqual({ method: "GET", url: "/api/channels/:channel/file/*" });
+  });
+
+  it("answers every route asked of what is in no library in it", async () => {
+    const asked: string[] = [];
+    for (const { method, url } of gateway.routes) {
+      if (method === "HEAD" || method === "OPTIONS" || NOT_WALKED.has(url) || url.startsWith("/docs")) continue;
+      const target = urlOf(url, () => "nowhere");
+      const res = await gateway.app.inject({
+        method: method as "GET",
+        url: target,
+        headers: { ...auth, ...(method === "GET" || method === "DELETE" ? {} : { "content-type": "application/json" }) },
+        ...(method === "GET" || method === "DELETE" ? {} : { payload: "{}" }),
+      });
+      asked.push(`${method} ${url}`);
+      if (res.statusCode >= 400) heldToTheShape(`${method} ${target}`, res.statusCode, res.body);
+    }
+    expect(asked.length).toBeGreaterThan(80);
+  }, 120_000);
+
+  it("answers every read asked of what is there, when it refuses, in it", async () => {
+    for (const { method, url } of gateway.routes) {
+      if (method !== "GET" || NOT_WALKED.has(url) || url.startsWith("/docs")) continue;
+      // A film's routes name it as a film; the library's as a channel or a film.
+      const names = url.startsWith("/api/films")
+        ? (param: string) => THERE[param] ?? "nowhere"
+        : (param: string) => THERE[param] ?? "nowhere";
+      const target = urlOf(url, names);
+      const res = await gateway.app.inject({ method: "GET", url: target, headers: auth });
+      if (res.statusCode >= 400) heldToTheShape(`GET ${target}`, res.statusCode, res.body);
+    }
+  }, 120_000);
+
+  it("builds no error body by hand: every route refuses through errors/index.ts", async () => {
+    const src = new URL("../src/", import.meta.url).pathname;
+    const files = (await readdir(src, { recursive: true })).map(String).filter((file) => file.endsWith(".ts"));
+    const byHand: string[] = [];
+    for (const file of files) {
+      const text = await readFile(join(src, file), "utf-8");
+      for (const [i, line] of text.split("\n").entries()) {
+        if (/\.send\(\s*\{\s*error\b/.test(line) && !line.trim().startsWith("*")) byHand.push(`${file}:${i + 1}`);
+      }
+    }
+    expect(byHand).toEqual([]);
+  });
+
+  it("refuses without a credential in it", async () => {
+    const res = await gateway.app.inject({ method: "GET", url: "/api/channels" });
+    expect(res.statusCode).toBe(401);
+    heldToTheShape("GET /api/channels with no credential", 401, res.body);
+  });
+
+  it("says a film route's problems in details, not beside the code", async () => {
+    const res = await gateway.app.inject({
+      method: "POST", url: "/api/films/tide/units/010-shore/010-sky/cut/assemble", headers: auth, payload: { seconds: "three" },
+    });
+    expect(res.statusCode).toBe(400);
+    heldToTheShape("an assemble's body it does not take", 400, res.body);
+    const body = res.json();
+    expect(body.error).toBe("bad-input");
+    expect(body).not.toHaveProperty("problems");
+    expect(body.details.problems[0]).toMatchObject({ path: "$.seconds" });
+    expect(validateFilmUnits("FilmRefusal", body)).toEqual([]);
+  });
+
+  it("answers a review thread that is not there with a code and a message", async () => {
+    const res = await gateway.app.inject({ method: "GET", url: "/api/channels/kitchen/series/basics/episodes/ep-one/reviews/nowhere", headers: auth });
+    expect(res.statusCode).toBe(404);
+    heldToTheShape("a thread that is not there", 404, res.body);
+  });
+
+  it("refuses a sheet's review by the agent with a correlation id", async () => {
+    const res = await gateway.app.inject({
+      method: "POST", url: "/api/channels/kitchen/series/basics/episodes/ep-one/layout-sheet/review", headers: auth, payload: { decision: "approved", sheetHash: "0" },
+    });
+    expect(res.statusCode).toBe(403);
+    heldToTheShape("a sheet's review by the agent", 403, res.body);
+    expect(res.json().error).toBe("operator-only");
+  });
+});
+
+describe("a channel's and a series' file/* (#255)", () => {
+  for (const [level, base] of [
+    ["channel", "/api/channels/kitchen"],
+    ["series", "/api/channels/kitchen/series/basics"],
+    ["episode", "/api/channels/kitchen/series/basics/episodes/ep-one"],
+  ] as const) {
+    it(`answers a ${level}'s file that is not there 404 NOT_FOUND, with the path as it was asked`, async () => {
+      const res = await gateway.app.inject({ method: "GET", url: `${base}/file/notes/missing.md`, headers: auth });
+      expect(res.statusCode).toBe(404);
+      heldToTheShape(`a ${level}'s missing file`, 404, res.body);
+      expect(res.json()).toMatchObject({ error: "NOT_FOUND", details: { path: "notes/missing.md" } });
+    });
+  }
+
+  for (const [level, base] of [["channel", "/api/channels/kitchen"], ["series", "/api/channels/kitchen/series/basics"]] as const) {
+    it(`answers a ${level}'s folder asked as a file 400 BAD_REQUEST, not 500`, async () => {
+      const res = await gateway.app.inject({ method: "GET", url: `${base}/file/notes`, headers: auth });
+      expect(res.statusCode).toBe(400);
+      heldToTheShape(`a ${level}'s folder`, 400, res.body);
+      expect(res.json()).toMatchObject({ error: "BAD_REQUEST", details: { path: "notes" } });
+    });
+  }
+
+  it("answers a path that leads out of a channel FORBIDDEN, in the one shape", async () => {
+    const res = await gateway.app.inject({ method: "GET", url: "/api/channels/kitchen/file/..%2F..%2Fsecret", headers: auth });
+    expect(res.statusCode).toBe(403);
+    heldToTheShape("a path out of the channel", 403, res.body);
+  });
+});
+
+async function listTree(root: string): Promise<string[]> {
+  const entries = await readdir(root, { recursive: true });
+  return entries.map(String).sort();
+}

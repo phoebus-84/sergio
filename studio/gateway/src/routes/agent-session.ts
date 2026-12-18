@@ -28,7 +28,6 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { randomUUID } from "node:crypto";
 import { PAGE_LIMIT, validateAgentSession } from "@studio/contracts/src/agent-session.mjs";
 import { unitLevel } from "@studio/contracts/src/layout.mjs";
 import type {
@@ -43,6 +42,7 @@ import type {
 } from "../contracts/types.js";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
 import { isName, unitFolder, unitKeyOf, type SessionRecord, type UnitRef } from "../agent/session-record.js";
+import { refuse as refuseInOneShape } from "../errors/index.js";
 
 export interface AgentSessionRouteOptions {
   /** The library the gateway serves. */
@@ -56,7 +56,7 @@ const PREFIX = "/api/channels/:channel/series/:series/episodes/:episode/agent";
 type UnitParams = { channel: string; series: string; episode: string };
 
 function refuse(reply: FastifyReply, status: number, error: AgentSessionErrorCode, message: string, details?: Record<string, unknown>) {
-  return reply.status(status).send({ error, message, correlationId: randomUUID(), ...(details ? { details } : {}) });
+  return refuseInOneShape(reply, status, error, message, details);
 }
 
 const problems = (found: Array<{ path: string; message: string }>) =>

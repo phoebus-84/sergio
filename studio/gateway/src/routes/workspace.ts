@@ -6,6 +6,7 @@ import {
   channelNotFound,
   WorkspaceError,
 } from "../workspace/service";
+import { refuse } from "../errors/index.js";
 
 /**
  * Register workspace discovery routes.
@@ -64,11 +65,7 @@ export function registerWorkspaceRoutes(
       const channels = await workspace.listChannels();
       if (!channels.some((c) => c.slug === channel)) {
         const err = channelNotFound(channel);
-        reply.status(err.statusCode).send({
-          error: err.code,
-          message: err.message,
-        });
-        return;
+        return refuse(reply, err.statusCode, err.code, err.message);
       }
     }
     return result;
@@ -166,13 +163,7 @@ export function registerWorkspaceRoutes(
 
       return epData;
     } catch (err) {
-      if (err instanceof WorkspaceError) {
-        reply.status(err.statusCode).send({
-          error: err.code,
-          message: err.message,
-        });
-        return;
-      }
+      if (err instanceof WorkspaceError) return refuse(reply, err.statusCode, err.code, err.message);
       throw err;
     }
   });
@@ -195,8 +186,7 @@ export function registerWorkspaceRoutes(
     try {
       const epData = await workspace.getEpisode(channel, series, episode);
       if (!epData) {
-        reply.status(404).send({ error: "NOT_FOUND", message: "Episode not found" });
-        return;
+        return refuse(reply, 404, "NOT_FOUND", "Episode not found");
       }
       // Return narrations from enriched scenes
       const narrations = ((epData as any).scenes ?? [])
@@ -208,7 +198,9 @@ export function registerWorkspaceRoutes(
         }));
       return reply.send({ narrations, count: narrations.length });
     } catch (err: any) {
-      reply.status(500).send({ error: "UNEXPECTED", message: err.message });
+      // The system's message is logged, not sent: it can name where the library is (#255).
+      request.log.error({ err }, "narrations could not be read");
+      return refuse(reply, 500, "UNEXPECTED", "The episode's narrations could not be read: see the gateway's log.");
     }
   });
 }

@@ -34,6 +34,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer } from "../contracts/types.js";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
 import { journalEdit, originOf } from "../journal/edits.js";
+import { refuse, refuseCarried } from "../errors/index.js";
 
 interface FilmRouteOptions {
   root: string;
@@ -55,16 +56,21 @@ const STATUS_OF: Record<string, number> = {
   "cut-busy": 409, "render-in-progress": 409, "outside-change": 409, operator: 403,
 };
 
-function sendError(reply: FastifyReply, error: unknown): FastifyReply {
+/**
+ * A refusal of the film's or the style's package, in the gateway's one error
+ * (ADR-0078): its problems in `details.problems`, where they were beside the
+ * code (#186), and no path of the machine in it (#255).
+ */
+function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
   if (error instanceof StyleError) {
-    return reply.status(error.code === "no-style" ? 404 : error.code === "ambiguous-style" ? 409 : 422).send({ error: error.code, message: error.message, problems: error.problems });
+    return refuseCarried(reply, error.code === "no-style" ? 404 : error.code === "ambiguous-style" ? 409 : 422, root, error);
   }
   if (error instanceof FilmError) {
-    return reply.status(STATUS_OF[error.code] ?? 500).send({ error: error.code, message: error.message, problems: error.problems });
+    return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error);
   }
   const e = error as { code?: string; message?: string; problems?: unknown[] };
   if (typeof e?.code === "string" && Array.isArray(e.problems)) {
-    return reply.status(422).send({ error: e.code, message: e.message, problems: e.problems });
+    return refuseCarried(reply, 422, root, { code: e.code, message: e.message ?? e.code, problems: e.problems });
   }
   throw error;
 }
@@ -89,7 +95,7 @@ function qualityOf(value: unknown): "final" | "preview" | null {
 }
 
 function refuseQuality(reply: FastifyReply): FastifyReply {
-  return reply.status(400).send({ error: "bad-input", message: "quality is final or preview; left out or null, it is final" });
+  return refuse(reply, 400, "bad-input", "quality is final or preview; left out or null, it is final");
 }
 
 function withUrls<T extends UnitNode<unknown>>(node: T): Omit<T, "manifest"> & { manifest: UnitManifest; url: string; renderUrl: string | null; posterUrl: string | null } {
@@ -183,7 +189,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const answer: FilmCreated = { ...created, style: applied ? { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold } : null };
       return reply.status(201).send(answer);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -194,7 +200,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       await syncStylePin(root, created.ref);
       return reply.status(201).send(created);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -206,7 +212,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       await syncStylePin(root, created.ref);
       return reply.status(201).send(created);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -229,7 +235,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         ? { unit: null, quality: null, startedAt: null, progress: null }
         : { unit: elsewhere.unit, quality: elsewhere.quality, startedAt: elsewhere.startedAt, progress: null });
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -246,7 +252,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         sheetUrl: clip.sheet ? libraryUrlPath(ref, clip.sheet) : null,
       }));
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -257,13 +263,13 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const { film } = request.params as { film: string };
       const { files, ...rest } = (request.body ?? {}) as { files?: unknown } & Record<string, unknown>;
       if (!Array.isArray(files) || files.length === 0 || !files.every((file) => typeof file === "string")) {
-        return reply.status(400).send({ error: "bad-input", message: "files must be a list of full paths" });
+        return refuse(reply, 400, "bad-input", "files must be a list of full paths");
       }
       const results = [];
       for (const file of files as string[]) results.push(await ingestFootage(root, film, file, rest as Parameters<typeof ingestFootage>[3]));
       return reply.status(201).send({ results });
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -272,7 +278,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const { film, clip } = request.params as { film: string; clip: string };
       return annotateFootage(root, film, clip, (request.body ?? {}) as Parameters<typeof annotateFootage>[3]);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -297,7 +303,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       existingUnitDir(root, ref);
       return manifestView(ref);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -313,7 +319,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const before = readManifest<Record<string, unknown>>(root, ref).manifest;
       if (body.set && Object.keys(body.set).length > 0) {
         for (const key of ["slug", "kind", "apiVersion"]) {
-          if (key in body.set) return reply.status(400).send({ error: "bad-input", message: `"${key}" is what the unit is: it is not changed` });
+          if (key in body.set) return refuse(reply, 400, "bad-input", `"${key}" is what the unit is: it is not changed`);
         }
         updateManifest(root, ref, (manifest) => {
           const next = { ...manifest } as Record<string, unknown>;
@@ -330,7 +336,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       publish("unit.manifest-changed", ref, {});
       return manifestView(ref);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -371,7 +377,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       return controlView(unitFrom(request));
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -392,11 +398,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const before = mappingOf(document.toJS());
       for (const [key, value] of Object.entries(body)) {
         if (!(CONTROL_KEYS[level] as readonly string[]).includes(key)) {
-          return reply.status(400).send({ error: "bad-input", message: `a ${level} declares ${CONTROL_KEYS[level].join(", ")}; not "${key}"` });
+          return refuse(reply, 400, "bad-input", `a ${level} declares ${CONTROL_KEYS[level].join(", ")}; not "${key}"`);
         }
         if (value === null) document.delete(key);
         else if (typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) document.set(key, value);
-        else return reply.status(400).send({ error: "bad-input", message: `"${String(value)}" is not a pipeline id` });
+        else return refuse(reply, 400, "bad-input", `"${String(value)}" is not a pipeline id`);
       }
       writeFileSync(file, document.toString());
       const keys = changedKeys(before, mappingOf(document.toJS()));
@@ -404,7 +410,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       publish("unit.control-changed", ref, {});
       return controlView(ref);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -438,7 +444,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       return cutView(unitFrom(request));
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -449,7 +455,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const answer: CutCheck = { problems: await checkUnitCut(root, unitFrom(request), quality) };
       return answer;
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -485,7 +491,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       }
       return cutView(ref);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -496,7 +502,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const ref = unitFrom(request);
       const body = (request.body ?? {}) as { cut?: CutTimeline; ops?: CutOp[]; expectedRevision?: number };
       if (typeof body.expectedRevision !== "number") {
-        return reply.status(400).send({ error: "bad-input", message: "expectedRevision is required: the revision the edit was made on" });
+        return refuse(reply, 400, "bad-input", "expectedRevision is required: the revision the edit was made on");
       }
       let written: CutTimeline;
       // Who edits is the request's credential too (#229): the operator key is
@@ -507,13 +513,13 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       // The whole cut is written as whose credential sent it: the agent's
       // does not release a cut held for a change against a lock (ADR-0073).
       else if (body.cut) written = writeCut(root, ref, body.cut, { expectedRevision: body.expectedRevision, by: editor });
-      else return reply.status(400).send({ error: "bad-input", message: "give cut or ops" });
+      else return refuse(reply, 400, "bad-input", "give cut or ops");
       await journalCut(request, ref, "edit", written);
       // Who wrote it is the request's credential, not a constant (#229).
       publish("cut.changed", ref, { by: originOf(request), change: "edit", revision: written.revision, previousRevision: written.revision - 1 });
       return cutView(ref);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -528,7 +534,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const body = request.body ?? {};
       const problems = validateFilmCut("CutAssemble", body);
       if (problems.length > 0) {
-        return reply.status(400).send({ error: "bad-input", message: `the assemble's body is not one it takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, problems });
+        return refuse(reply, 400, "bad-input", `the assemble's body is not one it takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, { problems });
       }
       const result = await assembleCut(root, ref, body as CutAssemble);
       await journalCut(request, ref, "assemble", result.cut);
@@ -536,7 +542,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       const answer: CutAssembled = { ...cutView(ref), notes: result.notes };
       return answer;
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -550,7 +556,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       // Relative to the library: the static mount serves it.
       return { ...frame, url: `/library/${frame.path.split("/").map(encodeURIComponent).join("/")}` };
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -566,28 +572,26 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     try {
       ref = unitFrom(request);
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
     const body = (request.body ?? {}) as { quality?: unknown; from?: number; to?: number; cascade?: boolean; force?: boolean };
     const quality = qualityOf(body.quality);
     if (!quality) return refuseQuality(reply);
     const current = running.get(ref.channel);
     if (current) {
-      return reply.status(409).send({ error: "render-in-progress", message: `${current.key} is being rendered (${current.quality}): wait for it, or stop it`, rendering: current.key });
+      return refuse(reply, 409, "render-in-progress", `${current.key} is being rendered (${current.quality}): wait for it, or stop it`, { rendering: current.key });
     }
     const elsewhere = readRenderLease(root, ref.channel);
     if (elsewhere) {
       // Taken and not yet written, the lease says no unit: the refusal names none (#201).
-      return reply.status(409).send({
-        error: "render-in-progress", rendering: elsewhere.unit,
-        message: elsewhere.unit === null
-          ? "A render of the film is being started by another process, the agent's or a stage's: wait for it"
-          : `${elsewhere.unit} is being rendered (${elsewhere.quality}) by another process, the agent's or a stage's: wait for it`,
-      });
+      return refuse(reply, 409, "render-in-progress", elsewhere.unit === null
+        ? "A render of the film is being started by another process, the agent's or a stage's: wait for it"
+        : `${elsewhere.unit} is being rendered (${elsewhere.quality}) by another process, the agent's or a stage's: wait for it`,
+      { rendering: elsewhere.unit });
     }
     const status = cutStatus(root, ref);
     if (status.state === "no-cut" || status.state === "invalid-cut") {
-      return reply.status(409).send({ error: status.state, message: status.reason, problems: status.problems });
+      return refuseCarried(reply, 409, root, { code: status.state, message: status.reason, problems: status.problems });
     }
     const job: RunningRender = { key: unitKey(ref), quality, startedAt: new Date().toISOString(), controller: new AbortController(), progress: null };
     running.set(ref.channel, job);
@@ -642,7 +646,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   app.delete("/api/films/:film/render", { schema: { description: "Stop the film's render in progress.", tags: ["films"] } as any }, async (request, reply) => {
     const { film } = request.params as { film: string };
     const job = running.get(film);
-    if (!job) return reply.status(404).send({ error: "no-render", message: "nothing of this film is being rendered" });
+    if (!job) return refuse(reply, 404, "no-render", "nothing of this film is being rendered");
     job.controller.abort();
     const answer: RenderStopping = { stopping: job.key };
     return answer;

@@ -20,7 +20,6 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { randomUUID } from "node:crypto";
 import { promises as fs, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -29,6 +28,7 @@ import { channelPath, projectKind, seriesPath } from "@studio/contracts/src/layo
 import { CUT_RECORD_PATH } from "@studio/film";
 import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
+import { refuse } from "../errors/index.js";
 
 /** A change a route is about to make: the file at `absolute` holds `after`, or is gone (null). */
 export interface FileChange {
@@ -169,7 +169,7 @@ export function refusedToAgent(
 
 /** The refusal, as the file routes send it: 403 `operator` (level-files.schema.json: FileRefusal). */
 export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): FastifyReply {
-  return reply.status(403).send({ error: "operator", message: refusal.message, correlationId: randomUUID(), details: { path: refusal.path } });
+  return refuse(reply, 403, "operator", refusal.message, { path: refusal.path });
 }
 
 /**

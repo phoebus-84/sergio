@@ -77,6 +77,11 @@ export interface GatewayInstance {
    * a walk of the whole library, never repeated at a status reading.
    */
   misplacedPipelines: Promise<string[]>;
+  /**
+   * Every route the gateway serves, as registered: what a test walks to hold
+   * each one's refusals to the one error shape (ADR-0078).
+   */
+  routes: ReadonlyArray<{ method: string; url: string }>;
 }
 
 export interface GatewayOptions {
@@ -125,6 +130,12 @@ export async function createGateway(
     logger: gatewayLoggerOptions(config.logging),
     // Trust only loopback proxies by default
     trustProxy: config.host === "127.0.0.1" || config.host === "::1" || config.host === "localhost",
+  });
+
+  // Every route, as it is registered: before any is (ADR-0078).
+  const routes: { method: string; url: string }[] = [];
+  app.addHook("onRoute", (route) => {
+    for (const method of [route.method].flat()) routes.push({ method, url: route.url });
   });
 
   // ── Plugins ──────────────────────────────────────────────────────────────
@@ -426,6 +437,7 @@ export async function createGateway(
     events,
     runtime,
     misplacedPipelines: misplaced,
+    routes,
     start: async () => {
       await watcher.start();
       const addr = await app.listen({

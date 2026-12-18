@@ -15,7 +15,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { episodePath, sourcePath } from "@studio/contracts/src/layout.mjs";
 import { reviewSheet, sheetReviewStatus } from "@studio/runtime";
-import { ErrorCode, GatewayError } from "../errors/index.js";
+import { ErrorCode, GatewayError, refuse } from "../errors/index.js";
 
 interface EpisodeRef {
   channel: string;
@@ -232,17 +232,17 @@ export function registerSeriesEpisodeRoutes(app: FastifyInstance, options: { lib
     const ref = parseEpisode(request.params as Record<string, string>);
     const { decision, note, sheetHash } = request.body as { decision: "approved" | "rejected"; note?: string; sheetHash: string };
     if ((request as { principal?: string }).principal !== "operator" || !operatorKey) {
-      return reply.status(403).send({ error: "operator-only", message: "only the operator reviews a sheet: sign in as operator" });
+      return refuse(reply, 403, "operator-only", "only the operator reviews a sheet: sign in as operator");
     }
     if (decision === "rejected" && !note?.trim()) {
-      return reply.status(400).send({ error: "note-required", message: "a rejected sheet needs a note saying what is wrong" });
+      return refuse(reply, 400, "note-required", "a rejected sheet needs a note saying what is wrong");
     }
     const { sheet } = layoutSheetOf(dirOf(ref));
     if (!sheet || sheet.grid.hash !== sheetHash) {
-      return reply.status(409).send({ error: "sheet-changed", message: "the sheet changed since it was shown: look at it again" });
+      return refuse(reply, 409, "sheet-changed", "the sheet changed since it was shown: look at it again");
     }
     const outcome = reviewSheet({ libraryRoot, ref, key: operatorKey, decision, ...(note?.trim() ? { note: note.trim() } : {}) });
-    if (!outcome.ok) return reply.status(409).send({ error: outcome.code, message: outcome.message });
+    if (!outcome.ok) return refuse(reply, 409, outcome.code, outcome.message);
     return { ok: true, review: outcome.value.review };
   });
 

@@ -10,6 +10,7 @@ const CODE_FOR_STATUS: Record<number, ErrorCodeType> = {
   413: ErrorCode.PAYLOAD_TOO_LARGE,
   415: ErrorCode.UNSUPPORTED_MEDIA_TYPE,
   416: ErrorCode.RANGE_NOT_SATISFIABLE,
+  429: ErrorCode.TOO_MANY_REQUESTS,
 };
 
 /**

@@ -80,7 +80,7 @@ describe("a unit's cut", () => {
     await refusal("PUT", SKY, { cut, expectedRevision: 1 }, 409, "revision-conflict");
     cut.tracks[0].clips[0].duration = 0;
     const invalid = await refusal("PUT", SKY, { cut, expectedRevision: 2 }, 422, "invalid-cut");
-    expect(invalid.problems[0].path).toBe("$.tracks[0].clips[0].duration");
+    expect(invalid.details.problems[0].path).toBe("$.tracks[0].clips[0].duration");
 
     // A cut.json that is no cut is answered with a null cut, and its status says why.
     await writeFile(cutPath(root, shotUnit("tide", "010-shore", "010-sky")), "{ not json");
@@ -119,7 +119,10 @@ describe("a unit's cut", () => {
     // Half a lease: its writer has created the file and not yet filled it.
     await writeFile(join(root, "tide", ".cut", "render.lease.json"), "");
     const refused = await refusal("POST", `${SKY}/render`, {}, 409, "render-in-progress");
-    expect(refused).toEqual({ error: "render-in-progress", rendering: null, message: "A render of the film is being started by another process, the agent's or a stage's: wait for it" });
+    expect(refused).toEqual({
+      error: "render-in-progress", message: "A render of the film is being started by another process, the agent's or a stage's: wait for it",
+      correlationId: expect.any(String), details: { rendering: null }, retryable: true,
+    });
     await app.close();
   });
 });

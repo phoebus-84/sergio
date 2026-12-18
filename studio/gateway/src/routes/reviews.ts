@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
+import { ErrorCode, refuse } from "../errors/index.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -118,7 +119,8 @@ export function registerReviewRoutes(
         files = await fs.readdir(dir);
       } catch (e: any) {
         if (e.code === "ENOENT" || e.code === "ENOTDIR") continue;
-        return reply.status(500).send({ error: `Failed to list reviews: ${e.message}` });
+        request.log.error({ err: e }, "reviews could not be listed");
+        return refuse(reply, 500, ErrorCode.INTERNAL, "The episode's reviews could not be listed.");
       }
       for (const file of files) {
         if (!file.endsWith(".json") || seen.has(file)) continue;
@@ -164,9 +166,10 @@ export function registerReviewRoutes(
       return reply.send(JSON.parse(raw));
     } catch (e: any) {
       if (e.code === "ENOENT") {
-        return reply.status(404).send({ error: "Thread not found", threadId });
+        return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
       }
-      return reply.status(500).send({ error: `Failed to read thread: ${e.message}` });
+      request.log.error({ err: e }, "review thread could not be read");
+      return refuse(reply, 500, ErrorCode.INTERNAL, `The review thread ${threadId} could not be read.`, { threadId });
     }
   });
 
@@ -281,9 +284,10 @@ export function registerReviewRoutes(
       thread = JSON.parse(raw);
     } catch (e: any) {
       if (e.code === "ENOENT") {
-        return reply.status(404).send({ error: "Thread not found", threadId });
+        return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
       }
-      return reply.status(500).send({ error: `Failed to read thread: ${e.message}` });
+      request.log.error({ err: e }, "review thread could not be read");
+      return refuse(reply, 500, ErrorCode.INTERNAL, `The review thread ${threadId} could not be read.`, { threadId });
     }
 
     const message: ReviewMessage = {
@@ -351,14 +355,15 @@ export function registerReviewRoutes(
       thread = JSON.parse(raw);
     } catch (e: any) {
       if (e.code === "ENOENT") {
-        return reply.status(404).send({ error: "Thread not found", threadId });
+        return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
       }
-      return reply.status(500).send({ error: `Failed to read thread: ${e.message}` });
+      request.log.error({ err: e }, "review thread could not be read");
+      return refuse(reply, 500, ErrorCode.INTERNAL, `The review thread ${threadId} could not be read.`, { threadId });
     }
 
     const msgIdx = thread.messages.findIndex((m) => m.id === messageId);
     if (msgIdx === -1) {
-      return reply.status(404).send({ error: "Message not found", messageId });
+      return refuse(reply, 404, ErrorCode.MESSAGE_NOT_FOUND, `No message ${messageId} in the review thread ${threadId}.`, { threadId, messageId });
     }
 
     if (request.body.status) thread.messages[msgIdx]!.status = request.body.status as ReviewMessage["status"];
@@ -408,8 +413,9 @@ export function registerReviewRoutes(
       const raw = await fs.readFile(filePath, "utf-8");
       thread = JSON.parse(raw);
     } catch (e: any) {
-      if (e.code === "ENOENT") return reply.status(404).send({ error: "Thread not found", threadId });
-      return reply.status(500).send({ error: `Failed to read: ${e.message}` });
+      if (e.code === "ENOENT") return refuse(reply, 404, ErrorCode.THREAD_NOT_FOUND, `No review thread ${threadId} in this episode.`, { threadId });
+      request.log.error({ err: e }, "review thread could not be read");
+      return refuse(reply, 500, ErrorCode.INTERNAL, `The review thread ${threadId} could not be read.`, { threadId });
     }
 
     // Mark all messages as resolved

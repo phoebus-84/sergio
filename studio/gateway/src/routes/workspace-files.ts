@@ -16,7 +16,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import * as path from "node:path";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
   channelPath,
   seriesPath,
@@ -28,7 +28,7 @@ import { isSessionRecord } from "../agent/session-record.js";
 import { entryLockIn, placeIn, realPathOf, recordTouched, type FilePlace, type RecordHit } from "../workspace/file-place.js";
 import { withFileLocks } from "../workspace/file-locks.js";
 import { EventBus, createEvent } from "../events/bus.js";
-import { GatewayError, ErrorCode } from "../errors/index.js";
+import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
 import { temporaryFor } from "../lib/write-temporary.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { journalEdit, originOf, unitOfLevel, type FileChangedData } from "../journal/edits.js";
@@ -190,8 +190,7 @@ async function presentAt(target: string): Promise<Stale | null> {
   return { message: "A file is at this path now: the restore asked that none be", currentRevision };
 }
 
-const fail = (reply: FastifyReply, status: number, error: string, message: string) =>
-  reply.status(status).send({ error, message, correlationId: randomUUID() });
+const fail = (reply: FastifyReply, status: number, error: string, message: string) => refuse(reply, status, error, message);
 
 /**
  * A write or a restore refused over a newer file, in the gateway's envelope

@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
+import * as path from "node:path";
+import type { FastifyReply } from "fastify";
 
 // ── Error codes ──────────────────────────────────────────────────────────────
 
@@ -34,23 +37,141 @@ export const ErrorCode = {
   /** A change, through a route of a level's files, of a record only the engine writes (#264). */
   ENGINE_RECORD: "ENGINE_RECORD",
 
+  // What a route of the library names and the library does not hold (#200):
+  // the first level, from the top, that is not there.
+  CHANNEL_NOT_FOUND: "CHANNEL_NOT_FOUND",
+  SERIES_NOT_FOUND: "SERIES_NOT_FOUND",
+  SCENE_NOT_FOUND: "SCENE_NOT_FOUND",
+  EPISODE_NOT_FOUND: "EPISODE_NOT_FOUND",
+  SHOT_NOT_FOUND: "SHOT_NOT_FOUND",
+
+  // A review thread, or a message of it, that the episode does not hold.
+  THREAD_NOT_FOUND: "THREAD_NOT_FOUND",
+  MESSAGE_NOT_FOUND: "MESSAGE_NOT_FOUND",
+
   // A request Fastify or one of its plugins refused with a status of its own
   FORBIDDEN: "FORBIDDEN",
   PAYLOAD_TOO_LARGE: "PAYLOAD_TOO_LARGE",
   UNSUPPORTED_MEDIA_TYPE: "UNSUPPORTED_MEDIA_TYPE",
   RANGE_NOT_SATISFIABLE: "RANGE_NOT_SATISFIABLE",
+  TOO_MANY_REQUESTS: "TOO_MANY_REQUESTS",
 } as const;
 
 export type ErrorCodeType = (typeof ErrorCode)[keyof typeof ErrorCode];
 
+// ── The one shape ────────────────────────────────────────────────────────────
+
+/**
+ * Every error the gateway serves over HTTP, whatever refused: GatewayError of
+ * @studio/contracts' gateway-error.schema.json (ADR-0078, #186).
+ *
+ *  - `error`: a code a client switches on, the gateway's SCREAMING_SNAKE_CASE
+ *    or the kebab-case of the package a route carries a refusal over from;
+ *  - `message`: a sentence a client can show;
+ *  - `correlationId`: the request's `X-Correlation-Id`, or one made here;
+ *  - `details`: what there is to say beside it (never a secret, never a path
+ *    of the machine: a path is the one asked, relative to its level);
+ *  - `retryable`: true when the same request may succeed later unchanged;
+ *    absent otherwise.
+ */
+export interface ErrorAnswer {
+  error: string;
+  message: string;
+  correlationId: string;
+  details?: Record<string, unknown>;
+  retryable?: boolean;
+}
+
+/** Codes that say "not now", not "not this": the same request may succeed later. */
+const RETRYABLE = new Set<string>([
+  ErrorCode.GATEWAY_NOT_READY, ErrorCode.RUNTIME_UNREACHABLE, ErrorCode.RUNTIME_TIMEOUT,
+  ErrorCode.PI_DISCONNECTED, ErrorCode.PI_TIMEOUT, ErrorCode.ADAPTER_UNREACHABLE, ErrorCode.TOO_MANY_REQUESTS,
+  "render-in-progress", "cut-busy",
+]);
+
+/** An error's body, in the one shape. */
+export function errorAnswer(
+  code: string,
+  message: string,
+  options: { details?: Record<string, unknown>; correlationId?: string; retryable?: boolean } = {},
+): ErrorAnswer {
+  const retryable = options.retryable ?? (RETRYABLE.has(code) || undefined);
+  return {
+    error: code,
+    message,
+    correlationId: options.correlationId ?? randomUUID(),
+    ...(options.details && Object.keys(options.details).length > 0 ? { details: options.details } : {}),
+    ...(retryable ? { retryable: true } : {}),
+  };
+}
+
+/** The correlation id a request sent, when it sent one. */
+export function correlationOf(reply: FastifyReply): string | undefined {
+  const sent = reply.request?.headers?.["x-correlation-id"];
+  return typeof sent === "string" && sent.length > 0 ? sent : undefined;
+}
+
+/**
+ * Refuse in the one shape: the way a route answers an error it builds itself,
+ * with a code of the gateway's or of the package it carries the refusal over
+ * from (`no-unit`, `bad-input`, …). Never `reply.status(n).send({ error … })`
+ * by hand: a test walks every route and holds its refusals to the schema.
+ */
+export function refuse(
+  reply: FastifyReply,
+  status: number,
+  code: string,
+  message: string,
+  details?: Record<string, unknown>,
+  options: { retryable?: boolean } = {},
+): FastifyReply {
+  return reply.status(status).send(errorAnswer(code, message, { details, correlationId: correlationOf(reply), ...options }));
+}
+
+/**
+ * A refusal a route carries over from a package (the film's, the style's, the
+ * music's): their messages and problems name a file by where it is, and the
+ * gateway does not say where the library is on the machine (#255). A path
+ * in the library is said from the library's top; the library itself, as such.
+ */
+export function withoutLibraryPlace<T>(value: T, root: string): T {
+  const places = [...new Set([root, safeRealpath(root)])].filter((place): place is string => !!place).sort((a, b) => b.length - a.length);
+  const scrub = (text: string): string =>
+    places.reduce((out, place) => out.split(place + path.sep).join("").split(place).join("the library"), text);
+  const walk = (item: unknown): unknown => {
+    if (typeof item === "string") return scrub(item);
+    if (Array.isArray(item)) return item.map(walk);
+    if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]));
+    return item;
+  };
+  return walk(value) as T;
+}
+
+function safeRealpath(place: string): string | null {
+  try {
+    return realpathSync(place);
+  } catch {
+    return null;
+  }
+}
+
+/** A package's refusal, in the one shape: its code, its message and its problems, none saying where the library is. */
+export function refuseCarried(
+  reply: FastifyReply,
+  status: number,
+  root: string,
+  error: { code: string; message: string; problems?: readonly unknown[] },
+  details: Record<string, unknown> = {},
+): FastifyReply {
+  const problems = error.problems && error.problems.length > 0 ? { problems: error.problems } : {};
+  return refuse(reply, status, error.code, withoutLibraryPlace(error.message, root), withoutLibraryPlace({ ...problems, ...details }, root));
+}
+
 // ── Structured application error ─────────────────────────────────────────────
 
 /**
- * Every error emitted by the gateway carries:
- *  - a machine-readable `code`
- *  - a user-actionable `message`
- *  - a `correlationId` for tracing across components
- *  - optional `details` for structured context (never secrets)
+ * An error a route throws, answered by the error handler in the one shape
+ * (errors/middleware.ts).
  */
 export class GatewayError extends Error {
   public readonly code: ErrorCodeType;
@@ -74,13 +195,8 @@ export class GatewayError extends Error {
   }
 
   /** Serialize for the API response body (secrets already redacted). */
-  toJSON(): Record<string, unknown> {
-    return {
-      error: this.code,
-      message: this.message,
-      correlationId: this.correlationId,
-      ...(this.details ? { details: this.details } : {}),
-    };
+  toJSON(): ErrorAnswer {
+    return errorAnswer(this.code, this.message, { correlationId: this.correlationId, ...(this.details ? { details: this.details } : {}) });
   }
 }
 
@@ -94,6 +210,11 @@ function statusForCode(code: ErrorCodeType): number {
       return 403;
     case ErrorCode.NOT_FOUND:
     case ErrorCode.UNIT_NOT_FOUND:
+    case ErrorCode.CHANNEL_NOT_FOUND:
+    case ErrorCode.SERIES_NOT_FOUND:
+    case ErrorCode.SCENE_NOT_FOUND:
+    case ErrorCode.EPISODE_NOT_FOUND:
+    case ErrorCode.SHOT_NOT_FOUND:
       return 404;
     case ErrorCode.CONFLICT:
       return 409;
@@ -103,6 +224,8 @@ function statusForCode(code: ErrorCodeType): number {
       return 415;
     case ErrorCode.RANGE_NOT_SATISFIABLE:
       return 416;
+    case ErrorCode.TOO_MANY_REQUESTS:
+      return 429;
     case ErrorCode.VALIDATION:
     case ErrorCode.BAD_REQUEST:
       return 400;
