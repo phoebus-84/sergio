@@ -26,7 +26,7 @@ import { faceTrack, parseFeels, parseLooks, type FaceTrack } from "@av/face";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { validateFaceTimeline } from "@studio/contracts/src/face-timeline.mjs";
-import { writePlace } from "./trust-guards.js";
+import { writePlace, writePlaceSync } from "./trust-guards.js";
 
 export const FACE_TIMELINE_TOOL = "pva_face_timeline";
 export const MAKE_FACE_TOOL = "pva_make_face";
@@ -36,6 +36,8 @@ const TAKES_PATH = "artifacts/narration/takes.json";
 const TAKE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export interface FaceTimelineOptions {
+  /** The library the episode is in: the episode is checked to be inside it before the face is written. Default: the episode alone. */
+  libraryRoot?: string;
   role?: string;
   /** Feelings, timed from the start of the voice: "happy@0:0.8,asking@1.6" or "sad→happy". */
   feels?: string;
@@ -105,7 +107,8 @@ export function buildFaceTimeline(episodeDir: string, takeId: string, options: F
   mkdirSync(join(episodeDir, "artifacts", "face"), { recursive: true });
   const name = options.name ?? takeId;
   if (!TAKE_ID.test(name)) throw new Error(`a face timeline's name is letters, digits, dots, dashes and underscores: ${JSON.stringify(name)}`);
-  const path = join(episodeDir, "artifacts", "face", `${name}.face.json`);
+  // Its name could be a link, dangling or not, out of the episode: the place is checked first.
+  const path = writePlaceSync(options.libraryRoot ?? episodeDir, episodeDir, join(episodeDir, "artifacts", "face", `${name}.face.json`));
   writeFileSync(path, JSON.stringify(timeline, null, 2) + "\n");
   return { path, timeline: timeline as BuiltFaceTimeline["timeline"], track, audio: join(episodeDir, take.audio.path), audioSeconds: seconds, energy: timing.energy };
 }
@@ -177,6 +180,7 @@ export function registerFaceTools(pi: ExtensionAPI): void {
     async execute(_id, params) {
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
       const built = buildFaceTimeline(dir, params.take, {
+        libraryRoot: LIBRARY_ROOT,
         ...(params.role !== undefined ? { role: params.role } : {}), ...(params.feels !== undefined ? { feels: params.feels } : {}),
         ...(params.looks !== undefined ? { looks: params.looks } : {}), ...(params.seed !== undefined ? { seed: params.seed } : {}),
         ...(params.fps !== undefined ? { fps: params.fps } : {}), ...(params.offset !== undefined ? { offset: params.offset } : {}),
