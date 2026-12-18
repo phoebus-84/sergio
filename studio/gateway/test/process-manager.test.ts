@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { PiProcessManager } from "../src/rpc/process-manager.js";
-import { EventBus } from "../src/events/bus.js";
+import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 
 vi.mock("../src/rpc/client.js", () => ({
   PiRpcClient: vi.fn().mockImplementation((opts: any) => {
@@ -24,8 +24,10 @@ vi.mock("../src/rpc/client.js", () => ({
         connected = false;
         (listeners["state"] ?? []).forEach((fn) => fn("disconnected"));
       }),
-      request: vi.fn().mockResolvedValue({ ok: true }),
-      notify: vi.fn(),
+      request: vi.fn().mockImplementation(async (command: any, _timeout?: number, onAnswer?: (r: any) => void) => {
+        onAnswer?.({ type: "response", command: command.type, success: true });
+        return command.type === "get_state" ? { sessionId: "pi-own-id", isStreaming: false } : undefined;
+      }),
       on: vi.fn((event: string, fn: Function) => {
         if (!listeners[event]) listeners[event] = [];
         listeners[event]!.push(fn);
@@ -152,4 +154,155 @@ describe("PiProcessManager", () => {
     expect(sessions.length).toBe(2);
     expect(sessions.every((s) => s.pid !== null)).toBe(true);
   });
+
+  // ── Pi's events, read for the agent's channel (#206) ─────────────────────
+
+  /** A session whose client is the mock, with what the manager published on the agent's channel. */
+  async function live() {
+    const bus = new EventBus();
+    const published: GatewayEvent[] = [];
+    bus.subscribe({ send: (e) => { if (e.channel === "pi" && !["state-changed", "session-created"].includes(e.type)) published.push(e); }, close: () => {}, isAlive: () => true });
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus });
+    const handle = await mgr.session("ch1/series1/ep1");
+    const client = vi.mocked(PiRpcClient).mock.results.at(-1)!.value;
+    const pi = (event: Record<string, unknown>) => {
+      const { type, ...data } = event;
+      client._emit("event", { type, data });
+    };
+    const said = () => published.map((e) => [e.type, e.data]);
+    return { mgr, handle, client, pi, said, published };
+  }
+
+  it("asks Pi its state when it starts, and gives up a Pi that does not answer", async () => {
+    const { client } = await live();
+    expect(client.request.mock.calls[0][0]).toEqual({ type: "get_state" });
+
+    vi.mocked(PiRpcClient).mockImplementationOnce((() => ({
+      on: vi.fn(), connect: vi.fn(async () => {}), shutdown: vi.fn(async () => {}),
+      request: vi.fn(async () => { throw new Error("Pi process exited (code=1, signal=null): No models available."); }),
+      currentState: "connected", processPid: 1,
+    })) as any);
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus() });
+    await expect(mgr.session("ch1/series1/ep2")).rejects.toThrow(/^Pi did not start: .*No models available\./);
+    expect(mgr.activeSessions).toBe(0);
+  });
+
+  it("says a message's turn, what the agent said and did, and its end with its cost, in the agent's words", async () => {
+    const { mgr, handle, client, pi, said } = await live();
+    const result = await handle.request("pva_steer", { guidance: "Shorter.", answers: "01M9FPAF800000000000000000" });
+    expect(result).toMatchObject({ accepted: true, piSessionId: "pi-own-id" });
+    expect(client.request.mock.calls.at(-1)[0]).toEqual({ type: "prompt", message: expect.stringMatching(/^Operator guidance for episode ch1\/series1\/ep1:\n\nShorter\.$/), streamingBehavior: "steer" });
+    expect(mgr.peek("ch1/series1/ep1")!.working).toBe(true);
+
+    pi({ type: "agent_start" });
+    pi({ type: "turn_start" });
+    pi({ type: "message_end", message: { role: "user", content: [{ type: "text", text: "Shorter." }] } });
+    pi({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "On" } });
+    pi({ type: "message_end", message: { role: "assistant", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "On it." }, { type: "toolCall", id: "c1", name: "bash", arguments: { command: "cat .env" } }], usage: { cost: { total: 0.25 } }, stopReason: "toolUse" } });
+    pi({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "cat .env" } });
+    pi({ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", partialResult: { content: [{ type: "text", text: "SECRET=1" }] } });
+    pi({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", result: { content: [{ type: "text", text: "SECRET=1" }] }, isError: false });
+    pi({ type: "message_end", message: { role: "toolResult", toolCallId: "c1", content: [{ type: "text", text: "SECRET=1" }], usage: { cost: { total: 0.125 } } } });
+    pi({ type: "turn_end" });
+    pi({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Done." }], usage: { cost: { total: 0.125 } }, stopReason: "stop" } });
+    pi({ type: "turn_end" });
+    pi({ type: "agent_end", messages: [], willRetry: false });
+    expect(mgr.peek("ch1/series1/ep1")!.working).toBe(true);
+    pi({ type: "agent_settled" });
+    expect(mgr.peek("ch1/series1/ep1")!.working).toBe(false);
+
+    const base = { backend: "pi", episodeSlug: "ch1/series1/ep1" };
+    expect(said()).toEqual([
+      ["agent_start", { ...base, origin: "pva_steer", answers: "01M9FPAF800000000000000000" }],
+      ["message_end", { ...base, text: "On it.", subagent: false }],
+      ["tool_execution_start", { ...base, toolName: "bash", toolUseId: "c1" }],
+      ["tool_execution_end", { ...base, toolUseId: "c1", isError: false }],
+      ["message_end", { ...base, text: "Done.", subagent: false }],
+      ["agent_end", { ...base, isError: false, subtype: "success", costUsd: 0.5, turnCostUsd: 0.5, turns: 2, queued: 0 }],
+    ]);
+    expect(JSON.stringify(said())).not.toMatch(/SECRET|cat \.env/);
+
+    // The next turn's cost is its own; the session's runs on.
+    await handle.request("pva_steer", { guidance: "Again." });
+    pi({ type: "agent_start" });
+    pi({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Again." }], usage: { cost: { total: 0.25 } }, stopReason: "stop" } });
+    pi({ type: "turn_end" });
+    pi({ type: "agent_settled" });
+    expect(said().at(-1)).toEqual(["agent_end", { ...base, isError: false, subtype: "success", costUsd: 0.75, turnCostUsd: 0.25, turns: 1, queued: 0 }]);
+  });
+
+  it("counts nothing, and says no turn, for a prompt Pi refuses", async () => {
+    const { mgr, handle, client, said } = await live();
+    client.request.mockImplementationOnce(async (command: any, _t: unknown, onAnswer?: (r: any) => void) => {
+      onAnswer?.({ type: "response", command: command.type, success: false, error: "No API key found." });
+      throw new Error("No API key found.");
+    });
+    await expect(handle.request("pva_steer", { guidance: "Hello" })).rejects.toThrow("No API key found.");
+    expect(mgr.peek("ch1/series1/ep1")!.working).toBe(false);
+    expect(said()).toEqual([]);
+  });
+
+  it("ends a turn on the model's error with the error's words, and a retried one by its last run", async () => {
+    const { handle, pi, said } = await live();
+    await handle.request("pva_steer", { guidance: "Go." });
+    pi({ type: "agent_start" });
+    pi({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "529 overloaded" } });
+    pi({ type: "agent_end", messages: [], willRetry: true });
+    pi({ type: "agent_start" });
+    pi({ type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: "401 invalid x-api-key" } });
+    pi({ type: "agent_end", messages: [], willRetry: false });
+    pi({ type: "agent_settled" });
+    expect(said().at(-1)).toEqual(["agent_end", expect.objectContaining({ isError: true, subtype: "error", error: "401 invalid x-api-key" })]);
+  });
+
+  it("ends a stopped turn as cancelled, and a stop with nothing running cancels no later turn", async () => {
+    const { mgr, handle, client, pi, said } = await live();
+    expect(await handle.request("pva_cancel", {})).toMatchObject({ cancelled: true, stopped: false });
+    expect(client.request.mock.calls.at(-1)[0]).toEqual({ type: "abort" });
+
+    await handle.request("pva_steer", { guidance: "Go." });
+    pi({ type: "agent_start" });
+    const stopping = handle.request("pva_cancel", {});
+    pi({ type: "message_end", message: { role: "assistant", content: [], stopReason: "aborted", errorMessage: "Request was aborted" } });
+    pi({ type: "agent_end", messages: [], willRetry: false });
+    pi({ type: "agent_settled" });
+    expect(await stopping).toMatchObject({ stopped: true });
+    expect(said().at(-1)![0]).toBe("agent_cancelled");
+
+    await handle.request("pva_steer", { guidance: "Once more." });
+    pi({ type: "agent_start" });
+    pi({ type: "agent_settled" });
+    expect(said().at(-1)![0]).toBe("agent_end");
+    expect(mgr.peek("ch1/series1/ep1")!.working).toBe(false);
+  });
+
+  it("takes what Pi does on its own (an extension's turn) as a turn, with no start of the gateway's, and leaves review activity to it", async () => {
+    const { mgr, handle, client, pi, said } = await live();
+    const asked = client.request.mock.calls.length;
+    handle.notify("pva_review_added", { threadId: "t1" });
+    expect(client.request.mock.calls.length).toBe(asked);
+
+    pi({ type: "agent_start" });
+    expect(mgr.peek("ch1/series1/ep1")!.working).toBe(true);
+    pi({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Reading the reviews." }], stopReason: "stop" } });
+    pi({ type: "agent_settled" });
+    expect(said().map(([type]) => type)).toEqual(["message_end", "agent_end"]);
+    // A settle with nothing done says nothing.
+    pi({ type: "agent_settled" });
+    expect(said()).toHaveLength(2);
+  });
+
+  it("ends the turn in progress with why, and the session, when Pi exits", async () => {
+    const { mgr, handle, client, pi, published } = await live();
+    await handle.request("pva_steer", { guidance: "Go." });
+    pi({ type: "agent_start" });
+    client._emit("exit", { code: 1, signal: null, said: "out of memory" });
+    expect(published.map((e) => [e.type, e.data.error ?? null])).toEqual([
+      ["agent_start", null],
+      ["agent_error", "Pi exited during the turn (code 1): out of memory"],
+      ["session-closed", null],
+    ]);
+    expect(mgr.peek("ch1/series1/ep1")).toBeNull();
+  });
 });
+
