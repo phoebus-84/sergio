@@ -191,7 +191,13 @@ export function registerMusicTools(pi: ExtensionAPI): void {
             ...(params.fadeIn !== undefined ? { fadeIn: params.fadeIn } : {}), ...(params.fadeOut !== undefined ? { fadeOut: params.fadeOut } : {}),
           } } : {}),
         };
-        const { record, recordPath } = await renderMusic(ws.dir, request, signal ? { signal } : {});
+        // Every file the render writes (default output included, and each one's .tmp) is guarded as a file path right before it is written (#280).
+        const place = async (relative: string): Promise<string> => {
+          const guard = await guardWorkspacePath(root, ws, relative);
+          if (!guard.allowed) throw new Error(`${relative}: ${guard.reason ?? "rejected"}`);
+          return guard.resolved!;
+        };
+        const { record, recordPath } = await renderMusic(ws.dir, request, { place, ...(signal ? { signal } : {}) });
         const o = record.output;
         const shape = o.loop ? "a seamless loop" : o.durationSeconds > o.bodySeconds ? `${+(o.durationSeconds - o.bodySeconds).toFixed(2)} s of it tail` : "no tail";
         const lines = [
