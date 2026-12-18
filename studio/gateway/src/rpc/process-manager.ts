@@ -609,12 +609,13 @@ class SessionInstance {
     if (working) this.stopping = true;
     try {
       await this.client.request({ type: "abort" }, ABORT_TIMEOUT_MS);
-    } finally {
       // Pi answers an abort once it is idle, after its settle. A turn still
       // open here is one Pi is not running (it took a message and started no
-      // run): the stop ends it, as cancelled. A stop still standing found
-      // nothing to end, and must not end the next turn.
+      // run): the stop ends it, as cancelled. An abort Pi refused or never
+      // answered ends nothing: Pi may still be running, and the stop fails.
       if (this.busy) this.settle();
+    } finally {
+      // A stop still standing found nothing to end, and must not end the next turn.
       this.stopping = false;
     }
     return working;

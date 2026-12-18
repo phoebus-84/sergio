@@ -318,6 +318,15 @@ describe("PiProcessManager", () => {
     ]);
   });
 
+  it("leaves the turn open, and the stop failed, when Pi does not answer the abort", async () => {
+    const { mgr, handle, client, said } = await live();
+    await handle.request("pva_steer", { guidance: "Go." });
+    client.request.mockImplementationOnce(async () => { throw new Error("RPC request rpc-9 timed out after 60000ms"); });
+    await expect(handle.request("pva_cancel", {})).rejects.toThrow(/timed out/);
+    expect(mgr.peek("ch1/series1/ep1")!.working).toBe(true);
+    expect(said().map(([type]) => type)).toEqual(["agent_start"]);
+  });
+
   it("takes what Pi does on its own (an extension's turn) as a turn, with no start of the gateway's, and leaves review activity to it", async () => {
     const { mgr, handle, client, pi, said } = await live();
     const asked = client.request.mock.calls.length;
