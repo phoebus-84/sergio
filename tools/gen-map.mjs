@@ -12,6 +12,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { expandWorkspaces } from "./workspaces.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "docs", "map.md");
@@ -42,9 +43,10 @@ export function renderMap(root = ROOT) {
     return `- \`${path}/\`${name}: ${what}${provides}`;
   };
 
-  const workspaces = [...pkg.workspaces].sort();
+  const workspaces = expandWorkspaces(root, pkg.workspaces).sort();
   const packages = workspaces.filter((w) => w.startsWith("packages/"));
   const studio = workspaces.filter((w) => w.startsWith("studio/"));
+  const integrations = workspaces.filter((w) => w.startsWith("integrations/"));
   const python = [...byPath.keys()].filter((p) => !workspaces.includes(p)).sort();
 
   return [
@@ -71,6 +73,9 @@ export function renderMap(root = ROOT) {
     "## The product (`@studio/*`)",
     "",
     ...studio.map(row),
+    ...(integrations.length
+      ? ["", "## Integrations (`@integration/*`, import only `@av/*`; ADR-0074)", "", ...integrations.map(row)]
+      : []),
     ...(python.length ? ["", "## Outside the Bun workspace", "", ...python.map(row)] : []),
     "",
     "## Skills",

@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { renderMap } from "../gen-map.mjs";
+import { listWorkspaces } from "../workspaces.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
 
 test("the code map names every workspace and every skill set", () => {
   const map = renderMap(ROOT);
-  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
-  for (const workspace of pkg.workspaces) assert.ok(map.includes(`\`${workspace}/\``), `${workspace} is missing`);
+  for (const workspace of listWorkspaces(ROOT)) assert.ok(map.includes(`\`${workspace}/\``), `${workspace} is missing`);
   const config = JSON.parse(readFileSync(join(ROOT, "compose.config.json"), "utf-8"));
   for (const set of Object.values(config.skillSets)) assert.ok(map.includes(`\`${set.path}/\``), `${set.path} is missing`);
 });

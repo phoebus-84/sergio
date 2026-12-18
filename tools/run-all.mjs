@@ -10,6 +10,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { listWorkspaces } from "./workspaces.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const script = process.argv[2];
@@ -19,7 +20,7 @@ if (!script) {
   process.exit(2);
 }
 
-const { workspaces } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
+const workspaces = listWorkspaces(ROOT);
 
 const skipped = [];
 const passed = [];

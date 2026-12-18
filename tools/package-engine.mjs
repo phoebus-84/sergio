@@ -59,6 +59,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { expandWorkspaces } from "./workspaces.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -160,7 +161,7 @@ export function foreignPackages(nodeModules, target) {
  * nothing), which an archive can make of a link on its way to another machine.
  */
 export function workspaceLinks(app) {
-  const workspaces = readJson(join(app, "package.json"))?.workspaces ?? [];
+  const workspaces = expandWorkspaces(app, readJson(join(app, "package.json"))?.workspaces ?? []);
   return workspaces.flatMap((workspace) => {
     const name = readJson(join(app, workspace, "package.json"))?.name;
     if (!name) return [];
@@ -376,7 +377,7 @@ function stage({ out, ref, target, withoutLinks }) {
   say("Installing the dependencies (bun install) …");
   run("bun", ["install", "--frozen-lockfile"], { cwd: app });
 
-  const workspaces = readJson(join(app, "package.json"))?.workspaces ?? [];
+  const workspaces = expandWorkspaces(app, readJson(join(app, "package.json"))?.workspaces ?? []);
   const foreign = [join(app, "node_modules"), ...workspaces.map((workspace) => join(app, workspace, "node_modules"))]
     .flatMap((modules) => foreignPackages(modules, target));
   let freed = 0;
