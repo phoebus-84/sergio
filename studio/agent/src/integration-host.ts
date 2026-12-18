@@ -118,11 +118,13 @@ export function callFor(
   if (!tool.unit) return { params, call: base };
   const unitKeys = unitParams(tool.unit).keys;
   const own: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(params ?? {})) if (!unitKeys.includes(key)) own[key] = value;
+  const names: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(params ?? {})) (unitKeys.includes(key) ? names : own)[key] = value;
   let ws: Workspace | undefined;
   let unit: Unit | undefined;
   // Resolved when the tool first reads it (its unit, or a service of the unit), so that a unit that cannot be named fails inside the tool, as before.
-  const workspace = (): Workspace => (ws ??= workspaceOf(libraryRoot, params as unknown as WorkspaceParams));
+  // Only from the parameters of its kind: a unit with a budget is never resolved to a source.
+  const workspace = (): Workspace => (ws ??= workspaceOf(libraryRoot, names as unknown as WorkspaceParams));
   const unitServices: UnitServices = { ...services, money: moneyService(libraryRoot, workspace, tool.name), paths: pathService(libraryRoot, workspace) };
   base.services = unitServices;
   const withUnit = Object.defineProperty(base, "unit", {

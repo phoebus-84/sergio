@@ -113,6 +113,15 @@ describe("services.money", () => {
   });
 });
 
+describe("a unit with a budget", () => {
+  it("is named by channel, series and episode only: a source among the parameters is not a unit of its kind", async () => {
+    mkdirSync(sourcePath(root, CHANNEL, "src"), { recursive: true });
+    const call = unitCall({ channel: CHANNEL, source: "src" });
+    await expect(call.services.paths.inside("a.png")).rejects.toThrow("name the episode (series and episode) or a channel source (source)");
+    expect(unitCall({ channel: CHANNEL, series: SERIES, episode: EPISODE, source: "src" }).unit.dir).toBe(dir);
+  });
+});
+
 describe("services.paths", () => {
   it("gives a path inside the unit, and refuses one outside it in the guard's own words", async () => {
     const paths = unitCall().services.paths;
