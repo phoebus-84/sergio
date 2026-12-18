@@ -727,7 +727,9 @@ A part is listed only when its file was made and holds something. A part a
 file does not have is `404 NOT_FOUND` with `details: { path, part }`, and so
 is one cleaned away between its measure and its read. A kept measure whose
 poster or peaks are gone (a `.cache` cleaned by hand) is not trusted: the
-file is measured again, and its parts made again.
+file is measured again, and its parts made again. No link under the cache
+folder is followed: a hash folder or a part that is a link is not kept, and
+the file is measured again in its place.
 
 The file is found as `GET {level}/file/*` finds it, and refused as it
 refuses: a path out of the level by its text, or through a link that leads

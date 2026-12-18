@@ -128,8 +128,10 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
       }
       const signal = goneSignal(reply);
       try {
-        await fs.mkdir(await realPathOf(store), { recursive: true });
-        const { measure, dir } = await measures.measure(place.real, store, { media: !isTextFile(place.real), signal });
+        // Kept under the cache folder's real place: what lies under it is then never followed through a link.
+        const realStore = await realPathOf(store);
+        await fs.mkdir(realStore, { recursive: true });
+        const { measure, dir } = await measures.measure(place.real, realStore, { media: !isTextFile(place.real), signal });
         if (!part) return reply.send(answerOf(params, filePath, measure));
 
         let file: string | null = null;
@@ -142,7 +144,7 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
         let opened: fs.FileHandle | undefined;
         let size: number;
         try {
-          opened = await fs.open(file, "r");
+          opened = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
           size = (await opened.stat()).size;
         } catch {
           await opened?.close().catch(() => undefined);

@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import * as http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -207,6 +208,35 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     const gone = refused(await get(`${EPISODE}/media/assets/plate.png?part=poster`), 404, "NOT_FOUND");
     expect(gone.details).toEqual({ path: "assets/plate.png", part: "poster" });
     expect(gone.message).not.toMatch(/ENOENT|\.cache/);
+  });
+
+  it("follows no link planted in the cache: a hash folder or a part that is a link is measured again, and nothing outside is read or written", async () => {
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x360", "-frames:v", "1", join(unit(), "assets", "plate.png"));
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180", "-frames:v", "1", join(unit(), "assets", "other.png"));
+    const hexOf = (name: string) => createHash("sha256").update(readFileSync(join(unit(), "assets", name))).digest("hex");
+    const planted = Buffer.from([0xff, 0xd8, 0x70, 0x6c, 0x61, 0x6e, 0x74, 0x65, 0x64]);
+    const lie = (hex: string) => JSON.stringify({ hash: `sha256:${hex}`, kind: "picture", bytes: 1, durationSeconds: null, width: 1, height: 1, fps: null, hasSound: false, poster: true, peaks: false, measuredAt: "2026-01-01T00:00:00.000Z" });
+    await mkdir(store(), { recursive: true });
+    // The hash folder is a link to a folder outside.
+    await writeFile(join(outside, "measure.json"), lie(hexOf("plate.png")));
+    await writeFile(join(outside, "poster.jpg"), planted);
+    await symlink(outside, join(store(), hexOf("plate.png")));
+    // A part is a link to a file outside.
+    await mkdir(join(store(), hexOf("other.png")));
+    await writeFile(join(store(), hexOf("other.png"), "measure.json"), lie(hexOf("other.png")));
+    await symlink(join(outside, "poster.jpg"), join(store(), hexOf("other.png"), "poster.jpg"));
+
+    for (const name of ["plate.png", "other.png"]) {
+      const res = await get(`${EPISODE}/media/assets/${name}?part=poster`);
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.rawPayload.equals(planted), name).toBe(false);
+      const dir = join(store(), hexOf(name));
+      expect(lstatSync(dir).isDirectory()).toBe(true);
+      expect(lstatSync(join(dir, "poster.jpg")).isFile()).toBe(true);
+    }
+    expect(measures.started).toBe(2);
+    expect((await readdir(outside)).sort()).toEqual(["measure.json", "poster.jpg"]);
+    expect(readFileSync(join(outside, "poster.jpg")).equals(planted)).toBe(true);
   });
 
   it("measures a file at the level it is asked of, and a film's unit as an episode", async () => {

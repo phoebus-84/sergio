@@ -146,7 +146,7 @@ export class MediaMeasures {
 
   /**
    * The measure of `file` (its real path), kept under `store` (a project's
-   * MEASURES_DIR) by its hash: read when kept, else made once, whoever asks.
+   * MEASURES_DIR, its real path) by its hash, in a folder that is no link: read when kept, else made once, whoever asks.
    * `media: false` answers `other` without reading the file with FFmpeg (a
    * text). `signal` is the asker's: when every asker has gone, the measure is
    * ended.
@@ -360,6 +360,8 @@ async function madeFile(file: string): Promise<boolean> {
  */
 async function readKept(dir: string): Promise<KeptMeasure | null> {
   let kept: KeptMeasure;
+  // A hash folder planted as a link would serve what it leads to: it is no kept measure.
+  if (!(await fs.lstat(dir).then((stat) => stat.isDirectory(), () => false))) return null;
   try {
     kept = JSON.parse(await fs.readFile(path.join(dir, KEPT.measure), "utf-8")) as KeptMeasure;
   } catch {
