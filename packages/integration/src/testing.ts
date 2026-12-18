@@ -10,15 +10,18 @@
 // one; a path that leaves the unit is refused; a key not declared, or not
 // set, is refused. What they do is kept in `ledger`, for the test to read.
 //
-// Still looser than the studio: a path is checked by its text alone, and
-// the budget is the fake's, not a unit's settings; the words of a budget's
-// refusal are not the ledger's.
+// A path is decided as the studio decides it, on its real place: a
+// symbolic link that leads out of the unit is refused, one that stays in it
+// is followed. Still looser than the studio: `read` does not hold the opened
+// file to the one checked, the budget is the fake's, not a unit's settings,
+// and the words of a budget's or a path's refusal are not the studio's.
 //
 // It is not the studio: the studio's own test runs the real services on a
 // scratch library (studio/agent/tests/integration-services.test.ts).
 // ---------------------------------------------------------------------------
 
-import { isAbsolute, join, relative as relativeTo, resolve } from "node:path";
+import { readFile, readlink, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative as relativeTo, resolve, sep } from "node:path";
 import type { Amount, PaidRequest, Spend, ToolCall, Unit, UnitToolCall } from "./index.js";
 
 /** One line of the fake ledger. */
@@ -57,6 +60,36 @@ function fakeKeys(options: FakeCallOptions) {
   };
 }
 
+/** A path with every link resolved, whether or not it is there yet: the real path of its nearest ancestor that is, then the rest. */
+async function realPathOf(target: string, depth = 0): Promise<string> {
+  try {
+    return await realpath(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || depth > 32) return target;
+    const link = await readlink(target).catch(() => null);
+    if (link !== null) return realPathOf(resolve(dirname(target), link), depth + 1);
+    const parent = dirname(target);
+    return parent === target ? target : join(await realPathOf(parent, depth + 1), basename(target));
+  }
+}
+
+const outsideOf = (dir: string, full: string): boolean => {
+  const rel = relativeTo(dir, full);
+  return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+};
+
+/** The fake unit's paths: refused by their text, then by their real place. */
+function fakePaths(unit: Unit) {
+  const inside = async (relative: string): Promise<string> => {
+    const full = resolve(unit.dir, relative);
+    if (!relative || relative.includes("..") || outsideOf(resolve(unit.dir), full)) throw new Error(`Path "${relative}" escapes the unit`);
+    const real = await realPathOf(full);
+    if (outsideOf(await realPathOf(resolve(unit.dir)), real)) throw new Error(`Path "${relative}" escapes the unit through a symbolic link`);
+    return real;
+  };
+  return { inside, read: async (relative: string): Promise<Buffer> => readFile(await inside(relative)) };
+}
+
 /** A call of a tool that works in no unit. */
 export function fakeCall(options: FakeCallOptions = {}): FakeCall<ToolCall> {
   return {
@@ -86,14 +119,7 @@ export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): Fak
     ledger,
     services: {
       keys: fakeKeys(options),
-      paths: {
-        async inside(relative: string): Promise<string> {
-          const full = resolve(unit.dir, relative);
-          const rel = relativeTo(resolve(unit.dir), full);
-          if (!relative || relative.includes("..") || rel.startsWith("..") || isAbsolute(rel)) throw new Error(`Path "${relative}" escapes the unit`);
-          return join(unit.dir, relative);
-        },
-      },
+      paths: fakePaths(unit),
       money: {
         async paid<T>(request: PaidRequest, perform: (spend: Spend) => Promise<{ value: T; cost?: Amount | null; providerRequestId?: string }>): Promise<T> {
           const budget = options.budget;

@@ -74,10 +74,24 @@ export interface MoneyService {
   paid<T>(request: PaidRequest, perform: (spend: Spend) => Promise<PaidOutcome<T>>): Promise<T>;
 }
 
-/** Paths inside the call's unit. */
+/**
+ * Paths inside the call's unit. A path is decided on where it really is: one
+ * whose text stays in the unit but that goes through a symbolic link leading
+ * out of it is refused, as one that climbs out with `..` is.
+ */
 export interface PathService {
-  /** The absolute path of `relative` inside the unit; throws the studio's reason when it leaves the unit. */
+  /**
+   * The absolute path of `relative` inside the unit, at its real place (every
+   * symbolic link in it resolved): read and write this one. Throws the
+   * studio's reason when it leaves the unit.
+   */
   inside(relative: string): Promise<string>;
+  /**
+   * The bytes of the file at `relative` inside the unit, read so that what is
+   * read is what was checked: a link swapped in after the check is refused.
+   * The way to read a file the tool sends out (to a provider, a model).
+   */
+  read(relative: string): Promise<Buffer>;
 }
 
 /**

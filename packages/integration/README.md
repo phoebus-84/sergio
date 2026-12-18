@@ -54,7 +54,11 @@ export default defineIntegration({
     the budget it throws and `perform` never runs. The studio does the
     ledger's arithmetic.
   - `paths.inside(relative)` (unit tools): the absolute path inside the
-    unit, or the studio's reason why it is not one.
+    unit at its real place (every symbolic link in it resolved), or the
+    studio's reason why it is not one: a link that leads out of the unit is
+    refused as `..` is. `paths.read(relative)`: the bytes of that file, read
+    so that a link swapped in after the check is refused; the way to read a
+    file the tool sends out.
 - **Tests** run on fake services: `fakeUnitCall(unit, { keys, budget })`
   and `fakeCall()` from `@av/integration/testing` keep the contract in
   memory and record what money did in `call.ledger`.

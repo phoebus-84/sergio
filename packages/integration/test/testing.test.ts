@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeCall, fakeUnitCall } from "../src/testing.ts";
@@ -33,13 +33,39 @@ test("the fake money refuses over the budget without performing, releases what w
 });
 
 test("the fake paths stay inside the unit", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "fake-unit-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "fake-unit-")));
   try {
     const call = fakeUnitCall({ dir, label: "u" });
     assert.equal(await call.services.paths.inside("assets/a.png"), join(dir, "assets/a.png"));
     for (const outside of ["../x.png", "/etc/passwd", "a/../../x", ""]) await assert.rejects(call.services.paths.inside(outside), /escapes the unit/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the fake paths decide on the real place: a link that leaves the unit is refused, one that stays is followed (#280)", async () => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "fake-unit-")));
+  try {
+    const dir = join(scratch, "unit");
+    const outside = join(scratch, "outside");
+    mkdirSync(join(dir, "assets"), { recursive: true });
+    mkdirSync(outside);
+    writeFileSync(join(outside, "secret.png"), "outside");
+    writeFileSync(join(dir, "assets", "a.png"), "inside");
+    symlinkSync(join(outside, "secret.png"), join(dir, "assets", "link.png"));
+    symlinkSync(join(outside, "new.png"), join(dir, "assets", "dangling.png"));
+    symlinkSync(outside, join(dir, "away"), "dir");
+    symlinkSync(join(dir, "assets", "a.png"), join(dir, "assets", "same.png"));
+    const paths = fakeUnitCall({ dir, label: "u" }).services.paths;
+    for (const out of ["assets/link.png", "assets/dangling.png", "away/secret.png", "away/new/x.png"]) {
+      await assert.rejects(paths.inside(out), /escapes the unit through a symbolic link/);
+      await assert.rejects(paths.read(out), /escapes the unit through a symbolic link/);
+    }
+    assert.equal(await paths.inside("assets/same.png"), join(dir, "assets", "a.png"));
+    assert.equal((await paths.read("assets/same.png")).toString(), "inside");
+    assert.equal(await paths.inside("assets/new/b.png"), join(dir, "assets", "new", "b.png"));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 });
 
