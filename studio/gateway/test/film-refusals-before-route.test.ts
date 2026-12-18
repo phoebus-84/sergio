@@ -2,7 +2,7 @@
 // gateway refuses the request before the route runs (a body that does not
 // parse, one too large, no credential), is the gateway's one error,
 // `{ error, message, correlationId, details?, retryable? }`
-// (gateway-error.schema.json, ADR-0078), which FilmRefusal narrows. Before
+// (gateway-error.schema.json, ADR-0079), which FilmRefusal narrows. Before
 // #186 the two were shapes of their own; this holds what they answer through
 // the real gateway. A unit the layout cannot place (a shot named without its
 // scene) is the route's own refusal, `bad-unit`.
@@ -49,7 +49,7 @@ async function filmGateway() {
 }
 
 /**
- * The gateway's own refusal: the one error every route answers (ADR-0078),
+ * The gateway's own refusal: the one error every route answers (ADR-0079),
  * which a FilmRefusal is too. It was a shape of its own, which FilmRefusal
  * refused, until #186.
  */

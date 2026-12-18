@@ -34,7 +34,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `review-thread.schema.json` | Anchored review conversations with comments |
 | `provider-job.schema.json` | Tracked provider invocations with cost and idempotency |
 | `error-envelope.schema.json` | Error envelope for a cross-process boundary that is not the gateway's HTTP (the runtime CLI, an adapter job); nothing emits it yet |
-| `gateway-error.schema.json` | How the gateway answers every error it serves over HTTP, one shape for every route: `{ error, message, correlationId, details?, retryable? }`, `error` a code a client switches on (ADR-0078, #186); each family's refusal (`FilmRefusal`, `JournalRefusal`, `FileRefusal`, `EngineRecordRefusal`, `AgentSessionError`, `LibraryRefusal`) narrows it; `validateGatewayError` and `GATEWAY_ERROR_CODE` in `src/gateway-error.mjs` |
+| `gateway-error.schema.json` | How the gateway answers every error it serves over HTTP, one shape for every route: `{ error, message, correlationId, details?, retryable? }`, `error` a code a client switches on (ADR-0079, #186); each family's refusal (`FilmRefusal`, `JournalRefusal`, `FileRefusal`, `EngineRecordRefusal`, `AgentSessionError`, `LibraryRefusal`) narrows it; `validateGatewayError` and `GATEWAY_ERROR_CODE` in `src/gateway-error.mjs` |
 | `capability-binding.schema.json` | Concrete provider binding records (frozen in pipeline snapshots) |
 | `editorial-artifact.schema.json` | Editorial artifacts (brief, script, tape, etc.) |
 | `asset.schema.json` | Media asset metadata |
@@ -50,7 +50,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 
 ## How the gateway refuses
 
-`src/gateway-error.mjs` (ADR-0078, #186) holds what the gateway answers for
+`src/gateway-error.mjs` (ADR-0079, #186) holds what the gateway answers for
 every error it serves over HTTP, whatever refused: the route, the gateway
 before the route ran, or a fault. One shape, `GatewayError`: `error`, a code
 a client switches on (the gateway's SCREAMING_SNAKE_CASE, or the kebab-case of

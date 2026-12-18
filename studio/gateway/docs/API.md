@@ -945,7 +945,7 @@ The web studio's agent bar posts to `/api/intent`, which no gateway mounts
 
 ## Error Responses
 
-Every refusal of every route is one shape (ADR-0078, #186), `GatewayError`
+Every refusal of every route is one shape (ADR-0079, #186), `GatewayError`
 of `@studio/contracts` (`gateway-error.schema.json`, held with
 `validateGatewayError`):
 

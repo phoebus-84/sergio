@@ -195,7 +195,7 @@ describe("pipeline tools — wire calls", () => {
     expect(result.content[0].text).toMatch(/No stage is stale/);
   });
 
-  it("a refusal names its code and says the gateway's message, not only the status (ADR-0078)", async () => {
+  it("a refusal names its code and says the gateway's message, not only the status (ADR-0079)", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: false,
       status: 404,

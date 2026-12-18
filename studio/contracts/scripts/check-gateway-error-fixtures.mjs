@@ -2,7 +2,7 @@
 
 /**
  * Validate the gateway-error fixtures: how the gateway answers every error
- * it serves over HTTP (ADR-0078, #186). Every valid document holds; every
+ * it serves over HTTP (ADR-0079, #186). Every valid document holds; every
  * invalid one (a valid one plus a patch) is refused with the rule it names.
  * Usage: node scripts/check-gateway-error-fixtures.mjs
  */

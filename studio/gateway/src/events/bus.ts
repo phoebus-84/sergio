@@ -282,7 +282,7 @@ export class EventStreamManager {
     fastify.route({
       method: "GET",
       url: "/ws",
-      // Asked without an upgrade, /ws answers in the one error shape (ADR-0078);
+      // Asked without an upgrade, /ws answers in the one error shape (ADR-0079);
       // the plugin's own answer was a 404 with an empty body.
       handler: (_request, reply) => refuse(reply, 404, ErrorCode.NOT_FOUND, "/ws answers a WebSocket upgrade only."),
       wsHandler: (socket: WebSocket, req) => {

@@ -17,7 +17,7 @@ function answering(status: number, body: unknown): void {
   })));
 }
 
-test("a refusal's problems are read from its details, where the gateway puts them (ADR-0078)", async () => {
+test("a refusal's problems are read from its details, where the gateway puts them (ADR-0079)", async () => {
   const problem = { code: "clip-overlap", path: "/tracks/0/clips/1", message: "Two clips overlap.", severity: "error" };
   answering(422, {
     error: "invalid-cut",

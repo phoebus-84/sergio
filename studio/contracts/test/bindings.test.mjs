@@ -130,7 +130,7 @@ describe("TypeScript bindings", () => {
     assert.ok(content.includes('import type { FilmFormat } from "./film";'));
   });
 
-  it("generates the gateway's one HTTP error, which each family's refusal narrows (ADR-0078, #186)", () => {
+  it("generates the gateway's one HTTP error, which each family's refusal narrows (ADR-0079, #186)", () => {
     const content = readBinding("gateway-error");
     assert.ok(content.includes("export interface GatewayError {"));
     assert.ok(content.includes("retryable?: boolean;"));

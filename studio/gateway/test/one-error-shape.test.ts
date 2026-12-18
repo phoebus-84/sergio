@@ -1,5 +1,5 @@
 // Every error the gateway serves over HTTP is one shape, gateway-error.schema.json's
-// GatewayError (ADR-0078, #186), and none says where the library is on the
+// GatewayError (ADR-0079, #186), and none says where the library is on the
 // machine (#255). A whole gateway over a scratch library: every route it
 // registers is asked, once with names that are in no library and once, for
 // a read, with names that are, and every answer of 400 or more is held to

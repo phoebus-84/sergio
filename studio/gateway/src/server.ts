@@ -79,7 +79,7 @@ export interface GatewayInstance {
   misplacedPipelines: Promise<string[]>;
   /**
    * Every route the gateway serves, as registered: what a test walks to hold
-   * each one's refusals to the one error shape (ADR-0078), with the schema of
+   * each one's refusals to the one error shape (ADR-0079), with the schema of
    * its body when it declares one.
    */
   routes: ReadonlyArray<{ method: string; url: string; body?: unknown }>;
@@ -133,7 +133,7 @@ export async function createGateway(
     trustProxy: config.host === "127.0.0.1" || config.host === "::1" || config.host === "localhost",
   });
 
-  // Every route, as it is registered: before any is (ADR-0078).
+  // Every route, as it is registered: before any is (ADR-0079).
   const routes: { method: string; url: string; body?: unknown }[] = [];
   app.addHook("onRoute", (route) => {
     const body = (route.schema as { body?: unknown } | undefined)?.body;
@@ -141,7 +141,7 @@ export async function createGateway(
   });
 
   // Every refusal says the id its request sent, or the one made for it,
-  // whatever built it (ADR-0078).
+  // whatever built it (ADR-0079).
   app.addHook("onSend", async (request, reply, payload) => withRequestCorrelation(request, reply, payload));
 
   // ── Plugins ──────────────────────────────────────────────────────────────

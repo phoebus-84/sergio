@@ -58,7 +58,7 @@ const STATUS_OF: Record<string, number> = {
 
 /**
  * A refusal of the film's or the style's package, in the gateway's one error
- * (ADR-0078): its problems in `details.problems`, where they were beside the
+ * (ADR-0079): its problems in `details.problems`, where they were beside the
  * code (#186), and no path of the machine in it (#255).
  */
 function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {

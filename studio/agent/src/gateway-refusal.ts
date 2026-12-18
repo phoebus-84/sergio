@@ -2,7 +2,7 @@
  * What the gateway said when it refused, as one line for the producer.
  *
  * Every refusal of the gateway has one shape, `{ error, message,
- * correlationId, details?, retryable? }` (ADR-0078): the code says what kind
+ * correlationId, details?, retryable? }` (ADR-0079): the code says what kind
  * of refusal, the message says it in words. The line keeps both.
  */
 export async function gatewayRefusal(res: { status: number; statusText: string; json(): Promise<unknown> }): Promise<Error> {

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// The gateway's HTTP error (ADR-0078, #186)
+// The gateway's HTTP error (ADR-0079, #186)
 // ---------------------------------------------------------------------------
 // How the gateway answers every error it serves over HTTP: `{ error, message,
 // correlationId, details?, retryable? }`, `error` a code a client switches on.

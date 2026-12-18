@@ -41,7 +41,7 @@ export async function filmApi<T>(path: string, init: { method?: string; body?: u
   return body as T;
 }
 
-/** The problems a refusal located: in its details, as every gateway error carries them (ADR-0078). */
+/** The problems a refusal located: in its details, as every gateway error carries them (ADR-0079). */
 function problemsOf(body: Record<string, unknown>): FilmApiError["problems"] {
   const details = body.details;
   if (typeof details !== "object" || details === null) return [];

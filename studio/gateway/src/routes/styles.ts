@@ -41,7 +41,7 @@ const STATUS_OF: Record<string, number> = {
   "ambiguous-style": 409, "style-exists": 409, "template-exists": 409,
 };
 
-/** A style's refusal, in the one shape: its problems in `details.problems`, no path of the machine (ADR-0078). */
+/** A style's refusal, in the one shape: its problems in `details.problems`, no path of the machine (ADR-0079). */
 function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
   if (error instanceof StyleError) return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error);
   throw error;

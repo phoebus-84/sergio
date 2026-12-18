@@ -1,4 +1,4 @@
-// Type declarations for the gateway's HTTP error (ADR-0078, #186).
+// Type declarations for the gateway's HTTP error (ADR-0079, #186).
 // The error's type is generated from the schema into bindings/ts/gateway-error.ts.
 
 export type GatewayErrorDefinition = "GatewayError" | "GatewayErrorCode";

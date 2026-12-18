@@ -65,7 +65,7 @@ export type ErrorCodeType = (typeof ErrorCode)[keyof typeof ErrorCode];
 
 /**
  * Every error the gateway serves over HTTP, whatever refused: GatewayError of
- * @studio/contracts' gateway-error.schema.json (ADR-0078, #186).
+ * @studio/contracts' gateway-error.schema.json (ADR-0079, #186).
  *
  *  - `error`: a code a client switches on, the gateway's SCREAMING_SNAKE_CASE
  *    or the kebab-case of the package a route carries a refusal over from;

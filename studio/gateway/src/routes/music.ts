@@ -31,7 +31,7 @@ const STATUS_OF: Record<string, number> = {
   "bad-request": 400, "no-such-piece": 404, "bad-code": 422, "no-browser": 503, "render-failed": 500,
 };
 
-/** A piece's refusal, in the one shape: its problems in `details.problems`, no path of the machine (ADR-0078). */
+/** A piece's refusal, in the one shape: its problems in `details.problems`, no path of the machine (ADR-0079). */
 function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
   if (error instanceof MusicError) return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error);
   throw error;

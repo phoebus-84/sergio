@@ -60,7 +60,7 @@ All errors use the `GatewayError` class with:
 - Correct HTTP status code mapping
 
 Every refusal is answered in that one shape, `GatewayError` of
-`gateway-error.schema.json` (ADR-0078). A route that answers a refusal
+`gateway-error.schema.json` (ADR-0079). A route that answers a refusal
 itself calls `refuse(reply, status, code, message, details?)` of
 `src/errors/index.ts`, never `reply.send({ error, … })`; a message carried
 from a service goes through `refuseCarried`, which takes the library's root
