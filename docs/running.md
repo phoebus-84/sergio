@@ -1223,12 +1223,10 @@ curl -s http://127.0.0.1:5198/health
 
 Expect `"overall":"healthy"` with `gateway: ready` and `runtime: ready`.
 
-Two entries are *expected* not to be ready yet, and are not your setup being
-wrong:
+`pi` says which agent the gateway runs and how many sessions it has live
+(`Pi, over its RPC: 0 live sessions`). One entry is *expected* not to be ready
+yet, and is not your setup being wrong:
 
-- `pi: Pi RPC not yet wired (vsg-e57.6)` — the gateway cannot yet drive Pi as a
-  subprocess. Until that lands, run the agent yourself as in section 1, or
-  let the gateway run Claude (below).
 - `adapter: degraded` — a provider whose requirement is unmet. `FAL_KEY` unset
   means `image.generate` is unavailable; nothing is substituted for it.
   `/health` says only whether the key is set; whether fal takes it is asked
@@ -1251,8 +1249,14 @@ tools look for `.gateway-token` only in the agent's working directory, so set
 ### Which agent the studio drives
 
 The gateway keeps one session with the agent per unit: an episode, or a
-film, a scene or a shot. By default that session is Pi's, which the gateway
-cannot drive yet (health's `pi` entry above). With
+film, a scene or a shot. By default that session is Pi's: the gateway starts
+`pi --mode rpc` in the unit's folder, with the studio extension, and drives it
+over Pi's RPC (ADR-0075). It runs the `pi` it finds in `~/.bun/bin`,
+`~/.local/bin`, `/usr/local/bin` or `/opt/homebrew/bin`, else the Pi installed
+with the repository (run by the gateway's Node), else `pi` on PATH;
+`AVG_PI_COMMAND` names another. Pi uses its own model and keys (`pi` and
+`/login` set them up); a Pi that cannot start, for want of a model, is said in
+the message's failure. With
 
 ```bash
 AVG_AGENT_BACKEND=claude npx tsx src/index.ts config.json
@@ -1269,18 +1273,25 @@ a film's level itself; `studio/gateway/docs/API.md` has their answers):
 `GET session` reads it, `POST messages` sends the agent a message, and
 `POST stop` stops the turn in progress. What was said and done is kept in
 the unit's folder, `journal/agent-session.jsonl`, and is there after the
-gateway restarts (ADR-0064). With Pi, the session is read but a message or a
-stop is refused with `503 AGENT_NOT_WIRED`.
+gateway restarts (ADR-0064). With Pi, a message is Pi's `prompt` (into the
+turn in progress, if one runs; a new production or a rerun after it), and a
+stop is Pi's `abort`. Nobody is there to answer a dialog an extension opens
+(`select`, `confirm`, `input`, `editor`): the gateway refuses it at once, and
+says so on the `adapter` channel as `pi-stderr`.
 
 The web studio's agent bar does not use them yet: it posts to
-`/api/intent`, which no gateway mounts, and gets 404. With Claude, operator
-review activity starts a turn in a unit's live session on its own.
+`/api/intent`, which no gateway mounts, and gets 404. Operator review
+activity starts a turn in a unit's live session on its own: with Claude the
+gateway starts it, with Pi the studio extension does, from the gateway's
+event stream.
 
 What the agent does is published on the agent's event channel (`pi`):
 `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`
 (whether the tool failed, never what it answered), `agent_end` (with its
-cost) or `agent_cancelled` for a stopped turn, each with `backend:
-"claude"`; and each entry the gateway records, as `session-entry`. `GET /`
+cost) or `agent_cancelled` for a stopped turn, each with its `backend`
+(`"pi"` or `"claude"`); and each entry the gateway records, as
+`session-entry`. The gateway builds them from what the agent did; Pi's own
+events (a tool's input and output, every streamed word) are not forwarded. `GET /`
 names the backend. `GET /` also says which Sergio the gateway is (`engine`:
 the release and the commit) and which `contracts` it carries, for a client
 built against one version of them.
@@ -1294,15 +1305,15 @@ Claude credentials of the user running the gateway (`claude` login or
 
 ## 3. Agent as an RPC subprocess
 
-How the gateway will drive it once Pi RPC is wired. Useful for debugging the
-protocol directly:
+How the gateway drives Pi: `pi --mode rpc`, one JSON command a line on its
+stdin, its answers (`type: "response"`) and its events on stdout. The
+protocol is `docs/rpc.md` of `@earendil-works/pi-coding-agent`. To look at it
+by hand, ask Pi its state; this starts no model turn and needs no key:
 
 ```bash
-echo '{"id":"1","method":"health","params":{}}' \
-  | node --import tsx studio/agent/src/agent.ts
+printf '{"id":"1","type":"get_state"}\n' \
+  | npx pi --mode rpc --offline --no-session
 ```
-
-JSONL request in, JSONL response out. Pi's own RPC mode is `pi --mode rpc`.
 
 ## 4. Driving stages by hand: `vpr run`, `complete`, `status`
 
