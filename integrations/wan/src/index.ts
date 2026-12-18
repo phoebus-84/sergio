@@ -18,7 +18,7 @@
 
 import { createHash, randomInt } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { Type, type Static } from "typebox";
 import { createFalClient, getProfile, FalHttpError, FalValidationError, WAN_22_TURBO_PRICES_USD } from "@av/fal-media";
 import { defineIntegration, type UnitToolCall } from "@av/integration";
@@ -153,9 +153,11 @@ export default defineIntegration({
         const endRelative = params.loop ? params.imagePath : params.endImagePath;
         const end = endRelative ? (endRelative === params.imagePath ? start : await readImage(endRelative)) : undefined;
 
-        const videoDir = await services.paths.inside(join("assets", "video", "wan"));
-        const outputPath = join(videoDir, `${params.name}.mp4`);
-        const provenancePath = join(videoDir, `${params.name}.provenance.json`);
+        // Every file it writes is guarded as a file path: here, before anything is spent, and again right before it is written (#280).
+        const outputRelative = join("assets", "video", "wan", `${params.name}.mp4`);
+        const provenanceRelative = join("assets", "video", "wan", `${params.name}.provenance.json`);
+        const outputPath = await services.paths.inside(outputRelative);
+        const provenancePath = await services.paths.inside(provenanceRelative);
         // Before anything is spent: a name already taken is a mistake more often than a retake.
         if (existsSync(outputPath) && !params.overwrite) {
           throw new Error(`assets/video/wan/${params.name}.mp4 already exists: pick another name, or pass overwrite: true`);
@@ -248,8 +250,9 @@ export default defineIntegration({
         if (!download.ok) throw new Error(`Failed to download the Wan 2.2 clip (fal request ${result.providerRequestId}): HTTP ${download.status}`);
         const data = Buffer.from(await download.arrayBuffer());
 
-        mkdirSync(videoDir, { recursive: true });
-        writeFileSync(outputPath, data);
+        const clipPlace = await services.paths.inside(outputRelative);
+        mkdirSync(dirname(clipPlace), { recursive: true });
+        writeFileSync(clipPlace, data);
         const sha = (frame: Frame) => createHash("sha256").update(frame.bytes).digest("hex");
         const provenance = {
           version: 1,
@@ -277,7 +280,7 @@ export default defineIntegration({
           outputSha256: createHash("sha256").update(data).digest("hex"),
           completedAt: result.completedAt.toISOString(),
         };
-        writeFileSync(provenancePath, JSON.stringify(provenance, null, 2));
+        writeFileSync(await services.paths.inside(provenanceRelative), JSON.stringify(provenance, null, 2));
 
         return {
           content: [{

@@ -243,6 +243,26 @@ describe("pva_generate_wan_video, with the studio's services", () => {
     expect(journal()).toEqual([]);
   });
 
+  it("writes neither the clip nor its provenance through a link out placed at their names (#280)", async () => {
+    budget(1_000_000);
+    setEnv("FAL_KEY", "fal-key-for-tests");
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "pva-elsewhere-")));
+    try {
+      const videoDir = join(dir, "assets", "video", "wan");
+      mkdirSync(videoDir, { recursive: true });
+      for (const [name, file] of [["clip", "fuoco.mp4"], ["record", "fuoco.provenance.json"]] as const) {
+        symlinkSync(join(elsewhere, name), join(videoDir, file));
+        await expect(generate()).rejects.toThrow(/symbolic link/);
+        rmSync(join(videoDir, file));
+      }
+      expect(existsSync(join(elsewhere, "clip"))).toBe(false);
+      expect(existsSync(join(elsewhere, "record"))).toBe(false);
+      expect(journal()).toEqual([]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
   it("sends no byte of a file outside the library that a link in the unit leads to (#280)", async () => {
     budget(1_000_000);
     setEnv("FAL_KEY", "fal-key-for-tests");
