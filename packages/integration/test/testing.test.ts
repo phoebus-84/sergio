@@ -49,3 +49,30 @@ test("the fake keys give a declared key that is set, and refuse the rest", async
   await assert.rejects(call.services.keys.get("OTHER_KEY"), /^Error: OTHER_KEY env var not set$/);
   await assert.rejects(call.services.keys.get("SECRET"), /did not declare the key SECRET/);
 });
+
+test("the fake money refuses, before performing, an estimate the studio refuses: not a number, negative, or in another currency than the budget's", async () => {
+  const call = fakeUnitCall({ dir: "/u", label: "u" }, { budget: { amount: 1, currency: "USD" } });
+  let performed = 0;
+  const perform = async () => { performed += 1; return { value: 0 }; };
+  await assert.rejects(call.services.money.paid({ ...request, estimate: { amount: Number.NaN, currency: "USD" } }, perform), /A price must be a non-negative number, not NaN/);
+  await assert.rejects(call.services.money.paid({ ...request, estimate: { amount: -0.1, currency: "USD" } }, perform), /A price must be a non-negative number, not -0.1/);
+  await assert.rejects(call.services.money.paid({ ...request, estimate: { amount: 0.1, currency: "EUR" } }, perform), /The budget is in USD and this call is priced in EUR/);
+  assert.equal(performed, 0);
+  assert.deepEqual(call.ledger, []);
+  // Without a budget there is nothing to compare a currency with, as in the studio.
+  await fakeUnitCall({ dir: "/u", label: "u" }).services.money.paid({ ...request, estimate: { amount: 0.1, currency: "EUR" } }, perform);
+  assert.equal(performed, 1);
+});
+
+test("the fake money settles at the estimate when the provider's cost is not one", async () => {
+  const call = fakeUnitCall({ dir: "/u", label: "u" });
+  await call.services.money.paid(request, async () => ({ value: 0, cost: { amount: -1, currency: "USD" } }));
+  assert.deepEqual(call.ledger[1], { type: "settled", request, cost: request.estimate, basis: "estimate" });
+});
+
+test("the fake keys read only the keys given, never what every object inherits", async () => {
+  const call = fakeCall({ keys: {} });
+  for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+    await assert.rejects(call.services.keys.get(name), new RegExp(`^Error: ${name} env var not set$`));
+  }
+});

@@ -3,10 +3,16 @@
 // ---------------------------------------------------------------------------
 // An integration's tests never start the studio. This hands a tool a call
 // whose services keep the contract of the studio's, in memory: money is
-// reserved before `perform`, refused over a budget, released when nothing was
-// sent or the provider refused, settled otherwise; a path that leaves the
-// unit is refused; a key not declared, or not set, is refused. What they do
-// is kept in `ledger`, for the test to read.
+// reserved before `perform`; an estimate that is not a finite, non-negative
+// amount, one in another currency than the budget's, or one over the budget
+// is refused before `perform`; it is released when nothing was sent or the
+// provider refused, settled otherwise, at the provider's cost when that is
+// one; a path that leaves the unit is refused; a key not declared, or not
+// set, is refused. What they do is kept in `ledger`, for the test to read.
+//
+// Still looser than the studio: a path is checked by its text alone, and
+// the budget is the fake's, not a unit's settings; the words of a budget's
+// refusal are not the ledger's.
 //
 // It is not the studio: the studio's own test runs the real services on a
 // scratch library (studio/agent/tests/integration-services.test.ts).
@@ -43,7 +49,8 @@ function fakeKeys(options: FakeCallOptions) {
   return {
     async get(name: string): Promise<string> {
       if (options.declared && !options.declared.includes(name)) throw new Error(`the integration did not declare the key ${name}`);
-      const value = options.keys?.[name];
+      // The keys given, and nothing every object inherits (constructor, toString…).
+      const value = options.keys && Object.hasOwn(options.keys, name) ? options.keys[name] : undefined;
       if (!value) throw new Error(`${name} env var not set`);
       return value;
     },
@@ -90,6 +97,12 @@ export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): Fak
       money: {
         async paid<T>(request: PaidRequest, perform: (spend: Spend) => Promise<{ value: T; cost?: Amount | null; providerRequestId?: string }>): Promise<T> {
           const budget = options.budget;
+          // What the studio refuses before it reserves (toMicros, reserveSpend), in its words.
+          const { amount, currency } = request.estimate;
+          if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) throw new Error(`A price must be a non-negative number, not ${String(amount)}`);
+          if (budget && currency !== budget.currency) {
+            throw new Error(`The budget is in ${budget.currency} and this call is priced in ${currency}; they cannot be compared, so it was not reserved`);
+          }
           if (budget && spent() + open() + request.estimate.amount > budget.amount + 1e-9) {
             throw new Error(`over the budget: ${request.estimate.amount} ${request.estimate.currency} asked, ${budget.amount - spent() - open()} left`);
           }
@@ -103,10 +116,12 @@ export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): Fak
             else ledger.push({ type: "released", request, reason: String((error as Error)?.message ?? error) });
             throw error;
           }
+          // A cost that is not one (negative, not a number) is no report, as in the studio (providerCost).
+          const cost = out.cost && typeof out.cost.amount === "number" && Number.isFinite(out.cost.amount) && out.cost.amount >= 0 ? out.cost : null;
           ledger.push({
             type: "settled", request,
-            cost: out.cost ?? request.estimate,
-            basis: out.cost ? "provider" : "estimate",
+            cost: cost ?? request.estimate,
+            basis: cost ? "provider" : "estimate",
             ...(out.providerRequestId ? { providerRequestId: out.providerRequestId } : {}),
           });
           return out.value;
