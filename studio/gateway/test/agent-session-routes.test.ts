@@ -1360,6 +1360,37 @@ describe("a unit's session with Codex, over its app-server", () => {
     }
   });
 
+  it("says unavailable, as health says down, a Codex that cannot be asked whether it is logged in, and asks it again", async () => {
+    const codex = codexAgent({ loginRecheckMs: 0 });
+    const { manager } = managed(codex);
+    try {
+      await manager.choosing();
+      codex.failNextStart("cannot read its home");
+      await manager.askLogin();
+      expect(manager.unavailable).toMatch(/^Codex \(.*, named by AVG_CODEX_COMMAND\) did not say whether it is logged in: .*cannot read its home/);
+      expect(manager.health()).toMatchObject({ status: "down", detail: manager.unavailable });
+      // Asked again when it is read: it answers now.
+      for (let i = 0; i < 400 && manager.unavailable !== null; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(manager.unavailable).toBeNull();
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it("says unavailable a Codex named by AVG_CODEX_COMMAND that is not there, as health says down", async () => {
+    const manager = new CodexSessionManager({ libraryRoot: root, bus: new EventBus(), codexCommand: join(root, "no-such-codex"), repoRoot: "/repo", env: { PATH: process.env.PATH ?? "" } });
+    try {
+      await manager.choosing();
+      await manager.askLogin();
+      expect(manager.health()).toMatchObject({ status: "down" });
+      expect(manager.unavailable).not.toBeNull();
+      expect(manager.unavailable).toBe(manager.health().detail);
+      expect(manager.unavailable).toContain(join(root, "no-such-codex"));
+    } finally {
+      await manager.stop();
+    }
+  });
+
   it("says, while it chooses, that it is choosing, without holding the gateway", async () => {
     let answer!: (version: string) => void;
     const manager = new CodexSessionManager({ libraryRoot: root, bus: new EventBus(), codexCommand: "/opt/codex", repoRoot: "/repo", versionOf: () => new Promise<string>((resolve) => { answer = resolve; }) });

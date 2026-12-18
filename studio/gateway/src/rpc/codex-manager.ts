@@ -856,7 +856,8 @@ export class CodexSessionManager implements AgentSessionManager {
       } catch (error) {
         const said = client.lastStderr;
         const reason = error instanceof Error ? error.message : String(error);
-        this.login = { state: "failed", words: `Codex did not say whether it is logged in: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
+        const named = this.given ? ", named by AVG_CODEX_COMMAND" : "";
+        this.login = { state: "failed", words: `Codex (${codex.name}${named}) did not say whether it is logged in: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
       } finally {
         await client.shutdown().catch(() => {});
         this.asking = null;
@@ -881,16 +882,18 @@ export class CodexSessionManager implements AgentSessionManager {
 
   /**
    * Why no Codex can be driven (which were found, their versions, the least
-   * needed), that it is not logged in, or how its configuration changes the
-   * pva server, with what to do; null otherwise, and while it is being
-   * asked. A Codex that said one of the last two is asked again when this is
-   * read, at most every few seconds.
+   * needed), that it is not logged in or could not be asked (a command that
+   * is not there, a Codex that does not start), or how its configuration
+   * changes the pva server, with what to do; null otherwise, and while it is
+   * being asked. A Codex that said one of the last three is asked again when
+   * this is read, at most every few seconds: a person who ran `codex login`,
+   * or mended the file, does not restart the gateway.
    */
   get unavailable(): string | null {
     void this.choosing();
     if (!this.chosen) return null;
     if (this.chosen.unavailable) return this.chosen.unavailable;
-    const words = this.login.state === "out" ? this.login.words : this.configured;
+    const words = this.login.state === "out" || this.login.state === "failed" ? this.login.words : this.configured;
     if (words !== null) {
       if (Date.now() - this.loginAsked >= (this.options.loginRecheckMs ?? LOGIN_RECHECK_MS)) void this.askLogin();
       return words;
