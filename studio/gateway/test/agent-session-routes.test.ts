@@ -1511,6 +1511,27 @@ describe("a unit's session with Codex, over its app-server", () => {
     }
   });
 
+  it("starts a message as a turn of its own when Codex refuses to steer it into a turn that has just ended: the message is not lost", async () => {
+    const codex = codexAgent();
+    const { manager, ends } = managed(codex);
+    try {
+      codex.setHold(true);
+      const session = await manager.session(unit);
+      await session.request("pva_steer", { guidance: "Go." });
+      await waitFor(() => existsSync(join(codex.dir, "holding")), "a held turn");
+      writeFileSync(join(codex.dir, "steer-ended"), "");
+      codex.setHold(false);
+      await session.request("pva_follow_up", { response: "Yes.", threadId: "t-1" });
+      await waitFor(() => ends().length === 2, "both turns' ends");
+      expect(ends().map((e) => e.type)).toEqual(["agent_end", "agent_end"]);
+      expect(codex.lines("requests.jsonl").filter((line) => String(line.method).startsWith("turn/")).map((line) => line.method)).toEqual(["turn/start", "turn/steer", "turn/start"]);
+      expect(codex.lines("received.jsonl").map((line) => line.via)).toEqual(["start", "start"]);
+      expect(manager.peek(unit)?.working).toBe(false);
+    } finally {
+      await manager.stop();
+    }
+  });
+
   it("fails a stop asked before Codex answered the turn's start when it does not answer within the stop's time", async () => {
     const codex = codexAgent({ interruptTimeoutMs: 200 });
     writeFileSync(join(codex.dir, "hold-answer"), "");

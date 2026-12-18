@@ -36,7 +36,7 @@ import { askVersion, VERSION_TIMEOUT_MS, type AgentChoice, type AgentVersionProb
 import { INHERITED_SESSION_ENV, resolveRepoRoot, reviewTurn } from "./claude-manager.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
 import { chooseCodex, codexCandidates } from "./codex-choice.js";
-import { CodexClient, type CodexExit, type CodexServerRequest } from "./codex-client.js";
+import { CodexClient, CodexRequestError, type CodexExit, type CodexServerRequest } from "./codex-client.js";
 import { boundWords, MAX_LINE_BYTES, unreadWords } from "./lines.js";
 import { OneAtATime } from "./one-at-a-time.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
@@ -374,8 +374,11 @@ class CodexSession {
           await this.steer(text, origin, answers);
           return { waiting: null };
         } catch (error) {
-          // The turn ended between the two (its end read first): a new one.
-          if (this.turnId !== null) throw error;
+          // Refused: the turn may have ended in Codex before its end was
+          // read. The message is not lost to that race: it goes as a
+          // turn/start, which Codex folds into a turn still in progress, or
+          // begins a turn of its own with. Codex gone, or silent, is not a refusal.
+          if (!(error instanceof CodexRequestError)) throw error;
         }
       }
       await this.start(text, origin, answers);

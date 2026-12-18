@@ -31,6 +31,8 @@
 //                     and no work: turn/completed, then the answer)
 //   item-after-end    the turn's last message is said again after its turn/completed
 //   stray-end         each turn begins with a turn/completed of another turn of the thread
+//   steer-ended       refuse a turn/steer as if the turn had just ended, and end it then (its
+//                     turn/completed after the refusal)
 //   hold-answer       hold each turn/start, unanswered and its turn not begun, until `answer-release`
 //   answer-holding    written by this script while it holds a turn/start (removed after)
 // and it writes:
@@ -152,17 +154,17 @@ async function round(message, via) {
   tokens();
 }
 
-async function hold() {
+async function hold(mine) {
   if (!has("hold")) return;
   writeFileSync(at("holding"), "");
   try {
-    while (!turn.aborted && !has("release")) {
+    while (!mine.aborted && !mine.finished && !has("release")) {
       if (has("die")) {
         process.stderr.write(`${take("die")}\n`);
         process.exit(2);
       }
-      await Promise.race([sleep(5), new Promise((resolve) => { turn.wake = resolve; })]);
-      turn.wake = null;
+      await Promise.race([sleep(5), new Promise((resolve) => { mine.wake = resolve; })]);
+      mine.wake = null;
     }
     rmSync(at("release"), { force: true });
   } finally {
@@ -181,17 +183,19 @@ async function run(message, startId) {
   if (order === "started-first") answer(startId, { turn: turnOf(turn.id, "inProgress") });
   if (has("stray-end")) out({ method: "turn/completed", params: { threadId, turn: turnOf(`${turn.id}-stray`, "completed") } });
   if (order === "completed-only") received(message, "start");
-  while (!turn.aborted && order !== "completed-only") {
+  const mine = turn;
+  while (!mine.aborted && !mine.finished && order !== "completed-only") {
     if (queue.length === 0) {
-      await hold();
-      if (turn.aborted || turn.steering.length === 0) break;
-      queue.push(...turn.steering.splice(0).map((m) => [m, "steer"]));
+      await hold(mine);
+      if (mine.aborted || mine.finished || mine.steering.length === 0) break;
+      queue.push(...mine.steering.splice(0).map((m) => [m, "steer"]));
       continue;
     }
     const [next, how] = queue.shift();
     await round(next, how);
-    queue.push(...turn.steering.splice(0).map((m) => [m, "steer"]));
+    queue.push(...mine.steering.splice(0).map((m) => [m, "steer"]));
   }
+  if (mine.finished) return;
   const done = turn;
   turn = null;
   const failure = has("fail-turn") ? text("fail-turn") : null;
@@ -258,6 +262,15 @@ function handle(message) {
     case "turn/steer": {
       if (has("refuse")) return refuse(id, text("refuse"));
       if (!turn) return refuse(id, "no active turn to steer");
+      if (has("steer-ended")) {
+        const done = turn;
+        done.finished = true;
+        turn = null;
+        refuse(id, "no active turn to steer");
+        out({ method: "turn/completed", params: { threadId, turn: turnOf(done.id, "completed") } });
+        done.wake?.();
+        return;
+      }
       if (params.expectedTurnId !== turn.id) return refuse(id, `expected turn ${params.expectedTurnId}, but the active turn is ${turn.id}`);
       turn.steering.push(params.input?.[0]?.text);
       return answer(id, { turnId: turn.id });
