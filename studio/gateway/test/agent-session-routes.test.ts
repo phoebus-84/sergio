@@ -5,9 +5,10 @@
 // conversation was kept: the web studio's bar posts to /api/intent, which no
 // gateway mounts. These run a real gateway on a scratch library holding an
 // episode and a film with a scene and a shot, on each backend: Claude given a
-// scripted query() as claude-manager.test.ts does, and Pi given a scripted
-// process that speaks Pi's RPC (support/scripted-pi.mjs, #206). Every answer
-// is held to the schema @studio/contracts has for it.
+// scripted query() as claude-manager.test.ts does, Pi given a scripted
+// process that speaks Pi's RPC (support/scripted-pi.mjs, #206), and Codex a
+// scripted `codex app-server` (support/scripted-codex.mjs, #271). Every
+// answer is held to the schema @studio/contracts has for it.
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,6 +17,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { AGENT_SESSION_ROUTES, validateAgentSession, type AgentSessionDefinition } from "@studio/contracts/src/agent-session.mjs";
+import { GATEWAY_INFO_ROUTES, validateGatewayInfo } from "@studio/contracts/src/gateway-info.mjs";
 import { AGENT_SESSION_PATH, episodePath } from "@studio/contracts/src/layout.mjs";
 import { createFilm, createScene, createShot } from "@studio/film";
 import type { AgentEntry, AgentSessionPage } from "@studio/contracts/bindings/ts/agent-session.ts";
@@ -26,6 +28,8 @@ import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js
 import { PiProcessManager, type SessionHandle } from "../src/rpc/process-manager.js";
 import { MAX_PI_LINE_BYTES } from "../src/rpc/client.js";
 import { LEAST_PI_VERSION } from "../src/rpc/pi-choice.js";
+import { CodexSessionManager } from "../src/rpc/codex-manager.js";
+import { LEAST_CODEX_VERSION } from "../src/rpc/codex-choice.js";
 import type { AgentBackend, AgentSessionManager } from "../src/rpc/agent-sessions.js";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 
@@ -191,7 +195,12 @@ interface Agent {
   sessionId: RegExp;
   tools: [string, string];
   turns: number;
+  /** What a turn's end says it cost, the `n`th message of a new session being its only one. */
+  spent(n: number): Record<string, unknown>;
 }
+
+/** A turn's end said in dollars: the scripted Claude's and Pi's cost 0.01 a message. */
+const dollars = (n: number) => ({ costUsd: 0.01 * n, turnCostUsd: 0.01 * n });
 
 function claudeAgent(): Agent {
   const script = scriptedAgent();
@@ -221,6 +230,7 @@ function claudeAgent(): Agent {
     sessionId: /^claude-/,
     tools: ["Read", "mcp__pva__pva_journal"],
     turns: 3,
+    spent: dollars,
   };
 }
 
@@ -262,10 +272,56 @@ function piAgent(): Agent & { dir: string; lines(name: string): Array<Record<str
     sessionId: /^pi-/,
     tools: ["read", "pva_journal"],
     turns: 2,
+    spent: dollars,
   };
 }
 
-const AGENTS: Record<AgentBackend, () => Agent> = { claude: claudeAgent, pi: piAgent };
+const SCRIPTED_CODEX = join(dirname(fileURLToPath(import.meta.url)), "support", "scripted-codex.mjs");
+
+/** Codex, as a process that speaks `codex app-server` (support/scripted-codex.mjs), steered through files in `dir`. */
+function codexAgent(options: Partial<ConstructorParameters<typeof CodexSessionManager>[0]> = {}): Agent & { dir: string; command: string; lines(name: string): Array<Record<string, unknown>> } {
+  const dir = mkdtempSync(join(tmpdir(), "agent-session-codex-"));
+  const command = join(dir, "codex");
+  writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${SCRIPTED_CODEX}" "${dir}" "$@"\n`, { mode: 0o755 });
+  const file = (name: string) => join(dir, name);
+  const lines = (name: string) => existsSync(file(name))
+    ? readFileSync(file(name), "utf-8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)
+    : [];
+  return {
+    backend: "codex",
+    label: "Codex",
+    dir,
+    command,
+    lines,
+    received: () => lines("received.jsonl").map((line) => line.text as string),
+    interrupts: () => existsSync(file("interrupts")) ? readFileSync(file("interrupts"), "utf-8").trim().split("\n").length : 0,
+    setHold: (hold) => {
+      if (hold) writeFileSync(file("hold"), "");
+      else rmSync(file("hold"), { force: true });
+    },
+    release: async () => {
+      await waitFor(() => existsSync(file("holding")), "a held turn");
+      writeFileSync(file("release"), "");
+    },
+    releaseIfHeld: () => {
+      if (existsSync(file("holding"))) writeFileSync(file("release"), "");
+    },
+    failNextStart: (reason) => writeFileSync(file("fail-start"), reason),
+    refuse: (reason) => {
+      if (reason === null) rmSync(file("refuse"), { force: true });
+      else writeFileSync(file("refuse"), reason);
+    },
+    make: (libraryRoot, bus) => new CodexSessionManager({ libraryRoot, bus, codexCommand: command, repoRoot: "/repo", env: { PATH: process.env.PATH ?? "", HOME: dir }, ...options }),
+    sessionId: /^codex-/,
+    tools: ["shell", "pva_journal"],
+    turns: 2,
+    // Codex says no cost in money: the record says none.
+    spent: () => ({}),
+  };
+}
+
+const AGENTS: Record<AgentBackend, () => Agent> = { claude: claudeAgent, pi: piAgent, codex: codexAgent };
+const LABELS: Record<AgentBackend, string> = { claude: "Claude", pi: "Pi", codex: "Codex" };
 
 async function gatewayOver(root: string, agent: Agent | ((libraryRoot: string, bus: EventBus) => AgentSessionManager)): Promise<Running> {
   const keys = mkdtempSync(join(tmpdir(), "agent-session-keys-"));
@@ -357,7 +413,7 @@ const shape = (entries: AgentEntry[]) => entries.map((entry) => {
 
 // ── The tests ───────────────────────────────────────────────────────────────
 
-for (const backend of ["claude", "pi"] as const) describe(`a unit's session with the agent, on the ${backend === "pi" ? "Pi" : "Claude"} backend`, () => {
+for (const backend of ["claude", "pi", "codex"] as const) describe(`a unit's session with the agent, on the ${LABELS[backend]} backend`, () => {
   let root: string;
   let agent: Agent;
   let running: Running;
@@ -433,7 +489,8 @@ for (const backend of ["claude", "pi"] as const) describe(`a unit's session with
       expect(idle.entries[0]).toEqual(sent.body.entry);
       expect(idle.entries[1]).toMatchObject({ kind: "turn-start", origin: "message", answers: sent.body.entry.id });
       // The unit's session is new: its running total is this turn's own cost (#214).
-      expect(idle.entries.at(-1)).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01 * turn, turnCostUsd: 0.01 * turn, turns: agent.turns });
+      expect(idle.entries.at(-1)).toMatchObject({ kind: "turn-end", outcome: "done", ...agent.spent(turn), turns: agent.turns });
+      if (backend === "codex") expect(idle.entries.at(-1)).not.toHaveProperty("costUsd");
       const ids = idle.entries.map((entry) => entry.id);
       expect([...ids].sort()).toEqual(ids);
 
@@ -607,7 +664,7 @@ for (const backend of ["claude", "pi"] as const) describe(`a unit's session with
     expect(existsSync(join(root, FILM, "scenes", "099-nowhere"))).toBe(false);
   });
 
-  if (backend === "claude") {
+  if (backend !== "pi") {
     it("starts a turn for review activity, recorded as such, with no message of a person's", async () => {
       const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Ready for review." } });
       expect(sent.status).toBe(202);
@@ -734,7 +791,7 @@ for (const backend of ["claude", "pi"] as const) describe(`a unit's session with
   });
 });
 
-for (const backend of ["claude", "pi"] as const) describe(`a message the agent did not take, while a turn is in progress (#217), on the ${backend === "pi" ? "Pi" : "Claude"} backend`, () => {
+for (const backend of ["claude", "pi", "codex"] as const) describe(`a message the agent did not take, while a turn is in progress (#217), on the ${LABELS[backend]} backend`, () => {
   let root: string;
   let agent: Agent;
   let running: Running;
@@ -814,7 +871,7 @@ for (const backend of ["claude", "pi"] as const) describe(`a message the agent d
     ]);
     const after = turnsOf(entries);
     expect(after.turns).toEqual([{ answers: first.body.entry.id, end: entries.at(-1) }]);
-    expect(after.turns[0]!.end).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01, turns: agent.turns });
+    expect(after.turns[0]!.end).toMatchObject({ kind: "turn-end", outcome: "done", ...(backend === "codex" ? {} : { costUsd: 0.01 }), turns: agent.turns });
     expect([...after.notTaken.keys()]).toEqual([second.body.entry.id]);
     // The message not taken has no turn of its own, and the agent was never told it.
     expect(entries.filter((entry) => entry.kind === "turn-start")).toHaveLength(1);
@@ -1124,6 +1181,439 @@ describe("a unit's session with Pi, over its RPC", () => {
       expect(sent.status).toBe(502);
       expect(sent.body.failure.error).toMatch(/^Pi did not take the message: Pi did not start: .*No models available\./);
       expect((await read(running, EPISODE_UNIT)).state).toBe("none");
+    } finally {
+      await running.stop();
+    }
+  });
+});
+
+// What only Codex does: its app-server, its JSON-RPC, its login, a stop that
+// ends a turn only when Codex says it was interrupted, follow-ups the gateway
+// holds, and requests of Codex's that ask a person something (#271).
+describe("a unit's session with Codex, over its app-server", () => {
+  let root: string;
+  const unit = `${CHANNEL}/${SERIES}/${EPISODE}`;
+
+  beforeAll(() => {
+    root = library();
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  /** A manager over a scripted Codex, with what it published on the bus. */
+  function managed(codex: ReturnType<typeof codexAgent>) {
+    const bus = new EventBus();
+    const published: GatewayEvent[] = [];
+    bus.subscribe({ send: (e) => published.push(e), close: () => {}, isAlive: () => true });
+    const manager = codex.make(root, bus);
+    const ends = () => published.filter((e) => e.type === "agent_end" || e.type === "agent_cancelled" || e.type === "agent_error");
+    const stderr = () => published.filter((e) => e.type === "pi-stderr").map((e) => String(e.data.line));
+    return { bus, published, manager, ends, stderr };
+  }
+
+  /** Waits until the gateway has chosen its Codex and asked whether it is logged in. */
+  async function codexKnown(running: Running): Promise<void> {
+    for (let i = 0; i < 400; i++) {
+      if ((await running.request("/health")).body.pi.status !== "unknown") return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error("the gateway never said which Codex");
+  }
+
+  it("starts no Codex older than the least it can drive, and says which it found on the page and in the refusal", async () => {
+    const codex = codexAgent();
+    writeFileSync(join(codex.dir, "version"), "0.170.0");
+    const running = await gatewayOver(root, codex);
+    try {
+      await codexKnown(running);
+      const page = await read(running, EPISODE_UNIT);
+      expect(page.agent).toMatchObject({ backend: "codex", label: "Codex" });
+      expect(page.agent.unavailable).toMatch(new RegExp(`\\(0\\.170\\.0\\); the gateway needs Codex ${LEAST_CODEX_VERSION.replace(/\./g, "\\.")} or later`));
+      const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } });
+      expect(sent.status).toBe(503);
+      refused(sent.body, "AGENT_NOT_WIRED");
+      expect(sent.body.message).toBe(page.agent.unavailable);
+      expect(codex.lines("starts.jsonl")).toEqual([]);
+      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: page.agent.unavailable });
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("says a Codex that is not logged in on the page, in health and in the refusal, with what to do, starting no thread; and takes messages once it is", async () => {
+    const codex = codexAgent({ loginRecheckMs: 0 });
+    writeFileSync(join(codex.dir, "logged-out"), "");
+    const running = await gatewayOver(root, codex);
+    try {
+      await codexKnown(running);
+      const page = await read(running, EPISODE_UNIT);
+      expect(page.agent.unavailable).toMatch(/^Codex is not logged in, so it cannot take a message\. Run `codex login` as the user who runs the gateway/);
+      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: page.agent.unavailable });
+      for (const [path, body] of [["messages", { text: "Hello." }], ["stop", undefined]] as const) {
+        const answer = await running.request(`${EPISODE_UNIT}/${path}`, { method: "POST", body });
+        expect(answer.status, path).toBe(503);
+        refused(answer.body, "AGENT_NOT_WIRED");
+        expect(answer.body.message).toBe(page.agent.unavailable);
+      }
+      // Asked in an app-server of its own, which starts no thread and no turn.
+      const methods = codex.lines("requests.jsonl").map((line) => line.method);
+      expect(methods).toEqual(expect.arrayContaining(["initialize", "initialized", "account/read"]));
+      expect(methods).not.toContain("thread/start");
+      expect(methods).not.toContain("turn/start");
+      expect(codex.lines("starts.jsonl")[0]!.args).toEqual(["app-server"]);
+
+      rmSync(join(codex.dir, "logged-out"));
+      for (let i = 0; i < 400 && (await read(running, EPISODE_UNIT)).agent.unavailable !== null; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect((await read(running, EPISODE_UNIT)).agent.unavailable).toBeNull();
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Now?" } })).status).toBe(202);
+      await until(running, EPISODE_UNIT, "idle");
+      expect((await running.request("/health")).body.pi).toMatchObject({ status: "ready", detail: `Codex 0.179.0 (${codex.command}): 1 live session` });
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("is the agent of a gateway started with AVG_AGENT_BACKEND=codex, which GET / names and health says, as their schemas say", async () => {
+    const codex = codexAgent();
+    vi.stubEnv("AVG_AGENT_BACKEND", "codex");
+    vi.stubEnv("AVG_CODEX_COMMAND", codex.command);
+    const keys = mkdtempSync(join(tmpdir(), "agent-session-keys-"));
+    const config = loadConfig();
+    config.port = 0;
+    config.host = "127.0.0.1";
+    config.token.file = join(keys, "token");
+    config.operatorKey.file = join(keys, "operator-key");
+    config.libraryRoots = [root];
+    config.logging.level = "error";
+    const token = resolveToken(config.token);
+    const gateway = await createGateway(config, token);
+    try {
+      const base = await gateway.start();
+      const get = async (path: string) => (await fetch(base + path, { headers: { authorization: `Bearer ${token}` } })).json();
+      const info = await get("/");
+      expect(validateGatewayInfo(GATEWAY_INFO_ROUTES["GET /"], info)).toEqual([]);
+      expect(info.agent).toEqual({ backend: "codex", label: "Codex" });
+      let health = await get("/health");
+      for (let i = 0; i < 400 && health.pi.status === "unknown"; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        health = await get("/health");
+      }
+      expect(validateGatewayInfo(GATEWAY_INFO_ROUTES["GET /health"], health)).toEqual([]);
+      expect(health.pi).toMatchObject({ status: "ready", detail: `Codex 0.179.0 (${codex.command}): 0 live sessions` });
+    } finally {
+      await gateway.stop();
+      vi.unstubAllEnvs();
+      rmSync(keys, { recursive: true, force: true });
+    }
+  });
+
+  it("says, while it chooses, that it is choosing, without holding the gateway", async () => {
+    let answer!: (version: string) => void;
+    const manager = new CodexSessionManager({ libraryRoot: root, bus: new EventBus(), codexCommand: "/opt/codex", repoRoot: "/repo", versionOf: () => new Promise<string>((resolve) => { answer = resolve; }) });
+    expect(manager.health()).toMatchObject({ status: "unknown", detail: expect.stringMatching(/^Choosing which Codex to start/) });
+    expect(manager.unavailable).toBeNull();
+    answer("0.169.0");
+    await manager.choosing();
+    expect(manager.health()).toMatchObject({ status: "down", detail: expect.stringMatching(/\/opt\/codex \(0\.169\.0\); the gateway needs Codex 0\.179\.0 or later/) });
+  });
+
+  it("speaks Codex's app-server: Sergio's tools and skills given without a file, unattended and confined, whole messages only, and a steer into the turn in progress", async () => {
+    const codex = codexAgent({ codexHome: "/elsewhere/codex-home", gateway: { url: "http://127.0.0.1:5198", token: "live-token" }, env: { PATH: process.env.PATH ?? "", AVG_OPERATOR_KEY_FILE: "/secret/key", CLAUDE_CODE_SESSION_ID: "outer" } });
+    const { manager, published } = managed(codex);
+    try {
+      codex.setHold(true);
+      const session = await manager.session(unit);
+      await session.request("pva_steer", { guidance: "Shorter." });
+      await waitFor(() => existsSync(join(codex.dir, "holding")), "a held turn");
+      await session.request("pva_steer", { guidance: "And brighter." });
+      codex.setHold(false);
+      await codex.release();
+      await waitFor(() => manager.peek(unit)?.working === false, "the turn's end");
+
+      const start = codex.lines("starts.jsonl").find((line) => (line.args as string[]).length > 1)!;
+      const args = start.args as string[];
+      const folder = episodePath(root, CHANNEL, SERIES, EPISODE);
+      expect(args[0]).toBe("app-server");
+      const overrides = args.filter((_, i) => args[i - 1] === "-c");
+      expect(overrides).toEqual([
+        `mcp_servers.pva.command=${JSON.stringify(process.execPath)}`,
+        `mcp_servers.pva.args=${JSON.stringify(["/repo/bin/sergio", "mcp"])}`,
+        `mcp_servers.pva.cwd=${JSON.stringify(root)}`,
+        expect.stringMatching(/^mcp_servers\.pva\.env_vars=\[.*"AVG_GATEWAY_TOKEN".*\]$/),
+        `mcp_servers.pva.default_tools_approval_mode="approve"`,
+        "mcp_servers.pva.required=true",
+      ]);
+      // Values stay off the command line: the pva server is handed them by name.
+      expect(args.join(" ")).not.toContain("live-token");
+      expect(start.cwd).toBe(folder);
+      const env = start.env as Record<string, unknown>;
+      expect(env).toMatchObject({ CODEX_HOME: "/elsewhere/codex-home", AVG_LIBRARY_ROOT: root, AVG_HEADLESS: "1", AVG_CLAUDE_STATE_DIR: expect.stringMatching(/pva-codex-/) });
+      expect(env.names).not.toContain("AVG_OPERATOR_KEY_FILE");
+      expect(env.names).not.toContain("CLAUDE_CODE_SESSION_ID");
+
+      const requests = codex.lines("requests.jsonl");
+      // The session's own, after the question of its login asked at the start.
+      const sessionRequests = requests.slice(requests.findLastIndex((line) => line.method === "initialize"));
+      expect(sessionRequests.map((line) => line.method)).toEqual(["initialize", "initialized", "account/read", "skills/extraRoots/set", "thread/start", "turn/start", "turn/steer"]);
+      const [init, , , skills, thread, turn, steer] = sessionRequests.map((line) => line.params as Record<string, any>);
+      expect(init!.capabilities).toMatchObject({ experimentalApi: false, optOutNotificationMethods: expect.arrayContaining(["item/agentMessage/delta", "item/commandExecution/outputDelta", "item/mcpToolCall/progress"]) });
+      expect(skills).toEqual({ extraRoots: ["/repo/plugin/skills"] });
+      expect(thread).toEqual({ cwd: folder, approvalPolicy: "never", sandbox: "workspace-write" });
+      expect(thread).not.toHaveProperty("model");
+      expect(turn).toMatchObject({
+        input: [{ type: "text", text: expect.stringMatching(/^Operator guidance for episode .*:\n\nShorter\.$/), text_elements: [] }],
+        approvalPolicy: "never",
+        sandboxPolicy: { type: "workspaceWrite", writableRoots: [folder], networkAccess: false },
+      });
+      expect(steer).toMatchObject({ expectedTurnId: "turn-1", input: [{ type: "text", text: expect.stringMatching(/And brighter\.$/) }] });
+      expect(codex.lines("received.jsonl").map((line) => line.via)).toEqual(["start", "steer"]);
+
+      // One turn, two sends: two starts, one end; whole messages, no tool's input or output.
+      const said = published.filter((e) => e.channel === "pi" && e.data.backend === "codex");
+      expect(said.filter((e) => e.type === "agent_start")).toHaveLength(2);
+      expect(said.filter((e) => e.type === "agent_end")).toHaveLength(1);
+      expect(said.filter((e) => e.type === "message_end").map((e) => e.data.text)).toEqual(["On it (1).", "Done (1).", "On it (2).", "Done (2)."]);
+      expect(JSON.stringify(published)).not.toContain(MARKER);
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it("ends a turn with its tokens and a cost said not known, never a cost of zero; the next turn's tokens are its own", async () => {
+    const codex = codexAgent();
+    const { manager, published, ends } = managed(codex);
+    try {
+      const session = await manager.session(unit);
+      await session.request("pva_steer", { guidance: "Go." });
+      await waitFor(() => ends().length === 1, "the turn's end");
+      const counts = (n: number) => ({ input: 100 * n, cachedInput: 40 * n, output: 10 * n, reasoningOutput: 4 * n, total: 110 * n });
+      expect(ends()[0]!.data).toEqual({ backend: "codex", episodeSlug: unit, isError: false, subtype: "success", costUsd: 0, costKnown: false, tokens: { turn: counts(2), session: counts(2) }, turns: 2, queued: 0 });
+      await session.request("pva_steer", { guidance: "Again." });
+      await waitFor(() => ends().length === 2, "the second turn's end");
+      expect(ends()[1]!.data).toMatchObject({ tokens: { turn: counts(2), session: counts(4) }, turns: 2 });
+      expect(ends()[1]!.data).not.toHaveProperty("turnCostUsd");
+      expect(published.find((e) => e.type === "agent_start")!.data).toEqual({ backend: "codex", episodeSlug: unit, origin: "pva_steer" });
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it("holds new work until the turn in progress ends, then starts it as a turn of its own", async () => {
+    const codex = codexAgent();
+    const { manager, ends } = managed(codex);
+    try {
+      codex.setHold(true);
+      const session = await manager.session(unit);
+      await session.request("pva_steer", { guidance: "Shorter." });
+      await waitFor(() => existsSync(join(codex.dir, "holding")), "a held turn");
+      let started = false;
+      const pipeline = session.request("pva_run_pipeline", { prompt: "A tour of the runtime." }).then(() => { started = true; });
+      // A message after the held one is not held behind it.
+      await session.request("pva_follow_up", { response: "Yes.", threadId: "t-1" });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(started).toBe(false);
+      expect(codex.lines("requests.jsonl").filter((line) => String(line.method).startsWith("turn/")).map((line) => line.method)).toEqual(["turn/start", "turn/steer"]);
+      codex.setHold(false);
+      await codex.release();
+      await pipeline;
+      await waitFor(() => ends().length === 2, "the second turn's end");
+      expect(codex.lines("requests.jsonl").filter((line) => String(line.method).startsWith("turn/")).map((line) => line.method)).toEqual(["turn/start", "turn/steer", "turn/start"]);
+      expect(codex.lines("received.jsonl").map((line) => [line.via, /^Production prompt/.test(String(line.text))])).toEqual([["start", false], ["steer", false], ["start", true]]);
+      expect(ends().map((e) => e.type)).toEqual(["agent_end", "agent_end"]);
+      await expect(session.request("pva_unknown", {})).rejects.toThrow(/takes no "pva_unknown" request/);
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it("ends a stopped turn as cancelled only when Codex says it was interrupted, and drops what it held, telling each sender", async () => {
+    const codex = codexAgent();
+    const { manager, ends } = managed(codex);
+    try {
+      const session = await manager.session(unit);
+      expect(await session.request("pva_cancel", {})).toMatchObject({ cancelled: true, stopped: false });
+      expect(codex.interrupts()).toBe(0);
+
+      codex.setHold(true);
+      await session.request("pva_steer", { guidance: "Take your time." });
+      await waitFor(() => existsSync(join(codex.dir, "holding")), "a held turn");
+      const held = session.request("pva_plan_rerun", { mode: "from-stage", stageIds: ["script"] }).then(() => "sent", (error: Error) => error.message);
+      expect(await session.request("pva_cancel", {})).toMatchObject({ stopped: true });
+      expect(await held).toBe("Not sent: the turn was stopped before Codex could take this message.");
+      expect(ends().map((e) => e.type)).toEqual(["agent_cancelled"]);
+      expect(ends()[0]!.data).toMatchObject({ costUsd: 0, costKnown: false, queued: 0 });
+      expect(manager.peek(unit)?.working).toBe(false);
+      expect(codex.lines("requests.jsonl").filter((line) => line.method === "turn/interrupt").map((line) => line.params)).toEqual([{ threadId: expect.any(String), turnId: "turn-1" }]);
+      expect(codex.lines("received.jsonl").some((line) => /rerun/.test(String(line.text)))).toBe(false);
+
+      // A stop with nothing running cancels no later turn.
+      codex.setHold(false);
+      await session.request("pva_steer", { guidance: "Once more." });
+      await waitFor(() => ends().length === 2, "the next turn's end");
+      expect(ends()[1]!.type).toBe("agent_end");
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it("fails a stop Codex refuses, or never answers, and leaves the turn working: Codex may still be running", async () => {
+    const codex = codexAgent({ interruptTimeoutMs: 300 });
+    const { manager, ends } = managed(codex);
+    try {
+      codex.setHold(true);
+      const session = await manager.session(unit);
+      await session.request("pva_steer", { guidance: "Go." });
+      await waitFor(() => existsSync(join(codex.dir, "holding")), "a held turn");
+
+      writeFileSync(join(codex.dir, "interrupt-refuse"), "the turn cannot be interrupted now");
+      await expect(session.request("pva_cancel", {})).rejects.toThrow("the turn cannot be interrupted now");
+      expect(manager.peek(unit)?.working).toBe(true);
+
+      rmSync(join(codex.dir, "interrupt-refuse"));
+      writeFileSync(join(codex.dir, "interrupt-silent"), "");
+      await expect(session.request("pva_cancel", {})).rejects.toThrow(/did not answer "turn\/interrupt"/);
+      expect(manager.peek(unit)?.working).toBe(true);
+      expect(ends()).toEqual([]);
+
+      // The turn's own end is still read as Codex says it: done, not cancelled.
+      rmSync(join(codex.dir, "interrupt-silent"));
+      codex.setHold(false);
+      await codex.release();
+      await waitFor(() => ends().length === 1, "the turn's end");
+      expect(ends()[0]!.type).toBe("agent_end");
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it("ends a failed turn as failed, with Codex's words", async () => {
+    const codex = codexAgent();
+    writeFileSync(join(codex.dir, "fail-turn"), "stream disconnected before completion");
+    const running = await gatewayOver(root, codex);
+    try {
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Go." } })).status).toBe(202);
+      const page = await until(running, EPISODE_UNIT, "idle");
+      let last = page.entries.at(-1);
+      for (let i = 0; i < 100 && last?.kind !== "turn-end"; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        last = (await read(running, EPISODE_UNIT, "?limit=200")).entries.at(-1);
+      }
+      expect(last).toMatchObject({ kind: "turn-end", outcome: "failed", error: "stream disconnected before completion", turns: 2 });
+      expect(running.events.some((event) => event.type === "pi-stderr" && /Codex says: stream disconnected/.test(String(event.data.line)))).toBe(true);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("ends the turn in progress as failed, with what Codex said, when it exits during it, and resumes the unit's thread in the next session", async () => {
+    const codex = codexAgent();
+    const running = await gatewayOver(root, codex);
+    const shot = unitPath(FILM, SCENE, SHOT);
+    try {
+      codex.setHold(true);
+      expect((await running.request(`${shot}/messages`, { method: "POST", body: { text: "Take your time." } })).status).toBe(202);
+      await until(running, shot, "working");
+      await waitFor(() => existsSync(join(codex.dir, "holding")), "a held turn");
+      writeFileSync(join(codex.dir, "die"), "out of memory");
+      const page = await until(running, shot, "none");
+      let last = page.entries.at(-1);
+      for (let i = 0; i < 100 && last?.kind !== "turn-end"; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        last = (await read(running, shot, "?limit=200")).entries.at(-1);
+      }
+      expect(last).toMatchObject({ kind: "turn-end", outcome: "failed", error: expect.stringMatching(/^Codex exited during the turn \(code 2\): out of memory/) });
+
+      codex.setHold(false);
+      const thread = codex.lines("requests.jsonl").filter((line) => line.method === "thread/start").at(-1)!;
+      expect((await running.request(`${shot}/messages`, { method: "POST", body: { text: "Again." } })).status).toBe(202);
+      await until(running, shot, "idle");
+      const resumed = codex.lines("requests.jsonl").filter((line) => line.method === "thread/resume");
+      expect(resumed).toHaveLength(1);
+      expect((resumed[0]!.params as Record<string, unknown>).threadId).toBe(readFileSync(join(codex.dir, "threads"), "utf-8").trim().split("\n").at(-1));
+      expect(codex.lines("requests.jsonl").filter((line) => line.method === "thread/start")).toEqual([thread]);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("refuses at once an approval and an elicitation Codex asks for, says so, and the turn goes on", async () => {
+    const codex = codexAgent();
+    writeFileSync(join(codex.dir, "approval"), "");
+    writeFileSync(join(codex.dir, "elicitation"), "");
+    const { manager, ends, stderr } = managed(codex);
+    try {
+      const session = await manager.session(unit);
+      await session.request("pva_steer", { guidance: "Go." });
+      await waitFor(() => ends().length === 1, "the turn's end");
+      expect(ends()[0]!.type).toBe("agent_end");
+      expect(codex.lines("answers.jsonl")).toEqual([
+        { id: "server-1", result: { decision: "decline" } },
+        { id: "server-2", result: { action: "decline", content: null, _meta: null } },
+      ]);
+      expect(stderr()).toEqual(expect.arrayContaining([
+        expect.stringMatching(/^Codex asked "item\/commandExecution\/requestApproval" \(It wants to write outside the unit's folder\.\); refused: nobody is there to answer it\.$/),
+        expect.stringMatching(/^Codex asked "mcpServer\/elicitation\/request" \(Which take\?\); refused/),
+      ]));
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it("says what a sub-agent's thread says as a sub-agent's", async () => {
+    const codex = codexAgent();
+    writeFileSync(join(codex.dir, "subagent"), "");
+    const { manager, published, ends } = managed(codex);
+    try {
+      const session = await manager.session(unit);
+      await session.request("pva_steer", { guidance: "Go." });
+      await waitFor(() => ends().length === 1, "the turn's end");
+      expect(published.filter((e) => e.type === "message_end").map((e) => [e.data.text, e.data.subagent])).toEqual([
+        ["On it (1).", false], ["A helper says (1).", true], ["Done (1).", false],
+      ]);
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it("reads a tool's end that carries a picture, and ends as failed, saying so, a turn during which a line over the bound was not read", async () => {
+    const codex = codexAgent();
+    const running = await gatewayOver(root, codex);
+    const lastTurn = (page: AgentSessionPage) => page.entries.slice(page.entries.findLastIndex((entry) => entry.kind === "person"));
+    try {
+      writeFileSync(join(codex.dir, "picture"), String(4 * 1024 * 1024));
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "A picture." } })).status).toBe(202);
+      const pictured = lastTurn(await until(running, EPISODE_UNIT, "idle"));
+      expect(shape(pictured).filter((entry) => /^(tool-end|turn-end)/.test(entry!))).toEqual(["tool-end:ok", "tool-end:failed", "turn-end:done"]);
+
+      writeFileSync(join(codex.dir, "picture"), String(MAX_PI_LINE_BYTES + 1));
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "A bigger one." } })).status).toBe(202);
+      let over = lastTurn(await until(running, EPISODE_UNIT, "idle"));
+      for (let i = 0; i < 100 && over.at(-1)?.kind !== "turn-end"; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        over = lastTurn(await read(running, EPISODE_UNIT, "?limit=200"));
+      }
+      expect(over.at(-1)).toMatchObject({ kind: "turn-end", outcome: "failed", error: expect.stringMatching(/^Codex wrote 1 line .*over the gateway's bound of 16 MiB.*not read/) });
+      expect(running.events.some((event) => event.type === "pi-stderr" && /Codex wrote a line of \d+ bytes, over the gateway's bound of 16 MiB/.test(String(event.data.line)))).toBe(true);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("says why Codex did not start, from what it wrote on stderr, and keeps no session; health says it until one starts", async () => {
+    const codex = codexAgent();
+    const running = await gatewayOver(root, codex);
+    try {
+      await codexKnown(running);
+      codex.failNextStart("Error loading config.toml: invalid type");
+      const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } });
+      expect(sent.status).toBe(502);
+      expect(sent.body.failure.error).toMatch(/^Codex did not take the message: Codex did not start: .*Error loading config\.toml: invalid type/);
+      expect((await read(running, EPISODE_UNIT)).state).toBe("none");
+      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: expect.stringMatching(/^The last Codex session did not start: /) });
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Again." } })).status).toBe(202);
+      expect((await running.request("/health")).body.pi.status).toBe("ready");
     } finally {
       await running.stop();
     }

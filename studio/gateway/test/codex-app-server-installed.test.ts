@@ -1,0 +1,105 @@
+// ---------------------------------------------------------------------------
+// An installed Codex speaks the app-server the gateway's client speaks (#271)
+// ---------------------------------------------------------------------------
+// Every other test of the Codex backend drives a scripted app-server written
+// from Codex's generated schema and source (support/scripted-codex.mjs). This
+// one starts a Codex installed on this machine, the one the gateway would
+// choose (AVG_CODEX_COMMAND, the usual folders, PATH), as the gateway starts
+// it: its arguments (codexArguments, with Sergio's pva server) and a
+// session's environment, with a CODEX_HOME and a HOME of its own, fresh and
+// empty, so nobody's login or configuration is read. It asks only what starts
+// no thread and no turn: its version, `initialize` with the gateway's
+// capabilities, whether it is logged in (it is not), Sergio's skills, the
+// pva server's tools, a request about a thread that does not exist, and a
+// line that is not JSON. It never logs in and sends no prompt. Codex is not a
+// dependency of the repository: without one installed, it is skipped.
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { askVersion, versionAtLeast } from "../src/rpc/agent-choice.js";
+import { resolveRepoRoot } from "../src/rpc/claude-manager.js";
+import { CodexClient, CodexRequestError } from "../src/rpc/codex-client.js";
+import { chooseCodex, codexCandidates, LEAST_CODEX_VERSION } from "../src/rpc/codex-choice.js";
+import { codexArguments, codexSpawnEnv, CodexSessionManager, DELTAS } from "../src/rpc/codex-manager.js";
+import { EventBus } from "../src/events/bus.js";
+
+const home = mkdtempSync(join(tmpdir(), "codex-installed-"));
+const env = (library: string) => codexSpawnEnv({ PATH: process.env.PATH ?? "", HOME: join(home, "home") }, { libraryRoot: library, repoRoot: resolveRepoRoot(), codexHome: join(home, "codex-home") });
+const choice = await chooseCodex(codexCandidates(process.env.AVG_CODEX_COMMAND || undefined), (line) => askVersion(line, 10_000, env(home)));
+const codex = choice.chosen;
+if (!codex) {
+  console.warn(`Skipped: no Codex the gateway can drive is installed (${choice.unavailable}).`);
+  rmSync(home, { recursive: true, force: true });
+}
+
+describe.skipIf(!codex)(`the installed Codex (${codex ? `${codex.version ?? "version unknown"}, ${codex.name}` : "none installed: skipped"}), as the gateway starts it, never logged in, sent no prompt`, () => {
+  let library: string;
+  let client: CodexClient;
+  const stderr: string[] = [];
+
+  beforeAll(async () => {
+    mkdirSync(join(home, "home"), { recursive: true });
+    mkdirSync(join(home, "codex-home"), { recursive: true });
+    library = join(home, "library");
+    mkdirSync(library);
+    const given = env(library);
+    client = new CodexClient({
+      command: codex!.command,
+      args: [...codex!.prefix, ...codexArguments({ repoRoot: resolveRepoRoot(), libraryRoot: library, envNames: Object.keys(given) })],
+      cwd: library,
+      env: given,
+      defaultTimeoutMs: 60_000,
+    });
+    client.on("stderr", (line) => stderr.push(line));
+    await client.connect();
+  }, 60_000);
+
+  afterAll(async () => {
+    await client?.shutdown();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it(`is ${LEAST_CODEX_VERSION} or later, the least the gateway drives`, () => {
+    expect(codex!.version === null || versionAtLeast(codex!.version, LEAST_CODEX_VERSION), String(codex!.version)).toBe(true);
+  });
+
+  it("answers initialize, with the gateway's capabilities and the delta notifications it opts out of, and its version", async () => {
+    const answer = await client.request("initialize", { clientInfo: { name: "sergio-gateway", title: "Sergio's gateway", version: "0.0.0" }, capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: DELTAS } }) as Record<string, unknown>;
+    client.notify("initialized");
+    expect(answer).toMatchObject({ userAgent: expect.stringMatching(/^sergio-gateway\/\d+\.\d+\.\d+/), codexHome: join(home, "codex-home") });
+    if (codex!.version) expect(String(answer.userAgent)).toContain(`/${codex!.version} `);
+  }, 60_000);
+
+  it("says it is not logged in, without a thread or a turn", async () => {
+    expect(await client.request("account/read", {})).toMatchObject({ account: null, requiresOpenaiAuth: true });
+  }, 60_000);
+
+  it("takes Sergio's skills from the plugin's folder, without installing anything", async () => {
+    expect(await client.request("skills/extraRoots/set", { extraRoots: [join(resolveRepoRoot(), "plugin", "skills")] })).toEqual({});
+  }, 60_000);
+
+  it("starts Sergio's pva server from the command line alone, with its tools", async () => {
+    const { data } = await client.request("mcpServerStatus/list", {}) as { data: Array<{ name: string; tools: Record<string, unknown> }> };
+    const pva = data.find((server) => server.name === "pva");
+    expect(pva, JSON.stringify(data.map((server) => server.name))).toBeDefined();
+    expect(Object.keys(pva!.tools)).toEqual(expect.arrayContaining(["pva_journal", "pva_run_pipeline"]));
+  }, 120_000);
+
+  it("refuses an interrupt of a thread it does not have, in words, and a line that is not JSON, and goes on", async () => {
+    const error = await client.request("turn/interrupt", { threadId: "00000000-0000-7000-8000-000000000000", turnId: "none" }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(CodexRequestError);
+    expect((error as Error).message).toMatch(/thread not found/);
+    (client as unknown as { proc: { stdin: NodeJS.WritableStream } }).proc.stdin.write("this is not JSON\n");
+    expect(await client.request("account/read", {})).toMatchObject({ requiresOpenaiAuth: true });
+  }, 60_000);
+
+  it("is said, by the gateway's manager, as not logged in, with what to do", async () => {
+    const manager = new CodexSessionManager({ libraryRoot: library, bus: new EventBus(), codexCommand: codex!.command, codexHome: join(home, "codex-home"), env: { PATH: process.env.PATH ?? "", HOME: join(home, "home") }, repoRoot: resolveRepoRoot() });
+    await manager.choosing();
+    await manager.askLogin();
+    expect(manager.unavailable).toMatch(/^Codex is not logged in \(its CODEX_HOME is .*\), so it cannot take a message\. Run `CODEX_HOME=.* codex login`/);
+    expect(manager.health()).toMatchObject({ status: "down" });
+  }, 60_000);
+});
