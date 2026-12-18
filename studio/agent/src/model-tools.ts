@@ -260,8 +260,9 @@ export function registerModelTools(pi: ExtensionAPI): void {
       const imageType = IMAGE_TYPES[extname(imageFull).toLowerCase()];
       if (!imageType) throw new Error(`Unsupported image type: ${extname(imageFull) || "no extension"} (png, jpg or webp)`);
 
-      const modelDir = join(dir, "assets", "models");
-      const provenancePath = join(modelDir, `${params.modelId}.provenance.json`);
+      // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
+      const modelDir = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "models"));
+      const provenancePath = await writePlace(LIBRARY_ROOT, dir, join(modelDir, `${params.modelId}.provenance.json`));
       // Before anything is spent: a name already taken is a mistake more often than a retake.
       if (existsSync(provenancePath) && !params.overwrite) {
         throw new Error(`assets/models/${params.modelId} already exists: pick another modelId, or pass overwrite: true`);
