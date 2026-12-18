@@ -685,6 +685,70 @@ and wrote a file gone since it was read; `PUT {level}/files` and the restore
 had the two revisions only in `message`. The channel's and the series' `PUT
 …/file/*` took no `If-Match` at all, and answered with `text/plain`.
 
+### A file measured to be drawn small (authenticated)
+
+`GET {level}/media/*` (#220,
+[ADR-0081](../../../docs/adr/0081-a-files-measures-are-kept-by-its-hash-in-its-projects-cache.md))
+answers what a timeline or a grid of takes needs to draw any file of a
+channel, a series or an episode (a film's units through the same routes),
+without loading it: `MediaMeasure` of `level-files.schema.json`.
+
+```json
+{
+  "path": "assets/video/sky.mp4",
+  "hash": "sha256:9f2c…",
+  "kind": "film",
+  "bytes": 81413,
+  "durationSeconds": 2,
+  "width": 320,
+  "height": 180,
+  "fps": 24,
+  "hasSound": true,
+  "posterUrl": "/api/channels/acme/series/s1/episodes/ep-01/media/assets/video/sky.mp4?part=poster",
+  "sheetUrl": "/api/channels/acme/series/s1/episodes/ep-01/media/assets/video/sky.mp4?part=sheet",
+  "peaksUrl": "/api/channels/acme/series/s1/episodes/ep-01/media/assets/video/sky.mp4?part=peaks",
+  "measuredAt": "2026-12-18T10:00:00.000Z"
+}
+```
+
+`kind` is `film` (a moving picture, with or without sound), `sound`,
+`picture` (a still) or `other`, with a `reason`: a text is not read by
+FFmpeg at all ("not a media file"), and a file FFprobe cannot read, broken or
+not media, is said by what FFprobe said of it, by its name. The addresses
+are the same route with `?part=`, fetched with the same credential:
+
+| Part | |
+|---|---|
+| `poster` | A JPEG 320 pixels wide: the middle of a film, or the picture. Null for a sound and for `other`, and when none could be made |
+| `sheet` | A film's contact sheet (JPEG), as footage has: made at its first ask, then kept |
+| `peaks` | `MediaPeaks`: `{ window, peaks: [[low, high], …] }`, the lowest and highest sample of the channels' mix per `window` seconds, as an edited recording's `.peaks.json`. 10 ms, wider for a sound longer than 10 000 windows (100 s), so no answer holds more than 10 000 pairs |
+
+A part a file does not have is `404 NOT_FOUND` with `details: { path, part }`.
+
+The file is found as `GET {level}/file/*` finds it, and refused as it
+refuses: a path out of the level by its text, or through a link that leads
+out of it, `403 FORBIDDEN`; a file that is not there `404 NOT_FOUND`; a
+folder `400 BAD_REQUEST`, and so is a pipe or a device, which would hold
+the read that hashes it. FFmpeg or FFprobe missing on the gateway's machine
+is `503 FFMPEG_UNAVAILABLE`; a measure past its time-out (2 minutes) `503
+MEASURE_TIMEOUT`, `retryable`. A client that goes away is answered nothing.
+
+A measure is made at the first ask and kept by the SHA-256 of the file's
+bytes in the project's `.cache/media/<hash>/` (`measure.json`, `poster.jpg`,
+`peaks.json`, `sheet.jpg`): never beside the file, so it is in no listing,
+no revision, no journal and no repository (`.cache/` is the machine's own,
+ADR-0081). A second ask reads it; a changed file has another hash and is
+measured again; the same bytes anywhere in the project are measured once.
+The hash is read once while the file stays the same file (its identity,
+size and times, as git's index does). What it costs is bounded: one measure
+of a file at a time (the other asks wait for it and have the same answer),
+two at once in all (the others wait for a turn, and start nothing if their
+client goes first), a time-out on each, and its FFmpeg killed when the last
+client waiting for it goes away or the gateway stops. A measure is made in a
+folder of its own and renamed into place whole: one that is ended leaves
+nothing kept. The peaks are read from FFmpeg as a stream, and what is held
+grows with the windows, never with the sound's length.
+
 ### A unit's pipeline (authenticated)
 
 `POST …/snapshot` resolves the unit's pipeline into a snapshot, and `POST
@@ -1077,7 +1141,7 @@ empty one was echoed empty, and some refusals said an id of their own); `details
 add; `retryable` is said, `true`, only by a refusal that means "not now"
 (`GATEWAY_NOT_READY`, `RUNTIME_UNREACHABLE`, `RUNTIME_TIMEOUT`,
 `PI_DISCONNECTED`, `PI_TIMEOUT`, `ADAPTER_UNREACHABLE`, `TOO_MANY_REQUESTS`,
-`render-in-progress`, `cut-busy`). A runtime that ran and refused is not
+`MEASURE_TIMEOUT`, `render-in-progress`, `cut-busy`). A runtime that ran and refused is not
 one: `422 RUNTIME_REFUSED`, below. Nothing else is added. A family's refusal
 (`FilmRefusal`, `FileRefusal`, `JournalRefusal`, `LibraryRefusal`, …) narrows
 it. No refusal says where the library is on the gateway's machine (#255): a
@@ -1129,6 +1193,8 @@ Uploads are multipart and capped on their own.
 | `PI_DISCONNECTED` | 503 | Pi RPC process disconnected |
 | `PI_RPC_ERROR` | 503 | Pi RPC returned an error |
 | `PI_TIMEOUT` | 503 | Pi RPC timed out |
+| `FFMPEG_UNAVAILABLE` | 503 | `GET {level}/media/*`: FFmpeg or FFprobe is not on the gateway's machine, with `details.path` |
+| `MEASURE_TIMEOUT` | 503 | `GET {level}/media/*`: the file's measure ran past its time-out and was ended, nothing kept, with `details.path`; `retryable` |
 | `ADAPTER_UNREACHABLE` | 503 | Extension bridge disconnected |
 | `INTERNAL` | 500 | Unexpected server error (details never leaked) |
 | `CONFIG_ERROR` | 500 | Configuration error (at startup) |

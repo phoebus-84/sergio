@@ -1,0 +1,276 @@
+// A file of a level, measured to be drawn small (#220): the real routes over a
+// scratch library, with media FFmpeg makes here. The measure is made at the
+// first ask and kept by the file's hash under the project's .cache/media/; a
+// second ask measures nothing, a changed file is measured again. The file is
+// found and refused as the file route finds and refuses it; what cannot be
+// measured is answered in the one shape; a measure that is ended, by its
+// time-out or by its client going away, leaves no FFmpeg and nothing kept.
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import * as http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
+import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
+import { registerChannelFileRoutes, registerEditorRoutes, registerSeriesFileRoutes } from "../src/routes/editor.js";
+import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
+import { registerMediaRoutes } from "../src/routes/media.js";
+import { MediaMeasures, type MediaMeasuresOptions } from "../src/workspace/media-measures.js";
+
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
+const ffmpeg = (...args: string[]) => execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args]);
+
+const EPISODE = "/api/channels/acme/series/s1/episodes/ep-01";
+let root: string;
+let outside: string;
+let app: FastifyInstance;
+let measures: MediaMeasures;
+const unit = () => join(root, "acme", "series", "s1", "episodes", "ep-01");
+const store = () => join(root, "acme", ".cache", "media");
+
+async function serve(options: MediaMeasuresOptions = {}): Promise<void> {
+  await app?.close();
+  app = Fastify();
+  measures = new MediaMeasures(options);
+  registerEditorRoutes(app, { root });
+  registerChannelFileRoutes(app, root);
+  registerSeriesFileRoutes(app, root);
+  for (const [level, prefix] of [["channel", "/api/channels/:channel"], ["series", "/api/channels/:channel/series/:series"], ["episode", EPISODE.replace("acme", ":channel").replace("s1", ":series").replace("ep-01", ":episode")]] as const) {
+    registerWorkspaceFileRoutes(app, { root, level, prefix });
+  }
+  registerMediaRoutes(app, { root, measures });
+  await app.ready();
+}
+
+const get = (url: string) => app.inject({ method: "GET", url });
+
+/** The measure of `file`, held to its schema. */
+async function measured(file: string, at = EPISODE) {
+  const res = await get(`${at}/media/${file}`);
+  expect(res.statusCode, res.body).toBe(200);
+  expect(validateLevelFiles("MediaMeasure", res.json())).toEqual([]);
+  return res.json();
+}
+
+/** A refusal, held to the one shape. */
+function refused(res: { statusCode: number; body: string; json: () => any }, status: number, code: string) {
+  expect(res.statusCode, res.body).toBe(status);
+  expect(validateGatewayError(res.json())).toEqual([]);
+  expect(res.json().error).toBe(code);
+  expect(res.body).not.toContain(root);
+  return res.json();
+}
+
+/** The processes whose command line holds `marker`. */
+const running = (marker: string): string[] =>
+  spawnSync("pgrep", ["-af", marker], { encoding: "utf8" }).stdout.split("\n").filter((line) => line.trim() !== "" && !line.includes("pgrep"));
+
+async function until(what: () => boolean, ms = 5000): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) if (what()) return true;
+  return what();
+}
+
+/** An FFprobe that would sleep a minute: what only an ended measure stops. Its sleep is named by `marker`. */
+async function slowProbe(marker: string): Promise<string> {
+  const file = join(root, "..", `slow-ffprobe-${marker}`);
+  await writeFile(file, `#!/bin/sh\nexec sleep ${marker}\n`);
+  await chmod(file, 0o755);
+  return file;
+}
+
+/** What is kept under the project, and any half-made measure. */
+const kept = async (): Promise<string[]> => (existsSync(store()) ? (await readdir(store())).sort() : []);
+
+beforeEach(async () => {
+  const scratch = await mkdtemp(join(tmpdir(), "gw-media-measure-"));
+  root = join(scratch, "library");
+  outside = join(scratch, "outside");
+  await mkdir(join(unit(), "assets"), { recursive: true });
+  await mkdir(outside, { recursive: true });
+  await serve();
+});
+
+afterEach(async () => {
+  await app?.close();
+  measures?.stop();
+  await rm(join(root, ".."), { recursive: true, force: true });
+});
+
+describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () => {
+  it("gives a sound's length and peaks, a film's length, size and poster, measures nothing twice, and measures a changed file again (#220)", async () => {
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", join(unit(), "assets", "take.wav"));
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=2",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", join(unit(), "assets", "sky.mp4"));
+
+    const sound = await measured("assets/take.wav");
+    expect(sound).toMatchObject({ kind: "sound", hasSound: true, width: null, posterUrl: null, sheetUrl: null });
+    expect(sound.durationSeconds).toBeCloseTo(2, 1);
+    expect(sound.peaksUrl).toBe(`${EPISODE}/media/assets/take.wav?part=peaks`);
+    const peaks = await get(sound.peaksUrl);
+    expect(peaks.statusCode).toBe(200);
+    expect(validateLevelFiles("MediaPeaks", peaks.json())).toEqual([]);
+    expect(peaks.json().window).toBe(0.01);
+    expect(peaks.json().peaks).toHaveLength(200);
+    expect(Math.max(...peaks.json().peaks.map(([, hi]: number[]) => hi))).toBeGreaterThan(0.05);
+
+    const film = await measured("assets/sky.mp4");
+    expect(film).toMatchObject({ kind: "film", width: 320, height: 180, fps: 24, hasSound: true });
+    expect(film.durationSeconds).toBeCloseTo(2, 1);
+    expect(film.bytes).toBeGreaterThan(1000);
+    const poster = await get(film.posterUrl);
+    expect(poster.statusCode).toBe(200);
+    expect(poster.headers["content-type"]).toBe("image/jpeg");
+    expect(poster.rawPayload.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    const sheet = await get(film.sheetUrl);
+    expect(sheet.statusCode).toBe(200);
+    expect(sheet.rawPayload.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    expect(measures.started).toBe(3); // the sound, the film, the film's sheet
+
+    // Asked again: read from what is kept.
+    expect(await measured("assets/take.wav")).toEqual(sound);
+    expect(await measured("assets/sky.mp4")).toEqual(film);
+    expect((await get(film.sheetUrl)).statusCode).toBe(200);
+    expect(measures.started).toBe(3);
+    // A gateway started again reads what the last one kept.
+    await serve();
+    expect(await measured("assets/sky.mp4")).toEqual(film);
+    expect(measures.started).toBe(0);
+
+    // Kept under the project by the hash, never beside the file, and never in a listing.
+    expect((await readdir(join(unit(), "assets"))).sort()).toEqual(["sky.mp4", "take.wav"]);
+    expect(await kept()).toEqual([film.hash.slice(7), sound.hash.slice(7)].sort());
+    const listing = await get("/api/channels/acme/files?recursive=true");
+    expect(listing.body).not.toContain(".cache");
+
+    // The file changes: it is another file, measured again.
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3", join(unit(), "assets", "take.wav"));
+    const longer = await measured("assets/take.wav");
+    expect(longer.hash).not.toBe(sound.hash);
+    expect(longer.durationSeconds).toBeCloseTo(3, 1);
+    expect(measures.started).toBe(1);
+  });
+
+  it("measures a file at the level it is asked of, and a film's unit as an episode", async () => {
+    await mkdir(join(root, "acme", "series", "s1", "music"), { recursive: true });
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=1", join(root, "acme", "series", "s1", "music", "bed.wav"));
+    const bed = await measured("music/bed.wav", "/api/channels/acme/series/s1");
+    expect(bed.peaksUrl).toBe("/api/channels/acme/series/s1/media/music/bed.wav?part=peaks");
+    expect((await measured("series/s1/music/bed.wav", "/api/channels/acme")).hash).toBe(bed.hash);
+    expect(measures.started).toBe(1);
+  });
+
+  it("gives a still picture's size and a poster, and no length or peaks", async () => {
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x360", "-frames:v", "1", join(unit(), "assets", "plate.png"));
+    const plate = await measured("assets/plate.png");
+    expect(plate).toMatchObject({ kind: "picture", width: 640, height: 360, durationSeconds: null, fps: null, hasSound: false, peaksUrl: null, sheetUrl: null });
+    const poster = await get(plate.posterUrl);
+    expect(poster.statusCode).toBe(200);
+    refused(await get(`${EPISODE}/media/assets/plate.png?part=peaks`), 404, "NOT_FOUND");
+  });
+
+  it("answers `other` for a file that is not media, and for one FFmpeg cannot read, and keeps that too", async () => {
+    await writeFile(join(unit(), "assets", "notes.txt"), "a text, which FFmpeg would read as a terminal's screen\n");
+    await writeFile(join(unit(), "assets", "broken.mp4"), Buffer.alloc(4096, 7));
+    expect(await measured("assets/notes.txt")).toMatchObject({ kind: "other", reason: "not a media file", posterUrl: null, peaksUrl: null });
+    const broken = await measured("assets/broken.mp4");
+    expect(broken).toMatchObject({ kind: "other", durationSeconds: null });
+    expect(broken.reason).not.toContain(root);
+    expect(measures.started).toBe(2);
+    await measured("assets/broken.mp4");
+    expect(measures.started).toBe(2);
+  });
+
+  it("draws a long sound with no more peaks than it is allowed, over a wider window", async () => {
+    await serve({ peaksAtMost: 50 });
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", join(unit(), "assets", "take.wav"));
+    const peaks = (await get(`${EPISODE}/media/assets/take.wav?part=peaks`)).json();
+    expect(peaks.window).toBe(0.04);
+    expect(peaks.peaks).toHaveLength(50);
+  });
+
+  it("refuses what is not there, a folder, and a path out of the level as the file route does, and measures nothing", async () => {
+    const missing = refused(await get(`${EPISODE}/media/assets/nowhere.wav`), 404, "NOT_FOUND");
+    expect(missing.details).toEqual({ path: "assets/nowhere.wav" });
+    refused(await get(`${EPISODE}/media/assets`), 400, "BAD_REQUEST");
+    // Out by its text: refused as `file/*` refuses it.
+    const byText = refused(await get(`${EPISODE}/media/..%2F..%2F..%2F..%2Fsecret.wav`), 403, "FORBIDDEN");
+    const fileRoute = refused(await get(`${EPISODE}/file/..%2F..%2F..%2F..%2Fsecret.wav`), 403, "FORBIDDEN");
+    expect(byText.message).toBe(fileRoute.message);
+    // Out through a link: the link's target is out of the library.
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(outside, "secret.wav"));
+    await symlink(join(outside, "secret.wav"), join(unit(), "assets", "secret.wav"));
+    const byLink = refused(await get(`${EPISODE}/media/assets/secret.wav`), 403, "FORBIDDEN");
+    expect(byLink.details).toEqual({ path: "assets/secret.wav" });
+    expect(measures.started).toBe(0);
+    expect(await kept()).toEqual([]);
+  });
+
+  it("keeps no measure through a .cache that leads out of the project", async () => {
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
+    await symlink(outside, join(root, "acme", ".cache"));
+    refused(await get(`${EPISODE}/media/assets/take.wav`), 403, "FORBIDDEN");
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  it("starts one measure for two asks at once, and both have it", async () => {
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", join(unit(), "assets", "take.wav"));
+    const [a, b] = await Promise.all([get(`${EPISODE}/media/assets/take.wav`), get(`${EPISODE}/media/assets/take.wav`)]);
+    expect(a.statusCode).toBe(200);
+    expect(b.json()).toEqual(a.json());
+    expect(measures.started).toBe(1);
+  });
+
+  it("says, in the one shape, that FFmpeg is not on the machine", async () => {
+    await serve({ ffprobePath: join(root, "no-ffprobe-here") });
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
+    refused(await get(`${EPISODE}/media/assets/take.wav`), 503, "FFMPEG_UNAVAILABLE");
+    expect(await kept()).toEqual([]);
+  });
+
+  it("ends a measure past its time-out: no FFmpeg is left, nothing is kept, and it may be asked again", async () => {
+    const marker = `61.${process.pid}1`;
+    await serve({ ffprobePath: await slowProbe(marker), timeoutMs: 300 });
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
+    const late = refused(await get(`${EPISODE}/media/assets/take.wav`), 503, "MEASURE_TIMEOUT");
+    expect(late.retryable).toBe(true);
+    expect(await until(() => running(`sleep ${marker}`).length === 0)).toBe(true);
+    expect(await kept()).toEqual([]);
+  });
+
+  it("ends the measure of a client that went away, when no one else waits for it", async () => {
+    const marker = `62.${process.pid}2`;
+    await serve({ ffprobePath: await slowProbe(marker) });
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const port = (app.server.address() as { port: number }).port;
+    const request = http.get({ host: "127.0.0.1", port, path: `${EPISODE}/media/assets/take.wav` });
+    request.on("error", () => undefined);
+    expect(await until(() => running(`sleep ${marker}`).length > 0)).toBe(true);
+    request.destroy();
+    expect(await until(() => running(`sleep ${marker}`).length === 0)).toBe(true);
+    expect(await until(() => measures.load.running === 0)).toBe(true);
+    expect(await kept()).toEqual([]);
+  });
+
+  it("runs no more measures at once than its ceiling, and one that waits starts nothing until its turn", async () => {
+    const marker = `63.${process.pid}3`;
+    await serve({ ffprobePath: await slowProbe(marker), atOnce: 1 });
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "a.wav"));
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=1", join(unit(), "assets", "b.wav"));
+    await mkdir(store(), { recursive: true });
+    const stop = new AbortController();
+    const asks = ["a.wav", "b.wav"].map((name) => measures.measure(join(unit(), "assets", name), store(), { signal: stop.signal }).catch((e: unknown) => e));
+    expect(await until(() => measures.load.running === 1 && measures.load.waiting === 1)).toBe(true);
+    expect(running(`sleep ${marker}`)).toHaveLength(1);
+    stop.abort();
+    const ended = await Promise.all(asks);
+    expect(ended.map((e) => (e as { code?: string }).code)).toEqual(["stopped", "stopped"]);
+    expect(await until(() => running(`sleep ${marker}`).length === 0)).toBe(true);
+    expect(await until(() => measures.load.running === 0 && measures.load.waiting === 0)).toBe(true);
+    expect(await kept()).toEqual([]);
+  });
+});
