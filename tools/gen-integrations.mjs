@@ -12,9 +12,10 @@
 //   node tools/gen-integrations.mjs [--check] [--quiet] [--root=<checkout>]
 // ---------------------------------------------------------------------------
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { expandWorkspaces } from "./workspaces.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 export const GENERATED = join("studio", "agent", "src", "integrations.generated.ts");
@@ -24,26 +25,21 @@ const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:
 
 /** The integrations under `<root>/integrations/`, in folder order; throws on one that is not well formed. */
 export function findIntegrations(root = ROOT) {
-  const dir = join(root, "integrations");
-  if (!existsSync(dir)) return [];
   const problems = [];
   const found = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
-    const where = `integrations/${entry.name}`;
-    const manifest = join(dir, entry.name, "package.json");
-    if (!FOLDER.test(entry.name)) {
+  // What the workspace expansion takes for an integration, and nothing else: a folder with no
+  // package.json (a node_modules left after a branch switch) is no workspace, and no integration.
+  for (const where of expandWorkspaces(root, ["integrations/*"])) {
+    const folder = where.slice("integrations/".length);
+    if (!FOLDER.test(folder)) {
       problems.push(`${where}: the folder's name is the integration's id, a slug (lower case letters, digits, -)`);
       continue;
     }
-    if (!existsSync(manifest)) {
-      problems.push(`${where}: no package.json`);
-      continue;
-    }
-    const pkg = JSON.parse(readFileSync(manifest, "utf-8"));
-    const name = `@integration/${entry.name}`;
+    const pkg = JSON.parse(readFileSync(join(root, where, "package.json"), "utf-8"));
+    const name = `@integration/${folder}`;
     if (pkg.name !== name) problems.push(`${where}/package.json: name must be ${name}, not ${JSON.stringify(pkg.name)}`);
     if (typeof pkg.version !== "string" || !SEMVER.test(pkg.version)) problems.push(`${where}/package.json: version must be semver`);
-    found.push({ id: entry.name, name, path: where });
+    found.push({ id: folder, name, path: where, version: pkg.version });
   }
   if (problems.length > 0) throw new Error(problems.join("\n"));
   return found;

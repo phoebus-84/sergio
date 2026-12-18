@@ -41,12 +41,21 @@ test("no integrations folder is an empty list", () => {
   }
 });
 
-test("a folder whose package is not @integration/<folder>, has no package.json or no semver is refused, every problem at once", () => {
-  const root = checkout({ thing: { name: "@av/thing", version: "1" }, empty: null, Bad_Name: { name: "@integration/Bad_Name", version: "0.1.0" } });
+test("a folder with no package.json is not an integration, as it is no workspace (a node_modules left after a branch switch)", () => {
+  const root = checkout({ leftover: null, kept: { name: "@integration/kept", version: "0.1.0" } });
+  try {
+    mkdirSync(join(root, "integrations", "leftover", "node_modules"));
+    assert.deepEqual(findIntegrations(root).map((i) => i.id), ["kept"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a folder whose package is not @integration/<folder>, or has no semver, is refused, every problem at once", () => {
+  const root = checkout({ thing: { name: "@av/thing", version: "1" }, Bad_Name: { name: "@integration/Bad_Name", version: "0.1.0" } });
   try {
     assert.throws(() => findIntegrations(root), (error) => {
       assert.match(error.message, /integrations\/Bad_Name: the folder's name is the integration's id/);
-      assert.match(error.message, /integrations\/empty: no package\.json/);
       assert.match(error.message, /integrations\/thing\/package\.json: name must be @integration\/thing/);
       assert.match(error.message, /integrations\/thing\/package\.json: version must be semver/);
       return true;
