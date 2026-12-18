@@ -24,7 +24,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
-import { basename, extname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import { audioDuration, loudness, silences } from "@av/audio-edit";
 import { workspaceOf, guardWorkspacePath, type Workspace } from "./workspace-target.js";
 import { renderProgressBar } from "./render-progress.js";
@@ -249,6 +249,12 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
           if (!check.allowed) throw new Error(check.reason ?? `${relative} is outside the episode`);
           if (!existsSync(join(ws.dir, relative))) throw new Error(`${relative} does not exist in ${ws.label}`);
         };
+        // Where a file of the episode is written: guarded as a file path, before the work starts and again right before the write (#280).
+        const place = async (relative: string): Promise<string> => {
+          const check = await guardWorkspacePath(lib, ws, relative);
+          if (!check.allowed) throw new Error(check.reason ?? `${relative} is outside the episode`);
+          return check.resolved!;
+        };
 
         if ((params.hours === undefined) === (params.durationSeconds === undefined)) throw new Error("give hours or durationSeconds, one of them");
         const durationSeconds = params.durationSeconds ?? Math.round(params.hours! * 3600 * 1000) / 1000;
@@ -299,10 +305,18 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
         // 1–3. The soundtrack: found in the cache, or measured, planned, mixed chunk by chunk and mastered once.
         const seed = params.seed ?? seedFrom(params.episode);
         const key = soundtrackKey(ws, entries, seed, durationSeconds);
-        const soundtrackDir = join(ws.dir, "assets", "audio", "soundtracks");
         const soundtrackRel = `assets/audio/soundtracks/${key.slice(0, 16)}.m4a`;
-        const soundtrack = join(ws.dir, soundtrackRel);
-        const metaFile = soundtrack.replace(/\.m4a$/, ".json");
+        const metaRel = soundtrackRel.replace(/\.m4a$/, ".json");
+        const partialSoundtrackRel = soundtrackRel.replace(/\.m4a$/, ".partial.m4a");
+        const soundtrack = await place(soundtrackRel);
+        const metaFile = await place(metaRel);
+        await place(partialSoundtrackRel);
+        // The long version's files, named and guarded before anything is mixed.
+        const base = `${label}-${hoursLabel(durationSeconds)}h-${stamp()}`;
+        const outputRels = { video: `output/${base}.mp4`, partial: `output/${base}.partial.mp4`, plan: `output/${base}.plan.json`, report: `output/${base}.report.json` };
+        if (!params.soundtrackOnly && master && masterPath) for (const rel of Object.values(outputRels)) await place(rel);
+        const workRel = `work/extend-${stamp()}-${process.pid}`;
+        await place(`${workRel}/audio.txt`);
         let meta: SoundtrackMeta | null = null;
         if (existsSync(soundtrack) && statSync(soundtrack).size > 0 && existsSync(metaFile)) {
           const cached = JSON.parse(readFileSync(metaFile, "utf8")) as SoundtrackMeta;
@@ -322,7 +336,7 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
 
           // 3. The mix, chunk by chunk, in parallel.
           t0 = Date.now();
-          workDir = join(ws.dir, "work", `extend-${stamp()}-${process.pid}`);
+          workDir = await place(workRel);
           mkdirSync(workDir, { recursive: true });
           let done = 0;
           progress("Mixing music", 0.05 * soundtrackShare);
@@ -330,9 +344,9 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
             limit,
             plan.chunks.map((chunk) => async () => {
               const { inputs, graph } = chunkGraph(plan, chunk, (source) => join(ws.dir, source), HEADROOM_DB);
-              const graphFile = join(workDir!, `chunk-${chunk.index}.graph`);
+              const graphFile = await place(`${workRel}/chunk-${chunk.index}.graph`);
               writeFileSync(graphFile, graph);
-              const out = join(workDir!, `chunk-${String(chunk.index).padStart(4, "0")}.flac`);
+              const out = await place(`${workRel}/chunk-${String(chunk.index).padStart(4, "0")}.flac`);
               const stderr = await run(
                 FFMPEG(),
                 ["-hide_banner", "-nostats", "-y", ...inputs, "-/filter_complex", graphFile, "-map", "[mix]", "-c:a", "flac", "-sample_fmt", "s32", "-ar", String(SAMPLE_RATE), "-ac", "2", out],
@@ -349,10 +363,10 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
           t0 = Date.now();
           const mix = combineLoudness(measured);
           const chain = masterChain(mix, durationSeconds);
-          const audioList = join(workDir, "audio.txt");
+          const audioList = await place(`${workRel}/audio.txt`);
           writeFileSync(audioList, measured.map((m) => concatLine(m.out)).join("\n") + "\n");
-          mkdirSync(soundtrackDir, { recursive: true });
-          partial = soundtrack.replace(/\.m4a$/, ".partial.m4a");
+          partial = await place(partialSoundtrackRel);
+          mkdirSync(dirname(partial), { recursive: true });
           await run(
             FFMPEG(),
             [
@@ -363,11 +377,11 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
             ],
             { signal, onStdout: progressOf("Mastering music", soundtrackShare * 0.65, soundtrackShare * 0.35) },
           );
-          renameSync(partial, soundtrack);
+          renameSync(partial, await place(soundtrackRel));
           partial = null;
           timings.masterAudioSeconds = (Date.now() - t0) / 1000;
           meta = { key, seed, durationSeconds, pieces, plan, mix, chain, limit };
-          writeFileSync(metaFile, JSON.stringify(meta, null, 1));
+          writeFileSync(await place(metaRel), JSON.stringify(meta, null, 1));
         }
         const { pieces, plan, mix, chain } = meta;
 
@@ -384,14 +398,12 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
         // 4. Mux: the video looped and the soundtrack, both stream-copied, written once.
         let t0 = Date.now();
         const loops = Math.ceil(durationSeconds / master.duration);
-        workDir ??= join(ws.dir, "work", `extend-${stamp()}-${process.pid}`);
+        workDir ??= await place(workRel);
         mkdirSync(workDir, { recursive: true });
-        const videoList = join(workDir, "video.txt");
+        const videoList = await place(`${workRel}/video.txt`);
         writeFileSync(videoList, Array.from({ length: loops }, () => concatLine(join(ws.dir, masterPath!))).join("\n") + "\n");
-        const outDir = join(ws.dir, "output");
-        const base = `${label}-${hoursLabel(durationSeconds)}h-${stamp()}`;
-        const output = join(outDir, `${base}.mp4`);
-        partial = join(outDir, `${base}.partial.mp4`);
+        partial = await place(outputRels.partial);
+        mkdirSync(dirname(partial), { recursive: true });
         progress("Muxing", 0.55);
         await run(
           FFMPEG(),
@@ -405,6 +417,7 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
           ],
           { signal, onStdout: progressOf("Muxing", 0.55, 0.4) },
         );
+        const output = await place(outputRels.video);
         renameSync(partial, output);
         partial = null;
         timings.muxSeconds = (Date.now() - t0) / 1000;
@@ -442,7 +455,7 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
 
         const episodeRef = `${params.channel}/${params.series}/${params.episode}`;
         writeFileSync(
-          join(outDir, `${base}.plan.json`),
+          await place(outputRels.plan),
           JSON.stringify(
             {
               apiVersion: "studio.video/v1alpha1",
@@ -479,7 +492,7 @@ export function registerLongExtendTools(pi: ExtensionAPI): void {
           concerns,
           createdAt: new Date().toISOString(),
         };
-        writeFileSync(join(outDir, `${base}.report.json`), JSON.stringify(report, null, 2));
+        writeFileSync(await place(outputRels.report), JSON.stringify(report, null, 2));
 
         const counts = Object.entries(plan.occurrences).map(([k, v]) => `${k}×${v}`).join(", ");
         const lines = [
