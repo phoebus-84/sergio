@@ -58,6 +58,11 @@ and were forwarded as Pi sent them.
   otherwise; its cost is what its messages' usage says, its round trips its
   `turn_end`s. Pi exiting during a turn ends it as `agent_error`, with Pi's
   last line on stderr.
+- **A line from Pi is read up to 16 MiB** (`MAX_PI_LINE_BYTES`): Pi's
+  `tool_execution_end` carries a tool's whole result, a picture's base64
+  included. A longer line is not read; it is said on `pi-stderr` with its
+  size, and the turn it fell in ends as `agent_end` with `isError` and an
+  `error` that says a line was not read.
 - **The gateway says the agent's session in one vocabulary, for either
   backend.** Every event of the `pi` channel is one the gateway builds:
   `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`,

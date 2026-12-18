@@ -18,6 +18,8 @@
 //               folder starts a run of its own with the text (the file is removed), as an
 //               extension does
 //   die         exit, code 2, saying this file's text on stderr (removed)
+//   picture     n: the first tool's result carries a picture whose base64 is n bytes, as
+//               Pi's `tool_execution_end` carries a tool's whole result
 //   preflight   ms a prompt's preflight takes, as Pi's does (it is asynchronous): Pi asks
 //               whether a run is streaming before it, and answers and starts the run after
 //               it, so a second prompt inside the window passes the same check; it is then
@@ -104,7 +106,8 @@ function round(message, via) {
   out({ type: "tool_execution_start", toolCallId: `tc-${n}-a`, toolName: "read", args: { path: MARKER } });
   out({ type: "tool_execution_start", toolCallId: `tc-${n}-b`, toolName: "pva_journal", args: { note: MARKER } });
   out({ type: "tool_execution_update", toolCallId: `tc-${n}-a`, toolName: "read", args: { path: MARKER }, partialResult: { content: [{ type: "text", text: MARKER }] } });
-  out({ type: "tool_execution_end", toolCallId: `tc-${n}-a`, toolName: "read", result: { content: [{ type: "text", text: MARKER }] }, isError: false });
+  const picture = has("picture") ? [{ type: "image", data: "A".repeat(Number(text("picture"))), mimeType: "image/png" }] : [];
+  out({ type: "tool_execution_end", toolCallId: `tc-${n}-a`, toolName: "read", result: { content: [{ type: "text", text: MARKER }, ...picture] }, isError: false });
   out({ type: "tool_execution_end", toolCallId: `tc-${n}-b`, toolName: "pva_journal", result: { content: [{ type: "text", text: MARKER }] }, isError: true });
   const results = ["a", "b"].map((x) => ({ role: "toolResult", toolCallId: `tc-${n}-${x}`, toolName: x === "a" ? "read" : "pva_journal", content: [{ type: "text", text: MARKER }], isError: x === "b", timestamp: Date.now() }));
   for (const result of results) out({ type: "message_end", message: result });

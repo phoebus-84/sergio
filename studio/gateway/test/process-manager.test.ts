@@ -40,6 +40,7 @@ vi.mock("../src/rpc/client.js", () => ({
       },
     };
   }),
+  MAX_PI_LINE_BYTES: 16 * 1024 * 1024,
   RpcTimeoutError: class extends Error {},
   RpcDisconnectedError: class extends Error {},
 }));

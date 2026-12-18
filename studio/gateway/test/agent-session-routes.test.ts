@@ -24,6 +24,7 @@ import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
 import { PiProcessManager, type SessionHandle } from "../src/rpc/process-manager.js";
+import { MAX_PI_LINE_BYTES } from "../src/rpc/client.js";
 import { LEAST_PI_VERSION } from "../src/rpc/pi-choice.js";
 import type { AgentBackend, AgentSessionManager } from "../src/rpc/agent-sessions.js";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
@@ -960,6 +961,26 @@ describe("a unit's session with Pi, over its RPC", () => {
       expect(published.filter((e) => e.type === "agent_end")).toHaveLength(1);
     } finally {
       await manager.stop();
+    }
+  });
+
+  it("reads a tool's end that carries a picture, and ends as failed, saying so, a turn during which a line over the bound was not read", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    const lastTurn = (page: AgentSessionPage) => page.entries.slice(page.entries.findLastIndex((entry) => entry.kind === "person"));
+    try {
+      writeFileSync(join(pi.dir, "picture"), String(4 * 1024 * 1024));
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "A picture." } })).status).toBe(202);
+      const pictured = lastTurn(await until(running, EPISODE_UNIT, "idle"));
+      expect(shape(pictured).filter((entry) => /^(tool-end|turn-end)/.test(entry!))).toEqual(["tool-end:ok", "tool-end:failed", "turn-end:done"]);
+
+      writeFileSync(join(pi.dir, "picture"), String(MAX_PI_LINE_BYTES + 1));
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "A bigger one." } })).status).toBe(202);
+      const over = lastTurn(await until(running, EPISODE_UNIT, "idle"));
+      expect(over.at(-1)).toMatchObject({ kind: "turn-end", outcome: "failed", error: expect.stringMatching(/1 line .*over the gateway's bound of 16 MiB.*not read/) });
+      expect(running.events.some((event) => event.type === "pi-stderr" && /Pi wrote a line of \d+ bytes, over the gateway's bound of 16 MiB/.test(String(event.data.line)))).toBe(true);
+    } finally {
+      await running.stop();
     }
   });
 

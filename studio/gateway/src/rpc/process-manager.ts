@@ -16,7 +16,7 @@
 // output, and every streamed word, stay between the gateway and Pi.
 // ---------------------------------------------------------------------------
 
-import { PiRpcClient } from "../rpc/client.js";
+import { MAX_PI_LINE_BYTES, PiRpcClient } from "../rpc/client.js";
 import type { AgentGateway, PiExit, PiUiRequest, RpcState, RpcEvent } from "../rpc/client.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
@@ -95,6 +95,9 @@ const START_TIMEOUT_MS = 30_000;
 
 /** How long a stop waits for Pi to settle: Pi answers an abort once the turn has ended. */
 const ABORT_TIMEOUT_MS = 60_000;
+
+/** The client's bound on a line from Pi, as said. */
+const BOUND = `${MAX_PI_LINE_BYTES / (1024 * 1024)} MiB`;
 
 /** A turn's cost is said to the billionth of a dollar, as the Claude backend says it. */
 const COST_STEP = 1e9;
@@ -268,6 +271,13 @@ export class PiProcessManager implements AgentSessionManager {
       episodeSlug,
     ));
     client.on("stderr", stderr);
+
+    // A line over the client's bound was not read: said, and the turn it fell
+    // in does not end as if nothing had happened.
+    client.on("dropped", (bytes: number) => {
+      stderr(`Pi wrote a line of ${bytes} bytes, over the gateway's bound of ${BOUND}; it was not read.`);
+      instance.dropped();
+    });
 
     // An extension's dialog was refused by the client (nobody is there to
     // answer it): said where Pi's diagnostics go, so it is not silent.
@@ -454,9 +464,11 @@ interface Run {
   cost: number;
   /** The model's round trips (`turn_end`). */
   turns: number;
+  /** Lines Pi wrote over the client's bound, not read: what they said is not known. */
+  dropped: number;
 }
 
-const freshRun = (): Run => ({ seen: false, error: null, aborted: false, cost: 0, turns: 0 });
+const freshRun = (): Run => ({ seen: false, error: null, aborted: false, cost: 0, turns: 0, dropped: 0 });
 
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? value as Record<string, unknown> : null;
@@ -569,6 +581,11 @@ class SessionInstance {
     this.publish(type, data);
   }
 
+  /** A line of Pi's was over the bound and not read: the run's end says so. */
+  dropped(): void {
+    this.run.dropped += 1;
+  }
+
   /** The agent says or does something: a turn is open, whatever was counted. */
   private speaking(): void {
     this.run.seen = true;
@@ -645,8 +662,12 @@ class SessionInstance {
       this.emit("agent_cancelled", spent);
       return;
     }
-    if (run.error !== null) {
-      this.emit("agent_end", { isError: true, subtype: "error", error: run.error, ...spent });
+    const unread = run.dropped > 0
+      ? `Pi wrote ${run.dropped} line${run.dropped === 1 ? "" : "s"} during the turn over the gateway's bound of ${BOUND}, not read: what ${run.dropped === 1 ? "it" : "they"} said (a tool's end, perhaps) is not known.`
+      : null;
+    if (run.error !== null || unread !== null) {
+      const error = [run.error, unread].filter((part): part is string => part !== null).join(" ");
+      this.emit("agent_end", { isError: true, subtype: "error", error, ...spent });
       return;
     }
     this.emit("agent_end", { isError: false, subtype: "success", ...spent });

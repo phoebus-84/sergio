@@ -63,6 +63,7 @@ export interface RpcClientOptions {
   piArgs?: string[];
   cwd?: string;
   defaultTimeoutMs?: number;
+  /** The longest line read from Pi, in bytes (MAX_PI_LINE_BYTES when omitted). */
   maxLineBytes?: number;
   /** The gateway that starts Pi: its address and token, handed to Pi (see piSpawnEnv). */
   gateway?: AgentGateway;
@@ -150,37 +151,56 @@ export class RpcDisconnectedError extends Error {
 // ── Custom line parser ──────────────────────────────────────────────────────
 
 /**
- * Parse lines from a Readable stream using only \n as delimiter.
- * This does NOT split on U+2028 or U+2029, preserving Unicode
- * line separators inside JSON strings.
+ * The longest line read from Pi, in bytes. Pi's `tool_execution_end` carries
+ * a tool's whole result, a picture's base64 included, so a line of several
+ * megabytes is ordinary; the bound stays, so that a runaway line cannot fill
+ * the gateway's memory. A line over it is not read: the client says it
+ * ("dropped", with its size).
+ */
+export const MAX_PI_LINE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Parse lines from a Readable stream using only \n as delimiter, on bytes:
+ * U+2028 and U+2029 inside JSON strings do not split a record, and a line
+ * over `maxLineBytes` is skipped to its end, never held whole, and said by
+ * its size.
  */
 function parseLines(
   stream: NodeJS.ReadableStream,
   onLine: (line: string) => void,
   maxLineBytes: number,
+  onDropped: (bytes: number) => void,
 ): { close(): void } {
-  let buffer = "";
+  let parts: Buffer[] = [];
+  let size = 0;
+  let over = false;
 
-  stream.setEncoding("utf-8");
+  const onData = (chunk: Buffer | string): void => {
+    const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf-8") : chunk;
+    let start = 0;
+    for (;;) {
+      // A newline is one byte in UTF-8, never inside another character's.
+      const nl = bytes.indexOf(0x0a, start);
+      const piece = bytes.subarray(start, nl === -1 ? bytes.length : nl);
+      size += piece.length;
+      if (!over && size > maxLineBytes) {
+        over = true;
+        parts = [];
+      }
+      if (!over) parts.push(piece);
+      if (nl === -1) return;
+      start = nl + 1;
 
-  const onData = (chunk: string): void => {
-    buffer += chunk;
-
-    let idx: number;
-    while ((idx = buffer.indexOf("\n")) !== -1) {
-      let line = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 1);
-
-      // Strip trailing CR
-      line = line.replace(/\r$/, "");
-
-      // Skip empty / whitespace-only lines
-      if (!line.trim()) continue;
-
-      // Max line size guard
-      if (line.length > maxLineBytes) continue;
-
-      onLine(line);
+      if (over) {
+        onDropped(size);
+      } else {
+        // Strip trailing CR; skip empty / whitespace-only lines
+        const line = Buffer.concat(parts, size).toString("utf-8").replace(/\r$/, "");
+        if (line.trim()) onLine(line);
+      }
+      parts = [];
+      size = 0;
+      over = false;
     }
   };
 
@@ -222,7 +242,7 @@ export class PiRpcClient extends EventEmitter {
     this.piArgs = options.piArgs ?? [];
     this.cwd = options.cwd ?? process.cwd();
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? 30_000;
-    this.maxLineBytes = options.maxLineBytes ?? 1_048_576;
+    this.maxLineBytes = options.maxLineBytes ?? MAX_PI_LINE_BYTES;
   }
 
   // ── Connection ────────────────────────────────────────────────────────
@@ -288,7 +308,7 @@ export class PiRpcClient extends EventEmitter {
       if (p.stdout) {
         this.parser = parseLines(p.stdout, (line) => {
           this.onLine(line);
-        }, this.maxLineBytes);
+        }, this.maxLineBytes, (bytes) => this.emit("dropped", bytes));
       }
 
       this.proc = p;
@@ -399,6 +419,8 @@ export class PiRpcClient extends EventEmitter {
   on(event: "stderr", listener: (line: string) => void): this;
   on(event: "ui-request", listener: (request: PiUiRequest) => void): this;
   on(event: "exit", listener: (exit: PiExit) => void): this;
+  /** A line Pi wrote over the bound (`maxLineBytes`), not read: its size in bytes. */
+  on(event: "dropped", listener: (bytes: number) => void): this;
   on(event: string, listener: (...args: any[]) => void): this {
     return super.on(event, listener);
   }
@@ -441,8 +463,6 @@ export class PiRpcClient extends EventEmitter {
   }
 
   private onLine(line: string): void {
-    if (line.length > this.maxLineBytes) return;
-
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(line) as Record<string, unknown>;

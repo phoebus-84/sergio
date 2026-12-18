@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { spawn } from "node:child_process";
-import { PiRpcClient, PiCommandError, RpcTimeoutError, RpcDisconnectedError, uuid, piSpawnEnv, agentGatewayUrl } from "../src/rpc/client.js";
+import { PiRpcClient, PiCommandError, RpcTimeoutError, RpcDisconnectedError, uuid, piSpawnEnv, agentGatewayUrl, MAX_PI_LINE_BYTES } from "../src/rpc/client.js";
 import { PassThrough } from "node:stream";
 
 // ── Mock setup ──────────────────────────────────────────────────────────────
@@ -369,6 +369,36 @@ describe("PiRpcClient", () => {
       await new Promise((r) => setTimeout(r, 10));
       expect(events.length).toBe(3);
       expect(events.map((e) => e.data.n)).toEqual([1, 2, 3]);
+    });
+
+    it("reads a line as long as a picture's result: its bound is 16 MiB", async () => {
+      expect(MAX_PI_LINE_BYTES).toBe(16 * 1024 * 1024);
+      const c = new PiRpcClient();
+      await c.connect();
+      const events: any[] = [];
+      c.on("event", (e) => events.push(e));
+      const data = "A".repeat(4 * 1024 * 1024);
+      const line = JSON.stringify({ type: "tool_execution_end", toolCallId: "c1", result: { content: [{ type: "image", data, mimeType: "image/png" }] }, isError: false }) + "\n";
+      const stdout = getStdout()!;
+      for (let i = 0; i < line.length; i += 65_536) stdout.write(line.slice(i, i + 65_536));
+      await new Promise((r) => setTimeout(r, 10));
+      expect(events).toHaveLength(1);
+      expect(events[0].data.result.content[0].data).toHaveLength(data.length);
+    });
+
+    it("says a line over its bound, by its size in bytes, and reads the next", async () => {
+      const c = new PiRpcClient({ maxLineBytes: 100 });
+      await c.connect();
+      const events: any[] = [];
+      const dropped: number[] = [];
+      c.on("event", (e) => events.push(e));
+      c.on("dropped", (bytes) => dropped.push(bytes));
+      const long = JSON.stringify({ type: "tool_execution_end", text: "é".repeat(60) });
+      getStdout()!.write(long.slice(0, 40));
+      getStdout()!.write(long.slice(40) + "\n" + '{"type":"after"}\n');
+      await new Promise((r) => setTimeout(r, 10));
+      expect(dropped).toEqual([Buffer.byteLength(long)]);
+      expect(events.map((e) => e.type)).toEqual(["after"]);
     });
 
     it("skips empty and whitespace-only lines", async () => {
