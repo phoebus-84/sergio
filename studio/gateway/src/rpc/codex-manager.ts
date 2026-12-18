@@ -462,18 +462,35 @@ class CodexSession {
    * Interrupts the turn in progress; says whether there was one. Its own
    * `turn/completed`, `interrupted`, ends it as cancelled. What waits to be
    * handed over, and what is held for after the turn, is dropped, each sender
-   * told it was not sent. A refusal, or no answer, fails the stop and ends
-   * nothing: Codex may still be running.
+   * told it was not sent. A stop asked while a `turn/start` is on its way
+   * (a message, or new work started at the end of the turn before) is not
+   * lost: it waits for the id of the turn that start began, and interrupts
+   * it, all within its time. A refusal, or no answer, fails the stop and
+   * ends nothing: Codex may still be running.
    */
   async stop(interruptTimeoutMs: number = INTERRUPT_TIMEOUT_MS): Promise<boolean> {
     this.handOver.drop();
     for (const held of this.held.splice(0)) held.reject(new Error(NOT_SENT));
     const working = this.busy;
+    if (!working) return false;
+    const deadline = Date.now() + interruptTimeoutMs;
+    if (this.turnId === null && this.starting !== null) {
+      const known = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), interruptTimeoutMs);
+        timer.unref?.();
+        this.waitingForTurn.push(() => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      });
+      if (!known) throw new Error(`Codex did not say, within ${interruptTimeoutMs} ms, which turn it started: the stop was not sent, and that turn may run.`);
+    }
+    // No turn: the start was refused, or its turn ended while the stop waited.
     const turnId = this.turnId;
-    if (!working || turnId === null) return working;
+    if (turnId === null) return working;
     this.stoppingTurn = turnId;
     try {
-      await this.client.request("turn/interrupt", { threadId: this.threadId, turnId }, { timeoutMs: interruptTimeoutMs });
+      await this.client.request("turn/interrupt", { threadId: this.threadId, turnId }, { timeoutMs: Math.max(1, deadline - Date.now()) });
     } catch (error) {
       // Refused because the turn had already ended: the stop found it ended.
       if (this.turnId !== turnId) return working;

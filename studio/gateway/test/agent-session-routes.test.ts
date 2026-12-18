@@ -1467,6 +1467,67 @@ describe("a unit's session with Codex, over its app-server", () => {
     }
   });
 
+  it("does not lose a stop asked before Codex answered the turn's start: it interrupts that turn once its id is known", async () => {
+    const codex = codexAgent();
+    writeFileSync(join(codex.dir, "hold-answer"), "");
+    const { manager, ends } = managed(codex);
+    const answerHeld = () => waitFor(() => existsSync(join(codex.dir, "answer-holding")), "a turn/start held");
+    const releaseAnswer = () => writeFileSync(join(codex.dir, "answer-release"), "");
+    try {
+      codex.setHold(true);
+      const session = await manager.session(unit);
+      const sent = session.request("pva_steer", { guidance: "Go." });
+      await answerHeld();
+      expect(manager.peek(unit)?.working).toBe(true);
+      const stop = session.request("pva_cancel", {});
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      releaseAnswer();
+      expect(await stop).toMatchObject({ stopped: true });
+      await sent;
+      await waitFor(() => ends().length === 1, "the stopped turn's end");
+      expect(ends()[0]!.type).toBe("agent_cancelled");
+      expect(codex.lines("requests.jsonl").filter((line) => line.method === "turn/interrupt").map((line) => line.params)).toEqual([{ threadId: expect.any(String), turnId: "turn-1" }]);
+      expect(manager.peek(unit)?.working).toBe(false);
+
+      // The same when the turn/start on its way is new work the gateway held until the turn before ended.
+      rmSync(join(codex.dir, "hold-answer"));
+      await session.request("pva_steer", { guidance: "Once more." });
+      await waitFor(() => existsSync(join(codex.dir, "holding")), "a held turn");
+      const pipeline = session.request("pva_run_pipeline", { prompt: "A tour of the runtime." });
+      writeFileSync(join(codex.dir, "hold-answer"), "");
+      await codex.release();
+      await answerHeld();
+      const second = session.request("pva_cancel", {});
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      releaseAnswer();
+      expect(await second).toMatchObject({ stopped: true });
+      await pipeline;
+      await waitFor(() => ends().length === 3, "the held work's stopped turn");
+      expect(ends().map((e) => e.type)).toEqual(["agent_cancelled", "agent_end", "agent_cancelled"]);
+      expect(codex.interrupts()).toBe(2);
+    } finally {
+      codex.setHold(false);
+      await manager.stop();
+    }
+  });
+
+  it("fails a stop asked before Codex answered the turn's start when it does not answer within the stop's time", async () => {
+    const codex = codexAgent({ interruptTimeoutMs: 200 });
+    writeFileSync(join(codex.dir, "hold-answer"), "");
+    const { manager } = managed(codex);
+    try {
+      const session = await manager.session(unit);
+      const sent = session.request("pva_steer", { guidance: "Go." }).catch(() => {});
+      await waitFor(() => existsSync(join(codex.dir, "answer-holding")), "a turn/start held");
+      await expect(session.request("pva_cancel", {})).rejects.toThrow(/did not say, within 200 ms, which turn it started/);
+      expect(manager.peek(unit)?.working).toBe(true);
+      writeFileSync(join(codex.dir, "answer-release"), "");
+      await sent;
+    } finally {
+      await manager.stop();
+    }
+  });
+
   it("fails a stop Codex refuses, or never answers, and leaves the turn working: Codex may still be running", async () => {
     const codex = codexAgent({ interruptTimeoutMs: 300 });
     const { manager, ends } = managed(codex);

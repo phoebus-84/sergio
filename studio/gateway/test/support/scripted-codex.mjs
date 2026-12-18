@@ -31,6 +31,8 @@
 //                     and no work: turn/completed, then the answer)
 //   item-after-end    the turn's last message is said again after its turn/completed
 //   stray-end         each turn begins with a turn/completed of another turn of the thread
+//   hold-answer       hold each turn/start, unanswered and its turn not begun, until `answer-release`
+//   answer-holding    written by this script while it holds a turn/start (removed after)
 // and it writes:
 //   starts.jsonl      each start: {args, cwd, env} (env: the names it was given, and a few values)
 //   received.jsonl    each message it took: {text, via: "start" | "steer"}
@@ -209,7 +211,7 @@ function handle(message) {
     waiting.delete(id);
     return;
   }
-  appendFileSync(at("requests.jsonl"), `${JSON.stringify({ method, params })}\n`);
+  if (!message.released) appendFileSync(at("requests.jsonl"), `${JSON.stringify({ method, params })}\n`);
   if (id === undefined) return; // a notification: `initialized`
   if (method !== "initialize" && !initialized) return refuse(id, "Not initialized");
   switch (method) {
@@ -231,6 +233,16 @@ function handle(message) {
       return answer(id, { thread: { id: threadId, preview: "", ephemeral: false, modelProvider: "openai", model: "scripted", status: { type: "idle" }, cwd: params.cwd }, model: "scripted", modelProvider: "openai", serviceTier: null, cwd: params.cwd, approvalPolicy: params.approvalPolicy, sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, reasoningEffort: null });
     }
     case "turn/start": {
+      if (has("hold-answer") && !message.released) {
+        writeFileSync(at("answer-holding"), "");
+        void (async () => {
+          while (!has("answer-release")) await sleep(5);
+          rmSync(at("answer-release"), { force: true });
+          rmSync(at("answer-holding"), { force: true });
+          handle({ ...message, released: true });
+        })();
+        return;
+      }
       if (has("refuse")) return refuse(id, text("refuse"));
       if (params.threadId !== threadId) return refuse(id, `thread not found: ${params.threadId}`);
       const words = params.input?.[0]?.text;
