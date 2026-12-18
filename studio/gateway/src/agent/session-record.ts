@@ -354,7 +354,7 @@ export function entryFromAgentEvent(type: string, data: Record<string, unknown>)
     }
     case "agent_end": {
       if (data.isError === true) {
-        const error = str(data.result) ?? str(data.subtype) ?? "the agent's turn ended on an error";
+        const error = str(data.error) ?? str(data.result) ?? str(data.subtype) ?? "the agent's turn ended on an error";
         return { kind: "turn-end", outcome: "failed", ...spent(data), error };
       }
       return { kind: "turn-end", outcome: "done", ...spent(data) };

@@ -9,6 +9,8 @@ unit's `journal/agent-session.jsonl`, and the `agent-session` family of
 [ADR-0027](0027-the-gateway-never-produces-artifacts.md),
 [ADR-0050](0050-a-film-is-produced-at-three-levels.md) and
 [ADR-0063](0063-the-answers-a-client-of-the-gateway-reads-are-schemas.md).
+Amended by [ADR-0075](0075-the-gateway-drives-pi-over-its-rpc.md): the gateway
+drives Pi too, and Pi is no longer the backend that cannot converse.
 
 ## Context
 

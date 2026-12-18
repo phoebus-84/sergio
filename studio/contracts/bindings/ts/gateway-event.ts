@@ -8,13 +8,15 @@ import type { EntryId, UnitKey, AgentEntry } from "./agent-session";
 import type { StageState, RenderQuality } from "./library-answers";
 import type { JournalEvent } from "./journal-event";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | ClaudeTurnStarted | ClaudeSessionReady | ClaudeMessage | ClaudeToolStarted | ClaudeToolEnded | ClaudeTurnCancelled | ClaudeTurnEnded | ClaudeError | UiRequest | PiEvent | PiStderr;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr;
 
 export type EventId = string;
 
 export type Timestamp = string;
 
 export type ClaudeBackend = "claude";
+
+export type AgentBackend = "pi" | "claude";
 
 export interface ConnectedData {
   /** `sse` on GET /events, `websocket` on GET /ws. */
@@ -240,7 +242,7 @@ export interface SessionEntryData {
 }
 
 export interface SessionCreatedData {
-  backend?: ClaudeBackend;
+  backend?: AgentBackend;
   /** The unit's key the session is kept under. */
   episodeSlug: string;
   sessionId: string;
@@ -249,7 +251,7 @@ export interface SessionCreatedData {
 }
 
 export interface SessionClosedData {
-  backend?: ClaudeBackend;
+  backend?: AgentBackend;
   episodeSlug: string;
   sessionId: string;
 }
@@ -259,8 +261,6 @@ export interface PiStateChangedData {
   sessionId: string;
   state: "disconnected" | "starting" | "connected" | "degraded" | "reconnecting" | "shutdown";
 }
-
-export type PiEventData = Record<string, unknown>;
 
 export interface IntentReceivedData {
   intent: string;
@@ -294,8 +294,8 @@ export interface PiStderrData {
   line: string;
 }
 
-export interface ClaudeTurnStartedData {
-  backend: ClaudeBackend;
+export interface AgentTurnStartedData {
+  backend: AgentBackend;
   /** The unit's key the session is kept under. */
   episodeSlug: string;
   /** What handed it over: `message` (a person's message), `review` (review activity), or the request's method. */
@@ -316,64 +316,66 @@ export interface ClaudeSessionReadyData {
   pva: string;
 }
 
-export interface ClaudeMessageData {
-  backend: ClaudeBackend;
+export interface AgentSaidData {
+  backend: AgentBackend;
   /** The unit's key the session is kept under. */
   episodeSlug: string;
   text: string;
   subagent: boolean;
 }
 
-export interface ClaudeToolStartedData {
-  backend: ClaudeBackend;
+export interface AgentToolStartedData {
+  backend: AgentBackend;
   /** The unit's key the session is kept under. */
   episodeSlug: string;
   toolName: string;
   toolUseId: string;
 }
 
-export interface ClaudeToolEndedData {
-  backend: ClaudeBackend;
+export interface AgentToolEndedData {
+  backend: AgentBackend;
   /** The unit's key the session is kept under. */
   episodeSlug: string;
   toolUseId: string;
   isError: boolean;
 }
 
-export interface ClaudeTurnCancelledData {
-  backend: ClaudeBackend;
+export interface AgentTurnCancelledData {
+  backend: AgentBackend;
   /** The unit's key the session is kept under. */
   episodeSlug: string;
-  /** The SDK's total_cost_usd: the running total of the session (its query() call), not the turn's cost. An estimate, not a bill. */
+  /** The running total of the session, not the turn's cost: under Claude the SDK's total_cost_usd (over its query() call); under Pi the sum of what its messages' usage says they cost, since its process started. An estimate, not a bill. */
   costUsd: number;
-  /** The turn's own cost, to the billionth of a dollar: costUsd less the total at the session's turn before it; for a turn the SDK folded several sends into, all of them together. Absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. */
+  /** The turn's own cost, to the billionth of a dollar; for a turn the agent folded several sends into, all of them together. Under Claude, costUsd less the total at the session's turn before it, absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. Under Pi, the sum of what the turn's messages cost by their usage. */
   turnCostUsd?: number;
-  /** The model's round trips in the turn (num_turns). */
+  /** The model's round trips in the turn: num_turns under Claude, Pi's turn_end events under Pi. */
   turns: number;
-  /** Sends still waiting, when the SDK counts them. */
+  /** Sends still waiting, when the backend counts them: the SDK's count under Claude; 0 under Pi, which ends a turn only once it has settled with nothing left to do. */
   queued?: number;
 }
 
-export interface ClaudeTurnEndedData {
-  backend: ClaudeBackend;
+export interface AgentTurnEndedData {
+  backend: AgentBackend;
   /** The unit's key the session is kept under. */
   episodeSlug: string;
   isError: boolean;
   subtype: string;
   /** What the agent answered, when it succeeded. */
   result?: string;
-  /** The SDK's total_cost_usd: the running total of the session (its query() call), not the turn's cost. An estimate, not a bill. */
+  /** Why the turn failed, when the backend says it in words (Pi: the model's error, or that a line Pi wrote during the turn was over the gateway's bound and not read). */
+  error?: string;
+  /** The running total of the session, not the turn's cost: under Claude the SDK's total_cost_usd (over its query() call); under Pi the sum of what its messages' usage says they cost, since its process started. An estimate, not a bill. */
   costUsd: number;
-  /** The turn's own cost, to the billionth of a dollar: costUsd less the total at the session's turn before it; for a turn the SDK folded several sends into, all of them together. Absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. */
+  /** The turn's own cost, to the billionth of a dollar; for a turn the agent folded several sends into, all of them together. Under Claude, costUsd less the total at the session's turn before it, absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. Under Pi, the sum of what the turn's messages cost by their usage. */
   turnCostUsd?: number;
-  /** The model's round trips in the turn (num_turns). */
+  /** The model's round trips in the turn: num_turns under Claude, Pi's turn_end events under Pi. */
   turns: number;
-  /** Sends still waiting, when the SDK counts them. */
+  /** Sends still waiting, when the backend counts them: the SDK's count under Claude; 0 under Pi, which ends a turn only once it has settled with nothing left to do. */
   queued?: number;
 }
 
-export interface ClaudeErrorData {
-  backend: ClaudeBackend;
+export interface AgentErrorData {
+  backend: AgentBackend;
   /** The unit's key the session is kept under. */
   episodeSlug: string;
   error: string;
@@ -707,13 +709,13 @@ export interface PiStateChanged {
   episodeSlug: string;
 }
 
-export interface ClaudeTurnStarted {
+export interface AgentTurnStarted {
   schema: "gateway-event/v1alpha1";
   id: EventId;
   channel: "pi";
   "type": "agent_start";
   timestamp: Timestamp;
-  data: ClaudeTurnStartedData;
+  data: AgentTurnStartedData;
   /** The key the unit's session with the agent is kept under. */
   episodeSlug: string;
 }
@@ -729,68 +731,68 @@ export interface ClaudeSessionReady {
   episodeSlug: string;
 }
 
-export interface ClaudeMessage {
+export interface AgentSaid {
   schema: "gateway-event/v1alpha1";
   id: EventId;
   channel: "pi";
   "type": "message_end";
   timestamp: Timestamp;
-  data: ClaudeMessageData;
+  data: AgentSaidData;
   /** The key the unit's session with the agent is kept under. */
   episodeSlug: string;
 }
 
-export interface ClaudeToolStarted {
+export interface AgentToolStarted {
   schema: "gateway-event/v1alpha1";
   id: EventId;
   channel: "pi";
   "type": "tool_execution_start";
   timestamp: Timestamp;
-  data: ClaudeToolStartedData;
+  data: AgentToolStartedData;
   /** The key the unit's session with the agent is kept under. */
   episodeSlug: string;
 }
 
-export interface ClaudeToolEnded {
+export interface AgentToolEnded {
   schema: "gateway-event/v1alpha1";
   id: EventId;
   channel: "pi";
   "type": "tool_execution_end";
   timestamp: Timestamp;
-  data: ClaudeToolEndedData;
+  data: AgentToolEndedData;
   /** The key the unit's session with the agent is kept under. */
   episodeSlug: string;
 }
 
-export interface ClaudeTurnCancelled {
+export interface AgentTurnCancelled {
   schema: "gateway-event/v1alpha1";
   id: EventId;
   channel: "pi";
   "type": "agent_cancelled";
   timestamp: Timestamp;
-  data: ClaudeTurnCancelledData;
+  data: AgentTurnCancelledData;
   /** The key the unit's session with the agent is kept under. */
   episodeSlug: string;
 }
 
-export interface ClaudeTurnEnded {
+export interface AgentTurnEnded {
   schema: "gateway-event/v1alpha1";
   id: EventId;
   channel: "pi";
   "type": "agent_end";
   timestamp: Timestamp;
-  data: ClaudeTurnEndedData;
+  data: AgentTurnEndedData;
   /** The key the unit's session with the agent is kept under. */
   episodeSlug: string;
 }
 
-export interface ClaudeError {
+export interface AgentError {
   schema: "gateway-event/v1alpha1";
   id: EventId;
   channel: "pi";
   "type": "agent_error";
   timestamp: Timestamp;
-  data: ClaudeErrorData;
+  data: AgentErrorData;
   /** The key the unit's session with the agent is kept under. */
   episodeSlug: string;
 }
@@ -802,17 +804,6 @@ export interface UiRequest {
   "type": "ui-request";
   timestamp: Timestamp;
   data: UiRequestData;
-  /** The key the unit's session with the agent is kept under. */
-  episodeSlug: string;
-}
-
-export interface PiEvent {
-  schema: "gateway-event/v1alpha1";
-  id: EventId;
-  channel: "pi";
-  "type": string;
-  timestamp: Timestamp;
-  data: PiEventData;
   /** The key the unit's session with the agent is kept under. */
   episodeSlug: string;
 }
