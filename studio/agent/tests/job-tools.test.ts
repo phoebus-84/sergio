@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { hostname } from "node:os";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
@@ -298,6 +298,23 @@ describe.skipIf(!usable)("where a batch runs", () => {
     expect(existsSync(join(root, ".render", "job-runs", "run-1", "staging"))).toBe(false);
     expect(JSON.parse(readFileSync(join(root, ".render", "executor-measurements.json"), "utf-8")).runs[0]).toMatchObject({ executor: "local", job: "shout-line", kind: "here", units: 3 });
     expect(runsLeft("local")).toEqual([]);
+  });
+
+  it("a name taken by a link, dangling or not, is taken; results that lead out of the library through a link are refused before anything runs (#280)", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "pva-job-out-"));
+    try {
+      const out = join(root, "chan", "ser", "episodes", "ep1", "output");
+      mkdirSync(out, { recursive: true });
+      symlinkSync(join(outside, "stolen.txt"), join(out, "u1-final.txt"));
+      const answer = await tools().execute("1", { job: "shout", units: units(1), executor: "local", wait: true, ...HERE });
+      expect(answer.details.outcome.units[0].final).toEqual({ ok: true, file: join(out, "u1-final-2.txt") });
+      expect(readdirSync(outside)).toEqual([]);
+
+      symlinkSync(outside, join(root, "chan", "ser", "episodes", "ep1", "linked"));
+      await expect(tools().execute("2", { job: "shout", executor: "local", wait: true, ...HERE,
+        units: [{ id: "u1", dir: "chan/ser/episodes/ep1", outputDir: "chan/ser/episodes/ep1/linked", params: { text: "in1.txt" } }] })).rejects.toThrow(/outside|link/i);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   it("the final step runs here as a unit's command would: a hostile title and a folder named like shell stay text", async () => {

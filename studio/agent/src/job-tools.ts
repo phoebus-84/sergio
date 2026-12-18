@@ -58,6 +58,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, w
 import { hostname } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writePlaceSync } from "./trust-guards.js";
 import { load as loadYaml } from "js-yaml";
 import {
   checkRented, defaultKitBoundary, fill, finalCommand, installFingerprint, localShellExec, parseJob, prepareBatch, runJobOn, uniquePath,
@@ -234,8 +235,10 @@ export function batchUnits(libraryRoot: string, units: readonly UnitParam[], ref
     const dir = u.dir ? libraryFolder(libraryRoot, u.id, "dir", u.dir) : episode;
     if (!dir) throw new Error(`unit ${u.id}: give its dir (inside the library), or channel, series and episode`);
     if (!inside(libraryRoot, dir)) throw new Error(`unit ${u.id}: ${u.dir} is outside the library`);
-    const outputDir = u.outputDir ? libraryFolder(libraryRoot, u.id, "outputDir", u.outputDir) : join(dir, "output");
-    if (!inside(libraryRoot, outputDir)) throw new Error(`unit ${u.id}: ${u.outputDir} is outside the library`);
+    const named = u.outputDir ? libraryFolder(libraryRoot, u.id, "outputDir", u.outputDir) : join(dir, "output");
+    if (!inside(libraryRoot, named)) throw new Error(`unit ${u.id}: ${u.outputDir} is outside the library`);
+    // Results land here and the final step writes here: a link out of the library is refused before anything runs.
+    const outputDir = writePlaceSync(libraryRoot, libraryRoot, named);
     return { id: u.id, dir, outputDir, ...(u.params ? { params: u.params } : {}) };
   });
 }
@@ -397,7 +400,8 @@ async function finalStep(job: JobDeclaration, unit: PreparedBatch["units"][numbe
   const final = job.final!;
   mkdirSync(unit.outputDir, { recursive: true });
   const wanted = final.output ? fill(final.output, { id: unit.id }) : `${unit.id}-${job.name}`;
-  const file = uniquePath(join(unit.outputDir, ...wanted.split("/")));
+  // The output folder was placed in the library by batchUnits; the final file, and any folder it names, must stay in it.
+  const file = writePlaceSync(unit.outputDir, unit.outputDir, uniquePath(join(unit.outputDir, ...wanted.split("/"))));
   mkdirSync(dirname(file), { recursive: true });
   mkdirSync(staging, { recursive: true });
   const script = finalCommand(job, unit.params, { staging: posix(staging), output: posix(unit.outputDir), final: posix(file), id: unit.id });
