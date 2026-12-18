@@ -11,7 +11,9 @@ backend that could not converse) and one line of
 [ADR-0063](0063-the-answers-a-client-of-the-gateway-reads-are-schemas.md).
 Amended by [ADR-0076](0076-the-gateway-drives-codex-over-its-app-server.md):
 the vocabulary's `backend` grows by `codex`, and a turn's end may say its
-tokens and that its cost is not known.
+tokens and that its cost is not known; and by
+[ADR-0078](0078-the-studio-chooses-the-agents-model-and-effort.md): a Pi
+session starts with the model and thinking level the studio chose.
 
 ## Context
 

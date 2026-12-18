@@ -1312,7 +1312,7 @@ Nobody is there to approve a tool call, so the session runs in Claude Code's
 skills are allowed — what Pi has — and anything else is refused. Change that
 with `AVG_CLAUDE_ALLOWED_TOOLS` and `AVG_CLAUDE_PERMISSION_MODE`. It uses the
 Claude credentials of the user running the gateway (`claude` login or
-`ANTHROPIC_API_KEY`); `AVG_CLAUDE_MODEL` picks the model.
+`ANTHROPIC_API_KEY`); `AVG_CLAUDE_MODEL` picks its default model.
 
 With `AVG_AGENT_BACKEND=codex` it is a Codex session (ADR-0076): the gateway
 starts one `codex app-server` per unit, in the unit's folder, and drives it
@@ -1340,7 +1340,30 @@ said as `pi-stderr`. A message is a new turn, or a steer into the one in
 progress; a new production or a rerun waits for the turn's end. A stop
 interrupts the turn, or the turn about to start. Codex says no cost: `agent_end` has
 `costUsd` 0 with `costKnown: false`, and the turn's and session's tokens.
-The model and effort are Codex's defaults.
+The model and effort are Codex's defaults, unless the studio chose them.
+
+### The agent's model and effort
+
+A person chooses the model the gateway's agent runs, and how much effort it
+spends, without restarting the gateway (ADR-0078). The choice is the
+studio's, one per backend, and each part is optional: `null` runs the
+default (`AVG_CLAUDE_MODEL` for Claude, else the backend's own).
+
+- `GET /api/agent/models` lists what the agent can run and the levels each
+  model takes, asked of the backend without a turn: nothing is billed.
+- `PUT /api/agent/choice` with `{ "model": "sonnet", "effort": "high" }`
+  sets it; `{ "model": null, "effort": null }` clears it. A model the
+  backend does not offer, or a level the model does not take, is refused.
+- The gateway keeps it in `agent-choice.json` beside the operator key (or
+  where its `agentChoiceFile` says, never in a library), so it survives a
+  restart.
+- New sessions run it. A live Claude or Codex session takes it at its next
+  turn, never during one; a live Pi session at the unit's next session, since
+  changing Pi's model live would rewrite the operator's Pi settings.
+- `GET /` and a unit's session page name the choice; the page's live session
+  says the model and level it runs, and whether it runs the latest choice.
+
+The routes and their answers: [the gateway's API](../studio/gateway/docs/API.md#the-agent-s-model-and-effort-authenticated).
 
 ## 3. Agent as an RPC subprocess
 
@@ -2024,7 +2047,7 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
 | `AVG_CODEX_COMMAND` | the install folders, else PATH | The `codex` the gateway runs for a Codex session |
 | `AVG_CODEX_HOME` | `CODEX_HOME`, else `~/.codex` | The Codex login and configuration those sessions use; the gateway writes nothing there, Codex keeps their threads there |
-| `AVG_CLAUDE_MODEL` | Claude Code's default | Model of the gateway's Claude sessions |
+| `AVG_CLAUDE_MODEL` | Claude Code's default | Default model of the gateway's Claude sessions, when the studio chose none ([The agent's model and effort](#the-agent-s-model-and-effort)) |
 | `AVG_CLAUDE_PERMISSION_MODE` | `dontAsk` | Permission mode of the gateway's Claude sessions |
 | `AVG_CLAUDE_ALLOWED_TOOLS` | `mcp__pva,Skill,Read,Write,Edit,Glob,Grep,Bash` | Tools those sessions use without asking |
 | `AVG_CLAUDE_CHANNEL` | unset (`bun run studio:claude` sets `1`) | The MCP server pushes review activity as channel events |
