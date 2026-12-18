@@ -17,6 +17,8 @@
 // ---------------------------------------------------------------------------
 
 import { MAX_PI_LINE_BYTES, PiRpcClient } from "../rpc/client.js";
+import { boundWords, unreadWords } from "./lines.js";
+import { OneAtATime } from "./one-at-a-time.js";
 import type { AgentGateway, PiExit, PiUiRequest, RpcState, RpcEvent } from "../rpc/client.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
@@ -110,7 +112,7 @@ const START_TIMEOUT_MS = 30_000;
 const ABORT_TIMEOUT_MS = 60_000;
 
 /** The client's bound on a line from Pi, as said. */
-const BOUND = `${MAX_PI_LINE_BYTES / (1024 * 1024)} MiB`;
+const BOUND = boundWords(MAX_PI_LINE_BYTES);
 
 /** A turn's cost is said to the billionth of a dollar, as the Claude backend says it. */
 const COST_STEP = 1e9;
@@ -547,10 +549,8 @@ class SessionInstance {
   /** A stop was asked of the turn in progress: its settle ends it as cancelled. */
   private stopping = false;
   private run: Run = freshRun();
-  /** Stops asked so far: a prompt queued before the last one is not written. */
-  private stops = 0;
-  /** The last prompt written, settled once Pi has answered it: the next waits for it. */
-  private prompts: Promise<void> = Promise.resolve();
+  /** One prompt at a time; a stop drops those still waiting to be written. */
+  private readonly handOver = new OneAtATime("Not sent: the turn was stopped before Pi could take this message.");
   /** What the session's messages cost since Pi started: the running total. */
   private total = 0;
 
@@ -594,9 +594,7 @@ class SessionInstance {
     // reads it only while a run streams).
     // A stop drops what is still waiting to be written: it would run after
     // the person stopped.
-    const stops = this.stops;
-    const answered = this.prompts.then(async () => {
-      if (this.stops !== stops) throw new Error("Not sent: the turn was stopped before Pi could take this message.");
+    await this.handOver.run(async () => {
       await this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
         if (!response.success) return;
         this.pending += 1;
@@ -604,8 +602,6 @@ class SessionInstance {
       });
       await this.idleCheck();
     });
-    this.prompts = answered.then(() => {}, () => {});
-    await answered;
   }
 
   /**
@@ -627,7 +623,7 @@ class SessionInstance {
 
   /** Asks Pi to abort the turn in progress; says whether there was one. */
   async stop(): Promise<boolean> {
-    this.stops += 1;
+    this.handOver.drop();
     const working = this.busy;
     if (working) this.stopping = true;
     try {
@@ -742,9 +738,7 @@ class SessionInstance {
       this.emit("agent_cancelled", spent);
       return;
     }
-    const unread = run.dropped > 0
-      ? `Pi wrote ${run.dropped} line${run.dropped === 1 ? "" : "s"} during the turn over the gateway's bound of ${BOUND}, not read: what ${run.dropped === 1 ? "it" : "they"} said (a tool's end, perhaps) is not known.`
-      : null;
+    const unread = unreadWords("Pi", run.dropped, MAX_PI_LINE_BYTES);
     if (run.error !== null || unread !== null) {
       const error = [run.error, unread].filter((part): part is string => part !== null).join(" ");
       this.emit("agent_end", { isError: true, subtype: "error", error, ...spent });

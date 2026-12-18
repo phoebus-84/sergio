@@ -2,13 +2,14 @@
 // Pi RPC JSONL client
 // ---------------------------------------------------------------------------
 // Communicates with Pi over stdin/stdout using strict JSONL framing.
-// Uses a custom \n-only parser (NOT Node readline) to preserve
-// U+2028/U+2029 inside JSON strings without splitting records.
+// Lines are read by lines.ts (on \n only, on bytes, with a bound), as
+// Codex's are.
 // ---------------------------------------------------------------------------
 
 import { ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { OPERATOR_KEY_ENV, HEADLESS_ENV } from "@studio/contracts/src/operator-key.mjs";
+import { MAX_LINE_BYTES, readLines } from "./lines.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 // Pi's RPC, as `docs/rpc.md` of @earendil-works/pi-coding-agent says it: a
@@ -152,70 +153,16 @@ export class RpcDisconnectedError extends Error {
   }
 }
 
-// ── Custom line parser ──────────────────────────────────────────────────────
+// ── Line reader ─────────────────────────────────────────────────────────────
 
 /**
- * The longest line read from Pi, in bytes. Pi's `tool_execution_end` carries
- * a tool's whole result, a picture's base64 included, so a line of several
- * megabytes is ordinary; the bound stays, so that a runaway line cannot fill
- * the gateway's memory. A line over it is not read: the client says it
- * ("dropped", with its size).
+ * The longest line read from Pi, in bytes: the bound every agent's lines are
+ * read with (lines.ts). Pi's `tool_execution_end` carries a tool's whole
+ * result, a picture's base64 included, so a line of several megabytes is
+ * ordinary. A line over it is not read: the client says it ("dropped", with
+ * its size).
  */
-export const MAX_PI_LINE_BYTES = 16 * 1024 * 1024;
-
-/**
- * Parse lines from a Readable stream using only \n as delimiter, on bytes:
- * U+2028 and U+2029 inside JSON strings do not split a record, and a line
- * over `maxLineBytes` is skipped to its end, never held whole, and said by
- * its size.
- */
-function parseLines(
-  stream: NodeJS.ReadableStream,
-  onLine: (line: string) => void,
-  maxLineBytes: number,
-  onDropped: (bytes: number) => void,
-): { close(): void } {
-  let parts: Buffer[] = [];
-  let size = 0;
-  let over = false;
-
-  const onData = (chunk: Buffer | string): void => {
-    const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf-8") : chunk;
-    let start = 0;
-    for (;;) {
-      // A newline is one byte in UTF-8, never inside another character's.
-      const nl = bytes.indexOf(0x0a, start);
-      const piece = bytes.subarray(start, nl === -1 ? bytes.length : nl);
-      size += piece.length;
-      if (!over && size > maxLineBytes) {
-        over = true;
-        parts = [];
-      }
-      if (!over) parts.push(piece);
-      if (nl === -1) return;
-      start = nl + 1;
-
-      if (over) {
-        onDropped(size);
-      } else {
-        // Strip trailing CR; skip empty / whitespace-only lines
-        const line = Buffer.concat(parts, size).toString("utf-8").replace(/\r$/, "");
-        if (line.trim()) onLine(line);
-      }
-      parts = [];
-      size = 0;
-      over = false;
-    }
-  };
-
-  stream.on("data", onData);
-
-  return {
-    close() {
-      stream.off("data", onData);
-    },
-  };
-}
+export const MAX_PI_LINE_BYTES = MAX_LINE_BYTES;
 
 // ── Pi RPC Client ───────────────────────────────────────────────────────────
 
@@ -315,7 +262,7 @@ export class PiRpcClient extends EventEmitter {
 
       // Stdout — custom \n-only line parser
       if (p.stdout) {
-        this.parser = parseLines(p.stdout, (line) => {
+        this.parser = readLines(p.stdout, (line) => {
           this.onLine(line);
         }, this.maxLineBytes, (bytes) => this.emit("dropped", bytes));
       }
