@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { checkIntegration, type Unit, type UnitTool, type UnitToolCall } from "@av/integration";
+import { fakeUnitCall } from "@av/integration/testing";
 import graphics from "../src/index.ts";
 
 /** pva_render_graphics against a unit the test hands it, and an ffmpeg that records how it was called. */
@@ -34,7 +35,8 @@ afterEach(() => {
 
 /** A call in a unit the test hands the tool; `read` counts how often the tool asked for it. */
 const callIn = (unit: () => Unit, read = { count: 0 }): UnitToolCall => ({
-  toolCallId: "call", signal: undefined, onUpdate: undefined, services: {},
+  // The tool uses no service: the fakes are there because every unit call holds them.
+  toolCallId: "call", signal: undefined, onUpdate: undefined, services: fakeUnitCall({ dir: root, label: "unused" }).services,
   get unit() { read.count += 1; return unit(); },
 });
 const inUnit = () => callIn(() => ({ dir: join(root, "unit"), label: "c/s/e" }));
