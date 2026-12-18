@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import * as fs from "node:fs/promises";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { connect } from "node:net";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
@@ -211,6 +211,22 @@ describe("every change of a file under its one lock (#251)", () => {
       await release();
     }
     expect((await answer).status).toBe(200);
+  });
+
+  it("writes none of an upload's files when one cannot be written, and journals none", async () => {
+    await fs.mkdir(at(...EPISODE, "notes", "sub"));
+    const journal = at(...EPISODE, "journal", "events.jsonl");
+    await fs.mkdir(dirname(journal), { recursive: true });
+    await fs.writeFile(journal, "");
+    const form = new FormData();
+    form.append("dir", "notes");
+    form.append("file", new Blob(["first"]), "first.md");
+    form.append("file", new Blob(["a folder's path"]), "sub");
+    const res = await fetch(`${base}${LEVELS.episode.prefix}/upload`, { method: "POST", headers: auth(), body: form });
+    expect(res.status).toBe(400);
+    await expect(fs.stat(at(...EPISODE, "notes", "first.md"))).rejects.toThrow();
+    expect(await fs.readFile(journal, "utf-8")).toBe("");
+    expect(fileLocksAsked()).toBe(0);
   });
 
   it("answers two moves in opposite directions, and holds no lock after", async () => {

@@ -257,6 +257,21 @@ export async function realTargetIn(levelDir: string, target: string): Promise<Re
   return { real, key: storeKey(realLevel, real) };
 }
 
+/**
+ * Whether a file can be written at `real`: nothing is there but a file, and
+ * the nearest of its folders that is there is a folder (not a file the path
+ * goes through). What writeFileAt refuses, asked before anything is written.
+ */
+async function writableAt(real: string): Promise<boolean> {
+  const there = await fs.lstat(real).catch(() => null);
+  if (there) return !there.isDirectory();
+  for (let dir = path.dirname(real); ; dir = path.dirname(dir)) {
+    const stat = await fs.stat(dir).catch(() => null);
+    if (stat) return stat.isDirectory();
+    if (path.dirname(dir) === dir) return false;
+  }
+}
+
 /** What a write of a file's text did. */
 export type TextWrite =
   | { outcome: "written"; revision: string; previous: RevisionMeta | null; size: number; mtime: Date; key: string }
@@ -621,7 +636,12 @@ export function registerWorkspaceFileRoutes(
       if (!place) return refuseOutside(reply, rel);
       places.push(place);
     }
+    // Every file decided before any is written: one that cannot be leaves
+    // none of the others written, nor journaled.
     const notWritten = await withFileLocks(places.map((place) => place.lock), async () => {
+      for (const [i, { rel }] of files.entries()) {
+        if (!(await writableAt(places[i]!.real))) return rel;
+      }
       for (const [i, { rel, abs, buffer }] of files.entries()) {
         if (!(await writeFileAt(places[i]!.real, buffer))) return rel;
         written.push({ path: rel, size: buffer.length });
