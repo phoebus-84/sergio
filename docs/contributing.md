@@ -24,22 +24,30 @@ than a module. `check:boundaries` will tell you immediately.
 
 ## Adding an integration
 
-A tool that needs only what an integration is handed (today, the unit it
-works in) is one folder; the files that register it are generated
+A tool that needs only what an integration is handed (today: the unit it
+works in, money on that unit's ledger, paths inside it, and the keys it
+declares) is one folder; the files that register it are generated
 ([ADR-0074](adr/0074-an-integration-describes-itself-and-is-handed-the-studios-services.md)):
 
 1. Create `integrations/<id>/` with a `package.json` named
    `@integration/<id>`, a semver `version`, `"exports": { ".": "./src/index.ts" }`,
    and dependencies on `@av/integration` and the `@av/*` package it drives.
 2. Export its description by default from `src/index.ts`:
-   `defineIntegration({ id, version, tools })`, with the `id` its folder's
-   name and the `version` its `package.json`'s. Each tool has a `pva_` name,
-   a label, a description, its own parameters (a TypeBox `Type.Object`) and
-   `execute(params, call)`. A tool that works in a unit says `unit: true`:
+   `defineIntegration({ id, version, keys, tools })`, with the `id` its
+   folder's name, the `version` its `package.json`'s and `keys` the names
+   of the keys its tools read (`FAL_KEY`). Each tool has a `pva_` name, a
+   label, a description, its own parameters (a TypeBox `Type.Object`) and
+   `execute(params, call)`. A tool that works in a unit says `unit: true`,
+   or `unit: "budgeted"` when it pays and so needs a unit with a budget:
    the studio adds the parameters that name the unit and hands it
-   `call.unit` (`dir`, `label`). `call` also holds `services`, `signal`,
-   `onUpdate` and `toolCallId`. Throw on failure.
-3. Test it in `test/` with a `call` you make; it needs no library.
+   `call.unit` (`dir`, `label`). `call` also holds `signal`, `onUpdate`,
+   `toolCallId` and `services`: `keys.get(name)` for a declared key and,
+   in a unit, `money.paid(request, perform)` (reserved on the unit's
+   ledger before the request leaves, settled after; amounts in the
+   provider's currency, never micros) and `paths.inside(relative)` (a path
+   guarded inside the unit). Throw on failure.
+3. Test it in `test/` with the fake services of `@av/integration/testing`
+   (`fakeUnitCall(unit, { keys, budget })`); it needs no library and no key.
 4. `npm run integrations:generate`, then `bun install`: the first writes
    `studio/agent/src/integrations.generated.ts` and the agent's dependency
    on it in `studio/agent/package.json`; the second links the workspace and
@@ -59,10 +67,13 @@ harness, another integration, or a file outside its folder, or loads what
 cannot be read; it is a lint against mistakes, not a sandbox.
 `check:integrations` loads each description to read its id and version, so
 what an integration runs when it is imported runs in that check too. A tool that
-needs what is not handed yet (money, a rented machine, a receipt) is still
-added the old way, below; a service is added in `@av/integration` and
-`studio/agent/src/integration-host.ts`, over the module that already keeps
-the promise.
+needs what is not handed yet (a rented machine, a receipt beside its result,
+a run over several units, a reservation settled by a later call, a call the
+operator's subscription covers) is still added the old way, below; a service
+is added in `@av/integration`, its fake in `@av/integration/testing`, and its
+implementation in `studio/agent/src/integration-host.ts`, over the module
+that already keeps the promise, with a test of the real one on a scratch
+library.
 
 ## Adding a capability
 
