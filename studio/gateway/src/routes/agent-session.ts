@@ -86,8 +86,9 @@ function queryOf(raw: Record<string, unknown>): Record<string, unknown> {
 export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentSessionRouteOptions): void {
   const { root, manager, record } = options;
   // Whether the agent takes messages is known before anything is written:
-  // the page says it in the words the two refusals give (#213).
-  const agent = { backend: manager.backend, label: manager.label, unavailable: manager.unavailable };
+  // the page says it in the words the two refusals give (#213). Asked at
+  // each read: Pi's manager knows it once it has chosen its Pi.
+  const agentOf = () => ({ backend: manager.backend, label: manager.label, unavailable: manager.unavailable });
 
   app.get<{ Params: UnitParams; Querystring: Record<string, unknown> }>(`${PREFIX}/session`, {
     schema: { description: "A unit's session with the agent: its state and a page of what was said and done, oldest first.", tags: ["agent"] } as never,
@@ -99,12 +100,16 @@ export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentS
     if (found.length > 0) return refuse(reply, 400, "BAD_REQUEST", "The query is not one this route takes.", problems(found));
     const { limit = PAGE_LIMIT.default, before, after } = query as AgentSessionQuery;
 
-    const page = await record.read(unit.ref, { limit, ...(before ? { before } : {}), ...(after ? { after } : {}) });
+    // The state is taken before the entries: what ended the turn was asked
+    // to be written before the session read idle, and a read waits for what
+    // was asked before it. Taken after, a turn could end between the two and
+    // the page say idle without the turn's end.
     const live = manager.unavailable === null ? manager.peek(unit.key) : null;
+    const page = await record.read(unit.ref, { limit, ...(before ? { before } : {}), ...(after ? { after } : {}) });
     const state: SessionState = live === null ? "none" : live.working ? "working" : "idle";
     const answer: AgentSessionPage = {
       unit: { ...unit.ref, level: unitLevel(root, unit.ref) as UnitLevel },
-      agent,
+      agent: agentOf(),
       state,
       session: live === null ? null : { sessionId: live.identity.sessionId, createdAt: live.identity.createdAt, lastActiveAt: live.identity.lastActiveAt },
       entries: page.entries,

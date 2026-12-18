@@ -95,8 +95,8 @@ Reports independent readiness of four components:
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "pi": {
-    "status": "unknown",
-    "detail": "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude.",
+    "status": "ready",
+    "detail": "Pi 0.84.2 (pi on PATH): 0 live sessions",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "adapter": {
@@ -110,6 +110,14 @@ Reports independent readiness of four components:
 **Status values:** `ready` | `degraded` | `down` | `unknown`
 
 **Overall:** `healthy` when no component is `down`, otherwise `unhealthy`.
+
+The `pi` part is the agent's. On Pi it says which Pi the gateway starts, its
+version and the sessions live, from the gateway's start; it is `down` with why
+when no Pi can be used (none found, or none of 0.80.4 or later, each named with
+its version) or when the last session did not start (with what Pi said), until
+one does. On Claude it is what it was before Pi was driven: `unknown` until
+`POST /api/pi/start`, then `Claude agent connected (N sessions)`. On either,
+`POST /api/pi/stop` or a failed `POST /api/pi/start` makes it `down` with that.
 
 Both this answer and `GET /`'s have a schema in `@studio/contracts`,
 `gateway-info.schema.json` (#185): `HealthReport` and `GatewayInfo`, held to
@@ -238,8 +246,14 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | `workspace` | `connected`, `file-changed`, `artifact-written` |
 | `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
-| `pi` | `session-entry`, `session-created`, `session-closed`; with Pi, `state-changed` and Pi's own events as Pi sent them; with Claude, `session-ready`, `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with `backend: "claude"` |
-| `adapter` | `pi-stderr` |
+| `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"` or `"claude"`); with Pi, `state-changed`; with Claude, `session-ready` |
+| `adapter` | `pi-stderr` (a line Pi wrote on stderr, or what the gateway says of Pi there: a dialog of an extension's it refused, an extension's notice or error, a line over its 16 MiB bound it did not read) |
+
+The gateway builds every event of the `pi` channel from what the agent did,
+for either backend (ADR-0075). Pi's own events are read, never forwarded: a
+tool's input and output, and every streamed word, stay between the gateway
+and Pi. `agent_end` of a turn that failed says why in `error` when the
+backend says it in words (Pi: the model's error).
 
 `episodeSlug` is the unit's key (`channel/series/episode`, `film/scene/shot`
 with `_` for a level itself) on every event about a unit, with two
@@ -846,10 +860,10 @@ refusal below has a schema in `@studio/contracts`,
 - **Refused:** `400 BAD_REQUEST` for a query or a body the schema does not
   take (with `details.problems`), recording nothing; `404 UNIT_NOT_FOUND`
   on all three for a unit that is not there; `503 AGENT_NOT_WIRED` for a
-  message or a stop when the gateway cannot converse with its agent (Pi,
-  until vsg-e57.6: the read still answers, with `state: "none"`, the
-  reason in `agent.unavailable` and what the record holds, and no process
-  is started).
+  message or a stop when the gateway cannot converse with its agent (none
+  of today's backends: Pi and Claude both take messages; the read still
+  answers, with `state: "none"`, the reason in `agent.unavailable` and what
+  the record holds, and no process is started).
 
 An entry has `id` (a ULID, increasing along the record) and `at`, and is
 one of: `person` (`text`, `references`); `turn-start` (`origin`:

@@ -1,16 +1,28 @@
 // ---------------------------------------------------------------------------
 // Pi process manager
 // ---------------------------------------------------------------------------
-// Manages Pi RPC processes per episode: spawn, idle eviction,
-// session identity, restart, graceful shutdown, subscription reattachment.
+// Manages Pi RPC processes per unit: spawn, idle eviction, session
+// identity, graceful shutdown. Each unit's process is driven over Pi's RPC
+// (`pi --mode rpc`, docs/rpc.md of @earendil-works/pi-coding-agent): what
+// the studio asks becomes the words of a `prompt` (turnFor, as for Claude),
+// a stop is an `abort`, and Pi's events are read for what the agent says and
+// does and for when its turn ends.
+//
+// What a session does goes to the event bus on the "pi" channel in the words
+// the Claude backend uses (ADR-0064, ADR-0075): agent_start when Pi took a
+// message, message_end, tool_execution_start, tool_execution_end, and
+// agent_end or agent_cancelled when Pi has settled (`agent_settled`), each
+// with backend: "pi". Pi's own events are not forwarded: a tool's input and
+// output, and every streamed word, stay between the gateway and Pi.
 // ---------------------------------------------------------------------------
 
-import { PiRpcClient } from "../rpc/client.js";
-import type { AgentGateway, RpcState, RpcEvent } from "../rpc/client.js";
+import { MAX_PI_LINE_BYTES, PiRpcClient } from "../rpc/client.js";
+import type { AgentGateway, PiExit, PiUiRequest, RpcState, RpcEvent } from "../rpc/client.js";
 import { EventBus, createEvent } from "../events/bus.js";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
+import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
+import type { ComponentHealth } from "../health/index.js";
+import { turnContext, turnFor } from "./turns.js";
+import { choosePi, piCandidates, type PiChoice, type PiVersionProbe } from "./pi-choice.js";
 import { createRequire } from "node:module";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 
@@ -32,6 +44,8 @@ export interface SessionIdentity {
 export interface ProcessManagerOptions {
   /** Path to the Pi executable. Resolved when omitted. */
   piCommand?: string;
+  /** How a Pi found is asked its version; `pi --version` when omitted. Injected by tests. */
+  versionOf?: PiVersionProbe;
   /** Studio extension Pi loads, giving it the production tools. */
   agentExtension?: string;
   /** Library root for working directories. */
@@ -65,30 +79,10 @@ export interface SessionHandle {
 // ── Implementation ──────────────────────────────────────────────────────────
 
 /**
- * Locate the Pi executable.
- *
- * spawn() does not go through a shell, so a `pi` shell function or an alias is
- * invisible to it. The common install locations are checked before falling
- * back to the bare name for a real binary on PATH.
- */
-function resolvePiCommand(): string {
-  const candidates = [
-    join(homedir(), ".bun", "bin", "pi"),
-    join(homedir(), ".local", "bin", "pi"),
-    "/usr/local/bin/pi",
-    "/opt/homebrew/bin/pi",
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
-  return "pi";
-}
-
-/**
  * The studio's Pi package, which Pi must load to have any production tools
  * at all: as a package directory, so its skills come with its extension.
  */
-function resolveAgentExtension(): string {
+export function resolveAgentExtension(): string {
   try {
     const manifest = createRequire(import.meta.url).resolve("@studio/agent/package.json");
     return manifest.replace(/[\\/]package\.json$/, "");
@@ -97,19 +91,47 @@ function resolveAgentExtension(): string {
   }
 }
 
-/**
- * Why the gateway cannot converse with Pi, said to a person: what cannot be
- * done, and what to do instead. The cause is that the gateway cannot yet
- * drive Pi as a subprocess over its RPC (vsg-e57.6, docs/running.md). Health
- * says it, a unit's session page carries it as `agent.unavailable`, and the
- * session routes refuse a message and a stop with it, without starting Pi.
- */
-export const PI_NOT_WIRED = "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude.";
+/** Pi's arguments for a unit's session, after the command that starts Pi. */
+export function piArguments({ sessionId, sessionDir, agentExtension }: { sessionId: string; sessionDir: string; agentExtension: string }): string[] {
+  return [
+    "--mode", "rpc",
+    "--session-id", sessionId,
+    "--session-dir", sessionDir,
+    // Without the studio extension Pi starts with none of the production
+    // tools, so a session would connect and be unable to do anything.
+    ...(agentExtension ? ["-e", agentExtension] : []),
+  ];
+}
 
-export class PiProcessManager {
+/** How long Pi has to answer its first command before its session is given up. */
+const START_TIMEOUT_MS = 30_000;
+
+/** How long a stop waits for Pi to settle: Pi answers an abort once the turn has ended. */
+const ABORT_TIMEOUT_MS = 60_000;
+
+/** The client's bound on a line from Pi, as said. */
+const BOUND = `${MAX_PI_LINE_BYTES / (1024 * 1024)} MiB`;
+
+/** A turn's cost is said to the billionth of a dollar, as the Claude backend says it. */
+const COST_STEP = 1e9;
+const dollars = (value: number) => Math.round(value * COST_STEP) / COST_STEP;
+
+/**
+ * How a request waits while a turn runs (`streamingBehavior` of Pi's
+ * `prompt`): new work, after the turn in progress ("followUp"); what bears on
+ * the work in progress, into it, before the agent's next step ("steer").
+ */
+const AFTER_THE_TURN = new Set(["pva_run_pipeline", "pva_plan_rerun"]);
+
+export class PiProcessManager implements AgentSessionManager {
   readonly backend = "pi" as const;
   readonly label = "Pi";
-  readonly unavailable: string | null = PI_NOT_WIRED;
+  private readonly given: string | undefined;
+  private readonly versionOf: PiVersionProbe | undefined;
+  private chosen: PiChoice | null = null;
+  private choice: Promise<PiChoice> | null = null;
+  /** Why the last session did not start, until one does. */
+  private startFailure: string | null = null;
   private libraryRoot: string;
   private bus: EventBus;
   private idleTimeoutMs: number;
@@ -117,7 +139,6 @@ export class PiProcessManager {
   private sessions = new Map<string, SessionInstance>();
   private evictionTimer: ReturnType<typeof setInterval> | null = null;
   private evictionScanMs: number;
-  private piCommand: string;
   private agentExtension: string;
   private gateway: AgentGateway | undefined;
 
@@ -129,15 +150,58 @@ export class PiProcessManager {
     // a binary on PATH, and spawn() does not consult the shell — so spawning
     // the bare name failed with ENOENT. Resolve it, and let an operator
     // override.
-    this.piCommand = options.piCommand ?? process.env.AVG_PI_COMMAND ?? resolvePiCommand();
+    this.given = options.piCommand ?? process.env.AVG_PI_COMMAND;
+    this.versionOf = options.versionOf;
     this.agentExtension = options.agentExtension ?? process.env.AVG_AGENT_EXTENSION ?? resolveAgentExtension();
     this.idleTimeoutMs = options.idleTimeoutMs ?? 300_000; // 5 minutes
     this.maxProcesses = options.maxProcesses ?? 4;
     this.evictionScanMs = options.evictionScanMs ?? 60_000; // 1 minute
   }
 
+  /**
+   * Chooses the Pi this manager starts, once, without holding the event
+   * loop: each Pi found is asked its version, and one older than
+   * LEAST_PI_VERSION is passed over (pi-choice.ts). Begun by start(), or by
+   * the first question that needs it.
+   */
+  choosing(): Promise<PiChoice> {
+    if (!this.choice) {
+      this.choice = choosePi(piCandidates(this.given), this.versionOf).then((chosen) => {
+        this.chosen = chosen;
+        return chosen;
+      });
+    }
+    return this.choice;
+  }
+
+  /**
+   * Why no Pi can be driven (which were found, their versions, the least
+   * needed), or null: null too while the choice is being made, since a
+   * session waits for it.
+   */
+  get unavailable(): string | null {
+    void this.choosing();
+    return this.chosen?.unavailable ?? null;
+  }
+
+  /**
+   * Health, as GET /health says it: unknown while the Pi is being chosen;
+   * down with why no Pi can be used, or why the last session did not start;
+   * else which Pi, its version, and the sessions live.
+   */
+  health(): Omit<ComponentHealth, "lastChecked"> {
+    void this.choosing();
+    if (!this.chosen) return { status: "unknown", detail: "Choosing which Pi to start: each one found is asked its version." };
+    const { chosen, unavailable } = this.chosen;
+    if (!chosen) return { status: "down", detail: unavailable ?? "No Pi can be driven." };
+    if (this.startFailure) return { status: "down", detail: `The last Pi session did not start: ${this.startFailure}` };
+    const n = this.activeSessions;
+    return { status: "ready", detail: `Pi ${chosen.version ?? "(version unknown)"} (${chosen.name}): ${n} live session${n === 1 ? "" : "s"}` };
+  }
+
   /** Start the idle eviction scanner. */
   start(): void {
+    void this.choosing();
     if (this.evictionTimer) return;
     this.evictionTimer = setInterval(() => this.evictIdle(), this.evictionScanMs);
   }
@@ -169,6 +233,10 @@ export class PiProcessManager {
       return this.wrapHandle(existing);
     }
 
+    const choice = await this.choosing();
+    const pi = choice.chosen;
+    if (!pi) throw new Error(choice.unavailable ?? "No Pi can be driven.");
+
     // Evict dead sessions
     if (existing) {
       await existing.client.shutdown().catch(() => {});
@@ -190,15 +258,8 @@ export class PiProcessManager {
     const sessionId = `pi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     const client = new PiRpcClient({
-      piCommand: this.piCommand,
-      piArgs: [
-        "--mode", "rpc",
-        "--session-id", sessionId,
-        "--session-dir", sessionDir,
-        // Without the studio extension Pi starts with none of the production
-        // tools, so a session would connect and be unable to do anything.
-        ...(this.agentExtension ? ["-e", this.agentExtension] : []),
-      ],
+      piCommand: pi.command,
+      piArgs: [...pi.prefix, ...piArguments({ sessionId, sessionDir, agentExtension: this.agentExtension })],
       cwd: sessionDir,
       defaultTimeoutMs: 30_000,
       ...(this.gateway ? { gateway: this.gateway } : {}),
@@ -218,6 +279,7 @@ export class PiProcessManager {
       identity,
       client,
       Date.now(),
+      (type, data) => this.bus.publish(createEvent("pi", type, { backend: "pi", episodeSlug, ...data }, episodeSlug)),
     );
 
     // Forward Pi state changes to event bus
@@ -231,53 +293,77 @@ export class PiProcessManager {
       ));
     });
 
-    // Forward Pi events to subscribers
-    client.on("event", (event: RpcEvent) => {
-      instance.identity.lastActiveAt = new Date().toISOString();
-      instance.lastActive = Date.now();
-
-      // Notify specific type subscribers
-      const subs = instance.eventSubscriptions.get(event.type);
-      if (subs) {
-        for (const handler of subs) {
-          try { handler(event.data); } catch { /* ignore */ }
-        }
-      }
-
-      // Also publish to event bus
-      this.bus.publish(createEvent(
-        "pi",
-        event.type,
-        event.data,
-        episodeSlug,
-      ));
-    });
-
     // Forward stderr
-    client.on("stderr", (line: string) => {
-      // Publish as adapter event for diagnostics
-      this.bus.publish(createEvent(
-        "adapter",
-        "pi-stderr",
-        { episodeSlug, sessionId, line },
-        episodeSlug,
-      ));
+    const stderr = (line: string) => this.bus.publish(createEvent(
+      "adapter",
+      "pi-stderr",
+      { episodeSlug, sessionId, line },
+      episodeSlug,
+    ));
+    client.on("stderr", stderr);
+
+    // What Pi does, in the agent's words; an extension's error is said with
+    // Pi's diagnostics.
+    client.on("event", (event: RpcEvent) => {
+      if (event.type === "extension_error") {
+        const { extensionPath, event: during, error } = event.data;
+        stderr(`An extension failed (${String(extensionPath ?? "unknown")}, on ${String(during ?? "unknown")}): ${String(error ?? "no reason given")}`);
+        return;
+      }
+      instance.touch();
+      instance.handle(event);
     });
 
-    await client.connect();
+    // A line over the client's bound was not read: said, and the turn it fell
+    // in does not end as if nothing had happened.
+    client.on("dropped", (bytes: number) => {
+      stderr(`Pi wrote a line of ${bytes} bytes, over the gateway's bound of ${BOUND}; it was not read.`);
+      instance.dropped();
+    });
 
-    instance.identity.pid = client.processPid;
+    // An extension's dialog was refused by the client (nobody is there to
+    // answer it): said where Pi's diagnostics go, so it is not silent.
+    // A notice (an extension's boot error or warning, as often as not) is
+    // said there too.
+    client.on("ui-request", (request: PiUiRequest) => {
+      if (request.dialog) stderr(`An extension asked "${request.title ?? request.method}" (${request.method}); refused: nobody is there to answer it.`);
+      else if (request.method === "notify") stderr(`An extension says (${request.notifyType ?? "info"}): ${request.message ?? ""}`);
+    });
 
-    // Request session info from Pi
-      // Request session info from Pi (best-effort)
-      client.request("pva_version").catch(() => {});
+    // Pi went away on its own: the session is gone, and a turn in progress
+    // with it.
+    client.on("exit", (exit: PiExit) => {
+      if (this.sessions.get(episodeSlug) !== instance) return;
+      this.sessions.delete(episodeSlug);
+      instance.ended(exit);
+      this.bus.publish(createEvent("pi", "session-closed", { backend: "pi", episodeSlug, sessionId }, episodeSlug));
+    });
+
+    // Pi answers its first command once it has started, with its extensions
+    // loaded; a Pi that cannot start (no model, a broken extension) exits
+    // instead, and says why on stderr.
+    try {
+      await client.connect();
+      instance.identity.pid = client.processPid;
+      const state = await client.request({ type: "get_state" }, START_TIMEOUT_MS) as { sessionId?: unknown } | undefined;
+      instance.piSessionId = typeof state?.sessionId === "string" ? state.sessionId : null;
+    } catch (err) {
+      // A Pi that exited says why in the error already; one that never
+      // answered (a time-out) is given up with what it said last on stderr.
+      const reason = err instanceof Error ? err.message : String(err);
+      const said = client.lastStderr;
+      await client.shutdown().catch(() => {});
+      this.startFailure = `Pi did not start: ${reason}${said && !reason.includes(said) ? `; Pi said last on stderr: ${said}` : ""}`;
+      throw new Error(this.startFailure);
+    }
+    this.startFailure = null;
 
     this.sessions.set(episodeSlug, instance);
 
     this.bus.publish(createEvent(
       "pi",
       "session-created",
-      { episodeSlug, sessionId, pid: instance.identity.pid },
+      { backend: "pi", episodeSlug, sessionId, pid: instance.identity.pid },
       episodeSlug,
     ));
 
@@ -294,14 +380,11 @@ export class PiProcessManager {
     return null;
   }
 
-  /**
-   * A connected session, without touching it. Pi's events are not read for
-   * turns, so it is never said to be working.
-   */
-  peek(episodeSlug: string): { identity: SessionIdentity; working: boolean } | null {
+  /** A connected session and whether a turn is in progress in it, without touching it. */
+  peek(episodeSlug: string): LiveSessionView | null {
     const instance = this.sessions.get(episodeSlug);
     if (!instance || instance.client.currentState !== "connected") return null;
-    return { identity: { ...instance.identity }, working: false };
+    return { identity: { ...instance.identity }, working: instance.busy };
   }
 
   /** List all active session identities. */
@@ -322,7 +405,7 @@ export class PiProcessManager {
     this.bus.publish(createEvent(
       "pi",
       "session-closed",
-      { episodeSlug, sessionId: instance.identity.sessionId },
+      { backend: "pi", episodeSlug, sessionId: instance.identity.sessionId },
       episodeSlug,
     ));
   }
@@ -335,12 +418,40 @@ export class PiProcessManager {
   // ── Internals ─────────────────────────────────────────────────────────
 
   private wrapHandle(instance: SessionInstance): SessionHandle {
+    const words = (method: string, params: Record<string, unknown>) =>
+      turnFor(instance.episodeSlug, method, params, turnContext(this.libraryRoot, instance.episodeSlug));
     return {
       identity: { ...instance.identity },
-      request: (method, params = {}, timeoutMs?) =>
-        instance.client.request(method, params, timeoutMs),
-      notify: (method, params = {}) =>
-        instance.client.notify(method, params),
+      request: async (method, params = {}) => {
+        instance.touch();
+        if (method === "pva_version" || method === "health") {
+          const state = await instance.client.request({ type: "get_state" }) as Record<string, unknown> | undefined;
+          return {
+            backend: "pi",
+            sessionId: instance.identity.sessionId,
+            piSessionId: instance.piSessionId,
+            busy: instance.busy,
+            streaming: state?.isStreaming === true,
+          };
+        }
+        if (method === "pva_cancel") {
+          const stopped = await instance.stop();
+          return { cancelled: true, stopped, sessionId: instance.identity.sessionId };
+        }
+        const text = words(method, params);
+        if (!text) throw new Error(`The Pi session takes no "${method}" request`);
+        await instance.send(text, method, AFTER_THE_TURN.has(method) ? "followUp" : "steer", typeof params.answers === "string" ? params.answers : undefined);
+        return { accepted: true, sessionId: instance.identity.sessionId, piSessionId: instance.piSessionId };
+      },
+      notify: (method, params = {}) => {
+        // Review activity is not turned into a turn here: under Pi the studio
+        // extension hears it over the gateway's WebSocket and starts the turn
+        // itself. Doing both would ask the agent twice.
+        const text = method === "pva_review_added" ? null : words(method, params);
+        if (text && instance.client.currentState === "connected") {
+          void instance.send(text, method, AFTER_THE_TURN.has(method) ? "followUp" : "steer").catch(() => {});
+        }
+      },
       onEvent(type, handler) {
         let subs = instance.eventSubscriptions.get(type);
         if (!subs) {
@@ -363,7 +474,7 @@ export class PiProcessManager {
     const threshold = this.idleTimeoutMs;
 
     for (const [episodeSlug, instance] of this.sessions) {
-      if (now - instance.lastActive > threshold) {
+      if (!instance.busy && now - instance.lastActive > threshold) {
         this.shutdownSession(episodeSlug);
       }
     }
@@ -375,6 +486,7 @@ export class PiProcessManager {
     let oldestTime = Infinity;
 
     for (const [slug, instance] of this.sessions) {
+      if (instance.busy) continue;
       if (instance.lastActive < oldestTime) {
         oldestTime = instance.lastActive;
         oldestSlug = slug;
@@ -387,7 +499,35 @@ export class PiProcessManager {
   }
 }
 
-// ── Internal session storage ────────────────────────────────────────────────
+// ── A unit's session with Pi ────────────────────────────────────────────────
+
+/** What one stretch of Pi's work, from its first event to `agent_settled`, came to. */
+interface Run {
+  /** Pi said it worked: an agent_start, or something said or done. */
+  seen: boolean;
+  /** The model's error that ended its last run, when one did. */
+  error: string | null;
+  /** The last run was aborted. */
+  aborted: boolean;
+  /** What its messages cost, by their usage. */
+  cost: number;
+  /** The model's round trips (`turn_end`). */
+  turns: number;
+  /** Lines Pi wrote over the client's bound, not read: what they said is not known. */
+  dropped: number;
+}
+
+const freshRun = (): Run => ({ seen: false, error: null, aborted: false, cost: 0, turns: 0, dropped: 0 });
+
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" ? value as Record<string, unknown> : null;
+}
+
+/** What a message cost, by its usage (`usage.cost.total`), 0 when it does not say. */
+function costOf(message: Record<string, unknown>): number {
+  const total = record(record(message.usage)?.cost)?.total;
+  return typeof total === "number" && Number.isFinite(total) && total >= 0 ? total : 0;
+}
 
 class SessionInstance {
   episodeSlug: string;
@@ -395,12 +535,31 @@ class SessionInstance {
   client: PiRpcClient;
   eventSubscriptions = new Map<string, Array<(data: Record<string, unknown>) => void>>();
   lastActive: number;
+  /** Pi's own id of its session, from its first `get_state`. */
+  piSessionId: string | null = null;
+  /**
+   * Sends Pi took whose turn has not ended. Pi settles once it has nothing
+   * left to do, steered and followed-up messages included, so a settle ends
+   * them all. What Pi says or does with none counted is a turn all the same
+   * (one the studio extension started, on review activity): it counts one.
+   */
+  private pending = 0;
+  /** A stop was asked of the turn in progress: its settle ends it as cancelled. */
+  private stopping = false;
+  private run: Run = freshRun();
+  /** Stops asked so far: a prompt queued before the last one is not written. */
+  private stops = 0;
+  /** The last prompt written, settled once Pi has answered it: the next waits for it. */
+  private prompts: Promise<void> = Promise.resolve();
+  /** What the session's messages cost since Pi started: the running total. */
+  private total = 0;
 
   constructor(
     episodeSlug: string,
     identity: SessionIdentity,
     client: PiRpcClient,
     lastActive: number,
+    private readonly publish: (type: string, data: Record<string, unknown>) => void,
   ) {
     this.episodeSlug = episodeSlug;
     this.identity = identity;
@@ -411,5 +570,186 @@ class SessionInstance {
   touch(): void {
     this.lastActive = Date.now();
     this.identity.lastActiveAt = new Date().toISOString();
+  }
+
+  /** A turn is in progress, or waits for one to end. */
+  get busy(): boolean {
+    return this.pending > 0;
+  }
+
+  /**
+   * Hands Pi the words of a turn; `answers` names the person's message it
+   * answers. The turn is counted, and its start said, when Pi's answer is
+   * read and before any event Pi wrote after it. A refusal throws with Pi's
+   * reason and counts nothing.
+   */
+  async send(text: string, origin: string, behavior: "steer" | "followUp", answers?: string): Promise<void> {
+    this.touch();
+    // One prompt at a time: Pi reads its input lines concurrently and asks
+    // whether a run is streaming before a prompt's asynchronous preflight, so
+    // a second prompt written inside that window is answered `success: true`,
+    // never run, and settles at once while the first runs. The next prompt is
+    // written once Pi has answered the one before; by then the run it started
+    // is streaming, and `streamingBehavior` says how the next one waits (Pi
+    // reads it only while a run streams).
+    // A stop drops what is still waiting to be written: it would run after
+    // the person stopped.
+    const stops = this.stops;
+    const answered = this.prompts.then(async () => {
+      if (this.stops !== stops) throw new Error("Not sent: the turn was stopped before Pi could take this message.");
+      await this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
+        if (!response.success) return;
+        this.pending += 1;
+        this.emit("agent_start", { origin, ...(answers ? { answers } : {}) });
+      });
+      await this.idleCheck();
+    });
+    this.prompts = answered.then(() => {}, () => {});
+    await answered;
+  }
+
+  /**
+   * Pi may take a prompt and start no run (an extension's command, an
+   * `input` handler that handles it), and then nothing settles. Asked after
+   * the prompt's answer: a run it started streams by then, and one that has
+   * already ended settled before the answer to this. Pi idle with a send not
+   * ended ends the turn.
+   */
+  private async idleCheck(): Promise<void> {
+    let state: Record<string, unknown> | null;
+    try {
+      state = record(await this.client.request({ type: "get_state" }));
+    } catch {
+      return;
+    }
+    if (state?.isStreaming === false && this.busy) this.settle();
+  }
+
+  /** Asks Pi to abort the turn in progress; says whether there was one. */
+  async stop(): Promise<boolean> {
+    this.stops += 1;
+    const working = this.busy;
+    if (working) this.stopping = true;
+    try {
+      await this.client.request({ type: "abort" }, ABORT_TIMEOUT_MS);
+      // Pi answers an abort once it is idle, after its settle. A turn still
+      // open here is one Pi is not running (it took a message and started no
+      // run): the stop ends it, as cancelled. An abort Pi refused or never
+      // answered ends nothing: Pi may still be running, and the stop fails.
+      if (this.busy) this.settle();
+    } finally {
+      // A stop still standing found nothing to end, and must not end the next turn.
+      this.stopping = false;
+    }
+    return working;
+  }
+
+  /** Pi went away: a turn in progress ends with the reason. */
+  ended(exit: PiExit): void {
+    if (!this.busy) return;
+    this.pending = 0;
+    this.stopping = false;
+    this.run = freshRun();
+    const how = exit.signal ? `signal ${exit.signal}` : `code ${exit.code}`;
+    this.emit("agent_error", { error: `Pi exited during the turn (${how})${exit.said ? `: ${exit.said}` : ""}` });
+  }
+
+  emit(type: string, data: Record<string, unknown>): void {
+    for (const handler of this.eventSubscriptions.get(type) ?? []) {
+      try { handler(data); } catch { /* a subscriber's problem */ }
+    }
+    this.publish(type, data);
+  }
+
+  /** A line of Pi's was over the bound and not read: the run's end says so. */
+  dropped(): void {
+    this.run.dropped += 1;
+  }
+
+  /** The agent says or does something: a turn is open, whatever was counted. */
+  private speaking(): void {
+    this.run.seen = true;
+    if (this.pending === 0) this.pending = 1;
+  }
+
+  /** One of Pi's events (docs/rpc.md, "Events"), read for what the record keeps. */
+  handle(event: RpcEvent): void {
+    const data = event.data;
+    switch (event.type) {
+      case "agent_start":
+        // A run's outcome is its last one's: a retry follows an error.
+        this.speaking();
+        this.run.error = null;
+        this.run.aborted = false;
+        return;
+      case "turn_end":
+        this.run.turns += 1;
+        return;
+      case "message_end": {
+        const message = record(data.message);
+        if (!message) return;
+        const cost = costOf(message);
+        this.run.cost += cost;
+        this.total += cost;
+        if (message.role !== "assistant") return;
+        this.speaking();
+        if (message.stopReason === "error") {
+          this.run.error = typeof message.errorMessage === "string" && message.errorMessage.trim() ? message.errorMessage : "the model answered with an error";
+        } else if (message.stopReason === "aborted") {
+          this.run.aborted = true;
+        }
+        const content = Array.isArray(message.content) ? message.content : [];
+        for (const block of content) {
+          const part = record(block);
+          if (part?.type === "text" && typeof part.text === "string" && part.text.trim()) {
+            this.emit("message_end", { text: part.text, subagent: false });
+          }
+        }
+        return;
+      }
+      case "tool_execution_start": {
+        this.speaking();
+        if (typeof data.toolName === "string" && typeof data.toolCallId === "string") {
+          this.emit("tool_execution_start", { toolName: data.toolName, toolUseId: data.toolCallId });
+        }
+        return;
+      }
+      case "tool_execution_end": {
+        this.speaking();
+        if (typeof data.toolCallId === "string") {
+          this.emit("tool_execution_end", { toolUseId: data.toolCallId, isError: data.isError === true });
+        }
+        return;
+      }
+      case "agent_settled":
+        this.settle();
+        return;
+      default:
+        return;
+    }
+  }
+
+  /** Pi has nothing left to do: every send it took has ended, as the last run did. */
+  private settle(): void {
+    const run = this.run;
+    const counted = this.pending > 0;
+    this.run = freshRun();
+    if (!counted && !run.seen) return;
+    this.pending = 0;
+    const spent = { costUsd: dollars(this.total), turnCostUsd: dollars(run.cost), turns: run.turns, queued: 0 };
+    if (this.stopping || run.aborted) {
+      this.stopping = false;
+      this.emit("agent_cancelled", spent);
+      return;
+    }
+    const unread = run.dropped > 0
+      ? `Pi wrote ${run.dropped} line${run.dropped === 1 ? "" : "s"} during the turn over the gateway's bound of ${BOUND}, not read: what ${run.dropped === 1 ? "it" : "they"} said (a tool's end, perhaps) is not known.`
+      : null;
+    if (run.error !== null || unread !== null) {
+      const error = [run.error, unread].filter((part): part is string => part !== null).join(" ");
+      this.emit("agent_end", { isError: true, subtype: "error", error, ...spent });
+      return;
+    }
+    this.emit("agent_end", { isError: false, subtype: "success", ...spent });
   }
 }

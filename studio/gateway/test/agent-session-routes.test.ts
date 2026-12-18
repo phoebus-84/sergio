@@ -4,14 +4,16 @@
 // No client could reach the agent through the gateway, and nothing of a
 // conversation was kept: the web studio's bar posts to /api/intent, which no
 // gateway mounts. These run a real gateway on a scratch library holding an
-// episode and a film with a scene and a shot, with the Claude backend given
-// a scripted query() as claude-manager.test.ts does, and hold every answer
-// to the schema @studio/contracts has for it.
+// episode and a film with a scene and a shot, on each backend: Claude given a
+// scripted query() as claude-manager.test.ts does, and Pi given a scripted
+// process that speaks Pi's RPC (support/scripted-pi.mjs, #206). Every answer
+// is held to the schema @studio/contracts has for it.
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { AGENT_SESSION_ROUTES, validateAgentSession, type AgentSessionDefinition } from "@studio/contracts/src/agent-session.mjs";
 import { AGENT_SESSION_PATH, episodePath } from "@studio/contracts/src/layout.mjs";
@@ -21,8 +23,11 @@ import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
-import { PI_NOT_WIRED, type SessionHandle } from "../src/rpc/process-manager.js";
-import type { GatewayEvent } from "../src/events/bus.js";
+import { PiProcessManager, type SessionHandle } from "../src/rpc/process-manager.js";
+import { MAX_PI_LINE_BYTES } from "../src/rpc/client.js";
+import { LEAST_PI_VERSION } from "../src/rpc/pi-choice.js";
+import type { AgentBackend, AgentSessionManager } from "../src/rpc/agent-sessions.js";
+import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 
 const CHANNEL = "open-source-atlas";
 const SERIES = "runtime-guides";
@@ -59,6 +64,8 @@ interface Script {
   interrupts: number;
   /** Let the turn in progress end. */
   release(): void;
+  /** A turn is held before its end. */
+  readonly held: boolean;
   /** Hold every turn before its end until released. */
   hold: boolean;
   /** Make the next session fail to start. */
@@ -82,6 +89,7 @@ function scriptedAgent(): Script {
     hold: false,
     failStart: null,
     release: () => gate?.open(),
+    get held() { return gate !== null; },
     fn: ({ prompt }) => {
       if (script.failStart) {
         const reason = script.failStart;
@@ -134,42 +142,132 @@ function scriptedAgent(): Script {
 
 // ── A gateway over the library ──────────────────────────────────────────────
 
-interface Running {
-  gateway: GatewayInstance;
-  request: (path: string, init?: { method?: string; body?: unknown }) => Promise<{ status: number; body: any }>;
-  events: GatewayEvent[];
-  stop: () => Promise<void>;
-}
-
 /**
  * The Claude backend, whose hand-over of a person's message throws while
  * `refuse` holds a reason: the session is there, and a turn may be open in it.
  */
 class RefusingManager extends ClaudeSessionManager {
-  /** The one the gateway made last. */
-  static made: RefusingManager | null = null;
   refuse: string | null = null;
-
-  constructor(...args: ConstructorParameters<typeof ClaudeSessionManager>) {
-    super(...args);
-    RefusingManager.made = this;
-  }
 
   override async session(episodeSlug: string): Promise<SessionHandle> {
     const handle = await super.session(episodeSlug);
-    const reason = this.refuse;
-    if (reason === null) return handle;
     return {
       ...handle,
       request: async (method, params) => {
-        if (method === "pva_steer") throw new Error(reason);
+        if (method === "pva_steer" && this.refuse !== null) throw new Error(this.refuse);
         return handle.request(method, params);
       },
     };
   }
 }
 
-async function gatewayOver(root: string, script: Script | null, make: typeof ClaudeSessionManager = ClaudeSessionManager): Promise<Running> {
+/** Waits until `ready()` holds, or fails saying what never came. */
+async function waitFor(ready: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if (ready()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`${what} never came`);
+}
+
+/** A scripted agent behind a backend: what the tests ask of either. */
+interface Agent {
+  backend: AgentBackend;
+  label: string;
+  /** Every turn's words, as the agent received them. */
+  received(): string[];
+  interrupts(): number;
+  /** Hold every turn before its end until released. */
+  setHold(hold: boolean): void;
+  /** Let the turn held end, once one is held. */
+  release(): Promise<void>;
+  releaseIfHeld(): void;
+  /** Make the next session fail to start, saying `reason`. */
+  failNextStart(reason: string): void;
+  /** Refuse to take a person's message while `reason` is set. */
+  refuse(reason: string | null): void;
+  make(libraryRoot: string, bus: EventBus): AgentSessionManager;
+  /** What the backend's session ids look like, its two tools' names, and its round trips in a turn. */
+  sessionId: RegExp;
+  tools: [string, string];
+  turns: number;
+}
+
+function claudeAgent(): Agent {
+  const script = scriptedAgent();
+  let manager: RefusingManager | null = null;
+  let refusing: string | null = null;
+  return {
+    backend: "claude",
+    label: "Claude",
+    received: () => script.received,
+    interrupts: () => script.interrupts,
+    setHold: (hold) => { script.hold = hold; },
+    release: async () => {
+      await waitFor(() => script.held, "a held turn");
+      script.release();
+    },
+    releaseIfHeld: () => script.release(),
+    failNextStart: (reason) => { script.failStart = reason; },
+    refuse: (reason) => {
+      refusing = reason;
+      if (manager) manager.refuse = reason;
+    },
+    make: (libraryRoot, bus) => {
+      manager = new RefusingManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: script.fn, env: { PATH: "/usr/bin" } });
+      manager.refuse = refusing;
+      return manager;
+    },
+    sessionId: /^claude-/,
+    tools: ["Read", "mcp__pva__pva_journal"],
+    turns: 3,
+  };
+}
+
+const SCRIPTED_PI = join(dirname(fileURLToPath(import.meta.url)), "support", "scripted-pi.mjs");
+
+/** Pi, as a process that speaks its RPC (support/scripted-pi.mjs), steered through files in `dir`. */
+function piAgent(): Agent & { dir: string; lines(name: string): Array<Record<string, unknown>> } {
+  const dir = mkdtempSync(join(tmpdir(), "agent-session-pi-"));
+  const command = join(dir, "pi");
+  writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${SCRIPTED_PI}" "${dir}" "$@"\n`, { mode: 0o755 });
+  const file = (name: string) => join(dir, name);
+  const lines = (name: string) => existsSync(file(name))
+    ? readFileSync(file(name), "utf-8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)
+    : [];
+  return {
+    backend: "pi",
+    label: "Pi",
+    dir,
+    lines,
+    received: () => lines("received.jsonl").map((line) => line.text as string),
+    interrupts: () => existsSync(file("aborts")) ? readFileSync(file("aborts"), "utf-8").trim().split("\n").length : 0,
+    setHold: (hold) => {
+      if (hold) writeFileSync(file("hold"), "");
+      else rmSync(file("hold"), { force: true });
+    },
+    release: async () => {
+      await waitFor(() => existsSync(file("holding")), "a held turn");
+      writeFileSync(file("release"), "");
+    },
+    releaseIfHeld: () => {
+      if (existsSync(file("holding"))) writeFileSync(file("release"), "");
+    },
+    failNextStart: (reason) => writeFileSync(file("fail-start"), reason),
+    refuse: (reason) => {
+      if (reason === null) rmSync(file("refuse"), { force: true });
+      else writeFileSync(file("refuse"), reason);
+    },
+    make: (libraryRoot, bus) => new PiProcessManager({ libraryRoot, bus, piCommand: command, agentExtension: "" }),
+    sessionId: /^pi-/,
+    tools: ["read", "pva_journal"],
+    turns: 2,
+  };
+}
+
+const AGENTS: Record<AgentBackend, () => Agent> = { claude: claudeAgent, pi: piAgent };
+
+async function gatewayOver(root: string, agent: Agent | ((libraryRoot: string, bus: EventBus) => AgentSessionManager)): Promise<Running> {
   const keys = mkdtempSync(join(tmpdir(), "agent-session-keys-"));
   const config = loadConfig();
   config.port = 0;
@@ -179,9 +277,8 @@ async function gatewayOver(root: string, script: Script | null, make: typeof Cla
   config.libraryRoots = [root];
   config.logging.level = "error";
   const token = resolveToken(config.token);
-  const gateway = await createGateway(config, token, undefined, script
-    ? { agent: ({ libraryRoot, bus }) => new make({ libraryRoot, bus, repoRoot: "/repo", queryFn: script.fn, env: { PATH: "/usr/bin" } }) }
-    : undefined);
+  const make = typeof agent === "function" ? agent : agent.make;
+  const gateway = await createGateway(config, token, undefined, { agent: ({ libraryRoot, bus }) => make(libraryRoot, bus) });
   const base = await gateway.start();
   const events: GatewayEvent[] = [];
   gateway.events.bus.subscribe({ send: (e) => events.push(e), close: () => {}, isAlive: () => true });
@@ -238,6 +335,15 @@ async function until(running: Running, unit: string, state: AgentSessionPage["st
   throw new Error(`${unit} never became ${state}`);
 }
 
+/** Waits until the gateway has chosen its Pi: health says it, the agent's part no longer `unknown`. */
+async function piChosen(running: Running): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if ((await running.request("/health")).body.pi.status !== "unknown") return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("the gateway never chose its Pi");
+}
+
 const shape = (entries: AgentEntry[]) => entries.map((entry) => {
   switch (entry.kind) {
     case "person": return `person:${entry.text}`;
@@ -251,15 +357,15 @@ const shape = (entries: AgentEntry[]) => entries.map((entry) => {
 
 // ── The tests ───────────────────────────────────────────────────────────────
 
-describe("a unit's session with the agent, on the Claude backend", () => {
+for (const backend of ["claude", "pi"] as const) describe(`a unit's session with the agent, on the ${backend === "pi" ? "Pi" : "Claude"} backend`, () => {
   let root: string;
-  let script: Script;
+  let agent: Agent;
   let running: Running;
 
   beforeAll(async () => {
     root = library();
-    script = scriptedAgent();
-    running = await gatewayOver(root, script);
+    agent = AGENTS[backend]();
+    running = await gatewayOver(root, agent);
   });
 
   afterAll(async () => {
@@ -268,15 +374,15 @@ describe("a unit's session with the agent, on the Claude backend", () => {
   });
 
   afterEach(() => {
-    script.hold = false;
-    script.release();
+    agent.setHold(false);
+    agent.releaseIfHeld();
   });
 
   it("can be read (it answered 404 before #188)", async () => {
     const page = await read(running, EPISODE_UNIT);
     expect(page).toEqual({
       unit: { channel: CHANNEL, series: SERIES, episode: EPISODE, level: "episode" },
-      agent: { backend: "claude", label: "Claude", unavailable: null },
+      agent: { backend, label: agent.label, unavailable: null },
       state: "none",
       session: null,
       entries: [],
@@ -287,7 +393,7 @@ describe("a unit's session with the agent, on the Claude backend", () => {
   it("says on every unit's page that the agent takes messages, before anything is written (#213)", async () => {
     for (const unit of [EPISODE_UNIT, unitPath(FILM, "_", "_"), unitPath(FILM, SCENE, "_"), unitPath(FILM, SCENE, SHOT)]) {
       const page = await read(running, unit);
-      expect(page.agent, unit).toEqual({ backend: "claude", label: "Claude", unavailable: null });
+      expect(page.agent, unit).toEqual({ backend, label: agent.label, unavailable: null });
     }
   });
 
@@ -299,7 +405,7 @@ describe("a unit's session with the agent, on the Claude backend", () => {
   ] as const) {
     it(`records a message to the agent about ${level === "episode" ? "an episode" : `a ${level}`}, what it said and did, in order, working and then idle, in the ${level}'s own folder`, async () => {
       const unit = unitPath(channel, series, episode);
-      script.hold = true;
+      agent.setHold(true);
       const sent = await running.request(`${unit}/messages`, { method: "POST", body: { text: `Tighten the ${level}.`, references: [{ path: "artifacts/cut.json" }] } });
       expect(sent.status, JSON.stringify(sent.body)).toBe(202);
       holds(ROUTE.message, sent.body);
@@ -308,17 +414,17 @@ describe("a unit's session with the agent, on the Claude backend", () => {
 
       const working = await until(running, unit, "working");
       expect(working.unit).toEqual({ channel, series, episode, level });
-      expect(working.session).toMatchObject({ sessionId: expect.stringMatching(/^claude-/) });
-      script.release();
+      expect(working.session).toMatchObject({ sessionId: expect.stringMatching(agent.sessionId) });
+      await agent.release();
       const idle = await until(running, unit, "idle");
 
-      const turn = script.received.length;
+      const turn = agent.received().length;
       expect(shape(idle.entries)).toEqual([
         `person:Tighten the ${level}.`,
         "turn-start:message",
         `agent:On it (${turn}).`,
-        "tool:Read",
-        "tool:mcp__pva__pva_journal",
+        `tool:${agent.tools[0]}`,
+        `tool:${agent.tools[1]}`,
         "tool-end:ok",
         "tool-end:failed",
         `agent:Done (${turn}).`,
@@ -327,14 +433,14 @@ describe("a unit's session with the agent, on the Claude backend", () => {
       expect(idle.entries[0]).toEqual(sent.body.entry);
       expect(idle.entries[1]).toMatchObject({ kind: "turn-start", origin: "message", answers: sent.body.entry.id });
       // The unit's session is new: its running total is this turn's own cost (#214).
-      expect(idle.entries.at(-1)).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01 * turn, turnCostUsd: 0.01 * turn, turns: 3 });
+      expect(idle.entries.at(-1)).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01 * turn, turnCostUsd: 0.01 * turn, turns: agent.turns });
       const ids = idle.entries.map((entry) => entry.id);
       expect([...ids].sort()).toEqual(ids);
 
       // What the agent was told names the unit in the domain's words, and what the message is about.
       const words = { episode: `episode ${CHANNEL}/${SERIES}/${EPISODE}`, film: `film ${FILM}`, scene: `scene ${FILM}/${SCENE}`, shot: `shot ${FILM}/${SCENE}/${SHOT}` }[level];
-      expect(script.received.at(-1)).toMatch(new RegExp(`^Operator guidance for ${words.replace(/[/]/g, "\\/")}:\\n\\nTighten the ${level}\\.`));
-      expect(script.received.at(-1)).toMatch(/artifacts\/cut\.json/);
+      expect(agent.received().at(-1)).toMatch(new RegExp(`^Operator guidance for ${words.replace(/[/]/g, "\\/")}:\\n\\nTighten the ${level}\\.`));
+      expect(agent.received().at(-1)).toMatch(/artifacts\/cut\.json/);
 
       // The record is the unit's own: in its folder, the shot's in the shot's.
       const folder = episodePath(root, channel, series, episode);
@@ -436,15 +542,15 @@ describe("a unit's session with the agent, on the Claude backend", () => {
     holds(ROUTE.stop, none.body);
     expect(none.body).toEqual({ stopped: false });
 
-    script.hold = true;
+    agent.setHold(true);
     expect((await running.request(`${scene}/messages`, { method: "POST", body: { text: "Take your time." } })).status).toBe(202);
     await until(running, scene, "working");
-    const interrupts = script.interrupts;
+    const interrupts = agent.interrupts();
     const stopped = await running.request(`${scene}/stop`, { method: "POST" });
     expect(stopped.status).toBe(200);
     holds(ROUTE.stop, stopped.body);
     expect(stopped.body).toEqual({ stopped: true });
-    expect(script.interrupts).toBe(interrupts + 1);
+    expect(agent.interrupts()).toBe(interrupts + 1);
 
     const page = await until(running, scene, "idle");
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -459,12 +565,12 @@ describe("a unit's session with the agent, on the Claude backend", () => {
   it("records a failed turn after the message when the agent's session cannot start, and says so", async () => {
     const film = unitPath(FILM, "_", "_");
     await running.request(`/api/pi/stop`, { method: "POST", body: { episode: `${FILM}/_/_` } });
-    script.failStart = "no credentials for Claude";
+    agent.failNextStart(`no credentials for ${agent.label}`);
     const sent = await running.request(`${film}/messages`, { method: "POST", body: { text: "Are you there?" } });
     expect(sent.status, JSON.stringify(sent.body)).toBe(502);
     holds(ROUTE.message, sent.body);
     expect(sent.body.handedOver).toBe(false);
-    expect(sent.body.failure).toMatchObject({ kind: "turn-end", outcome: "failed", answers: sent.body.entry.id, error: expect.stringMatching(/no credentials for Claude/) });
+    expect(sent.body.failure).toMatchObject({ kind: "turn-end", outcome: "failed", answers: sent.body.entry.id, error: expect.stringMatching(new RegExp(`no credentials for ${agent.label}`)) });
 
     const page = await read(running, film, "?limit=2");
     expect(page.entries).toEqual([sent.body.entry, sent.body.failure]);
@@ -501,25 +607,54 @@ describe("a unit's session with the agent, on the Claude backend", () => {
     expect(existsSync(join(root, FILM, "scenes", "099-nowhere"))).toBe(false);
   });
 
-  it("starts a turn for review activity, recorded as such, with no message of a person's", async () => {
-    const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Ready for review." } });
-    expect(sent.status).toBe(202);
-    await until(running, EPISODE_UNIT, "idle");
-    const reviewed = await running.request(`/api/channels/${CHANNEL}/series/${SERIES}/episodes/${EPISODE}/reviews`, { method: "POST", body: { anchor: "scene-2", body: "Too long." } });
-    expect(reviewed.status).toBe(201);
-    let entries: AgentEntry[] = [];
-    for (let i = 0; i < 200; i++) {
-      entries = (await read(running, EPISODE_UNIT, `?after=${sent.body.entry.id}&limit=200`)).entries;
-      if (entries.filter((entry) => entry.kind === "turn-end").length === 2) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    const review = entries.slice(entries.findIndex((entry) => entry.kind === "turn-start" && entry.origin === "review"));
-    expect(review[0]).toEqual(expect.objectContaining({ kind: "turn-start", origin: "review" }));
-    expect(review[0]).not.toHaveProperty("answers");
-    expect(review.some((entry) => entry.kind === "person")).toBe(false);
-    expect(shape(review).at(-1)).toBe("turn-end:done");
-    expect(script.received.at(-1)).toMatch(/New review thread on "scene-2"/);
-  });
+  if (backend === "claude") {
+    it("starts a turn for review activity, recorded as such, with no message of a person's", async () => {
+      const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Ready for review." } });
+      expect(sent.status).toBe(202);
+      await until(running, EPISODE_UNIT, "idle");
+      const reviewed = await running.request(`/api/channels/${CHANNEL}/series/${SERIES}/episodes/${EPISODE}/reviews`, { method: "POST", body: { anchor: "scene-2", body: "Too long." } });
+      expect(reviewed.status).toBe(201);
+      let entries: AgentEntry[] = [];
+      for (let i = 0; i < 200; i++) {
+        entries = (await read(running, EPISODE_UNIT, `?after=${sent.body.entry.id}&limit=200`)).entries;
+        if (entries.filter((entry) => entry.kind === "turn-end").length === 2) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const review = entries.slice(entries.findIndex((entry) => entry.kind === "turn-start" && entry.origin === "review"));
+      expect(review[0]).toEqual(expect.objectContaining({ kind: "turn-start", origin: "review" }));
+      expect(review[0]).not.toHaveProperty("answers");
+      expect(review.some((entry) => entry.kind === "person")).toBe(false);
+      expect(shape(review).at(-1)).toBe("turn-end:done");
+      expect(agent.received().at(-1)).toMatch(/New review thread on "scene-2"/);
+    });
+  } else {
+    // Under Pi the studio extension hears review activity over the gateway's
+    // WebSocket and starts the turn itself (studio/agent/src/rpc-hardening.ts);
+    // the gateway asking too would ask the agent twice.
+    it("leaves review activity to Pi's extension, and records the turn Pi starts on its own, with no start of the gateway's", async () => {
+      const pi = agent as ReturnType<typeof piAgent>;
+      const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Ready for review." } });
+      expect(sent.status).toBe(202);
+      await until(running, EPISODE_UNIT, "idle");
+      const prompts = pi.lines("commands.jsonl").filter((command) => command.type === "prompt").length;
+      const reviewed = await running.request(`/api/channels/${CHANNEL}/series/${SERIES}/episodes/${EPISODE}/reviews`, { method: "POST", body: { anchor: "scene-2", body: "Too long." } });
+      expect(reviewed.status).toBe(201);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(pi.lines("commands.jsonl").filter((command) => command.type === "prompt")).toHaveLength(prompts);
+
+      writeFileSync(join(pi.dir, "self-turn"), JSON.stringify({ unit: join(CHANNEL, "series", SERIES, "episodes", EPISODE), text: "New review activity just arrived: New review thread on \"scene-2\"." }));
+      let entries: AgentEntry[] = [];
+      for (let i = 0; i < 200; i++) {
+        entries = (await read(running, EPISODE_UNIT, `?after=${sent.body.entry.id}&limit=200`)).entries;
+        if (entries.filter((entry) => entry.kind === "turn-end").length === 2) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const own = entries.slice(entries.findIndex((entry) => entry.kind === "turn-end") + 1);
+      const n = agent.received().length;
+      expect(shape(own)).toEqual([`agent:On it (${n}).`, `tool:${agent.tools[0]}`, `tool:${agent.tools[1]}`, "tool-end:ok", "tool-end:failed", `agent:Done (${n}).`, "turn-end:done"]);
+      expect(agent.received().at(-1)).toMatch(/New review thread on "scene-2"/);
+    });
+  }
 
   it("does not list the record among the unit's files, and keeps no tool's input or output in it", async () => {
     const listing = await running.request(`/api/channels/${CHANNEL}/series/${SERIES}/episodes/${EPISODE}/files?recursive=true&showIgnored=true`);
@@ -555,7 +690,7 @@ describe("a unit's session with the agent, on the Claude backend", () => {
   it("is read the same by a second gateway on the same library: what was said is there after a restart", async () => {
     const units = [unitPath(CHANNEL, SERIES, EPISODE), unitPath(FILM, "_", "_"), unitPath(FILM, SCENE, "_"), unitPath(FILM, SCENE, SHOT)];
     const first = await Promise.all(units.map((unit) => read(running, unit, "?limit=200")));
-    const second = await gatewayOver(root, scriptedAgent());
+    const second = await gatewayOver(root, AGENTS[backend]());
     try {
       const again = await Promise.all(units.map((unit) => read(second, unit, "?limit=200")));
       for (const [i, page] of again.entries()) {
@@ -579,7 +714,7 @@ describe("a unit's session with the agent, on the Claude backend", () => {
       lines.push(JSON.stringify({ id: `01M9FPAF80${random(i)}`, at: "2026-12-10T10:00:00.000Z", kind: "agent", text: `Line ${i} of a long session. `.repeat(6), subagent: false }));
     }
     writeFileSync(file, `${lines.join("\n")}\n`);
-    const second = await gatewayOver(root, scriptedAgent());
+    const second = await gatewayOver(root, AGENTS[backend]());
     try {
       let started = performance.now();
       const page = await read(second, film);
@@ -599,22 +734,20 @@ describe("a unit's session with the agent, on the Claude backend", () => {
   });
 });
 
-describe("a message the agent did not take, while a turn is in progress (#217)", () => {
+for (const backend of ["claude", "pi"] as const) describe(`a message the agent did not take, while a turn is in progress (#217), on the ${backend === "pi" ? "Pi" : "Claude"} backend`, () => {
   let root: string;
-  let script: Script;
+  let agent: Agent;
   let running: Running;
-  let manager: RefusingManager;
 
   beforeAll(async () => {
     root = library();
-    script = scriptedAgent();
-    running = await gatewayOver(root, script, RefusingManager);
-    manager = RefusingManager.made!;
+    agent = AGENTS[backend]();
+    running = await gatewayOver(root, agent);
   });
 
   afterAll(async () => {
-    script.hold = false;
-    script.release();
+    agent.setHold(false);
+    agent.releaseIfHeld();
     await running.stop();
     rmSync(root, { recursive: true, force: true });
   });
@@ -641,14 +774,14 @@ describe("a message the agent did not take, while a turn is in progress (#217)",
   }
 
   it("reads as one turn that began with the first message and ended as the agent ended it, and one message not taken", async () => {
-    script.hold = true;
+    agent.setHold(true);
     const first = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Make the opening shorter." } });
     expect(first.status, JSON.stringify(first.body)).toBe(202);
     await until(running, EPISODE_UNIT, "working");
 
-    manager.refuse = "the session's queue refused it";
+    agent.refuse("the session's queue refused it");
     const second = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "And the ending too." } });
-    manager.refuse = null;
+    agent.refuse(null);
     expect(second.status, JSON.stringify(second.body)).toBe(502);
     holds(ROUTE.message, second.body);
     expect(second.body.failure).toMatchObject({ kind: "turn-end", outcome: "failed", answers: second.body.entry.id, error: expect.stringMatching(/did not take the message: the session's queue refused it/) });
@@ -658,7 +791,7 @@ describe("a message the agent did not take, while a turn is in progress (#217)",
     expect(during.turns).toEqual([{ answers: first.body.entry.id, end: null }]);
     expect(during.notTaken.get(second.body.entry.id)).toEqual(second.body.failure);
 
-    script.release();
+    await agent.release();
     await until(running, EPISODE_UNIT, "idle");
     let entries: AgentEntry[] = [];
     for (let i = 0; i < 200 && turnsOf(entries).turns[0]?.end == null; i++) {
@@ -670,8 +803,8 @@ describe("a message the agent did not take, while a turn is in progress (#217)",
       "person:Make the opening shorter.",
       "turn-start:message",
       "agent:On it (1).",
-      "tool:Read",
-      "tool:mcp__pva__pva_journal",
+      `tool:${agent.tools[0]}`,
+      `tool:${agent.tools[1]}`,
       "tool-end:ok",
       "tool-end:failed",
       "agent:Done (1).",
@@ -681,54 +814,107 @@ describe("a message the agent did not take, while a turn is in progress (#217)",
     ]);
     const after = turnsOf(entries);
     expect(after.turns).toEqual([{ answers: first.body.entry.id, end: entries.at(-1) }]);
-    expect(after.turns[0]!.end).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01, turns: 3 });
+    expect(after.turns[0]!.end).toMatchObject({ kind: "turn-end", outcome: "done", costUsd: 0.01, turns: agent.turns });
     expect([...after.notTaken.keys()]).toEqual([second.body.entry.id]);
     // The message not taken has no turn of its own, and the agent was never told it.
     expect(entries.filter((entry) => entry.kind === "turn-start")).toHaveLength(1);
-    expect(script.received).toHaveLength(1);
+    expect(agent.received()).toHaveLength(1);
   });
 });
 
-describe("a unit's session with the agent, on the Pi backend", () => {
+/** Claude, said to be one the gateway cannot converse with: what a backend that is not wired gets. */
+class UnwiredManager extends ClaudeSessionManager {
+  override readonly unavailable = "This agent cannot take messages or be stopped from here. To talk to it, start the gateway with another backend.";
+}
+
+describe("the agent's health", () => {
   let root: string;
+  beforeAll(() => { root = library(); });
+  afterAll(() => { rmSync(root, { recursive: true, force: true }); });
+  const health = async (running: Running) => (await running.request("/health")).body.pi as { status: string; detail: string };
+
+  it("is, on Claude, what it was before Pi was driven: not wired until /api/pi/start, then connected with its sessions", async () => {
+    const running = await gatewayOver(root, claudeAgent());
+    try {
+      expect(await health(running)).toMatchObject({ status: "unknown", detail: "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude." });
+      expect((await running.request("/api/pi/start", { method: "POST", body: { episode: `${CHANNEL}/${SERIES}/${EPISODE}` } })).status).toBe(200);
+      expect(await health(running)).toMatchObject({ status: "ready", detail: "Claude agent connected (1 session)" });
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("says, on Pi, which Pi and its version, and its live sessions", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    try {
+      await piChosen(running);
+      expect(await health(running)).toEqual(expect.objectContaining({ status: "ready", detail: `Pi 0.84.2 (${join(pi.dir, "pi")}): 0 live sessions` }));
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello." } })).status).toBe(202);
+      expect((await health(running)).detail).toMatch(/: 1 live session$/);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("is down, on Pi, when no Pi can be used, saying why", async () => {
+    const pi = piAgent();
+    writeFileSync(join(pi.dir, "version"), "0.79.0");
+    const running = await gatewayOver(root, pi);
+    try {
+      await piChosen(running);
+      const said = await health(running);
+      expect(said.status).toBe("down");
+      expect(said.detail).toMatch(/\(0\.79\.0\); the gateway needs Pi/);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("is down, on Pi, after a session failed to start, saying why, and ready again once one starts", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    try {
+      pi.failNextStart("No models available.");
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } })).status).toBe(502);
+      const said = await health(running);
+      expect(said.status).toBe("down");
+      expect(said.detail).toMatch(/^The last Pi session did not start: Pi did not start: .*No models available\./);
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Again." } })).status).toBe(202);
+      expect((await health(running)).status).toBe("ready");
+    } finally {
+      await running.stop();
+    }
+  });
+});
+
+describe("a unit's session with an agent the gateway cannot converse with", () => {
+  let root: string;
+  let script: Script;
   let running: Running;
-  let spawned: string;
-  const saved = process.env.AVG_PI_COMMAND;
 
   beforeAll(async () => {
     root = library();
-    // Pi stands in as a script that counts how often it is started.
-    const bin = mkdtempSync(join(tmpdir(), "agent-session-pi-"));
-    spawned = join(bin, "started");
-    const pi = join(bin, "pi");
-    writeFileSync(pi, `#!/bin/sh\necho started >> "${spawned}"\nsleep 30\n`, { mode: 0o755 });
-    process.env.AVG_PI_COMMAND = pi;
-    delete process.env.AVG_AGENT_BACKEND;
-    running = await gatewayOver(root, null);
+    script = scriptedAgent();
+    running = await gatewayOver(root, (libraryRoot, bus) => new UnwiredManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: script.fn, env: { PATH: "/usr/bin" } }));
     // What an earlier session left in the record is still served.
     const file = join(root, CHANNEL, "series", SERIES, "episodes", EPISODE, AGENT_SESSION_PATH);
-    writeFileSync(file, `${JSON.stringify({ id: "01M9FPAF800000000000000000", at: "2026-12-10T10:00:00.000Z", kind: "person", text: "Said to Claude, yesterday.", references: [] })}\n`);
+    writeFileSync(file, `${JSON.stringify({ id: "01M9FPAF800000000000000000", at: "2026-12-10T10:00:00.000Z", kind: "person", text: "Said yesterday.", references: [] })}\n`);
   });
 
   afterAll(async () => {
     await running.stop();
-    if (saved === undefined) delete process.env.AVG_PI_COMMAND;
-    else process.env.AVG_PI_COMMAND = saved;
     rmSync(root, { recursive: true, force: true });
   });
 
-  it("reads the record with no live session, and refuses the message and the stop as not wired, starting nothing", async () => {
+  it("reads the record with no live session, and refuses the message and the stop in the page's words, starting nothing", async () => {
     const page = await read(running, EPISODE_UNIT);
-    expect(page.agent).toEqual({ backend: "pi", label: "Pi", unavailable: PI_NOT_WIRED });
-    // A sentence a person reads: what cannot be done, and what to do instead; no tracker's id.
-    expect(page.agent.unavailable).toMatch(/^Pi cannot take messages or be stopped from here yet\./);
-    expect(page.agent.unavailable).toMatch(/AVG_AGENT_BACKEND=claude/);
-    expect(page.agent.unavailable).not.toMatch(/vsg-|RPC/);
+    expect(page.agent).toEqual({ backend: "claude", label: "Claude", unavailable: expect.stringMatching(/^This agent cannot take messages/) });
     expect(page.state).toBe("none");
     expect(page.session).toBeNull();
-    expect(shape(page.entries)).toEqual(["person:Said to Claude, yesterday."]);
+    expect(shape(page.entries)).toEqual(["person:Said yesterday."]);
 
-    for (const [path, body] of [["messages", { text: "Hello, Pi." }], ["stop", undefined]] as const) {
+    for (const [path, body] of [["messages", { text: "Hello." }], ["stop", undefined]] as const) {
       const answer = await running.request(`${EPISODE_UNIT}/${path}`, { method: "POST", body });
       expect(answer.status, path).toBe(503);
       refused(answer.body, "AGENT_NOT_WIRED");
@@ -737,7 +923,209 @@ describe("a unit's session with the agent, on the Pi backend", () => {
     }
     expect((await read(running, EPISODE_UNIT)).entries).toEqual(page.entries);
     expect((await running.request("/api/pi/sessions")).body).toEqual({ sessions: [] });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(existsSync(spawned)).toBe(false);
+    expect(script.starts).toBe(0);
+  });
+});
+
+// What only Pi does: its process, its RPC, and an extension's dialogs (#206).
+describe("a unit's session with Pi, over its RPC", () => {
+  let root: string;
+
+  beforeAll(() => {
+    root = library();
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("starts no Pi older than the least it can drive, and says which it found on the page and in the refusal", async () => {
+    const pi = piAgent();
+    writeFileSync(join(pi.dir, "version"), "0.79.0");
+    const running = await gatewayOver(root, pi);
+    try {
+      await piChosen(running);
+      const page = await read(running, EPISODE_UNIT);
+      expect(page.agent.unavailable).toMatch(new RegExp(`\\(0\\.79\\.0\\); the gateway needs Pi ${LEAST_PI_VERSION.replace(/\./g, "\\.")} or later`));
+      const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } });
+      expect(sent.status).toBe(503);
+      refused(sent.body, "AGENT_NOT_WIRED");
+      expect(sent.body.message).toBe(page.agent.unavailable);
+      expect(pi.lines("commands.jsonl")).toEqual([]);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("speaks Pi's RPC: a prompt with how it waits while a turn runs, an abort for a stop, and no pva_* method", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    try {
+      pi.setHold(true);
+      const first = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Shorter." } });
+      expect(first.status, JSON.stringify(first.body)).toBe(202);
+      await until(running, EPISODE_UNIT, "working");
+      const second = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "And brighter." } });
+      expect(second.status, JSON.stringify(second.body)).toBe(202);
+      expect((await running.request(`${EPISODE_UNIT}/stop`, { method: "POST" })).body).toEqual({ stopped: true });
+
+      const commands = pi.lines("commands.jsonl");
+      expect(commands.map((command) => command.type)).toEqual(["get_state", "prompt", "get_state", "prompt", "get_state", "abort"]);
+      for (const command of commands) {
+        expect(command).toHaveProperty("id");
+        expect(command).not.toHaveProperty("method");
+        expect(command).not.toHaveProperty("params");
+      }
+      const [a, b] = commands.filter((command) => command.type === "prompt");
+      expect(a).toMatchObject({ message: expect.stringMatching(/^Operator guidance for episode .*:\n\nShorter\.$/), streamingBehavior: "steer" });
+      expect(b).toMatchObject({ message: expect.stringMatching(/And brighter\.$/), streamingBehavior: "steer" });
+
+      const page = await until(running, EPISODE_UNIT, "idle");
+      // Both messages were the one turn Pi stopped: one start each, one end.
+      const turn = page.entries.slice(page.entries.findIndex((entry) => entry.kind === "person"));
+      expect(turn.filter((entry) => entry.kind === "turn-start")).toHaveLength(2);
+      expect(shape(turn.filter((entry) => entry.kind === "turn-end"))).toEqual(["turn-end:stopped"]);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("asks for new work after the turn in progress, not into it", async () => {
+    const pi = piAgent();
+    const manager = pi.make(root, new EventBus());
+    try {
+      const session = await manager.session(`${CHANNEL}/${SERIES}/${EPISODE}`);
+      await session.request("pva_run_pipeline", { prompt: "A tour of the runtime." });
+      await session.request("pva_plan_rerun", { mode: "from-stage", stageIds: ["script"] });
+      await session.request("pva_follow_up", { response: "Yes.", threadId: "t-1" });
+      const prompts = pi.lines("commands.jsonl").filter((command) => command.type === "prompt");
+      expect(prompts.map((command) => command.streamingBehavior)).toEqual(["followUp", "followUp", "steer"]);
+      await expect(session.request("pva_unknown", {})).rejects.toThrow(/takes no "pva_unknown" request/);
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it("writes a session's next prompt only once Pi has answered the one before, so that none falls in Pi's preflight", async () => {
+    const pi = piAgent();
+    writeFileSync(join(pi.dir, "preflight"), "100");
+    pi.setHold(true);
+    const bus = new EventBus();
+    const published: GatewayEvent[] = [];
+    bus.subscribe({ send: (e) => published.push(e), close: () => {}, isAlive: () => true });
+    const manager = pi.make(root, bus);
+    const unit = `${CHANNEL}/${SERIES}/${EPISODE}`;
+    try {
+      const session = await manager.session(unit);
+      await Promise.all([
+        session.request("pva_follow_up", { response: "Shorter.", threadId: "t-1" }),
+        session.request("pva_follow_up", { response: "And brighter.", threadId: "t-1" }),
+      ]);
+      // Each prompt is followed by a question of Pi's state, which tells a prompt taken without a run.
+      expect(pi.lines("wire.jsonl")).toEqual([
+        "in:get_state", "out:get_state",
+        "in:prompt", "out:prompt", "in:get_state", "out:get_state",
+        "in:prompt", "out:prompt", "in:get_state", "out:get_state",
+      ]);
+      expect(existsSync(join(pi.dir, "swallowed"))).toBe(false);
+      expect(manager.peek(unit)?.working).toBe(true);
+      expect(published.filter((e) => e.type === "agent_end" || e.type === "agent_cancelled")).toEqual([]);
+      pi.setHold(false);
+      await pi.release();
+      await waitFor(() => manager.peek(unit)?.working === false, "the turn's end");
+      expect(pi.lines("received.jsonl").map((line) => line.via)).toEqual(["prompt", "steer"]);
+      expect(published.filter((e) => e.type === "agent_end")).toHaveLength(1);
+    } finally {
+      await manager.stop();
+    }
+  });
+
+  it("reads a tool's end that carries a picture, and ends as failed, saying so, a turn during which a line over the bound was not read", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    const lastTurn = (page: AgentSessionPage) => page.entries.slice(page.entries.findLastIndex((entry) => entry.kind === "person"));
+    try {
+      writeFileSync(join(pi.dir, "picture"), String(4 * 1024 * 1024));
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "A picture." } })).status).toBe(202);
+      const pictured = lastTurn(await until(running, EPISODE_UNIT, "idle"));
+      expect(shape(pictured).filter((entry) => /^(tool-end|turn-end)/.test(entry!))).toEqual(["tool-end:ok", "tool-end:failed", "turn-end:done"]);
+
+      writeFileSync(join(pi.dir, "picture"), String(MAX_PI_LINE_BYTES + 1));
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "A bigger one." } })).status).toBe(202);
+      const over = lastTurn(await until(running, EPISODE_UNIT, "idle"));
+      expect(over.at(-1)).toMatchObject({ kind: "turn-end", outcome: "failed", error: expect.stringMatching(/1 line .*over the gateway's bound of 16 MiB.*not read/) });
+      expect(running.events.some((event) => event.type === "pi-stderr" && /Pi wrote a line of \d+ bytes, over the gateway's bound of 16 MiB/.test(String(event.data.line)))).toBe(true);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("ends the turn of a message Pi takes without a run (an extension's command), so that the session is not left working", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    try {
+      writeFileSync(join(pi.dir, "handled"), "");
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "/an-extension-command" } })).status).toBe(202);
+      const page = await read(running, EPISODE_UNIT);
+      expect(page.state).toBe("idle");
+      const turn = page.entries.slice(page.entries.findLastIndex((entry) => entry.kind === "person"));
+      expect(shape(turn).slice(1)).toEqual(["turn-start:message", "turn-end:done"]);
+      expect(pi.received()).toEqual([]);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("refuses an extension's dialog during a turn, so that Pi does not wait for a person who is not there", async () => {
+    const pi = piAgent();
+    writeFileSync(join(pi.dir, "dialog"), "");
+    const running = await gatewayOver(root, pi);
+    try {
+      const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Are you there?" } });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+      const page = await until(running, EPISODE_UNIT, "idle");
+      expect(pi.lines("ui-answers.jsonl")).toEqual([{ type: "extension_ui_response", id: "dialog-1", cancelled: true }]);
+      expect(pi.received().at(-1)).toMatch(/Are you there\?$/);
+      expect(shape(page.entries).at(-1)).toBe("turn-end:done");
+      expect(running.events.some((event) => event.type === "pi-stderr" && /Allow the scripted extension\?.*refused/.test(String(event.data.line)))).toBe(true);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("ends the turn in progress as failed, with what Pi said, when Pi exits during it", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    const unit = unitPath(FILM, SCENE, SHOT);
+    try {
+      pi.setHold(true);
+      expect((await running.request(`${unit}/messages`, { method: "POST", body: { text: "Take your time." } })).status).toBe(202);
+      await until(running, unit, "working");
+      await waitFor(() => existsSync(join(pi.dir, "holding")), "a held turn");
+      writeFileSync(join(pi.dir, "die"), "out of memory");
+      const page = await until(running, unit, "none");
+      let last = page.entries.at(-1);
+      for (let i = 0; i < 100 && last?.kind !== "turn-end"; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        last = (await read(running, unit, "?limit=200")).entries.at(-1);
+      }
+      expect(last).toMatchObject({ kind: "turn-end", outcome: "failed", error: expect.stringMatching(/Pi exited during the turn \(code 2\): out of memory/) });
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("says why Pi did not start, from what it wrote on stderr, and keeps no session", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    try {
+      pi.failNextStart("No models available.");
+      const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } });
+      expect(sent.status).toBe(502);
+      expect(sent.body.failure.error).toMatch(/^Pi did not take the message: Pi did not start: .*No models available\./);
+      expect((await read(running, EPISODE_UNIT)).state).toBe("none");
+    } finally {
+      await running.stop();
+    }
   });
 });

@@ -24,16 +24,20 @@
   {"name":"a finished render with no frame rate","definition":"RenderCompleted","base":0,"code":"exclusiveMinimum","patch":[{"op":"replace","path":"/data/fps","value":0}]},
   {"name":"a review message by an author there is not","definition":"MessageAdded","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/author","value":"guest"}]},
   {"name":"a session entry of a kind the record does not keep","definition":"SessionEntry","base":0,"code":"oneOf","patch":[{"op":"replace","path":"/data/entry/kind","value":"thinking"}]},
-  {"name":"a Claude event that says a tool's input","definition":"ClaudeToolStarted","base":0,"code":"additionalProperties","patch":[{"op":"add","path":"/data/input","value":{"file":"x"}}]},
-  {"name":"a Pi event that says it is Claude's","definition":"PiEvent","base":0,"code":"not","patch":[{"op":"add","path":"/data/backend","value":"claude"}]},
+  {"name":"a Claude event that says a tool's input","definition":"AgentToolStarted","base":0,"code":"additionalProperties","patch":[{"op":"add","path":"/data/input","value":{"file":"x"}}]},
   {"name":"a Pi process in a state there is not","definition":"PiStateChanged","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/state","value":"asleep"}]},
   {"name":"a kind the gateway does not publish","definition":"Connected","base":0,"code":"unknown-event","patch":[{"op":"replace","path":"/type","value":"disconnected"}]},
   {"name":"a request to show what the browser cannot","definition":"UiRequest","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/action","value":"play-sound"}]}
 ,
   {"name":"an answer that says neither approved nor rejected","definition":"ReviewAnswered","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/decision","value":"requested"}]},
   {"name":"a request that names no unit","definition":"ReviewRequested","base":0,"code":"required","patch":[{"op":"remove","path":"/data/unit"}]},
-  {"name":"a turn's own cost below nothing","definition":"ClaudeTurnEnded","base":0,"code":"minimum","patch":[{"op":"replace","path":"/data/turnCostUsd","value":-0.01}]},
+  {"name":"a turn's own cost below nothing","definition":"AgentTurnEnded","base":0,"code":"minimum","patch":[{"op":"replace","path":"/data/turnCostUsd","value":-0.01}]},
   {"name":"a journal line with no unit","definition":"JournalAppended","base":0,"code":"required","patch":[{"op":"remove","path":"/data/unit"}]},
   {"name":"a journal line that is no event of the journal","definition":"JournalAppended","base":0,"code":"required","patch":[{"op":"remove","path":"/data/entry/episodeRef"}]},
-  {"name":"a journal line of a kind the journal does not have","definition":"JournalAppended","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/entry/type","value":"file-renamed"}]}
+  {"name":"a journal line of a kind the journal does not have","definition":"JournalAppended","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/entry/type","value":"file-renamed"}]},
+  {"name":"an agent's event that names no backend","definition":"AgentTurnEnded","base":0,"code":"unknown-event","patch":[{"op":"remove","path":"/data/backend"}]},
+  {"name":"an agent's event of a backend the gateway does not run","definition":"AgentSaid","base":0,"code":"unknown-event","patch":[{"op":"replace","path":"/data/backend","value":"codex"}]},
+  {"name":"a Pi event that says a tool's input","definition":"AgentToolStarted","base":1,"code":"additionalProperties","patch":[{"op":"add","path":"/data/args","value":{"command":"ls"}}]},
+  {"name":"a turn's error that says nothing","definition":"AgentTurnEnded","base":1,"code":"minLength","patch":[{"op":"replace","path":"/data/error","value":""}]},
+  {"name":"a session-ready of Pi's: only Claude says one","definition":"ClaudeSessionReady","base":0,"code":"unknown-event","patch":[{"op":"replace","path":"/data/backend","value":"pi"}]}
 ]
