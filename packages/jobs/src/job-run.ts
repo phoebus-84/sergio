@@ -337,8 +337,11 @@ export interface RunJobOptions {
   now?: () => number;
 }
 
-/** `file`, or `file-2`, `file-3`… : the first name not taken here. */
-export function uniquePath(file: string, taken: (p: string) => boolean = existsSync): string {
+/** A name is taken by anything there, a link included: existsSync follows a link and calls a dangling one free, and a write would follow it. */
+const nameTaken = (p: string) => lstatSync(p, { throwIfNoEntry: false }) !== undefined;
+
+/** `file`, or `file-2`, `file-3`… : the first name not taken here, a link (dangling or not) counting as taken. */
+export function uniquePath(file: string, taken: (p: string) => boolean = nameTaken): string {
   if (!taken(file)) return file;
   const ext = path.extname(file);
   const stem = file.slice(0, file.length - ext.length);

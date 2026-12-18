@@ -3,7 +3,7 @@
 // cores and GPU memory; the tar both ways. Pure: no shell, no machine.
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -378,4 +378,9 @@ test("inputs split over streams by size; a result never overwrites a file", () =
   writeFileSync(path.join(dir, "a-2.mp4"), "x");
   assert.equal(uniquePath(path.join(dir, "a.mp4")), path.join(dir, "a-3.mp4"));
   assert.equal(uniquePath(path.join(dir, "b.mp4")), path.join(dir, "b.mp4"));
+  // A name taken by a link is taken, whether the link leads anywhere or not: writing there would follow it.
+  symlinkSync(path.join(dir, "nowhere", "c.mp4"), path.join(dir, "c.mp4"));
+  symlinkSync(path.join(dir, "a.mp4"), path.join(dir, "d.mp4"));
+  assert.equal(uniquePath(path.join(dir, "c.mp4")), path.join(dir, "c-2.mp4"));
+  assert.equal(uniquePath(path.join(dir, "d.mp4")), path.join(dir, "d-2.mp4"));
 });
