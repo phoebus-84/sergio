@@ -1,0 +1,19 @@
+[
+  {"name": "a thread with an anchor as an object, as the contract had it before #187", "definition": "ReviewThread", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/anchor", "value": {"targetType": "artifact", "targetPath": "artifacts/script.md"}}]},
+  {"name": "a thread with comments for messages", "definition": "ReviewThread", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/messages"}, {"op": "add", "path": "/comments", "value": []}]},
+  {"name": "a thread that says a status of its own", "definition": "ReviewThread", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/status", "value": "resolved"}]},
+  {"name": "a thread that says its apiVersion", "definition": "ReviewThread", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/apiVersion", "value": "studio.video/v1alpha1"}]},
+  {"name": "a thread that does not say its unit", "definition": "ReviewThread", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/episodeSlug"}]},
+  {"name": "a unit named by two of its three positions", "definition": "ReviewThread", "base": 1, "code": "pattern", "patch": [{"op": "replace", "path": "/episodeSlug", "value": "tide/010-shore"}]},
+  {"name": "a thread never updated", "definition": "ReviewThread", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/updatedAt"}]},
+  {"name": "a thread with no id", "definition": "ReviewThread", "base": 1, "code": "minLength", "patch": [{"op": "replace", "path": "/id", "value": ""}]},
+  {"name": "a message by a human, as the contract had it", "definition": "ReviewThread", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/messages/0/author", "value": "human"}]},
+  {"name": "a message won't-fix spelt as the contract had it", "definition": "ReviewThread", "base": 2, "code": "enum", "patch": [{"op": "replace", "path": "/messages/0/status", "value": "wontfix"}]},
+  {"name": "a message written at no time", "definition": "ReviewMessage", "base": 0, "code": "format", "patch": [{"op": "replace", "path": "/timestamp", "value": "yesterday"}]},
+  {"name": "a message with no body", "definition": "ReviewMessage", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/body"}]},
+  {"name": "a message sent to the agent, as the contract had it", "definition": "ReviewMessage", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/sentToPi", "value": true}]},
+  {"name": "an agent status the agent does not say", "definition": "ReviewMessage", "base": 0, "code": "enum", "patch": [{"op": "add", "path": "/agentStatus", "value": "idle"}]},
+  {"name": "a list whose threads are not a list", "definition": "ReviewThreadList", "base": 1, "code": "type", "patch": [{"op": "replace", "path": "/threads", "value": {}}]},
+  {"name": "a list with a thread that is not one", "definition": "ReviewThreadList", "base": 1, "code": "required", "patch": [{"op": "remove", "path": "/threads/0/messages"}]},
+  {"name": "a message added with no thread", "definition": "ReviewMessageAdded", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/thread"}]}
+]

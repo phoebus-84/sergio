@@ -1,0 +1,70 @@
+{
+  "ReviewThreadList": [
+    {"threads": []},
+    {
+      "threads": [
+        {
+          "id": "review-1767225600000-ab12",
+          "anchor": "render/render-002.mp4",
+          "episodeSlug": "lighthouse/keepers/the-lamp",
+          "messages": [
+            {"id": "msg-1767225600000-x1y2z3", "author": "operator", "body": "Too dark at 0:42.", "timestamp": "2026-01-01T00:00:00.000Z", "status": "open"}
+          ],
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        }
+      ]
+    }
+  ],
+  "ReviewThread": [
+    {
+      "id": "review-1767225600000-ab12",
+      "anchor": "render/render-002.mp4",
+      "episodeSlug": "lighthouse/keepers/the-lamp",
+      "messages": [
+        {"id": "msg-1767225600000-x1y2z3", "author": "operator", "body": "Too dark at 0:42.", "timestamp": "2026-01-01T00:00:00.000Z", "status": "resolved"},
+        {"id": "msg-1767225700000-a1b2c3", "author": "pi", "body": "Lifted the shadows in the night scenes.", "timestamp": "2026-01-01T00:01:40.000Z", "status": "resolved", "agentStatus": "done"}
+      ],
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:02:00.000Z"
+    },
+    {
+      "id": "review-1767225600000-cd3",
+      "anchor": "render/current",
+      "episodeSlug": "tide/010-shore/_",
+      "messages": [],
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": "rth-old",
+      "anchor": "script",
+      "episodeSlug": "lighthouse/keepers/the-lamp",
+      "messages": [
+        {"id": "msg-1", "author": "operator", "body": "", "timestamp": "2025-06-01T09:30:00Z", "status": "wont-fix"},
+        {"id": "msg-2", "author": "pi", "body": "Noted.", "timestamp": "2025-06-01T09:31:00Z", "status": "acknowledged", "agentStatus": "waiting"}
+      ],
+      "createdAt": "2025-06-01T09:30:00Z",
+      "updatedAt": "2025-06-01T09:31:00Z"
+    }
+  ],
+  "ReviewMessageAdded": [
+    {
+      "thread": {
+        "id": "review-1767225600000-ab12",
+        "anchor": "cut/clip/020-wave",
+        "episodeSlug": "tide/010-shore/_",
+        "messages": [
+          {"id": "msg-1767225600000-x1y2z3", "author": "operator", "body": "Hold this two beats longer.", "timestamp": "2026-01-01T00:00:00.000Z", "status": "open"},
+          {"id": "msg-1767225700000-a1b2c3", "author": "pi", "body": "Held it.", "timestamp": "2026-01-01T00:01:40.000Z", "agentStatus": "executing"}
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:01:40.000Z"
+      },
+      "message": {"id": "msg-1767225700000-a1b2c3", "author": "pi", "body": "Held it.", "timestamp": "2026-01-01T00:01:40.000Z", "agentStatus": "executing"}
+    }
+  ],
+  "ReviewMessage": [
+    {"id": "msg-1767225600000-x1y2z3", "author": "operator", "body": "Too dark at 0:42.", "timestamp": "2026-01-01T00:00:00.000Z"}
+  ]
+}

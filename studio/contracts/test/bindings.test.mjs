@@ -42,11 +42,11 @@ describe("TypeScript bindings", () => {
     assert.ok(content.includes('"episode.created"'), "journal-event.ts should contain episode.created");
   });
 
-  it("generates review thread status with open, resolved, wontfix", () => {
+  it("generates review message status with open, resolved, wont-fix", () => {
     const content = readBinding("review-thread");
     assert.ok(content.includes('"open"'), "review-thread.ts should contain open");
     assert.ok(content.includes('"resolved"'), "review-thread.ts should contain resolved");
-    assert.ok(content.includes('"wontfix"'), "review-thread.ts should contain wontfix");
+    assert.ok(content.includes('"wont-fix"'), "review-thread.ts should contain wont-fix");
   });
 
   it("generates provider job status with submitted, completed, failed", () => {

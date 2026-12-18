@@ -909,6 +909,37 @@ nothing is written. This is new: the gateway's token completed or gave back the
 operator's own claim of such a stage with its id. A claim renewal is not
 offered; take a longer `ttlMs`.
 
+### A unit's review threads (authenticated)
+
+A review thread is a person's and the agent's conversation about one thing of
+a unit (an episode, or a film's shot, scene or the film with `_` for the
+level), one file per thread in the unit's `reviews/`. What the routes answer
+is the thread as it is stored, and that is the contract (ADR-0080, #187):
+`review-thread.schema.json`, held by the gateway's tests on every route and
+by a client with `validateReviewThread` from
+`@studio/contracts/src/review-thread.mjs`.
+
+| Route | Answer |
+|---|---|
+| `GET …/episodes/:episode/reviews` | `ReviewThreadList`: `{ threads }`, the unit's threads and those written where threads went before layout 2, each once. A file of `reviews/` that is not a thread is not listed |
+| `GET …/reviews/:threadId` | `ReviewThread`; `404 THREAD_NOT_FOUND` for none by that id, `500 INTERNAL` for a file that is there and is not a thread |
+| `POST …/reviews` | `{ anchor, body? }` · `201` `ReviewThread`, with one `operator` message `open` when there is a body; a unit that is not there is refused 404 (ADR-0079) and nothing is made |
+| `POST …/reviews/:threadId/messages` | `{ author, body, status?, agentStatus? }` · `201` `ReviewMessageAdded`: `{ thread, message }` |
+| `PATCH …/reviews/:threadId/messages/:messageId` | `{ status?, agentStatus?, body? }` · `ReviewThread`; `404 MESSAGE_NOT_FOUND` |
+| `PATCH …/reviews/:threadId/resolve` | `ReviewThread`, every message `resolved` |
+
+A thread is `{ id, anchor, episodeSlug, messages, createdAt, updatedAt }`:
+`anchor` is a string, `<kind>/<target>` (`render/<file>`, `script/scene-3`,
+`cut/clip/<id>`); `episodeSlug` the unit as `channel/series/episode`; each
+message `{ id, author, body, timestamp, status?, agentStatus? }`, `author`
+`operator` or `pi`, `status` `open`, `resolved`, `wont-fix` or
+`acknowledged`, `agentStatus` `thinking`, `executing`, `waiting` or `done`.
+A thread has no status of its own: it is open while one of its messages is.
+The answer has the fields the schema names and no other a file may hold
+beside them; the file keeps them. Until #187 the contract described another
+thread (`apiVersion`, `kind`, a thread `status`, an anchor object,
+`comments`) that no route served.
+
 ### A unit's session with the agent (authenticated)
 
 What a person and the agent said and did about a unit — an episode, or a
