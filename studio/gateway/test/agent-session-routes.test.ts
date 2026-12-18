@@ -1497,6 +1497,62 @@ describe("a unit's session with Codex, over its app-server", () => {
     }
   });
 
+  for (const order of ["started-first", "answer-last", "completed-only"] as const) {
+    it(`keeps its count of the turn whatever comes first, Codex's answer to turn/start or the turn's own notifications (${order}): an ended turn is never reopened`, async () => {
+      const codex = codexAgent();
+      writeFileSync(join(codex.dir, "order"), order);
+      writeFileSync(join(codex.dir, "fail-turn"), "the model is overloaded");
+      const { manager, published, ends } = managed(codex);
+      try {
+        const session = await manager.session(unit);
+        await session.request("pva_steer", { guidance: "Go." });
+        await waitFor(() => ends().length === 1, "the turn's end");
+        // The send's start is said before the turn's end, once.
+        const said = published.filter((e) => e.type === "agent_start" || e.type === "agent_end").map((e) => e.type);
+        expect(said).toEqual(["agent_start", "agent_end"]);
+        expect(ends()[0]!.data).toMatchObject({ isError: true, error: "the model is overloaded" });
+        expect(manager.peek(unit)?.working).toBe(false);
+        // A stop finds nothing to stop, and the next message is a turn of its own.
+        expect(await session.request("pva_cancel", {})).toMatchObject({ stopped: false });
+        expect(codex.interrupts()).toBe(0);
+        rmSync(join(codex.dir, "fail-turn"));
+        rmSync(join(codex.dir, "order"));
+        await session.request("pva_steer", { guidance: "Again." });
+        await waitFor(() => ends().length === 2, "the next turn's end");
+        expect(ends()[1]!.data).toMatchObject({ isError: false });
+        expect(codex.lines("requests.jsonl").filter((line) => String(line.method).startsWith("turn/")).map((line) => line.method)).toEqual(["turn/start", "turn/start"]);
+        expect(manager.peek(unit)?.working).toBe(false);
+      } finally {
+        await manager.stop();
+      }
+    });
+  }
+
+  it("changes nothing when Codex says something of a turn after its end, or ends another turn of the thread", async () => {
+    const codex = codexAgent();
+    writeFileSync(join(codex.dir, "item-after-end"), "");
+    writeFileSync(join(codex.dir, "stray-end"), "");
+    const { manager, ends } = managed(codex);
+    try {
+      codex.setHold(true);
+      const session = await manager.session(unit);
+      await session.request("pva_steer", { guidance: "Go." });
+      await waitFor(() => existsSync(join(codex.dir, "holding")), "a held turn");
+      // Another turn's end ends nothing: the turn in progress still works, and takes a steer.
+      expect(ends()).toEqual([]);
+      expect(manager.peek(unit)?.working).toBe(true);
+      await session.request("pva_steer", { guidance: "And this." });
+      codex.setHold(false);
+      await codex.release();
+      await waitFor(() => ends().length === 1, "the turn's end");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(manager.peek(unit)?.working).toBe(false);
+      expect(codex.lines("received.jsonl").map((line) => line.via)).toEqual(["start", "steer"]);
+    } finally {
+      await manager.stop();
+    }
+  });
+
   it("ends a failed turn as failed, with Codex's words", async () => {
     const codex = codexAgent();
     writeFileSync(join(codex.dir, "fail-turn"), "stream disconnected before completion");

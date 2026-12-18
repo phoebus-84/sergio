@@ -251,6 +251,16 @@ interface Run {
 
 const freshRun = (turnId: string | null, startTokens: TokenCounts | null): Run => ({ turnId, startTokens, turns: 0, error: null, dropped: 0 });
 
+/** A send handed to Codex: counted (its start said) once, by whichever of its answer or its turn's notifications is read first. */
+interface Flight {
+  origin: string;
+  answers?: string;
+  counted: boolean;
+}
+
+/** How many ended turns' ids a session remembers, so that none is reopened by what comes late. */
+const ENDED_KEPT = 64;
+
 /** A follow-up the gateway holds until the turn in progress ends. */
 interface Held {
   text: string;
@@ -260,17 +270,31 @@ interface Held {
   reject: (error: Error) => void;
 }
 
+/**
+ * A unit's session. Codex's answer to `turn/start` and the turn's own
+ * notifications (`turn/started`, its items, `turn/completed`) may be read in
+ * any order, so a turn is known by its id from whichever comes first, and the
+ * send that began it is counted once, by whichever comes first. An ended
+ * turn's id is kept: nothing read after its end reopens it, and a
+ * `turn/completed` of another turn than the one in progress ends nothing.
+ */
 class CodexSession {
   readonly identity: SessionIdentity;
   lastActive = Date.now();
   /** Codex's id of the unit's thread. */
   threadId = "";
-  /** Sends taken whose turn has not ended. */
+  /** Sends counted whose turn has not ended. */
   private pending = 0;
   /** The turn in progress, by Codex's id. */
   private turnId: string | null = null;
-  /** A stop was asked: its turn's `interrupted` end is the stop's. */
-  private stopping = false;
+  /** The ids of the thread's turns that ended, the newest last. */
+  private readonly endedTurns: string[] = [];
+  /** A `turn/start` sent whose answer has not been read. */
+  private starting: Flight | null = null;
+  /** The turn a stop interrupted: its `interrupted` end is the stop's. */
+  private stoppingTurn: string | null = null;
+  /** Who waits for the id of the turn a start in flight began. */
+  private waitingForTurn: Array<() => void> = [];
   private run: Run = freshRun(null, null);
   /** The thread's tokens at the last report; null before the first. */
   private tokens: TokenCounts | null = null;
@@ -300,9 +324,9 @@ class CodexSession {
     return this.client.connected;
   }
 
-  /** A turn is in progress, or a send waits for one to end. */
+  /** A turn is in progress, a send waits for one to end, or a turn/start is on its way. */
   get busy(): boolean {
-    return this.pending > 0;
+    return this.pending > 0 || this.starting !== null;
   }
 
   touch(): void {
@@ -331,8 +355,7 @@ class CodexSession {
    * Hands Codex the words of a turn. Into the turn in progress (`turn/steer`
    * with its id) when one runs, unless it is new work (`followUp`), which is
    * held until that turn ends and then starts its own; else a new turn
-   * (`turn/start`). The send is counted, and its start said, when Codex's
-   * answer is read. One at a time; a stop drops what waits, and what is held.
+   * (`turn/start`). One at a time; a stop drops what waits, and what is held.
    */
   async send(text: string, origin: string, behavior: "steer" | "followUp", answers?: string): Promise<void> {
     this.touch();
@@ -365,43 +388,74 @@ class CodexSession {
     return [{ type: "text", text, text_elements: [] }];
   }
 
-  private counted(origin: string, answers?: string): void {
+  private ended(turnId: string | null): boolean {
+    return turnId !== null && this.endedTurns.includes(turnId);
+  }
+
+  private remember(turnId: string): void {
+    if (this.endedTurns.includes(turnId)) return;
+    this.endedTurns.push(turnId);
+    if (this.endedTurns.length > ENDED_KEPT) this.endedTurns.shift();
+  }
+
+  /** A send is taken: counted, and its start said, once. */
+  private count(flight: Flight): void {
+    if (flight.counted) return;
+    flight.counted = true;
     this.pending += 1;
-    this.emit("agent_start", { origin, ...(answers ? { answers } : {}) });
+    this.emit("agent_start", { origin: flight.origin, ...(flight.answers ? { answers: flight.answers } : {}) });
+  }
+
+  /** Wakes whoever waits for the id of the turn a start began (or for the start's end). */
+  private turnKnown(): void {
+    for (const wake of this.waitingForTurn.splice(0)) wake();
   }
 
   private async start(text: string, origin: string, answers?: string): Promise<void> {
-    await this.client.request("turn/start", {
-      threadId: this.threadId,
-      input: this.input(text),
-      approvalPolicy: "never",
-      // The unit's folder is the one place the model's own commands and
-      // edits may write, with no network; Sergio's tools run outside the
-      // sandbox, as MCP servers do.
-      sandboxPolicy: { type: "workspaceWrite", writableRoots: [this.folder], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
-    }, {
-      onAnswer: (answer) => {
-        if (answer.error) return;
-        const turn = record(record(answer.result)?.turn);
-        if (typeof turn?.id === "string") this.begin(turn.id);
-        this.counted(origin, answers);
-      },
-    });
+    const flight: Flight = { origin, ...(answers ? { answers } : {}), counted: false };
+    this.starting = flight;
+    try {
+      await this.client.request("turn/start", {
+        threadId: this.threadId,
+        input: this.input(text),
+        approvalPolicy: "never",
+        // The unit's folder is the one place the model's own commands and
+        // edits may write, with no network; Sergio's tools run outside the
+        // sandbox, as MCP servers do.
+        sandboxPolicy: { type: "workspaceWrite", writableRoots: [this.folder], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
+      }, {
+        onAnswer: (answer) => {
+          if (answer.error) return;
+          const turnId = str(record(record(answer.result)?.turn)?.id);
+          // Its turn ended before Codex answered: its start and its end were said then.
+          if (this.ended(turnId)) return;
+          if (turnId) this.begin(turnId);
+          this.count(flight);
+        },
+      });
+    } finally {
+      if (this.starting === flight) this.starting = null;
+      this.turnKnown();
+    }
   }
 
   private async steer(text: string, origin: string, answers?: string): Promise<void> {
-    await this.client.request("turn/steer", { threadId: this.threadId, input: this.input(text), expectedTurnId: this.turnId }, {
+    const expected = this.turnId;
+    await this.client.request("turn/steer", { threadId: this.threadId, input: this.input(text), expectedTurnId: expected }, {
       onAnswer: (answer) => {
-        if (!answer.error) this.counted(origin, answers);
+        if (answer.error || expected === null || this.ended(expected)) return;
+        this.count({ origin, ...(answers ? { answers } : {}), counted: false });
       },
     });
   }
 
-  /** A turn began: what it uses is counted from here. */
+  /** A turn began (by its answer or its own notification): what it uses is counted from here, and a start in flight is its. */
   private begin(turnId: string): void {
-    if (this.turnId === turnId && this.run.turnId === turnId) return;
+    if (this.ended(turnId) || this.turnId === turnId) return;
     this.turnId = turnId;
-    if (this.run.turnId !== turnId) this.run = freshRun(turnId, this.tokens);
+    if (this.run.turnId !== turnId) this.run = this.run.turnId === null ? { ...this.run, turnId } : freshRun(turnId, this.tokens);
+    if (this.starting && this.pending === 0) this.count(this.starting);
+    this.turnKnown();
   }
 
   /**
@@ -417,13 +471,13 @@ class CodexSession {
     const working = this.busy;
     const turnId = this.turnId;
     if (!working || turnId === null) return working;
-    this.stopping = true;
+    this.stoppingTurn = turnId;
     try {
       await this.client.request("turn/interrupt", { threadId: this.threadId, turnId }, { timeoutMs: interruptTimeoutMs });
     } catch (error) {
       // Refused because the turn had already ended: the stop found it ended.
       if (this.turnId !== turnId) return working;
-      this.stopping = false;
+      this.stoppingTurn = null;
       throw error;
     }
     return working;
@@ -435,20 +489,36 @@ class CodexSession {
   }
 
   /** Codex went away: a turn in progress ends with the reason, and what is held is not sent. */
-  ended(exit: CodexExit): void {
+  exited(exit: CodexExit): void {
     for (const held of this.held.splice(0)) held.reject(new Error("Not sent: Codex exited before it could take this message."));
-    if (!this.busy) return;
+    if (this.pending === 0) return;
+    if (this.turnId) this.remember(this.turnId);
     this.pending = 0;
     this.turnId = null;
-    this.stopping = false;
+    this.stoppingTurn = null;
     this.run = freshRun(null, this.tokens);
+    this.turnKnown();
     const how = exit.signal ? `signal ${exit.signal}` : `code ${exit.code}`;
     this.emit("agent_error", { error: `Codex exited during the turn (${how})${exit.said ? `: ${exit.said}` : ""}` });
   }
 
-  /** The agent says or does something in its own thread: a turn is open, whatever was counted. */
-  private speaking(): void {
-    if (this.pending === 0) this.pending = 1;
+  /**
+   * The agent says or does something of a turn in its own thread: that turn
+   * is open, whatever was counted. Of a turn that ended, it changes nothing
+   * and is not kept: said on stderr, it says false.
+   */
+  private speaking(params: Record<string, unknown>, what: string): boolean {
+    const turnId = str(params.turnId);
+    if (this.ended(turnId)) {
+      this.stderr(`Codex said ${what} of turn ${turnId} after its end; it is not kept.`);
+      return false;
+    }
+    if (turnId && this.turnId === null) this.begin(turnId);
+    if (this.pending === 0) {
+      if (this.starting) this.count(this.starting);
+      else this.pending = 1;
+    }
+    return true;
   }
 
   /** One of Codex's notifications, read for what the record keeps. */
@@ -459,14 +529,13 @@ class CodexSession {
         const turn = record(params.turn);
         if (!own || typeof turn?.id !== "string") return;
         this.begin(turn.id);
-        this.speaking();
         return;
       }
       case "item/started": {
         const item = record(params.item);
         const name = item ? toolNameOf(item) : null;
         if (!item || !name || typeof item.id !== "string") return;
-        if (own) this.speaking();
+        if (own && !this.speaking(params, `the start of ${name}`)) return;
         this.emit("tool_execution_start", { toolName: name, toolUseId: item.id });
         return;
       }
@@ -476,12 +545,13 @@ class CodexSession {
         if (item.type === "agentMessage") {
           const text = str(item.text);
           if (!text) return;
-          if (own) this.speaking();
+          if (own && !this.speaking(params, "a message")) return;
           this.emit("message_end", { text, subagent: !own });
           return;
         }
-        if (!toolNameOf(item) || typeof item.id !== "string") return;
-        if (own) this.speaking();
+        const name = toolNameOf(item);
+        if (!name || typeof item.id !== "string") return;
+        if (own && !this.speaking(params, `the end of ${name}`)) return;
         this.emit("tool_execution_end", { toolUseId: item.id, isError: failed(item) });
         return;
       }
@@ -489,8 +559,13 @@ class CodexSession {
         const usage = record(params.tokenUsage);
         if (!own || !usage) return;
         const total = tokensOf(usage.total);
-        if (this.run.startTokens === null) this.run.startTokens = less(total, tokensOf(usage.last));
-        if (this.tokens === null || total.total > this.tokens.total) this.run.turns += 1;
+        if (this.ended(str(params.turnId))) {
+          // An ended turn's last report: the next turn counts from it.
+          if (this.run.turnId === null && this.run.turns === 0) this.run.startTokens = total;
+        } else {
+          if (this.run.startTokens === null) this.run.startTokens = less(total, tokensOf(usage.last));
+          if (this.tokens === null || total.total > this.tokens.total) this.run.turns += 1;
+        }
         this.tokens = total;
         return;
       }
@@ -501,7 +576,7 @@ class CodexSession {
         const words = details ? `${message} (${details})` : message;
         const retry = params.willRetry === true;
         this.stderr(`Codex says${retry ? ", and retries" : ""}: ${words}`);
-        if (own && !retry) this.run.error = words;
+        if (own && !retry && !this.ended(str(params.turnId))) this.run.error = words;
         return;
       }
       case "turn/completed": {
@@ -522,15 +597,31 @@ class CodexSession {
     }
   }
 
-  /** The turn in progress ended: every send it took ends with it; a follow-up held starts the next. */
+  /**
+   * A turn ended. Only the turn in progress (or, with none known, the one a
+   * start in flight began) ends: every send it took ends with it, and a
+   * follow-up held starts the next. A turn that ended already, or another
+   * turn than the one in progress, ends nothing.
+   */
   private settle(turn: Record<string, unknown>): void {
+    const turnId = str(turn.id);
+    if (this.ended(turnId)) return;
+    if (turnId !== null && this.turnId !== null && turnId !== this.turnId) {
+      this.remember(turnId);
+      this.stderr(`Codex says turn ${turnId} ended, which is not the turn in progress (${this.turnId}): nothing is ended.`);
+      return;
+    }
+    if (turnId !== null) this.remember(turnId);
+    // A start not yet answered is this turn's: its start is said before its end.
+    if (this.starting && this.pending === 0) this.count(this.starting);
     const run = this.run;
     const counted = this.pending > 0;
     this.turnId = null;
     this.pending = 0;
     this.run = freshRun(null, this.tokens);
-    const stopping = this.stopping;
-    this.stopping = false;
+    const stopping = this.stoppingTurn !== null && (turnId === null || this.stoppingTurn === turnId);
+    this.stoppingTurn = null;
+    this.turnKnown();
     if (counted) {
       const tokens = this.tokens && run.startTokens ? { tokens: { turn: less(this.tokens, run.startTokens), session: this.tokens } } : {};
       const spent = { costUsd: 0, costKnown: false, ...tokens, turns: run.turns, queued: 0 };
@@ -816,7 +907,7 @@ export class CodexSessionManager implements AgentSessionManager {
       session.dropped();
     });
     client.on("exit", (exit) => {
-      session.ended(exit);
+      session.exited(exit);
       rmSync(stateDir, { recursive: true, force: true });
       if (this.sessions.get(episodeSlug) !== session) return;
       this.sessions.delete(episodeSlug);

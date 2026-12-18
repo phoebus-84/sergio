@@ -25,6 +25,12 @@
 //   subagent          a sub-agent's thread says something in each turn
 //   picture           n: the pva tool's result carries a picture whose base64 is n bytes
 //   die               exit, code 2, saying this file's text on stderr (removed)
+//   order             where the answer to turn/start falls among the turn's notifications:
+//                     answer-first (when absent), started-first (after turn/started),
+//                     answer-last (after turn/completed), completed-only (no turn/started
+//                     and no work: turn/completed, then the answer)
+//   item-after-end    the turn's last message is said again after its turn/completed
+//   stray-end         each turn begins with a turn/completed of another turn of the thread
 // and it writes:
 //   starts.jsonl      each start: {args, cwd, env} (env: the names it was given, and a few values)
 //   received.jsonl    each message it took: {text, via: "start" | "steer"}
@@ -164,11 +170,16 @@ async function hold() {
 
 const turnOf = (id, status, error = null, items = []) => ({ id, clientTurnId: null, rootTurnId: id, items, itemsView: items.length ? "summary" : "notLoaded", status, error, startedAt: Math.floor(Date.now() / 1000), completedAt: status === "inProgress" ? null : Math.floor(Date.now() / 1000), durationMs: null });
 
-/** A turn: it works until nothing is steered into it, then completes. */
-async function run(message) {
-  const queue = [[message, "start"]];
-  notify("turn/started", { threadId, turn: turnOf(turn.id, "inProgress") });
-  while (!turn.aborted) {
+/** A turn: it works until nothing is steered into it, then completes; the answer to its turn/start where `order` says. */
+async function run(message, startId) {
+  const order = has("order") ? text("order").trim() : "answer-first";
+  const queue = order === "completed-only" ? [] : [[message, "start"]];
+  if (order === "answer-first") answer(startId, { turn: turnOf(turn.id, "inProgress") });
+  if (order !== "completed-only") notify("turn/started", { threadId, turn: turnOf(turn.id, "inProgress") });
+  if (order === "started-first") answer(startId, { turn: turnOf(turn.id, "inProgress") });
+  if (has("stray-end")) out({ method: "turn/completed", params: { threadId, turn: turnOf(`${turn.id}-stray`, "completed") } });
+  if (order === "completed-only") received(message, "start");
+  while (!turn.aborted && order !== "completed-only") {
     if (queue.length === 0) {
       await hold();
       if (turn.aborted || turn.steering.length === 0) break;
@@ -185,6 +196,8 @@ async function run(message) {
   if (failure && !done.aborted) notify("error", { error: { message: failure, codexErrorInfo: null, additionalDetails: null }, willRetry: false, threadId, turnId: done.id });
   const status = done.aborted ? "interrupted" : failure ? "failed" : "completed";
   out({ method: "turn/completed", params: { threadId, turn: turnOf(done.id, status, failure && !done.aborted ? { message: failure, codexErrorInfo: null, additionalDetails: null } : null) } });
+  if (order === "answer-last" || order === "completed-only") answer(startId, { turn: turnOf(done.id, "inProgress") });
+  if (has("item-after-end")) notify("item/completed", { item: agentMessage(`late-${done.id}`, "Said after the end.", "final_answer"), threadId, turnId: done.id, completedAtMs: Date.now() });
   for (const id of done.interrupts) answer(id, {});
 }
 
@@ -227,8 +240,7 @@ function handle(message) {
         return answer(id, { turn: turnOf(turn.id, "inProgress") });
       }
       turn = { id: `turn-${++turns}`, aborted: false, steering: [], interrupts: [], wake: null };
-      answer(id, { turn: turnOf(turn.id, "inProgress") });
-      void run(words);
+      void run(words, id);
       return;
     }
     case "turn/steer": {
