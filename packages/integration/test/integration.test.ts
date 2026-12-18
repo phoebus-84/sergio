@@ -32,7 +32,7 @@ test("tool names are pva_ names and unique", () => {
 test("each tool has a label, a description, an object schema, an execute, and says whether it works in a unit", () => {
   const broken = { name: "pva_broken", label: "", description: " ", parameters: Type.String(), execute: "no", unit: "yes" };
   const problems = checkIntegration({ ...valid, tools: [broken] }).join("\n");
-  for (const what of [/label is missing/, /description is missing/, /parameters must be a JSON Schema object/, /execute must be a function/, /unit must be true or false/]) {
+  for (const what of [/label is missing/, /description is missing/, /parameters must be a JSON Schema object/, /execute must be a function/, /unit must be true, "budgeted" or false/]) {
     assert.match(problems, what);
   }
 });
@@ -41,4 +41,15 @@ test("what is not a description says so, and defineIntegration throws every prob
   assert.deepEqual(checkIntegration(null), ["an integration is an object with id, version and tools"]);
   assert.match(checkIntegration({ id: "x", version: "0.1.0" }).join("\n"), /tools must be a list/);
   assert.throws(() => defineIntegration({ ...valid, id: "", version: "x" }), /invalid integration:\n- .*id must be a slug[\s\S]*version must be semver/);
+});
+
+test("a tool may work only in a unit with a budget", () => {
+  assert.deepEqual(checkIntegration({ ...valid, tools: [{ ...tool("pva_paid"), unit: "budgeted" }] }), []);
+  assert.match(checkIntegration({ ...valid, tools: [{ ...tool("pva_paid"), unit: "episode" }] }).join("\n"), /unit must be true, "budgeted" or false/);
+});
+
+test("the keys an integration reads are named, in upper case", () => {
+  assert.deepEqual(checkIntegration({ ...valid, keys: ["FAL_KEY", "A_2"] }), []);
+  assert.match(checkIntegration({ ...valid, keys: "FAL_KEY" }).join("\n"), /keys must be a list of names/);
+  assert.match(checkIntegration({ ...valid, keys: ["fal-key"] }).join("\n"), /a key is named in upper case letters, digits and _ \(FAL_KEY\), not "fal-key"/);
 });

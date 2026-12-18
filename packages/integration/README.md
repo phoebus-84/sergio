@@ -29,17 +29,35 @@ export default defineIntegration({
 ```
 
 - **The description**: `id` (the folder's name), `version` (its
-  `package.json`'s), `tools`. Each tool has a `pva_` name, a label, a
+  `package.json`'s), `keys` (the names of the keys its tools read, such as
+  `FAL_KEY`), `tools`. Each tool has a `pva_` name, a label, a
   description, its own parameters as a JSON Schema object (a TypeBox
   `Type.Object` is one) and `execute`. `checkIntegration` says what is wrong
   with one; `defineIntegration` throws it.
-- **The unit is opaque.** A tool that works in one says `unit: true`. The
-  studio adds the parameters that name a unit to the schema it publishes,
-  resolves them, and hands the tool its own parameters and `call.unit`: a
-  folder and a label. This package names none of the studio's things.
+- **The unit is opaque.** A tool that works in one says `unit: true` (any
+  unit) or `unit: "budgeted"` (only a unit with a budget). The studio adds
+  the parameters that name a unit to the schema it publishes, resolves them,
+  and hands the tool its own parameters and `call.unit`: a folder and a
+  label. This package names none of the studio's things.
 - **The call**: `execute(params, call)`, with `call` made for that call:
-  `unit` (when declared), `services` (empty in this first version), `signal`,
-  `onUpdate`, `toolCallId`.
+  `unit` (when declared), `services`, `signal`, `onUpdate`, `toolCallId`.
+- **The services**, bound to the call:
+  - `keys.get(name)`: the value of a key the description declared, from the
+    studio's environment (and from its `.env` only for the keys the studio
+    already reads there: fal's, the archives', World Labs'); a name it did
+    not declare is refused, a key that is not set fails.
+  - `money.paid(request, perform)` (unit tools): reserves
+    `request.estimate` (an amount and a currency) on the ledger of the
+    call's unit before `perform` runs, and settles at the cost `perform`
+    reports, or the estimate. `perform` says `spend.sending()` just before
+    the request leaves and `spend.refused()` when the provider refuses. Over
+    the budget it throws and `perform` never runs. The studio does the
+    ledger's arithmetic.
+  - `paths.inside(relative)` (unit tools): the absolute path inside the
+    unit, or the studio's reason why it is not one.
+- **Tests** run on fake services: `fakeUnitCall(unit, { keys, budget })`
+  and `fakeCall()` from `@av/integration/testing` keep the contract in
+  memory and record what money did in `call.ledger`.
 - **The result** is the work, or an answer that is neither the work nor a
   failure (an approval that is needed). **A failure is thrown.** `isError` is
   kept only for tools that moved here unchanged.

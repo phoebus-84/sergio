@@ -84,6 +84,7 @@
     "@studio/cast": "workspace:*",
     "@studio/film": "workspace:*",
     "@studio/style": "workspace:*",
-    "@integration/graphics": "workspace:*"
+    "@integration/graphics": "workspace:*",
+    "@integration/wan": "workspace:*"
   }
 }
