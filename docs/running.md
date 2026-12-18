@@ -1258,7 +1258,11 @@ over Pi's RPC (ADR-0075). It runs the `pi` it finds in `~/.bun/bin`,
 with the repository (run by the gateway's Node), else `pi` on PATH;
 `AVG_PI_COMMAND` names another. Each Pi found is asked `--version` first
 (at most 5 s, without holding the gateway; health's `pi` says `unknown` while
-it asks) and one older than 0.80.4 is passed over. The Pi `AVG_PI_COMMAND`
+it asks) and one older than 0.80.4 is passed over. A choice that found no Pi
+to drive (none there, all too old, or none that said its version within 5 s)
+is made again when next asked for, 10 s or more later, so a Pi slow to
+answer, or installed while the gateway runs, is taken without a restart; a
+Codex is chosen the same way. The Pi `AVG_PI_COMMAND`
 names is taken even when it says no version, as a wrapper may not pass
 `--version` on: health then reads "version unknown", and that Pi must be
 0.80.4 or later, or a turn never ends. Pi uses its own model and keys (`pi` and

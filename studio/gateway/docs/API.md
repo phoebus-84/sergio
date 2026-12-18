@@ -114,8 +114,11 @@ Reports independent readiness of four components:
 The `pi` part is the agent's. On Pi it says which Pi the gateway starts, its
 version and the sessions live, from the gateway's start; it is `down` with why
 when no Pi can be used (none found, or none of 0.80.4 or later, each named with
-its version) or when the last session did not start (with what Pi said), until
-one does. On Claude it is what it was before Pi was driven: `unknown` until
+its version, or that it did not say one within 5 s) or when the last session
+did not start (with what Pi said), until one does. A choice that found no Pi to
+drive is made again when next asked for, 10 s or more after it settled, so a Pi
+slow to answer or installed meanwhile is taken without a restart; until the new
+choice settles, the part says the last one. Codex is chosen the same way. On Claude it is what it was before Pi was driven: `unknown` until
 `POST /api/pi/start`, then `Claude agent connected (N sessions)`. On either,
 `POST /api/pi/stop` or a failed `POST /api/pi/start` makes it `down` with that.
 

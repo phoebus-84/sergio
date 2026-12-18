@@ -11,7 +11,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { askVersion, chooseAgent, foundWords, type AgentCandidate, type AgentChoice, type AgentVersionProbe } from "./agent-choice.js";
+import { askVersionOrSilence, chooseAgent, foundWords, type AgentCandidate, type AgentChoice, type AgentVersionProbe } from "./agent-choice.js";
 
 /**
  * The least Codex the gateway drives: 0.179.0, the version whose
@@ -42,7 +42,7 @@ export function codexCandidates(given?: string): AgentCandidate[] {
  * the one the operator named is taken though it says no version, and refused
  * when it says one too old.
  */
-export function chooseCodex(candidates: AgentCandidate[], probe: AgentVersionProbe = askVersion): Promise<AgentChoice> {
+export function chooseCodex(candidates: AgentCandidate[], probe: AgentVersionProbe = askVersionOrSilence): Promise<AgentChoice> {
   return chooseAgent(candidates, probe, LEAST_CODEX_VERSION, (found) =>
     `${foundWords("Codex", found)}; the gateway needs Codex ${LEAST_CODEX_VERSION} or later, the version its client was written from. ` +
     `Install a newer Codex (npm install -g @openai/codex), name one with AVG_CODEX_COMMAND, or start the gateway with another AVG_AGENT_BACKEND (pi or claude).`);

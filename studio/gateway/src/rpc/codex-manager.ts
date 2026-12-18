@@ -33,7 +33,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { createEvent, type EventBus, type EventSubscriber } from "../events/bus.js";
 import type { ComponentHealth } from "../health/index.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
-import { askVersion, VERSION_TIMEOUT_MS, type AgentChoice, type AgentVersionProbe } from "./agent-choice.js";
+import { AgentChooser, askVersionOrSilence, VERSION_TIMEOUT_MS, type AgentChoice, type AgentVersionProbe } from "./agent-choice.js";
 import { INHERITED_SESSION_ENV, resolveRepoRoot, reviewTurn } from "./claude-manager.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
 import { chooseCodex, codexCandidates } from "./codex-choice.js";
@@ -66,6 +66,8 @@ export interface CodexManagerOptions {
   interruptTimeoutMs?: number;
   /** How long a Codex that said it is not logged in is believed before it is asked again (10 s). */
   loginRecheckMs?: number;
+  /** How long a choice that found no Codex to drive is kept before it is made again (RECHOOSE_MS). */
+  rechooseMs?: number;
 }
 
 /** How long Codex has to answer a request of a session's start (thread/start waits for the pva server). */
@@ -768,8 +770,9 @@ export class CodexSessionManager implements AgentSessionManager {
   private readonly env: NodeJS.ProcessEnv;
   private readonly given: string | undefined;
   private readonly codexHome: string | undefined;
+  /** The last choice of Codex that settled. */
   private chosen: AgentChoice | null = null;
-  private choice: Promise<AgentChoice> | null = null;
+  private readonly chooser: AgentChooser;
   private login: Login = { state: "unknown" };
   /** How Codex's configuration changes the pva server, when it does (pvaConfigProblems). */
   private configured: string | null = null;
@@ -790,6 +793,11 @@ export class CodexSessionManager implements AgentSessionManager {
     this.idleTimeoutMs = options.idleTimeoutMs ?? 30 * 60_000;
     this.maxProcesses = options.maxProcesses ?? 4;
     this.evictionScanMs = options.evictionScanMs ?? 60_000;
+    const probe = options.versionOf ?? ((line) => askVersionOrSilence(line, VERSION_TIMEOUT_MS, this.spawnEnv()));
+    this.chooser = new AgentChooser(() => chooseCodex(codexCandidates(this.given), probe), options.rechooseMs, (chosen) => {
+      this.chosen = chosen;
+      if (chosen.chosen) void this.askLogin();
+    });
   }
 
   private get repoRoot(): string {
@@ -808,20 +816,13 @@ export class CodexSessionManager implements AgentSessionManager {
   }
 
   /**
-   * Chooses the Codex this manager starts, once, without holding the event
-   * loop, then asks it whether it is logged in. Begun by start(), or by the
-   * first question that needs it.
+   * Chooses the Codex this manager starts, without holding the event loop,
+   * then asks it whether it is logged in. Begun by start(), or by the first
+   * question that needs it; kept once it found a Codex, made again a short
+   * while after it found none (AgentChooser).
    */
   choosing(): Promise<AgentChoice> {
-    if (!this.choice) {
-      const probe = this.options.versionOf ?? ((line) => askVersion(line, VERSION_TIMEOUT_MS, this.spawnEnv()));
-      this.choice = chooseCodex(codexCandidates(this.given), probe).then((chosen) => {
-        this.chosen = chosen;
-        if (chosen.chosen) void this.askLogin();
-        return chosen;
-      });
-    }
-    return this.choice;
+    return this.chooser.choose();
   }
 
   /** What the gateway gives the pva server of a session with this environment. */
@@ -892,7 +893,7 @@ export class CodexSessionManager implements AgentSessionManager {
    * or mended the file, does not restart the gateway.
    */
   get unavailable(): string | null {
-    void this.choosing();
+    void this.chooser.last;
     if (!this.chosen) return null;
     if (this.chosen.unavailable) return this.chosen.unavailable;
     const words = this.login.state === "out" || this.login.state === "failed" ? this.login.words : this.configured;
@@ -904,8 +905,8 @@ export class CodexSessionManager implements AgentSessionManager {
   }
 
   /**
-   * Health, as GET /health says it: unknown while the Codex is chosen and
-   * asked whether it is logged in; down with why none can be used, why it
+   * Health, as GET /health says it: unknown while the Codex is first chosen
+   * and asked whether it is logged in; down with why none can be used, why it
    * cannot be asked, that it is not logged in, or why the last session did
    * not start; else which Codex, its version, and the sessions live.
    */

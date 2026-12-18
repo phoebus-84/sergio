@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { installedPi } from "./installed-pi.js";
 import {
   askVersion,
+  askVersionOrSilence,
   chooseAgent,
   foundWords,
   versionAtLeast,
@@ -81,7 +82,7 @@ export function piCandidates(given?: string): PiCandidate[] {
  * may not pass `--version` on), its version unknown; one it says is too old
  * is refused all the same.
  */
-export async function choosePi(candidates: PiCandidate[], probe: PiVersionProbe = askVersion): Promise<PiChoice> {
+export async function choosePi(candidates: PiCandidate[], probe: PiVersionProbe = askVersionOrSilence): Promise<PiChoice> {
   return chooseAgent(
     candidates.map((candidate) => ({ ...candidate, onPath: candidate.onPath ?? candidate.name === "pi on PATH" })),
     probe,

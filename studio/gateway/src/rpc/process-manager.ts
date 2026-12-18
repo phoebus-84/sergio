@@ -25,6 +25,7 @@ import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import type { ComponentHealth } from "../health/index.js";
 import { turnContext, turnFor } from "./turns.js";
 import { choosePi, piCandidates, type PiChoice, type PiVersionProbe } from "./pi-choice.js";
+import { AgentChooser } from "./agent-choice.js";
 import { createRequire } from "node:module";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 
@@ -48,6 +49,8 @@ export interface ProcessManagerOptions {
   piCommand?: string;
   /** How a Pi found is asked its version; `pi --version` when omitted. Injected by tests. */
   versionOf?: PiVersionProbe;
+  /** How long a choice that found no Pi to drive is kept before it is made again (RECHOOSE_MS). */
+  rechooseMs?: number;
   /** Studio extension Pi loads, giving it the production tools. */
   agentExtension?: string;
   /** Library root for working directories. */
@@ -129,9 +132,7 @@ export class PiProcessManager implements AgentSessionManager {
   readonly backend = "pi" as const;
   readonly label = "Pi";
   private readonly given: string | undefined;
-  private readonly versionOf: PiVersionProbe | undefined;
-  private chosen: PiChoice | null = null;
-  private choice: Promise<PiChoice> | null = null;
+  private readonly chooser: AgentChooser;
   /** Why the last session did not start, until one does. */
   private startFailure: string | null = null;
   private libraryRoot: string;
@@ -153,7 +154,8 @@ export class PiProcessManager implements AgentSessionManager {
     // the bare name failed with ENOENT. Resolve it, and let an operator
     // override.
     this.given = options.piCommand ?? process.env.AVG_PI_COMMAND;
-    this.versionOf = options.versionOf;
+    const given = this.given;
+    this.chooser = new AgentChooser(() => choosePi(piCandidates(given), options.versionOf), options.rechooseMs);
     this.agentExtension = options.agentExtension ?? process.env.AVG_AGENT_EXTENSION ?? resolveAgentExtension();
     this.idleTimeoutMs = options.idleTimeoutMs ?? 300_000; // 5 minutes
     this.maxProcesses = options.maxProcesses ?? 4;
@@ -161,40 +163,35 @@ export class PiProcessManager implements AgentSessionManager {
   }
 
   /**
-   * Chooses the Pi this manager starts, once, without holding the event
-   * loop: each Pi found is asked its version, and one older than
-   * LEAST_PI_VERSION is passed over (pi-choice.ts). Begun by start(), or by
-   * the first question that needs it.
+   * Chooses the Pi this manager starts, without holding the event loop: each
+   * Pi found is asked its version, and one older than LEAST_PI_VERSION is
+   * passed over (pi-choice.ts). Begun by start(), or by the first question
+   * that needs it; kept once it found a Pi, made again a short while after
+   * it found none (AgentChooser).
    */
   choosing(): Promise<PiChoice> {
-    if (!this.choice) {
-      this.choice = choosePi(piCandidates(this.given), this.versionOf).then((chosen) => {
-        this.chosen = chosen;
-        return chosen;
-      });
-    }
-    return this.choice;
+    return this.chooser.choose();
   }
 
   /**
    * Why no Pi can be driven (which were found, their versions, the least
-   * needed), or null: null too while the choice is being made, since a
-   * session waits for it.
+   * needed), or null: null too while the first choice is being made, since a
+   * session waits for it. A choice made again says the one before until it
+   * settles.
    */
   get unavailable(): string | null {
-    void this.choosing();
-    return this.chosen?.unavailable ?? null;
+    return this.chooser.last?.unavailable ?? null;
   }
 
   /**
-   * Health, as GET /health says it: unknown while the Pi is being chosen;
+   * Health, as GET /health says it: unknown while the Pi is first chosen;
    * down with why no Pi can be used, or why the last session did not start;
    * else which Pi, its version, and the sessions live.
    */
   health(): Omit<ComponentHealth, "lastChecked"> {
-    void this.choosing();
-    if (!this.chosen) return { status: "unknown", detail: "Choosing which Pi to start: each one found is asked its version." };
-    const { chosen, unavailable } = this.chosen;
+    const last = this.chooser.last;
+    if (!last) return { status: "unknown", detail: "Choosing which Pi to start: each one found is asked its version." };
+    const { chosen, unavailable } = last;
     if (!chosen) return { status: "down", detail: unavailable ?? "No Pi can be driven." };
     if (this.startFailure) return { status: "down", detail: `The last Pi session did not start: ${this.startFailure}` };
     const n = this.activeSessions;

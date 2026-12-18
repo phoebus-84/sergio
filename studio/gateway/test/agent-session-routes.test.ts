@@ -1391,6 +1391,40 @@ describe("a unit's session with Codex, over its app-server", () => {
     }
   });
 
+  it("chooses again, a short while after, when no Codex it can drive was found; a session started meanwhile waits for the new choice", async () => {
+    let asked = 0;
+    let second!: (version: string) => void;
+    const codex = codexAgent({
+      rechooseMs: 100,
+      versionOf: () => {
+        asked += 1;
+        return asked === 1 ? "0.170.0" : new Promise<string>((resolve) => { second = resolve; });
+      },
+    });
+    const { manager } = managed(codex);
+    try {
+      await manager.choosing();
+      expect(manager.unavailable).toMatch(/\(0\.170\.0\); the gateway needs Codex/);
+      expect(manager.health()).toMatchObject({ status: "down" });
+      expect(asked).toBe(1);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      // Asked again; while it asks, the last answer is said.
+      expect(manager.unavailable).toMatch(/\(0\.170\.0\)/);
+      expect(asked).toBe(2);
+      expect(manager.health()).toMatchObject({ status: "down" });
+      let started = false;
+      const session = manager.session(unit).then((handle) => { started = true; return handle; });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(started).toBe(false);
+      second("0.179.0");
+      await session;
+      expect(manager.unavailable).toBeNull();
+      expect(asked).toBe(2);
+    } finally {
+      await manager.stop();
+    }
+  });
+
   it("says, while it chooses, that it is choosing, without holding the gateway", async () => {
     let answer!: (version: string) => void;
     const manager = new CodexSessionManager({ libraryRoot: root, bus: new EventBus(), codexCommand: "/opt/codex", repoRoot: "/repo", versionOf: () => new Promise<string>((resolve) => { answer = resolve; }) });
