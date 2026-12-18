@@ -31,6 +31,17 @@
 //                   references.ts, layout.mjs seriesReferencePath).
 //   revisions       `<level>/.revisions/…`: the store of a file's earlier
 //                   contents (routes/revisions.ts), any file or folder in it.
+//   reference-snapshot
+//                   `<episode>/reviews/references/<id>/…`: a proposed
+//                   reference's frozen spec, timeline and proposal, made once
+//                   (episode references.ts, proposeReference) and hash-checked
+//                   by its signed approval (contracts series-references.mjs).
+//   reference-source
+//                   `<episode>/output/<render>.mp4` and its `.report.json`
+//                   when a reference of the series that is not withdrawn
+//                   names them: hash-checked as the snapshot is. Decided by
+//                   reading the series' references (file-place.ts), not by
+//                   name alone: a render no reference names is the episode's.
 //
 // A path is matched by its last names (the store by any one of them), as the
 // watcher always matched the session record: a file of that name in that
@@ -41,14 +52,18 @@ import { basename } from "node:path";
 import { AGENT_SESSION_PATH } from "@studio/contracts/src/layout.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { SHEET_REVIEW_PATH } from "@studio/contracts/src/sheet-reviews.mjs";
+import { REFERENCE_SNAPSHOT_DIR } from "@studio/contracts/src/series-references.mjs";
 
 /** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "revisions";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions";
 
 /** The folder of a level's earlier contents (routes/revisions.ts). */
 export const REVISIONS_DIR = ".revisions";
 
 const names = (relative: string): string[] => relative.split(/[\\/]/).filter(Boolean);
+
+/** `reviews/references`: a reference's snapshot is anything below it, the folder of one included. */
+const SNAPSHOT = names(REFERENCE_SNAPSHOT_DIR);
 
 /** Each record by its last names; `*` is any one name, `*.json` any name so ending. */
 const BY_TAIL: ReadonlyArray<{ record: EngineRecord; tail: readonly string[] }> = [
@@ -88,6 +103,9 @@ export function engineRecordIn(parts: readonly string[], folds = false): { recor
   const at = parts.map((part) => foldName(part, folds));
   const store = at.indexOf(REVISIONS_DIR);
   if (store >= 0) return { record: "revisions", owner: store };
+  for (let i = 0; i + SNAPSHOT.length < at.length; i++) {
+    if (SNAPSHOT.every((name, j) => at[i + j] === name)) return { record: "reference-snapshot", owner: i };
+  }
   for (const { record, tail } of BY_TAIL) {
     if (at.length < tail.length) continue;
     const end = at.slice(at.length - tail.length);

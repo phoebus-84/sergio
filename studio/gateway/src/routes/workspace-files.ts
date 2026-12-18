@@ -349,6 +349,8 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   "agent-session": "a unit's record of its session with the agent",
   "sheet-review": "the signed review of a layout sheet",
   reference: "a reference's signed approval or withdrawal",
+  "reference-snapshot": "in a reference's frozen snapshot, which its signed approval binds",
+  "reference-source": "a render, or its report, that a reference of the series names and binds",
   revisions: "in the store of a file's earlier contents",
 };
 

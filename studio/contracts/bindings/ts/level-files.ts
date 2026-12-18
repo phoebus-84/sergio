@@ -159,7 +159,7 @@ export interface FileRefusal {
   };
 }
 
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "revisions";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions";
 
 export interface EngineRecordRefusal {
   error: "ENGINE_RECORD";

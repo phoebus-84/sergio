@@ -11,7 +11,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CONTAINERS, projectKind } from "@studio/contracts/src/layout.mjs";
+import { CONTAINERS, EPISODES_CONTAINER, projectKind } from "@studio/contracts/src/layout.mjs";
 import { temporaryFor } from "../lib/write-temporary.js";
 import { engineRecordAt, engineRecordIn, foldName, type EngineRecord } from "./engine-records.js";
 
@@ -137,8 +137,46 @@ async function recordAtPath(level: RealLevel, target: string): Promise<EngineRec
     const names = namesIn(level, where);
     const record = names && engineRecordAt(names, level.folds);
     if (record) return record;
+    if (names && (await namedByReference(where, level.folds))) return "reference-source";
   }
   return null;
+}
+
+/**
+ * Whether `file` is an episode's render, or its report, that a reference of
+ * the series names and that is not withdrawn: its signed approval binds the
+ * file's hash (contracts series-references.mjs), so the file is the
+ * reference's, read and never changed here (#264). The reference's owner is
+ * the series, four names above the file. A descriptor that cannot be read
+ * names nothing.
+ */
+export async function namedByReference(file: string, folds: boolean): Promise<boolean> {
+  const parts = file.split(path.sep);
+  const n = parts.length;
+  const fold = (name: string) => foldName(name, folds);
+  if (n < 6 || fold(parts[n - 2]!) !== "output" || fold(parts[n - 4]!) !== fold(EPISODES_CONTAINER)) return false;
+  const name = fold(parts[n - 1]!);
+  if (!name.endsWith(".mp4") && !name.endsWith(".report.json")) return false;
+  const episode = fold(parts[n - 3]!);
+  const relative = fold(`output/${parts[n - 1]}`);
+  const templates = path.join(parts.slice(0, n - 4).join(path.sep), "templates");
+  for (const template of await fs.readdir(templates).catch(() => [] as string[])) {
+    const dir = path.join(templates, template, "references");
+    const entries = await fs.readdir(dir).catch(() => [] as string[]);
+    for (const entry of entries) {
+      if (!entry.endsWith(".json") || entry.endsWith(".withdrawal.json")) continue;
+      if (entries.includes(entry.replace(/\.json$/, ".withdrawal.json"))) continue;
+      let reference: { episodeRef?: { episode?: unknown }; render?: { path?: unknown }; report?: { path?: unknown } };
+      try {
+        reference = JSON.parse(await fs.readFile(path.join(dir, entry), "utf-8"));
+      } catch {
+        continue;
+      }
+      if (typeof reference?.episodeRef?.episode !== "string" || fold(reference.episodeRef.episode) !== episode) continue;
+      if ([reference.render?.path, reference.report?.path].some((named) => typeof named === "string" && fold(named) === relative)) return true;
+    }
+  }
+  return false;
 }
 
 /** The files and folders under `dir`, by their names below it; links are not followed. */
@@ -195,6 +233,11 @@ export async function recordTouched(
       const found = engineRecordIn([...base, ...below], level.folds);
       // Its owner inside the folder: the record goes, or travels, with it whole.
       if (found && found.owner < base.length) return { record: found.record, path: [...base, ...below].join("/") };
+    }
+    // A render a reference names goes with nothing short of its series.
+    const all = from && [...from, ...below];
+    if (all && all.length - 4 < from.length && (await namedByReference(path.join(real, ...below), level.folds))) {
+      return { record: "reference-source", path: all.join("/") };
     }
   }
   return null;

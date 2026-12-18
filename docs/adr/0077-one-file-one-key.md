@@ -55,7 +55,11 @@ file had several names, and the gateway decided by the name:
   (`studio/gateway/src/workspace/engine-records.ts`) and refused to every
   route of a level's files that changes something, 403 `ENGINE_RECORD`,
   judged by the same key, so neither a link nor a case gets around it. The
-  watcher and the listings ask the same list.
+  watcher and the listings ask the same list. A reference's frozen snapshot
+  (`reviews/references/…`) is one by its names; the render and the report a
+  reference names are decided by reading the series' references that are not
+  withdrawn, so they are the reference's while it stands, and the episode's
+  again once it is withdrawn.
 
 ## Consequences
 
