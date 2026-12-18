@@ -1045,7 +1045,9 @@ generated again.
   `details.problems`); `422 MODEL_NOT_OFFERED` and `422
   EFFORT_NOT_OFFERED`, each with a sentence naming what is offered;
   `503 AGENT_NOT_CHOOSABLE` on both routes when the gateway runs no agent
-  or its model cannot be chosen.
+  or its model cannot be chosen, not `retryable`: it does not change by
+  waiting. Each is `AgentChoiceError`, the gateway's one error (ADR-0079),
+  with the request's correlation id (it said one of its own).
 
 A unit's session page (below) names the same `choice`, `defaultModel` and
 `takesHold` in its `agent`, and its live `session.runs` what that session

@@ -4,6 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { GatewayError } from "./gateway-error";
+
 export interface EngineVersion {
   /** The release, as the repository's package.json says it. */
   version: string;
@@ -79,14 +81,14 @@ export interface AgentChoiceAnswer {
 
 export type AgentChoiceErrorCode = "OPERATOR_REQUIRED" | "BAD_REQUEST" | "MODEL_NOT_OFFERED" | "EFFORT_NOT_OFFERED" | "AGENT_NOT_CHOOSABLE";
 
-export interface AgentChoiceError {
-  error: AgentChoiceErrorCode;
+export type AgentChoiceError = GatewayError & {
+  error?: AgentChoiceErrorCode;
   /** What was refused and why, for a person to read: for a model or a level, those the backend offers. */
-  message: string;
-  correlationId: string;
+  message?: string;
   /** A body's problems, each with its path. */
   details?: Record<string, unknown>;
-}
+  retryable?: unknown;
+};
 
 export interface GatewayInfo {
   service: "sergio-gateway";

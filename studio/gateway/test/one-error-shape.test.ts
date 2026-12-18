@@ -71,6 +71,8 @@ beforeAll(async () => {
   config.host = "127.0.0.1";
   config.token.file = join(dir, "keys", "token");
   config.operatorKey.file = join(dir, "keys", "operator-key");
+  // The agent's choice is kept beside the keys: here, in the scratch folder, never beside a real key.
+  config.agentChoiceFile = join(dir, "keys", "agent-choice.json");
   config.libraryRoots = [library];
   gateway = await createGateway(config, resolveToken(config.token));
   auth = { authorization: `Bearer ${gateway.token}` };
@@ -213,6 +215,23 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
     const res = await gateway.app.inject({ method: "GET", url: "/ws" });
     expect(res.statusCode).toBe(404);
     heldToTheShape("/ws without an upgrade", 404, res.body);
+  });
+
+  // The agent's choice of model and effort is the operator's (ADR-0078).
+  it("answers the agent's choice in it: the gateway's token, and the operator's key with a bad body, and keeps no choice", async () => {
+    const operator = { authorization: `Bearer ${(await readFile(join(dir, "keys", "operator-key"), "utf-8")).trim()}` };
+    const asked: [string, Record<string, string>, unknown, number, string][] = [
+      ["the gateway's token", auth, { model: "opus", effort: null }, 403, "OPERATOR_REQUIRED"],
+      ["the operator's key, a bad body", operator, { model: 3 }, 400, "BAD_REQUEST"],
+    ];
+    for (const [who, headers, body, status, code] of asked) {
+      const res = await gateway.app.inject({ method: "PUT", url: "/api/agent/choice", headers: { ...headers, "x-correlation-id": "choice-1" }, payload: body as object });
+      expect(res.statusCode, `${who}: ${res.body}`).toBe(status);
+      heldToTheShape(`the agent's choice with ${who}`, status, res.body);
+      expect(res.json()).toMatchObject({ error: code, correlationId: "choice-1" });
+      expect(res.json()).not.toHaveProperty("retryable");
+    }
+    expect(await readdir(join(dir, "keys"))).not.toContain("agent-choice.json");
   });
 
   it("refuses without a credential in it", async () => {
