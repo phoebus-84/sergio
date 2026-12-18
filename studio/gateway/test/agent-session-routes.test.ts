@@ -28,7 +28,9 @@ import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js
 import { PiProcessManager, type SessionHandle } from "../src/rpc/process-manager.js";
 import { MAX_PI_LINE_BYTES } from "../src/rpc/client.js";
 import { LEAST_PI_VERSION } from "../src/rpc/pi-choice.js";
-import { CodexSessionManager } from "../src/rpc/codex-manager.js";
+import { CodexSessionManager, PVA_TOOL_TIMEOUT_SEC } from "../src/rpc/codex-manager.js";
+import { RENTED_DELETE_SECONDS, RENTED_HOLD_WAIT_SECONDS, RENTED_MAX_SECONDS } from "@studio/agent/src/rented.ts";
+import { BLENDER_LOCK_WAIT_SECONDS } from "@studio/agent/src/blender-place.ts";
 import { LEAST_CODEX_VERSION } from "../src/rpc/codex-choice.js";
 import type { AgentBackend, AgentSessionManager } from "../src/rpc/agent-sessions.js";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
@@ -1344,7 +1346,11 @@ describe("a unit's session with Codex, over its app-server", () => {
         expect.stringMatching(/^mcp_servers\.pva\.env_vars=\[.*"AVG_GATEWAY_TOKEN".*\]$/),
         `mcp_servers.pva.default_tools_approval_mode="approve"`,
         "mcp_servers.pva.required=true",
+        `mcp_servers.pva.tool_timeout_sec=${PVA_TOOL_TIMEOUT_SEC}`,
       ]);
+      // Codex's own time-out on a tool (300 s unless given) is never the one
+      // that ends it: each tool keeps its own bound, and a stop is the person's.
+      expect(PVA_TOOL_TIMEOUT_SEC).toBeGreaterThan(RENTED_MAX_SECONDS + BLENDER_LOCK_WAIT_SECONDS + RENTED_HOLD_WAIT_SECONDS + RENTED_DELETE_SECONDS);
       // Values stay off the command line: the pva server is handed them by name.
       expect(args.join(" ")).not.toContain("live-token");
       expect(start.cwd).toBe(folder);

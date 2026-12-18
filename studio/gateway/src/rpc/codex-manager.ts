@@ -98,6 +98,18 @@ const AFTER_THE_TURN = new Set(["pva_run_pipeline", "pva_plan_rerun"]);
 /** What a sender dropped by a stop is told. */
 const NOT_SENT = "Not sent: the turn was stopped before Codex could take this message.";
 
+/**
+ * How long Codex lets one call of a pva tool run (`tool_timeout_sec`; 300 s
+ * when not given, shorter than a render). Two days: above the longest bound
+ * a tool keeps itself, a rented machine's life (a day, studio/agent's
+ * RENTED_MAX_SECONDS) with the hour a run may wait for a machine's lock
+ * (BLENDER_LOCK_WAIT_SECONDS) and the waits to stop and delete it. Codex's
+ * time-out is never the one that ends a tool: each tool has its own, and a
+ * stop is the person's. A paid call cut off by Codex would end as failed
+ * while it still ran, and the model might call it again.
+ */
+export const PVA_TOOL_TIMEOUT_SEC = 2 * 86_400;
+
 /** The pva server's command, as the Claude backend gives it: this Node, `bin/sergio mcp`. */
 export function pvaServer(repoRoot: string): { command: string; args: string[] } {
   return { command: process.execPath, args: [join(repoRoot, "bin", "sergio"), "mcp"] };
@@ -108,9 +120,9 @@ export function pvaServer(repoRoot: string): { command: string; args: string[] }
  * the app-server on stdio, and the `pva` server given on the command line
  * (never written to a config file): its command, its folder (the library),
  * the variables of Codex's environment it is handed by name (their values
- * stay off the command line), every tool approved, and required, so that a
+ * stay off the command line), every tool approved, required, so that a
  * server that does not start fails the thread rather than leave it without
- * Sergio's tools.
+ * Sergio's tools, and a time-out no tool reaches (PVA_TOOL_TIMEOUT_SEC).
  */
 export function codexArguments({ repoRoot, libraryRoot, envNames }: { repoRoot: string; libraryRoot: string; envNames: string[] }): string[] {
   const pva = pvaServer(repoRoot);
@@ -123,6 +135,7 @@ export function codexArguments({ repoRoot, libraryRoot, envNames }: { repoRoot: 
     ...set("env_vars", envNames),
     ...set("default_tools_approval_mode", "approve"),
     ...set("required", true),
+    ...set("tool_timeout_sec", PVA_TOOL_TIMEOUT_SEC),
   ];
 }
 

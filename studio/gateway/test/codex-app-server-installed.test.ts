@@ -22,7 +22,7 @@ import { askVersion, versionAtLeast } from "../src/rpc/agent-choice.js";
 import { resolveRepoRoot } from "../src/rpc/claude-manager.js";
 import { CodexClient, CodexRequestError } from "../src/rpc/codex-client.js";
 import { chooseCodex, codexCandidates, LEAST_CODEX_VERSION } from "../src/rpc/codex-choice.js";
-import { codexArguments, codexSpawnEnv, CodexSessionManager, DELTAS } from "../src/rpc/codex-manager.js";
+import { codexArguments, codexSpawnEnv, CodexSessionManager, DELTAS, PVA_TOOL_TIMEOUT_SEC } from "../src/rpc/codex-manager.js";
 import { EventBus } from "../src/events/bus.js";
 
 const home = mkdtempSync(join(tmpdir(), "codex-installed-"));
@@ -86,6 +86,11 @@ describe.skipIf(!codex)(`the installed Codex (${codex ? `${codex.version ?? "ver
     expect(pva, JSON.stringify(data.map((server) => server.name))).toBeDefined();
     expect(Object.keys(pva!.tools)).toEqual(expect.arrayContaining(["pva_journal", "pva_run_pipeline"]));
   }, 120_000);
+
+  it("reads the pva server as the gateway gave it, its tools' time-out included, in the configuration it says it runs with", async () => {
+    const { config } = await client.request("config/read", { cwd: library, includeLayers: false }) as { config: { mcp_servers?: Record<string, Record<string, unknown>> } };
+    expect(config.mcp_servers?.pva).toMatchObject({ cwd: library, default_tools_approval_mode: "approve", required: true, tool_timeout_sec: PVA_TOOL_TIMEOUT_SEC });
+  }, 60_000);
 
   it("refuses an interrupt of a thread it does not have, in words, and a line that is not JSON, and goes on", async () => {
     const error = await client.request("turn/interrupt", { threadId: "00000000-0000-7000-8000-000000000000", turnId: "none" }).catch((e: unknown) => e);
