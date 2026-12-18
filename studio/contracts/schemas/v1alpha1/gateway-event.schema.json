@@ -1256,24 +1256,51 @@
         "turns"
       ],
       "description": "The turn was stopped.",
-      "if": {
-        "required": [
-          "costKnown"
-        ],
-        "properties": {
-          "costKnown": {
-            "const": false
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "costKnown"
+            ],
+            "properties": {
+              "costKnown": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "costUsd": {
+                "const": 0
+              },
+              "turnCostUsd": false
+            }
+          }
+        },
+        {
+          "$comment": "Codex says no cost in money: its turn's end says so.",
+          "if": {
+            "required": [
+              "backend"
+            ],
+            "properties": {
+              "backend": {
+                "const": "codex"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "costKnown"
+            ],
+            "properties": {
+              "costKnown": {
+                "const": false
+              }
+            }
           }
         }
-      },
-      "then": {
-        "properties": {
-          "costUsd": {
-            "const": 0
-          },
-          "turnCostUsd": false
-        }
-      },
+      ],
       "properties": {
         "backend": {
           "$ref": "#/$defs/AgentBackend"
@@ -1323,24 +1350,51 @@
         "turns"
       ],
       "description": "The turn ended.",
-      "if": {
-        "required": [
-          "costKnown"
-        ],
-        "properties": {
-          "costKnown": {
-            "const": false
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "costKnown"
+            ],
+            "properties": {
+              "costKnown": {
+                "const": false
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "costUsd": {
+                "const": 0
+              },
+              "turnCostUsd": false
+            }
+          }
+        },
+        {
+          "$comment": "Codex says no cost in money: its turn's end says so.",
+          "if": {
+            "required": [
+              "backend"
+            ],
+            "properties": {
+              "backend": {
+                "const": "codex"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "costKnown"
+            ],
+            "properties": {
+              "costKnown": {
+                "const": false
+              }
+            }
           }
         }
-      },
-      "then": {
-        "properties": {
-          "costUsd": {
-            "const": 0
-          },
-          "turnCostUsd": false
-        }
-      },
+      ],
       "properties": {
         "backend": {
           "$ref": "#/$defs/AgentBackend"

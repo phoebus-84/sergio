@@ -43,5 +43,7 @@
   {"name":"a cost said under Codex, which says none","definition":"AgentTurnEnded","base":2,"code":"const","patch":[{"op":"replace","path":"/data/costUsd","value":0.02}]},
   {"name":"a turn's own cost said where the cost is not known","definition":"AgentTurnCancelled","base":2,"code":"false schema","patch":[{"op":"add","path":"/data/turnCostUsd","value":0}]},
   {"name":"a count of tokens below nothing","definition":"AgentTurnEnded","base":2,"code":"minimum","patch":[{"op":"replace","path":"/data/tokens/turn/output","value":-1}]},
-  {"name":"the session's tokens left out","definition":"AgentTurnEnded","base":2,"code":"required","patch":[{"op":"remove","path":"/data/tokens/session"}]}
+  {"name":"the session's tokens left out","definition":"AgentTurnEnded","base":2,"code":"required","patch":[{"op":"remove","path":"/data/tokens/session"}]},
+  {"name":"a Codex turn's end that says a cost in dollars, as if Codex said one","definition":"AgentTurnEnded","base":2,"code":"required","patch":[{"op":"remove","path":"/data/costKnown"},{"op":"replace","path":"/data/costUsd","value":3},{"op":"add","path":"/data/turnCostUsd","value":1}]},
+  {"name":"a stopped Codex turn that says its cost is known","definition":"AgentTurnCancelled","base":2,"code":"const","patch":[{"op":"replace","path":"/data/costKnown","value":true}]}
 ]
