@@ -1,0 +1,10 @@
+{
+  "GatewayError": [
+    { "error": "NOT_FOUND", "message": "No such file: notes/missing.md", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e21", "details": { "path": "notes/missing.md" } },
+    { "error": "SCENE_NOT_FOUND", "message": "There is no scene 099-nowhere in the film lighthouse.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e22", "details": { "level": "scene", "unit": "lighthouse/099-nowhere" } },
+    { "error": "bad-input", "message": "the assemble's body is not one it takes: $.seconds must be number", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e23", "details": { "problems": [{ "code": "type", "path": "$.seconds", "message": "must be number" }] } },
+    { "error": "render-in-progress", "message": "lighthouse/_/_ is being rendered (preview): wait for it, or stop it", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e24", "details": { "rendering": "lighthouse/_/_" }, "retryable": true },
+    { "error": "INTERNAL", "message": "An unexpected internal error occurred.", "correlationId": "req-17" }
+  ],
+  "GatewayErrorCode": ["UNAUTHORIZED", "CHANNEL_NOT_FOUND", "no-unit", "revision-conflict", "operator"]
+}

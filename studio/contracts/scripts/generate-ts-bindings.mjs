@@ -208,6 +208,14 @@ function generateInterface(defName, schema, context) {
     return `export type ${defName} = ${tsType};\n`;
   }
 
+  // A definition that narrows another (`allOf` with a `$ref`, beside its own
+  // properties): the other's type, intersected with what this one says.
+  if (Array.isArray(schema.allOf) && schema.allOf.some((s) => s.$ref)) {
+    const { allOf, ...own } = schema;
+    const base = toTsType({ allOf: allOf.filter((s) => s.$ref) }, context, true);
+    return generateInterface(defName, own, context).replace(`export interface ${defName} {`, `export type ${defName} = ${base} & {`).replace(/\}\n$/, "};\n");
+  }
+
   const requiredSet = new Set(schema.required ?? []);
   const props = [];
 

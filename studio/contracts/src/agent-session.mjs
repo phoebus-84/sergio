@@ -11,6 +11,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
 
 const UNIT = "/api/channels/:channel/series/:series/episodes/:episode/agent";
@@ -54,6 +55,7 @@ export const PAGE_LIMIT = Object.freeze({
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(gatewayError);
 ajv.addSchema(schema);
 
 /** `/entries/0/text` as `$.entries[0].text`. */

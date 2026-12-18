@@ -170,52 +170,12 @@
     }
   ],
   "FilmRefusal": [
-    {
-      "error": "no-unit",
-      "message": "there is no shot tide/010-shore/090-gone",
-      "problems": []
-    },
-    {
-      "error": "not-a-film",
-      "message": "nowhere is not a film: there is no nowhere/film.yaml",
-      "problems": []
-    },
-    {
-      "error": "bad-input",
-      "message": "\"slug\" is what the unit is: it is not changed"
-    },
-    {
-      "error": "bad-manifest",
-      "message": "the shot cannot be described that way: $.source must be one of footage, stock, generated, animation, graphics, screen, mixed",
-      "problems": [
-        {
-          "code": "enum",
-          "path": "$.source",
-          "message": "must be one of footage, stock, generated, animation, graphics, screen, mixed"
-        }
-      ]
-    },
-    {
-      "error": "invalid-cut",
-      "message": "the cut cannot be rendered",
-      "problems": [
-        {
-          "code": "json",
-          "path": "$",
-          "message": "artifacts/cut.json is not JSON",
-          "severity": "error"
-        }
-      ]
-    },
-    {
-      "error": "render-in-progress",
-      "message": "tide/_/_ is being rendered (final): wait for it, or stop it",
-      "rendering": "tide/_/_"
-    },
-    {
-      "error": "render-in-progress",
-      "rendering": null,
-      "message": "A render of the film is being started by another process, the agent's or a stage's: wait for it"
-    }
+    {"error": "no-unit", "message": "there is no shot tide/010-shore/090-gone", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f10"},
+    {"error": "not-a-film", "message": "nowhere is not a film: there is no nowhere/film.yaml", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f11"},
+    {"error": "bad-input", "message": "\"slug\" is what the unit is: it is not changed", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f12"},
+    {"error": "bad-manifest", "message": "the shot cannot be described that way: $.source must be one of footage, stock, generated, animation, graphics, screen, mixed", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f13", "details": {"problems": [{"code": "enum", "path": "$.source", "message": "must be one of footage, stock, generated, animation, graphics, screen, mixed"}]}},
+    {"error": "invalid-cut", "message": "the cut cannot be rendered", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f14", "details": {"problems": [{"code": "json", "path": "$", "message": "artifacts/cut.json is not JSON", "severity": "error"}]}},
+    {"error": "render-in-progress", "message": "tide/_/_ is being rendered (final): wait for it, or stop it", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f15", "details": {"rendering": "tide/_/_"}, "retryable": true},
+    {"error": "render-in-progress", "message": "A render of the film is being started by another process, the agent's or a stage's: wait for it", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f16", "details": {"rendering": null}, "retryable": true}
   ]
 }

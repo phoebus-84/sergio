@@ -33,7 +33,8 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `channel-theme.schema.json` | A channel's look as data — colour and font roles, characters, rooms, brand — released as `<channel>/themes/<id>/<version>/theme.json` and pinned by series template releases (ADR-0040); `validateChannelTheme`, `BUNDLED_FONTS`, `ROLE_FACES` and `themeReleasePath` in `src/channel-themes.mjs` |
 | `review-thread.schema.json` | Anchored review conversations with comments |
 | `provider-job.schema.json` | Tracked provider invocations with cost and idempotency |
-| `error-envelope.schema.json` | Cross-process error envelope with typed codes |
+| `error-envelope.schema.json` | Error envelope for a cross-process boundary that is not the gateway's HTTP (the runtime CLI, an adapter job); nothing emits it yet |
+| `gateway-error.schema.json` | How the gateway answers every error it serves over HTTP, one shape for every route: `{ error, message, correlationId, details?, retryable? }`, `error` a code a client switches on (ADR-0078, #186); each family's refusal (`FilmRefusal`, `JournalRefusal`, `FileRefusal`, `EngineRecordRefusal`, `AgentSessionError`, `LibraryRefusal`) narrows it; `validateGatewayError` and `GATEWAY_ERROR_CODE` in `src/gateway-error.mjs` |
 | `capability-binding.schema.json` | Concrete provider binding records (frozen in pipeline snapshots) |
 | `editorial-artifact.schema.json` | Editorial artifacts (brief, script, tape, etc.) |
 | `asset.schema.json` | Media asset metadata |
@@ -46,6 +47,23 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
+
+## How the gateway refuses
+
+`src/gateway-error.mjs` (ADR-0078, #186) holds what the gateway answers for
+every error it serves over HTTP, whatever refused: the route, the gateway
+before the route ran, or a fault. One shape, `GatewayError`: `error`, a code
+a client switches on (the gateway's SCREAMING_SNAKE_CASE, or the kebab-case of
+the package a route carries a refusal over from), `message`, a sentence to
+show, `correlationId`, and, when there is more to say, `details` (a
+document's `problems`, the `path` as it was asked, a conflict's revisions, the
+unit being rendered) and `retryable`, said only when the same request may
+succeed later unchanged. A path in it is the one asked, relative to the level,
+never where the library is on the machine. The status says the kind; two
+errors with one status are told apart by `error`. What is not in the library
+is 404 with a code of its level (`CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`,
+`SCENE_NOT_FOUND`, `EPISODE_NOT_FOUND`, `SHOT_NOT_FOUND`; a film's unit
+through its own routes `no-unit`); what is there and empty is answered empty.
 
 ## The gateway's answers about the library
 

@@ -19,7 +19,7 @@ test("each route that lists the library or draws a film names the answer it give
     "GET /api/films/:film/reviews/waiting",
     "POST /api/library/signatures",
   ]);
-  assert.deepEqual(Object.values(LIBRARY_ROUTES), [...LIBRARY_ANSWERS]);
+  assert.deepEqual([...Object.values(LIBRARY_ROUTES), "LibraryRefusal"], [...LIBRARY_ANSWERS]);
   const schema = read("../schemas/v1alpha1/library-answers.schema.json");
   for (const answer of LIBRARY_ANSWERS) assert.ok(schema.$defs[answer], `${answer} is a definition of the schema`);
 });
@@ -32,8 +32,10 @@ test("every answer in the fixtures holds, the empty library's included", () => {
   for (const answer of ["ChannelList", "SeriesList", "EpisodeList", "FilmList"]) assert.deepEqual(validateLibraryAnswer(answer, []), []);
 });
 
-test("an episode that is not there is answered null, and only that answer may be", () => {
-  assert.deepEqual(validateLibraryAnswer("EpisodeDetailAnswer", null), []);
+test("an episode that is not there is refused 404, not answered null (#200)", () => {
+  assert.notDeepEqual(validateLibraryAnswer("EpisodeDetailAnswer", null), []);
+  for (const refusal of valid.LibraryRefusal) assert.deepEqual(validateLibraryAnswer("LibraryRefusal", refusal), []);
+  assert.notDeepEqual(validateLibraryAnswer("LibraryRefusal", { ...valid.LibraryRefusal[0], error: "NOT_FOUND" }), []);
   assert.notDeepEqual(validateLibraryAnswer("FilmTree", null), []);
   assert.notDeepEqual(validateLibraryAnswer("ChannelList", null), []);
 });
