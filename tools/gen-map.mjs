@@ -12,6 +12,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { expandWorkspaces } from "./workspaces.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "docs", "map.md");
@@ -42,9 +43,10 @@ export function renderMap(root = ROOT) {
     return `- \`${path}/\`${name}: ${what}${provides}`;
   };
 
-  const workspaces = [...pkg.workspaces].sort();
+  const workspaces = expandWorkspaces(root, pkg.workspaces).sort();
   const packages = workspaces.filter((w) => w.startsWith("packages/"));
   const studio = workspaces.filter((w) => w.startsWith("studio/"));
+  const integrations = workspaces.filter((w) => w.startsWith("integrations/"));
   const python = [...byPath.keys()].filter((p) => !workspaces.includes(p)).sort();
 
   return [
@@ -58,7 +60,7 @@ export function renderMap(root = ROOT) {
     "## Entry points",
     "",
     "- `bin/sergio`: the command a harness starts (`mcp`, `init`, `hook`, `statusline`, `version`); `studio/agent/cli/`",
-    "- `studio/agent/extensions/index.ts`: where every `pva_*` tool is registered; the tools live in `studio/agent/src/`",
+    "- `studio/agent/extensions/index.ts`: where every `pva_*` tool is registered; most live in `studio/agent/src/`, the rest in `integrations/` (registered from `studio/agent/src/integrations.generated.ts`)",
     "- `studio/agent/mcp/server.ts`: the same tools over MCP, for Claude Code and Codex",
     "- `plugin/`: Sergio as a plugin (Claude Code, Codex); its skills, server and hooks are made by `tools/plugin.mjs`",
     "- `tools/compose.mjs`: composes a profile from `compose.config.json`, syncs skills, builds the plugin",
@@ -71,6 +73,9 @@ export function renderMap(root = ROOT) {
     "## The product (`@studio/*`)",
     "",
     ...studio.map(row),
+    ...(integrations.length
+      ? ["", "## Integrations (`@integration/*`: nothing of this repository but `@av/*`; ADR-0074)", "", ...integrations.map(row)]
+      : []),
     ...(python.length ? ["", "## Outside the Bun workspace", "", ...python.map(row)] : []),
     "",
     "## Skills",

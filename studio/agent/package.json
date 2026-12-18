@@ -59,6 +59,7 @@
   },
   "dependencies": {
     "@av/blender": "workspace:*",
+    "@av/integration": "workspace:*",
     "@av/face": "workspace:*",
     "@av/terminal-recorder": "workspace:*",
     "@av/archive-media": "workspace:*",
@@ -82,6 +83,7 @@
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@studio/cast": "workspace:*",
     "@studio/film": "workspace:*",
-    "@studio/style": "workspace:*"
+    "@studio/style": "workspace:*",
+    "@integration/graphics": "workspace:*"
   }
 }

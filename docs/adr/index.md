@@ -79,7 +79,7 @@ record describes code that has since changed.
 | [0071](./0071-a-library-file-is-served-to-a-signed-address) | A library file is served to a signed address, and only under the gateway's own names | Proposed; accepted when the change that implements it (#221) is merged. |
 | [0072](./0072-measures-of-a-delivered-file-are-written-once) | What is measured in a delivered file is written once, in `@av/media-measure` | Accepted. |
 | [0073](./0073-the-operator-chooses-how-far-the-agent-is-held-to-the-tools) | The operator chooses how far the studio holds the agent to its tools | Proposed; accepted when the change that implements it (#169) is merged. |
-| [0074](./0074-an-integration-describes-itself-and-is-handed-the-studios-services) | An integration describes itself, and the studio hands it its services | Proposed. |
+| [0074](./0074-an-integration-describes-itself-and-is-handed-the-studios-services) | An integration describes itself, and the studio hands it its services | Accepted; step 1 begun. |
 | [0075](./0075-the-gateway-drives-pi-over-its-rpc) | The gateway drives Pi over Pi's own RPC, and says the agent's session in one vocabulary for either backend | Proposed; accepted when the change that implements it (#206) is merged. |
 | [0076](./0076-the-gateway-drives-codex-over-its-app-server) | The gateway drives Codex over `codex app-server`, a third backend in the same vocabulary | Proposed; accepted when the change that implements it (#271) is merged. |
 

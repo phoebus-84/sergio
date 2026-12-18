@@ -2266,54 +2266,6 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     },
   });
 
-  // --- Tool: pva_render_graphics (via studio-graphics-renderer) -----------
-
-  pi.registerTool({
-    name: "pva_render_graphics",
-    label: "Render Graphics",
-    description: "Render graphics content: title cards, lower thirds, diagrams, overlays.",
-    parameters: Type.Object({
-      ...WORKSPACE_PARAMS,
-      contentKind: Type.Union([
-        Type.Literal("title-card"),
-        Type.Literal("overlay"),
-        Type.Literal("lower-third"),
-        Type.Literal("end-card"),
-      ], { description: "Type of graphic to render" }),
-      text: Type.String({ description: "Text content" }),
-      width: Type.Optional(Type.Number({ default: 1920 })),
-      height: Type.Optional(Type.Number({ default: 1080 })),
-    }),
-    async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
-      try {
-        // For MVP, generate simple PNG via ffmpeg drawtext
-        const dir = where(params).dir;
-        const gfxDir = join(dir, "artifacts", "graphics");
-        mkdirSync(gfxDir, { recursive: true });
-        const outPath = join(gfxDir, `${params.contentKind}.png`);
-
-        const fontSize = params.contentKind === "title-card" ? 96 : 48;
-        const { execSync } = await import("node:child_process");
-        execSync(
-          `ffmpeg -y -f lavfi -i "color=c=black:s=${params.width ?? 1920}x${params.height ?? 1080}:d=1" ` +
-          `-vf "drawtext=text='${params.text.replace(/'/g, "\\'")}':fontsize=${fontSize}:fontcolor=white:x=(w-text_w)/2:y=(h-text_h)/2" ` +
-          `-frames:v 1 "${outPath}" 2>/dev/null`,
-        );
-
-        return {
-          content: [{ type: "text" as const, text: `✅ ${params.contentKind} rendered: ${outPath}` }],
-          details: { outputPath: outPath },
-        };
-      } catch (err) {
-        return {
-          content: [{ type: "text" as const, text: `❌ Failed: ${err instanceof Error ? err.message : String(err)}` }],
-          details: {},
-          isError: true as unknown as boolean,
-        };
-      }
-    },
-  });
-
   // --- Tool: pva_probe_media ---------------------------------------------
 
   pi.registerTool({

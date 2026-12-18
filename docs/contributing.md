@@ -22,6 +22,48 @@ bun run check   # paths + boundaries + typecheck + tests
 Do not import anything from `studio/` — that is what makes it a package rather
 than a module. `check:boundaries` will tell you immediately.
 
+## Adding an integration
+
+A tool that needs only what an integration is handed (today, the unit it
+works in) is one folder; the files that register it are generated
+([ADR-0074](adr/0074-an-integration-describes-itself-and-is-handed-the-studios-services.md)):
+
+1. Create `integrations/<id>/` with a `package.json` named
+   `@integration/<id>`, a semver `version`, `"exports": { ".": "./src/index.ts" }`,
+   and dependencies on `@av/integration` and the `@av/*` package it drives.
+2. Export its description by default from `src/index.ts`:
+   `defineIntegration({ id, version, tools })`, with the `id` its folder's
+   name and the `version` its `package.json`'s. Each tool has a `pva_` name,
+   a label, a description, its own parameters (a TypeBox `Type.Object`) and
+   `execute(params, call)`. A tool that works in a unit says `unit: true`:
+   the studio adds the parameters that name the unit and hands it
+   `call.unit` (`dir`, `label`). `call` also holds `services`, `signal`,
+   `onUpdate` and `toolCallId`. Throw on failure.
+3. Test it in `test/` with a `call` you make; it needs no library.
+4. `npm run integrations:generate`, then `bun install`: the first writes
+   `studio/agent/src/integrations.generated.ts` and the agent's dependency
+   on it in `studio/agent/package.json`; the second links the workspace and
+   updates `bun.lock`. Commit all three; `check:integrations` fails when they
+   are stale. An install does not run the generator.
+5. `bun run docs:generate`: the code map gets its line from the
+   `package.json`.
+
+Still by hand for a new tool, as for one written in `studio/agent/src/`: its
+line in "Tools the agent can call" in `docs/running.md`, `READ_ONLY_TOOLS`
+in `studio/agent/cli/init.mjs` when it only reads, and the executive
+producer's skill when the producer has to know of it. Its name is in no test
+list: the extension's test reads it from the description.
+
+`check:boundaries` fails on an integration that imports `@studio/*`, the
+harness, another integration, or a file outside its folder, or loads what
+cannot be read; it is a lint against mistakes, not a sandbox.
+`check:integrations` loads each description to read its id and version, so
+what an integration runs when it is imported runs in that check too. A tool that
+needs what is not handed yet (money, a rented machine, a receipt) is still
+added the old way, below; a service is added in `@av/integration` and
+`studio/agent/src/integration-host.ts`, over the module that already keeps
+the promise.
+
 ## Adding a capability
 
 Capabilities are provider-neutral (ADR-0015). A stage asks for
@@ -43,7 +85,8 @@ Use this end-to-end checklist (Blender is the scene-provider example):
    `compose.config.json`. Multiple providers are supported: each overlapping
    capability needs an explicit profile `defaultProviders` choice. No silent fallback.
 5. Add the agent dependency and a small studio adapter/tool-registration module.
-   Register it in `studio/agent/extensions/index.ts`. Check composition bindings
+   Register it in `studio/agent/extensions/index.ts` (or, when it needs only
+   the services, make it an integration: above). Check composition bindings
    and live readiness; respect episode paths including symlinks. Throw tool errors
    rather than returning an `isError` property from Pi tool `execute`.
 6. Add the technique/stage skill to `skills/`, and a versioned manifest or a

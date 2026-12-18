@@ -1,0 +1,24 @@
+{
+  "name": "@integration/graphics",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "description": "Still graphics for a unit: a title card, an overlay, a lower third or an end card as a PNG, drawn with FFmpeg's drawtext.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@av/integration": "workspace:*",
+    "typebox": ">=1.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.0"
+  }
+}
