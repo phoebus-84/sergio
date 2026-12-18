@@ -30,8 +30,9 @@ not work on anyone's library.
 - A `pva_*` tool is written once, in `studio/agent/src/`, against Pi's
   extension API, and registered in `studio/agent/extensions/index.ts`; the MCP
   server hosts it unchanged. Never a second version per harness.
-- An integration lives in `integrations/<id>/`, imports only `@av/*`, and is
-  handed the studio's services as an argument; `npm run integrations:generate`
+- An integration lives in `integrations/<id>/` and depends on nothing else
+  of this repository than `@av/*` (third-party packages are allowed); each
+  call of its tools is handed what it needs. `npm run integrations:generate`
   registers it, never a line in `extensions/index.ts` (ADR-0074).
 - `skills/` is the source of truth; `plugin/skills`, `.claude/skills` and
   `.agents/skills` are written by `npm run compose`. Front matter is strict

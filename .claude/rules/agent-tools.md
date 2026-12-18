@@ -3,6 +3,7 @@ paths:
   - "studio/agent/src/**"
   - "studio/agent/extensions/**"
   - "studio/agent/mcp/**"
+  - "integrations/**"
 ---
 
 # The agent's tools
@@ -11,10 +12,12 @@ paths:
   `studio/agent/extensions/index.ts`. Claude Code and Codex reach it through
   the MCP server (`studio/agent/mcp/`), which hosts the registration unchanged;
   never add a harness-specific copy.
-- A new tool that needs only services `@av/integration` already names goes
-  in `integrations/<id>/` instead (ADR-0074): it imports no file of
+- A new tool that needs only what `@av/integration` already hands a call
+  goes in `integrations/<id>/` instead (ADR-0074): it imports no file of
   `studio/agent/src/`, and `npm run integrations:generate` registers it. Its
-  name comes from its description, so it is added to no list by hand.
+  name is in no test list (the extension's test reads it from the
+  description); its line in `docs/running.md`, and `READ_ONLY_TOOLS` when it
+  only reads, are still by hand.
 - `execute` throws on failure rather than returning `isError`.
 - A tool that is added or renamed is also added to the expected list in
   `studio/agent/tests/extension.test.ts` and to "Tools the agent can call" in
