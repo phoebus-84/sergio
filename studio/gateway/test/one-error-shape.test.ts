@@ -91,7 +91,8 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
     const asked: string[] = [];
     for (const { method, url } of gateway.routes) {
       if (method === "HEAD" || method === "OPTIONS" || NOT_WALKED.has(url) || url.startsWith("/docs")) continue;
-      const target = urlOf(url, () => "nowhere");
+      // A name of its own: some writes make the folders they write in.
+      const target = urlOf(url, () => "walked-nowhere");
       const res = await gateway.app.inject({
         method: method as "GET",
         url: target,
@@ -192,6 +193,47 @@ describe("a channel's and a series' file/* (#255)", () => {
     const res = await gateway.app.inject({ method: "GET", url: "/api/channels/kitchen/file/..%2F..%2Fsecret", headers: auth });
     expect(res.statusCode).toBe(403);
     heldToTheShape("a path out of the channel", 403, res.body);
+  });
+});
+
+describe("what is not in the library is 404, what is there and empty is [] (#200)", () => {
+  const cases: [string, string, string, Record<string, string>][] = [
+    ["a channel's series, of no channel", "/api/channels/nowhere/series", "CHANNEL_NOT_FOUND", { level: "channel", unit: "nowhere" }],
+    ["a series' episodes, of no channel", "/api/channels/nowhere/series/nowhere/episodes", "CHANNEL_NOT_FOUND", { level: "channel", unit: "nowhere" }],
+    ["a series' episodes, of no series", "/api/channels/kitchen/series/nowhere/episodes", "SERIES_NOT_FOUND", { level: "series", unit: "kitchen/nowhere" }],
+    ["a scene's shots, of no scene", "/api/channels/tide/series/099-nowhere/episodes", "SCENE_NOT_FOUND", { level: "scene", unit: "tide/099-nowhere" }],
+    ["a scene's detail, of no scene", "/api/channels/tide/series/099-nowhere/episodes/_", "SCENE_NOT_FOUND", { level: "scene", unit: "tide/099-nowhere" }],
+    ["a shot's detail, of no shot", "/api/channels/tide/series/010-shore/episodes/090-gone", "SHOT_NOT_FOUND", { level: "shot", unit: "tide/010-shore/090-gone" }],
+    ["an episode's detail, of no episode", "/api/channels/kitchen/series/basics/episodes/nowhere", "EPISODE_NOT_FOUND", { level: "episode", unit: "kitchen/basics/nowhere" }],
+    ["an episode's detail, of no series", "/api/channels/kitchen/series/nowhere/episodes/ep-one", "SERIES_NOT_FOUND", { level: "series", unit: "kitchen/nowhere" }],
+    ["an episode's detail, of no channel", "/api/channels/nowhere/series/basics/episodes/ep-one", "CHANNEL_NOT_FOUND", { level: "channel", unit: "nowhere" }],
+  ];
+  for (const [what, url, code, details] of cases) {
+    it(`answers ${what} 404 ${code}`, async () => {
+      const res = await gateway.app.inject({ method: "GET", url, headers: auth });
+      expect(res.statusCode, res.body).toBe(404);
+      heldToTheShape(what, 404, res.body);
+      expect(res.json()).toMatchObject({ error: code, details });
+    });
+  }
+
+  it("answers a series that is there with no episode, and a scene with no shot, []", async () => {
+    await mkdir(join(library, "tide", "scenes", "020-empty"), { recursive: true });
+    createScene(library, { film: "tide", slug: "030-bare", title: "Bare" });
+    for (const url of ["/api/channels/kitchen/series/empty/episodes", "/api/channels/tide/series/030-bare/episodes"]) {
+      const res = await gateway.app.inject({ method: "GET", url, headers: auth });
+      expect([res.statusCode, res.json()], url).toEqual([200, []]);
+    }
+  });
+
+  it("still answers what is there", async () => {
+    const shots = await gateway.app.inject({ method: "GET", url: "/api/channels/tide/series/010-shore/episodes", headers: auth });
+    expect(shots.json().map((s: { slug: string }) => s.slug)).toEqual(["010-sky"]);
+    const scene = await gateway.app.inject({ method: "GET", url: "/api/channels/tide/series/010-shore/episodes/_", headers: auth });
+    expect(scene.statusCode).toBe(200);
+    expect(scene.json()).toMatchObject({ slug: "_" });
+    const episode = await gateway.app.inject({ method: "GET", url: "/api/channels/kitchen/series/basics/episodes/ep-one", headers: auth });
+    expect([episode.statusCode, episode.json().slug]).toEqual([200, "ep-one"]);
   });
 });
 

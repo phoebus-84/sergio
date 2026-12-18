@@ -2,11 +2,18 @@ import type { FastifyInstance } from "fastify";
 import type { WorkspaceService } from "../workspace/service";
 import type { PipelineStage } from "../contracts/types.js";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
+import type { FastifyReply } from "fastify";
 import {
   channelNotFound,
+  notInLibrary,
   WorkspaceError,
 } from "../workspace/service";
 import { refuse } from "../errors/index.js";
+
+/** A refusal of the workspace's, in the one shape, with its level and unit when it is about what is not there. */
+function refuseWorkspace(reply: FastifyReply, error: WorkspaceError): FastifyReply {
+  return refuse(reply, error.statusCode, error.code, error.message, error.details);
+}
 
 /**
  * Register workspace discovery routes.
@@ -63,10 +70,7 @@ export function registerWorkspaceRoutes(
     const result = await workspace.listSeries(channel);
     if (result.length === 0) {
       const channels = await workspace.listChannels();
-      if (!channels.some((c) => c.slug === channel)) {
-        const err = channelNotFound(channel);
-        return refuse(reply, err.statusCode, err.code, err.message);
-      }
+      if (!channels.some((c) => c.slug === channel)) return refuseWorkspace(reply, channelNotFound(channel));
     }
     return result;
   });
@@ -82,12 +86,19 @@ export function registerWorkspaceRoutes(
         },
       },
     } as any,
-  }, async (request) => {
+  }, async (request, reply) => {
     const { channel, series } = request.params as {
       channel: string;
       series: string;
     };
-    return workspace.listEpisodes(channel, series);
+    const episodes = await workspace.listEpisodes(channel, series);
+    // Empty is a series or a scene that holds none, or one that is not there:
+    // which, is said (#200). It was answered [] either way.
+    if (episodes.length === 0) {
+      const missing = await workspace.missing({ channel, series });
+      if (missing) return refuseWorkspace(reply, missing);
+    }
+    return episodes;
   });
 
   app.get("/api/channels/:channel/series/:series/episodes/:episode", {
@@ -123,8 +134,7 @@ export function registerWorkspaceRoutes(
       // The key stays `id`: that is what this route has always published and
       // what studio/web/src/lib/episode-store.svelte.ts reads.
       //
-      // An episode that is not there is answered null (the detail's schema
-      // allows it): there is nothing to enrich.
+      // An episode that is not there is refused below: there is nothing to enrich.
       if (libraryRoot && epData) {
         try {
           const pipelineName = epData.pipeline || DEFAULT_PIPELINE;
@@ -161,9 +171,15 @@ export function registerWorkspaceRoutes(
         }
       }
 
+      if (!epData) {
+        // What is not there is said, with the level it is missing at (#200):
+        // it was answered 200 null.
+        const missing = await workspace.missing({ channel, series, episode: epSlug });
+        return refuseWorkspace(reply, missing ?? notInLibrary("channel", "episode", { channel, series, episode: epSlug }));
+      }
       return epData;
     } catch (err) {
-      if (err instanceof WorkspaceError) return refuse(reply, err.statusCode, err.code, err.message);
+      if (err instanceof WorkspaceError) return refuseWorkspace(reply, err);
       throw err;
     }
   });

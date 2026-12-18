@@ -147,7 +147,12 @@ describe("an empty library", () => {
     try {
       expect(await gateway.answer("GET /api/channels", "/api/channels")).toEqual([]);
       expect(await gateway.answer("GET /api/films", "/api/films")).toEqual([]);
-      expect(await gateway.answer("GET /api/channels/:channel/series/:series/episodes", `/api/channels/${CHANNEL}/series/${SERIES}/episodes`)).toEqual([]);
+      // A channel the library does not hold is not one with no episode (#200): it was answered [].
+      const missing = await gateway.request(`/api/channels/${CHANNEL}/series/${SERIES}/episodes`);
+      expect(missing.status).toBe(404);
+      const refusal = await missing.json();
+      expect(validateLibraryAnswer("LibraryRefusal", refusal)).toEqual([]);
+      expect(refusal).toMatchObject({ error: "CHANNEL_NOT_FOUND", details: { level: "channel", unit: CHANNEL } });
     } finally {
       await gateway.stop();
       rmSync(root, { recursive: true, force: true });
@@ -206,8 +211,12 @@ describe("a library with a channel and a film", () => {
     await gateway.answer("GET /api/channels/:channel/series/:series/episodes/:episode", episode(SERIES, "empty"));
   });
 
-  it("answers an episode that is not there with null, which the detail's schema allows", async () => {
-    expect(await gateway.answer("GET /api/channels/:channel/series/:series/episodes/:episode", episode(SERIES, "nowhere"))).toBeNull();
+  it("refuses an episode that is not there 404 EPISODE_NOT_FOUND, as LibraryRefusal says (#200): it was answered null", async () => {
+    const res = await gateway.request(episode(SERIES, "nowhere"));
+    expect(res.status).toBe(404);
+    const refusal = await res.json();
+    expect(validateLibraryAnswer("LibraryRefusal", refusal)).toEqual([]);
+    expect(refusal).toMatchObject({ error: "EPISODE_NOT_FOUND", details: { level: "episode", unit: `${CHANNEL}/${SERIES}/nowhere` } });
   });
 
   it("reads each of a film's units in detail, as the detail's schema says", async () => {
