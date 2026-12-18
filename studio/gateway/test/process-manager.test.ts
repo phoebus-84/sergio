@@ -11,6 +11,7 @@ vi.mock("../src/rpc/client.js", () => ({
     const listeners: Record<string, Function[]> = {};
     let state = "disconnected";
     let connected = false;
+    let prompted = false;
 
     return {
       options: opts,
@@ -24,9 +25,11 @@ vi.mock("../src/rpc/client.js", () => ({
         connected = false;
         (listeners["state"] ?? []).forEach((fn) => fn("disconnected"));
       }),
+      // Pi streams once it has taken a prompt: the tests settle it by its events.
       request: vi.fn().mockImplementation(async (command: any, _timeout?: number, onAnswer?: (r: any) => void) => {
         onAnswer?.({ type: "response", command: command.type, success: true });
-        return command.type === "get_state" ? { sessionId: "pi-own-id", isStreaming: false } : undefined;
+        if (command.type === "prompt") prompted = true;
+        return command.type === "get_state" ? { sessionId: "pi-own-id", isStreaming: prompted } : undefined;
       }),
       on: vi.fn((event: string, fn: Function) => {
         if (!listeners[event]) listeners[event] = [];
@@ -193,7 +196,8 @@ describe("PiProcessManager", () => {
     const { mgr, handle, client, pi, said } = await live();
     const result = await handle.request("pva_steer", { guidance: "Shorter.", answers: "01M9FPAF800000000000000000" });
     expect(result).toMatchObject({ accepted: true, piSessionId: "pi-own-id" });
-    expect(client.request.mock.calls.at(-1)[0]).toEqual({ type: "prompt", message: expect.stringMatching(/^Operator guidance for episode ch1\/series1\/ep1:\n\nShorter\.$/), streamingBehavior: "steer" });
+    expect(client.request.mock.calls.map((call: any[]) => call[0].type)).toEqual(["get_state", "prompt", "get_state"]);
+    expect(client.request.mock.calls[1][0]).toEqual({ type: "prompt", message: expect.stringMatching(/^Operator guidance for episode ch1\/series1\/ep1:\n\nShorter\.$/), streamingBehavior: "steer" });
     expect(mgr.peek("ch1/series1/ep1")!.working).toBe(true);
 
     pi({ type: "agent_start" });
@@ -276,6 +280,15 @@ describe("PiProcessManager", () => {
     pi({ type: "agent_settled" });
     expect(said().at(-1)![0]).toBe("agent_end");
     expect(mgr.peek("ch1/series1/ep1")!.working).toBe(false);
+  });
+
+  it("clears a turn on a stop once Pi has answered the abort, though Pi never said it ran", async () => {
+    const { mgr, handle, said } = await live();
+    await handle.request("pva_steer", { guidance: "Go." });
+    expect(mgr.peek("ch1/series1/ep1")!.working).toBe(true);
+    expect(await handle.request("pva_cancel", {})).toMatchObject({ stopped: true });
+    expect(mgr.peek("ch1/series1/ep1")!.working).toBe(false);
+    expect(said().map(([type]) => type)).toEqual(["agent_start", "agent_cancelled"]);
   });
 
   it("takes what Pi does on its own (an extension's turn) as a turn, with no start of the gateway's, and leaves review activity to it", async () => {

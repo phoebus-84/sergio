@@ -899,13 +899,13 @@ describe("a unit's session with Pi, over its RPC", () => {
       expect((await running.request(`${EPISODE_UNIT}/stop`, { method: "POST" })).body).toEqual({ stopped: true });
 
       const commands = pi.lines("commands.jsonl");
-      expect(commands.map((command) => command.type)).toEqual(["get_state", "prompt", "prompt", "abort"]);
+      expect(commands.map((command) => command.type)).toEqual(["get_state", "prompt", "get_state", "prompt", "get_state", "abort"]);
       for (const command of commands) {
         expect(command).toHaveProperty("id");
         expect(command).not.toHaveProperty("method");
         expect(command).not.toHaveProperty("params");
       }
-      const [, a, b] = commands;
+      const [a, b] = commands.filter((command) => command.type === "prompt");
       expect(a).toMatchObject({ message: expect.stringMatching(/^Operator guidance for episode .*:\n\nShorter\.$/), streamingBehavior: "steer" });
       expect(b).toMatchObject({ message: expect.stringMatching(/And brighter\.$/), streamingBehavior: "steer" });
 
@@ -950,7 +950,12 @@ describe("a unit's session with Pi, over its RPC", () => {
         session.request("pva_follow_up", { response: "Shorter.", threadId: "t-1" }),
         session.request("pva_follow_up", { response: "And brighter.", threadId: "t-1" }),
       ]);
-      expect(pi.lines("wire.jsonl")).toEqual(["in:get_state", "out:get_state", "in:prompt", "out:prompt", "in:prompt", "out:prompt"]);
+      // Each prompt is followed by a question of Pi's state, which tells a prompt taken without a run.
+      expect(pi.lines("wire.jsonl")).toEqual([
+        "in:get_state", "out:get_state",
+        "in:prompt", "out:prompt", "in:get_state", "out:get_state",
+        "in:prompt", "out:prompt", "in:get_state", "out:get_state",
+      ]);
       expect(existsSync(join(pi.dir, "swallowed"))).toBe(false);
       expect(manager.peek(unit)?.working).toBe(true);
       expect(published.filter((e) => e.type === "agent_end" || e.type === "agent_cancelled")).toEqual([]);
@@ -979,6 +984,22 @@ describe("a unit's session with Pi, over its RPC", () => {
       const over = lastTurn(await until(running, EPISODE_UNIT, "idle"));
       expect(over.at(-1)).toMatchObject({ kind: "turn-end", outcome: "failed", error: expect.stringMatching(/1 line .*over the gateway's bound of 16 MiB.*not read/) });
       expect(running.events.some((event) => event.type === "pi-stderr" && /Pi wrote a line of \d+ bytes, over the gateway's bound of 16 MiB/.test(String(event.data.line)))).toBe(true);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("ends the turn of a message Pi takes without a run (an extension's command), so that the session is not left working", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    try {
+      writeFileSync(join(pi.dir, "handled"), "");
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "/an-extension-command" } })).status).toBe(202);
+      const page = await read(running, EPISODE_UNIT);
+      expect(page.state).toBe("idle");
+      const turn = page.entries.slice(page.entries.findLastIndex((entry) => entry.kind === "person"));
+      expect(shape(turn).slice(1)).toEqual(["turn-start:message", "turn-end:done"]);
+      expect(pi.received()).toEqual([]);
     } finally {
       await running.stop();
     }

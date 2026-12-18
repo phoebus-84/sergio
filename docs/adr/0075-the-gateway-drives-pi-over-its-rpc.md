@@ -58,6 +58,12 @@ and were forwarded as Pi sent them.
   otherwise; its cost is what its messages' usage says, its round trips its
   `turn_end`s. Pi exiting during a turn ends it as `agent_error`, with Pi's
   last line on stderr.
+- **A turn is never left open while Pi is idle.** Pi may take a prompt and
+  start no run (an extension's command, an `input` handler that handles it),
+  and then nothing settles. After each prompt's answer the gateway asks
+  `get_state`: Pi not streaming, with a send not ended, ends the turn as
+  `agent_end`. Pi answers an abort once it is idle, so a stop ends a turn
+  still open then as `agent_cancelled`.
 - **A line from Pi is read up to 16 MiB** (`MAX_PI_LINE_BYTES`): Pi's
   `tool_execution_end` carries a tool's whole result, a picture's base64
   included. A longer line is not read; it is said on `pi-stderr` with its

@@ -541,13 +541,33 @@ class SessionInstance {
     // written once Pi has answered the one before; by then the run it started
     // is streaming, and `streamingBehavior` says how the next one waits (Pi
     // reads it only while a run streams).
-    const answered = this.prompts.then(() => this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
-      if (!response.success) return;
-      this.pending += 1;
-      this.emit("agent_start", { origin, ...(answers ? { answers } : {}) });
-    }));
+    const answered = this.prompts.then(async () => {
+      await this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
+        if (!response.success) return;
+        this.pending += 1;
+        this.emit("agent_start", { origin, ...(answers ? { answers } : {}) });
+      });
+      await this.idleCheck();
+    });
     this.prompts = answered.then(() => {}, () => {});
     await answered;
+  }
+
+  /**
+   * Pi may take a prompt and start no run (an extension's command, an
+   * `input` handler that handles it), and then nothing settles. Asked after
+   * the prompt's answer: a run it started streams by then, and one that has
+   * already ended settled before the answer to this. Pi idle with a send not
+   * ended ends the turn.
+   */
+  private async idleCheck(): Promise<void> {
+    let state: Record<string, unknown> | null;
+    try {
+      state = record(await this.client.request({ type: "get_state" }));
+    } catch {
+      return;
+    }
+    if (state?.isStreaming === false && this.busy) this.settle();
   }
 
   /** Asks Pi to abort the turn in progress; says whether there was one. */
@@ -557,8 +577,11 @@ class SessionInstance {
     try {
       await this.client.request({ type: "abort" }, ABORT_TIMEOUT_MS);
     } finally {
-      // Pi answers an abort once it is idle, after its settle: a stop still
-      // standing here found nothing to end, and must not end the next turn.
+      // Pi answers an abort once it is idle, after its settle. A turn still
+      // open here is one Pi is not running (it took a message and started no
+      // run): the stop ends it, as cancelled. A stop still standing found
+      // nothing to end, and must not end the next turn.
+      if (this.busy) this.settle();
       this.stopping = false;
     }
     return working;

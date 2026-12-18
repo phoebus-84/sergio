@@ -10,6 +10,8 @@
 //   hold        hold each run before its end, until `release` or an abort
 //   holding     written by this script while it holds (removed after)
 //   release     written by the test to end the run held
+//   handled     take the next prompts without a run (`success: true`, nothing else), as Pi
+//               does for an extension's command or an `input` handler that handles it
 //   refuse      answer the next prompts `success: false`, with this file's text
 //   version     what `--version` prints (0.84.2 when absent)
 //   fail-start  exit at once, code 1, saying this file's text on stderr (removed)
@@ -173,6 +175,7 @@ async function prompt(id, command) {
   if (streamingAtCheck && !command.streamingBehavior) return refuse(id, "prompt", "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
   if (has("preflight")) await sleep(Number(text("preflight")));
   answer(id, "prompt");
+  if (has("handled")) return;
   if (streamingAtCheck) {
     (command.streamingBehavior === "followUp" ? followUps : steering).push(command.message);
     out({ type: "queue_update", steering: [...steering], followUp: [...followUps] });
