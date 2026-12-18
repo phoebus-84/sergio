@@ -1363,7 +1363,7 @@ default (`AVG_CLAUDE_MODEL` for Claude, else the backend's own).
 - `GET /` and a unit's session page name the choice; the page's live session
   says the model and level it runs, and whether it runs the latest choice.
 
-The routes and their answers: [the gateway's API](../studio/gateway/docs/API.md#the-agent-s-model-and-effort-authenticated).
+The routes and their answers: [the gateway's API](reference/gateway/docs/api.md#the-agent-s-model-and-effort-authenticated).
 
 ## 3. Agent as an RPC subprocess
 
