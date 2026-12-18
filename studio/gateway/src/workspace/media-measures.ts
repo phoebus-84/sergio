@@ -197,6 +197,8 @@ export class MediaMeasures {
       this.started += 1;
       const partial = path.join(dir, `.${KEPT.sheet}.${process.pid}.${(made += 1)}.partial.jpg`);
       try {
+        // FFmpeg writes through a link: one planted at the partial's name is removed first, never its target.
+        await fs.rm(partial, { force: true });
         const done = await this.tool(own, () => contactSheet(file, partial, {
           ...this.tools, signal: own, tileWidth: SHEET_TILE_WIDTH, ...(measure.durationSeconds ? { duration: measure.durationSeconds } : {}),
         })).then(() => madeFile(partial), (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
@@ -306,7 +308,8 @@ export class MediaMeasures {
   private async make(file: string, store: string, hex: string, signal: AbortSignal): Promise<KeptMeasure> {
     const bytes = (await fs.stat(file)).size;
     const partial = path.join(store, `.${hex}.${process.pid}.${(made += 1)}.partial`);
-    await fs.mkdir(partial, { recursive: true });
+    // Made here, now: an entry already at its name (a link planted there) fails it, never is written through.
+    await fs.mkdir(partial);
     try {
       const measure = await this.measured(file, partial, `sha256:${hex}`, bytes, signal);
       await fs.writeFile(path.join(partial, KEPT.measure), `${JSON.stringify(measure, null, 2)}\n`);
@@ -400,7 +403,13 @@ async function readKept(dir: string): Promise<KeptMeasure | null> {
   // A hash folder planted as a link would serve what it leads to: it is no kept measure.
   if (!(await fs.lstat(dir).then((stat) => stat.isDirectory(), () => false))) return null;
   try {
-    kept = JSON.parse(await fs.readFile(path.join(dir, KEPT.measure), "utf-8")) as KeptMeasure;
+    // Read without following a link, as the parts are: a measure.json planted as one is no kept measure.
+    const opened = await fs.open(path.join(dir, KEPT.measure), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    try {
+      kept = JSON.parse(await opened.readFile("utf-8")) as KeptMeasure;
+    } finally {
+      await opened.close();
+    }
   } catch {
     return null;
   }

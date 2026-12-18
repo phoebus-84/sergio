@@ -283,6 +283,23 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     expect(measures.started).toBe(3);
   });
 
+  it("follows no measure.json planted as a link: the file's own measure is made and kept, and the outside file is untouched", async () => {
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
+    const hex = createHash("sha256").update(readFileSync(join(unit(), "assets", "take.wav"))).digest("hex");
+    const lie = JSON.stringify({ hash: `sha256:${hex}`, kind: "sound", bytes: 1, durationSeconds: 777, width: null, height: null, fps: null, hasSound: true, poster: false, peaks: false, measuredAt: "2026-01-01T00:00:00.000Z" });
+    await writeFile(join(outside, "measure.json"), lie);
+    await mkdir(join(store(), hex), { recursive: true });
+    await symlink(join(outside, "measure.json"), join(store(), hex, "measure.json"));
+
+    const take = await measured("assets/take.wav");
+    expect(take.durationSeconds).toBeCloseTo(1, 1);
+    expect(measures.started).toBe(1);
+    expect(readFileSync(join(outside, "measure.json"), "utf-8")).toBe(lie);
+    expect(lstatSync(join(store(), hex, "measure.json")).isFile()).toBe(true);
+    expect(await measured("assets/take.wav")).toEqual(take);
+    expect(measures.started).toBe(1);
+  });
+
   it("measures a file at the level it is asked of, and a film's unit as an episode", async () => {
     await mkdir(join(root, "acme", "series", "s1", "music"), { recursive: true });
     ffmpeg("-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=1", join(root, "acme", "series", "s1", "music", "bed.wav"));
