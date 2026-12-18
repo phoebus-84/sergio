@@ -64,7 +64,11 @@ jobs:
           - { name: "Linux x64", os: ubuntu-latest, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
           - { name: "Linux arm64", os: ubuntu-24.04-arm, ffmpeg: "sudo apt-get update && sudo apt-get install -y ffmpeg" }
           - { name: "macOS Apple Silicon", os: macos-latest, ffmpeg: "brew install ffmpeg" }
-          - { name: "macOS Intel", os: macos-15-intel, ffmpeg: "brew install ffmpeg" }
+          # No macOS Intel for now (#273): Homebrew has no built FFmpeg for
+          # that runner and compiles it, which outlasts the job's 45 minutes,
+          # so the check was cancelled on every pull request. To bring it
+          # back, give this entry an FFmpeg that is downloaded, not built:
+          # { name: "macOS Intel", os: macos-15-intel, ffmpeg: "..." }
           - { name: "Windows x64", os: windows-latest, ffmpeg: "choco install ffmpeg -y --no-progress" }
     defaults:
       run:

@@ -14,6 +14,8 @@ import { machinesReport } from "../src/machines.js";
 import { registerWorkspaceTools } from "../src/workspace-tools.js";
 import { registerPipelineTools } from "../src/pipeline-tools.js";
 import { registerCapabilityTools } from "../src/capability-tools.js";
+import { noteToolNames, registerIntegrations } from "../src/integration-host.js";
+import { INTEGRATIONS } from "../src/integrations.generated.js";
 import { registerWanTools } from "../src/wan-tools.js";
 import { registerFlux3MaxTools } from "../src/flux3-max-tools.js";
 import { registerAvatarTools } from "../src/avatar-tools.js";
@@ -132,6 +134,9 @@ function buildDiagnostics(): PvaDiagnostics {
 // ---------------------------------------------------------------------------
 
 export default function (pi: ExtensionAPI): void {
+  // The tools written here register through this, which notes their names (ADR-0074).
+  const handWritten = new Set<string>();
+  const studio = noteToolNames(pi, handWritten);
   const diagnostics = buildDiagnostics();
   const bootErrors: string[] = [...diagnostics.errors];
   const bootWarnings: string[] = [...diagnostics.warnings];
@@ -195,7 +200,7 @@ export default function (pi: ExtensionAPI): void {
 
   // --- Tool: pva_version -----------------------------------------------
 
-  pi.registerTool({
+  studio.registerTool({
     name: "pva_version",
     label: "PVA Version",
     description:
@@ -224,7 +229,7 @@ export default function (pi: ExtensionAPI): void {
 
   // --- Tool: pva_diagnostics -------------------------------------------
 
-  pi.registerTool({
+  studio.registerTool({
     name: "pva_diagnostics",
     label: "PVA Diagnostics",
     description:
@@ -256,7 +261,7 @@ export default function (pi: ExtensionAPI): void {
 
   // --- Tool: pva_config ------------------------------------------------
 
-  pi.registerTool({
+  studio.registerTool({
     name: "pva_config",
     label: "PVA Configuration",
     description:
@@ -294,7 +299,7 @@ export default function (pi: ExtensionAPI): void {
 
   // --- Tool: pva_health -------------------------------------------------
 
-  pi.registerTool({
+  studio.registerTool({
     name: "pva_health",
     label: "PVA Health Check",
     description:
@@ -319,65 +324,70 @@ export default function (pi: ExtensionAPI): void {
 
   // --- Register workspace tools ----------------------------------------
 
-  registerWorkspaceTools(pi);
+  registerWorkspaceTools(studio);
 
   // --- Register pipeline tools ------------------------------------------
 
-  registerPipelineTools(pi);
+  registerPipelineTools(studio);
 
   // --- Register capability tools ----------------------------------------
 
-  registerCapabilityTools(pi);
-  registerFlux3MaxTools(pi);
-  registerWanTools(pi);
-  registerAvatarTools(pi);
-  registerBlenderTools(pi);
-  registerJobTools(pi);
-  registerRentedRenderTools(pi);
-  registerArchiveTools(pi);
-  registerMapillaryTools(pi);
-  registerSourceTools(pi);
-  registerAudioTools(pi);
-  registerMusicTools(pi);
-  registerComfyUiWorkflowTools(pi);
-  registerLongExtendTools(pi);
+  registerCapabilityTools(studio);
+  registerFlux3MaxTools(studio);
+  registerWanTools(studio);
+  registerAvatarTools(studio);
+  registerBlenderTools(studio);
+  registerJobTools(studio);
+  registerRentedRenderTools(studio);
+  registerArchiveTools(studio);
+  registerMapillaryTools(studio);
+  registerSourceTools(studio);
+  registerAudioTools(studio);
+  registerMusicTools(studio);
+  registerComfyUiWorkflowTools(studio);
+  registerLongExtendTools(studio);
 
   // --- Register film tools (ADR-0050) -----------------------------------
 
-  registerFilmTools(pi);
-  registerCharacterTools(pi);
-  registerStyleTools(pi);
-  registerModelTools(pi);
-  registerRigTools(pi);
-  registerRigSheetTools(pi);
-  registerMotionTools(pi);
-  registerRigShotTools(pi);
-  registerReleaseTools(pi);
-  registerStageShotTools(pi);
-  registerFaceTools(pi);
-  registerLocationTools(pi);
+  registerFilmTools(studio);
+  registerCharacterTools(studio);
+  registerStyleTools(studio);
+  registerModelTools(studio);
+  registerRigTools(studio);
+  registerRigSheetTools(studio);
+  registerMotionTools(studio);
+  registerRigShotTools(studio);
+  registerReleaseTools(studio);
+  registerStageShotTools(studio);
+  registerFaceTools(studio);
+  registerLocationTools(studio);
 
   // --- Register skill and context tools ---------------------------------
 
-  registerSkillTools(pi);
+  registerSkillTools(studio);
 
   // --- When Sergio itself fails: a GitHub issue for the operator to post ---
 
-  registerIssueTools(pi);
+  registerIssueTools(studio);
 
   // --- Under Pi: the producer's brief, and Sergio's code out of reach ---
 
-  registerProducerGuard(pi);
+  registerProducerGuard(studio);
 
   // --- Register slash commands ------------------------------------------
 
-  registerSlashCommands(pi);
+  registerSlashCommands(studio);
 
   // --- Register TUI components ------------------------------------------
 
-  registerTuiComponents(pi);
+  registerTuiComponents(studio);
 
   // --- Register RPC hardening -------------------------------------------
 
-  registerRpcHardening(pi);
+  registerRpcHardening(studio);
+
+  // --- Every folder under integrations/ (ADR-0074), from a generated list ---
+  // Last, so that a name a tool here already has is refused rather than taken.
+
+  registerIntegrations(pi, INTEGRATIONS, { taken: handWritten });
 }

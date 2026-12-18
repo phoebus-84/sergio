@@ -16,6 +16,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { listWorkspaces } from "./workspaces.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -63,8 +64,7 @@ function checkListIsComplete(workspaces) {
 }
 
 function allWorkspaces() {
-  const root = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
-  return (root.workspaces ?? []).map((dir) => {
+  return listWorkspaces(ROOT).map((dir) => {
     try {
       return [dir, JSON.parse(readFileSync(join(ROOT, dir, "package.json"), "utf-8"))];
     } catch {

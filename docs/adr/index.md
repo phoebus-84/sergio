@@ -79,7 +79,7 @@ record describes code that has since changed.
 | [0071](./0071-a-library-file-is-served-to-a-signed-address) | A library file is served to a signed address, and only under the gateway's own names | Proposed; accepted when the change that implements it (#221) is merged. |
 | [0072](./0072-measures-of-a-delivered-file-are-written-once) | What is measured in a delivered file is written once, in `@av/media-measure` | Accepted. |
 | [0073](./0073-the-operator-chooses-how-far-the-agent-is-held-to-the-tools) | The operator chooses how far the studio holds the agent to its tools | Proposed; accepted when the change that implements it (#169) is merged. |
-| [0074](./0074-an-integration-describes-itself-and-is-handed-the-studios-services) | An integration describes itself, and the studio hands it its services | Proposed. |
+| [0074](./0074-an-integration-describes-itself-and-is-handed-the-studios-services) | An integration describes itself, and the studio hands it its services | Accepted; step 1 begun. |
 | [0075](./0075-the-gateway-drives-pi-over-its-rpc) | The gateway drives Pi over Pi's own RPC, and says the agent's session in one vocabulary for either backend | Proposed; accepted when the change that implements it (#206) is merged. |
 | [0077](./0077-one-file-one-key) | A file of the library has one key, and every change of it, its lock and its history go by it | Proposed; accepted when the change that implements it (#251, #264) is merged. |
 

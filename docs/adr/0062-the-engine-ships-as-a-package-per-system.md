@@ -68,6 +68,10 @@ is.**
 - **It is built on the system it is for**, by `tools/package-engine.mjs`: Linux x64 and
   arm64, macOS Apple Silicon and Intel, Windows x64. The native parts of the
   dependencies are that system's, and so is the Node.
+  *Amended, December 2026:* macOS Intel is not built for now (#273). Homebrew
+  has no built FFmpeg for GitHub's Intel runner and compiles it, which outlasts
+  the job; the entry returns when its FFmpeg is downloaded, not built. The
+  figures below for it are the last ones measured.
 - **It is checked before it is a package.** The tool removes the folder it packed,
   unpacks the archive somewhere else and, on a PATH where `node`, `bun`, `npm` and
   `npx` are missing, asks the engine for its version, sees that each workspace is
