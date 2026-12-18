@@ -69,7 +69,8 @@ async function waitFor(ready: () => boolean, what: string): Promise<void> {
 interface Running {
   gateway: GatewayInstance;
   keys: string;
-  request(path: string, init?: { method?: string; body?: unknown }): Promise<{ status: number; body: any }>;
+  /** A PUT is the operator's, as the choice must be, unless `as` says the agent's; anything else is asked with the gateway's token. */
+  request(path: string, init?: { method?: string; body?: unknown; as?: "agent" | "operator" }): Promise<{ status: number; body: any }>;
   stop(): Promise<void>;
 }
 
@@ -89,10 +90,12 @@ async function gatewayOver(root: string, make: (libraryRoot: string, bus: EventB
   const token = resolveToken(config.token);
   const gateway = await createGateway(config, token, undefined, { agent: ({ libraryRoot, bus }) => make(libraryRoot, bus) });
   const base = await gateway.start();
-  const request = async (path: string, init: { method?: string; body?: unknown } = {}) => {
+  const operatorKey = readFileSync(config.operatorKey.file, "utf8").trim();
+  const request = async (path: string, init: { method?: string; body?: unknown; as?: "agent" | "operator" } = {}) => {
+    const who = init.as ?? (init.method === "PUT" ? "operator" : "agent");
     const response = await fetch(base + path, {
       method: init.method ?? "GET",
-      headers: { authorization: `Bearer ${token}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
+      headers: { authorization: `Bearer ${who === "operator" ? operatorKey : token}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
       ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
     });
     const text = await response.text();
@@ -344,6 +347,22 @@ describe("the choice of the Claude agent's model and effort", () => {
     const running = await gatewayOver(library(), claude());
     expect((await choose(running, { model: "claude-sonnet-5", effort: "low" })).status).toBe(200);
     expect((await choose(running, { model: null, effort: "max" })).status).toBe(200);
+  });
+
+  it("refuses a choice made with the gateway's token, which the agent holds: 403 OPERATOR_REQUIRED, nothing kept; the list stays readable", async () => {
+    const running = await gatewayOver(library(), claude());
+    const asAgent = await running.request("/api/agent/choice", { method: "PUT", body: { model: "sonnet", effort: "high" }, as: "agent" });
+    refused(asAgent, 403, "OPERATOR_REQUIRED");
+    expect(asAgent.body.message).toMatch(/Only the operator chooses .* Nothing was changed\.$/);
+    // A clear is a choice too.
+    refused(await running.request("/api/agent/choice", { method: "PUT", body: { model: null, effort: null }, as: "agent" }), 403, "OPERATOR_REQUIRED");
+    // Refused before the body is read: who asks is settled first.
+    refused(await running.request("/api/agent/choice", { method: "PUT", body: { nope: 1 }, as: "agent" }), 403, "OPERATOR_REQUIRED");
+    expect((await info(running)).agent.choice).toEqual({ model: null, effort: null });
+    expect(existsSync(join(running.keys, RUN_CHOICE_FILE))).toBe(false);
+    expect((await running.request("/api/agent/models", { as: "agent" })).status).toBe(200);
+    expect((await running.request("/api/agent/models", { as: "operator" })).status).toBe(200);
+    expect((await choose(running, { model: "sonnet", effort: "high" })).status).toBe(200);
   });
 
   it("refuses a body that is not a choice, 400, keeping nothing", async () => {

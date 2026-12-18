@@ -111,6 +111,7 @@
     { "model": null, "effort": null }
   ],
   "AgentChoiceError": [
+    { "error": "OPERATOR_REQUIRED", "message": "Only the operator chooses the agent's model and effort: send the operator key, not the gateway's token. Nothing was changed.", "correlationId": "8a3c0f0e-1111-4c1d-9a3e-000000000003" },
     { "error": "MODEL_NOT_OFFERED", "message": "Claude cannot run the model \"gpt\": it offers default, opus, haiku.", "correlationId": "8a3c0f0e-1111-4c1d-9a3e-000000000001" },
     { "error": "BAD_REQUEST", "message": "A choice is { model, effort }, each a name or null.", "correlationId": "8a3c0f0e-1111-4c1d-9a3e-000000000002", "details": { "problems": [{ "path": "$.model", "message": "must be string" }] } }
   ],

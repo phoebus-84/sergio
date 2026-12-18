@@ -45,6 +45,13 @@ Each backend can say what it runs and what it offers, without a turn:
   an effort level, each optional (null: the default). Not per unit, channel
   or film: a choice per unit can come later, beside this one, and is not
   built.
+- **Only the operator chooses.** `PUT /api/agent/choice` takes the operator
+  key, as a decision and the release of a reservation do; with the gateway's
+  token, which the agent holds, it is refused `403 OPERATOR_REQUIRED` and
+  nothing changes. What a model and an effort cost is the person's to
+  decide, and an agent that could raise its own would decide it. The list
+  of what the agent can run is read with either credential. Opening the
+  choice to the agent later would break no client; closing it later would.
 - **The gateway keeps it, in its own state.** `agent-choice.json`, beside the
   operator key (another path with the gateway's `agentChoiceFile`, refused
   inside a library), `{ "choices": { "<backend>": { model, effort } } }`,

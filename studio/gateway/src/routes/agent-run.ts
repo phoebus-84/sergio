@@ -14,6 +14,10 @@
 // it is not, or is not said within a bounded while, the choice is kept
 // unchecked and the answer says why; a clear asks for no list. Neither
 // route starts a turn. Their answers are gateway-info.schema.json's.
+//
+// Anyone the gateway knows may read the list; only the operator chooses.
+// The agent holds the gateway's token, and what its model and effort cost
+// is the person's to decide, as freeing budget is (routes/budget.ts).
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply } from "fastify";
@@ -60,8 +64,11 @@ export function registerAgentRunRoutes(app: FastifyInstance, { manager, file }: 
   });
 
   app.put<{ Body: unknown }>("/api/agent/choice", {
-    schema: { description: "Choose the agent's model and effort, or clear them (null): kept by the gateway, run by the sessions started from now, and by a live one as `takesHold` says (AgentChoiceAnswer in gateway-info.schema.json).", tags: ["agent"] } as never,
+    schema: { description: "Choose the agent's model and effort, or clear them (null), operator only: kept by the gateway, run by the sessions started from now, and by a live one as `takesHold` says (AgentChoiceAnswer in gateway-info.schema.json).", tags: ["agent"] } as never,
   }, async (request, reply) => {
+    if (request.principal !== "operator") {
+      return refuse(reply, 403, "OPERATOR_REQUIRED", "Only the operator chooses the agent's model and effort: send the operator key, not the gateway's token. Nothing was changed.");
+    }
     const why = notChoosable(manager);
     if (why) return refuse(reply, 503, "AGENT_NOT_CHOOSABLE", why);
     const found = validateGatewayInfo("AgentChoiceBody", request.body ?? null);

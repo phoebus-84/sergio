@@ -966,7 +966,7 @@ generated again.
 | Route | Body | Answer |
 |---|---|---|
 | `GET /api/agent/models` | — | `200 AgentModels` |
-| `PUT /api/agent/choice` | `AgentChoiceBody`: `{ model, effort }` | `200 AgentChoiceAnswer` |
+| `PUT /api/agent/choice` (operator only) | `AgentChoiceBody`: `{ model, effort }` | `200 AgentChoiceAnswer` |
 
 - **What it can run.** `{ backend, known, models, reason?, askedAt }`. Each
   model has its `id` (what a choice names), `label`, `description`,
@@ -982,6 +982,11 @@ generated again.
   session 10 s, a query started for it 30 s). When the backend cannot be
   asked, or does not answer in time, `known` is `false`, `models` is empty
   and `reason` says why.
+- **Who chooses.** The operator: the request carries the operator key, as
+  a decision does. The same request with the gateway's token, which the
+  agent holds, is refused `403 OPERATOR_REQUIRED` before its body is read,
+  and nothing changes: what the agent's model and effort cost is the
+  person's to decide. The list is read with either.
 - **Choose.** `model` and `effort` are each a name without blanks, or
   `null` for the default; both are given, so `{ "model": null, "effort":
   null }` clears the choice. The answer is `{ backend, choice, defaultModel,
@@ -1058,6 +1063,7 @@ Uploads are multipart and capped on their own.
 | `JOURNAL_UNREADABLE` | 500 | `GET …/journal`: the unit's journal is there and cannot be read; `message` has the system's reason (`EISDIR`, `EACCES`…), never a path |
 | `UNIT_NOT_FOUND` | 404 | A film's journal; a unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
 | `AGENT_NOT_WIRED` | 503 | A unit's session routes: the gateway cannot converse with its agent |
+| `OPERATOR_REQUIRED` | 403 | `PUT /api/agent/choice` asked with the gateway's token: only the operator chooses the agent's model and effort; also the release of a spend reservation |
 | `MODEL_NOT_OFFERED` | 422 | `PUT /api/agent/choice`: a model the agent's backend does not offer |
 | `EFFORT_NOT_OFFERED` | 422 | `PUT /api/agent/choice`: a level the model does not take |
 | `AGENT_NOT_CHOOSABLE` | 503 | The agent's model routes: the gateway runs no agent, or its model cannot be chosen |

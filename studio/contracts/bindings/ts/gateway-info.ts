@@ -77,7 +77,7 @@ export interface AgentChoiceAnswer {
   unchecked?: string;
 }
 
-export type AgentChoiceErrorCode = "BAD_REQUEST" | "MODEL_NOT_OFFERED" | "EFFORT_NOT_OFFERED" | "AGENT_NOT_CHOOSABLE";
+export type AgentChoiceErrorCode = "OPERATOR_REQUIRED" | "BAD_REQUEST" | "MODEL_NOT_OFFERED" | "EFFORT_NOT_OFFERED" | "AGENT_NOT_CHOOSABLE";
 
 export interface AgentChoiceError {
   error: AgentChoiceErrorCode;

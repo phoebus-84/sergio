@@ -121,8 +121,8 @@
     },
     "AgentChoiceErrorCode": {
       "type": "string",
-      "enum": ["BAD_REQUEST", "MODEL_NOT_OFFERED", "EFFORT_NOT_OFFERED", "AGENT_NOT_CHOOSABLE"],
-      "description": "Why PUT /api/agent/choice refused: the body is not a choice (400); the backend says it cannot run the model (422); the model does not take the level, or takes none (422); the gateway runs no agent, or one whose model cannot be chosen (503)."
+      "enum": ["OPERATOR_REQUIRED", "BAD_REQUEST", "MODEL_NOT_OFFERED", "EFFORT_NOT_OFFERED", "AGENT_NOT_CHOOSABLE"],
+      "description": "Why PUT /api/agent/choice refused: the request was not the operator's (403); the body is not a choice (400); the backend says it cannot run the model (422); the model does not take the level, or takes none (422); the gateway runs no agent, or one whose model cannot be chosen (503)."
     },
     "AgentChoiceError": {
       "type": "object",
