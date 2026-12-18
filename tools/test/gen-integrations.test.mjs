@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import { findIntegrations, GENERATED, renderIntegrations } from "../gen-integrations.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..", "..");
@@ -60,6 +61,46 @@ test("a folder whose package is not @integration/<folder>, or has no semver, is 
       assert.match(error.message, /integrations\/thing\/package\.json: version must be semver/);
       return true;
     });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/** A checkout with an agent manifest and integrations whose descriptions are plain modules. */
+function withDescriptions(descriptions) {
+  const root = mkdtempSync(join(tmpdir(), "gen-integrations-"));
+  mkdirSync(join(root, "studio", "agent", "src"), { recursive: true });
+  writeFileSync(join(root, "studio", "agent", "package.json"), JSON.stringify({ name: "@studio/agent", dependencies: { "@av/tool": "workspace:*", "@integration/gone": "workspace:*" } }, null, 2) + "\n");
+  for (const [folder, { version, description }] of Object.entries(descriptions)) {
+    mkdirSync(join(root, "integrations", folder, "src"), { recursive: true });
+    writeFileSync(join(root, "integrations", folder, "package.json"), JSON.stringify({ name: `@integration/${folder}`, version, type: "module", exports: { ".": "./src/index.js" } }));
+    writeFileSync(join(root, "integrations", folder, "src", "index.js"), `export default ${JSON.stringify(description)};\n`);
+  }
+  return root;
+}
+const cli = (root, ...args) => spawnSync(process.execPath, [join(ROOT, "tools", "gen-integrations.mjs"), `--root=${root}`, ...args], { encoding: "utf-8" });
+
+test("a description whose id is not its folder's name, or whose version is not its package.json's, is refused", () => {
+  const root = withDescriptions({ shown: { version: "0.2.0", description: { id: "other", version: "0.1.0", tools: [] } } });
+  try {
+    const ran = cli(root);
+    assert.equal(ran.status, 1);
+    assert.match(ran.stderr, /integrations\/shown: the description's id is "other", not its folder's name "shown"/);
+    assert.match(ran.stderr, /integrations\/shown: the description's version is "0\.1\.0", not its package\.json's "0\.2\.0"/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("it writes the list and the agent's dependency on each integration, and --check then passes", () => {
+  const root = withDescriptions({ shown: { version: "0.2.0", description: { id: "shown", version: "0.2.0", tools: [] } } });
+  try {
+    assert.equal(cli(root, "--check").status, 1);
+    assert.equal(cli(root).status, 0);
+    const agent = JSON.parse(readFileSync(join(root, "studio", "agent", "package.json"), "utf-8"));
+    assert.deepEqual(agent.dependencies, { "@av/tool": "workspace:*", "@integration/shown": "workspace:*" });
+    assert.match(readFileSync(join(root, GENERATED), "utf-8"), /import shownIntegration from "@integration\/shown";/);
+    assert.equal(cli(root, "--check").status, 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -150,12 +150,10 @@
     "packages/integration": {
       "name": "@av/integration",
       "version": "0.1.0",
-      "dependencies": {
-        "typebox": ">=1.1.0",
-      },
       "devDependencies": {
         "@types/node": "^24.10.0",
         "tsx": "^4.21.0",
+        "typebox": ">=1.1.0",
         "typescript": "^5.9.0",
       },
     },
@@ -312,6 +310,7 @@
         "@av/terminal-recorder": "workspace:*",
         "@av/video-composer": "workspace:*",
         "@av/worldlabs-atlas": "workspace:*",
+        "@integration/graphics": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.32.1",
         "@studio/cast": "workspace:*",
         "@studio/contracts": "workspace:*",
