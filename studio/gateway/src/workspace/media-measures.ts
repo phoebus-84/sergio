@@ -166,21 +166,24 @@ export class MediaMeasures {
 
   /**
    * The measure of `file` (its real path), kept under `store` (a project's
-   * MEASURES_DIR, its real path) by its hash, in a folder that is no link: read when kept, else made once, whoever asks.
-   * `media: false` answers `other` without reading the file with FFmpeg (a
-   * text). `signal` is the asker's: when every asker has gone, the measure is
-   * ended.
+   * MEASURES_DIR, its real path) by its hash, in a folder that is no link:
+   * read when kept, else made once, whoever asks. `media: false` answers
+   * `other` without reading the file with FFmpeg (a text), and keeps
+   * nothing: what is kept by a hash says what the bytes are, whatever a file
+   * holding them is named. `signal` is the asker's: when every asker has
+   * gone, the measure is ended.
    */
   async measure(file: string, store: string, options: { media?: boolean; signal?: AbortSignal } = {}): Promise<{ measure: KeptMeasure; dir: string }> {
     const hex = await this.hashOf(file, options.signal);
     const dir = path.join(store, hex);
+    if (options.media === false) return { measure: other(`sha256:${hex}`, (await fs.stat(file)).size, "not a media file"), dir };
     const kept = await readKept(dir);
     if (kept) return { measure: kept, dir };
     const measure = await this.join(hex, async (signal) => {
       const again = await readKept(dir);
       if (again) return again;
       this.started += 1;
-      return this.make(file, store, hex, options.media !== false, signal);
+      return this.make(file, store, hex, signal);
     }, options.signal);
     return { measure, dir };
   }
@@ -299,12 +302,12 @@ export class MediaMeasures {
     }
   }
 
-  private async make(file: string, store: string, hex: string, media: boolean, signal: AbortSignal): Promise<KeptMeasure> {
+  private async make(file: string, store: string, hex: string, signal: AbortSignal): Promise<KeptMeasure> {
     const bytes = (await fs.stat(file)).size;
     const partial = path.join(store, `.${hex}.${process.pid}.${(made += 1)}.partial`);
     await fs.mkdir(partial, { recursive: true });
     try {
-      const measure = await this.measured(file, partial, `sha256:${hex}`, bytes, media, signal);
+      const measure = await this.measured(file, partial, `sha256:${hex}`, bytes, signal);
       await fs.writeFile(path.join(partial, KEPT.measure), `${JSON.stringify(measure, null, 2)}\n`);
       if (signal.aborted) throw refusalOf(signal);
       const dir = path.join(store, hex);
@@ -324,12 +327,8 @@ export class MediaMeasures {
     }
   }
 
-  private async measured(file: string, into: string, hash: string, bytes: number, media: boolean, signal: AbortSignal): Promise<KeptMeasure> {
+  private async measured(file: string, into: string, hash: string, bytes: number, signal: AbortSignal): Promise<KeptMeasure> {
     const base = { hash, bytes, measuredAt: new Date().toISOString() };
-    const other = (reason: string): KeptMeasure => ({
-      ...base, kind: "other", durationSeconds: null, width: null, height: null, fps: null, hasSound: false, poster: false, peaks: false, reason,
-    });
-    if (!media) return other("not a media file");
     let info: MediaInfo;
     try {
       info = await this.tool(signal, () => probeFile(file, { ...this.tools, signal }));
@@ -337,7 +336,7 @@ export class MediaMeasures {
       if (error instanceof MeasureRefusal) throw error;
       // Not media FFmpeg reads, or broken: an answer, not a failure.
       // Said by the file's name: where it is on the machine is no client's business (#255).
-      return other(error instanceof MediaError ? error.message.split(file).join(path.basename(file)) : "FFprobe could not read it");
+      return other(hash, bytes, error instanceof MediaError ? error.message.split(file).join(path.basename(file)) : "FFprobe could not read it");
     }
     const kind: MediaKind = info.kind === "video" ? "film" : info.kind === "image" ? "picture" : "sound";
     const measure: KeptMeasure = {
@@ -367,6 +366,14 @@ export class MediaMeasures {
     }
     return measure;
   }
+}
+
+/** The measure of a file that is not media, or not one FFmpeg reads. */
+function other(hash: string, bytes: number, reason: string): KeptMeasure {
+  return {
+    hash, bytes, measuredAt: new Date().toISOString(),
+    kind: "other", durationSeconds: null, width: null, height: null, fps: null, hasSound: false, poster: false, peaks: false, reason,
+  };
 }
 
 /** Where a kept measure's poster, peaks and sheet are. */

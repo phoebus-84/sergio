@@ -265,16 +265,29 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     refused(await get(`${EPISODE}/media/assets/plate.png?part=peaks`), 404, "NOT_FOUND");
   });
 
-  it("answers `other` for a file that is not media, and for one FFmpeg cannot read, and keeps that too", async () => {
+  it("answers `other` for a text without FFmpeg and keeps nothing of it, and for a file FFmpeg cannot read, and keeps that", async () => {
     await writeFile(join(unit(), "assets", "notes.txt"), "a text, which FFmpeg would read as a terminal's screen\n");
     await writeFile(join(unit(), "assets", "broken.mp4"), Buffer.alloc(4096, 7));
     expect(await measured("assets/notes.txt")).toMatchObject({ kind: "other", reason: "not a media file", posterUrl: null, peaksUrl: null });
+    expect(await kept()).toEqual([]);
     const broken = await measured("assets/broken.mp4");
     expect(broken).toMatchObject({ kind: "other", durationSeconds: null });
     expect(broken.reason).not.toContain(root);
-    expect(measures.started).toBe(2);
+    expect(measures.started).toBe(1);
     await measured("assets/broken.mp4");
-    expect(measures.started).toBe(2);
+    expect(measures.started).toBe(1);
+  });
+
+  it("keeps by a file's bytes only: a copy named as a text does not make the same bytes `other`", async () => {
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
+    await writeFile(join(unit(), "assets", "take.txt"), readFileSync(join(unit(), "assets", "take.wav")));
+    const asText = await measured("assets/take.txt");
+    expect(asText).toMatchObject({ kind: "other", reason: "not a media file" });
+    const asSound = await measured("assets/take.wav");
+    expect(asSound).toMatchObject({ kind: "sound", hash: asText.hash });
+    expect(asSound.peaksUrl).not.toBeNull();
+    expect(await measured("assets/take.txt")).toMatchObject({ kind: "other", reason: "not a media file" });
+    expect(await measured("assets/take.wav")).toEqual(asSound);
   });
 
   it("draws a long sound with no more peaks than it is allowed, over a wider window", async () => {

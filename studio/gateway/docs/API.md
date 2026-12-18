@@ -713,7 +713,9 @@ without loading it: `MediaMeasure` of `level-files.schema.json`.
 
 `kind` is `film` (a moving picture, with or without sound), `sound`,
 `picture` (a still) or `other`, with a `reason`: a text is not read by
-FFmpeg at all ("not a media file"), and a file FFprobe cannot read, broken or
+FFmpeg at all ("not a media file"), and nothing of it is kept, since what is
+kept by a hash says what the bytes are, whatever a file holding them is
+named; a file FFprobe cannot read, broken or
 not media, is said by what FFprobe said of it, by its name. The addresses
 are the same route with `?part=`, fetched with the same credential:
 
