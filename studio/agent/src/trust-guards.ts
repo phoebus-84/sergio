@@ -46,7 +46,9 @@ export class PathRefused extends Error {
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
  * yet: the real path of its nearest ancestor that is, and the rest as written.
- * A link to nothing is followed to where it points. The same reading as the gateway's file routes
+ * A link to nothing is followed to where it points, read from the real
+ * folder the link is in (a `..` in it climbs from there, not from the path's
+ * text). The same reading as the gateway's file routes
  * (studio/gateway/src/workspace/file-place.ts), which the agent does not
  * import.
  */
@@ -58,8 +60,8 @@ export async function realPathOf(target: string, depth = 0): Promise<string> {
     // A loop, or a path through a file: nothing real to place it under; the read or write answers it.
     if (code !== "ENOENT" || depth > 32) return target;
     const link = await readlink(target).catch(() => null);
-    if (link !== null) return realPathOf(path.resolve(path.dirname(target), link), depth + 1);
     const parent = path.dirname(target);
+    if (link !== null) return realPathOf(path.resolve(await realPathOf(parent, depth + 1), link), depth + 1);
     if (parent === target) return target;
     return path.join(await realPathOf(parent, depth + 1), path.basename(target));
   }

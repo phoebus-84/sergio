@@ -67,8 +67,9 @@ async function realPathOf(target: string, depth = 0): Promise<string> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT" || depth > 32) return target;
     const link = await readlink(target).catch(() => null);
-    if (link !== null) return realPathOf(resolve(dirname(target), link), depth + 1);
     const parent = dirname(target);
+    // A link's target is read from the real folder the link is in: its `..` climbs from there.
+    if (link !== null) return realPathOf(resolve(await realPathOf(parent, depth + 1), link), depth + 1);
     return parent === target ? target : join(await realPathOf(parent, depth + 1), basename(target));
   }
 }

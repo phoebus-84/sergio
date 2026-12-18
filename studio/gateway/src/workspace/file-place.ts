@@ -27,8 +27,9 @@ export async function realPathOf(target: string, depth = 0): Promise<string> {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== "ENOENT" || depth > 32) return target; // a loop, or a path through a file: the write answers it
     const link = await fs.readlink(target).catch(() => null);
-    if (link !== null) return realPathOf(path.resolve(path.dirname(target), link), depth + 1);
     const parent = path.dirname(target);
+    // A link's target is read from the real folder the link is in: its `..` climbs from there, not from the path's text (#280).
+    if (link !== null) return realPathOf(path.resolve(await realPathOf(parent, depth + 1), link), depth + 1);
     if (parent === target) return target;
     return path.join(await realPathOf(parent, depth + 1), path.basename(target));
   }

@@ -14,7 +14,7 @@ import { spawn } from "node:child_process";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { guardEpisodePath, guardPath, readCheckedFile, type ReadCheckedOptions, type TrustCheck } from "../src/trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "../src/workspace-target.js";
 
@@ -120,6 +120,16 @@ describe.each(guards)("$name decides on the real path", (guard) => {
     expect((await guard.check(relativeTo(unit, "assets/new/x.png"), linkedRoot)).allowed).toBe(true);
     symlinkSync(join(outside, "secret.png"), join(unit, "assets", "crops", "link.png"));
     expect(await guard.check(relativeTo(unit, "assets/crops/link.png"), linkedRoot)).toMatchObject({ allowed: false, code: "PATH_LINK_ESCAPE" });
+  });
+
+  it("resolves a dangling link's `..` from the folder the link really is in, not from the path's text", async () => {
+    // assets/d1/…/d8/back is a link to assets; assets/k.txt a link, by `..`, to a file outside that is not there yet.
+    const deep = join(unit, "assets", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8");
+    mkdirSync(deep, { recursive: true });
+    symlinkSync(join(unit, "assets"), join(deep, "back"), "dir");
+    symlinkSync(relative(join(unit, "assets"), join(outside, "pwn.txt")), join(unit, "assets", "k.txt"));
+    const check = await guard.check(relativeTo(unit, "assets/d1/d2/d3/d4/d5/d6/d7/d8/back/k.txt"));
+    expect(check).toMatchObject({ allowed: false, code: "PATH_LINK_ESCAPE" });
   });
 
   /** guardPath is asked relative to the library; the others relative to the unit. */

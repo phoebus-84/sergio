@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fakeCall, fakeUnitCall } from "../src/testing.ts";
 
 const request = { capability: "video.generate", provider: "p", model: "m", purpose: "clip a", estimate: { amount: 0.1, currency: "USD" } };
@@ -61,6 +61,11 @@ test("the fake paths decide on the real place: a link that leaves the unit is re
       await assert.rejects(paths.inside(out), /escapes the unit through a symbolic link/);
       await assert.rejects(paths.read(out), /escapes the unit through a symbolic link/);
     }
+    // A dangling link's `..` climbs from the folder it really is in: assets/d1/d2/back is assets.
+    mkdirSync(join(dir, "assets", "d1", "d2"), { recursive: true });
+    symlinkSync(join(dir, "assets"), join(dir, "assets", "d1", "d2", "back"), "dir");
+    symlinkSync(relative(join(dir, "assets"), join(outside, "pwn.png")), join(dir, "assets", "k.png"));
+    await assert.rejects(paths.inside("assets/d1/d2/back/k.png"), /escapes the unit through a symbolic link/);
     assert.equal(await paths.inside("assets/same.png"), join(dir, "assets", "a.png"));
     assert.equal((await paths.read("assets/same.png")).toString(), "inside");
     assert.equal(await paths.inside("assets/new/b.png"), join(dir, "assets", "new", "b.png"));
