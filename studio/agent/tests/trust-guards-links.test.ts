@@ -15,7 +15,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { guardEpisodePath, guardPath, readCheckedFile, writePlace, type ReadCheckedOptions, type TrustCheck } from "../src/trust-guards.js";
+import { guardEpisodePath, guardPath, readCheckedFile, writePlace, writePlaceSync, type ReadCheckedOptions, type TrustCheck } from "../src/trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "../src/workspace-target.js";
 
 const CHANNEL = "chan";
@@ -275,7 +275,10 @@ describe("readCheckedFile, when a link is swapped in between the check and the r
   }, 20_000);
 });
 
-describe("writePlace: a file a tool names itself, guarded right before it is written", () => {
+describe.each([
+  { name: "writePlace", place: writePlace },
+  { name: "writePlaceSync", place: async (...args: Parameters<typeof writePlaceSync>) => writePlaceSync(...args) },
+])("$name: a file a tool names itself, guarded right before it is written", ({ place: writePlace }) => {
   it("gives the place of a file of the unit, and refuses one a link leads out", async () => {
     const unit = episodeDir();
     mkdirSync(join(unit, "assets", "video"), { recursive: true });
@@ -285,6 +288,13 @@ describe("writePlace: a file a tool names itself, guarded right before it is wri
     symlinkSync(outside, join(unit, "assets", "away"), "dir");
     await expect(writePlace(root, unit, join(unit, "assets", "away", "new", "b.mp4"))).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
     await expect(writePlace(root, unit, join(outside, "c.mp4"))).rejects.toThrow();
+    // A dangling link by `..`, read from the folder it really is in.
+    const deep = join(unit, "assets", "d1", "d2");
+    mkdirSync(deep, { recursive: true });
+    symlinkSync(join(unit, "assets"), join(deep, "back"), "dir");
+    symlinkSync(relative(join(unit, "assets"), join(outside, "pwn.txt")), join(unit, "assets", "k.txt"));
+    await expect(writePlace(root, unit, join(deep, "back", "k.txt"))).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
+    await expect(writePlace(root, unit, join(unit, "assets", "..", "..", "x"))).rejects.toThrow();
   });
 
   it("refuses any file of a unit whose own folder is a link out of the library", async () => {
