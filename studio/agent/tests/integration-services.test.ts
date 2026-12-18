@@ -147,6 +147,14 @@ describe("services.keys", () => {
     await expect(undeclared).rejects.toThrow("sample did not declare the key ELEVENLABS_API_KEY");
     await expect(undeclared).rejects.not.toThrow(/not-for-this-integration/);
   });
+
+  it("reads a declared key the studio does not read from its .env only from the environment: the gateway reports on the file's names alone", async () => {
+    const keys = callFor({ id: "sample", keys: ["OTHER_KEY"] }, paidTool, { channel: CHANNEL, series: SERIES, episode: EPISODE }, { toolCallId: "c", signal: undefined, onUpdate: undefined }, root).call.services.keys;
+    writeFileSync(join(root, "studio.env"), "OTHER_KEY=in-the-env-file\n");
+    await expect(keys.get("OTHER_KEY")).rejects.toThrow(/^OTHER_KEY env var not set$/);
+    setEnv("OTHER_KEY", "in-the-environment");
+    expect(await keys.get("OTHER_KEY")).toBe("in-the-environment");
+  });
 });
 
 describe("pva_generate_wan_video, with the studio's services", () => {

@@ -47,7 +47,14 @@ const unitParams = (kind: UnitKind) => UNIT_PARAMS.get(kind)!;
 /** Where the library is, read at each call. */
 export const libraryRootNow = (): string => process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
 
-/** The keys an integration declared, read as config.ts reads them (the environment, then the studio's .env); any other name is refused. */
+/**
+ * The keys an integration declared; any other name is refused. Read as
+ * config.ts reads them: the environment first, then the studio's .env, but
+ * the .env only for the names config.ts reads there (ENV_FILE_KEY_NAMES).
+ * That list is not widened for a declared key: the gateway reads the same
+ * file for the same names to say which keys the engine has (GET /api/keys),
+ * and a key read from it under another name would be one it says nothing of.
+ */
 export function keyService(integration: Pick<Integration, "id" | "keys">): KeyService {
   const declared = new Set(integration.keys ?? []);
   return {

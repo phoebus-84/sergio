@@ -41,7 +41,9 @@ declares) is one folder; the files that register it are generated
    or `unit: "budgeted"` when it pays and so needs a unit with a budget:
    the studio adds the parameters that name the unit and hands it
    `call.unit` (`dir`, `label`). `call` also holds `signal`, `onUpdate`,
-   `toolCallId` and `services`: `keys.get(name)` for a declared key and,
+   `toolCallId` and `services`: `keys.get(name)` for a declared key (read
+   from the environment; from the studio's `.env` only when it is one of the
+   contracts' `ENV_FILE_KEY_NAMES`, which the gateway reports on) and,
    in a unit, `money.paid(request, perform)` (reserved on the unit's
    ledger before the request leaves, settled after; amounts in the
    provider's currency, never micros) and `paths.inside(relative)` (a path

@@ -42,8 +42,10 @@ export default defineIntegration({
 - **The call**: `execute(params, call)`, with `call` made for that call:
   `unit` (when declared), `services`, `signal`, `onUpdate`, `toolCallId`.
 - **The services**, bound to the call:
-  - `keys.get(name)`: the value of a key the description declared; a name it
-    did not declare is refused, a key that is not set fails.
+  - `keys.get(name)`: the value of a key the description declared, from the
+    studio's environment (and from its `.env` only for the keys the studio
+    already reads there: fal's, the archives', World Labs'); a name it did
+    not declare is refused, a key that is not set fails.
   - `money.paid(request, perform)` (unit tools): reserves
     `request.estimate` (an amount and a currency) on the ledger of the
     call's unit before `perform` runs, and settles at the cost `perform`

@@ -22,7 +22,9 @@ harness); it leaves both as they are. Of step 1, this exists:
   first reads `call.unit` or a service of the unit, and hands the tool its
   own parameters and `{ dir, label }`.
 - `execute(params, call)`: `call` is made for each call and holds the unit
-  (when declared), the services, `signal`, `onUpdate` and `toolCallId`.
+  (when declared), the services, `signal`, `onUpdate` and `toolCallId`. A
+  result is the work, or an answer that is neither the work nor a failure;
+  a failure is thrown.
 - The services, each over the module that already kept the promise, none
   reimplemented: `money.paid(request, perform)` is `spend.ts`'s `paidCall`
   on the ledger of the call's unit, which the integration cannot name; it
@@ -31,11 +33,13 @@ harness); it leaves both as they are. Of step 1, this exists:
   refusal reaches the person in the ledger's words. `paths.inside(relative)`
   is the unit's guard (`guardWorkspacePath`, for an episode the same two
   checks as `guardEpisodePath`), in its own words. `keys.get(name)` gives
-  the value of a key the description declared, read as `config.ts` reads
-  it (the environment, then the studio's `.env`); a name not declared is
-  refused. The studio's test runs them on a scratch library, and checks
-  by type that the contracts' `SpendCall` and `Money` still fit them. A result is the work, or an answer
-  that is neither the work nor a failure; a failure is thrown.
+  the value of a key the description declared, from the environment; from
+  the studio's `.env` only for the names `config.ts` already reads there
+  (the contracts' `ENV_FILE_KEY_NAMES`), because the gateway reads that file
+  for the same names to report which keys the engine has, and would say
+  nothing of another. A name not declared is refused. The studio's test
+  runs them on a scratch library, and checks by type that the contracts'
+  `SpendCall` and `Money` still fit them.
 - `integrations/<id>/`, npm name `@integration/<id>`, a workspace by the
   pattern `integrations/*`. `check:boundaries` holds an integration to
   nothing of this repository but `@av/*` (third parties are allowed): no

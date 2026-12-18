@@ -80,9 +80,16 @@ export interface PathService {
   inside(relative: string): Promise<string>;
 }
 
-/** The keys the integration declared (`Integration.keys`), by name. */
+/**
+ * The keys the integration declared (`Integration.keys`), by name. The studio
+ * reads a key from its environment; it reads the studio's `.env` too only for
+ * the keys it already reads there for its own tools (the contracts'
+ * ENV_FILE_KEY_NAMES: fal's, the archives', World Labs'), because the gateway
+ * reads the same file for the same names to say which keys the engine has.
+ * Any other declared key must be in the environment.
+ */
 export interface KeyService {
-  /** The value of a declared key; throws when the name was not declared, or the key is not set. */
+  /** The value of a declared key; throws when the name was not declared, or the key is not set where it is read. */
   get(name: string): Promise<string>;
 }
 
