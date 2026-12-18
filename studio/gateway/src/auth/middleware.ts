@@ -1,5 +1,6 @@
 import type { FastifyRequest, FastifyReply } from "fastify";
-import { timingSafeEqual, randomUUID } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
+import { refuse } from "../errors/index.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -45,23 +46,14 @@ export function createAuthMiddleware(token: string, operatorKey: string, allowDe
     const authHeader = request.headers.authorization;
 
     if (!authHeader) {
-      reply.status(401).send({
-        error: "UNAUTHORIZED",
-        message:
-          "Missing Authorization header. Provide a Bearer token from the gateway token file.",
-        correlationId: randomUUID(),
-      });
+      refuse(reply, 401, "UNAUTHORIZED", "Missing Authorization header. Provide a Bearer token from the gateway token file.");
       return;
     }
 
     const principal = principalOf(authHeader);
 
     if (!principal) {
-      reply.status(401).send({
-        error: "UNAUTHORIZED",
-        message: "Invalid bearer token.",
-        correlationId: randomUUID(),
-      });
+      refuse(reply, 401, "UNAUTHORIZED", "Invalid bearer token.");
       return;
     }
 

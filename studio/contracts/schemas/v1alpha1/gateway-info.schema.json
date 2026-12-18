@@ -126,14 +126,13 @@
     },
     "AgentChoiceError": {
       "type": "object",
-      "additionalProperties": false,
-      "required": ["error", "message", "correlationId"],
-      "description": "A refusal of PUT /api/agent/choice or GET /api/agent/models, in the gateway's error shape. Nothing was kept.",
+      "allOf": [{ "$ref": "gateway-error.schema.json#/$defs/GatewayError" }],
+      "description": "A refusal of PUT /api/agent/choice or GET /api/agent/models, in the gateway's error (gateway-error.schema.json, ADR-0079). Nothing was kept. None says `retryable`: none changes by waiting, AGENT_NOT_CHOOSABLE included.",
       "properties": {
         "error": { "$ref": "#/$defs/AgentChoiceErrorCode" },
         "message": { "type": "string", "minLength": 1, "description": "What was refused and why, for a person to read: for a model or a level, those the backend offers." },
-        "correlationId": { "type": "string", "minLength": 1 },
-        "details": { "type": "object", "description": "A body's problems, each with its path." }
+        "details": { "type": "object", "description": "A body's problems, each with its path." },
+        "retryable": false
       }
     },
     "GatewayInfo": {

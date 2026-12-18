@@ -4,6 +4,8 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { GatewayError } from "./gateway-error";
+
 export type Level = "channel" | "series" | "episode";
 
 export type LevelPath = string;
@@ -149,25 +151,21 @@ export interface AssetSelected {
   deselected: string[];
 }
 
-export interface FileRefusal {
-  error: "operator";
-  message: string;
-  correlationId: string;
+export type FileRefusal = GatewayError & {
+  error?: "operator";
   details?: {
     /** The path refused, as the request named it (for a move, the side refused; for a folder, the file in it). */
     path: string;
   };
-}
+};
 
 export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions";
 
-export interface EngineRecordRefusal {
-  error: "ENGINE_RECORD";
-  message: string;
-  correlationId: string;
+export type EngineRecordRefusal = GatewayError & {
+  error?: "ENGINE_RECORD";
   details: {
     /** The path refused, as the request named it; for a folder, the record in it, as a path of the level. */
     path: string;
     record: EngineRecord;
   };
-}
+};

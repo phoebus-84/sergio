@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/gateway-error.schema.json",
+  "title": "The gateway's HTTP error",
+  "description": "How the gateway answers every error it serves over HTTP, whatever the route and whatever refused: the route itself, the gateway before the route ran (a credential, a body, a name it does not serve), or a fault (ADR-0079). One shape, so a client reads every refusal one way; the status says the kind, `error` which one. The families of routes whose refusals have codes of their own (film-units' FilmRefusal, journal-answers' JournalRefusal, level-files' FileRefusal and EngineRecordRefusal, agent-session's AgentSessionError, library-answers' LibraryRefusal) narrow this shape and add nothing to it. Like the gateway's answers, it carries no `apiVersion` or `kind`: it is versioned by the contracts version the gateway reports at `GET /`. Not error-envelope.schema.json's ErrorEnvelope, which is for errors that cross a boundary other than the gateway's HTTP.",
+  "$defs": {
+    "GatewayErrorCode": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$|^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "description": "What refused, as a client switches on it: SCREAMING_SNAKE_CASE for the gateway's own codes (`NOT_FOUND`, `CHANNEL_NOT_FOUND`, `CONFLICT`, …; studio/gateway/src/errors/index.ts) and the runtime's, kebab-case for the codes of the film, style and music packages a route carries over (`no-unit`, `revision-conflict`, `bad-input`, …). Two errors with one status are told apart by it."
+    },
+    "GatewayError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error", "message", "correlationId"],
+      "description": "An error the gateway serves over HTTP, with a status of 400 or more. Its message and details name a path of the library as it was asked, relative to the level the route names, never where the library is on the machine.",
+      "properties": {
+        "error": { "$ref": "#/$defs/GatewayErrorCode" },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What is wrong and, where there is one, what to do instead: a sentence a client can show."
+        },
+        "correlationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The request's `X-Correlation-Id` when it sent one, else one the gateway made: what its log says the error under."
+        },
+        "details": {
+          "type": "object",
+          "description": "What there is to say beside the message, by the error: a document's `problems` (each with its path), the `path` asked, the revisions of a conflict, a limit, the unit being rendered (`rendering`). Never a secret, never a path of the machine."
+        },
+        "retryable": {
+          "type": "boolean",
+          "description": "Said only when the gateway knows it: true when the same request, sent again unchanged, may succeed later (the gateway, the runtime or the agent was not ready, a request came too fast, a render holds the film). Absent otherwise: a client changes the request, or the library, before it asks again."
+        }
+      }
+    }
+  }
+}

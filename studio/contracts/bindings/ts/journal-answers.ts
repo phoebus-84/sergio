@@ -6,6 +6,7 @@
 
 import type { UnitKey, UnitLevel } from "./agent-session";
 import type { JournalEvent } from "./journal-event";
+import type { GatewayError } from "./gateway-error";
 
 export type EventId = string;
 
@@ -92,10 +93,6 @@ export interface FilmJournal {
 
 export type JournalErrorCode = "BAD_REQUEST" | "UNIT_NOT_FOUND" | "JOURNAL_UNREADABLE";
 
-export interface JournalRefusal {
-  error: JournalErrorCode;
-  message: string;
-  correlationId: string;
-  /** What was wrong: a query's problems, each with its path. */
-  details?: Record<string, unknown>;
-}
+export type JournalRefusal = GatewayError & {
+  error?: JournalErrorCode;
+};

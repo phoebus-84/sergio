@@ -26,5 +26,8 @@
   { "name": "a model that does not say whether it takes an effort", "definition": "AgentModel", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/takesEffort" }] },
   { "name": "a body with a field a choice does not have", "definition": "AgentChoiceBody", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/thinking", "value": "high" }] },
   { "name": "an unchecked answer that says not why", "definition": "AgentChoiceAnswer", "base": 1, "code": "required", "patch": [{ "op": "remove", "path": "/unchecked" }] },
-  { "name": "a refusal with a code there is not", "definition": "AgentChoiceError", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/error", "value": "NOPE" }] }
+  { "name": "a refusal with a code there is not", "definition": "AgentChoiceError", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/error", "value": "NOPE" }] },
+  { "name": "a refusal that says it may succeed by waiting: none of the agent's choice does", "definition": "AgentChoiceError", "base": 3, "code": "false schema", "patch": [{ "op": "add", "path": "/retryable", "value": true }] },
+  { "name": "a refusal with a field the gateway's error does not have", "definition": "AgentChoiceError", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/problems", "value": [] }] },
+  { "name": "a refusal with an empty correlation id", "definition": "AgentChoiceError", "base": 0, "code": "minLength", "patch": [{ "op": "replace", "path": "/correlationId", "value": "" }] }
 ]

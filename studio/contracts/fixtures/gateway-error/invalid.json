@@ -1,0 +1,9 @@
+[
+  { "name": "a code alone, as the review routes answered", "definition": "GatewayError", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/message" }, { "op": "remove", "path": "/correlationId" }] },
+  { "name": "a sentence for a code", "definition": "GatewayError", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/error", "value": "File not found" }] },
+  { "name": "the problems beside the code, as the film routes answered", "definition": "GatewayError", "base": 2, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/problems", "value": [] }] },
+  { "name": "no correlation id", "definition": "GatewayError", "base": 4, "code": "required", "patch": [{ "op": "remove", "path": "/correlationId" }] },
+  { "name": "an empty message", "definition": "GatewayError", "base": 1, "code": "minLength", "patch": [{ "op": "replace", "path": "/message", "value": "" }] },
+  { "name": "retryable as a word", "definition": "GatewayError", "base": 3, "code": "type", "patch": [{ "op": "replace", "path": "/retryable", "value": "yes" }] },
+  { "name": "a code in camel case", "definition": "GatewayError", "base": 1, "code": "pattern", "patch": [{ "op": "replace", "path": "/error", "value": "sceneNotFound" }] }
+]

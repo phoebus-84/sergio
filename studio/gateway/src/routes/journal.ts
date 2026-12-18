@@ -25,7 +25,6 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { JOURNAL_PAGE_LIMIT, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
@@ -37,6 +36,7 @@ import type { UnitLevel } from "@studio/contracts/bindings/ts/agent-session.ts";
 import { FilmError, existingUnitDir, filmUnit, listScenes, listShots, sceneUnit, shotUnit, unitOf } from "@studio/film";
 import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { JournalReader, JournalUnreadable, type JournalEvent, type JournalIndex, type JournalLine, type ScannedLine } from "../journal/reader.js";
+import { refuse as refuseInOneShape } from "../errors/index.js";
 
 export interface JournalRouteOptions {
   /** The library the gateway serves. */
@@ -48,7 +48,7 @@ export interface JournalRouteOptions {
 type UnitParams = { channel: string; series: string; episode: string };
 
 function refuse(reply: FastifyReply, status: number, error: JournalErrorCode, message: string, details?: Record<string, unknown>) {
-  return reply.status(status).send({ error, message, correlationId: randomUUID(), ...(details ? { details } : {}) });
+  return refuseInOneShape(reply, status, error, message, details);
 }
 
 /** The query as the schema reads it: `limit` a number when it is written as one. */

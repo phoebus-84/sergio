@@ -233,7 +233,7 @@ export function registerHardening(
 
     // CSRF / Origin check for state-changing requests
     if (!validateOrigin(request, allowedOrigins)) {
-      reply.status(403);
+      // The error handler answers it in the one shape, at the error's status.
       throw Object.assign(
         new Error(`Origin ${request.headers.origin} not allowed`),
         { statusCode: 403 },

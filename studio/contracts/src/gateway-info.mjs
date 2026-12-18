@@ -13,6 +13,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/gateway-info.schema.json" with { type: "json" };
 
 /** Each route's answer, by the definition of gateway-info.schema.json that describes it. */
@@ -42,6 +43,7 @@ export const GATEWAY_INFO_DEFINITIONS = Object.freeze([...GATEWAY_INFO_ANSWERS, 
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(gatewayError);
 ajv.addSchema(schema);
 
 /** `/runtime/status` as `$.runtime.status`. */

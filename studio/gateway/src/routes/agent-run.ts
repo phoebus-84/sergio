@@ -21,7 +21,7 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { randomUUID } from "node:crypto";
+import { refuse as refuseInOneShape } from "../errors/index.js";
 import { validateGatewayInfo } from "@studio/contracts/src/gateway-info.mjs";
 import type { AgentChoiceAnswer, AgentChoiceErrorCode, AgentRun } from "@studio/contracts/bindings/ts/gateway-info.ts";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
@@ -33,8 +33,9 @@ export interface AgentRunRouteOptions {
   file: RunChoiceFile;
 }
 
+/** A refusal of these routes, AgentChoiceError: the gateway's one error, with the request's correlation id (ADR-0079). */
 function refuse(reply: FastifyReply, status: number, error: AgentChoiceErrorCode, message: string, details?: Record<string, unknown>) {
-  return reply.status(status).send({ error, message, correlationId: randomUUID(), ...(details ? { details } : {}) });
+  return refuseInOneShape(reply, status, error, message, details);
 }
 
 /** The agent as GET / and a unit's page name it: with the choice, when its model can be chosen. */

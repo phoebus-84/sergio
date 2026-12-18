@@ -1,18 +1,18 @@
-// A film route's refusal is FilmRefusal of film-units.schema.json only when
-// the route builds it (ADR-0063, #193). A request the gateway refuses before
-// the route runs, a body that does not parse, one too large, no credential,
-// is answered in the gateway's own envelope,
-// `{ error, message, correlationId, details? }`, which has no schema yet
-// (#186). This holds what those answer, as they are, through the real
-// gateway, and that FilmRefusal is not claimed for them. A unit the layout
-// cannot place (a shot named without its scene) is the route's own refusal,
-// `bad-unit`: a FilmRefusal.
+// A film route's refusal, whether the route builds it (ADR-0063, #193) or the
+// gateway refuses the request before the route runs (a body that does not
+// parse, one too large, no credential), is the gateway's one error,
+// `{ error, message, correlationId, details?, retryable? }`
+// (gateway-error.schema.json, ADR-0079), which FilmRefusal narrows. Before
+// #186 the two were shapes of their own; this holds what they answer through
+// the real gateway. A unit the layout cannot place (a shot named without its
+// scene) is the route's own refusal, `bad-unit`.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
+import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
@@ -48,11 +48,15 @@ async function filmGateway() {
   return { app, auth };
 }
 
-/** The gateway's own envelope, as it is: and not a FilmRefusal. */
+/**
+ * The gateway's own refusal: the one error every route answers (ADR-0079),
+ * which a FilmRefusal is too. It was a shape of its own, which FilmRefusal
+ * refused, until #186.
+ */
 function envelope(body: Record<string, unknown>, error: string) {
   expect(body).toMatchObject({ error, message: expect.any(String), correlationId: expect.any(String) });
-  expect(Object.keys(body).filter((key) => !["error", "message", "correlationId", "details"].includes(key))).toEqual([]);
-  expect(validateFilmUnits("FilmRefusal", body).map((p) => p.code)).toContain("additionalProperties");
+  expect(validateGatewayError(body)).toEqual([]);
+  expect(validateFilmUnits("FilmRefusal", body)).toEqual([]);
 }
 
 describe("a film route's request refused before the route runs", () => {

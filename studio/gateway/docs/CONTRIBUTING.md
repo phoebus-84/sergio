@@ -54,9 +54,21 @@ documentation.
 All errors use the `GatewayError` class with:
 - Machine-readable `code` (enum, not string literal)
 - User-actionable `message`
-- `correlationId` (UUID v4) for tracing
+- `correlationId` for tracing: the `x-correlation-id` the request sent, else one made for it (`correlationFor`)
 - Optional `details` (never contains secrets)
+- Optional `retryable: true`, only for a refusal that means "not now"
 - Correct HTTP status code mapping
+
+Every refusal is answered in that one shape, `GatewayError` of
+`gateway-error.schema.json` (ADR-0079). A route that answers a refusal
+itself calls `refuse(reply, status, code, message, details?)` of
+`src/errors/index.ts`, never `reply.send({ error, … })`; a message carried
+from a service goes through `refuseCarried`, which takes the library's root
+out. No refusal says a path on the gateway's machine or Node's own error
+text. `test/one-error-shape.test.ts` asks every registered route and fails
+on either. A write never makes the channel, series or episode it is asked
+of: ask `missingIn` (`src/workspace/filesystem-service.ts`) first and refuse
+404 with the code it gives.
 
 ### Deterministic Testing
 

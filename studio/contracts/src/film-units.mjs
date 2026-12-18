@@ -12,6 +12,7 @@ import addFormats from "ajv-formats";
 import filmSchema from "../schemas/v1alpha1/film.schema.json" with { type: "json" };
 import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" with { type: "json" };
 import styleSchema from "../schemas/v1alpha1/style.schema.json" with { type: "json" };
+import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/film-units.schema.json" with { type: "json" };
 
 /** Each route's answer, by the definition of film-units.schema.json that describes it. */
@@ -31,6 +32,7 @@ export const FILM_UNIT_DEFINITIONS = Object.freeze([...FILM_UNIT_ANSWERS, "FilmR
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
+ajv.addSchema(gatewayError);
 ajv.addSchema(filmSchema).addSchema(libraryAnswers).addSchema(styleSchema).addSchema(schema);
 
 /** `/ref/channel` as `$.ref.channel`. */

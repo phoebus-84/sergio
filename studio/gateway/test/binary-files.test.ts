@@ -155,6 +155,8 @@ describe("serving binary artifacts", () => {
     });
     expect(res.status).toBe(416);
     expect(res.headers.get("content-range")).toBe(`bytes */${PNG.length}`);
+    // In the gateway's one error, not an empty body of the file's type (#186).
+    expect(await res.json()).toMatchObject({ error: "RANGE_NOT_SATISFIABLE", details: { size: PNG.length } });
   });
 
   it("ignores Range on text, which keeps its envelope", async () => {

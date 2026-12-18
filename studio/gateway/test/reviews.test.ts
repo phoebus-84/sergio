@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerReviewRoutes } from "../src/routes/reviews.js";
@@ -22,6 +22,8 @@ async function makeApp() {
 describe("review routes", () => {
   it("persists an initial operator message when a thread is created with a body", async () => {
     const { app, root } = await makeApp();
+    // A thread is opened on an episode that is there (#200).
+    await mkdir(join(root, "childrens", "series", "fairy-tales", "episodes", "the-wolf-and-the-seven-little-kids"), { recursive: true });
 
     const res = await app.inject({
       method: "POST",
@@ -56,6 +58,7 @@ describe("review routes", () => {
     const { app, root } = await makeApp();
     const legacy = join(root, "childrens", "fairy-tales", "the-wolf", "reviews");
     await mkdir(legacy, { recursive: true });
+    await mkdir(join(root, "childrens", "series", "fairy-tales", "episodes", "the-wolf"), { recursive: true });
     await writeFile(join(legacy, "rth-old.json"), JSON.stringify({ id: "rth-old", anchor: "script", episodeSlug: "childrens/fairy-tales/the-wolf", messages: [], createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }));
     const base = "/api/channels/childrens/series/fairy-tales/episodes/the-wolf/reviews";
     const fresh = (await app.inject({ method: "POST", url: base, payload: { anchor: "render/current" } })).json();
@@ -77,7 +80,8 @@ describe("review routes", () => {
   });
 
   it("creates an empty thread when no body is supplied", async () => {
-    const { app } = await makeApp();
+    const { app, root } = await makeApp();
+    await mkdir(join(root, "wordless-comedy", "series", "give-me-time", "episodes", "the-run-up"), { recursive: true });
     const res = await app.inject({
       method: "POST",
       url: "/api/channels/wordless-comedy/series/give-me-time/episodes/the-run-up/reviews",
@@ -85,6 +89,20 @@ describe("review routes", () => {
     });
     expect(res.statusCode).toBe(201);
     expect(res.json().messages).toEqual([]);
+    await app.close();
+  });
+
+  it("refuses a thread on an episode that is not there 404 EPISODE_NOT_FOUND, and makes nothing (#200)", async () => {
+    const { app, root } = await makeApp();
+    await mkdir(join(root, "wordless-comedy", "series", "give-me-time", "episodes"), { recursive: true });
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/channels/wordless-comedy/series/give-me-time/episodes/the-run-up/reviews",
+      payload: { anchor: "render/current" },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ error: "EPISODE_NOT_FOUND", details: { level: "episode", unit: "wordless-comedy/give-me-time/the-run-up" } });
+    expect(await readdir(join(root, "wordless-comedy", "series", "give-me-time", "episodes"))).toEqual([]);
     await app.close();
   });
 });

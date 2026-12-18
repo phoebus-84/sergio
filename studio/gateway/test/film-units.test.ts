@@ -123,6 +123,6 @@ describe("a unit's manifest (#193)", () => {
     const { refusal } = await library();
     await refusal("PUT", url("010-shore", "010-sky"), { set: { slug: "other" } }, 400, "bad-input");
     const bad = await refusal("PUT", url("010-shore", "010-sky"), { set: { source: "telepathy" } }, 422, "bad-manifest");
-    expect(bad.problems.map((p: { path: string }) => p.path)).toEqual(["$.source"]);
+    expect(bad.details.problems.map((p: { path: string }) => p.path)).toEqual(["$.source"]);
   });
 });

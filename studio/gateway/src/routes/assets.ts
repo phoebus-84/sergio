@@ -17,6 +17,7 @@ import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import type { AssetList, AssetSelected } from "@studio/contracts/bindings/ts/level-files.ts";
+import { refuse } from "../errors/index.js";
 
 interface AssetAttempt {
   id: string;
@@ -42,8 +43,7 @@ interface AssetManifest {
 
 const MANIFEST = path.join("assets", "manifest.json");
 
-const fail = (reply: FastifyReply, status: number, error: string, message: string) =>
-  reply.status(status).send({ error, message, correlationId: randomUUID() });
+const fail = (reply: FastifyReply, status: number, error: string, message: string) => refuse(reply, status, error, message);
 
 function manifestPath(root: string, p: { channel: string; series: string; episode: string }): string {
   return path.join(episodePath(root, p.channel, p.series, p.episode), MANIFEST);

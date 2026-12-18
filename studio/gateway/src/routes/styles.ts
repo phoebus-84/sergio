@@ -22,6 +22,7 @@ import {
 } from "@studio/style";
 import { makeExecutionService } from "../runtime/service.js";
 import { EventBus, createEvent } from "../events/bus.js";
+import { refuseCarried } from "../errors/index.js";
 
 /** Accept a style change for one unit: the stages it makes stale, or why it could not. */
 export type RenewStyle = (unit: UnitRef, actor: "human" | "pi") => Promise<{ affected: string[] } | { message: string }>;
@@ -40,10 +41,9 @@ const STATUS_OF: Record<string, number> = {
   "ambiguous-style": 409, "style-exists": 409, "template-exists": 409,
 };
 
-function sendError(reply: FastifyReply, error: unknown): FastifyReply {
-  if (error instanceof StyleError) {
-    return reply.status(STATUS_OF[error.code] ?? 500).send({ error: error.code, message: error.message, problems: error.problems });
-  }
+/** A style's refusal, in the one shape: its problems in `details.problems`, no path of the machine (ADR-0079). */
+function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
+  if (error instanceof StyleError) return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error);
   throw error;
 }
 
@@ -123,7 +123,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       const folder = readStyleFolder(found.path);
       return { ...found, template: folder.template, brief: folder.brief, params: folder.params };
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -135,7 +135,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       const from = body.series && body.series !== "_" ? { project: body.project, series: body.series } : { project: body.project };
       return reply.status(201).send(saveStyleAsTemplate(root, from, body));
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -155,7 +155,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
         inherited: inheritedFrom ? styleView(root, readTargetStyle(root, inheritedFrom)) : null,
       };
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -167,7 +167,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       const result = await applyStyle(root, targetFrom(request), body);
       return reply.status(201).send({ ...result, units: result.units.map((u) => ({ unit: unitLabel(u.unit), outcome: u.outcome })) });
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -182,7 +182,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       const change = writeStyleParams(root, target, param, body.doc);
       return { path: change.path, ...(await renewAll(target, "human")) };
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -196,7 +196,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       const change = writeStyleBrief(root, target, body.text);
       return { path: change.path, ...(await renewAll(target, "human")) };
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 
@@ -209,7 +209,7 @@ export function registerStyleRoutes(app: FastifyInstance, options: StyleRouteOpt
       const body = (request.body ?? {}) as { actor?: string };
       return await renewAll(target, body.actor === "pi" ? "pi" : "human");
     } catch (error) {
-      return sendError(reply, error);
+      return sendError(reply, error, root);
     }
   });
 }
