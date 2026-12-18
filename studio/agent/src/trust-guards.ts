@@ -6,6 +6,8 @@
 // the approved library boundary.
 // ---------------------------------------------------------------------------
 
+import { constants as fsConstants } from "node:fs";
+import { open, readlink, realpath, stat } from "node:fs/promises";
 import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "../src/config.js";
@@ -19,6 +21,64 @@ export interface TrustCheck {
   reason?: string;
   /** Machine-readable error code. */
   code?: string;
+  /**
+   * When allowed: the path's real place, every symbolic link in it resolved.
+   * Read and write this one, not the path as asked: it is the one checked.
+   */
+  resolved?: string;
+}
+
+/** The code of a path whose text stays inside but whose real place does not. */
+export const PATH_LINK_ESCAPE = "PATH_LINK_ESCAPE";
+
+/** A refusal thrown by readCheckedFile; `code` is the guards'. */
+export class PathRefused extends Error {
+  constructor(message: string, readonly code: string) {
+    super(message);
+    this.name = "PathRefused";
+  }
+}
+
+// ── The real place of a path (#280) ─────────────────────────────────────────
+
+/**
+ * A path with every symbolic link in it resolved, whether or not it is there
+ * yet: the real path of its nearest ancestor that is, and the rest as written.
+ * A link to nothing is followed to where it points. The same reading as the
+ * gateway's file routes (studio/gateway/src/routes/workspace-files.ts), which
+ * the agent does not import.
+ */
+export async function realPathOf(target: string, depth = 0): Promise<string> {
+  try {
+    return await realpath(target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // A loop, or a path through a file: nothing real to place it under; the read or write answers it.
+    if (code !== "ENOENT" || depth > 32) return target;
+    const link = await readlink(target).catch(() => null);
+    if (link !== null) return realPathOf(path.resolve(path.dirname(target), link), depth + 1);
+    const parent = path.dirname(target);
+    if (parent === target) return target;
+    return path.join(await realPathOf(parent, depth + 1), path.basename(target));
+  }
+}
+
+/** Whether `inner` is `outer` or below it; both absolute, compared by their parts, on any platform. */
+function isWithin(outer: string, inner: string): boolean {
+  const rel = path.relative(outer, inner);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/**
+ * The one check behind the three guards: where `target` really is, and whether
+ * that is inside the real place of `root`. The root is compared by its real
+ * path too, so a library reached through a link keeps working; a link that
+ * stays inside the root is allowed.
+ */
+async function realPlaceWithin(root: string, target: string): Promise<{ inside: boolean; real: string }> {
+  const realRoot = await realPathOf(path.resolve(root));
+  const real = await realPathOf(path.resolve(root, target));
+  return { inside: isWithin(realRoot, real), real };
 }
 
 export interface GuardContext {
@@ -63,7 +123,57 @@ export async function guardPath(libraryRoot: string, targetPath: string): Promis
     };
   }
 
-  return { allowed: true };
+  // The text stays inside; its real place must too. A symbolic link in the
+  // folder (or a folder on the way that is one) can lead anywhere the engine's
+  // user can read, and a tool would then read, write or upload it there.
+  const place = await realPlaceWithin(normalizedRoot, resolved);
+  if (!place.inside) {
+    return {
+      allowed: false,
+      reason: `Path "${targetPath}" escapes library root through a symbolic link`,
+      code: PATH_LINK_ESCAPE,
+    };
+  }
+
+  return { allowed: true, resolved: place.real };
+}
+
+/**
+ * The bytes of a file a guard allowed, read so that what is read is the file
+ * that was checked: the one way to read a unit's file to send it out (#280).
+ *
+ * `resolved` is the guard's `resolved`, `root` the folder it was checked
+ * against. The file is opened without following a link in its last part
+ * where the platform can (O_NOFOLLOW), then the opened file is held to the
+ * file now at that real place inside `root`: the same device and inode. A
+ * folder on the way swapped for a link after the check, or the file swapped
+ * for one, is refused, even if swapped back before this looks. What is left:
+ * a hard link inside the root to a file outside it is a file of the root.
+ */
+export async function readCheckedFile(root: string, resolved: string): Promise<Buffer> {
+  const refuse = (why: string) => new PathRefused(`Path "${resolved}" ${why}`, PATH_LINK_ESCAPE);
+  const before = await realPlaceWithin(root, resolved);
+  if (!before.inside) throw refuse("escapes its unit through a symbolic link");
+  const noFollow = fsConstants.O_NOFOLLOW ?? 0;
+  let handle;
+  try {
+    handle = await open(before.real, fsConstants.O_RDONLY | noFollow);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") throw refuse("became a symbolic link after it was checked");
+    throw error;
+  }
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (!opened.isFile()) throw new Error(`Path "${resolved}" is not a file`);
+    const after = await realPlaceWithin(root, before.real);
+    const there = after.inside && after.real === before.real ? await stat(after.real, { bigint: true }).catch(() => null) : null;
+    if (!there || there.dev !== opened.dev || there.ino !== opened.ino) {
+      throw refuse("was not, when opened, the file checked inside its unit: a symbolic link on its way changed");
+    }
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
 }
 
 /**

@@ -1,0 +1,183 @@
+/**
+ * The guards decide on the real path (#280). A unit's folder can hold a
+ * symbolic link; a link that leads out of the unit (or, for guardPath, out of
+ * the library) turned "a file of this episode" into any file the engine's
+ * user can read, and a paid tool uploaded it. Each guard is tried here on a
+ * scratch library with links placed in it: to a file outside, through a
+ * folder that leads outside, to a file inside, for a path that exists and for
+ * one about to be written; and on a library that is itself reached through a
+ * link.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { guardEpisodePath, guardPath, readCheckedFile, type TrustCheck } from "../src/trust-guards.js";
+import { guardWorkspacePath, workspaceOf } from "../src/workspace-target.js";
+
+const CHANNEL = "chan";
+const SERIES = "ser";
+const EPISODE = "ep";
+
+let scratch: string;
+let root: string;
+let outside: string;
+
+beforeEach(() => {
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), "pva-links-")));
+  root = join(scratch, "library");
+  outside = join(scratch, "elsewhere");
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, "secret.png"), "the bytes of a file outside the library");
+});
+afterEach(() => rmSync(scratch, { recursive: true, force: true }));
+
+/** The guards, each asked about a path relative to the folder it guards; `unit` is that folder. */
+interface Guard {
+  name: string;
+  unit: () => string;
+  check: (relative: string, libraryRoot?: string) => Promise<TrustCheck>;
+}
+
+const episodeDir = (r = root) => join(r, CHANNEL, "series", SERIES, "episodes", EPISODE);
+const sourceDir = (r = root) => join(r, CHANNEL, "sources", "src");
+
+const guards: Guard[] = [
+  { name: "guardPath", unit: () => root, check: (rel, r = root) => guardPath(r, rel) },
+  { name: "guardEpisodePath", unit: () => episodeDir(), check: (rel, r = root) => guardEpisodePath(r, CHANNEL, SERIES, EPISODE, rel) },
+  {
+    name: "guardWorkspacePath (an episode)",
+    unit: () => episodeDir(),
+    check: (rel, r = root) => guardWorkspacePath(r, workspaceOf(r, { channel: CHANNEL, series: SERIES, episode: EPISODE }), rel),
+  },
+  {
+    name: "guardWorkspacePath (a source)",
+    unit: () => sourceDir(),
+    check: (rel, r = root) => guardWorkspacePath(r, workspaceOf(r, { channel: CHANNEL, source: "src" }), rel),
+  },
+];
+
+describe.each(guards)("$name decides on the real path", (guard) => {
+  let unit: string;
+  beforeEach(() => {
+    mkdirSync(join(episodeDir(), "assets", "crops"), { recursive: true });
+    mkdirSync(join(sourceDir(), "assets", "crops"), { recursive: true });
+    unit = guard.unit();
+    mkdirSync(join(unit, "assets", "crops"), { recursive: true });
+    writeFileSync(join(unit, "assets", "crops", "fuoco.png"), "png");
+  });
+
+  it("refuses a link in the unit to a file outside the library, to read it", async () => {
+    symlinkSync(join(outside, "secret.png"), join(unit, "assets", "crops", "link.png"));
+    const check = await guard.check(relativeTo(unit, "assets/crops/link.png"));
+    expect(check.allowed).toBe(false);
+    expect(check.code).toBe("PATH_LINK_ESCAPE");
+    expect(check.reason).toMatch(/symbolic link/);
+    expect(check.resolved).toBeUndefined();
+  });
+
+  it("refuses a link in the unit to a place outside the library, to write there", async () => {
+    symlinkSync(join(outside, "not-yet.png"), join(unit, "assets", "crops", "dangling.png"));
+    const check = await guard.check(relativeTo(unit, "assets/crops/dangling.png"));
+    expect(check).toMatchObject({ allowed: false, code: "PATH_LINK_ESCAPE" });
+  });
+
+  it("allows a link to a file of the same unit, and gives back the file it leads to", async () => {
+    symlinkSync(join(unit, "assets", "crops", "fuoco.png"), join(unit, "assets", "crops", "same.png"));
+    const check = await guard.check(relativeTo(unit, "assets/crops/same.png"));
+    expect(check).toMatchObject({ allowed: true, resolved: join(unit, "assets", "crops", "fuoco.png") });
+  });
+
+  it("refuses a path through a folder that is a link to outside, for a file there and for one about to be written", async () => {
+    symlinkSync(outside, join(unit, "assets", "away"), "dir");
+    for (const rel of ["assets/away/secret.png", "assets/away/new/clip.mp4"]) {
+      expect(await guard.check(relativeTo(unit, rel))).toMatchObject({ allowed: false, code: "PATH_LINK_ESCAPE" });
+    }
+  });
+
+  it("allows a file about to be written under a real folder, at its real place", async () => {
+    const check = await guard.check(relativeTo(unit, "assets/video/wan/new.mp4"));
+    expect(check).toMatchObject({ allowed: true, resolved: join(unit, "assets", "video", "wan", "new.mp4") });
+  });
+
+  it("keeps the lexical refusal's own code", async () => {
+    const check = await guard.check(guard.name === "guardPath" ? "../elsewhere/secret.png" : "../../../../../elsewhere/secret.png");
+    expect(check.allowed).toBe(false);
+    expect(check.code).not.toBe("PATH_LINK_ESCAPE");
+  });
+
+  it("works in a library that is itself reached through a link, and still refuses a link out of it", async () => {
+    const linkedRoot = join(scratch, "library-link");
+    symlinkSync(root, linkedRoot, "dir");
+    const inUnit = relativeTo(unit, "assets/crops/fuoco.png");
+    expect(await guard.check(inUnit, linkedRoot)).toMatchObject({ allowed: true, resolved: join(unit, "assets", "crops", "fuoco.png") });
+    expect((await guard.check(relativeTo(unit, "assets/new/x.png"), linkedRoot)).allowed).toBe(true);
+    symlinkSync(join(outside, "secret.png"), join(unit, "assets", "crops", "link.png"));
+    expect(await guard.check(relativeTo(unit, "assets/crops/link.png"), linkedRoot)).toMatchObject({ allowed: false, code: "PATH_LINK_ESCAPE" });
+  });
+
+  /** guardPath is asked relative to the library; the others relative to the unit. */
+  function relativeTo(unitDir: string, rel: string): string {
+    if (guard.name !== "guardPath") return rel;
+    return join(unitDir.slice(root.length + 1), rel);
+  }
+});
+
+describe("a unit's link to another unit", () => {
+  it("is refused by the unit's guards, though it stays in the library", async () => {
+    const other = join(root, CHANNEL, "series", SERIES, "episodes", "other");
+    mkdirSync(join(other, "assets"), { recursive: true });
+    writeFileSync(join(other, "assets", "a.png"), "other's");
+    mkdirSync(join(episodeDir(), "assets"), { recursive: true });
+    symlinkSync(join(other, "assets", "a.png"), join(episodeDir(), "assets", "theirs.png"));
+    expect(await guardEpisodePath(root, CHANNEL, SERIES, EPISODE, "assets/theirs.png")).toMatchObject({ allowed: false, code: "PATH_LINK_ESCAPE" });
+    expect((await guardPath(root, join(CHANNEL, "series", SERIES, "episodes", EPISODE, "assets", "theirs.png"))).allowed).toBe(true);
+  });
+
+  it("is refused when the unit's own folder is a link out of the library", async () => {
+    mkdirSync(join(root, CHANNEL, "series", SERIES, "episodes"), { recursive: true });
+    mkdirSync(join(outside, "ep"), { recursive: true });
+    symlinkSync(join(outside, "ep"), episodeDir(), "dir");
+    expect(await guardEpisodePath(root, CHANNEL, SERIES, EPISODE, "a.png")).toMatchObject({ allowed: false, code: "PATH_LINK_ESCAPE" });
+  });
+});
+
+describe("readCheckedFile: what is read is what was checked", () => {
+  let unit: string;
+  beforeEach(() => {
+    unit = episodeDir();
+    mkdirSync(join(unit, "assets", "crops"), { recursive: true });
+    writeFileSync(join(unit, "assets", "crops", "fuoco.png"), "png");
+  });
+
+  const checked = async (rel: string) => {
+    const check = await guardEpisodePath(root, CHANNEL, SERIES, EPISODE, rel);
+    expect(check.allowed).toBe(true);
+    return check.resolved!;
+  };
+
+  it("reads the file the guard allowed", async () => {
+    expect((await readCheckedFile(unit, await checked("assets/crops/fuoco.png"))).toString()).toBe("png");
+  });
+
+  it("refuses the file when it became a link to outside after the check", async () => {
+    const resolved = await checked("assets/crops/fuoco.png");
+    unlinkSync(resolved);
+    symlinkSync(join(outside, "secret.png"), resolved);
+    await expect(readCheckedFile(unit, resolved)).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
+  });
+
+  it("refuses the file when a folder on its way became a link to outside after the check", async () => {
+    const resolved = await checked("assets/crops/fuoco.png");
+    renameSync(join(unit, "assets", "crops"), join(unit, "assets", "crops-before"));
+    mkdirSync(join(outside, "crops"));
+    writeFileSync(join(outside, "crops", "fuoco.png"), readFileSync(join(outside, "secret.png")));
+    symlinkSync(join(outside, "crops"), join(unit, "assets", "crops"), "dir");
+    await expect(readCheckedFile(unit, resolved)).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
+  });
+
+  it("refuses a path outside the folder it is given", async () => {
+    await expect(readCheckedFile(unit, join(outside, "secret.png"))).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
+  });
+});
