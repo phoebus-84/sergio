@@ -237,6 +237,37 @@ describe("what is not in the library is 404, what is there and empty is [] (#200
   });
 });
 
+describe("a cut asked of a unit that is not there is 404 no-unit, and nothing is written (#254)", () => {
+  const units = ["/api/films/tide/units/999-nowhere/_", "/api/films/tide/units/010-shore/999-nowhere", "/api/films/tide/units/999-nowhere/010-sky"];
+  const routes: [string, string, Record<string, unknown> | undefined][] = [
+    ["GET", "/cut", undefined],
+    ["PUT", "/cut", { expectedRevision: 0, ops: [{ op: "add-clip", track: "v1", clip: { id: "c", source: { color: "#203050" }, duration: 24 } }] }],
+    ["POST", "/cut/assemble", { replace: true }],
+    ["GET", "/cut/check", undefined],
+    ["POST", "/cut/render", { quality: "preview" }],
+    ["POST", "/cut/frame", { frame: 0 }],
+    ["POST", "/cut/accept", {}],
+  ];
+  for (const unit of units) {
+    for (const [method, route, payload] of routes) {
+      it(`${method} ${unit}${route}`, async () => {
+        const before = await listTree(library);
+        const res = await gateway.app.inject({ method: method as "GET", url: `${unit}${route}`, headers: auth, ...(payload ? { payload } : {}) });
+        expect(res.statusCode, res.body).toBe(404);
+        heldToTheShape(`${method} ${unit}${route}`, 404, res.body);
+        expect(res.json().error).toBe("no-unit");
+        expect(await listTree(library)).toEqual(before);
+      });
+    }
+  }
+
+  it("still answers a unit that is there with no cut as one, exists: false", async () => {
+    const res = await gateway.app.inject({ method: "GET", url: "/api/films/tide/units/010-shore/010-sky/cut", headers: auth });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ exists: false, status: { state: "no-cut" } });
+  });
+});
+
 async function listTree(root: string): Promise<string[]> {
   const entries = await readdir(root, { recursive: true });
   return entries.map(String).sort();

@@ -149,6 +149,18 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     return unitOf(film, scene, shot);
   };
 
+  /**
+   * The unit a cut's route names, refused 404 `no-unit` when it is not there,
+   * as the manifest's is (#254): a cut read, written, assembled, checked,
+   * shown, rendered or kept for a scene or a shot that is not there was
+   * answered as an empty cut, and a write or an assemble made the unit.
+   */
+  const existingUnitFrom = (request: FastifyRequest): UnitRef => {
+    const ref = unitFrom(request);
+    existingUnitDir(root, ref);
+    return ref;
+  };
+
   /** Renders in progress, by film: a film's renders share its units, so one runs at a time. */
   const running = new Map<string, RunningRender>();
   const publish = (type: string, ref: UnitRef, data: Record<string, unknown>) =>
@@ -440,19 +452,20 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     return { unit: ref, level: levelOf(ref), cut: stored.cut, exists: stored.exists, hash: stored.hash, outside: stored.outside, status: cutStatus(root, ref) };
   };
 
-  app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand: CutAnswer in film-cut.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
+  app.get(`${UNIT}/cut`, { schema: { description: "A unit's cut, with its problems and where its renders stand: CutAnswer in film-cut.schema.json; `exists: false` for a unit with no cut, 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
     try {
-      return cutView(unitFrom(request));
+      return cutView(existingUnitFrom(request));
     } catch (error) {
       return sendError(reply, error, root);
     }
   });
 
-  app.get(`${UNIT}/cut/check`, { schema: { description: "What a render of the unit's cut would refuse or warn about: files and effects included.", tags: ["films"] } as any }, async (request, reply) => {
+  app.get(`${UNIT}/cut/check`, { schema: { description: "What a render of the unit's cut would refuse or warn about: files and effects included. 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
     try {
+      const ref = existingUnitFrom(request);
       const quality = qualityOf((request.query as { quality?: unknown }).quality);
       if (!quality) return refuseQuality(reply);
-      const answer: CutCheck = { problems: await checkUnitCut(root, unitFrom(request), quality) };
+      const answer: CutCheck = { problems: await checkUnitCut(root, ref, quality) };
       return answer;
     } catch (error) {
       return sendError(reply, error, root);
@@ -463,7 +476,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     schema: { description: "A person keeps the cut as it is on disk after it was changed outside the studio's tools (ADR-0073): what was held for a lock is released, the change is recorded in the cut's record and the unit's journal says it (`cut-changed`, `change: accept`). Answers CutAnswer. A person's act: refused to the agent's credential, 403 `operator`; a cut that cannot be used is refused 422 `invalid-cut`.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
-      const ref = unitFrom(request);
+      const ref = existingUnitFrom(request);
       // Keeping what was done against a person's lock is a person's (ADR-0068,
       // ADR-0070): the gateway's token is the agent's, as for a lock (#229).
       if (originOf(request) !== "human") {
@@ -496,10 +509,10 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   });
 
   app.put(`${UNIT}/cut`, {
-    schema: { description: "Write an edit of the cut: { cut, expectedRevision } or { ops, expectedRevision }. Refused when the cut moved on since it was read. Operations sent with the gateway token are the agent's: refused on a clip or track a person locked, and to lock or unlock.", tags: ["films"] } as any,
+    schema: { description: "Write an edit of the cut: { cut, expectedRevision } or { ops, expectedRevision }. Refused when the cut moved on since it was read, and 404 no-unit for a unit that is not there. Operations sent with the gateway token are the agent's: refused on a clip or track a person locked, and to lock or unlock.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
-      const ref = unitFrom(request);
+      const ref = existingUnitFrom(request);
       const body = (request.body ?? {}) as { cut?: CutTimeline; ops?: CutOp[]; expectedRevision?: number };
       if (typeof body.expectedRevision !== "number") {
         return refuse(reply, 400, "bad-input", "expectedRevision is required: the revision the edit was made on");
@@ -524,10 +537,10 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   });
 
   app.post(`${UNIT}/cut/assemble`, {
-    schema: { description: "Make the unit's cut, or bring it in step with what is under it: a shot from its media, a scene from its shots, the film from its scenes. Body: CutAssemble in film-cut.schema.json, { media?, in?, seconds?, replace?, transition?, expectedRevision? }; expectedRevision 0 stands for no cut, or one with no revision.", tags: ["films"] } as any,
+    schema: { description: "Make the unit's cut, or bring it in step with what is under it: a shot from its media, a scene from its shots, the film from its scenes. Body: CutAssemble in film-cut.schema.json, { media?, in?, seconds?, replace?, transition?, expectedRevision? }; expectedRevision 0 stands for no cut, or one with no revision. 404 no-unit for a unit that is not there.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
-      const ref = unitFrom(request);
+      const ref = existingUnitFrom(request);
       // The body was passed whole to the film package, in no schema: a field
       // misspelt was dropped without a word, and a revision sent as a word was
       // compared as one (#250).
@@ -550,7 +563,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     schema: { description: "One frame of the cut as an image, with every effect: { frame, width? }. What the timeline shows at an instant.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
-      const ref = unitFrom(request);
+      const ref = existingUnitFrom(request);
       const body = (request.body ?? {}) as { frame?: number; width?: number };
       const frame = await renderUnitFrame(root, ref, Number(body.frame ?? 0), { width: Math.min(1280, Math.max(160, Number(body.width ?? 960))) });
       // Relative to the library: the static mount serves it.
@@ -564,13 +577,13 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   app.post(`${UNIT}/cut/render`, {
     schema: {
-      description: "Start a render of the unit's cut: { quality: final|preview, from?, to? (frames), cascade?, force? }. Answers at once; progress and the result arrive as events, and the tree shows the render in progress.",
+      description: "Start a render of the unit's cut: { quality: final|preview, from?, to? (frames), cascade?, force? }. Answers at once; progress and the result arrive as events, and the tree shows the render in progress. 404 no-unit for a unit that is not there.",
       tags: ["films"],
     } as any,
   }, async (request, reply) => {
     let ref: UnitRef;
     try {
-      ref = unitFrom(request);
+      ref = existingUnitFrom(request);
     } catch (error) {
       return sendError(reply, error, root);
     }
