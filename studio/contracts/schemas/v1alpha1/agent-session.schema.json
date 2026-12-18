@@ -188,6 +188,24 @@
         "unavailable": {
           "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
           "description": "Why the agent cannot take a message or be stopped through the gateway, in sentences a person reads (what cannot be done, and what to do instead): the message its 503 AGENT_NOT_WIRED gives, word for word; null when it can, as it is for Claude, for a Pi the gateway can drive (ADR-0075), and for a Codex it can drive that is logged in and whose configuration leaves the pva server as the gateway gives it (ADR-0076). Known before anything is written: a client shows it in place of a field to write in."
+        },
+        "choice": { "$ref": "gateway-info.schema.json#/$defs/RunChoice", "description": "The model and effort the studio chose for the agent (ADR-0078), as GET / says them." },
+        "defaultModel": { "$ref": "gateway-info.schema.json#/$defs/DefaultModel" },
+        "takesHold": { "$ref": "gateway-info.schema.json#/$defs/ChoiceTakesHold" }
+      }
+    },
+    "SessionRuns": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "effort", "choice"],
+      "description": "What a live session runs, as its backend said it (ADR-0078), and whether it runs the studio's present choice.",
+      "properties": {
+        "model": { "oneOf": [{ "$ref": "gateway-info.schema.json#/$defs/ModelId" }, { "type": "null" }], "description": "The model the session said it runs: the last its backend named (Claude's init and replies, Codex's thread and its settings, Pi's state at the session's start). null before it said one." },
+        "effort": { "oneOf": [{ "$ref": "gateway-info.schema.json#/$defs/EffortLevel" }, { "type": "null" }], "description": "The level the session said it runs, which may be lower than the one chosen when the backend lowered it; null when it has not said one (Claude says its level only where its host publishes it)." },
+        "choice": {
+          "type": "string",
+          "enum": ["held", "next-turn", "next-session"],
+          "description": "`held`: the session was given the studio's present choice. `next-turn`: the choice changed since, and the session takes it at its next turn. `next-session`: it does not take it; the unit's next session will."
         }
       }
     },
@@ -199,7 +217,8 @@
       "properties": {
         "sessionId": { "type": "string", "minLength": 1 },
         "createdAt": { "type": "string", "format": "date-time" },
-        "lastActiveAt": { "type": "string", "format": "date-time" }
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "runs": { "$ref": "#/$defs/SessionRuns" }
       }
     },
     "AgentSessionQuery": {

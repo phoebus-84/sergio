@@ -21,10 +21,119 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["backend", "label"],
-      "description": "The agent the gateway runs (AVG_AGENT_BACKEND): the one a unit's session routes converse with.",
+      "description": "The agent the gateway runs (AVG_AGENT_BACKEND): the one a unit's session routes converse with, and the model and effort the studio chose for it (ADR-0078). `choice`, `defaultModel` and `takesHold` come together, from a gateway that lets a person choose; an older one sends none of them.",
       "properties": {
-        "backend": { "type": "string", "enum": ["pi", "claude", "codex"] },
-        "label": { "type": "string", "minLength": 1, "description": "Its name as people read it." }
+        "backend": { "$ref": "#/$defs/AgentBackend" },
+        "label": { "type": "string", "minLength": 1, "description": "Its name as people read it." },
+        "choice": { "$ref": "#/$defs/RunChoice" },
+        "defaultModel": { "$ref": "#/$defs/DefaultModel" },
+        "takesHold": { "$ref": "#/$defs/ChoiceTakesHold" }
+      }
+    },
+    "AgentBackend": {
+      "type": "string",
+      "enum": ["pi", "claude", "codex"],
+      "description": "Which agent the gateway runs."
+    },
+    "ModelId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\s\\u0000-\\u001f]+$",
+      "description": "A model as the agent's backend names it: Claude's id or alias (`claude-opus-5-5`, `opus`), Codex's id, Pi's `provider/id`. No blank and no control character."
+    },
+    "EffortLevel": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,31}$",
+      "description": "A level of effort (reasoning, thinking) as the agent's backend names it: Claude's `low` to `max`, Codex's levels, Pi's thinking levels (`off` to `max`). Which levels a model takes is the backend's word, in GET /api/agent/models."
+    },
+    "RunChoice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "effort"],
+      "description": "The model and the effort the studio chose for the gateway's agent (ADR-0078): one choice per gateway and backend, the person's and the machine's, kept by the gateway beside its own files, never in the library. null is nothing chosen: the default model (`defaultModel`, else the backend's own) and that model's default effort.",
+      "properties": {
+        "model": { "oneOf": [{ "$ref": "#/$defs/ModelId" }, { "type": "null" }] },
+        "effort": { "oneOf": [{ "$ref": "#/$defs/EffortLevel" }, { "type": "null" }] }
+      }
+    },
+    "DefaultModel": {
+      "oneOf": [{ "$ref": "#/$defs/ModelId" }, { "type": "null" }],
+      "description": "The model a session runs when none is chosen, when the gateway names one (AVG_CLAUDE_MODEL, with Claude); null when it is the backend's own default."
+    },
+    "ChoiceTakesHold": {
+      "type": "string",
+      "enum": ["next-turn", "next-session"],
+      "description": "When a change of the choice reaches a session that is live: at its next turn (never in the middle of one), or only at the unit's next session. A session started after the change runs it either way. Claude and Codex: `next-turn`; Pi: `next-session` (its live commands would rewrite the operator's own Pi settings)."
+    },
+    "AgentModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "isDefault", "takesEffort", "efforts"],
+      "description": "A model the agent can run, as its backend says it.",
+      "properties": {
+        "id": { "$ref": "#/$defs/ModelId", "description": "What a choice names it by." },
+        "label": { "type": "string", "minLength": 1, "description": "Its name as people read it." },
+        "description": { "type": "string", "description": "What the backend says of it." },
+        "resolvesTo": { "$ref": "#/$defs/ModelId", "description": "The model an alias stands for, when the backend says it (Claude's `opus` for `claude-opus-5-5`). A choice may name either." },
+        "isDefault": { "type": "boolean", "description": "The backend's default, run when no model is chosen and the gateway names none." },
+        "takesEffort": { "type": "boolean", "description": "Whether a level of effort can be chosen with it." },
+        "efforts": { "type": "array", "items": { "$ref": "#/$defs/EffortLevel" }, "uniqueItems": true, "description": "The levels it takes, lowest first as the backend lists them; empty when it takes none." },
+        "defaultEffort": { "oneOf": [{ "$ref": "#/$defs/EffortLevel" }, { "type": "null" }], "description": "The level it runs when none is chosen, when the backend says." }
+      }
+    },
+    "AgentModels": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backend", "known", "models", "askedAt"],
+      "description": "GET /api/agent/models, which needs the token: what the agent can run, from its backend, never from a list kept by hand, asked without a turn: of a session that is live, else of a process started only for the question that needs no login (ADR-0078). Kept a while, and asked again after. `known: false` says why it could not be asked, and `models` is then empty.",
+      "properties": {
+        "backend": { "$ref": "#/$defs/AgentBackend" },
+        "known": { "type": "boolean" },
+        "models": { "type": "array", "items": { "$ref": "#/$defs/AgentModel" } },
+        "reason": { "type": "string", "minLength": 1, "description": "Why the list is not known, for a person to read. Present when, and only when, `known` is false." },
+        "askedAt": { "type": "string", "format": "date-time", "description": "When the backend was asked." }
+      },
+      "if": { "type": "object", "required": ["known"], "properties": { "known": { "const": false } } },
+      "then": { "type": "object", "required": ["reason"], "properties": { "reason": true, "models": { "type": "array", "maxItems": 0 } } },
+      "else": { "type": "object", "properties": { "reason": false } }
+    },
+    "AgentChoiceBody": {
+      "$ref": "#/$defs/RunChoice",
+      "description": "PUT /api/agent/choice: the whole choice, replacing the one before; null clears a part. A model the backend says it cannot run, or a level the model does not take, is refused 422 when the list is known; when it is not, the choice is kept unchecked and the answer says so."
+    },
+    "AgentChoiceAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backend", "choice", "defaultModel", "takesHold", "checked"],
+      "description": "PUT /api/agent/choice, which needs the token: the choice now kept, and when it takes hold. Sessions started from now run it; a live one takes it as `takesHold` says.",
+      "properties": {
+        "backend": { "$ref": "#/$defs/AgentBackend" },
+        "choice": { "$ref": "#/$defs/RunChoice" },
+        "defaultModel": { "$ref": "#/$defs/DefaultModel" },
+        "takesHold": { "$ref": "#/$defs/ChoiceTakesHold" },
+        "checked": { "type": "boolean", "description": "Whether the choice was held to the backend's list. False when the list could not be asked: then the backend itself says, at the session's start, a model it cannot run." },
+        "unchecked": { "type": "string", "minLength": 1, "description": "Why it was not checked. Present when, and only when, `checked` is false." }
+      },
+      "if": { "type": "object", "required": ["checked"], "properties": { "checked": { "const": false } } },
+      "then": { "type": "object", "required": ["unchecked"], "properties": { "unchecked": true } },
+      "else": { "type": "object", "properties": { "unchecked": false } }
+    },
+    "AgentChoiceErrorCode": {
+      "type": "string",
+      "enum": ["BAD_REQUEST", "MODEL_NOT_OFFERED", "EFFORT_NOT_OFFERED", "AGENT_NOT_CHOOSABLE"],
+      "description": "Why PUT /api/agent/choice refused: the body is not a choice (400); the backend says it cannot run the model (422); the model does not take the level, or takes none (422); the gateway runs no agent, or one whose model cannot be chosen (503)."
+    },
+    "AgentChoiceError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error", "message", "correlationId"],
+      "description": "A refusal of PUT /api/agent/choice or GET /api/agent/models, in the gateway's error shape. Nothing was kept.",
+      "properties": {
+        "error": { "$ref": "#/$defs/AgentChoiceErrorCode" },
+        "message": { "type": "string", "minLength": 1, "description": "What was refused and why, for a person to read: for a model or a level, those the backend offers." },
+        "correlationId": { "type": "string", "minLength": 1 },
+        "details": { "type": "object", "description": "A body's problems, each with its path." }
       }
     },
     "GatewayInfo": {

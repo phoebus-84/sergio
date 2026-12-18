@@ -23,6 +23,18 @@
       "ws": "/ws",
       "libraryRoots": [],
       "agent": null
+    },
+    {
+      "service": "sergio-gateway",
+      "version": "0.1.0",
+      "engine": { "version": "0.4.2", "commit": "0123456789ab" },
+      "contracts": "0.11.0",
+      "docs": "/docs",
+      "health": "/health",
+      "openapi": "/openapi.json",
+      "ws": "/ws",
+      "libraryRoots": ["/srv/library"],
+      "agent": { "backend": "claude", "label": "Claude", "choice": { "model": "opus", "effort": "high" }, "defaultModel": "claude-sonnet-5", "takesHold": "next-turn" }
     }
   ],
   "HealthReport": [
@@ -59,11 +71,50 @@
     { "provider": "fal", "key": "FAL_KEY", "result": "unreachable", "detail": "fal did not answer: connect ETIMEDOUT", "checkedAt": "2026-12-15T10:00:00.000Z", "keptUntil": null },
     { "provider": "elevenlabs", "key": null, "result": "uncheckable", "detail": "The engine makes no request of elevenlabs that checks a key without doing work: nothing can be said of the key", "checkedAt": null, "keptUntil": null }
   ],
+  "AgentModels": [
+    {
+      "backend": "claude",
+      "known": true,
+      "models": [
+        { "id": "default", "label": "Default (recommended)", "description": "Opus 5.5, the model Claude Code picks", "resolvesTo": "claude-opus-5-5", "isDefault": true, "takesEffort": true, "efforts": ["low", "medium", "high", "xhigh", "max"] },
+        { "id": "haiku", "label": "Haiku", "isDefault": false, "takesEffort": false, "efforts": [] }
+      ],
+      "askedAt": "2026-12-18T10:00:00.000Z"
+    },
+    {
+      "backend": "codex",
+      "known": true,
+      "models": [
+        { "id": "gpt-6.2-sol", "label": "GPT-6.2-Sol", "isDefault": true, "takesEffort": true, "efforts": ["low", "medium", "high"], "defaultEffort": "low" }
+      ],
+      "askedAt": "2026-12-18T10:00:00.000Z"
+    },
+    { "backend": "pi", "known": false, "models": [], "reason": "No Pi the gateway can drive was found.", "askedAt": "2026-12-18T10:00:00.000Z" }
+  ],
+  "AgentChoiceAnswer": [
+    { "backend": "claude", "choice": { "model": "opus", "effort": "high" }, "defaultModel": null, "takesHold": "next-turn", "checked": true },
+    { "backend": "pi", "choice": { "model": "anthropic/claude-opus-5-5", "effort": null }, "defaultModel": null, "takesHold": "next-session", "checked": false, "unchecked": "Pi did not say its models: it did not start." }
+  ],
   "ComponentHealth": [
     { "status": "ready", "lastChecked": "2026-12-15T10:00:00.000Z" },
     { "status": "down", "detail": "Connection refused", "lastChecked": "2026-12-15T10:00:00.000Z" }
   ],
   "ProviderKey": [
     { "name": "MAPILLARY_TOKEN", "provider": "mapillary", "purpose": "Street-level pictures and sequences from Mapillary", "set": false, "source": null, "checkable": false }
+  ],
+  "RunChoice": [
+    { "model": null, "effort": null },
+    { "model": "claude-opus-5-5", "effort": "xhigh" }
+  ],
+  "AgentChoiceBody": [
+    { "model": "opus", "effort": null },
+    { "model": null, "effort": null }
+  ],
+  "AgentChoiceError": [
+    { "error": "MODEL_NOT_OFFERED", "message": "Claude cannot run the model \"gpt\": it offers default, opus, haiku.", "correlationId": "8a3c0f0e-1111-4c1d-9a3e-000000000001" },
+    { "error": "BAD_REQUEST", "message": "A choice is { model, effort }, each a name or null.", "correlationId": "8a3c0f0e-1111-4c1d-9a3e-000000000002", "details": { "problems": [{ "path": "$.model", "message": "must be string" }] } }
+  ],
+  "AgentModel": [
+    { "id": "anthropic/claude-opus-5-5", "label": "Claude Opus 5.5", "isDefault": false, "takesEffort": true, "efforts": ["off", "minimal", "low", "medium", "high", "xhigh"] }
   ]
 }

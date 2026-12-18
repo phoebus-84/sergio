@@ -4,7 +4,9 @@
 // The answers of GET / and GET /health: what a client reads when it starts an
 // engine, to refuse one of another release or other contracts, and to show
 // how its parts are; and of GET /api/keys and POST /api/keys/:provider/check,
-// which keys the engine reads and whether a provider accepts one (#238). The gateway's tests hold its answers to these
+// which keys the engine reads and whether a provider accepts one (#238);
+// and of GET /api/agent/models and PUT /api/agent/choice, what the agent can
+// run and the model and effort the studio chose for it (ADR-0078). The gateway's tests hold its answers to these
 // definitions, and a client holds what it receives to them at its edge.
 // Reads no file.
 // ---------------------------------------------------------------------------
@@ -19,13 +21,24 @@ export const GATEWAY_INFO_ROUTES = Object.freeze({
   "GET /health": "HealthReport",
   "GET /api/keys": "ProviderKeys",
   "POST /api/keys/:provider/check": "ProviderKeyCheck",
+  "GET /api/agent/models": "AgentModels",
+  "PUT /api/agent/choice": "AgentChoiceAnswer",
+});
+
+/** The body a route takes, by its definition. */
+export const GATEWAY_INFO_BODIES = Object.freeze({
+  "PUT /api/agent/choice": "AgentChoiceBody",
 });
 
 /** The definitions that are a route's whole answer. */
 export const GATEWAY_INFO_ANSWERS = Object.freeze(Object.values(GATEWAY_INFO_ROUTES));
 
-/** Every definition a document can be held to: the answers, one part's health, and one key. */
-export const GATEWAY_INFO_DEFINITIONS = Object.freeze([...GATEWAY_INFO_ANSWERS, "ComponentHealth", "ProviderKey"]);
+/**
+ * Every definition a document can be held to: the answers, one part's health,
+ * one key, the agent's choice of model and effort (ADR-0078) with the body
+ * that sets it and its refusal, and one model the agent can run.
+ */
+export const GATEWAY_INFO_DEFINITIONS = Object.freeze([...GATEWAY_INFO_ANSWERS, "ComponentHealth", "ProviderKey", "RunChoice", "AgentChoiceBody", "AgentChoiceError", "AgentModel"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
