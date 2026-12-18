@@ -31,6 +31,9 @@ export const ErrorCode = {
   /** A write over a state the caller did not read: a file that moved on since, or is gone. */
   CONFLICT: "CONFLICT",
 
+  /** A change, through a route of a level's files, of a record only the engine writes (#264). */
+  ENGINE_RECORD: "ENGINE_RECORD",
+
   // A request Fastify or one of its plugins refused with a status of its own
   FORBIDDEN: "FORBIDDEN",
   PAYLOAD_TOO_LARGE: "PAYLOAD_TOO_LARGE",
@@ -87,6 +90,7 @@ function statusForCode(code: ErrorCodeType): number {
     case ErrorCode.UNAUTHORIZED:
       return 401;
     case ErrorCode.FORBIDDEN:
+    case ErrorCode.ENGINE_RECORD:
       return 403;
     case ErrorCode.NOT_FOUND:
     case ErrorCode.UNIT_NOT_FOUND:
