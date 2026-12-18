@@ -119,6 +119,26 @@ describe("Errors", () => {
       expect(body.error).toBe("VALIDATION");
     });
 
+    // A 4xx error's message is passed on; one that said where the library is
+    // on the machine said it to the client (#255).
+    it("takes the library's place out of any message it passes on", async () => {
+      const root = "/srv/studio-library";
+      const app = Fastify({ logger: false });
+      registerErrorHandler(app, { libraryRoots: [root] });
+      app.get("/refused", async () => {
+        throw Object.assign(new Error(`cannot open ${root}/kitchen/notes/a.md`), { statusCode: 400 });
+      });
+      app.get("/gateway-error", async () => {
+        throw new GatewayError({ code: ErrorCode.FORBIDDEN, message: `${root}/kitchen is not yours`, details: { where: `${root}/kitchen` } });
+      });
+      const refused = await app.inject({ method: "GET", url: "/refused" });
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().message).toBe("cannot open kitchen/notes/a.md");
+      const gateway = await app.inject({ method: "GET", url: "/gateway-error" });
+      expect(gateway.json()).toMatchObject({ message: "kitchen is not yours", details: { where: "kitchen" } });
+      expect(refused.body + gateway.body).not.toContain(root);
+    });
+
     describe("an error that carries a 4xx status (#243, #198)", () => {
       function appWithLog(bodyLimit?: number) {
         const lines: Array<Record<string, unknown>> = [];

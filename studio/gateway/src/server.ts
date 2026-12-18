@@ -239,7 +239,7 @@ export async function createGateway(
   });
 
   // ── Global error handler ─────────────────────────────────────────────────
-  registerErrorHandler(app);
+  registerErrorHandler(app, { libraryRoots: [...new Set([libraryRoot, ...config.libraryRoots.map((root) => path.resolve(root))])] });
 
   // ── Event bus ───────────────────────────────────────────────────────────
   const events = new EventStreamManager();
