@@ -60,7 +60,7 @@ export function renderMap(root = ROOT) {
     "## Entry points",
     "",
     "- `bin/sergio`: the command a harness starts (`mcp`, `init`, `hook`, `statusline`, `version`); `studio/agent/cli/`",
-    "- `studio/agent/extensions/index.ts`: where every `pva_*` tool is registered; the tools live in `studio/agent/src/`",
+    "- `studio/agent/extensions/index.ts`: where every `pva_*` tool is registered; most live in `studio/agent/src/`, the rest in `integrations/` (registered from `studio/agent/src/integrations.generated.ts`)",
     "- `studio/agent/mcp/server.ts`: the same tools over MCP, for Claude Code and Codex",
     "- `plugin/`: Sergio as a plugin (Claude Code, Codex); its skills, server and hooks are made by `tools/plugin.mjs`",
     "- `tools/compose.mjs`: composes a profile from `compose.config.json`, syncs skills, builds the plugin",

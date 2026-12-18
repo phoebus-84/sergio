@@ -14,6 +14,7 @@ import { machinesReport } from "../src/machines.js";
 import { registerWorkspaceTools } from "../src/workspace-tools.js";
 import { registerPipelineTools } from "../src/pipeline-tools.js";
 import { registerCapabilityTools } from "../src/capability-tools.js";
+import { registerIntegrations } from "../src/integration-host.js";
 import { registerWanTools } from "../src/wan-tools.js";
 import { registerFlux3MaxTools } from "../src/flux3-max-tools.js";
 import { registerAvatarTools } from "../src/avatar-tools.js";
@@ -328,6 +329,8 @@ export default function (pi: ExtensionAPI): void {
   // --- Register capability tools ----------------------------------------
 
   registerCapabilityTools(pi);
+  // Every folder under integrations/ (ADR-0074), from a generated list.
+  registerIntegrations(pi);
   registerFlux3MaxTools(pi);
   registerWanTools(pi);
   registerAvatarTools(pi);
