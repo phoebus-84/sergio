@@ -304,7 +304,7 @@ describe("PiRpcClient", () => {
       getStdout()?.write(JSON.stringify({ type: "extension_ui_request", id: "ui-2", method: "setStatus", statusKey: "pva", statusText: "ready" }) + "\n");
       expect(await commandsWritten()).toEqual([]);
       expect(asked.map((r) => [r.method, r.dialog])).toEqual([["notify", false], ["setStatus", false]]);
-      expect(asked[0].message).toBe("No gateway token found");
+      expect(asked[0]).toMatchObject({ message: "No gateway token found", notifyType: "warning" });
       expect(c.pendingCount).toBe(1);
       getStdout()?.write(JSON.stringify({ id: written!.id, type: "response", command: "get_state", success: true, data: 1 }) + "\n");
       expect(await promise).toBe(1);

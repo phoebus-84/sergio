@@ -54,6 +54,8 @@ export interface PiUiRequest {
   method: string;
   title?: string;
   message?: string;
+  /** A notice's level: "info", "warning" or "error". */
+  notifyType?: string;
   /** A dialog, which blocks Pi until it is answered: the client refused it. */
   dialog: boolean;
 }
@@ -520,6 +522,7 @@ export class PiRpcClient extends EventEmitter {
       method,
       ...(typeof msg.title === "string" ? { title: msg.title } : {}),
       ...(typeof msg.message === "string" ? { message: msg.message } : {}),
+      ...(typeof msg.notifyType === "string" ? { notifyType: msg.notifyType } : {}),
       dialog,
     };
     this.emit("ui-request", request);

@@ -291,6 +291,24 @@ describe("PiProcessManager", () => {
     expect(said().map(([type]) => type)).toEqual(["agent_start", "agent_cancelled"]);
   });
 
+  it("says an extension's notices and errors where Pi's diagnostics go, never drops them", async () => {
+    const bus = new EventBus();
+    const lines: string[] = [];
+    bus.subscribe({ send: (e) => { if (e.type === "pi-stderr") lines.push(String(e.data.line)); }, close: () => {}, isAlive: () => true });
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus, versionOf: () => "0.84.2" });
+    await mgr.session("ch1/series1/ep1");
+    const client = vi.mocked(PiRpcClient).mock.results.at(-1)!.value;
+    client._emit("ui-request", { id: "n1", method: "notify", message: "No gateway token found", notifyType: "warning", dialog: false });
+    client._emit("ui-request", { id: "n2", method: "notify", message: "Ready.", dialog: false });
+    client._emit("ui-request", { id: "s1", method: "setStatus", dialog: false });
+    client._emit("event", { type: "extension_error", data: { extensionPath: "/ext/index.ts", event: "session_start", error: "Cannot find module 'x'" } });
+    expect(lines).toEqual([
+      "An extension says (warning): No gateway token found",
+      "An extension says (info): Ready.",
+      "An extension failed (/ext/index.ts, on session_start): Cannot find module 'x'",
+    ]);
+  });
+
   it("takes what Pi does on its own (an extension's turn) as a turn, with no start of the gateway's, and leaves review activity to it", async () => {
     const { mgr, handle, client, pi, said } = await live();
     const asked = client.request.mock.calls.length;

@@ -257,12 +257,6 @@ export class PiProcessManager implements AgentSessionManager {
       ));
     });
 
-    // What Pi does, in the agent's words.
-    client.on("event", (event: RpcEvent) => {
-      instance.touch();
-      instance.handle(event);
-    });
-
     // Forward stderr
     const stderr = (line: string) => this.bus.publish(createEvent(
       "adapter",
@@ -271,6 +265,18 @@ export class PiProcessManager implements AgentSessionManager {
       episodeSlug,
     ));
     client.on("stderr", stderr);
+
+    // What Pi does, in the agent's words; an extension's error is said with
+    // Pi's diagnostics.
+    client.on("event", (event: RpcEvent) => {
+      if (event.type === "extension_error") {
+        const { extensionPath, event: during, error } = event.data;
+        stderr(`An extension failed (${String(extensionPath ?? "unknown")}, on ${String(during ?? "unknown")}): ${String(error ?? "no reason given")}`);
+        return;
+      }
+      instance.touch();
+      instance.handle(event);
+    });
 
     // A line over the client's bound was not read: said, and the turn it fell
     // in does not end as if nothing had happened.
@@ -281,8 +287,11 @@ export class PiProcessManager implements AgentSessionManager {
 
     // An extension's dialog was refused by the client (nobody is there to
     // answer it): said where Pi's diagnostics go, so it is not silent.
+    // A notice (an extension's boot error or warning, as often as not) is
+    // said there too.
     client.on("ui-request", (request: PiUiRequest) => {
       if (request.dialog) stderr(`An extension asked "${request.title ?? request.method}" (${request.method}); refused: nobody is there to answer it.`);
+      else if (request.method === "notify") stderr(`An extension says (${request.notifyType ?? "info"}): ${request.message ?? ""}`);
     });
 
     // Pi went away on its own: the session is gone, and a turn in progress
