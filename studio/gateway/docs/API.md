@@ -213,7 +213,9 @@ and the bearer token security definition.
 
 ### `GET /ws` — WebSocket (authenticated via query param)
 
-Real-time event stream. Messages are JSON-encoded, newline-delimited (JSONL),
+Real-time event stream. Asked without a WebSocket upgrade, it answers `404
+NOT_FOUND` in the one error shape (it was a 404 with an empty body).
+Messages are JSON-encoded, newline-delimited (JSONL),
 each an event as below; the first is `workspace` `connected` with
 `{ protocol: "websocket" }`. A client may send `{"type": "subscribe",
 "channels": [...]}` to receive only those channels.
@@ -558,6 +560,15 @@ flat attempts and the groups the select route reads do not agree yet) and `POST 
 answers are the same at the three levels, but for `…/file/*`: only the
 episode's lists a folder, and its write answers more than the others'.
 
+A write at a level (`POST`, `PUT` and `DELETE {level}/files`, `/upload`,
+`/move`, `/revisions/restore`, every `PUT …/file/*`) of a channel, a series
+or an episode that is not in the library is refused `404` with the first
+missing level's code (`CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`,
+`SCENE_NOT_FOUND`, `EPISODE_NOT_FOUND`, `SHOT_NOT_FOUND`), before any lock
+is taken or anything written; it used to make the level's folders, and the
+unit then showed in the library (#200). Opening a review thread (`POST
+…/reviews`) is refused the same way.
+
 | Route | |
 |---|---|
 | `GET {level}/file/*` | A file: a text as `{ path, revision, size, mtime, content }`, anything else as its bytes, streamed, with `Range`; a folder as its entries. A text is sent whole up to the limit of a text (below). A larger one is answered `413 PAYLOAD_TOO_LARGE` with `details: { size, limit }` and `Accept-Ranges: bytes`, and asked with a `Range` its bytes come as a medium's do: `206` with `Content-Range`, `416` past its end, its own `Content-Type`, and no revision: a client that needs one hashes the whole file's bytes, as the gateway does (below). Below the limit a `Range` is not read: the text comes whole, in JSON |
@@ -665,6 +676,16 @@ had the two revisions only in `message`. The channel's and the series' `PUT
 …/file/*` took no `If-Match` at all, and answered with `text/plain`.
 
 ### A unit's pipeline (authenticated)
+
+`POST …/snapshot` resolves the unit's pipeline into a snapshot, and `POST
+…/init` makes an episode with the runtime. A snapshot of a unit that is not
+in the library, and an init in a channel or a series that is not, are
+refused `404` with the first missing level's code (`CHANNEL_NOT_FOUND`,
+`SERIES_NOT_FOUND`, `SCENE_NOT_FOUND`, `EPISODE_NOT_FOUND`,
+`SHOT_NOT_FOUND`), writing nothing: both made the folders of any names they
+were asked (#200). A runtime that ran and refused is `422 RUNTIME_REFUSED`;
+one that could not be reached `503 RUNTIME_UNREACHABLE` or
+`RUNTIME_TIMEOUT`. Init answers `{ ok: true, data }`.
 
 A unit's stages are read and moved under
 `/api/channels/:channel/series/:series/episodes/:episode` (a film's unit with
@@ -961,11 +982,14 @@ of `@studio/contracts` (`gateway-error.schema.json`, held with
 
 `error` is a code, `SCREAMING_SNAKE` for the gateway's own and `kebab-case`
 for a family's (`no-unit`, `render-in-progress`); `correlationId` is the
-request's `x-correlation-id`; `details` is absent when there is nothing to
+request's `x-correlation-id` when it sent one that is not empty, else one
+made for the request (the log says the same), whatever built the refusal (an
+empty one was echoed empty, and some refusals said an id of their own); `details` is absent when there is nothing to
 add; `retryable` is said, `true`, only by a refusal that means "not now"
 (`GATEWAY_NOT_READY`, `RUNTIME_UNREACHABLE`, `RUNTIME_TIMEOUT`,
 `PI_DISCONNECTED`, `PI_TIMEOUT`, `ADAPTER_UNREACHABLE`, `TOO_MANY_REQUESTS`,
-`render-in-progress`, `cut-busy`). Nothing else is added. A family's refusal
+`render-in-progress`, `cut-busy`). A runtime that ran and refused is not
+one: `422 RUNTIME_REFUSED`, below. Nothing else is added. A family's refusal
 (`FilmRefusal`, `FileRefusal`, `JournalRefusal`, `LibraryRefusal`, …) narrows
 it. No refusal says where the library is on the gateway's machine (#255): a
 file of a level that is not there is `404 NOT_FOUND` with `details.path` as
@@ -1006,7 +1030,9 @@ Uploads are multipart and capped on their own.
 | `UNIT_NOT_FOUND` | 404 | A film's journal; a unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
 | `AGENT_NOT_WIRED` | 503 | A unit's session routes: the gateway cannot converse with its agent |
 | `GATEWAY_NOT_READY` | 503 | Server not fully initialized |
-| `RUNTIME_UNREACHABLE` | 503 | Video pipeline runtime unavailable |
+| `RUNTIME_UNREACHABLE` | 503 | The runtime could not be started, or stopped before it answered; `retryable` |
+| `RUNTIME_TIMEOUT` | 503 | The runtime did not answer in time; `retryable` |
+| `RUNTIME_REFUSED` | 422 | `POST …/snapshot`, `POST …/init`: the runtime ran and refused (a pipeline that is not there, a declaration that does not parse), in the words it printed with the library's place taken out, `details.exitCode`; never `retryable` (a snapshot answered every failure `503 RUNTIME_UNREACHABLE`, retryable, and init `200 { ok: false, error }` with the runtime's own text) |
 | `PI_DISCONNECTED` | 503 | Pi RPC process disconnected |
 | `PI_RPC_ERROR` | 503 | Pi RPC returned an error |
 | `PI_TIMEOUT` | 503 | Pi RPC timed out |
