@@ -26,5 +26,8 @@
   { "name": "a page before and after at once", "definition": "AgentSessionQuery", "base": 2, "code": "not", "patch": [{ "op": "add", "path": "/after", "value": "01M9FPAF800000000000000000" }] },
   { "name": "a message handed over and failed at once", "definition": "AgentMessageAnswer", "base": 0, "code": "oneOf", "patch": [{ "op": "add", "path": "/failure", "value": { "id": "01M9FPAGPW0000000000000001", "at": "2026-12-10T10:00:01.500Z", "kind": "turn-end", "outcome": "failed", "error": "no" } }] },
   { "name": "a stop that does not say whether it stopped", "definition": "AgentStopAnswer", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/stopped" }] },
-  { "name": "a refusal in a code of no route of the session", "definition": "AgentSessionError", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/error", "value": "PI_UNAVAILABLE" }] }
+  { "name": "a refusal in a code of no route of the session", "definition": "AgentSessionError", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/error", "value": "PI_UNAVAILABLE" }] },
+  { "name": "a session that runs at a time there is not", "definition": "AgentSessionPage", "base": 1, "code": "enum", "patch": [{ "op": "replace", "path": "/session/runs/choice", "value": "later" }] },
+  { "name": "a session that says what it runs without the effort", "definition": "AgentSessionPage", "base": 1, "code": "required", "patch": [{ "op": "remove", "path": "/session/runs/effort" }] },
+  { "name": "an agent whose choice names a model with a blank", "definition": "AgentSessionPage", "base": 1, "code": "pattern", "patch": [{ "op": "replace", "path": "/agent/choice/model", "value": "claude opus" }] }
 ]

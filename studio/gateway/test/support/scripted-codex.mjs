@@ -37,6 +37,7 @@
 //                     under the command line's `-c mcp_servers.pva.*` (which win), as config/read says
 //   hold-answer       hold each turn/start, unanswered and its turn not begun, until `answer-release`
 //   answer-holding    written by this script while it holds a turn/start (removed after)
+//   models            JSON: the models `model/list` answers (two when absent)
 // and it writes:
 //   starts.jsonl      each start: {args, cwd, env} (env: the names it was given, and a few values)
 //   received.jsonl    each message it took: {text, via: "start" | "steer"}
@@ -209,6 +210,15 @@ async function run(message, startId) {
   for (const id of done.interrupts) answer(id, {});
 }
 
+/** What `model/list` answers: Codex's Model objects (its generated schema, ModelListResponse). */
+const effortsOf = (levels) => levels.map((reasoningEffort) => ({ reasoningEffort, description: `${reasoningEffort} reasoning` }));
+const MODELS = has("models") ? JSON.parse(text("models")) : [
+  { id: "gpt-6.3-astra", model: "gpt-6.3-astra", displayName: "GPT-6.3-Astra", description: "Our most capable model.", hidden: false, isDefault: true, supportedReasoningEfforts: effortsOf(["low", "medium", "high", "xhigh"]), defaultReasoningEffort: "low", inputModalities: ["text", "image"], upgrade: null },
+  { id: "gpt-6.2-sol", model: "gpt-6.2-sol", displayName: "GPT-6.2-Sol", description: "Fast.", hidden: false, isDefault: false, supportedReasoningEfforts: effortsOf(["low", "medium", "high"]), defaultReasoningEffort: "medium", inputModalities: ["text", "image"], upgrade: null },
+];
+/** The thread's model and effort, as thread/start says them and a turn/start's overrides change them. */
+const settings = { model: "scripted", effort: "medium" };
+
 function handle(message) {
   const { id, method, params = {} } = message;
   if (method === undefined) {
@@ -250,7 +260,12 @@ function handle(message) {
       if (method === "thread/resume" && !lines("threads").includes(params.threadId)) return refuse(id, `thread not found: ${params.threadId}`);
       threadId = method === "thread/resume" ? params.threadId : `thread-${process.pid}-${Date.now()}`;
       if (method === "thread/start") appendFileSync(at("threads"), `${threadId}\n`);
-      return answer(id, { thread: { id: threadId, preview: "", ephemeral: false, modelProvider: "openai", model: "scripted", status: { type: "idle" }, cwd: params.cwd }, model: "scripted", modelProvider: "openai", serviceTier: null, cwd: params.cwd, approvalPolicy: params.approvalPolicy, sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, reasoningEffort: null });
+      if (typeof params.model === "string") settings.model = params.model;
+      return answer(id, { thread: { id: threadId, preview: "", ephemeral: false, modelProvider: "openai", model: settings.model, status: { type: "idle" }, cwd: params.cwd }, model: settings.model, modelProvider: "openai", serviceTier: null, cwd: params.cwd, approvalPolicy: params.approvalPolicy, sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, reasoningEffort: settings.effort });
+    }
+    case "model/list": {
+      const visible = MODELS.filter((model) => params.includeHidden || !model.hidden);
+      return answer(id, { data: visible, nextCursor: null });
     }
     case "turn/start": {
       if (has("hold-answer") && !message.released) {
@@ -270,6 +285,12 @@ function handle(message) {
         // A turn/start on a thread with a turn in progress steers into it.
         turn.steering.push(words);
         return answer(id, { turn: turnOf(turn.id, "inProgress") });
+      }
+      // "Override the model (the effort) for this turn and subsequent turns": said back as the thread's settings.
+      if ("model" in params || "effort" in params) {
+        if (typeof params.model === "string") settings.model = params.model;
+        if ("effort" in params) settings.effort = params.effort ?? null;
+        notify("thread/settings/updated", { threadId, threadSettings: { model: settings.model, modelProvider: "openai", effort: settings.effort, cwd: params.cwd ?? "/", approvalPolicy: "never", approvalsReviewer: "user", collaborationMode: { mode: "default", settings: {} }, sandboxPolicy: { type: "workspaceWrite" } } });
       }
       turn = { id: `turn-${++turns}`, aborted: false, steering: [], interrupts: [], wake: null };
       void run(words, id);

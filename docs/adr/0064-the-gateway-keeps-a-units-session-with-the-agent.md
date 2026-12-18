@@ -12,7 +12,9 @@ unit's `journal/agent-session.jsonl`, and the `agent-session` family of
 Amended by [ADR-0075](0075-the-gateway-drives-pi-over-its-rpc.md): the gateway
 drives Pi too, and Pi is no longer the backend that cannot converse; and by
 [ADR-0076](0076-the-gateway-drives-codex-over-its-app-server.md): Codex is a
-third backend that converses.
+third backend that converses; and by
+[ADR-0078](0078-the-studio-chooses-the-agents-model-and-effort.md): the page
+says the model and effort chosen and what a live session runs.
 
 ## Context
 

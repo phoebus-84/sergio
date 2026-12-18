@@ -120,6 +120,13 @@ export const configSchema = z.object({
    * A relative path is resolved like the others.
    */
   addressFile: z.string().min(1).optional(),
+  /**
+   * The file the gateway keeps the studio's choice of the agent's model and
+   * effort in (ADR-0078): `agent-choice.json` beside the operator key when
+   * omitted. Never inside the library. A relative path is resolved like the
+   * others.
+   */
+  agentChoiceFile: z.string().min(1).optional(),
   logging: loggingConfigSchema.default({}),
   runtime: gatewayRuntimeSchema.default({}),
   /** Correlation-ID header name. */

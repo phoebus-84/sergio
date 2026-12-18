@@ -20,9 +20,9 @@
     },
     {
       "unit": { "channel": "tide", "series": "010-shore", "episode": "020-close", "level": "shot" },
-      "agent": { "backend": "claude", "label": "Claude", "unavailable": null },
+      "agent": { "backend": "claude", "label": "Claude", "unavailable": null, "choice": { "model": "opus", "effort": "high" }, "defaultModel": null, "takesHold": "next-turn" },
       "state": "working",
-      "session": { "sessionId": "claude-1765360800000-cd34", "createdAt": "2026-12-10T10:00:00.000Z", "lastActiveAt": "2026-12-10T10:00:13.500Z" },
+      "session": { "sessionId": "claude-1765360800000-cd34", "createdAt": "2026-12-10T10:00:00.000Z", "lastActiveAt": "2026-12-10T10:00:13.500Z", "runs": { "model": "claude-opus-5-5", "effort": null, "choice": "next-turn" } },
       "entries": [
         { "id": "01M9FPAWDW0000000000000009", "at": "2026-12-10T10:00:13.500Z", "kind": "turn-start", "origin": "review" },
         { "id": "01M9FPAXWR0000000000000010", "at": "2026-12-10T10:00:15.000Z", "kind": "agent", "text": "A subagent is checking the take.", "subagent": true },
