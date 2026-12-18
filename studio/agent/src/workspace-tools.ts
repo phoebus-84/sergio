@@ -17,6 +17,7 @@ import {
   createSeriesWorkspace,
 } from "../src/workspace-authoring.js";
 import { styleAfterCreate } from "../src/style-tools.js";
+import { gatewayRefusal } from "./gateway-refusal.js";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -36,9 +37,7 @@ function createGatewayClient(config: StudioConfig): GatewayClient {
     const res = await fetch(`${base}${path}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
-    if (!res.ok) {
-      throw new Error(`Gateway ${res.status}: ${res.statusText}`);
-    }
+    if (!res.ok) throw await gatewayRefusal(res);
     return res.json();
   }
 

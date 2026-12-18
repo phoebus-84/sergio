@@ -1,5 +1,5 @@
 import type { LibraryTree } from "$lib/library-types";
-import type { GatewayClient } from "$contracts/client";
+import { GatewayClientError, type GatewayClient } from "$contracts/client";
 import type { EpisodeSummary, SeriesSummary } from "$contracts/gateway";
 import { buildFixtureTree } from "$lib/fixtures";
 
@@ -73,15 +73,21 @@ class LibraryStore {
     // of ten series used to be read with forty requests one after another.
     const seriesByChannel: Record<string, SeriesSummary[]> = {};
     const episodesBySeries: Record<string, EpisodeSummary[]> = {};
+    // A unit that is not there answers 404 (#200): one removed between two
+    // listings is left out of the tree, not taken for a gateway that failed.
+    const gone = new Set<string>();
     await Promise.all(channels.map(async (ch) => {
-      const series = await client.listSeries(ch.slug);
+      const series = await unlessGone(client.listSeries(ch.slug), () => gone.add(ch.slug)) ?? [];
       seriesByChannel[ch.slug] = series;
       await Promise.all(series.map(async (ser) => {
-        episodesBySeries[`${ch.slug}/${ser.slug}`] = await client.listEpisodes(ch.slug, ser.slug);
+        const key = `${ch.slug}/${ser.slug}`;
+        const episodes = await unlessGone(client.listEpisodes(ch.slug, ser.slug), () => gone.add(key));
+        if (episodes) episodesBySeries[key] = episodes;
       }));
+      seriesByChannel[ch.slug] = series.filter((ser) => !gone.has(`${ch.slug}/${ser.slug}`));
     }));
 
-    this.tree = buildFixtureTree({ channels, seriesByChannel, episodesBySeries });
+    this.tree = buildFixtureTree({ channels: channels.filter((ch) => !gone.has(ch.slug)), seriesByChannel, episodesBySeries });
     this.phase = "ready";
     this.message = "";
   }
@@ -161,3 +167,16 @@ class LibraryStore {
 }
 
 export const library = new LibraryStore();
+
+/** What a listing answers, or null when the unit it lists is not there (404). */
+async function unlessGone<T>(listing: Promise<T>, onGone: () => void): Promise<T | null> {
+  try {
+    return await listing;
+  } catch (error) {
+    if (error instanceof GatewayClientError && error.status === 404) {
+      onGone();
+      return null;
+    }
+    throw error;
+  }
+}

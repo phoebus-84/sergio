@@ -35,10 +35,18 @@ export async function filmApi<T>(path: string, init: { method?: string; body?: u
       typeof body.message === "string" ? body.message : response.statusText,
       response.status,
       typeof body.error === "string" ? body.error : "unknown",
-      Array.isArray(body.problems) ? (body.problems as FilmApiError["problems"]) : [],
+      problemsOf(body),
     );
   }
   return body as T;
+}
+
+/** The problems a refusal located: in its details, as every gateway error carries them (ADR-0078). */
+function problemsOf(body: Record<string, unknown>): FilmApiError["problems"] {
+  const details = body.details;
+  if (typeof details !== "object" || details === null) return [];
+  const problems = (details as { problems?: unknown }).problems;
+  return Array.isArray(problems) ? (problems as FilmApiError["problems"]) : [];
 }
 
 /**
