@@ -46,9 +46,9 @@ export class PathRefused extends Error {
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
  * yet: the real path of its nearest ancestor that is, and the rest as written.
- * A link to nothing is followed to where it points. The same reading as the
- * gateway's file routes (studio/gateway/src/routes/workspace-files.ts), which
- * the agent does not import.
+ * A link to nothing is followed to where it points. The same reading as the gateway's file routes
+ * (studio/gateway/src/workspace/file-place.ts), which the agent does not
+ * import.
  */
 export async function realPathOf(target: string, depth = 0): Promise<string> {
   try {
@@ -143,37 +143,72 @@ export async function guardPath(libraryRoot: string, targetPath: string, within 
   return { allowed: true, resolved: path.join(normalizedRoot, path.relative(place.realRoot, place.real)) };
 }
 
+/** What readCheckedFile can be told; for its tests. */
+export interface ReadCheckedOptions {
+  /** Run between the check and the open: where a test swaps a link in. */
+  beforeOpen?: () => void | Promise<void>;
+  /** false: do as on a platform that cannot say where an open file is. */
+  kernelPlace?: boolean;
+}
+
+/**
+ * Where the kernel says an open file is, by its descriptor: on Linux,
+ * /proc/self/fd/<fd>. null where the platform has no such answer (macOS and
+ * Windows, with Node's own fs).
+ */
+async function placeOfOpen(fd: number): Promise<string | null> {
+  if (process.platform !== "linux") return null;
+  const place = await readlink(`/proc/self/fd/${fd}`).catch(() => null);
+  return place === null ? null : place.replace(/ \(deleted\)$/, "");
+}
+
 /**
  * The bytes of a file a guard allowed, read so that what is read is the file
  * that was checked: the one way to read a unit's file to send it out (#280).
  *
  * `resolved` is the guard's `resolved`, `root` the folder it was checked
  * against. The file is opened without following a link in its last part
- * where the platform can (O_NOFOLLOW), then the opened file is held to the
- * file now at that real place inside `root`: the same device and inode. A
- * folder on the way swapped for a link after the check, or the file swapped
- * for one, is refused, even if swapped back before this looks. What is left:
- * a hard link inside the root to a file outside it is a file of the root.
+ * (O_NOFOLLOW, where the platform has it: not on Windows) and without
+ * blocking, and what is not a regular file is refused (a FIFO or a device
+ * would hang the tool). Then the open file is held to the root:
+ *
+ * - On Linux, by the kernel's own path of the open descriptor
+ *   (/proc/self/fd): it must be inside the root's real place. A folder on the
+ *   way swapped for a link out and back while this runs cannot get through.
+ * - Elsewhere (macOS, Windows), by the path: the file now at the checked
+ *   place must be the one opened (device and inode). That catches a link
+ *   swapped in and left, but not one swapped in before the open and back
+ *   before the look: there, a link swapped in and back during the read can
+ *   get an outside file through.
+ *
+ * Everywhere: a hard link inside the root to a file outside it is a file of
+ * the root.
  */
-export async function readCheckedFile(root: string, resolved: string): Promise<Buffer> {
+export async function readCheckedFile(root: string, resolved: string, options: ReadCheckedOptions = {}): Promise<Buffer> {
   const refuse = (why: string) => new PathRefused(`Path "${resolved}" ${why}`, PATH_LINK_ESCAPE);
   const before = await realPlaceWithin(root, resolved);
   if (!before.inside) throw refuse("escapes its unit through a symbolic link");
-  const noFollow = fsConstants.O_NOFOLLOW ?? 0;
+  await options.beforeOpen?.();
+  const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
   let handle;
   try {
-    handle = await open(before.real, fsConstants.O_RDONLY | noFollow);
+    handle = await open(before.real, flags);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ELOOP") throw refuse("became a symbolic link after it was checked");
     throw error;
   }
   try {
     const opened = await handle.stat({ bigint: true });
-    if (!opened.isFile()) throw new Error(`Path "${resolved}" is not a file`);
-    const after = await realPlaceWithin(root, before.real);
-    const there = after.inside && after.real === before.real ? await stat(after.real, { bigint: true }).catch(() => null) : null;
-    if (!there || there.dev !== opened.dev || there.ino !== opened.ino) {
-      throw refuse("was not, when opened, the file checked inside its unit: a symbolic link on its way changed");
+    if (!opened.isFile()) throw new Error(`Path "${resolved}" is not a regular file: a folder, a FIFO or a device is not read`);
+    const kernel = options.kernelPlace === false ? null : await placeOfOpen(handle.fd);
+    if (kernel !== null) {
+      if (!isWithin(before.realRoot, kernel)) throw refuse("was, when opened, a file outside its unit: a symbolic link on its way changed");
+    } else {
+      const after = await realPlaceWithin(root, before.real);
+      const there = after.inside && after.real === before.real ? await stat(after.real, { bigint: true }).catch(() => null) : null;
+      if (!there || there.dev !== opened.dev || there.ino !== opened.ino) {
+        throw refuse("was not, when opened, the file checked inside its unit: a symbolic link on its way changed");
+      }
     }
     return await handle.readFile();
   } finally {

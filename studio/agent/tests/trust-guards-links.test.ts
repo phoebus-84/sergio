@@ -10,10 +10,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { guardEpisodePath, guardPath, readCheckedFile, type TrustCheck } from "../src/trust-guards.js";
+import { guardEpisodePath, guardPath, readCheckedFile, type ReadCheckedOptions, type TrustCheck } from "../src/trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "../src/workspace-target.js";
 
 const CHANNEL = "chan";
@@ -183,4 +185,82 @@ describe("readCheckedFile: what is read is what was checked", () => {
   it("refuses a path outside the folder it is given", async () => {
     await expect(readCheckedFile(unit, join(outside, "secret.png"))).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
   });
+});
+
+describe("readCheckedFile, when a link is swapped in between the check and the read", () => {
+  let unit: string;
+  let resolved: string;
+  beforeEach(async () => {
+    unit = episodeDir();
+    mkdirSync(join(unit, "assets", "crops"), { recursive: true });
+    writeFileSync(join(unit, "assets", "crops", "fuoco.png"), "png");
+    writeFileSync(join(unit, "assets", "crops", "other.png"), "another file of the unit");
+    mkdirSync(join(outside, "crops"));
+    writeFileSync(join(outside, "crops", "fuoco.png"), "the bytes of a file outside the library");
+    resolved = (await guardEpisodePath(root, CHANNEL, SERIES, EPISODE, "assets/crops/fuoco.png")).resolved!;
+  });
+
+  // The kernel's word on the open file where there is one (Linux), and the path's otherwise: both are tried here.
+  const ways: { name: string; options: ReadCheckedOptions }[] = [
+    { name: "where the platform says where an open file is", options: {} },
+    { name: "where it does not", options: { kernelPlace: false } },
+  ];
+
+  describe.each(ways)("$name", ({ options }) => {
+    it("refuses the file, though it opened, when a folder on its way became a link out just before it was opened", async () => {
+      const swap = () => {
+        renameSync(join(unit, "assets", "crops"), join(unit, "assets", "crops-before"));
+        symlinkSync(join(outside, "crops"), join(unit, "assets", "crops"), "dir");
+      };
+      await expect(readCheckedFile(unit, resolved, { ...options, beforeOpen: swap })).rejects.toMatchObject({ code: "PATH_LINK_ESCAPE" });
+    });
+
+    it("refuses the file when it became a link, even to another file of the unit, just before it was opened", async () => {
+      const swap = () => {
+        unlinkSync(resolved);
+        symlinkSync(join(unit, "assets", "crops", "other.png"), resolved);
+      };
+      await expect(readCheckedFile(unit, resolved, { ...options, beforeOpen: swap })).rejects.toThrow(/became a symbolic link after it was checked/);
+    });
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a FIFO without waiting for a writer", async () => {
+    execFileSync("mkfifo", [join(unit, "assets", "crops", "pipe.png")]);
+    const fifo = (await guardEpisodePath(root, CHANNEL, SERIES, EPISODE, "assets/crops/pipe.png")).resolved!;
+    await expect(readCheckedFile(unit, fifo)).rejects.toThrow(/not a regular file/);
+  }, 5_000);
+
+  it.skipIf(!existsSync("/proc/self/fd"))("never reads the outside file while another process swaps the file and its folder for links out and back", async () => {
+    // The file and the folder above it, swapped for links out and back as fast as another process can.
+    const swapper = spawn(process.execPath, ["-e", `
+      const fs = require("node:fs");
+      const [crops, file, outsideDir, outsideFile] = process.argv.slice(1);
+      for (;;) {
+        try {
+          fs.renameSync(file, file + ".real"); fs.symlinkSync(outsideFile, file + ".link"); fs.renameSync(file + ".link", file);
+          fs.renameSync(file + ".real", file);
+          fs.renameSync(crops, crops + ".real"); fs.symlinkSync(outsideDir, crops + ".link"); fs.renameSync(crops + ".link", crops);
+          fs.unlinkSync(crops); fs.renameSync(crops + ".real", crops);
+        } catch {}
+      }
+    `, join(unit, "assets", "crops"), resolved, join(outside, "crops"), join(outside, "crops", "fuoco.png")], { stdio: "ignore" });
+    let inside = 0;
+    let outsideReads = 0;
+    try {
+      const until = Date.now() + 3_000;
+      while (Date.now() < until) {
+        try {
+          const bytes = (await readCheckedFile(unit, resolved)).toString();
+          if (bytes === "png") inside += 1;
+          else outsideReads += 1;
+        } catch {
+          // Refused, or not there at that moment: both are answers.
+        }
+      }
+    } finally {
+      swapper.kill("SIGKILL");
+    }
+    expect(outsideReads).toBe(0);
+    expect(inside).toBeGreaterThan(0);
+  }, 20_000);
 });
