@@ -362,7 +362,7 @@ export interface AgentTurnEndedData {
   subtype: string;
   /** What the agent answered, when it succeeded. */
   result?: string;
-  /** Why the turn failed, when the backend says it in words (Pi: the model's error). */
+  /** Why the turn failed, when the backend says it in words (Pi: the model's error, or that a line Pi wrote during the turn was over the gateway's bound and not read). */
   error?: string;
   /** The running total of the session, not the turn's cost: under Claude the SDK's total_cost_usd (over its query() call); under Pi the sum of what its messages' usage says they cost, since its process started. An estimate, not a bill. */
   costUsd: number;

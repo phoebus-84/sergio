@@ -1318,7 +1318,7 @@
         "error": {
           "type": "string",
           "minLength": 1,
-          "description": "Why the turn failed, when the backend says it in words (Pi: the model's error)."
+          "description": "Why the turn failed, when the backend says it in words (Pi: the model's error, or that a line Pi wrote during the turn was over the gateway's bound and not read)."
         },
         "costUsd": {
           "type": "number",
@@ -3007,7 +3007,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`adapter` `pi-stderr`: a line of Pi's standard error.",
+      "description": "`adapter` `pi-stderr`: a line of Pi's standard error, or what the gateway says of Pi there: a dialog of an extension's it refused, an extension's notice or error, a line over its bound it did not read.",
       "properties": {
         "schema": {
           "type": "string",

@@ -247,7 +247,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"` or `"claude"`); with Pi, `state-changed`; with Claude, `session-ready` |
-| `adapter` | `pi-stderr` (a line Pi wrote on stderr, or a dialog of an extension's the gateway refused) |
+| `adapter` | `pi-stderr` (a line Pi wrote on stderr, or what the gateway says of Pi there: a dialog of an extension's it refused, an extension's notice or error, a line over its 16 MiB bound it did not read) |
 
 The gateway builds every event of the `pi` channel from what the agent did,
 for either backend (ADR-0075). Pi's own events are read, never forwarded: a
