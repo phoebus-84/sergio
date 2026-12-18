@@ -16,11 +16,14 @@ const ROOT = resolve(import.meta.dirname, "..");
 const script = process.argv[2];
 
 if (!script) {
-  console.error("usage: node scripts/run-all.mjs <script-name>");
+  console.error("usage: node tools/run-all.mjs <script-name> [--under=<folder>]");
   process.exit(2);
 }
 
-const workspaces = listWorkspaces(ROOT);
+// --under=integrations runs the script in every workspace under that folder, whatever they are:
+// CI tests every integration with one entry, so that a new one needs no line.
+const under = process.argv.find((a) => a.startsWith("--under="))?.slice("--under=".length).replace(/\/+$/, "");
+const workspaces = listWorkspaces(ROOT).filter((dir) => !under || dir.startsWith(`${under}/`));
 
 const skipped = [];
 const passed = [];

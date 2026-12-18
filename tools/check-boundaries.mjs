@@ -183,5 +183,5 @@ if (direct) {
     );
     process.exit(1);
   }
-  console.log("✓ packages/ does not depend on studio/, integrations/ import only @av/*, and no workspace reaches across by relative path.");
+  console.log("✓ packages/ does not depend on studio/, integrations/ depend on nothing of this repository but @av/*, and no workspace reaches across by relative path.");
 }
