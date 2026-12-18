@@ -64,7 +64,7 @@ import { ATLAS_ENV_KEYS, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
-import { guardPath, readCheckedFile, writePlace } from "./trust-guards.js";
+import { guardPath, readCheckedFile, writePlace, writePlaceSync } from "./trust-guards.js";
 
 export const LOCATION_SET_TOOL = "pva_location_set";
 export const LOCATION_VIEWS_TOOL = "pva_location_views";
@@ -209,6 +209,7 @@ interface PendingJob {
 }
 
 interface SetPlace {
+  libraryRoot: string;
   filmDir: string;
   /** Absolute. */
   dir: string;
@@ -223,10 +224,13 @@ function setPlace(libraryRoot: string, film: string, location: string, set: stri
   if (projectKind(libraryRoot, film) !== "film") throw new Error(`${film} is not a film: a location's set belongs to a film (library/${film}/film.yaml). Create one with pva_create_film`);
   const filmDir = channelPath(libraryRoot, film);
   const shown = `locations/${location}/sets/${set}`;
-  return { filmDir, dir: join(filmDir, shown), shown };
+  return { libraryRoot, filmDir, dir: join(filmDir, shown), shown };
 }
 
-const recordPath = (place: SetPlace) => join(place.dir, "set.json");
+/** A file of the set's film, its links resolved: refused when it leaves the film or the library. */
+const inFilm = (place: SetPlace, target: string) => writePlaceSync(place.libraryRoot, place.filmDir, target);
+
+const recordPath = (place: SetPlace) => inFilm(place, join(place.dir, "set.json"));
 
 function readRecord(place: SetPlace): LocationSetRecord | null {
   if (!existsSync(recordPath(place))) return null;
@@ -252,7 +256,7 @@ function updateRecord(place: SetPlace, started: LocationSetRecord, change: (reco
   writeRecord(place, record);
   return record;
 }
-const jobPath = (place: SetPlace, step: string) => join(place.dir, "jobs", `${step}.json`);
+const jobPath = (place: SetPlace, step: string) => inFilm(place, join(place.dir, "jobs", `${step}.json`));
 
 /** A job that is over, one way or another: its note goes, and the folder with the last of them. */
 function forgetJob(place: SetPlace, step: string): void {
@@ -341,7 +345,10 @@ interface StepDone {
  * asked for by name (pva_location_sets { cancel }).
  */
 async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
+  // Where the job's note, how it was made and the record go is known now: a link out of the film is refused before anything is reserved.
   const pending = jobPath(ctx.place, step.step);
+  inFilm(ctx.place, join(ctx.place.dir, "provenance"));
+  recordPath(ctx.place);
   const target = { libraryRoot: ctx.libraryRoot, channel: ctx.film, series: SELF, episode: SELF };
   const collected = () => forgetJob(ctx.place, step.step);
   const wait = { maxWaitMs: ctx.settings.maxWaitMinutes * 60_000, ...(ctx.signal ? { signal: ctx.signal } : {}) };
@@ -401,8 +408,8 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
             idempotencyKey: `sergio-${sha256(`${ctx.film}/${ctx.place.shown}/${step.step}/${asked}`).slice(0, 40)}`,
             onSubmitted: (operation) => {
               accepted = true;
-              mkdirSync(join(ctx.place.dir, "jobs"), { recursive: true });
-              writeFileSync(pending, json({ step: step.step, task: step.task, operationId: operation.id, asked, reserveId: spend.reserveId, submittedAt: new Date().toISOString(), price: step.price, request } satisfies PendingJob));
+              mkdirSync(inFilm(ctx.place, join(ctx.place.dir, "jobs")), { recursive: true });
+              writeFileSync(jobPath(ctx.place, step.step), json({ step: step.step, task: step.task, operationId: operation.id, asked, reserveId: spend.reserveId, submittedAt: new Date().toISOString(), price: step.price, request } satisfies PendingJob));
             },
           });
           // An operation does not say what it was charged: the price it was asked at stands.
@@ -436,9 +443,9 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
 
 /** Keep how a step was made, beside what it made. */
 function keepProvenance(ctx: StepContext, step: Step, done: StepDone, tool: string): StepRecord {
-  const dir = join(ctx.place.dir, "provenance");
+  const dir = inFilm(ctx.place, join(ctx.place.dir, "provenance"));
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${done.run.operation.id}.json`), json({
+  writeFileSync(inFilm(ctx.place, join(dir, `${done.run.operation.id}.json`)), json({
     tool, film: ctx.film, set: ctx.place.shown, step: step.step, capability: step.capability,
     ...provenanceOf(done.run, done.request, step.price),
     ...(done.resumed ? { resumed: true } : {}),
