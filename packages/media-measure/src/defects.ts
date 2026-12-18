@@ -4,7 +4,7 @@
 // for (a second of black, a held still) is the caller's to pass or to judge.
 
 import { probeMedia, type MediaFacts } from "./probe.js";
-import { MeasureError, ffmpegOf, intersected, merged, run, span, stream, subtracted, type Interval, type Span, type Tools } from "./run.js";
+import { MeasureError, ffmpegOf, ownSignal, intersected, merged, run, span, stream, subtracted, type Interval, type Span, type Tools } from "./run.js";
 
 export interface DefectThresholds {
   /** A run of black no shorter than this (s) is a defect. */
@@ -102,7 +102,7 @@ async function detect(file: string, facts: MediaFacts, t: DefectThresholds, tool
   // One detector at the length of a pause: a silence that counts as a defect is one of its runs, longer.
   if (facts.audio) args.push("-map", "0:a:0", "-af", `silencedetect=n=${t.silenceLevelDb}dB:d=${t.pauseSeconds}`);
   args.push("-f", "null", "-");
-  const done = await run(ffmpegOf(tools), args);
+  const done = await run(ffmpegOf(tools), args, tools.signal);
   if (done.code !== 0) throw new MeasureError("unreadable", `ffmpeg could not read ${file}: ${done.stderr.trim().split("\n").slice(-2).join(" | ")}`);
   const log = done.stderr;
   const end = facts.duration;
@@ -138,7 +138,7 @@ async function clipping(file: string, facts: MediaFacts, t: DefectThresholds, li
       else if (runs.length < limit) runs.push({ first: index, last: index, samples: 1 });
     }
     rest = data.subarray(whole);
-  });
+  }, tools.signal);
   if (done.code !== 0) throw new MeasureError("unreadable", `ffmpeg could not decode the sound of ${file}: ${done.stderr.trim().slice(-300)}`);
   const listed = runs.reduce((sum, r) => sum + r.samples, 0);
   return {
@@ -156,10 +156,18 @@ export async function measureDefects(file: string, options: DefectOptions = {}):
   const t: DefectThresholds = { ...DEFECT_THRESHOLDS, ...options.thresholds };
   const facts = await probeMedia(file, options);
   if (!facts.video && !facts.audio) throw new MeasureError("unreadable", `${file} has neither a picture nor sound to measure`);
-  const [found, clipped] = await Promise.all([
-    detect(file, facts, t, options),
-    facts.audio ? clipping(file, facts, t, options.clippingRuns ?? 200, options) : Promise.resolve({ samples: 0, runs: [], truncated: false }),
-  ]);
+  // One pass failing stops the other: what it would find is not reported.
+  const own = ownSignal(options.signal);
+  const tools = { ...options, signal: own.signal };
+  let found: Awaited<ReturnType<typeof detect>>, clipped: Defects["clipping"];
+  try {
+    [found, clipped] = await Promise.all([
+      own.track(detect(file, facts, t, tools)),
+      facts.audio ? own.track(clipping(file, facts, t, options.clippingRuns ?? 200, tools)) : Promise.resolve({ samples: 0, runs: [], truncated: false }),
+    ]);
+  } finally {
+    await own.end();
+  }
   const whole: Interval[] = [{ start: 0, end: facts.duration }];
 
   const black = subtracted(found.black, options.allowBlack ?? []).filter((i) => i.end - i.start >= t.blackSeconds - 1e-6);

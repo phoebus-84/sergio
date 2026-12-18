@@ -4,7 +4,7 @@
 // exceptions, for a bad file: the caller decides what a failed audit means.
 
 import { availableParallelism } from "node:os";
-import { MeasureError, ffmpegOf, ffprobeOf, run, type Tools } from "./run.js";
+import { MeasureError, ffmpegOf, ffprobeOf, ownSignal, run, type Tools } from "./run.js";
 
 /** Integrated loudness (LUFS), true-peak ceiling (dBTP) and, when the target has one, loudness range (LU). */
 export interface DeliveryLoudness {
@@ -82,12 +82,13 @@ const rate = (r: string | undefined): number => {
  * Decodes the whole file, in `parts` stretches at once when more than one:
  * the picture's stretches each from the keyframe before its start, the sound
  * in one pass of its own, which costs little. FFmpeg's errors, all of them,
- * and its exit code.
+ * and its exit code. On the signal, every decoder is ended.
  */
-async function decode(ffmpeg: string, ffprobe: string, file: string, parts: number): Promise<{ code: number; stderr: string }> {
-  const whole = () => run(ffmpeg, ["-v", "error", "-i", file, "-f", "null", "-"]);
+async function decode(ffmpeg: string, ffprobe: string, file: string, parts: number, signal: AbortSignal): Promise<{ code: number; stderr: string }> {
+  const whole = () => run(ffmpeg, ["-v", "error", "-i", file, "-f", "null", "-"], signal);
   if (parts <= 1) return whole();
-  const probe = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", "-i", file]).catch(() => null);
+  const probe = await run(ffprobe, ["-v", "error", "-show_entries", "format=duration:stream=codec_type", "-of", "json", "-i", file], signal)
+    .catch((error: unknown) => { if (signal.aborted) throw error; return null; });
   let seconds = 0, video = false, audio = false;
   try {
     const read = JSON.parse(probe?.stdout.toString() ?? "") as { format?: { duration?: string }; streams?: { codec_type?: string }[] };
@@ -99,15 +100,30 @@ async function decode(ffmpeg: string, ffprobe: string, file: string, parts: numb
   if (!probe || probe.code !== 0 || !(seconds > 0) || !video) return whole();
   const stretch = seconds / parts;
   const done = await Promise.all([
-    ...(audio ? [run(ffmpeg, ["-v", "error", "-i", file, "-map", "0:a", "-f", "null", "-"])] : []),
+    ...(audio ? [run(ffmpeg, ["-v", "error", "-i", file, "-map", "0:a", "-f", "null", "-"], signal)] : []),
     // The last stretch has no end: whatever follows the stated length is decoded too.
     ...Array.from({ length: parts }, (_, i) => run(ffmpeg, ["-v", "error", ...(i > 0 ? ["-ss", (i * stretch).toFixed(3)] : []),
-      ...(i < parts - 1 ? ["-t", stretch.toFixed(3)] : []), "-i", file, "-map", "0:v", "-f", "null", "-"])),
+      ...(i < parts - 1 ? ["-t", stretch.toFixed(3)] : []), "-i", file, "-map", "0:v", "-f", "null", "-"], signal)),
   ]);
   return { code: done.find((r) => r.code !== 0)?.code ?? 0, stderr: done.map((r) => r.stderr).join("") };
 }
 
+/**
+ * Audit a delivered file against what was promised. On `options.signal` every
+ * pass is ended and the audit is refused as `aborted`; a file that does not
+ * decode ends the passes still reading it before the audit answers.
+ */
 export async function auditDelivery(file: string, expect: DeliveryExpectation, options: DeliveryOptions = {}): Promise<DeliveryAudit> {
+  const own = ownSignal(options.signal);
+  try {
+    return await audit(file, expect, options, own);
+  } finally {
+    await own.end();
+  }
+}
+
+async function audit(file: string, expect: DeliveryExpectation, options: DeliveryOptions, own: ReturnType<typeof ownSignal>): Promise<DeliveryAudit> {
+  const { signal, track } = own;
   const ffmpeg = ffmpegOf(options);
   const ffprobe = ffprobeOf(options);
   const soundTolerance = options.soundDurationTolerance ?? SOUND_DURATION_TOLERANCE;
@@ -124,22 +140,19 @@ export async function auditDelivery(file: string, expect: DeliveryExpectation, o
   const decoders = Math.max(1, Math.floor(options.decoders
     ?? Math.min(6, Math.floor(availableParallelism() / 2), Math.floor(expect.frames / expect.fps / DECODE_STRETCH))));
   const passes = {
-    decoded: decode(ffmpeg, ffprobe, file, decoders),
-    probed: run(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,sample_rate,nb_frames,duration", "-of", "json", "-i", file]),
+    decoded: track(decode(ffmpeg, ffprobe, file, decoders, signal)),
+    probed: track(run(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,sample_rate,nb_frames,duration", "-of", "json", "-i", file], signal)),
     measured: wantsAudio && loudness
-      ? run(ffmpeg, ["-hide_banner", "-i", file, "-vn", "-af", `loudnorm=I=${loudness.integrated}:TP=${loudness.truePeak}${loudness.range !== undefined ? `:LRA=${loudness.range}` : ""}:print_format=json`, "-f", "null", "-"])
+      ? track(run(ffmpeg, ["-hide_banner", "-i", file, "-vn", "-af", `loudnorm=I=${loudness.integrated}:TP=${loudness.truePeak}${loudness.range !== undefined ? `:LRA=${loudness.range}` : ""}:print_format=json`, "-f", "null", "-"], signal))
       : null,
   };
-  // A file that does not decode leaves the others' results unread.
-  void passes.probed.catch(() => undefined);
-  void passes.measured?.catch(() => undefined);
 
   checks.push("decode");
   const decoded = await passes.decoded;
   const errors = decoded.stderr.trim();
   if (decoded.code !== 0 || errors) {
     findings.push({ code: "decode-errors", message: `the file does not decode cleanly: ${errors.split("\n").slice(0, 3).join(" | ") || `ffmpeg exited ${decoded.code}`}` });
-    // Nothing else can be trusted about a file that does not decode.
+    // Nothing else can be trusted about a file that does not decode: the other passes are ended (auditDelivery), not waited for.
     return { passed: false, checks, findings, frames: null, loudness: null };
   }
 

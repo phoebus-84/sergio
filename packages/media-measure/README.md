@@ -8,6 +8,11 @@ same numbers.
 It knows nothing about episodes, films or any studio. It needs `ffmpeg` and
 `ffprobe` (`FFMPEG_PATH`, `FFPROBE_PATH`, else on the PATH).
 
+Every measure takes a `signal` among its options: on it, the FFmpeg and
+FFprobe it started are killed and the measure is refused as `aborted` once
+they are gone. A time-out is a signal too: `{ signal: AbortSignal.timeout(60_000) }`.
+An audit whose file does not decode ends its other passes before it answers.
+
 ```ts
 import { auditDelivery, measureDefects, measureLocality, referenceConsistency, wordErrorRate, captionSync } from "@av/media-measure";
 
@@ -188,6 +193,7 @@ same.
 | `differs` | two versions do not share a picture size or a frame rate, or only one has a picture or sound |
 | `bad-options` | a window or an option that makes no sense |
 | `uncalibrated` | a consistency index with no references or no unrelated pictures |
+| `aborted` | the caller's signal ended the measure: cancelled, or timed out |
 
 `locality.audio` holds each version's sound whole, as mono at 16 kHz: 64 kB a
 second of each. It is meant for videos of minutes.
