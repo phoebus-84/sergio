@@ -10,6 +10,9 @@ backend converses) and
 cost is not known). Builds on
 [ADR-0048](0048-tools-written-once-served-to-any-harness.md) and
 [ADR-0063](0063-the-answers-a-client-of-the-gateway-reads-are-schemas.md).
+Amended by [ADR-0078](0078-the-studio-chooses-the-agents-model-and-effort.md):
+a turn carries the model and effort the studio chose, and the model and
+effort are no longer always Codex's defaults.
 
 ## Context
 

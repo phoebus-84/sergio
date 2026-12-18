@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { GATEWAY_INFO_ANSWERS, GATEWAY_INFO_DEFINITIONS, GATEWAY_INFO_ROUTES, validateGatewayInfo } from "../src/gateway-info.mjs";
+import { GATEWAY_INFO_ANSWERS, GATEWAY_INFO_BODIES, GATEWAY_INFO_DEFINITIONS, GATEWAY_INFO_ROUTES, validateGatewayInfo } from "../src/gateway-info.mjs";
 import { applyPatch } from "../scripts/lib/json-patch.mjs";
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf-8"));
@@ -9,13 +9,16 @@ const valid = read("../fixtures/gateway-info/valid.json");
 const invalid = read("../fixtures/gateway-info/invalid.json");
 const schema = read("../schemas/v1alpha1/gateway-info.schema.json");
 
-test("GET /, GET /health and the keys' routes name the answer each gives (#185, #238)", () => {
+test("GET /, GET /health, the keys' routes and the agent's choice name the answer each gives (#185, #238, ADR-0078)", () => {
   assert.deepEqual(GATEWAY_INFO_ROUTES, {
     "GET /": "GatewayInfo",
     "GET /health": "HealthReport",
     "GET /api/keys": "ProviderKeys",
     "POST /api/keys/:provider/check": "ProviderKeyCheck",
+    "GET /api/agent/models": "AgentModels",
+    "PUT /api/agent/choice": "AgentChoiceAnswer",
   });
+  assert.deepEqual(GATEWAY_INFO_BODIES, { "PUT /api/agent/choice": "AgentChoiceBody" });
   assert.deepEqual(Object.values(GATEWAY_INFO_ROUTES), [...GATEWAY_INFO_ANSWERS]);
   for (const name of GATEWAY_INFO_DEFINITIONS) assert.ok(schema.$defs[name], `${name} is a definition of the schema`);
 });
@@ -60,4 +63,21 @@ test("a key is listed by its name: a field that would carry its value, or its le
   const sized = structuredClone(valid.ProviderKeys[0]);
   sized.keys[0].length = 32;
   assert.deepEqual(validateGatewayInfo("ProviderKeys", sized).map((p) => [p.code, p.path]), [["additionalProperties", "$.keys[0].length"]]);
+});
+
+test("the agent's choice is additive: GET / of a gateway that says none still holds, and one that says it says all three (ADR-0078)", () => {
+  const before = structuredClone(valid.GatewayInfo[0]);
+  assert.equal(before.agent.choice, undefined);
+  assert.deepEqual(validateGatewayInfo("GatewayInfo", before), []);
+  const chosen = structuredClone(valid.GatewayInfo[2]);
+  assert.deepEqual(Object.keys(chosen.agent), ["backend", "label", "choice", "defaultModel", "takesHold"]);
+  chosen.agent.choice = { model: null, effort: null };
+  chosen.agent.defaultModel = null;
+  assert.deepEqual(validateGatewayInfo("GatewayInfo", chosen), []);
+});
+
+test("a choice names a model and a level, or nothing: a body with another field, or a part left out, is refused (ADR-0078)", () => {
+  assert.deepEqual(validateGatewayInfo("AgentChoiceBody", { model: "opus" }).map((p) => [p.code, p.path]), [["required", "$.effort"]]);
+  assert.deepEqual(validateGatewayInfo("AgentChoiceBody", { model: 3, effort: null }).map((p) => p.code).includes("oneOf"), true);
+  assert.deepEqual(validateGatewayInfo("AgentChoiceBody", { model: "opus", effort: "high", scope: "film" }).map((p) => [p.code, p.path]), [["additionalProperties", "$.scope"]]);
 });

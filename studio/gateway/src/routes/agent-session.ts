@@ -43,6 +43,7 @@ import type {
 } from "../contracts/types.js";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
 import { isName, unitFolder, unitKeyOf, type SessionRecord, type UnitRef } from "../agent/session-record.js";
+import { agentRun } from "./agent-run.js";
 
 export interface AgentSessionRouteOptions {
   /** The library the gateway serves. */
@@ -88,7 +89,8 @@ export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentS
   // Whether the agent takes messages is known before anything is written:
   // the page says it in the words the two refusals give (#213). Asked at
   // each read: Pi's manager knows it once it has chosen its Pi.
-  const agentOf = () => ({ backend: manager.backend, label: manager.label, unavailable: manager.unavailable });
+  // The model and effort the studio chose are said beside it (ADR-0078).
+  const agentOf = () => ({ ...agentRun(manager), unavailable: manager.unavailable });
 
   app.get<{ Params: UnitParams; Querystring: Record<string, unknown> }>(`${PREFIX}/session`, {
     schema: { description: "A unit's session with the agent: its state and a page of what was said and done, oldest first.", tags: ["agent"] } as never,
@@ -111,7 +113,13 @@ export function registerAgentSessionRoutes(app: FastifyInstance, options: AgentS
       unit: { ...unit.ref, level: unitLevel(root, unit.ref) as UnitLevel },
       agent: agentOf(),
       state,
-      session: live === null ? null : { sessionId: live.identity.sessionId, createdAt: live.identity.createdAt, lastActiveAt: live.identity.lastActiveAt },
+      session: live === null ? null : {
+        sessionId: live.identity.sessionId,
+        createdAt: live.identity.createdAt,
+        lastActiveAt: live.identity.lastActiveAt,
+        // What it runs, as it said it, and whether it runs the present choice (ADR-0078).
+        ...(live.runs ? { runs: live.runs } : {}),
+      },
       entries: page.entries,
       earlier: page.earlier,
     };

@@ -12,6 +12,7 @@
 
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 import type { ComponentHealth } from "../health/index.js";
+import type { RunChoiceKeeper, SessionRuns } from "./run-choice.js";
 
 export type { SessionHandle, SessionIdentity };
 
@@ -22,6 +23,8 @@ export interface LiveSessionView {
   identity: SessionIdentity;
   /** A turn is in progress. */
   working: boolean;
+  /** What it runs, as its backend said it, and whether it runs the studio's present choice (ADR-0078). */
+  runs?: SessionRuns;
 }
 
 export interface AgentSessionManager {
@@ -54,6 +57,12 @@ export interface AgentSessionManager {
    * without it by what POST /api/pi/start did.
    */
   health?(): Omit<ComponentHealth, "lastChecked">;
+  /**
+   * The model and effort the studio chose for this agent, and what it can
+   * run (ADR-0078). Optional: a manager without it is one whose model
+   * cannot be chosen, and PUT /api/agent/choice refuses it.
+   */
+  readonly runChoice?: RunChoiceKeeper;
 }
 
 /** The backend named by AVG_AGENT_BACKEND, defaulting to Pi. */

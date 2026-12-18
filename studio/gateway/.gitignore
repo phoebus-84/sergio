@@ -14,6 +14,8 @@ dist/
 # Gateway secrets
 .gateway-token
 .operator-key
+# The agent's chosen model and effort (ADR-0078): the gateway's state, not source
+agent-choice.json
 *.token
 
 # Test artifacts

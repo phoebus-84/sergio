@@ -89,6 +89,11 @@ VSG_CONFIG_PATH=./gateway.json bun run start
   // when it stops (#203). Relative to the configuration's folder. Default: none
   // "addressFile": "run/gateway.address",
 
+  // Where the agent's chosen model and effort are kept (ADR-0078). Relative to
+  // the configuration's folder; refused inside a library. Default:
+  // "agent-choice.json" beside the operator key.
+  // "agentChoiceFile": "agent-choice.json",
+
   // Workspace directories the gateway can read from.
   // Default: ["."] (current directory)
   "libraryRoots": ["."],

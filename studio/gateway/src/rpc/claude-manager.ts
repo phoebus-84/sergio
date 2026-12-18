@@ -23,20 +23,29 @@ import { createRequire } from "node:module";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel, ModelInfo, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { codeDenials } from "@studio/agent/cli/code-denials.mjs";
 import { createEvent, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 import { turnContext, turnFor, type TurnContext } from "./turns.js";
+import { RunChoiceKeeper, type AgentModel, type ModelsSaid, type SessionRuns } from "./run-choice.js";
 
 // The words of a turn moved to turns.ts, shared with Pi; said here too for those who import them from here.
 export { turnFor, unitWords, type TurnContext, type UnitLevel } from "./turns.js";
 
-/** The part of a Claude Agent SDK query this manager drives. */
+/**
+ * The part of a Claude Agent SDK query this manager drives. The control
+ * methods that choose a model and a level, and list the models, are the
+ * SDK's (sdk.d.ts: Query.setModel, applyFlagSettings, supportedModels);
+ * optional here so a query without them is driven as before.
+ */
 export interface AgentQuery extends AsyncIterable<SDKMessage> {
   interrupt(): Promise<unknown>;
+  setModel?(model?: string): Promise<void>;
+  applyFlagSettings?(settings: { effortLevel?: EffortLevel | null }): Promise<void>;
+  supportedModels?(): Promise<ModelInfo[]>;
 }
 
 export type QueryFn = (params: { prompt: AsyncIterable<SDKUserMessage>; options?: Options }) => AgentQuery;
@@ -47,7 +56,7 @@ export interface ClaudeManagerOptions {
   bus: EventBus;
   /** Repository root: where CLAUDE.md, .claude/ and the MCP server live. Resolved when omitted. */
   repoRoot?: string;
-  /** Claude model; the Claude Code default when omitted (AVG_CLAUDE_MODEL). */
+  /** The model when none is chosen; the Claude Code default when omitted (AVG_CLAUDE_MODEL). */
   model?: string;
   /** Permission mode for the headless session (AVG_CLAUDE_PERMISSION_MODE, default "dontAsk"). */
   permissionMode?: Options["permissionMode"];
@@ -61,6 +70,12 @@ export interface ClaudeManagerOptions {
   env?: NodeJS.ProcessEnv;
   /** This gateway's address and token, handed to each session and its pva server. */
   gateway?: AgentGateway;
+  /**
+   * How long a call to a live session's controls (setModel,
+   * applyFlagSettings, supportedModels) may take before it is taken as
+   * failed (CHOICE_CALL_TIMEOUT_MS).
+   */
+  choiceTimeoutMs?: number;
 }
 
 /**
@@ -72,6 +87,14 @@ export const DEFAULT_ALLOWED_TOOLS = ["mcp__pva", "Skill", "Read", "Write", "Edi
 
 /** Variables naming the Claude Code session a process runs in; never passed on. */
 export const INHERITED_SESSION_ENV = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"];
+
+/**
+ * What the query that only lists the models is not given of a session's
+ * environment: the gateway's address and agent token, the library, the
+ * keys file and the hooks' state folder, which only Sergio's tools and hooks
+ * read, and it loads neither.
+ */
+const LISTING_LEAVES_OUT = ["AVG_GATEWAY_URL", "AVG_GATEWAY_TOKEN", "SERGIO_ENV_FILE", "AVG_LIBRARY_ROOT", "AVG_CLAUDE_STATE_DIR"];
 
 /** The repository root, found through the agent package the MCP server ships in. */
 /**
@@ -113,6 +136,10 @@ class InputQueue implements AsyncIterable<SDKUserMessage> {
     } else {
       this.items.push(message);
     }
+  }
+
+  get isClosed(): boolean {
+    return this.closed;
   }
 
   close(): void {
@@ -224,6 +251,14 @@ class ClaudeSession {
    * transcript saved (#214).
    */
   private lastTotal: number | null = 0;
+  /** The version of the studio's choice this session was last given (RunChoiceKeeper). */
+  choiceVersion = 0;
+  /** A change could not be given: the session keeps what it runs until the unit's next session. */
+  choiceFailed = false;
+  /** The model and level it said it runs (its init, its replies); null until said. */
+  said: { model: string | null; effort: string | null } = { model: null, effort: null };
+  /** Hands to the agent wait for this: a change of model or level being given. */
+  private ready: Promise<void> = Promise.resolve();
   private readonly input = new InputQueue();
   private readonly abort = new AbortController();
   private query: AgentQuery | null = null;
@@ -233,6 +268,9 @@ class ClaudeSession {
     readonly episodeSlug: string,
     private readonly publish: (type: string, data: Record<string, unknown>) => void,
     private readonly stateDir: string,
+    private readonly runChoice: RunChoiceKeeper,
+    private readonly stderr: (line: string) => void = () => {},
+    private readonly choiceTimeoutMs: number = CHOICE_CALL_TIMEOUT_MS,
   ) {
     const now = new Date().toISOString();
     this.identity = {
@@ -246,6 +284,7 @@ class ClaudeSession {
 
   start(queryFn: QueryFn, options: Options, onEnd: () => void): void {
     this.lastTotal = options.resume ? null : 0;
+    this.choiceVersion = this.runChoice.version;
     this.query = queryFn({ prompt: this.input, options: { ...options, abortController: this.abort } });
     void this.consume(this.query).finally(onEnd);
   }
@@ -255,12 +294,64 @@ class ClaudeSession {
     return this.pending > 0;
   }
 
-  /** Hands a turn to the agent; `answers` names the person's message it answers, when it does. */
+  /**
+   * Hands a turn to the agent; `answers` names the person's message it
+   * answers, when it does. With no turn open and the studio's choice changed
+   * since the session was given it, the change is given first (ADR-0078),
+   * and the words wait for it: never into a turn in progress.
+   */
   send(text: string, origin: string, answers?: string): void {
+    if (this.input.isClosed) throw new Error("the session is closed");
     this.touch();
-    this.input.push(text);
+    if (this.pending === 0) this.giveChoice();
     this.pending += 1;
     this.publish("agent_start", { origin, ...(answers ? { answers } : {}) });
+    this.ready = this.ready.then(() => {
+      if (!this.input.isClosed) this.input.push(text);
+    });
+  }
+
+  /** What it runs, as said, and whether it runs the present choice. */
+  get runs(): SessionRuns {
+    const takesHold = this.choiceFailed || !this.query?.setModel || !this.query.applyFlagSettings ? "next-session" : "next-turn";
+    return { model: this.said.model, effort: this.said.effort, choice: this.runChoice.sessionChoice(this.choiceVersion, takesHold) };
+  }
+
+  /**
+   * Gives the session the studio's present choice, when it was given
+   * another and no turn is open: the model (the chosen one, else the
+   * gateway's default, else Claude Code's) by Query.setModel, the level by
+   * applyFlagSettings (null: the model's default). Hands wait for it.
+   */
+  giveChoice(): void {
+    const version = this.runChoice.version;
+    if (version === this.choiceVersion || this.choiceFailed || this.pending > 0 || !this.alive) return;
+    const query = this.query;
+    if (!query?.setModel || !query.applyFlagSettings) return;
+    const { effort } = this.runChoice.choice;
+    const model = this.runChoice.model;
+    const given = this.choiceVersion;
+    this.choiceVersion = version;
+    // Each call is bounded: one that does not answer in time is taken as
+    // failed, and the words waiting behind it go to the session as it is.
+    this.ready = this.ready.then(async () => {
+      try {
+        await withTimeout(query.setModel!(model ?? undefined), this.choiceTimeoutMs, "Claude Code did not answer setModel in time");
+        await withTimeout(query.applyFlagSettings!({ effortLevel: (effort as EffortLevel | null) ?? null }), this.choiceTimeoutMs, "Claude Code did not answer applyFlagSettings in time");
+      } catch (err) {
+        // What it runs is not known to be the choice: never said as held.
+        this.choiceFailed = true;
+        this.choiceVersion = given;
+        this.stderr(`Claude did not take the model and level chosen (${model ?? "its default"}, ${effort ?? "the model's default"}): ${err instanceof Error ? err.message : String(err)}. The session keeps what it runs; the unit's next session runs the choice.`);
+      }
+    });
+  }
+
+  /** The models Claude can run, asked of this session's query: bounded like every call to its controls. */
+  async supportedModels(): Promise<ModelInfo[] | null> {
+    return this.query?.supportedModels
+      ? withTimeout(this.query.supportedModels(), this.choiceTimeoutMs, "Claude Code did not list its models in time")
+      : null;
   }
 
   /**
@@ -343,6 +434,9 @@ class ClaudeSession {
       case "system": {
         if (message.subtype !== "init") return;
         this.claudeSessionId = message.session_id;
+        // Each init says the model; the level only where the host publishes it (sdk.d.ts: `effort`).
+        const effort = (message as { effort?: unknown }).effort;
+        this.said = { model: message.model ?? this.said.model, effort: typeof effort === "string" ? effort : effort === null ? null : this.said.effort };
         const pva = message.mcp_servers.find((s) => s.name === "pva");
         this.emit("session-ready", {
           claudeSessionId: message.session_id,
@@ -354,6 +448,10 @@ class ClaudeSession {
       }
       case "assistant": {
         this.speaking();
+        // The reply names the model that wrote it.
+        if (message.parent_tool_use_id === null && typeof message.message.model === "string" && message.message.model) {
+          this.said = { ...this.said, model: message.message.model };
+        }
         for (const block of message.message.content) {
           if (block.type === "text" && block.text.trim()) {
             this.emit("message_end", { text: block.text, subagent: message.parent_tool_use_id !== null });
@@ -385,6 +483,8 @@ class ClaudeSession {
         const queued = typeof message.queued_turn_count === "number" ? message.queued_turn_count : null;
         this.pending = queued ?? Math.max(0, this.pending - 1);
         const spent = { costUsd: message.total_cost_usd, ...this.turnCost(message), turns: message.num_turns, ...(queued === null ? {} : { queued }) };
+        // The turn ended: a change of model or level made during it is given now, before the next.
+        if (this.pending === 0) this.giveChoice();
         if (this.stopping) {
           this.stopping = false;
           this.emit("agent_cancelled", spent);
@@ -410,6 +510,8 @@ export class ClaudeSessionManager implements AgentSessionManager {
   readonly backend = "claude" as const;
   readonly label = "Claude";
   readonly unavailable: string | null = null;
+  /** The model and level the studio chose (ADR-0078): a session takes a change at its next turn. */
+  readonly runChoice: RunChoiceKeeper;
   private readonly sessions = new Map<string, ClaudeSession>();
   /** Claude session ids by episode, so a session evicted while idle resumes its conversation. */
   private readonly resumable = new Map<string, string>();
@@ -421,12 +523,72 @@ export class ClaudeSessionManager implements AgentSessionManager {
   private readonly maxProcesses: number;
   private readonly evictionScanMs: number;
 
+  /** Who leaves a question about the models when the manager stops. */
+  private readonly leaving = new Set<() => void>();
+
   constructor(private readonly options: ClaudeManagerOptions) {
     this.env = options.env ?? process.env;
     this.queryFn = options.queryFn ?? null;
     this.idleTimeoutMs = options.idleTimeoutMs ?? 30 * 60_000;
     this.maxProcesses = options.maxProcesses ?? 4;
     this.evictionScanMs = options.evictionScanMs ?? 60_000;
+    this.runChoice = new RunChoiceKeeper("claude", "next-turn", options.model ?? (this.env.AVG_CLAUDE_MODEL || null), () => this.askModels());
+  }
+
+  /** The SDK's query(), imported when first needed. */
+  private async query(): Promise<QueryFn> {
+    return this.queryFn ?? (this.queryFn = (await import("@anthropic-ai/claude-agent-sdk")).query as unknown as QueryFn);
+  }
+
+  /**
+   * What Claude can run: Query.supportedModels() of a live session, else of
+   * a query started only for the question. That query is sent no message,
+   * so no turn runs; it keeps no transcript, loads no plugin, server or tool,
+   * and is closed once it has answered. It runs with the login a session
+   * runs with: a Claude Code that cannot start says why.
+   */
+  private async askModels(): Promise<ModelsSaid> {
+    const live = [...this.sessions.values()].find((session) => session.alive);
+    if (live) {
+      try {
+        const asked = await this.unlessStopped(live.supportedModels());
+        if (asked) return { models: asked.map(claudeModel) };
+      } catch (err) {
+        return { reason: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    const queryFn = await this.query();
+    const stateDir = mkdtempSync(join(tmpdir(), "pva-claude-models-"));
+    const input = new InputQueue();
+    const abort = new AbortController();
+    try {
+      const base = this.sdkOptions("", stateDir);
+      // A query that only lists the models needs the login and the PATH, not
+      // what a session's tools and hooks read: no gateway, library or keys file.
+      const env = { ...base.env } as Record<string, string>;
+      for (const key of LISTING_LEAVES_OUT) delete env[key];
+      const query = queryFn({
+        prompt: input,
+        options: {
+          cwd: base.cwd,
+          env,
+          settingSources: [],
+          mcpServers: {},
+          strictMcpConfig: true,
+          allowedTools: [],
+          permissionMode: "dontAsk",
+          persistSession: false,
+          abortController: abort,
+        },
+      });
+      if (!query.supportedModels) return { reason: "This Claude Agent SDK does not list its models." };
+      const listed = await this.unlessStopped(withTimeout(query.supportedModels(), MODELS_TIMEOUT_MS, "Claude Code did not list its models in time"));
+      return { models: listed.map(claudeModel) };
+    } finally {
+      input.close();
+      abort.abort();
+      rmSync(stateDir, { recursive: true, force: true });
+    }
   }
 
   start(): void {
@@ -452,7 +614,16 @@ export class ClaudeSessionManager implements AgentSessionManager {
     }
   }
 
+  /** `promise`, or a refusal as soon as the manager stops: a question is never what holds a stop. */
+  private unlessStopped<T>(promise: Promise<T>): Promise<T> {
+    let leave!: () => void;
+    const stopped = new Promise<never>((_, reject) => { leave = () => reject(new Error("The gateway is stopping.")); });
+    this.leaving.add(leave);
+    return Promise.race([promise, stopped]).finally(() => this.leaving.delete(leave));
+  }
+
   async stop(): Promise<void> {
+    for (const leave of [...this.leaving]) leave();
     if (this.evictionTimer) {
       clearInterval(this.evictionTimer);
       this.evictionTimer = null;
@@ -475,12 +646,16 @@ export class ClaudeSessionManager implements AgentSessionManager {
 
     if (this.sessions.size >= this.maxProcesses) this.evictOne();
 
-    const queryFn = this.queryFn ?? (this.queryFn = (await import("@anthropic-ai/claude-agent-sdk")).query as unknown as QueryFn);
+    const queryFn = await this.query();
     const stateDir = mkdtempSync(join(tmpdir(), "pva-claude-"));
-    const session = new ClaudeSession(
+    let session!: ClaudeSession;
+    session = new ClaudeSession(
       episodeSlug,
       (type, data) => this.options.bus.publish(createEvent("pi", type, { backend: "claude", episodeSlug, ...data }, episodeSlug)),
       stateDir,
+      this.runChoice,
+      (line) => this.options.bus.publish(createEvent("adapter", "pi-stderr", { episodeSlug, sessionId: session.identity.sessionId, line }, episodeSlug)),
+      this.options.choiceTimeoutMs ?? CHOICE_CALL_TIMEOUT_MS,
     );
     this.sessions.set(episodeSlug, session);
 
@@ -518,7 +693,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
   peek(episodeSlug: string): LiveSessionView | null {
     const session = this.sessions.get(episodeSlug);
     if (!session?.alive) return null;
-    return { identity: { ...session.identity }, working: session.busy };
+    return { identity: { ...session.identity }, working: session.busy, runs: session.runs };
   }
 
   listSessions(): SessionIdentity[] {
@@ -563,7 +738,9 @@ export class ClaudeSessionManager implements AgentSessionManager {
     // checkout's, as they were when its sessions ran at the repository's root.
     if (!agentEnv.SERGIO_ENV_FILE && existsSync(join(repoRoot, ".env"))) agentEnv.SERGIO_ENV_FILE = join(repoRoot, ".env");
     const resume = this.resumable.get(episodeSlug);
-    const model = this.options.model ?? env.AVG_CLAUDE_MODEL;
+    // The studio's choice (ADR-0078), else AVG_CLAUDE_MODEL, else Claude Code's default.
+    const model = this.runChoice.model;
+    const effort = this.runChoice.choice.effort as EffortLevel | null;
 
     return {
       // The producer works in the library, never in Sergio's code: the
@@ -590,6 +767,7 @@ export class ClaudeSessionManager implements AgentSessionManager {
       allowedTools: allowed,
       permissionMode: this.options.permissionMode ?? (env.AVG_CLAUDE_PERMISSION_MODE as Options["permissionMode"] | undefined) ?? "dontAsk",
       ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
       ...(resume ? { resume } : {}),
     };
   }
@@ -649,6 +827,41 @@ export class ClaudeSessionManager implements AgentSessionManager {
     }
     if (oldest) void this.shutdownSession(oldest.episodeSlug);
   }
+}
+
+/** How long Claude Code has to list its models when asked only for that. */
+const MODELS_TIMEOUT_MS = 30_000;
+/**
+ * How long a call to a live query's controls may take (setModel,
+ * applyFlagSettings, supportedModels): a control request to a Claude Code
+ * already running, answered at once in practice, so a call slower than this
+ * is not going to answer. Below LIST_WAIT_MS, so that a choice still holds to
+ * the list a probe can give when a live session does not answer.
+ */
+export const CHOICE_CALL_TIMEOUT_MS = 10_000;
+
+/** A model of Claude's, as the SDK lists it (ModelInfo), in the words of GET /api/agent/models. */
+export function claudeModel(info: ModelInfo): AgentModel {
+  const efforts = info.supportsEffort === false ? [] : [...(info.supportedEffortLevels ?? [])];
+  return {
+    id: info.value,
+    label: info.displayName || info.value,
+    ...(info.description ? { description: info.description } : {}),
+    ...(info.resolvedModel && info.resolvedModel !== info.value ? { resolvesTo: info.resolvedModel } : {}),
+    // Claude Code's default row is named `default`: the model it runs when none is chosen.
+    isDefault: info.value === "default",
+    takesEffort: efforts.length > 0,
+    efforts,
+  };
+}
+
+/** `promise`, or a refusal saying `what` once `ms` have passed. */
+function withTimeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} (${ms / 1000} s).`)), ms); }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 /** The real path of a folder, or the path itself when it is not there. */
