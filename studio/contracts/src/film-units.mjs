@@ -2,8 +2,8 @@
 // A film's units, made and described through the gateway (ADR-0063)
 // ---------------------------------------------------------------------------
 // What the gateway answers when a client makes a film, a scene or a shot
-// (#196), reads or changes a unit's manifest (#193), and how the film routes
-// refuse. The gateway's tests hold its answers to these definitions, and a
+// (#196), reads or changes a unit's manifest (#193) and what a change of one
+// sends (#194), and how the film routes refuse. The gateway's tests hold its answers to these definitions, and a
 // client holds what it receives to them at its edge. Reads no file.
 // ---------------------------------------------------------------------------
 
@@ -24,11 +24,16 @@ export const FILM_UNIT_ROUTES = Object.freeze({
   "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
 });
 
+/** The body a route takes, by its definition: a change of a manifest, with the state it was made on (#194). */
+export const FILM_UNIT_BODIES = Object.freeze({
+  "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestChange",
+});
+
 /** The definitions that are a route's whole answer. */
 export const FILM_UNIT_ANSWERS = Object.freeze([...new Set(Object.values(FILM_UNIT_ROUTES))]);
 
-/** Every definition a document can be held to: the answers, and how the film routes refuse. */
-export const FILM_UNIT_DEFINITIONS = Object.freeze([...FILM_UNIT_ANSWERS, "FilmRefusal"]);
+/** Every definition a document can be held to: the answers, the bodies, and how the film routes refuse. */
+export const FILM_UNIT_DEFINITIONS = Object.freeze([...FILM_UNIT_ANSWERS, ...Object.values(FILM_UNIT_BODIES), "FilmRefusal"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);

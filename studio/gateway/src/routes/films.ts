@@ -26,12 +26,13 @@ import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRenderStarted, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
   FilmError, acceptOutsideCut, assembleCut, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
-  nextSteps, readCut, readFootage, readManifest, readRenderLease, renderUnit, revisionOf, renderUnitFrame, setOrder, unitKey, unitLabel, unitOf, updateManifest, writeCut,
+  nextSteps, readCut, readFootage, readManifest, readRenderLease, renderUnit, revisionOf, renderUnitFrame, changeManifest, ManifestConflict, unitKey, unitLabel, unitOf, writeCut,
   annotateFootage, ingestFootage, filmUnit,
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { EventBus, createEvent } from "../events/bus.js";
-import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer } from "../contracts/types.js";
+import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
+import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
 import { journalEdit, originOf } from "../journal/edits.js";
 import { refuse, refuseCarried } from "../errors/index.js";
@@ -305,11 +306,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
    * holds no manifest is still read, with the problem `missing`.
    */
   const manifestView = (ref: UnitRef): UnitManifestAnswer => {
-    const { manifest, problems } = readManifest(root, ref);
-    return { unit: ref, level: levelOf(ref), manifest: manifest as UnitManifest, problems };
+    const { manifest, problems, hash } = readManifest(root, ref);
+    return { unit: ref, level: levelOf(ref), manifest: manifest as UnitManifest, problems, hash };
   };
 
-  app.get(`${UNIT}/manifest`, { schema: { description: "A unit's manifest as it is on disk, with what is wrong with it: UnitManifestAnswer in film-units.schema.json; 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
+  app.get(`${UNIT}/manifest`, { schema: { description: "A unit's manifest as it is on disk, with what is wrong with it and the state it is in (`hash`, the SHA-256 of its file): UnitManifestAnswer in film-units.schema.json; 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
       existingUnitDir(root, ref);
@@ -320,34 +321,38 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   });
 
   app.put(`${UNIT}/manifest`, {
-    schema: { description: "Change a unit's manifest: { set: { field: value | null }, order?: [slugs] }. Written only when the result holds.", tags: ["films"] } as any,
+    schema: { description: "Change a unit's manifest: UnitManifestChange in film-units.schema.json, { set: { field: value | null }, order?: [slugs], expectedHash? }. Fields and order are written together, only when the result holds; with expectedHash, only when the file is still in the state read, else 409 revision-conflict and nothing written.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
       // A unit that is not there is refused whatever the body asks (#193):
       // a body with nothing to set read it as a manifest missing, 200.
       existingUnitDir(root, ref);
-      const body = (request.body ?? {}) as { set?: Record<string, unknown>; order?: string[] };
-      const before = readManifest<Record<string, unknown>>(root, ref).manifest;
-      if (body.set && Object.keys(body.set).length > 0) {
-        for (const key of ["slug", "kind", "apiVersion"]) {
-          if (key in body.set) return refuse(reply, 400, "bad-input", `"${key}" is what the unit is: it is not changed`);
-        }
-        updateManifest(root, ref, (manifest) => {
-          const next = { ...manifest } as Record<string, unknown>;
-          for (const [key, value] of Object.entries(body.set!)) {
-            if (value === null) delete next[key];
-            else next[key] = value;
-          }
-          return next as unknown as typeof manifest;
-        });
+      // The body was in no schema: a state misspelt (`expectedRevision`, as
+      // the cut's) was dropped without a word and the change written over
+      // whatever had moved on (#194).
+      const body = request.body ?? {};
+      const problems = validateFilmUnits("UnitManifestChange", body);
+      if (problems.length > 0) {
+        return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, { problems });
       }
-      if (Array.isArray(body.order)) setOrder(root, ref, body.order);
+      const { set, order, expectedHash } = body as UnitManifestChange;
+      const before = readManifest<Record<string, unknown>>(root, ref).manifest;
+      const setting = set !== undefined && Object.keys(set).length > 0;
+      // The fields and the order in one write, the state compared on the
+      // bytes that write changes (changeManifest): a field set and an order
+      // refused no longer leave the field written (#194).
+      if (setting || order !== undefined || expectedHash !== undefined) {
+        changeManifest(root, ref, { ...(setting ? { set } : {}), ...(order !== undefined ? { order } : {}) }, { expectedHash });
+      }
       const keys = changedKeys(before, readManifest<Record<string, unknown>>(root, ref).manifest);
       if (keys.length > 0) await journalEdit(root, ref, { type: "manifest-changed", data: { document: "manifest", keys, origin: originOf(request) } }, request.log);
       publish("unit.manifest-changed", ref, {});
       return manifestView(ref);
     } catch (error) {
+      if (error instanceof ManifestConflict) {
+        return refuseCarried(reply, 409, root, error, { expectedHash: error.expectedHash, hash: error.hash });
+      }
       return sendError(reply, error, root);
     }
   });

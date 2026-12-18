@@ -417,7 +417,7 @@ works on a film's unit.
 | `GET /api/films/:film/tree` | The film in running order: every scene and shot with its manifest, its cut, where its renders stand, what to do next, and the render in progress |
 | `GET /api/films/:film/reviews/waiting` | What waits for a person's review in the film, with the request and the last rejection of each stage (#209); kept current by `review.requested`, `review.answered` and the stages' events |
 | `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry |
-| `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set, order? }`, written only when the result holds. Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`). A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`), and a film that is not there too |
+| `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set?, order?, expectedHash? }`, `UnitManifestChange` (#194): the fields and the order written together, only when the result holds; with `expectedHash`, only when the file is still in that state, else `409 revision-conflict` and nothing written (below). Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems, hash }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`) and `hash`, the state it is in. A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`), and a film that is not there too |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, or to add a track holding a locked clip (#229). A whole `cut` is not held to the locks: it is written as it is sent, by either key, so the gateway token can still replace a person's locked clips that way |
 | `GET …/cut/check` | What a render would refuse or warn about, files and effects included; `?quality=final\|preview`, left out it is final, anything else is `400 bad-input` |
@@ -531,6 +531,32 @@ stand, `CutStatus` of `library-answers.schema.json`); `POST …/cut/assemble`
 problems }`; `POST …/cut/render` `CutRenderStarted`, `{ rendering, quality,
 startedAt }`; `DELETE /api/films/:film/render` `RenderStopping`, `{ stopping
 }`.
+
+### A manifest's state (#194)
+
+A manifest's answer says which state its file is in: `hash`, the SHA-256 of
+the file's bytes in hexadecimal, as the cut's answer has its own (`null` when
+there is no file). A digest, not a revision: the agent and a person edit a
+manifest on disk, the file has nowhere to keep a count that a hand edit would
+not leave behind, and a digest needs nothing stored. A change sends it back
+as `expectedHash`; when the file is no longer in that state the change is
+refused `409 revision-conflict` with `details: { expectedHash, hash }` (the
+state named, the state now), and nothing is written: read the manifest
+again and repeat the change. The state is compared on the bytes the change
+is applied to, in the same read, change and atomic rename as the write.
+
+The order of what is under a unit (`order`) is kept in that unit's own
+manifest (a scene's `shots`, a film's `sequences`), so `expectedHash` covers
+it with the fields; the manifests of the scenes or shots it orders are not
+read. Fields and order are one write: an order refused leaves the fields
+unwritten too (they were written before the order was checked).
+
+`expectedHash` is optional: without it a change is applied to the manifest
+as it is, as before, so two writers that change different fields both keep
+theirs. The body is held to `UnitManifestChange`: one it does not take (a
+field it does not name, `expectedRevision` among them, or a state that is
+not 64 hexadecimal digits) is `400 bad-input` with its `problems`, rather
+than a state dropped without a word.
 
 ### A level's files (authenticated)
 

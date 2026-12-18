@@ -1,7 +1,7 @@
 // Type declarations for a film's units, made and described through the gateway (ADR-0063).
 // The answers' types are generated from the schema into bindings/ts/film-units.ts.
 
-export type FilmUnitDefinition = "FilmCreated" | "SceneCreated" | "ShotCreated" | "UnitManifestAnswer" | "FilmRefusal";
+export type FilmUnitDefinition = "FilmCreated" | "SceneCreated" | "ShotCreated" | "UnitManifestAnswer" | "UnitManifestChange" | "FilmRefusal";
 
 /** Each route's answer, by the definition of film-units.schema.json that describes it. */
 export declare const FILM_UNIT_ROUTES: Readonly<{
@@ -12,10 +12,15 @@ export declare const FILM_UNIT_ROUTES: Readonly<{
   "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer";
 }>;
 
+/** The body a route takes, by its definition (#194). */
+export declare const FILM_UNIT_BODIES: Readonly<{
+  "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestChange";
+}>;
+
 /** The definitions that are a route's whole answer. */
 export declare const FILM_UNIT_ANSWERS: readonly FilmUnitDefinition[];
 
-/** Every definition a document can be held to: the answers, and how the film routes refuse. */
+/** Every definition a document can be held to: the answers, the bodies, and how the film routes refuse. */
 export declare const FILM_UNIT_DEFINITIONS: readonly FilmUnitDefinition[];
 
 /** Problems of a document, as `{code, path, message}`; none when it is the `definition` named. */

@@ -47,7 +47,20 @@ export interface ShotCreated {
   existingFiles: LibraryFile[];
 }
 
+export type UnitManifestHash = string | null;
+
+export interface UnitManifestChange {
+  /** Fields to set, by name; null removes one. */
+  set?: Record<string, unknown>;
+  /** The film's scenes in running order, or the scene's shots in cutting order. A shot has none: 400 `bad-unit`. */
+  order?: string[];
+  /** The manifest's `hash` as it was read (UnitManifestAnswer). When the file is no longer in that state the change is refused, 409 `revision-conflict` with `details: { expectedHash, hash }`, and nothing is written. Left out, the change is applied to the manifest as it is, as before #194: two writers that change different fields both keep theirs, and a field or an order changed since the read is replaced. */
+  expectedHash?: string;
+}
+
 export interface UnitManifestAnswer {
+  /** The state of the file `manifest` was read from, read with it: what a change sends back as `expectedHash`. Null when there is no file. */
+  hash: UnitManifestHash;
   unit: UnitRef;
   level: FilmLevel;
   /** The unit's film.yaml, scene.yaml or shot.yaml as its file holds it, when it parses to a mapping, unchecked: film.schema.json's Film, Scene or Shot when `problems` is empty. Null when the file is missing or does not parse to a mapping. */
@@ -61,6 +74,10 @@ export type FilmRefusal = GatewayError & {
   details?: {
     /** What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document. */
     problems?: (ManifestProblem | CutProblem)[];
+    /** With `revision-conflict` on a manifest: the state the change was made on. */
+    expectedHash?: string;
+    /** With `revision-conflict` on a manifest: the state its file is in now. Read the manifest again, and repeat the change on it. */
+    hash?: string;
     /** With `render-in-progress`: the unit being rendered, as `film/scene/shot` with `_` for a level, so a client can show it or wait for it; null while another process has taken the film's render lease and not yet written what it renders (#201). */
     rendering?: string | null;
   };
