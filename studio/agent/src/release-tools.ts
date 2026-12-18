@@ -180,6 +180,7 @@ async function releaseFace(
   if (form.releases?.some((entry) => entry.id === releaseId) || existsSync(folder)) throw new Error(`the release "${releaseId}" of ${id}'s form "${formId}" is already there: a release is never edited`);
 
   const work = join(formDir, `.${releaseId}.making-${process.pid}`);
+  // Not reachable through a link (#280): the work folder is removed (a link itself, not its target) and made fresh through writePlace; keep writes only inside it.
   rmSync(work, { recursive: true, force: true });
   mkdirSync(await writePlace(libraryRoot, found.dir, work), { recursive: true });
   const files: ReleasedForm["files"] = [];
@@ -365,6 +366,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
 
       // ── Assemble the release beside where it will stand, then put it there ──
       const work = join(formDir, `.${releaseId}.making-${process.pid}`);
+      // Not reachable through a link (#280): the work folder is removed (a link itself, not its target) and made fresh through writePlace; keep writes only inside it.
       rmSync(work, { recursive: true, force: true });
       mkdirSync(await writePlace(LIBRARY_ROOT, found.dir, work), { recursive: true });
       const files: ReleasedForm["files"] = [];
