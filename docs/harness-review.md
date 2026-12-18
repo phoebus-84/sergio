@@ -306,8 +306,16 @@ hashes match; stale worker results cannot replace newer selected takes.
   recovery and fine-grained staleness depend on them.
 - The agent's path guards (`studio/agent/src/trust-guards.ts`) decide on a
   path's real place since #280: a symbolic link that leads out of the unit is
-  refused, and a file sent to a provider is read with `readCheckedFile`, held
-  to the file checked. Blender's adapter adds its own realpath checks, but explicit Python still needs OS
+  refused, and so is one that leads to another unit; a unit's own folder that
+  is a link to another unit inside the library stays allowed, and the guard
+  then holds paths to that unit. A file a tool writes is guarded as a file
+  path right before the write (`writePlace`). A file sent to a provider is
+  read with `readCheckedFile`: on Linux the open file's place is asked of the
+  kernel (`/proc/self/fd`), so a link swapped in and back during the read
+  cannot get an outside file through; on macOS and Windows the check is by
+  path, and a link swapped in before the open and back before the check can.
+  Everywhere, a hard link inside a unit to a file outside is a file of the
+  unit. Blender's adapter adds its own realpath checks, but explicit Python still needs OS
   isolation for untrusted execution. Do not claim that `--disable-autoexec` is a
   sandbox. Control network access and add-on allowlists in the worker boundary.
 - Record complete dependencies (textures, linked libraries, fonts, audio, caches,
