@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FilmError, createFilm, createScene, createShot, editCut, filmUnit, readPointer, renderUnit, shotUnit } from "../src/index.js";
@@ -89,6 +89,19 @@ describe.skipIf(!hasFfmpeg)("a render is audited before it becomes the unit's", 
     expect(report(render.reportPath).defects.findings).toMatchObject([{ code: "black", start: 0 }]);
     expect(render.warnings.map((w) => [w.code, w.severity])).toEqual([["defect-black", "warning"]]);
   }, 60_000);
+
+  it("ends the audit on the render's signal, keeps nothing of the render and leaves the unit's render where it was", async () => {
+    const before = await renderUnit(root, dark);
+    const output = join(root, "tide/scenes/010-shore/shots/020-dark/output");
+    const kept = readdirSync(output).sort();
+    const controller = new AbortController();
+    // Cancelled once the file is made: the audit reading it back is what the signal ends.
+    spoil = () => controller.abort();
+    const error = await failure(renderUnit(root, dark, { force: true, signal: controller.signal }));
+    expect(error.code).toBe("cancelled");
+    expect(readdirSync(output).sort()).toEqual(kept);
+    expect(readPointer(root, dark, "final")!.renderId).toBe(before.renderId);
+  });
 
   it("keeps a render that is not what its cut promised, says why, and leaves the unit's render where it was", async () => {
     const before = readPointer(root, sky, "final")!.renderId;

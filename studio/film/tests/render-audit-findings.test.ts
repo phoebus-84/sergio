@@ -9,17 +9,20 @@ import { auditCutRender } from "../src/render-audit.js";
 let delivery: { checks: string[]; findings: { code: string; message: string; part?: string }[]; loudness: { integrated: number | null; truePeak: number | null } | null } | Error;
 let defects: Record<string, unknown> | Error;
 let expected: any = null;
+let signals: { audit?: AbortSignal; defects?: AbortSignal } = {};
 
 vi.mock("@av/media-measure", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@av/media-measure")>();
   return {
     ...actual,
-    auditDelivery: async (_file: string, expect: unknown) => {
+    auditDelivery: async (_file: string, expect: unknown, options: { signal?: AbortSignal } = {}) => {
       expected = expect;
+      signals.audit = options.signal;
       if (delivery instanceof Error) throw delivery;
       return { passed: delivery.findings.length === 0, frames: 48, ...delivery };
     },
-    measureDefects: async () => {
+    measureDefects: async (_file: string, options: { signal?: AbortSignal } = {}) => {
+      signals.defects = options.signal;
       if (defects instanceof Error) throw defects;
       return defects;
     },
@@ -39,6 +42,7 @@ beforeEach(() => {
   delivery = { checks: ["decode", "streams", "duration", "loudness"], findings: [], loudness: { integrated: -18, truePeak: -3 } };
   defects = CLEAN;
   expected = null;
+  signals = {};
 });
 
 describe("auditCutRender", () => {
@@ -115,6 +119,13 @@ describe("auditCutRender", () => {
     }]);
     // The report keeps the finding as it was measured.
     expect((audited.audit as { findings: { message: string }[] }).findings[0]!.message).toBe("the loudness is -20 LUFS with a true peak of 0 dBTP, not -18 ± 1 LUFS under -1 dBTP");
+  });
+
+  it("hands the render's signal to both measures, so a cancelled render ends their FFmpeg", async () => {
+    const controller = new AbortController();
+    await auditCutRender("/out.mp4", rendered(), "film", { signal: controller.signal });
+    expect(signals.audit).toBe(controller.signal);
+    expect(signals.defects).toBe(controller.signal);
   });
 
   it("blocks when the audit cannot run, and says why", async () => {

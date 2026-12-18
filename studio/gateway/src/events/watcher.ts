@@ -34,6 +34,14 @@ export interface WatcherOptions {
 }
 
 /** Whether this system's fs.watch watches a tree itself. */
+/**
+ * A path in a cache: the renderer's (a unit's .cache/remotion) or the
+ * measures' (a project's .cache/media). The machine's own, rebuilt from the
+ * library, read by no client: a render or a measure writes many files there,
+ * half-made ones among them, and none is news. Not said, and not watched.
+ */
+const inCache = (rel: string): boolean => rel.split(path.sep).includes(".cache");
+
 const NATIVE_RECURSIVE = process.platform === "darwin" || process.platform === "win32";
 
 export class WorkspaceWatcher {
@@ -116,13 +124,14 @@ export class WorkspaceWatcher {
     // The file a save is written through before its rename: the save is
     // said of the file it writes, once.
     if (isWriteTemporary(filename)) return;
+    if (inCache(filename)) return;
     this.pendingPaths.add(filename);
     this.scheduleFlush();
   }
 
   /** Watch a folder and every folder under it that is not watched yet. */
   private watchTree(relDir: string): void {
-    if (this.stopped || this.folders.has(relDir)) return;
+    if (this.stopped || this.folders.has(relDir) || inCache(relDir)) return;
     const dir = path.join(this.root, relDir);
     let watch: fs.FSWatcher;
     let inode: number | null = null;
@@ -243,6 +252,7 @@ export class WorkspaceWatcher {
     }
     for (const entry of entries) {
       const rel = path.join(relDir, entry.name);
+      if (inCache(rel)) continue;
       this.changed(rel);
       if (entry.isDirectory()) this.pendingUnder(rel);
     }

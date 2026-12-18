@@ -352,6 +352,12 @@ export interface EpisodeRenderOptions extends BuildOptions {
    * output's name, the audit, current.json.
    */
   render?: (options: RenderTimelineOptions) => Promise<RenderResult>;
+  /**
+   * Cancels the render once the file is made: the defects' FFmpeg is ended,
+   * the file is removed and nothing moves. Neither renderTimeline nor
+   * @av/remotion-composer's audit takes a signal yet: they run to their end.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -442,7 +448,7 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
   }
   result = { ...result, path: outputPath };
   // Measured beside the audit, which reads the same file: what it finds is reported, and so is not finding out.
-  const measuring: Promise<RenderDefects> = measureDefects(outputPath).then(
+  const measuring: Promise<RenderDefects> = measureDefects(outputPath, options.signal ? { signal: options.signal } : {}).then(
     (found): RenderDefects => ({ measured: true, findings: defectFindings(found) }),
     (error: unknown): RenderDefects => ({ measured: false, error: error instanceof Error ? error.message : String(error) }),
   );
@@ -455,6 +461,11 @@ export async function renderEpisode(episodeDir: string, options: EpisodeRenderOp
     auditError = error instanceof Error ? error.message : String(error);
   }
   const defects = await measuring;
+  // Cancelled while it was read back: nothing of it is kept, and output/ is as it was.
+  if (options.signal?.aborted) {
+    rmSync(outputPath, { force: true });
+    throw new Error(`the render ${renderId} was cancelled`);
+  }
 
   // The exact text rendered: a later version is compared with it section by section.
   writeAtomically(join(outputDir, snapshot), decision.text);

@@ -57,6 +57,12 @@ export const ErrorCode = {
   UNSUPPORTED_MEDIA_TYPE: "UNSUPPORTED_MEDIA_TYPE",
   RANGE_NOT_SATISFIABLE: "RANGE_NOT_SATISFIABLE",
   TOO_MANY_REQUESTS: "TOO_MANY_REQUESTS",
+
+  // A file measured to be drawn small (#220)
+  /** FFmpeg or FFprobe is not on the gateway's machine. */
+  FFMPEG_UNAVAILABLE: "FFMPEG_UNAVAILABLE",
+  /** The measure ran past its time-out: it may be made when the machine is less busy. */
+  MEASURE_TIMEOUT: "MEASURE_TIMEOUT",
 } as const;
 
 export type ErrorCodeType = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -87,7 +93,7 @@ export interface ErrorAnswer {
 /** Codes that say "not now", not "not this": the same request may succeed later. */
 const RETRYABLE = new Set<string>([
   ErrorCode.GATEWAY_NOT_READY, ErrorCode.RUNTIME_UNREACHABLE, ErrorCode.RUNTIME_TIMEOUT,
-  ErrorCode.PI_DISCONNECTED, ErrorCode.PI_TIMEOUT, ErrorCode.ADAPTER_UNREACHABLE, ErrorCode.TOO_MANY_REQUESTS,
+  ErrorCode.PI_DISCONNECTED, ErrorCode.PI_TIMEOUT, ErrorCode.ADAPTER_UNREACHABLE, ErrorCode.TOO_MANY_REQUESTS, ErrorCode.MEASURE_TIMEOUT,
   "render-in-progress", "cut-busy",
 ]);
 

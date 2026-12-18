@@ -1,4 +1,4 @@
-export type AudioEditErrorCode = "bad-recipe" | "missing-source" | "bad-audio" | "ffmpeg-failed";
+export type AudioEditErrorCode = "bad-recipe" | "missing-source" | "bad-audio" | "ffmpeg-failed" | "cancelled";
 
 export class AudioEditError extends Error {
   constructor(readonly code: AudioEditErrorCode, message: string, readonly path?: string) {

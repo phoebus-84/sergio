@@ -479,7 +479,12 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   await extractStill(output, result.durationSeconds / 2, join(outputDir, `${renderId}.jpg`), { width: 640 }).catch(() => undefined);
 
   // The file is read back before it can become the unit's render: is it what the renderer says it made?
-  const audited = await auditCutRender(output, result, levelOf(ref), { range: options.range !== undefined });
+  const audited = await auditCutRender(output, result, levelOf(ref), { range: options.range !== undefined, ...(options.signal ? { signal: options.signal } : {}) });
+  // Cancelled while it was read back: like a render cancelled while it was made, it leaves nothing behind.
+  if (options.signal?.aborted) {
+    for (const made of [output, join(outputDir, `${renderId}.jpg`), ...(result.mix ? [result.mix] : [])]) rmSync(made, { force: true });
+    throw new FilmError("the render was cancelled", "cancelled");
+  }
 
   const createdAt = new Date().toISOString();
   const reportPath = join(outputDir, `${renderId}.report.json`);

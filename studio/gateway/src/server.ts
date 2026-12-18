@@ -15,6 +15,8 @@ import { registerReviewRoutes } from "./routes/reviews.js";
 import fastifyStatic from "@fastify/static";
 import fastifyMultipart from "@fastify/multipart";
 import { registerWorkspaceFileRoutes } from "./routes/workspace-files.js";
+import { registerMediaRoutes } from "./routes/media.js";
+import { MediaMeasures } from "./workspace/media-measures.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerBudgetRoutes } from "./routes/budget.js";
 import { registerFilmRoutes } from "./routes/films.js";
@@ -411,6 +413,9 @@ export async function createGateway(
   });
   registerChannelFileRoutes(app, libraryRoot);
   registerSeriesFileRoutes(app, libraryRoot);
+  // A file of a level measured to be drawn small, kept by its hash (#220, ADR-0081).
+  const measures = new MediaMeasures();
+  registerMediaRoutes(app, { root: libraryRoot, measures });
 
   // ── Workspace file API ───────────────────────────────────────────────────
   // One implementation per level: list, create, upload, move, delete. This is
@@ -485,6 +490,8 @@ export async function createGateway(
     },
     stop: async () => {
       productionWatch.close();
+      // A measure's FFmpeg does not outlive the gateway.
+      measures.stop();
       journalFeed.close();
       publisher.stop();
       // Shut down Pi sessions before the gateway goes away, or they outlive it
