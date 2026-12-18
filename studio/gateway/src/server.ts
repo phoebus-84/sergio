@@ -21,6 +21,8 @@ import { registerFilmRoutes } from "./routes/films.js";
 import { registerStyleRoutes } from "./routes/styles.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
+import { registerAgentRunRoutes } from "./routes/agent-run.js";
+import { RunChoiceFile, runChoiceFilePath } from "./rpc/run-choice.js";
 import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
 import * as path from "node:path";
 import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -198,6 +200,8 @@ export async function createGateway(
   refuseInsideLibrary(libraryRoot, [
     ...(config.token.preShared ? [] : [{ what: "token file", file: config.token.file }]),
     { what: "operator key file", file: operatorKeyFile },
+    // The agent's model and effort are the studio's, not the film's (ADR-0078): kept beside the operator key by default.
+    ...(config.agentChoiceFile ? [{ what: "agent choice file", file: config.agentChoiceFile }] : []),
   ]);
   const operatorKey = resolveOperatorKey(operatorKeyFile);
   const authMiddleware = createAuthMiddleware(token, operatorKey, config.token.allowDevToken);
@@ -264,6 +268,11 @@ export async function createGateway(
   // Each unit's session with the agent is kept in the unit's folder
   // (ADR-0064), fed from what the manager publishes, whether or not a client
   // is connected; each entry, once written, is said on the event stream.
+  // The model and effort the studio chose for the agent (ADR-0078), kept by
+  // the gateway beside its own files so that they survive a restart.
+  const runChoiceFile = new RunChoiceFile(runChoiceFilePath(config.agentChoiceFile, operatorKeyFile), (message) => app.log.warn(message));
+  piManager.runChoice?.choose(runChoiceFile.read(piManager.backend));
+
   const sessionRecord = new SessionRecord({
     root: libraryRoot,
     warn: (message) => app.log.warn(message),
@@ -414,6 +423,8 @@ export async function createGateway(
   });
   // A unit's session with the agent: read it, send a message, stop a turn.
   registerAgentSessionRoutes(app, { root: libraryRoot, manager: piManager, record: sessionRecord });
+  // What the agent can run, and the studio's choice of its model and effort.
+  registerAgentRunRoutes(app, { manager: piManager, file: runChoiceFile });
   registerOpenApiRoute(app);
 
   // ── Ready ────────────────────────────────────────────────────────────────

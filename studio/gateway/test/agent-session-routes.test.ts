@@ -322,6 +322,13 @@ function codexAgent(options: Partial<ConstructorParameters<typeof CodexSessionMa
   };
 }
 
+/** What GET / and the page say of the model and effort when nothing is chosen (ADR-0078). */
+const NOTHING_CHOSEN: Record<AgentBackend, Record<string, unknown>> = {
+  claude: { choice: { model: null, effort: null }, defaultModel: null, takesHold: "next-turn" },
+  pi: { choice: { model: null, effort: null }, defaultModel: null, takesHold: "next-session" },
+  codex: { choice: { model: null, effort: null }, defaultModel: null, takesHold: "next-turn" },
+};
+
 const AGENTS: Record<AgentBackend, () => Agent> = { claude: claudeAgent, pi: piAgent, codex: codexAgent };
 const LABELS: Record<AgentBackend, string> = { claude: "Claude", pi: "Pi", codex: "Codex" };
 
@@ -440,7 +447,7 @@ for (const backend of ["claude", "pi", "codex"] as const) describe(`a unit's ses
     const page = await read(running, EPISODE_UNIT);
     expect(page).toEqual({
       unit: { channel: CHANNEL, series: SERIES, episode: EPISODE, level: "episode" },
-      agent: { backend, label: agent.label, unavailable: null },
+      agent: { backend, label: agent.label, unavailable: null, ...NOTHING_CHOSEN[backend] },
       state: "none",
       session: null,
       entries: [],
@@ -451,7 +458,7 @@ for (const backend of ["claude", "pi", "codex"] as const) describe(`a unit's ses
   it("says on every unit's page that the agent takes messages, before anything is written (#213)", async () => {
     for (const unit of [EPISODE_UNIT, unitPath(FILM, "_", "_"), unitPath(FILM, SCENE, "_"), unitPath(FILM, SCENE, SHOT)]) {
       const page = await read(running, unit);
-      expect(page.agent, unit).toEqual({ backend, label: agent.label, unavailable: null });
+      expect(page.agent, unit).toEqual({ backend, label: agent.label, unavailable: null, ...NOTHING_CHOSEN[backend] });
     }
   });
 
@@ -968,7 +975,7 @@ describe("a unit's session with an agent the gateway cannot converse with", () =
 
   it("reads the record with no live session, and refuses the message and the stop in the page's words, starting nothing", async () => {
     const page = await read(running, EPISODE_UNIT);
-    expect(page.agent).toEqual({ backend: "claude", label: "Claude", unavailable: expect.stringMatching(/^This agent cannot take messages/) });
+    expect(page.agent).toEqual({ backend: "claude", label: "Claude", unavailable: expect.stringMatching(/^This agent cannot take messages/), ...NOTHING_CHOSEN.claude });
     expect(page.state).toBe("none");
     expect(page.session).toBeNull();
     expect(shape(page.entries)).toEqual(["person:Said yesterday."]);
@@ -1298,7 +1305,7 @@ describe("a unit's session with Codex, over its app-server", () => {
       const get = async (path: string) => (await fetch(base + path, { headers: { authorization: `Bearer ${token}` } })).json();
       const info = await get("/");
       expect(validateGatewayInfo(GATEWAY_INFO_ROUTES["GET /"], info)).toEqual([]);
-      expect(info.agent).toEqual({ backend: "codex", label: "Codex" });
+      expect(info.agent).toEqual({ backend: "codex", label: "Codex", ...NOTHING_CHOSEN.codex });
       let health = await get("/health");
       for (let i = 0; i < 400 && health.pi.status === "unknown"; i++) {
         await new Promise((resolve) => setTimeout(resolve, 10));

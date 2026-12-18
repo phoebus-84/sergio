@@ -1,0 +1,647 @@
+// ---------------------------------------------------------------------------
+// The model and effort of the gateway's agent, chosen without a restart
+// (#269, #270, ADR-0078)
+// ---------------------------------------------------------------------------
+// The gateway ran one model, read once from AVG_CLAUDE_MODEL, and no effort;
+// no answer named the model, listed the others, or let a person change it
+// without restarting the gateway, which ends every session. These run a real
+// gateway on a scratch library, each backend scripted: Claude given a
+// scripted query() with the SDK's control methods (setModel,
+// applyFlagSettings, supportedModels), Pi a scripted `pi --mode rpc`
+// (support/scripted-pi.mjs) and Codex a scripted `codex app-server`
+// (support/scripted-codex.mjs). No model is ever asked anything. Every answer
+// is held to the schema @studio/contracts has for it.
+
+import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ModelInfo, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { AGENT_SESSION_ROUTES, validateAgentSession } from "@studio/contracts/src/agent-session.mjs";
+import { GATEWAY_INFO_ROUTES, validateGatewayInfo, type GatewayInfoDefinition } from "@studio/contracts/src/gateway-info.mjs";
+import type { AgentSessionPage } from "@studio/contracts/bindings/ts/agent-session.ts";
+import { loadConfig } from "../src/config/index.js";
+import { resolveToken } from "../src/auth/index.js";
+import { createGateway, type GatewayInstance } from "../src/server.js";
+import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
+import { PiProcessManager } from "../src/rpc/process-manager.js";
+import { CodexSessionManager } from "../src/rpc/codex-manager.js";
+import type { AgentSessionManager } from "../src/rpc/agent-sessions.js";
+import { checkChoice, RunChoiceFile, RUN_CHOICE_FILE } from "../src/rpc/run-choice.js";
+import type { EventBus } from "../src/events/bus.js";
+
+const CHANNEL = "ch";
+const SERIES = "se";
+const EPISODE = "ep";
+const SLUG = `${CHANNEL}/${SERIES}/${EPISODE}`;
+const UNIT = `/api/channels/${CHANNEL}/series/${SERIES}/episodes/${EPISODE}/agent`;
+const SESSION_ROUTE = "GET /api/channels/:channel/series/:series/episodes/:episode/agent/session";
+
+const savedRoot = process.env.AVG_LIBRARY_ROOT;
+beforeAll(() => {
+  delete process.env.AVG_LIBRARY_ROOT;
+  vi.stubEnv("FAL_KEY", "");
+});
+afterAll(() => {
+  if (savedRoot !== undefined) process.env.AVG_LIBRARY_ROOT = savedRoot;
+  vi.unstubAllEnvs();
+});
+
+function library(): string {
+  const root = mkdtempSync(join(tmpdir(), "agent-choice-library-"));
+  mkdirSync(join(root, CHANNEL, "series", SERIES, "episodes", EPISODE, "journal"), { recursive: true });
+  return root;
+}
+
+const tick = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(ready: () => boolean, what: string): Promise<void> {
+  for (let i = 0; i < 500; i++) {
+    if (ready()) return;
+    await tick();
+  }
+  throw new Error(`${what} never came`);
+}
+
+// ── A gateway ───────────────────────────────────────────────────────────────
+
+interface Running {
+  gateway: GatewayInstance;
+  keys: string;
+  request(path: string, init?: { method?: string; body?: unknown }): Promise<{ status: number; body: any }>;
+  stop(): Promise<void>;
+}
+
+const open: Running[] = [];
+afterEach(async () => {
+  for (const running of open.splice(0)) await running.stop();
+});
+
+async function gatewayOver(root: string, make: (libraryRoot: string, bus: EventBus) => AgentSessionManager, keys = mkdtempSync(join(tmpdir(), "agent-choice-keys-"))): Promise<Running> {
+  const config = loadConfig();
+  config.port = 0;
+  config.host = "127.0.0.1";
+  config.token.file = join(keys, "token");
+  config.operatorKey.file = join(keys, "operator-key");
+  config.libraryRoots = [root];
+  config.logging.level = "error";
+  const token = resolveToken(config.token);
+  const gateway = await createGateway(config, token, undefined, { agent: ({ libraryRoot, bus }) => make(libraryRoot, bus) });
+  const base = await gateway.start();
+  const request = async (path: string, init: { method?: string; body?: unknown } = {}) => {
+    const response = await fetch(base + path, {
+      method: init.method ?? "GET",
+      headers: { authorization: `Bearer ${token}`, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
+      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
+  };
+  const running: Running = { gateway, keys, request, stop: () => gateway.stop() };
+  open.push(running);
+  return running;
+}
+
+/** The answer of a route of gateway-info, held to its schema. */
+function holds(definition: GatewayInfoDefinition, body: unknown): void {
+  expect(validateGatewayInfo(definition, body), JSON.stringify(body)).toEqual([]);
+}
+
+function refused(answer: { status: number; body: unknown }, status: number, code: string): void {
+  expect(answer.status, JSON.stringify(answer.body)).toBe(status);
+  holds("AgentChoiceError", answer.body);
+  expect((answer.body as { error: string }).error).toBe(code);
+}
+
+async function choose(running: Running, choice: { model: string | null; effort: string | null }) {
+  const answer = await running.request("/api/agent/choice", { method: "PUT", body: choice });
+  if (answer.status === 200) holds(GATEWAY_INFO_ROUTES["PUT /api/agent/choice"] as GatewayInfoDefinition, answer.body);
+  return answer;
+}
+
+async function models(running: Running) {
+  const answer = await running.request("/api/agent/models");
+  expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+  holds(GATEWAY_INFO_ROUTES["GET /api/agent/models"] as GatewayInfoDefinition, answer.body);
+  return answer.body;
+}
+
+async function info(running: Running) {
+  const answer = await running.request("/");
+  holds("GatewayInfo", answer.body);
+  return answer.body;
+}
+
+async function page(running: Running): Promise<AgentSessionPage> {
+  const answer = await running.request(`${UNIT}/session`);
+  expect(answer.status).toBe(200);
+  expect(validateAgentSession(AGENT_SESSION_ROUTES[SESSION_ROUTE] as "AgentSessionPage", answer.body), JSON.stringify(answer.body)).toEqual([]);
+  return answer.body as AgentSessionPage;
+}
+
+/** Waits until the unit's session says `state`. */
+async function until(running: Running, state: AgentSessionPage["state"]): Promise<AgentSessionPage> {
+  for (let i = 0; i < 500; i++) {
+    const read = await page(running);
+    if (read.state === state) return read;
+    await tick();
+  }
+  throw new Error(`the session never became ${state}`);
+}
+
+async function say(running: Running, text: string) {
+  const answer = await running.request(`${UNIT}/messages`, { method: "POST", body: { text } });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(202);
+}
+
+// ── Claude, with a scripted query() ─────────────────────────────────────────
+
+const CLAUDE_MODELS: ModelInfo[] = [
+  { value: "default", displayName: "Default (recommended)", description: "Opus 5.5", resolvedModel: "claude-opus-5-5", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "sonnet", displayName: "Sonnet", description: "Sonnet 5", resolvedModel: "claude-sonnet-5", supportsEffort: true, supportedEffortLevels: ["low", "medium", "high"] },
+  { value: "haiku", displayName: "Haiku", description: "Haiku 5", resolvedModel: "claude-haiku-5" },
+];
+
+interface ClaudeRun {
+  options: Record<string, unknown>;
+  /** Each turn's words, with the model and effort the session had when it read them. */
+  received: Array<{ text: string; model: string; effort: string | null }>;
+  /** The control requests that change what it runs, in order. */
+  calls: string[];
+  /** How many times it was asked its models. */
+  asked: number;
+  aborted(): boolean;
+}
+
+/**
+ * A query() that answers each message with a word and a result, held before
+ * its end while `hold`. It says its model in its init (and its effort, when
+ * `saysEffort`) and in each reply, as the SDK does; setModel and
+ * applyFlagSettings change what the next message is answered with.
+ */
+function scriptedClaude(saysEffort = false) {
+  const runs: ClaudeRun[] = [];
+  let gate: (() => void) | null = null;
+  const script = {
+    runs,
+    hold: false,
+    get held() { return gate !== null; },
+    release() { gate?.(); },
+    modelsAsked: 0,
+    /** The units' sessions: the queries started with Sergio's tools, not those started only to list the models. */
+    get sessions() { return runs.filter((run) => (run.options.mcpServers as Record<string, unknown> | undefined)?.pva !== undefined); },
+    fn: (({ prompt, options }) => {
+      const abort = (options as { abortController?: AbortController }).abortController;
+      // An organization's limit: max runs as high, silently, as the SDK says it may.
+      const limited = (level: string | null) => (level === "max" ? "high" : level);
+      const state = { model: String(options?.model ?? "claude-opus-5-5"), effort: limited((options?.effort as string | undefined) ?? null) };
+      const run: ClaudeRun = { options: options as Record<string, unknown>, received: [], calls: [], asked: 0, aborted: () => abort?.signal.aborted === true };
+      runs.push(run);
+      const init = () => ({ type: "system", subtype: "init", session_id: `cs-${runs.length}`, model: state.model, tools: [], mcp_servers: [{ name: "pva", status: "connected" }], ...(saysEffort ? { effort: state.effort } : {}) }) as unknown as SDKMessage;
+      async function* messages(): AsyncGenerator<SDKMessage> {
+        yield init();
+        for await (const message of prompt as AsyncIterable<SDKUserMessage>) {
+          run.received.push({ text: message.message.content as string, model: state.model, effort: state.effort });
+          if (saysEffort) yield init();
+          yield { type: "assistant", parent_tool_use_id: null, message: { model: state.model, content: [{ type: "text", text: "On it." }] } } as unknown as SDKMessage;
+          if (script.hold) await new Promise<void>((resolve) => { gate = () => { gate = null; resolve(); }; });
+          yield { type: "result", subtype: "success", is_error: false, result: "done", total_cost_usd: 0.01, num_turns: 1 } as unknown as SDKMessage;
+        }
+      }
+      return Object.assign(messages(), {
+        interrupt: vi.fn(async () => undefined),
+        setModel: async (model?: string) => {
+          run.calls.push(`setModel:${model ?? "(default)"}`);
+          state.model = model ?? "claude-opus-5-5";
+        },
+        applyFlagSettings: async (settings: { effortLevel?: string | null }) => {
+          run.calls.push(`effortLevel:${settings.effortLevel ?? "(default)"}`);
+          state.effort = limited(settings.effortLevel ?? null);
+        },
+        supportedModels: async () => {
+          script.modelsAsked += 1;
+          run.asked += 1;
+          return CLAUDE_MODELS;
+        },
+      });
+    }) as QueryFn,
+  };
+  return script;
+}
+
+function claude(script = scriptedClaude(), env: NodeJS.ProcessEnv = { PATH: "/usr/bin" }) {
+  return (libraryRoot: string, bus: EventBus) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: script.fn, env });
+}
+
+describe("the choice of the Claude agent's model and effort", () => {
+  it("is nothing at first: GET / and the page say no choice, AVG_CLAUDE_MODEL as the default, and that a change takes hold at the next turn", async () => {
+    const running = await gatewayOver(library(), claude(scriptedClaude(), { PATH: "/usr/bin", AVG_CLAUDE_MODEL: "claude-sonnet-5" }));
+    expect((await info(running)).agent).toEqual({ backend: "claude", label: "Claude", choice: { model: null, effort: null }, defaultModel: "claude-sonnet-5", takesHold: "next-turn" });
+    expect((await page(running)).agent).toMatchObject({ choice: { model: null, effort: null }, defaultModel: "claude-sonnet-5", takesHold: "next-turn" });
+  });
+
+  it("lists what Claude can run from the SDK, each model with the levels it takes, asked of a query that is sent no message and closed", async () => {
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script));
+    const list = await models(running);
+    expect(list).toMatchObject({ backend: "claude", known: true });
+    expect(list.models).toEqual([
+      { id: "default", label: "Default (recommended)", description: "Opus 5.5", resolvesTo: "claude-opus-5-5", isDefault: true, takesEffort: true, efforts: ["low", "medium", "high", "xhigh", "max"] },
+      { id: "sonnet", label: "Sonnet", description: "Sonnet 5", resolvesTo: "claude-sonnet-5", isDefault: false, takesEffort: true, efforts: ["low", "medium", "high"] },
+      { id: "haiku", label: "Haiku", description: "Haiku 5", resolvesTo: "claude-haiku-5", isDefault: false, takesEffort: false, efforts: [] },
+    ]);
+    // Asked of a query of its own, started with no message: no turn, no session kept, no tools.
+    expect(script.runs).toHaveLength(1);
+    expect(script.runs[0]!.received).toEqual([]);
+    expect(script.runs[0]!.options).toMatchObject({ persistSession: false, mcpServers: {}, allowedTools: [] });
+    await waitFor(() => script.runs[0]!.aborted(), "the question's query closed");
+    // Kept: asked again, it is not asked of the SDK again.
+    await models(running);
+    expect(script.modelsAsked).toBe(1);
+  });
+
+  it("asks a live session, when there is one, rather than starting a query for the question", async () => {
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script));
+    await say(running, "Hello.");
+    await waitFor(() => script.runs[0]?.received.length === 1, "the turn");
+    await models(running);
+    expect(script.runs).toHaveLength(1);
+    expect(script.runs[0]!.asked).toBe(1);
+  });
+
+  it("starts a session with the chosen model and effort, and keeps the choice beside the gateway's own files, not in the library", async () => {
+    const script = scriptedClaude();
+    const root = library();
+    const running = await gatewayOver(root, claude(script, { PATH: "/usr/bin", AVG_CLAUDE_MODEL: "claude-haiku-5" }));
+    const answer = await choose(running, { model: "sonnet", effort: "high" });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({ backend: "claude", choice: { model: "sonnet", effort: "high" }, defaultModel: "claude-haiku-5", takesHold: "next-turn", checked: true });
+    await say(running, "Hello.");
+    await waitFor(() => script.sessions.at(-1)?.received.length === 1, "the turn");
+    const session = script.sessions.at(-1)!;
+    expect(session.options).toMatchObject({ model: "sonnet", effort: "high" });
+    const file = join(running.keys, RUN_CHOICE_FILE);
+    expect(JSON.parse(readFileSync(file, "utf-8"))).toEqual({ choices: { claude: { model: "sonnet", effort: "high" } } });
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(existsSync(join(root, RUN_CHOICE_FILE))).toBe(false);
+  });
+
+  it("runs AVG_CLAUDE_MODEL and no effort when nothing is chosen, as before", async () => {
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script, { PATH: "/usr/bin", AVG_CLAUDE_MODEL: "claude-haiku-5" }));
+    await say(running, "Hello.");
+    await waitFor(() => script.sessions[0]?.received.length === 1, "the turn");
+    expect(script.sessions[0]!.options.model).toBe("claude-haiku-5");
+    expect(script.sessions[0]!.options).not.toHaveProperty("effort");
+  });
+
+  it("keeps the choice across a restart of the gateway", async () => {
+    const root = library();
+    const first = await gatewayOver(root, claude());
+    expect((await choose(first, { model: "default", effort: "xhigh" })).status).toBe(200);
+    await first.stop();
+    open.splice(open.indexOf(first), 1);
+    const script = scriptedClaude();
+    const second = await gatewayOver(root, claude(script), first.keys);
+    expect((await info(second)).agent.choice).toEqual({ model: "default", effort: "xhigh" });
+    await say(second, "Hello.");
+    await waitFor(() => script.sessions.at(-1)?.received.length === 1, "the turn");
+    expect(script.sessions.at(-1)!.options).toMatchObject({ model: "default", effort: "xhigh" });
+  });
+
+  it("refuses a model Claude does not offer, and a level the model does not take, with a code and a sentence, keeping nothing", async () => {
+    const running = await gatewayOver(library(), claude());
+    const model = await choose(running, { model: "gpt-6", effort: null });
+    refused(model, 422, "MODEL_NOT_OFFERED");
+    expect(model.body.message).toBe('Claude cannot run the model "gpt-6": it offers default, sonnet, haiku.');
+    const level = await choose(running, { model: "sonnet", effort: "max" });
+    refused(level, 422, "EFFORT_NOT_OFFERED");
+    expect(level.body.message).toBe('Claude\'s model "sonnet" does not take the level "max": it takes low, medium, high.');
+    refused(await choose(running, { model: "haiku", effort: "low" }), 422, "EFFORT_NOT_OFFERED");
+    // A level without a model is held to the default model's levels.
+    refused(await choose(running, { model: null, effort: "ultra" }), 422, "EFFORT_NOT_OFFERED");
+    expect((await info(running)).agent.choice).toEqual({ model: null, effort: null });
+    expect(existsSync(join(running.keys, RUN_CHOICE_FILE))).toBe(false);
+  });
+
+  it("takes a model by the id an alias stands for, and a level without a model by the default model's levels", async () => {
+    const running = await gatewayOver(library(), claude());
+    expect((await choose(running, { model: "claude-sonnet-5", effort: "low" })).status).toBe(200);
+    expect((await choose(running, { model: null, effort: "max" })).status).toBe(200);
+  });
+
+  it("refuses a body that is not a choice, 400, keeping nothing", async () => {
+    const running = await gatewayOver(library(), claude());
+    refused(await running.request("/api/agent/choice", { method: "PUT", body: { model: "opus" } }), 400, "BAD_REQUEST");
+    refused(await running.request("/api/agent/choice", { method: "PUT", body: { model: "a b", effort: null } }), 400, "BAD_REQUEST");
+    refused(await running.request("/api/agent/choice", { method: "PUT", body: { model: null, effort: null, unit: SLUG } }), 400, "BAD_REQUEST");
+  });
+
+  it("names, on the unit's page, the model the live session said it runs and that it runs the present choice", async () => {
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script));
+    await say(running, "Hello.");
+    await waitFor(() => script.sessions[0]?.received.length === 1, "the turn");
+    const read = await until(running, "idle");
+    expect(script.sessions[0]!.calls).toEqual([]);
+    expect(read.session?.runs).toEqual({ model: "claude-opus-5-5", effort: null, choice: "held" });
+  });
+
+  it("gives a live session a change at its next turn, before the message, and says so in between", async () => {
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script));
+    await say(running, "First.");
+    await waitFor(() => script.sessions[0]?.received.length === 1, "the first turn");
+    await until(running, "idle");
+    expect((await choose(running, { model: "sonnet", effort: "medium" })).status).toBe(200);
+    expect((await page(running)).session?.runs?.choice).toBe("next-turn");
+    await say(running, "Second.");
+    await waitFor(() => script.sessions[0]!.received.length === 2, "the second turn");
+    expect(script.sessions).toHaveLength(1);
+    expect(script.sessions[0]!.calls).toEqual(["setModel:sonnet", "effortLevel:medium"]);
+    expect(script.sessions[0]!.received[1]).toMatchObject({ text: expect.stringContaining("Second."), model: "sonnet", effort: "medium" });
+    const read = await until(running, "idle");
+    expect(read.session?.runs).toMatchObject({ model: "sonnet", choice: "held" });
+  });
+
+  it("never changes the model in the middle of a turn: a change made while one runs is given once it has ended", async () => {
+    const script = scriptedClaude();
+    script.hold = true;
+    const running = await gatewayOver(library(), claude(script));
+    await say(running, "First.");
+    await waitFor(() => script.held, "the held turn");
+    expect((await choose(running, { model: "haiku", effort: null })).status).toBe(200);
+    await tick(50);
+    expect(script.sessions[0]!.calls).toEqual([]);
+    expect((await page(running)).session?.runs?.choice).toBe("next-turn");
+    script.hold = false;
+    script.release();
+    await waitFor(() => script.sessions[0]!.calls.length === 2, "the change given after the turn");
+    expect(script.sessions[0]!.calls).toEqual(["setModel:haiku", "effortLevel:(default)"]);
+  });
+
+  it("clears the choice: a live session goes back to AVG_CLAUDE_MODEL and its model's default effort, and the next session starts with them", async () => {
+    const script = scriptedClaude();
+    const running = await gatewayOver(library(), claude(script, { PATH: "/usr/bin", AVG_CLAUDE_MODEL: "claude-haiku-5" }));
+    expect((await choose(running, { model: "sonnet", effort: "low" })).status).toBe(200);
+    await say(running, "First.");
+    await waitFor(() => script.sessions[0]?.received.length === 1, "the first turn");
+    await until(running, "idle");
+    const cleared = await choose(running, { model: null, effort: null });
+    expect(cleared.body).toMatchObject({ choice: { model: null, effort: null }, defaultModel: "claude-haiku-5" });
+    await say(running, "Second.");
+    await waitFor(() => script.sessions[0]!.received.length === 2, "the second turn");
+    expect(script.sessions[0]!.calls).toEqual(["setModel:claude-haiku-5", "effortLevel:(default)"]);
+    await running.request("/api/pi/stop", { method: "POST", body: { episode: SLUG } });
+    await say(running, "Third.");
+    await waitFor(() => script.sessions.length === 2 && script.sessions[1]!.received.length === 1, "a new session");
+    expect(script.sessions[1]!.options.model).toBe("claude-haiku-5");
+    expect(script.sessions[1]!.options).not.toHaveProperty("effort");
+  });
+
+  it("names the level the session says it runs, which the SDK may have lowered", async () => {
+    const script = scriptedClaude(true);
+    const running = await gatewayOver(library(), claude(script));
+    expect((await choose(running, { model: "default", effort: "max" })).status).toBe(200);
+    await say(running, "First.");
+    await waitFor(() => script.sessions[0]?.received.length === 1, "the first turn");
+    expect(script.sessions[0]!.options).toMatchObject({ model: "default", effort: "max" });
+    // The scripted SDK runs max no higher than high, as an organization's limit would, and says so in its init.
+    const read = await until(running, "idle");
+    expect(read.agent.choice).toEqual({ model: "default", effort: "max" });
+    expect(read.session?.runs).toEqual({ model: "default", effort: "high", choice: "held" });
+  });
+});
+
+describe("a choice that cannot be held to a list", () => {
+  it("is kept unchecked, and the answer says why", async () => {
+    const script = scriptedClaude();
+    const fn: QueryFn = (params) => Object.assign(script.fn(params), { supportedModels: async () => { throw new Error("Claude Code is not logged in"); } });
+    const running = await gatewayOver(library(), (libraryRoot, bus) => new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: fn, env: { PATH: "/usr/bin" } }));
+    const list = await models(running);
+    expect(list).toMatchObject({ known: false, models: [], reason: expect.stringContaining("Claude Code is not logged in") });
+    const answer = await choose(running, { model: "claude-future-9", effort: "high" });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({ checked: false, unchecked: expect.stringContaining("Claude Code is not logged in") });
+  });
+});
+
+describe("an agent whose model cannot be chosen", () => {
+  it("is refused 503 AGENT_NOT_CHOOSABLE, and GET / names it without a choice", async () => {
+    const running = await gatewayOver(library(), (libraryRoot, bus) => {
+      const manager = new ClaudeSessionManager({ libraryRoot, bus, repoRoot: "/repo", queryFn: scriptedClaude().fn, env: { PATH: "/usr/bin" } });
+      Object.defineProperty(manager, "runChoice", { value: undefined });
+      return manager;
+    });
+    refused(await choose(running, { model: null, effort: null }), 503, "AGENT_NOT_CHOOSABLE");
+    refused(await running.request("/api/agent/models"), 503, "AGENT_NOT_CHOOSABLE");
+    expect((await info(running)).agent).toEqual({ backend: "claude", label: "Claude" });
+  });
+});
+
+describe("checkChoice", () => {
+  const list = [
+    { id: "a", label: "A", isDefault: true, takesEffort: true, efforts: ["low", "high"] },
+    { id: "b", label: "B", isDefault: false, takesEffort: false, efforts: [] },
+  ];
+  it("holds a model offered, and a level of the model chosen or, with none, of the default", () => {
+    expect(checkChoice("X", { model: "a", effort: "low" }, list, null)).toBeNull();
+    expect(checkChoice("X", { model: null, effort: "high" }, list, null)).toBeNull();
+    expect(checkChoice("X", { model: null, effort: null }, list, null)).toBeNull();
+  });
+  it("says it cannot hold a level when the default the gateway names is not in the list", () => {
+    expect(checkChoice("X", { model: null, effort: "low" }, list, "c")).toEqual({ unchecked: expect.stringContaining('"c"') });
+  });
+});
+
+describe("the file the choice is kept in", () => {
+  it("keeps each backend's choice, and reads a file it cannot use as nothing chosen, saying so", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agent-choice-file-"));
+    const warned: string[] = [];
+    const file = new RunChoiceFile(join(dir, "sub", RUN_CHOICE_FILE), (message) => warned.push(message));
+    expect(file.read("claude")).toEqual({ model: null, effort: null });
+    file.write("claude", { model: "opus", effort: null });
+    file.write("codex", { model: "gpt-6.2-sol", effort: "high" });
+    expect(file.read("claude")).toEqual({ model: "opus", effort: null });
+    expect(file.read("codex")).toEqual({ model: "gpt-6.2-sol", effort: "high" });
+    writeFileSync(file.path, "{ not json");
+    expect(file.read("claude")).toEqual({ model: null, effort: null });
+    expect(warned).toHaveLength(1);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+// ── Pi, over its RPC (scripted) ─────────────────────────────────────────────
+
+const SCRIPTED_PI = join(dirname(fileURLToPath(import.meta.url)), "support", "scripted-pi.mjs");
+
+function scriptedPi() {
+  const dir = mkdtempSync(join(tmpdir(), "agent-choice-pi-"));
+  const command = join(dir, "pi");
+  writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${SCRIPTED_PI}" "${dir}" "$@"\n`, { mode: 0o755 });
+  const lines = (name: string) => existsSync(join(dir, name))
+    ? readFileSync(join(dir, name), "utf-8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as any)
+    : [];
+  return {
+    dir,
+    lines,
+    make: (libraryRoot: string, bus: EventBus) => new PiProcessManager({ libraryRoot, bus, piCommand: command, agentExtension: "" }),
+  };
+}
+
+async function piChosen(running: Running): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if ((await running.request("/health")).body.pi.status !== "unknown") return;
+    await tick();
+  }
+  throw new Error("the gateway never chose its Pi");
+}
+
+describe("the choice of Pi's model and thinking level", () => {
+  it("lists Pi's models from a Pi started only for the question, with no session, extension or prompt, each with the levels Pi gives it", async () => {
+    const pi = scriptedPi();
+    const running = await gatewayOver(library(), pi.make);
+    await piChosen(running);
+    const list = await models(running);
+    expect(list).toMatchObject({ backend: "pi", known: true });
+    expect(list.models).toEqual([
+      { id: "anthropic/claude-opus-5-5", label: "Claude Opus 5.5", isDefault: true, takesEffort: true, efforts: ["off", "minimal", "low", "medium", "high", "xhigh"] },
+      { id: "openai/gpt-6.2-sol", label: "GPT-6.2-Sol", isDefault: false, takesEffort: true, efforts: ["off", "minimal", "low", "medium", "high"] },
+      { id: "local/tiny", label: "Tiny", isDefault: false, takesEffort: false, efforts: [] },
+    ]);
+    const asked = pi.lines("argv.jsonl");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toEqual(expect.arrayContaining(["--mode", "rpc", "--no-session", "--no-extensions", "--no-skills", "--offline"]));
+    expect(pi.lines("commands.jsonl").map((command) => command.type)).toEqual(["get_state", "get_available_models"]);
+    expect(pi.lines("received.jsonl")).toEqual([]);
+  });
+
+  it("starts the next session with the chosen model and level on Pi's command line, and says a live one keeps its own until then", async () => {
+    const pi = scriptedPi();
+    const running = await gatewayOver(library(), pi.make);
+    await piChosen(running);
+    expect((await info(running)).agent).toMatchObject({ takesHold: "next-session", defaultModel: null });
+    await say(running, "First.");
+    await waitFor(() => pi.lines("received.jsonl").length === 1, "the first turn");
+    expect((await until(running, "idle")).session?.runs).toEqual({ model: "anthropic/claude-opus-5-5", effort: "medium", choice: "held" });
+    const answer = await choose(running, { model: "openai/gpt-6.2-sol", effort: "high" });
+    expect(answer.body).toMatchObject({ takesHold: "next-session", checked: true });
+    expect((await page(running)).session?.runs?.choice).toBe("next-session");
+    // Nothing is sent to the live Pi: its set_model would rewrite the operator's own Pi settings.
+    expect(pi.lines("commands.jsonl").some((command) => command.type === "set_model" || command.type === "set_thinking_level")).toBe(false);
+    await running.request("/api/pi/stop", { method: "POST", body: { episode: SLUG } });
+    await say(running, "Second.");
+    await waitFor(() => pi.lines("received.jsonl").length === 2, "the second turn");
+    const session = pi.lines("argv.jsonl").filter((argv: string[]) => argv.includes("--session-id")).at(-1) as string[];
+    expect(session.slice(session.indexOf("--model"), session.indexOf("--model") + 2)).toEqual(["--model", "openai/gpt-6.2-sol"]);
+    expect(session.slice(session.indexOf("--thinking"), session.indexOf("--thinking") + 2)).toEqual(["--thinking", "high"]);
+    expect((await page(running)).session?.runs).toEqual({ model: "openai/gpt-6.2-sol", effort: "high", choice: "held" });
+  });
+
+  it("refuses a level Pi does not give the model", async () => {
+    const pi = scriptedPi();
+    const running = await gatewayOver(library(), pi.make);
+    await piChosen(running);
+    refused(await choose(running, { model: "openai/gpt-6.2-sol", effort: "xhigh" }), 422, "EFFORT_NOT_OFFERED");
+    refused(await choose(running, { model: "anthropic/nothing", effort: null }), 422, "MODEL_NOT_OFFERED");
+  });
+});
+
+// ── Codex, over its app-server (scripted) ───────────────────────────────────
+
+const SCRIPTED_CODEX = join(dirname(fileURLToPath(import.meta.url)), "support", "scripted-codex.mjs");
+
+function scriptedCodex() {
+  const dir = mkdtempSync(join(tmpdir(), "agent-choice-codex-"));
+  const command = join(dir, "codex");
+  writeFileSync(command, `#!/bin/sh\nexec "${process.execPath}" "${SCRIPTED_CODEX}" "${dir}" "$@"\n`, { mode: 0o755 });
+  const lines = (name: string) => existsSync(join(dir, name))
+    ? readFileSync(join(dir, name), "utf-8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as any)
+    : [];
+  return {
+    dir,
+    lines,
+    requests: (method: string) => lines("requests.jsonl").filter((request) => request.method === method).map((request) => request.params),
+    make: (libraryRoot: string, bus: EventBus) => new CodexSessionManager({ libraryRoot, bus, codexCommand: command, repoRoot: "/repo", env: { PATH: process.env.PATH ?? "", HOME: dir } }),
+  };
+}
+
+describe("the choice of Codex's model and effort", () => {
+  it("lists Codex's models from `model/list`, asked of an app-server that starts no thread, with each model's levels and its default", async () => {
+    const codex = scriptedCodex();
+    const running = await gatewayOver(library(), codex.make);
+    const list = await models(running);
+    expect(list).toMatchObject({ backend: "codex", known: true });
+    expect(list.models).toEqual([
+      { id: "gpt-6.3-astra", label: "GPT-6.3-Astra", description: "Our most capable model.", isDefault: true, takesEffort: true, efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "low" },
+      { id: "gpt-6.2-sol", label: "GPT-6.2-Sol", description: "Fast.", isDefault: false, takesEffort: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+    ]);
+    expect(codex.requests("thread/start")).toEqual([]);
+    expect(codex.requests("turn/start")).toEqual([]);
+  });
+
+  it("starts the thread with the chosen model and gives each turn the chosen model and effort; a change is given at the next turn, never into a running one", async () => {
+    const codex = scriptedCodex();
+    const running = await gatewayOver(library(), codex.make);
+    expect((await choose(running, { model: "gpt-6.2-sol", effort: "high" })).body).toMatchObject({ takesHold: "next-turn", checked: true });
+    await say(running, "First.");
+    await waitFor(() => codex.lines("received.jsonl").length === 1, "the first turn");
+    expect(codex.requests("thread/start")[0]).toMatchObject({ model: "gpt-6.2-sol" });
+    expect(codex.requests("turn/start")[0]).toMatchObject({ model: "gpt-6.2-sol", effort: "high" });
+    expect((await until(running, "idle")).session?.runs).toEqual({ model: "gpt-6.2-sol", effort: "high", choice: "held" });
+
+    expect((await choose(running, { model: "gpt-6.3-astra", effort: "xhigh" })).status).toBe(200);
+    expect((await page(running)).session?.runs?.choice).toBe("next-turn");
+    await say(running, "Second.");
+    await waitFor(() => codex.lines("received.jsonl").length === 2, "the second turn");
+    expect(codex.requests("turn/start")[1]).toMatchObject({ model: "gpt-6.3-astra", effort: "xhigh" });
+    expect((await until(running, "idle")).session?.runs).toEqual({ model: "gpt-6.3-astra", effort: "xhigh", choice: "held" });
+  }, 30_000);
+
+  it("gives a live thread back the model and effort it started with when the choice is cleared", async () => {
+    const codex = scriptedCodex();
+    const running = await gatewayOver(library(), codex.make);
+    await say(running, "First.");
+    await waitFor(() => codex.lines("received.jsonl").length === 1, "the first turn");
+    await until(running, "idle");
+    expect(codex.requests("turn/start")[0]).not.toHaveProperty("model");
+    expect((await choose(running, { model: "gpt-6.2-sol", effort: "low" })).status).toBe(200);
+    await say(running, "Second.");
+    await waitFor(() => codex.lines("received.jsonl").length === 2, "the second turn");
+    await until(running, "idle");
+    expect((await choose(running, { model: null, effort: null })).status).toBe(200);
+    await say(running, "Third.");
+    await waitFor(() => codex.lines("received.jsonl").length === 3, "the third turn");
+    // The thread's own, as thread/start said them.
+    expect(codex.requests("turn/start")[2]).toMatchObject({ model: "scripted", effort: "medium" });
+    expect((await until(running, "idle")).session?.runs).toEqual({ model: "scripted", effort: "medium", choice: "held" });
+  }, 30_000);
+
+  it("gives a message sent while a turn runs no change: it is steered into that turn, and the change waits for the next turn/start", async () => {
+    const codex = scriptedCodex();
+    const running = await gatewayOver(library(), codex.make);
+    writeFileSync(join(codex.dir, "hold"), "");
+    await say(running, "First.");
+    await waitFor(() => existsSync(join(codex.dir, "holding")), "the held turn");
+    expect((await choose(running, { model: "gpt-6.2-sol", effort: "low" })).status).toBe(200);
+    await say(running, "Into the turn.");
+    await waitFor(() => codex.requests("turn/steer").length === 1, "the steer");
+    expect(codex.requests("turn/steer")[0]).not.toHaveProperty("model");
+    expect(codex.requests("turn/steer")[0]).not.toHaveProperty("effort");
+    expect((await page(running)).session?.runs?.choice).toBe("next-turn");
+    rmSync(join(codex.dir, "hold"), { force: true });
+    writeFileSync(join(codex.dir, "release"), "");
+    await until(running, "idle");
+    await say(running, "Next.");
+    await waitFor(() => codex.requests("turn/start").length === 2, "the next turn");
+    expect(codex.requests("turn/start")[1]).toMatchObject({ model: "gpt-6.2-sol", effort: "low" });
+  }, 30_000);
+
+  it("refuses a level the model does not take", async () => {
+    const codex = scriptedCodex();
+    const running = await gatewayOver(library(), codex.make);
+    refused(await choose(running, { model: "gpt-6.2-sol", effort: "xhigh" }), 422, "EFFORT_NOT_OFFERED");
+  });
+});

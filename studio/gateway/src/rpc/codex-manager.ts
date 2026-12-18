@@ -42,6 +42,7 @@ import { boundWords, MAX_LINE_BYTES, unreadWords } from "./lines.js";
 import { OneAtATime } from "./one-at-a-time.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 import { turnContext, turnFor } from "./turns.js";
+import { modelNamed, RunChoiceKeeper, type AgentModel, type ModelsSaid, type SessionRuns } from "./run-choice.js";
 
 export interface CodexManagerOptions {
   /** The library the gateway serves. */
@@ -238,6 +239,47 @@ function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
+// ── Models ──────────────────────────────────────────────────────────────────
+
+/** How many pages of `model/list` are read at most. */
+const MODEL_PAGES = 20;
+
+/** A model of Codex's (`model/list`'s Model) in the words of GET /api/agent/models; null for one hidden from the picker. */
+export function codexModel(model: unknown): AgentModel | null {
+  const it = record(model);
+  const id = str(it?.id) ?? str(it?.model);
+  if (!it || !id || it.hidden === true) return null;
+  const efforts = Array.isArray(it.supportedReasoningEfforts)
+    ? (it.supportedReasoningEfforts as unknown[]).map((option) => str(record(option)?.reasoningEffort)).filter((level): level is string => level !== null)
+    : [];
+  return {
+    id,
+    label: str(it.displayName) ?? id,
+    ...(str(it.description) ? { description: str(it.description)! } : {}),
+    isDefault: it.isDefault === true,
+    takesEffort: efforts.length > 0,
+    efforts,
+    ...(str(it.defaultReasoningEffort) ? { defaultEffort: str(it.defaultReasoningEffort) } : {}),
+  };
+}
+
+/** Every page of Codex's `model/list`. */
+async function listModels(client: CodexClient): Promise<AgentModel[]> {
+  const models: AgentModel[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < MODEL_PAGES; page++) {
+    const answer = record(await client.request("model/list", { ...(cursor ? { cursor } : {}) }, { timeoutMs: START_TIMEOUT_MS }));
+    if (!Array.isArray(answer?.data)) throw new Error("Codex answered model/list without a list of models.");
+    for (const model of answer.data) {
+      const said = codexModel(model);
+      if (said) models.push(said);
+    }
+    cursor = str(answer.nextCursor);
+    if (!cursor) break;
+  }
+  return models;
+}
+
 // ── Tokens ──────────────────────────────────────────────────────────────────
 
 export interface TokenCounts {
@@ -358,6 +400,16 @@ class CodexSession {
   /** The thread's tokens at the last report; null before the first. */
   private tokens: TokenCounts | null = null;
   private held: Held[] = [];
+  /** The version of the studio's choice the thread was last given (RunChoiceKeeper). */
+  choiceVersion = 0;
+  /** A cleared choice could not be given back: the thread keeps what it runs until the unit's next session. */
+  choiceStuck = false;
+  /** What the thread was last given of the choice, so that a cleared part is given back. */
+  private overridden = { model: false, effort: false };
+  /** The thread's model and effort as Codex said them when it started (thread/start, thread/resume). */
+  baseline: { model: string | null; effort: string | null } = { model: null, effort: null };
+  /** The model and effort the thread runs, as Codex last said them. */
+  said: { model: string | null; effort: string | null } = { model: null, effort: null };
   private readonly handOver = new OneAtATime(NOT_SENT);
   private readonly subscriptions = new Map<string, Array<(data: Record<string, unknown>) => void>>();
 
@@ -368,6 +420,7 @@ class CodexSession {
     readonly stateDir: string,
     private readonly publish: (type: string, data: Record<string, unknown>) => void,
     private readonly stderr: (line: string) => void,
+    private readonly runChoice: RunChoiceKeeper = new RunChoiceKeeper("codex", "next-turn", null, async () => ({ models: [] })),
   ) {
     const now = new Date().toISOString();
     this.identity = {
@@ -473,6 +526,48 @@ class CodexSession {
     for (const wake of this.waitingForTurn.splice(0)) wake();
   }
 
+  /** The thread starts as Codex said it: what a cleared choice gives back. */
+  started(answer: Record<string, unknown> | null): void {
+    const model = str(answer?.model);
+    const effort = str(answer?.reasoningEffort);
+    this.baseline = { model, effort };
+    this.said = { model, effort };
+    this.choiceVersion = this.runChoice.version;
+    // A model chosen was given to thread/start: what the thread runs is the choice's.
+    this.overridden = { model: this.runChoice.choice.model !== null, effort: false };
+  }
+
+  /** What the thread runs, as Codex said it, and whether it runs the present choice. */
+  get runs(): SessionRuns {
+    return { ...this.said, choice: this.runChoice.sessionChoice(this.choiceVersion, this.choiceStuck ? "next-session" : "next-turn") };
+  }
+
+  /**
+   * The overrides a `turn/start` carries (ADR-0078): the chosen model and
+   * effort, which Codex keeps "for this turn and subsequent turns"; for a
+   * part cleared after the thread was given one, the thread's own from its
+   * start (or, for an effort it started without, its model's default, when
+   * the list of models says it). A steer carries none: a change is never
+   * given in the middle of a turn.
+   */
+  private overrides(): Record<string, unknown> {
+    const { model, effort } = this.runChoice.choice;
+    const given: Record<string, unknown> = {};
+    if (model !== null) given.model = model;
+    else if (this.overridden.model && this.baseline.model) given.model = this.baseline.model;
+    if (effort !== null) given.effort = effort;
+    else if (this.overridden.effort) {
+      const known = this.runChoice.known;
+      const back = this.baseline.effort ?? (known ? modelNamed(known, String(given.model ?? this.baseline.model ?? ""))?.defaultEffort ?? null : null);
+      if (back) given.effort = back;
+      else this.choiceStuck = true;
+    }
+    // A part chosen is in place; one given back is the thread's own again, unless it could not be.
+    this.overridden = { model: model !== null, effort: effort !== null || (this.overridden.effort && !("effort" in given)) };
+    this.choiceVersion = this.runChoice.version;
+    return given;
+  }
+
   private async start(text: string, origin: string, answers?: string): Promise<void> {
     const flight: Flight = { origin, ...(answers ? { answers } : {}), counted: false };
     this.starting = flight;
@@ -480,6 +575,7 @@ class CodexSession {
       await this.client.request("turn/start", {
         threadId: this.threadId,
         input: this.input(text),
+        ...this.overrides(),
         approvalPolicy: "never",
         // The model's own commands and edits write in the unit's folder (and
         // in /tmp and $TMPDIR, left writable), with no network; Sergio's tools
@@ -635,6 +731,19 @@ class CodexSession {
         this.emit("tool_execution_end", { toolUseId: item.id, isError: failed(item) });
         return;
       }
+      case "thread/settings/updated": {
+        // What the thread runs, as Codex says it once a turn's overrides are taken.
+        const settings = record(params.threadSettings);
+        if (!own || !settings) return;
+        this.said = { model: str(settings.model) ?? this.said.model, effort: "effort" in settings ? str(settings.effort) : this.said.effort };
+        return;
+      }
+      case "model/rerouted": {
+        // Codex moved the turn to another model than the one asked for.
+        const to = str(params.toModel);
+        if (own && to) this.said = { ...this.said, model: to };
+        return;
+      }
       case "thread/tokenUsage/updated": {
         const usage = record(params.tokenUsage);
         if (!own || !usage) return;
@@ -785,6 +894,8 @@ export class CodexSessionManager implements AgentSessionManager {
   private readonly idleTimeoutMs: number;
   private readonly maxProcesses: number;
   private readonly evictionScanMs: number;
+  /** The model and effort the studio chose (ADR-0078): a live thread takes a change at its next turn/start. */
+  readonly runChoice: RunChoiceKeeper;
 
   constructor(private readonly options: CodexManagerOptions) {
     this.env = options.env ?? process.env;
@@ -798,6 +909,41 @@ export class CodexSessionManager implements AgentSessionManager {
       this.chosen = chosen;
       if (chosen.chosen) void this.askLogin();
     });
+    this.runChoice = new RunChoiceKeeper("codex", "next-turn", null, () => this.askModels());
+  }
+
+  /**
+   * What Codex can run (`model/list`, every page, hidden models left out):
+   * asked of a live session's app-server, else of one started only for the
+   * question, as the login is asked, that starts no thread and no turn.
+   * Codex lists its models without a login.
+   */
+  private async askModels(): Promise<ModelsSaid> {
+    const live = [...this.sessions.values()].find((session) => session.alive);
+    if (live) return { models: await listModels(live.client) };
+    const choice = await this.choosing();
+    const codex = choice.chosen;
+    if (!codex) return { reason: choice.unavailable ?? "No Codex can be driven." };
+    const env = this.spawnEnv();
+    const client = new CodexClient({
+      command: codex.command,
+      args: [...codex.prefix, ...codexArguments({ repoRoot: this.repoRoot, libraryRoot: this.options.libraryRoot, envNames: Object.keys(env) })],
+      cwd: this.options.libraryRoot,
+      env,
+      defaultTimeoutMs: START_TIMEOUT_MS,
+    });
+    try {
+      await client.connect();
+      await client.request("initialize", { clientInfo: clientInfo(), capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: DELTAS } });
+      client.notify("initialized");
+      return { models: await listModels(client) };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      const said = client.lastStderr;
+      return { reason: `Codex (${codex.name}) did not list its models: ${reason}${said && !reason.includes(said) ? `; it said last on stderr: ${said}` : ""}` };
+    } finally {
+      await client.shutdown().catch(() => {});
+    }
   }
 
   private get repoRoot(): string {
@@ -990,7 +1136,7 @@ export class CodexSessionManager implements AgentSessionManager {
       this.options.bus.publish(createEvent("pi", type, { backend: "codex", episodeSlug, ...data }, episodeSlug));
     let session!: CodexSession;
     const stderr = (line: string) => this.options.bus.publish(createEvent("adapter", "pi-stderr", { episodeSlug, sessionId: session.identity.sessionId, line }, episodeSlug));
-    session = new CodexSession(episodeSlug, folder, client, stateDir, publish, stderr);
+    session = new CodexSession(episodeSlug, folder, client, stateDir, publish, stderr, this.runChoice);
 
     client.on("stderr", stderr);
     client.on("notification", (method, params) => {
@@ -1023,7 +1169,7 @@ export class CodexSessionManager implements AgentSessionManager {
       this.configured = pvaConfigProblems(await client.request("config/read", { cwd: folder, includeLayers: false }, { timeoutMs: START_TIMEOUT_MS }), this.pvaGiven(env));
       if (this.configured) throw new Error(this.configured);
       await client.request("skills/extraRoots/set", { extraRoots: [resolve(this.repoRoot, "plugin", "skills")] }, { timeoutMs: START_TIMEOUT_MS });
-      session.threadId = await this.thread(client, episodeSlug, folder, stderr);
+      session.threadId = await this.thread(client, session, episodeSlug, folder, stderr);
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       const said = client.lastStderr;
@@ -1041,19 +1187,24 @@ export class CodexSessionManager implements AgentSessionManager {
   }
 
   /** The unit's thread: the one it had, resumed, or a new one. */
-  private async thread(client: CodexClient, episodeSlug: string, folder: string, stderr: (line: string) => void): Promise<string> {
-    const settings = { cwd: folder, approvalPolicy: "never", sandbox: "workspace-write" };
+  private async thread(client: CodexClient, session: CodexSession, episodeSlug: string, folder: string, stderr: (line: string) => void): Promise<string> {
+    // The chosen model is the thread's from its start; the effort, which
+    // thread/start does not take, is given with each turn (ADR-0078).
+    const { model } = this.runChoice.choice;
+    const settings = { cwd: folder, approvalPolicy: "never", sandbox: "workspace-write", ...(model ? { model } : {}) };
     const before = this.resumable.get(episodeSlug);
     if (before) {
       try {
         const resumed = record(await client.request("thread/resume", { threadId: before, ...settings }, { timeoutMs: START_TIMEOUT_MS }));
         const id = record(resumed?.thread)?.id;
+        session.started(resumed);
         if (typeof id === "string") return id;
       } catch (error) {
         stderr(`Codex did not resume the unit's thread ${before}: ${error instanceof Error ? error.message : String(error)}; a new thread is started.`);
       }
     }
     const started = record(await client.request("thread/start", settings, { timeoutMs: START_TIMEOUT_MS }));
+    session.started(started);
     const id = record(started?.thread)?.id;
     if (typeof id !== "string") throw new Error("Codex started a thread and did not say its id.");
     return id;
@@ -1069,7 +1220,7 @@ export class CodexSessionManager implements AgentSessionManager {
   peek(episodeSlug: string): LiveSessionView | null {
     const session = this.sessions.get(episodeSlug);
     if (!session?.alive) return null;
-    return { identity: { ...session.identity }, working: session.busy };
+    return { identity: { ...session.identity }, working: session.busy, runs: session.runs };
   }
 
   listSessions(): SessionIdentity[] {
