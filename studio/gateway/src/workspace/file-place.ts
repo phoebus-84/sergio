@@ -11,6 +11,7 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { CONTAINERS, projectKind } from "@studio/contracts/src/layout.mjs";
 import { temporaryFor } from "../lib/write-temporary.js";
 import { engineRecordAt, engineRecordIn, foldName, type EngineRecord } from "./engine-records.js";
 
@@ -110,6 +111,7 @@ export interface RealLevel {
   folds: boolean;
 }
 
+/** A level's folder, where it really is, and whether its file system folds case. */
 export async function realLevelOf(levelDir: string): Promise<RealLevel> {
   const dir = await realPathOf(path.resolve(levelDir));
   return { dir, folds: await foldsCaseAt(dir) };
@@ -196,4 +198,96 @@ export async function recordTouched(
     }
   }
   return null;
+}
+
+// ── One key per file (#251) ─────────────────────────────────────────────────
+
+/** Where earlier contents of a file are kept: a level's folder, and the file's path in it. */
+export interface StorePlace {
+  levelDir: string;
+  key: string;
+}
+
+/** A file as every route that changes it names it. */
+export interface FilePlace {
+  /** Where the path really leads: every link in it resolved. */
+  real: string;
+  /** Its path in the level, forward-slashed, as it is on disk: what the journal and the answers say. */
+  key: string;
+  /** The one key of the file, for its lock: the real path, case folded where the file system folds it. */
+  lock: string;
+  /**
+   * Where its earlier contents are, newest place first: the store of the
+   * level that holds the file, where new ones are kept, then the stores of
+   * the levels around it, where a write through their routes kept them
+   * before (read, never written again).
+   */
+  store: StorePlace[];
+}
+
+const posixOf = (parts: readonly string[]): string => parts.join("/");
+
+/**
+ * The folders of the levels that hold `real`, outermost first, as names
+ * below the library's root: the channel's (or film's), its series' (or
+ * scene's), its episode's (or shot's). By the layout (layout.mjs): a level is
+ * a folder of the library, not a route.
+ */
+function levelsHolding(root: string, names: readonly string[], folds: boolean): number[] {
+  const [project, container, series, episodes] = names;
+  if (!project) return [];
+  let kind: "film" | "channel" = "channel";
+  try {
+    kind = projectKind(root, project) as "film" | "channel";
+  } catch { /* a project that cannot be read is a channel, as the layout says */ }
+  const [outer, inner] = CONTAINERS[kind] as readonly [string, string];
+  const depths = [1];
+  if (names.length > 3 && series && container === foldName(outer, folds)) {
+    depths.push(3);
+    if (names.length > 5 && episodes === foldName(inner, folds)) depths.push(5);
+  }
+  return depths;
+}
+
+/**
+ * Where a path of a level really is, and its one key (#251); null when it
+ * leads out of the level. Two spellings of one file, or a link to it, have
+ * one lock and one store of earlier contents: the store of the level that
+ * holds the file, whichever level's route names it.
+ */
+export async function placeIn(root: string, levelDir: string, target: string, options: { folds?: boolean } = {}): Promise<FilePlace | null> {
+  const found = await realLevelOf(levelDir);
+  const level = options.folds === undefined ? found : { ...found, folds: options.folds };
+  const real = await realPathOf(target);
+  const inLevel = namesIn(level, real);
+  if (inLevel === null) return null;
+  const asOnDisk = real.startsWith(level.dir + path.sep) ? real.slice(level.dir.length + 1).split(path.sep) : inLevel;
+  const key = posixOf(asOnDisk);
+  const lock = foldPath(real, level.folds);
+
+  const own: StorePlace = { levelDir: level.dir, key };
+  const library = { dir: await realPathOf(path.resolve(root)), folds: level.folds };
+  const inLibrary = namesIn(library, real);
+  if (inLibrary === null || inLibrary.length === 0) return { real, key, lock, store: [own] };
+  const parts = real.startsWith(library.dir + path.sep) ? real.slice(library.dir.length + 1).split(path.sep) : inLibrary;
+  const depths = levelsHolding(library.dir, inLibrary, level.folds).filter((depth) => depth < parts.length).reverse();
+  const store = depths.map((depth) => ({ levelDir: path.join(library.dir, ...parts.slice(0, depth)), key: posixOf(parts.slice(depth)) }));
+  // A level the layout does not place where the file is (a level's folder
+  // reached through a link from elsewhere): its own store first, as before.
+  const levelDepth = namesIn(library, level.dir)?.length;
+  if (levelDepth === undefined || depths[0] === undefined || depths[0] < levelDepth) {
+    return { real, key, lock, store: [own, ...store.filter((place) => place.levelDir !== level.dir)] };
+  }
+  return { real, key, lock, store };
+}
+
+/**
+ * The one key of a path's entry itself, for a change that takes the entry
+ * and not what it leads to (a move, a delete of a link): its folders' links
+ * resolved, its own name as it is, case folded where the file system folds
+ * it. The key of a file that is no link is its FilePlace.lock.
+ */
+export async function entryLockIn(levelDir: string, target: string): Promise<string> {
+  const level = await realLevelOf(levelDir);
+  return foldPath(await entryPathOf(target), level.folds);
 }

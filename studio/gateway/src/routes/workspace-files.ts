@@ -25,7 +25,8 @@ import {
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
-import { realPathOf, recordTouched, type RecordHit } from "../workspace/file-place.js";
+import { entryLockIn, placeIn, realPathOf, recordTouched, type FilePlace, type RecordHit } from "../workspace/file-place.js";
+import { withFileLocks } from "../workspace/file-locks.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode } from "../errors/index.js";
 import { temporaryFor } from "../lib/write-temporary.js";
@@ -131,25 +132,14 @@ export function storeKey(levelDir: string, target: string): string {
 }
 
 /**
- * Run `work` while no other write, restore or delete of the same file runs.
- *
- * A write compares the file's revision with the one the caller read, records
- * the earlier content and writes, each after an `await`: two writes at one
- * revision both passed the check before either wrote, both were answered
- * 200, and one content was lost (#239). One gateway process serves a
- * library, so a lock in memory, by absolute path, is enough.
+ * Run `work` while no other change of the same file runs: under the lock of
+ * its one key (FilePlace.lock, #251). A write compares the file's revision
+ * with the one the caller read, records the earlier content and writes, each
+ * after an `await`: two writes at one revision both passed the check before
+ * either wrote, both were answered 200, and one content was lost (#239).
  */
-const fileLocks = new Map<string, Promise<unknown>>();
-export async function withFileLock<T>(target: string, work: () => Promise<T>): Promise<T> {
-  const before = fileLocks.get(target) ?? Promise.resolve();
-  const run = before.then(work, work);
-  const settled = run.then(() => undefined, () => undefined);
-  fileLocks.set(target, settled);
-  try {
-    return await run;
-  } finally {
-    if (fileLocks.get(target) === settled) fileLocks.delete(target);
-  }
+export function withFileLock<T>(lock: string, work: () => Promise<T>): Promise<T> {
+  return withFileLocks([lock], work);
 }
 
 /** Why a write at `expected` is refused: the file moved on to `currentRevision`, or is gone (null). */
@@ -248,7 +238,7 @@ async function writeFileAt(target: string, content: Buffer): Promise<boolean> {
   }
 }
 
-/** A path as the gateway writes, restores and deletes it: the real file, and its key in the level's store. */
+/** A path where it really is: the real file, and its path in the level. */
 export interface RealTarget {
   real: string;
   key: string;
@@ -256,10 +246,9 @@ export interface RealTarget {
 
 /**
  * Where a path of the level really is, every symbolic link in it resolved;
- * null when that is out of the level. The one check every route that changes
- * a file goes through, so that one file, however it is spelled, has one lock
- * and one store of earlier contents, and a link carries no change out of the
- * level (the earlier contents are kept by level).
+ * null when that is out of the level: what a held cut is judged by
+ * (ADR-0073). A change of the file goes by its place (`placeIn`), which adds
+ * its one key and its store (#251).
  */
 export async function realTargetIn(levelDir: string, target: string): Promise<RealTarget | null> {
   const realLevel = await realPathOf(path.resolve(levelDir));
@@ -279,6 +268,8 @@ export type TextWrite =
   | { outcome: "too-large"; size: number; limit: number };
 
 export interface TextWriteOptions {
+  /** The library's root: where the levels are, and so which holds the file and keeps its earlier contents (#251). */
+  root: string;
   /** The revision read (or "*", or several, any of which will do); none writes or creates. */
   expected?: string | readonly string[];
   /** The largest text written; TEXT_LIMIT by default. */
@@ -297,23 +288,23 @@ export interface TextWriteOptions {
  *
  * A path that is a symbolic link, or goes through one, is written where it
  * leads: the link stays a link, and the lock and the earlier contents are the
- * real file's. Where it leads out of the level, the write is refused
- * (`outside`).
+ * real file's (its one key, and the store of the level that holds it, #251).
+ * Where it leads out of the level, the write is refused (`outside`).
  */
-export async function writeText(levelDir: string, target: string, content: Buffer, options: TextWriteOptions = {}): Promise<TextWrite> {
+export async function writeText(levelDir: string, target: string, content: Buffer, options: TextWriteOptions): Promise<TextWrite> {
   const limit = options.limit ?? TEXT_LIMIT;
   const hit = await recordTouched(levelDir, target, options.named ?? path.basename(target));
   if (hit) return { outcome: "record", hit };
   if (content.length > limit) return { outcome: "too-large", size: content.length, limit };
-  const where = await realTargetIn(levelDir, target);
+  const where = await placeIn(options.root, levelDir, target);
   if (!where) return { outcome: "outside" };
   const { real, key } = where;
-  return withFileLock(real, async () => {
+  return withFileLock(where.lock, async () => {
     if (options.create && (await fs.lstat(real).then(() => true, () => false))) return { outcome: "exists" };
     const stale = await staleAgainst(real, options.expected);
     if (stale) return { outcome: "stale", stale };
     if (await isDirectory(real)) return { outcome: "not-a-file" };
-    const previous = await recordRevision(levelDir, key, real, "edit");
+    const previous = await recordRevision(where.store, real, "edit");
     if (!(await writeFileAt(real, content))) return { outcome: "not-a-file" };
     const stat = await fs.stat(real);
     return { outcome: "written", revision: computeRevision(content), previous, size: stat.size, mtime: stat.mtime, key };
@@ -548,10 +539,14 @@ export function registerWorkspaceFileRoutes(
     // A folder, and a file, are made where the path really leads, and not
     // through a link out of the level: a create wrote through one (#211).
     if (body.kind === "directory") {
-      const where = await realTargetIn(levelDir, target);
+      const where = await placeIn(root, levelDir, target);
       if (!where) return refuseOutside(reply, body.path);
-      if (await fs.lstat(where.real).then(() => true, () => false)) return exists();
-      await fs.mkdir(where.real, { recursive: true });
+      const madeNow = await withFileLock(where.lock, async () => {
+        if (await fs.lstat(where.real).then(() => true, () => false)) return false;
+        await fs.mkdir(where.real, { recursive: true });
+        return true;
+      });
+      if (!madeNow) return exists();
       await journalFile(request, unit, { change: "created", path: where.key, kind: "directory", previous: null });
       const made: FileCreated = { path: body.path, kind: "directory" };
       return reply.status(201).send(made);
@@ -562,7 +557,7 @@ export function registerWorkspaceFileRoutes(
     const made = await realTargetIn(levelDir, target);
     const refusal = refusedToAgent(root, request, [{ absolute: target, after: content, named: body.path }, ...(made ? [{ absolute: made.real, after: content, named: body.path }] : [])]);
     if (refusal) return refuseToAgent(reply, refusal);
-    const result = await writeText(levelDir, target, content, { limit: textLimit, create: true, named: body.path });
+    const result = await writeText(levelDir, target, content, { root, limit: textLimit, create: true, named: body.path });
     if (result.outcome === "record") return refuseRecord(reply, result.hit);
     if (result.outcome === "too-large") return refuseTooLarge(reply, body.path, result.size, result.limit);
     if (result.outcome === "outside") return refuseOutside(reply, body.path);
@@ -615,13 +610,25 @@ export function registerWorkspaceFileRoutes(
     }
     const refusal = refusedToAgent(root, request, files.map(({ rel, abs, buffer }) => ({ absolute: abs, after: buffer, named: rel })));
     if (refusal) return refuseToAgent(reply, refusal);
-    for (const { rel, abs, buffer } of files) {
-      await fs.mkdir(path.dirname(abs), { recursive: true });
-      await fs.writeFile(abs, buffer);
-      written.push({ path: rel, size: buffer.length });
-      // What an upload replaces is not kept: nothing to restore.
-      await journalFile(request, unit, { change: "uploaded", path: storeKey(levelDir, abs), kind: "file", previous: null });
+    // Each file where it really is, under its lock, as a write is (#251):
+    // taken once the body is read, all at once, and none through a link
+    // out of the level (#211).
+    const places: FilePlace[] = [];
+    for (const { rel, abs } of files) {
+      const place = await placeIn(root, levelDir, abs);
+      if (!place) return refuseOutside(reply, rel);
+      places.push(place);
     }
+    const notWritten = await withFileLocks(places.map((place) => place.lock), async () => {
+      for (const [i, { rel, abs, buffer }] of files.entries()) {
+        if (!(await writeFileAt(places[i]!.real, buffer))) return rel;
+        written.push({ path: rel, size: buffer.length });
+        // What an upload replaces is not kept: nothing to restore.
+        await journalFile(request, unit, { change: "uploaded", path: storeKey(levelDir, abs), kind: "file", previous: null });
+      }
+      return null;
+    });
+    if (notWritten !== null) return notAFile(reply, notWritten);
 
     if (!written.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
     noteCutWrites(root, request, written.map((file) => resolveInside(levelDir, file.path)).filter((abs): abs is string => abs !== null), request.log);
@@ -636,7 +643,7 @@ export function registerWorkspaceFileRoutes(
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const body = request.body as { from?: string; to?: string };
+    const body = request.body as { from: string; to: string } | undefined;
     if (!body?.from || !body?.to) {
       return fail(reply, 400, "BAD_REQUEST", "from and to are required");
     }
@@ -647,27 +654,45 @@ export function registerWorkspaceFileRoutes(
     if (!from || !to) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
     const unit = unitFor(request);
 
-    let moving;
-    try {
-      moving = await fs.lstat(from);
-    } catch {
-      return fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
-    }
-    try {
-      await fs.access(to);
-      return fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
-    } catch { /* expected */ }
-    // A record only the engine writes, or a folder that holds one, moved
-    // away; a file moved onto one's place (#264).
-    const hit = await recordTouched(levelDir, from, body.from, { tree: true, to: { target: to, named: body.to } });
-    if (hit) return refuseRecord(reply, hit);
-    // What a held cut stands on is a person's (ADR-0073): moved from, or to.
-    const refusal = refusedToAgent(root, request, (await changesOfTree(from, to))
-      .map((change) => ({ ...change, named: path.relative(levelDir, change.absolute).split(path.sep).join("/") })));
-    if (refusal) return refuseToAgent(reply, refusal);
+    // Both paths under their locks, taken at once (#251): a move of a file a
+    // write waits on, or onto a path being made, waits its turn. A move takes
+    // the entry, so a link moved is locked as the link.
+    const locks = [await entryLockIn(levelDir, from), await entryLockIn(levelDir, to)];
+    const moved = await withFileLocks(locks, async (): Promise<{ directory: boolean } | null> => {
+      let moving;
+      try {
+        moving = await fs.lstat(from);
+      } catch {
+        fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
+        return null;
+      }
+      try {
+        await fs.access(to);
+        fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
+        return null;
+      } catch { /* expected */ }
+      // A record only the engine writes, or a folder that holds one, moved
+      // away; a file moved onto one's place (#264).
+      const hit = await recordTouched(levelDir, from, body.from, { tree: true, to: { target: to, named: body.to } });
+      if (hit) {
+        refuseRecord(reply, hit);
+        return null;
+      }
+      // What a held cut stands on is a person's (ADR-0073): moved from, or to.
+      const refusal = refusedToAgent(root, request, (await changesOfTree(from, to))
+        .map((change) => ({ ...change, named: path.relative(levelDir, change.absolute).split(path.sep).join("/") })));
+      if (refusal) {
+        refuseToAgent(reply, refusal);
+        return null;
+      }
 
-    await fs.mkdir(path.dirname(to), { recursive: true });
-    await fs.rename(from, to);
+      await fs.mkdir(path.dirname(to), { recursive: true });
+      await fs.rename(from, to);
+      return { directory: moving.isDirectory() };
+    });
+    // Refused under the lock: the answer is sent.
+    if (moved === null) return reply;
+    const moving = { isDirectory: () => moved.directory };
     await journalFile(request, unit, {
       change: "moved", path: storeKey(levelDir, from), to: storeKey(levelDir, to), kind: moving.isDirectory() ? "directory" : "file", previous: null,
     });
@@ -702,7 +727,7 @@ export function registerWorkspaceFileRoutes(
     const real = await realTargetIn(levelDir, target);
     const refusal = refusedToAgent(root, request, [{ absolute: target, after: content, named: relative }, ...(real ? [{ absolute: real.real, after: content, named: relative }] : [])]);
     if (refusal) return refuseToAgent(reply, refusal);
-    const result = await writeText(levelDir, target, content, { expected: body.expectedRevision, limit: textLimit, named: relative });
+    const result = await writeText(levelDir, target, content, { root, expected: body.expectedRevision, limit: textLimit, named: relative });
     if (result.outcome === "record") return refuseRecord(reply, result.hit);
     if (result.outcome === "too-large") return refuseTooLarge(reply, relative, result.size, result.limit);
     if (result.outcome === "stale") return refuseStale(reply, relative, body.expectedRevision!, result.stale);
@@ -730,13 +755,18 @@ export function registerWorkspaceFileRoutes(
     if (!target) {
       return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
     }
-    const key = storeKey(levelDir, target);
+    // The file's one store, at the level that holds it, and what the levels
+    // around it kept before (#251); a path out of the level through a link,
+    // the level's own store by the path, as before.
+    const place = await placeIn(root, levelDir, target);
+    const key = place?.key ?? storeKey(levelDir, target);
     if (!key) return notAFile(reply, query.path);
+    const store = place?.store ?? [{ levelDir, key }];
 
     // With `id`, return that version's bytes rather than the list.
     // Streamed, not read whole into memory (#234).
     if (query.id) {
-      const stored = await revisionFile(levelDir, key, query.id);
+      const stored = await revisionFile(store, query.id);
       if (stored === null) {
         return fail(reply, 404, "NOT_FOUND", `No such revision: ${query.id}`);
       }
@@ -748,7 +778,7 @@ export function registerWorkspaceFileRoutes(
         .send(createReadStream(stored.file));
     }
 
-    const answer: RevisionList = { path: query.path, revisions: await listRevisions(levelDir, key) };
+    const answer: RevisionList = { path: query.path, revisions: await listRevisions(store) };
     return reply.send(answer);
   });
 
@@ -775,26 +805,26 @@ export function registerWorkspaceFileRoutes(
     const hit = await recordTouched(levelDir, target, relative);
     if (hit) return refuseRecord(reply, hit);
     // The real file, as a write names it: one lock and one store of earlier
-    // contents however the path is spelled, and no restore through a link
-    // out of the level (#211).
-    const where = await realTargetIn(levelDir, target);
+    // contents however the path is spelled (#251), and no restore through a
+    // link out of the level (#211).
+    const where = await placeIn(root, levelDir, target);
     if (!where) return refuseOutside(reply, relative);
     if (!where.key) return notAFile(reply, relative);
     const unit = unitFor(request);
-    return withFileLock(where.real, async () => {
+    return withFileLock(where.lock, async () => {
       // With `expectedRevision`, the restore is refused as a write is when
       // the file moved on from the state the caller saw (#239).
       const stale = expectedRevision === null ? await presentAt(where.real) : await staleAgainst(where.real, expectedRevision);
       if (stale) return refuseStale(reply, relative, expectedRevision!, stale);
 
       // What a held cut stands on is a person's (ADR-0073): the text it would hold is the kept one.
-      const kept = await revisionFile(levelDir, where.key, id);
+      const kept = await revisionFile(where.store, id);
       if (kept) {
         const after = await fs.readFile(kept.file);
         const refusal = refusedToAgent(root, request, [{ absolute: target, after, named: relative }, { absolute: where.real, after, named: relative }]);
         if (refusal) return refuseToAgent(reply, refusal);
       }
-      const result = await restoreRevision(levelDir, where.key, where.real, id);
+      const result = await restoreRevision(where.store, where.real, id);
       if (!result) return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);
       const revision = result.restored?.revision;
       await journalFile(request, unit, {
@@ -828,22 +858,25 @@ export function registerWorkspaceFileRoutes(
     }
 
     // The stat under the lock too: a file removed between the two was a 500.
-    // The lock is the real file's, as a write's is; a path that leads out of
-    // the level through a link is refused (#211).
+    // The lock is the real file's, as a write's is, and the entry's (a link
+    // removed is the link); a folder's holds every file under it, so a
+    // folder deleted whole waits for a change of one of its files (#251). A
+    // path that leads out of the level through a link is refused (#211).
     const relative = query.path;
     // A record only the engine writes, or a folder that holds one (#264).
     const hit = await recordTouched(levelDir, target, relative, { tree: true });
     if (hit) return refuseRecord(reply, hit);
-    const where = await realTargetIn(levelDir, target);
+    const where = await placeIn(root, levelDir, target);
     if (!where) return refuseOutside(reply, relative);
     if (!where.key) return fail(reply, 403, "FORBIDDEN", "Refusing to delete the workspace root");
+    const locks = [where.lock, await entryLockIn(levelDir, target)];
     const unit = unitFor(request);
     // What a held cut stands on is a person's (ADR-0073): the file, or any under the folder.
     const refusal = refusedToAgent(root, request, [
       ...(await changesOfTree(target, null)), ...(where.real !== target ? await changesOfTree(where.real, null) : []),
     ].map((change) => ({ ...change, named: path.relative(levelDir, change.absolute).split(path.sep).join("/") || relative })));
     if (refusal) return refuseToAgent(reply, refusal);
-    return withFileLock(where.real, async () => {
+    return withFileLocks(locks, async () => {
       // A path that is itself a link: the link is removed, never what it names.
       if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
         await fs.rm(target);
@@ -874,7 +907,7 @@ export function registerWorkspaceFileRoutes(
         await journalFile(request, unit, { change: "deleted", path: where.key, kind: "directory", previous: null });
       } else {
         // Keep a copy so a delete is recoverable from the revision history.
-        const kept = await recordRevision(levelDir, where.key, real, "delete");
+        const kept = await recordRevision(where.store, real, "delete");
         await fs.rm(real);
         await journalFile(request, unit, { change: "deleted", path: where.key, kind: "file", previous: keptId(kept) });
       }

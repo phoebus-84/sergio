@@ -12,6 +12,12 @@
 //
 // Snapshots live in `<level>/.revisions/<relative-path>/<id>`, beside the work
 // rather than in a central store, so moving a workspace moves its history.
+// The level is the one that holds the file, whichever level's route writes
+// it (#251): a file of an episode written through the channel's routes used
+// to keep its history in the channel's store, apart from the episode's. Those
+// histories are read still, after the holder's, and never written again: a
+// file's store is a list of places (workspace/file-place.ts: FilePlace.store),
+// the first the one new snapshots go to.
 // ---------------------------------------------------------------------------
 
 import * as fs from "node:fs/promises";
@@ -19,6 +25,8 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { TEXT_LIMIT } from "../lib/text-limit.js";
 import type { RevisionMeta } from "@studio/contracts/bindings/ts/level-files.ts";
+import type { StorePlace } from "../workspace/file-place.js";
+import { REVISIONS_DIR } from "../workspace/engine-records.js";
 
 /** Files larger than this are recorded as metadata only, never copied: the one limit of a text. */
 export const MAX_SNAPSHOT_BYTES = TEXT_LIMIT;
@@ -26,7 +34,8 @@ export const MAX_SNAPSHOT_BYTES = TEXT_LIMIT;
 /** One stored state of a file: RevisionMeta of level-files.schema.json (#191). */
 export type { RevisionMeta };
 
-const REVISIONS_DIR = ".revisions";
+/** Where one file's earlier contents are: the place new ones are kept first, then older places, read only. */
+export type FileStore = readonly StorePlace[];
 
 function hashOf(content: Buffer): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 16);
@@ -59,11 +68,11 @@ function makeId(when: Date, revision: string): string {
  * a file being created for the first time.
  */
 export async function recordRevision(
-  levelDir: string,
-  relPath: string,
+  places: FileStore,
   absPath: string,
   reason: RevisionMeta["reason"] = "edit",
 ): Promise<RevisionMeta | null> {
+  const { levelDir, key: relPath } = places[0]!;
   let stat;
   try {
     stat = await fs.stat(absPath);
@@ -101,8 +110,16 @@ export async function recordRevision(
   return meta;
 }
 
-/** Every snapshot of a file, newest first. */
-export async function listRevisions(
+/** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. */
+export async function listRevisions(places: FileStore): Promise<RevisionMeta[]> {
+  const all = new Map<string, RevisionMeta>();
+  for (const place of places) {
+    for (const meta of await listRevisionsAt(place.levelDir, place.key)) if (!all.has(meta.id)) all.set(meta.id, meta);
+  }
+  return [...all.values()].sort((a, b) => b.id.localeCompare(a.id));
+}
+
+async function listRevisionsAt(
   levelDir: string,
   relPath: string,
 ): Promise<RevisionMeta[]> {
@@ -131,34 +148,23 @@ export async function listRevisions(
  * rather than holding them (#234).
  */
 export async function revisionFile(
-  levelDir: string,
-  relPath: string,
+  places: FileStore,
   id: string,
 ): Promise<{ file: string; size: number } | null> {
   // `id` comes from a caller; keep it to a single path segment.
   if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
-  const file = path.join(storeFor(levelDir, relPath), id);
-  try {
-    const stat = await fs.stat(file);
-    return stat.isFile() ? { file, size: stat.size } : null;
-  } catch {
-    return null;
+  for (const { levelDir, key } of places) {
+    const file = path.join(storeFor(levelDir, key), id);
+    const stat = await fs.stat(file).catch(() => null);
+    if (stat?.isFile()) return { file, size: stat.size };
   }
+  return null;
 }
 
 /** The bytes of one snapshot, or null when it was too large to keep. */
-export async function readRevision(
-  levelDir: string,
-  relPath: string,
-  id: string,
-): Promise<Buffer | null> {
-  // `id` comes from a caller; keep it to a single path segment.
-  if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
-  try {
-    return await fs.readFile(path.join(storeFor(levelDir, relPath), id));
-  } catch {
-    return null;
-  }
+export async function readRevision(places: FileStore, id: string): Promise<Buffer | null> {
+  const found = await revisionFile(places, id);
+  return found && fs.readFile(found.file).catch(() => null);
 }
 
 /**
@@ -168,18 +174,17 @@ export async function readRevision(
  * version is ever lost.
  */
 export async function restoreRevision(
-  levelDir: string,
-  relPath: string,
+  places: FileStore,
   absPath: string,
   id: string,
 ): Promise<{ restored: RevisionMeta | null; previous: RevisionMeta | null } | null> {
-  const content = await readRevision(levelDir, relPath, id);
+  const content = await readRevision(places, id);
   if (content === null) return null;
 
-  const previous = await recordRevision(levelDir, relPath, absPath, "restore");
+  const previous = await recordRevision(places, absPath, "restore");
   await fs.mkdir(path.dirname(absPath), { recursive: true });
   await fs.writeFile(absPath, content);
 
-  const all = await listRevisions(levelDir, relPath);
+  const all = await listRevisions(places);
   return { restored: all.find((r) => r.id === id) ?? null, previous };
 }
