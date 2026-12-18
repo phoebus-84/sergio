@@ -56,7 +56,9 @@ list: the extension's test reads it from the description.
 
 `check:boundaries` fails on an integration that imports `@studio/*`, the
 harness, another integration, or a file outside its folder, or loads what
-cannot be read; it is a lint against mistakes, not a sandbox. A tool that
+cannot be read; it is a lint against mistakes, not a sandbox.
+`check:integrations` loads each description to read its id and version, so
+what an integration runs when it is imported runs in that check too. A tool that
 needs what is not handed yet (money, a rented machine, a receipt) is still
 added the old way, below; a service is added in `@av/integration` and
 `studio/agent/src/integration-host.ts`, over the module that already keeps
