@@ -25,6 +25,7 @@ import {
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
+import { realPathOf, recordTouched, type RecordHit } from "../workspace/file-place.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode } from "../errors/index.js";
 import { temporaryFor } from "../lib/write-temporary.js";
@@ -247,25 +248,6 @@ async function writeFileAt(target: string, content: Buffer): Promise<boolean> {
   }
 }
 
-/**
- * A path with every symbolic link in it resolved, whether or not it is there
- * yet: the real path of its nearest folder that is, and the rest as written.
- * A link to nothing is followed to where it points.
- */
-async function realPathOf(target: string, depth = 0): Promise<string> {
-  try {
-    return await fs.realpath(target);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT" || depth > 32) return target; // a loop, or a path through a file: the write answers it
-    const link = await fs.readlink(target).catch(() => null);
-    if (link !== null) return realPathOf(path.resolve(path.dirname(target), link), depth + 1);
-    const parent = path.dirname(target);
-    if (parent === target) return target;
-    return path.join(await realPathOf(parent, depth + 1), path.basename(target));
-  }
-}
-
 /** A path as the gateway writes, restores and deletes it: the real file, and its key in the level's store. */
 export interface RealTarget {
   real: string;
@@ -293,6 +275,7 @@ export type TextWrite =
   | { outcome: "exists" }
   | { outcome: "not-a-file" }
   | { outcome: "outside" }
+  | { outcome: "record"; hit: RecordHit }
   | { outcome: "too-large"; size: number; limit: number };
 
 export interface TextWriteOptions {
@@ -302,6 +285,8 @@ export interface TextWriteOptions {
   limit?: number;
   /** Make the file, refused (`exists`) when something is at its path. */
   create?: boolean;
+  /** The path as the request named it, for a refusal (#264). */
+  named?: string;
 }
 
 /**
@@ -317,6 +302,8 @@ export interface TextWriteOptions {
  */
 export async function writeText(levelDir: string, target: string, content: Buffer, options: TextWriteOptions = {}): Promise<TextWrite> {
   const limit = options.limit ?? TEXT_LIMIT;
+  const hit = await recordTouched(levelDir, target, options.named ?? path.basename(target));
+  if (hit) return { outcome: "record", hit };
   if (content.length > limit) return { outcome: "too-large", size: content.length, limit };
   const where = await realTargetIn(levelDir, target);
   if (!where) return { outcome: "outside" };
@@ -351,6 +338,28 @@ export function refuseOutside(reply: FastifyReply, relative: string): FastifyRep
   });
   return reply.status(error.statusCode).send(error.toJSON());
 }
+
+/**
+ * A change of a record only the engine writes, refused (#264): the unit's
+ * journal, its session with the agent, a signed review or reference, the
+ * store of earlier contents (workspace/engine-records.ts). Nothing changed.
+ */
+export function refuseRecord(reply: FastifyReply, hit: RecordHit): FastifyReply {
+  const error = new GatewayError({
+    code: ErrorCode.ENGINE_RECORD,
+    message: `${hit.path} is ${RECORD_NAMES[hit.record]}, which only the engine writes: it can be read here, not changed. Nothing was changed`,
+    details: { path: hit.path, record: hit.record },
+  });
+  return reply.status(error.statusCode).send(error.toJSON());
+}
+
+const RECORD_NAMES: Record<RecordHit["record"], string> = {
+  journal: "a unit's journal",
+  "agent-session": "a unit's record of its session with the agent",
+  "sheet-review": "the signed review of a layout sheet",
+  reference: "a reference's signed approval or withdrawal",
+  revisions: "in the store of a file's earlier contents",
+};
 
 /**
  * Say a unit's file written, once: `artifact-written` on the `workspace`
@@ -533,6 +542,8 @@ export function registerWorkspaceFileRoutes(
     if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
     const exists = () => fail(reply, 409, "CONFLICT", `Already exists: ${body.path}`);
     const unit = unitFor(request);
+    const hit = await recordTouched(levelDir, target, body.path);
+    if (hit) return refuseRecord(reply, hit);
 
     // A folder, and a file, are made where the path really leads, and not
     // through a link out of the level: a create wrote through one (#211).
@@ -551,7 +562,8 @@ export function registerWorkspaceFileRoutes(
     const made = await realTargetIn(levelDir, target);
     const refusal = refusedToAgent(root, request, [{ absolute: target, after: content, named: body.path }, ...(made ? [{ absolute: made.real, after: content, named: body.path }] : [])]);
     if (refusal) return refuseToAgent(reply, refusal);
-    const result = await writeText(levelDir, target, content, { limit: textLimit, create: true });
+    const result = await writeText(levelDir, target, content, { limit: textLimit, create: true, named: body.path });
+    if (result.outcome === "record") return refuseRecord(reply, result.hit);
     if (result.outcome === "too-large") return refuseTooLarge(reply, body.path, result.size, result.limit);
     if (result.outcome === "outside") return refuseOutside(reply, body.path);
     if (result.outcome === "exists") return exists();
@@ -597,6 +609,10 @@ export function registerWorkspaceFileRoutes(
       }
       files.push({ rel, abs, buffer: await part.toBuffer() });
     }
+    for (const { rel, abs } of files) {
+      const hit = await recordTouched(levelDir, abs, rel);
+      if (hit) return refuseRecord(reply, hit);
+    }
     const refusal = refusedToAgent(root, request, files.map(({ rel, abs, buffer }) => ({ absolute: abs, after: buffer, named: rel })));
     if (refusal) return refuseToAgent(reply, refusal);
     for (const { rel, abs, buffer } of files) {
@@ -641,6 +657,10 @@ export function registerWorkspaceFileRoutes(
       await fs.access(to);
       return fail(reply, 409, "CONFLICT", `Already exists: ${body.to}`);
     } catch { /* expected */ }
+    // A record only the engine writes, or a folder that holds one, moved
+    // away; a file moved onto one's place (#264).
+    const hit = await recordTouched(levelDir, from, body.from, { tree: true, to: { target: to, named: body.to } });
+    if (hit) return refuseRecord(reply, hit);
     // What a held cut stands on is a person's (ADR-0073): moved from, or to.
     const refusal = refusedToAgent(root, request, (await changesOfTree(from, to))
       .map((change) => ({ ...change, named: path.relative(levelDir, change.absolute).split(path.sep).join("/") })));
@@ -682,7 +702,8 @@ export function registerWorkspaceFileRoutes(
     const real = await realTargetIn(levelDir, target);
     const refusal = refusedToAgent(root, request, [{ absolute: target, after: content, named: relative }, ...(real ? [{ absolute: real.real, after: content, named: relative }] : [])]);
     if (refusal) return refuseToAgent(reply, refusal);
-    const result = await writeText(levelDir, target, content, { expected: body.expectedRevision, limit: textLimit });
+    const result = await writeText(levelDir, target, content, { expected: body.expectedRevision, limit: textLimit, named: relative });
+    if (result.outcome === "record") return refuseRecord(reply, result.hit);
     if (result.outcome === "too-large") return refuseTooLarge(reply, relative, result.size, result.limit);
     if (result.outcome === "stale") return refuseStale(reply, relative, body.expectedRevision!, result.stale);
     if (result.outcome === "outside") return refuseOutside(reply, relative);
@@ -751,6 +772,8 @@ export function registerWorkspaceFileRoutes(
 
     if (target === path.resolve(levelDir)) return notAFile(reply, body.path);
     const { path: relative, id, expectedRevision } = body;
+    const hit = await recordTouched(levelDir, target, relative);
+    if (hit) return refuseRecord(reply, hit);
     // The real file, as a write names it: one lock and one store of earlier
     // contents however the path is spelled, and no restore through a link
     // out of the level (#211).
@@ -808,6 +831,9 @@ export function registerWorkspaceFileRoutes(
     // The lock is the real file's, as a write's is; a path that leads out of
     // the level through a link is refused (#211).
     const relative = query.path;
+    // A record only the engine writes, or a folder that holds one (#264).
+    const hit = await recordTouched(levelDir, target, relative, { tree: true });
+    if (hit) return refuseRecord(reply, hit);
     const where = await realTargetIn(levelDir, target);
     if (!where) return refuseOutside(reply, relative);
     if (!where.key) return fail(reply, 403, "FORBIDDEN", "Refusing to delete the workspace root");

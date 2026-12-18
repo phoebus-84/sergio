@@ -363,5 +363,19 @@
       "correlationId": "0f9c2f0e-7d0a-4f43-9d0c-5e3b8a1c2d10",
       "details": { "path": "artifacts/cut-record.json" }
     }
+  ],
+  "EngineRecordRefusal": [
+    {
+      "error": "ENGINE_RECORD",
+      "message": "journal/events.jsonl is a unit's journal, which only the engine writes: it can be read here, not changed. Nothing was changed",
+      "correlationId": "5d1a7c2e-3b4f-4e8a-9c0d-1f2e3a4b5c6d",
+      "details": { "path": "journal/events.jsonl", "record": "journal" }
+    },
+    {
+      "error": "ENGINE_RECORD",
+      "message": "series/s1/episodes/e1/.revisions/notes.md is in the store of a file's earlier contents, which only the engine writes: it can be read here, not changed. Nothing was changed",
+      "correlationId": "5d1a7c2e-3b4f-4e8a-9c0d-1f2e3a4b5c6e",
+      "details": { "path": "series/s1/episodes/e1/.revisions/notes.md", "record": "revisions" }
+    }
   ]
 }

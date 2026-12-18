@@ -1,0 +1,301 @@
+// A unit's journal, and the other records only the engine writes, could be
+// rewritten through the file routes (#264): `PUT {level}/files` with
+// `{ path: "journal/events.jsonl", content: "" }` answered 200 and the unit's
+// stages read as never run. Every route of a level's files that changes
+// something refuses such a record now, 403 `ENGINE_RECORD`, at every level and
+// however the path reaches it (through a link, or in another case where the
+// file system folds case); reading it stays.
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import * as fs from "node:fs/promises";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { deriveExecutionState } from "@studio/contracts/src/execution-state.mjs";
+import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
+import { loadConfig } from "../src/config/index.js";
+import { resolveToken } from "../src/auth/index.js";
+import { createGateway, type GatewayInstance } from "../src/server.js";
+import { engineRecordAt } from "../src/workspace/engine-records.js";
+import { probeCaseFolding, type CaseProbeFs } from "../src/workspace/file-place.js";
+import { isSessionRecord } from "../src/agent/session-record.js";
+
+const REF = { channel: "acme", series: "s1", episode: "ep-01" };
+const EPISODE = ["acme", "series", "s1", "episodes", "ep-01"];
+const SERIES = ["acme", "series", "s1"];
+
+/** Each level, and how a path of the episode is spelled from it. */
+const LEVELS = {
+  channel: { prefix: "/api/channels/acme", toEpisode: "series/s1/episodes/ep-01/" },
+  series: { prefix: "/api/channels/acme/series/s1", toEpisode: "episodes/ep-01/" },
+  episode: { prefix: "/api/channels/acme/series/s1/episodes/ep-01", toEpisode: "" },
+} as const;
+type LevelName = keyof typeof LEVELS;
+const LEVEL_NAMES = Object.keys(LEVELS) as LevelName[];
+
+describe("the engine's records, refused to the file routes (#264)", () => {
+  let gateway: GatewayInstance;
+  let base: string;
+  let token: string;
+  let operator: string;
+  let root: string;
+  let keys: string;
+  const savedRoot = process.env.AVG_LIBRARY_ROOT;
+
+  const auth = (who: "agent" | "operator" = "agent") => ({ authorization: `Bearer ${who === "agent" ? token : operator}` });
+  const json = (who: "agent" | "operator" = "agent") => ({ ...auth(who), "content-type": "application/json" });
+  const at = (...parts: string[]) => join(root, ...parts);
+  const journalFile = () => at(...EPISODE, "journal", "events.jsonl");
+
+  /** The journal's text, and its stage as the engine reads it. */
+  const journalState = () => {
+    const text = readFileSync(journalFile(), "utf-8");
+    const stages = deriveExecutionState(parseJournal(text), ["script"], new Date("2030-01-01T00:00:00Z"));
+    return { text, stages: [...stages.values()].map((s: any) => [s.stageId, s.status, s.attempts.length]) };
+  };
+
+  async function refused(res: Response, path?: string): Promise<void> {
+    expect(res.status).toBe(403);
+    const body = await res.json();
+    expect(Object.keys(body).sort()).toEqual(["correlationId", "details", "error", "message"]);
+    expect(body.error).toBe("ENGINE_RECORD");
+    if (path !== undefined) expect(body.details.path).toBe(path);
+    expect(validateLevelFiles("EngineRecordRefusal", body)).toEqual([]);
+  }
+
+  beforeAll(async () => {
+    delete process.env.AVG_LIBRARY_ROOT;
+    root = mkdtempSync(join(tmpdir(), "gw-engine-records-"));
+    keys = mkdtempSync(join(tmpdir(), "gw-engine-records-keys-"));
+    const config = loadConfig();
+    config.port = 0;
+    config.host = "127.0.0.1";
+    config.token.file = join(keys, "token");
+    config.operatorKey.file = join(keys, "operator-key");
+    config.libraryRoots = [root];
+    config.logging.level = "error";
+    token = resolveToken(config.token);
+    gateway = await createGateway(config, token);
+    operator = readFileSync(config.operatorKey.file, "utf-8").trim();
+    base = await gateway.start();
+  });
+
+  afterAll(async () => {
+    await gateway?.stop();
+    rmSync(root, { recursive: true, force: true });
+    rmSync(keys, { recursive: true, force: true });
+    if (savedRoot !== undefined) process.env.AVG_LIBRARY_ROOT = savedRoot;
+  });
+
+  let before: ReturnType<typeof journalState>;
+  beforeEach(async () => {
+    await fs.rm(at("acme"), { recursive: true, force: true });
+    await fs.mkdir(at(...EPISODE, "journal"), { recursive: true });
+    await fs.writeFile(journalFile(), "");
+    const dir = at(...EPISODE);
+    const lease = { stageId: "script", leaseId: "L1", attemptNumber: 1 };
+    await appendJournalEvent(dir, {
+      type: "stage-leased", actor: "runtime", episode: REF,
+      data: { ...lease, ttlMs: 60_000, expiresAt: "2030-01-01T00:00:00.000Z", holder: "test" },
+    });
+    await appendJournalEvent(dir, { type: "stage-started", actor: "runtime", episode: REF, data: lease });
+    await appendJournalEvent(dir, { type: "stage-completed", actor: "runtime", episode: REF, data: { ...lease, outputs: [] } });
+    await fs.writeFile(at(...EPISODE, "journal", "agent-session.jsonl"), "{}\n");
+    await fs.mkdir(at(...EPISODE, "artifacts", "layout-sheet"), { recursive: true });
+    await fs.writeFile(at(...EPISODE, "artifacts", "layout-sheet", "review.json"), "{\"signed\":true}\n");
+    await fs.mkdir(at(...SERIES, "templates", "look", "references"), { recursive: true });
+    await fs.writeFile(at(...SERIES, "templates", "look", "references", "first.json"), "{\"signed\":true}\n");
+    await fs.writeFile(at(...EPISODE, "notes.md"), "notes\n");
+    before = journalState();
+    expect(before.stages).toEqual([["script", "completed", 1]]);
+  });
+
+  /** The journal as it was, and its stage read as before. */
+  const untouched = () => {
+    expect(journalState()).toEqual(before);
+  };
+
+  describe("the one list of them", () => {
+    it("names the journal, the session record, the review receipt, a reference's signed decision and the store of earlier contents", () => {
+      expect(engineRecordAt(["journal", "events.jsonl"])).toBe("journal");
+      expect(engineRecordAt(["series", "s1", "episodes", "e", "journal", "agent-session.jsonl"])).toBe("agent-session");
+      expect(engineRecordAt(["artifacts", "layout-sheet", "review.json"])).toBe("sheet-review");
+      expect(engineRecordAt(["templates", "look", "references", "first.json"])).toBe("reference");
+      expect(engineRecordAt(["templates", "look", "references", "first.withdrawal.json"])).toBe("reference");
+      expect(engineRecordAt([".revisions", "notes.md", "x.meta.json"])).toBe("revisions");
+      expect(engineRecordAt(["series", "s1", ".revisions"])).toBe("revisions");
+      expect(engineRecordAt(["journal", "notes.md"])).toBeNull();
+      expect(engineRecordAt(["journal"])).toBeNull();
+      expect(engineRecordAt(["templates", "look", "1.0.0", "series-template.json"])).toBeNull();
+    });
+
+    it("folds case where the file system does, and only there", () => {
+      expect(engineRecordAt(["Journal", "Events.jsonl"], true)).toBe("journal");
+      expect(engineRecordAt([".Revisions", "a.md"], true)).toBe("revisions");
+      expect(engineRecordAt(["Journal", "Events.jsonl"], false)).toBeNull();
+    });
+
+    it("asks the disk whether it folds case, and takes either answer", async () => {
+      // This machine's disk keeps case: the level's folder says so.
+      expect(await probeCaseFolding(tmpdir())).toBe(false);
+      /** A folder of `names` whose entries are one whatever their case (`folds`), or not. */
+      const disk = (names: string[], folds: boolean): CaseProbeFs => {
+        const made = new Set<string>();
+        const key = (file: string) => (folds ? file.toLowerCase() : file);
+        const all = () => [...names.map((n) => `/lib/acme/${n}`), ...made].map(key);
+        return {
+          readdir: async () => names,
+          lstat: async (file) => {
+            const at = all().indexOf(key(file));
+            if (at < 0 && key(file) !== key("/lib/acme")) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+            return { ino: at + 10, dev: 1 };
+          },
+          writeFile: async (file) => void made.add(file),
+          rm: async (file) => void made.delete(file),
+        };
+      };
+      expect(await probeCaseFolding("/lib/acme", disk(["Notes.md"], true))).toBe(true);
+      expect(await probeCaseFolding("/lib/acme", disk(["Notes.md"], false))).toBe(false);
+      // No name with a letter in the folder: the folder's own name, then a file made for it.
+      expect(await probeCaseFolding("/lib/acme", disk(["1"], true))).toBe(true);
+      expect(await probeCaseFolding("/lib/acme", disk(["1"], false))).toBe(false);
+      expect(await probeCaseFolding("/lib/007", disk([], true))).toBe(true);
+      expect(await probeCaseFolding("/lib/007", disk([], false))).toBe(false);
+    });
+
+    it("is what the watcher and the listings leave out as the session record", () => {
+      expect(isSessionRecord("/lib/acme/series/s1/episodes/e/journal", "agent-session.jsonl")).toBe(true);
+      expect(isSessionRecord("/lib/acme/series/s1/episodes/e/journal", "events.jsonl")).toBe(false);
+      expect(isSessionRecord("/lib/acme/series/s1/episodes/e/notes", "agent-session.jsonl")).toBe(false);
+    });
+  });
+
+  for (const level of LEVEL_NAMES) {
+    const { prefix, toEpisode } = LEVELS[level];
+    const journal = `${toEpisode}journal/events.jsonl`;
+
+    describe(`at the ${level} level`, () => {
+      it("refuses a write of the journal, and the journal and its stages are as they were", async () => {
+        const res = await fetch(`${base}${prefix}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path: journal, content: "" }) });
+        await refused(res, journal);
+        untouched();
+        // Nothing of it was kept as an earlier content either.
+        await expect(fs.stat(at(...EPISODE, ".revisions"))).rejects.toThrow();
+        await expect(fs.stat(at("acme", ".revisions"))).rejects.toThrow();
+      });
+
+      it("refuses it to a person's credential too", async () => {
+        const res = await fetch(`${base}${prefix}/files`, { method: "PUT", headers: json("operator"), body: JSON.stringify({ path: journal, content: "" }) });
+        await refused(res, journal);
+        untouched();
+      });
+
+      it("refuses a write through file/*", async () => {
+        const res = await fetch(`${base}${prefix}/file/${journal}`, { method: "PUT", headers: json(), body: JSON.stringify({ content: "" }) });
+        await refused(res, journal);
+        untouched();
+      });
+
+      it("refuses a make of the session record, a review receipt or a reference over the folder", async () => {
+        await fs.rm(at(...EPISODE, "journal", "agent-session.jsonl"));
+        const session = `${toEpisode}journal/agent-session.jsonl`;
+        await refused(await fetch(`${base}${prefix}/files`, { method: "POST", headers: json(), body: JSON.stringify({ path: session, kind: "file", content: "x" }) }), session);
+        await expect(fs.stat(at(...EPISODE, "journal", "agent-session.jsonl"))).rejects.toThrow();
+        const receipt = `${toEpisode}artifacts/layout-sheet/review.json`;
+        await refused(await fetch(`${base}${prefix}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path: receipt, content: "{}" }) }), receipt);
+        expect(readFileSync(at(...EPISODE, "artifacts", "layout-sheet", "review.json"), "utf-8")).toBe("{\"signed\":true}\n");
+        const store = `${toEpisode}.revisions/notes.md`;
+        await refused(await fetch(`${base}${prefix}/files`, { method: "POST", headers: json(), body: JSON.stringify({ path: store, kind: "directory" }) }), store);
+        await expect(fs.stat(at(...EPISODE, ".revisions"))).rejects.toThrow();
+        untouched();
+      });
+
+      it("refuses an upload onto the journal, and writes none of the files sent with it", async () => {
+        const form = new FormData();
+        form.append("dir", `${toEpisode}journal`);
+        form.append("file", new Blob(["fine"]), "other.txt");
+        form.append("file", new Blob([""]), "events.jsonl");
+        const res = await fetch(`${base}${prefix}/upload`, { method: "POST", headers: auth(), body: form });
+        await refused(res, `${toEpisode}journal/events.jsonl`);
+        await expect(fs.stat(at(...EPISODE, "journal", "other.txt"))).rejects.toThrow();
+        untouched();
+      });
+
+      it("refuses a move of the journal, of its folder, and onto a record", async () => {
+        const move = (from: string, to: string) => fetch(`${base}${prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from, to }) });
+        await refused(await move(journal, `${toEpisode}old.jsonl`), journal);
+        await refused(await move(`${toEpisode}journal`, `${toEpisode}old-journal`));
+        await fs.rm(at(...EPISODE, "journal", "agent-session.jsonl"));
+        await refused(await move(`${toEpisode}notes.md`, `${toEpisode}journal/agent-session.jsonl`));
+        expect(readFileSync(at(...EPISODE, "notes.md"), "utf-8")).toBe("notes\n");
+        // A folder moved so that a file of it lands on a record's place.
+        await fs.mkdir(at(...EPISODE, "draft"), { recursive: true });
+        await fs.writeFile(at(...EPISODE, "draft", "events.jsonl"), "");
+        await refused(await move(`${toEpisode}draft`, `${toEpisode}x/journal`));
+        await expect(fs.stat(at(...EPISODE, "x"))).rejects.toThrow();
+        untouched();
+      });
+
+      it("refuses a delete of the journal, of its folder, and of the store of earlier contents", async () => {
+        const del = (path: string, recursive = false) =>
+          fetch(`${base}${prefix}/files?path=${encodeURIComponent(path)}${recursive ? "&recursive=true" : ""}`, { method: "DELETE", headers: auth() });
+        await refused(await del(journal), journal);
+        await refused(await del(`${toEpisode}journal`, true));
+        await fs.mkdir(at(...EPISODE, ".revisions", "notes.md"), { recursive: true });
+        await refused(await del(`${toEpisode}.revisions`, true));
+        await expect(fs.stat(at(...EPISODE, ".revisions", "notes.md"))).resolves.toBeTruthy();
+        untouched();
+      });
+
+      it("refuses a restore over the journal, whatever the id", async () => {
+        const res = await fetch(`${base}${prefix}/revisions/restore`, { method: "POST", headers: json(), body: JSON.stringify({ path: journal, id: "anything" }) });
+        await refused(res, journal);
+        untouched();
+      });
+
+      it("still reads the journal", async () => {
+        const res = await fetch(`${base}${prefix}/file/${journal}`, { headers: auth() });
+        expect(res.status).toBe(200);
+        expect((await res.json()).content).toBe(before.text);
+      });
+
+      it("refuses the journal reached through a link, to its folder or to the file", async () => {
+        await fs.symlink("journal", at(...EPISODE, "j"));
+        await fs.symlink("journal/events.jsonl", at(...EPISODE, "events-link.jsonl"));
+        for (const path of [`${toEpisode}j/events.jsonl`, `${toEpisode}events-link.jsonl`]) {
+          await refused(await fetch(`${base}${prefix}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path, content: "" }) }), path);
+        }
+        untouched();
+      });
+    });
+  }
+
+  it("lets a unit's folder travel or go whole, its journal unchanged with it (ADR-0073)", async () => {
+    const move = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "episodes/ep-01", to: "episodes/ep-02" }) });
+    expect(move.status).toBe(200);
+    expect(readFileSync(at(...SERIES, "episodes", "ep-02", "journal", "events.jsonl"), "utf-8")).toBe(before.text);
+    // But not a folder that holds a unit's journal without the unit.
+    await fs.mkdir(at(...SERIES, "episodes", "ep-02", "kept"));
+    const into = await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "episodes/ep-02/journal", to: "episodes/ep-02/kept/journal" }) });
+    await refused(into);
+    const del = await fetch(`${base}${LEVELS.series.prefix}/files?path=episodes/ep-02&recursive=true`, { method: "DELETE", headers: auth() });
+    expect(del.status).toBe(200);
+  });
+
+  it("refuses a series' signed reference to the series' and the channel's routes", async () => {
+    for (const [prefix, path] of [[LEVELS.series.prefix, "templates/look/references/first.json"], [LEVELS.channel.prefix, "series/s1/templates/look/references/first.json"]] as const) {
+      await refused(await fetch(`${base}${prefix}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path, content: "{}" }) }), path);
+      await refused(await fetch(`${base}${prefix}/files?path=${encodeURIComponent(path)}`, { method: "DELETE", headers: auth() }), path);
+    }
+    expect(readFileSync(at(...SERIES, "templates", "look", "references", "first.json"), "utf-8")).toBe("{\"signed\":true}\n");
+  });
+
+  it("leaves the unit's other files to the routes", async () => {
+    const res = await fetch(`${base}${LEVELS.episode.prefix}/files`, { method: "PUT", headers: json(), body: JSON.stringify({ path: "journal/notes.md", content: "mine" }) });
+    expect(res.status).toBe(200);
+    expect(readFileSync(at(...EPISODE, "journal", "notes.md"), "utf-8")).toBe("mine");
+    // The write is said in the journal (ADR-0070); its stage reads as before.
+    expect(journalState().stages).toEqual(before.stages);
+  });
+});

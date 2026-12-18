@@ -158,3 +158,16 @@ export interface FileRefusal {
     path: string;
   };
 }
+
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "revisions";
+
+export interface EngineRecordRefusal {
+  error: "ENGINE_RECORD";
+  message: string;
+  correlationId: string;
+  details: {
+    /** The path refused, as the request named it; for a folder, the record in it, as a path of the level. */
+    path: string;
+    record: EngineRecord;
+  };
+}
