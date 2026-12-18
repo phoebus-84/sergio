@@ -67,6 +67,8 @@ export interface RpcClientOptions {
   defaultTimeoutMs?: number;
   /** The longest line read from Pi, in bytes (MAX_PI_LINE_BYTES when omitted). */
   maxLineBytes?: number;
+  /** The environment Pi's is made from (see piSpawnEnv); this process's when omitted. */
+  env?: NodeJS.ProcessEnv;
   /** The gateway that starts Pi: its address and token, handed to Pi (see piSpawnEnv). */
   gateway?: AgentGateway;
 }
@@ -237,10 +239,12 @@ export class PiRpcClient extends EventEmitter {
   private stderrBuf: string[] = [];
   private lastStderrLine: string | null = null;
   private readonly gateway: AgentGateway | undefined;
+  private readonly env: NodeJS.ProcessEnv;
 
   constructor(options: RpcClientOptions = {}) {
     super();
     this.gateway = options.gateway;
+    this.env = options.env ?? process.env;
     this.piCmd = options.piCommand ?? "pi";
     this.piArgs = options.piArgs ?? [];
     this.cwd = options.cwd ?? process.cwd();
@@ -259,7 +263,7 @@ export class PiRpcClient extends EventEmitter {
         cwd: this.cwd,
         stdio: ["pipe", "pipe", "pipe"],
         // Not a bare `{ ...process.env }` (avg-qr4.3): see `piSpawnEnv`.
-        env: piSpawnEnv(process.env, this.gateway),
+        env: piSpawnEnv(this.env, this.gateway),
         windowsHide: true,
       });
 

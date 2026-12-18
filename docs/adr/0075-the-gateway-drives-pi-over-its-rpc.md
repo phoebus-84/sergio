@@ -92,9 +92,11 @@ and were forwarded as Pi sent them.
   gateway's stream and starts the turn; the gateway does not prompt Pi for it
   too.
 - **Pi's protocol is checked against the Pi installed.** One test starts the
-  installed `pi --mode rpc` (`--offline`, `--no-session`, an agent directory of
-  its own) and asks what never starts a model turn: `get_state`, a command it
-  does not have, an abort with nothing running. Every other test of the Pi
+  installed Pi as the gateway starts it (its arguments, the studio's extension),
+  offline, with an agent directory and a home of its own and no environment but
+  PATH, checks its version against the least the gateway drives, and asks what
+  never starts a model turn: `get_state`, a line that is not JSON, a command it
+  does not have, an abort with nothing running. It sends no prompt. Every other test of the Pi
   backend drives a scripted process written from `docs/rpc.md`.
 - **Where Pi is.** A `pi` in the usual install folders comes first; then the
   Pi installed with the repository, run by the gateway's own Node; then `pi`

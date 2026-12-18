@@ -82,13 +82,25 @@ export interface SessionHandle {
  * The studio's Pi package, which Pi must load to have any production tools
  * at all: as a package directory, so its skills come with its extension.
  */
-function resolveAgentExtension(): string {
+export function resolveAgentExtension(): string {
   try {
     const manifest = createRequire(import.meta.url).resolve("@studio/agent/package.json");
     return manifest.replace(/[\\/]package\.json$/, "");
   } catch {
     return "";
   }
+}
+
+/** Pi's arguments for a unit's session, after the command that starts Pi. */
+export function piArguments({ sessionId, sessionDir, agentExtension }: { sessionId: string; sessionDir: string; agentExtension: string }): string[] {
+  return [
+    "--mode", "rpc",
+    "--session-id", sessionId,
+    "--session-dir", sessionDir,
+    // Without the studio extension Pi starts with none of the production
+    // tools, so a session would connect and be unable to do anything.
+    ...(agentExtension ? ["-e", agentExtension] : []),
+  ];
 }
 
 /** How long Pi has to answer its first command before its session is given up. */
@@ -231,15 +243,7 @@ export class PiProcessManager implements AgentSessionManager {
 
     const client = new PiRpcClient({
       piCommand: pi.command,
-      piArgs: [
-        ...pi.prefix,
-        "--mode", "rpc",
-        "--session-id", sessionId,
-        "--session-dir", sessionDir,
-        // Without the studio extension Pi starts with none of the production
-        // tools, so a session would connect and be unable to do anything.
-        ...(this.agentExtension ? ["-e", this.agentExtension] : []),
-      ],
+      piArgs: [...pi.prefix, ...piArguments({ sessionId, sessionDir, agentExtension: this.agentExtension })],
       cwd: sessionDir,
       defaultTimeoutMs: 30_000,
       ...(this.gateway ? { gateway: this.gateway } : {}),
