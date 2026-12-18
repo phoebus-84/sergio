@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import ts from "typescript";
 import { createFilm, createScene, createShot } from "@studio/film";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
@@ -87,7 +88,8 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
     expect(gateway.routes).toContainEqual({ method: "GET", url: "/api/channels/:channel/file/*" });
   });
 
-  it("answers every route asked of what is in no library in it", async () => {
+  it("answers every route asked of what is in no library in it, and writes nothing", async () => {
+    const before = await listTree(library);
     const asked: string[] = [];
     for (const { method, url } of gateway.routes) {
       if (method === "HEAD" || method === "OPTIONS" || NOT_WALKED.has(url) || url.startsWith("/docs")) continue;
@@ -103,6 +105,7 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
       if (res.statusCode >= 400) heldToTheShape(`${method} ${target}`, res.statusCode, res.body);
     }
     expect(asked.length).toBeGreaterThan(80);
+    expect(await listTree(library)).toEqual(before);
   }, 120_000);
 
   it("answers every read asked of what is there, when it refuses, in it", async () => {
@@ -122,13 +125,35 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
     const src = new URL("../src/", import.meta.url).pathname;
     const files = (await readdir(src, { recursive: true })).map(String).filter((file) => file.endsWith(".ts"));
     const byHand: string[] = [];
-    for (const file of files) {
-      const text = await readFile(join(src, file), "utf-8");
-      for (const [i, line] of text.split("\n").entries()) {
-        if (/\.send\(\s*\{\s*error\b/.test(line) && !line.trim().startsWith("*")) byHand.push(`${file}:${i + 1}`);
-      }
-    }
-    expect(byHand).toEqual([]);
+    for (const file of files) byHand.push(...refusalsByHand(file, await readFile(join(src, file), "utf-8")));
+    // Each answered on purpose, not as a refusal: said here, by what it sends.
+    const answers = [
+      // A message the agent did not take is an answer of its own, AgentMessageAnswer (ADR-0064).
+      "routes/agent-session.ts: return reply.status(502).send(answer);",
+      // registerIntentRoutes is registered by no server: /api/intent answers 404.
+      "rpc/intent-router.ts: return reply.status(statusCode).send(result);",
+    ];
+    const lineOf = async (where: string) => {
+      const [file, line] = where.split(":");
+      return `${file}: ${(await readFile(join(src, file!), "utf-8")).split("\n")[Number(line) - 1]!.trim()}`;
+    };
+    const unexplained = [];
+    for (const where of byHand) if (!answers.includes(await lineOf(where))) unexplained.push(where);
+    expect(unexplained).toEqual([]);
+  });
+
+  it("sees a refusal built by hand however it is written", () => {
+    const seen = (code: string) => refusalsByHand("routes/example.ts", code);
+    expect(seen(`reply.status(404).send({\n  error: "Thread not found",\n  threadId,\n});`)).toHaveLength(1);
+    expect(seen(`return reply.code(404).send({ message: "gone" });`)).toHaveLength(1);
+    expect(seen(`reply\n  .status(409)\n  .header("x", "y")\n  .send(answer);`)).toHaveLength(1);
+    expect(seen(`reply.status(status).send(body);`)).toHaveLength(1);
+    expect(seen(`reply.send({ ok: false, message: "no" });`)).toHaveLength(1);
+    expect(seen(`reply.status(400);\nreturn { error: "bad" };`)).toHaveLength(1);
+    expect(seen(`return refuse(reply, 404, "NOT_FOUND", "gone");`)).toEqual([]);
+    expect(seen(`return reply.status(error.statusCode).send(error.toJSON());`)).toEqual([]);
+    expect(seen(`return reply.status(201).send(answer);`)).toEqual([]);
+    expect(seen(`return reply.status(201).send({ thread, message });`)).toEqual([]);
   });
 
   it("refuses without a credential in it", async () => {
@@ -325,3 +350,62 @@ async function listTree(root: string): Promise<string[]> {
   const entries = await readdir(root, { recursive: true });
   return entries.map(String).sort();
 }
+
+/**
+ * Where a file of the gateway answers a refusal it built itself, as
+ * `file:line`. A refusal is answered by `refuse` (errors/index.ts) or as a
+ * GatewayError's `toJSON()`; anything else that answers a status of 400 or
+ * more, a status not written as a number, or a body with an `error` or a
+ * `message`, is one built by hand.
+ *
+ * What it does not see: a refusal answered by `return`ing a body after a
+ * status set elsewhere than the same statement, a `toJSON()` of something
+ * that is not a GatewayError, a body built in a variable with an `error`
+ * key and sent from it at a status under 400. The walker above asks the
+ * routes themselves for those.
+ */
+function refusalsByHand(file: string, text: string): string[] {
+  // The helpers that build the one shape, and the code that is not a route's.
+  if (file.startsWith("errors/") || file.startsWith("errors\\")) return [];
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const found: string[] = [];
+  const at = (node: ts.Node) => `${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`;
+  const isStatusCall = (node: ts.Node): node is ts.CallExpression =>
+    ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+    ["status", "code"].includes(node.expression.name.text) && node.arguments.length === 1;
+  const refusing = (status: ts.Expression) => !ts.isNumericLiteral(status) || Number(status.text) >= 400;
+  const keys = (body: ts.Expression | undefined) =>
+    body !== undefined && ts.isObjectLiteralExpression(body)
+      ? body.properties.flatMap((p) => (p.name !== undefined ? [p.name.getText().replace(/["']/g, "")] : []))
+      : [];
+  // An `error` is a refusal's whatever the status; a `message` is, unless
+  // the status says the answer is not one (a review's message, 201).
+  const saysAnError = (body: ts.Expression | undefined, statuses: ts.Expression[]) =>
+    keys(body).includes("error") ||
+    (keys(body).includes("message") && !statuses.some((s) => ts.isNumericLiteral(s) && Number(s.text) < 400));
+  const isToJson = (body: ts.Expression | undefined) =>
+    body !== undefined && ts.isCallExpression(body) && ts.isPropertyAccessExpression(body.expression) && body.expression.name.text === "toJSON";
+  const sent = new Set<ts.Node>();
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "send") {
+      const body = node.arguments[0];
+      let statuses: ts.Expression[] = [];
+      for (let e: ts.Expression = node.expression.expression; ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression); e = e.expression.expression) {
+        if (isStatusCall(e)) { statuses.push(e.arguments[0]!); sent.add(e); }
+      }
+      if (saysAnError(body, statuses) || (statuses.some(refusing) && !isToJson(body))) found.push(at(node));
+    } else if (isStatusCall(node) && !sent.has(node) && refusing(node.arguments[0]!) && isReplyStatement(node)) {
+      // A status set on its own, the body returned after it.
+      found.push(at(node));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+/** `reply.status(…)` as a statement of its own, not a link of a chain that sends. */
+function isReplyStatement(node: ts.CallExpression): boolean {
+  return ts.isExpressionStatement(node.parent);
+}
+
