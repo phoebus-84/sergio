@@ -38,6 +38,18 @@ interface LevelParams {
   "*"?: string;
 }
 
+/** Whether a path names a dot file or goes through a dot folder (`..` is no name: it is refused as leading out). */
+const throughDotName = (names: readonly string[]): boolean => names.some((name) => name.startsWith(".") && name !== "." && name !== "..");
+
+/**
+ * A dot file, or one in a dot folder (`.git`, `.cache`, …), is no file of a
+ * level to a client: answered as one that is not there, so its being there
+ * is not told either, as the library's mount answers it.
+ */
+function refuseHidden(reply: FastifyReply, filePath: string): FastifyReply {
+  return refuse(reply, 404, ErrorCode.NOT_FOUND, `No such file: ${filePath}`, { path: filePath });
+}
+
 /** The level's route as the request named it, each name encoded: where the answer's addresses start. */
 function levelUrl(params: LevelParams): string {
   const e = encodeURIComponent;
@@ -113,11 +125,13 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
       const filePath = params["*"] ?? "";
       const part = (request.query as { part?: Part }).part;
       const levelDir = levelRoot(root, level, params as { channel: string });
+      if (throughDotName(filePath.split("/"))) return refuseHidden(reply, filePath);
       // Found as the file route finds a file: by the path's text, then where its links lead.
       const asked = resolveInside(levelDir, filePath);
       if (!asked) return refuseOutsideLevel(reply, filePath, level as FileLevel);
       const place = await placeIn(root, levelDir, asked);
       if (!place) return refuseOutsideLevel(reply, filePath, level as FileLevel);
+      if (throughDotName(place.key.split("/"))) return refuseHidden(reply, filePath);
       try {
         const stat = await fs.stat(place.real);
         if (stat.isDirectory()) {

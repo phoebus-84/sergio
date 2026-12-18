@@ -315,6 +315,29 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     expect(await kept()).toEqual([]);
   });
 
+  it("answers a path through a dot name, as asked or where a link leads, as not there, and measures nothing", async () => {
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", ".hidden.wav"));
+    await mkdir(join(root, "acme", ".git"), { recursive: true });
+    await writeFile(join(root, "acme", ".git", "config"), "[core]\n");
+    await symlink(".hidden.wav", join(unit(), "assets", "shown.wav"));
+    // A measure kept already: its cache is no file of the level either.
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=64x36", "-frames:v", "1", join(unit(), "assets", "plate.png"));
+    const plate = await measured("assets/plate.png");
+    expect(measures.started).toBe(1);
+    for (const [at, file] of [
+      ["/api/channels/acme", ".git/config"],
+      [EPISODE, "assets/.hidden.wav"],
+      [EPISODE, "assets/shown.wav"],
+      ["/api/channels/acme", `.cache/media/${plate.hash.slice(7)}/poster.jpg`],
+      ["/api/channels/acme", `.cache/media/${plate.hash.slice(7)}/measure.json`],
+    ] as const) {
+      const hidden = refused(await get(`${at}/media/${file}`), 404, "NOT_FOUND");
+      expect(hidden.details, file).toEqual({ path: file });
+    }
+    expect(measures.started).toBe(1);
+    expect(measures.hashed).toBe(1);
+  });
+
   it("keeps no measure through a .cache that leads out of the project", async () => {
     ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
     await symlink(outside, join(root, "acme", ".cache"));

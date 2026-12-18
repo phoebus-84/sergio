@@ -735,7 +735,10 @@ the file is measured again in its place.
 
 The file is found as `GET {level}/file/*` finds it, and refused as it
 refuses: a path out of the level by its text, or through a link that leads
-out of it, `403 FORBIDDEN`; a file that is not there `404 NOT_FOUND`; a
+out of it, `403 FORBIDDEN`; a file that is not there `404 NOT_FOUND`, and so
+is a dot file or one in a dot folder (`.git/config`, `.cache/…`), asked by
+that name or reached through a link, as the library's mount answers it:
+answered as not there, its being there is not told either; a
 folder `400 BAD_REQUEST`, and so is a pipe or a device, which would hold
 the read that hashes it. FFmpeg or FFprobe missing from the gateway's PATH
 is `503 FFMPEG_UNAVAILABLE`; a measure past its time-out (2 minutes) `503
