@@ -1223,8 +1223,10 @@ curl -s http://127.0.0.1:5198/health
 
 Expect `"overall":"healthy"` with `gateway: ready` and `runtime: ready`.
 
-`pi` says which agent the gateway runs and how many sessions it has live
-(`Pi, over its RPC: 0 live sessions`). One entry is *expected* not to be ready
+`pi` says which Pi the gateway starts, its version and how many sessions it
+has live (`Pi 0.84.2 (pi on PATH): 0 live sessions`); `pi: down` says why no
+Pi can be used (the gateway needs Pi 0.80.4 or later) or why the last session
+did not start. One entry is *expected* not to be ready
 yet, and is not your setup being wrong:
 
 - `adapter: degraded` — a provider whose requirement is unmet. `FAL_KEY` unset

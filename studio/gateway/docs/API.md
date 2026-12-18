@@ -96,7 +96,7 @@ Reports independent readiness of four components:
   },
   "pi": {
     "status": "ready",
-    "detail": "Pi, over its RPC: 0 live sessions",
+    "detail": "Pi 0.84.2 (pi on PATH): 0 live sessions",
     "lastChecked": "2024-01-01T00:00:00.000Z"
   },
   "adapter": {
@@ -110,6 +110,14 @@ Reports independent readiness of four components:
 **Status values:** `ready` | `degraded` | `down` | `unknown`
 
 **Overall:** `healthy` when no component is `down`, otherwise `unhealthy`.
+
+The `pi` part is the agent's. On Pi it says which Pi the gateway starts, its
+version and the sessions live, from the gateway's start; it is `down` with why
+when no Pi can be used (none found, or none of 0.80.4 or later, each named with
+its version) or when the last session did not start (with what Pi said), until
+one does. On Claude it is what it was before Pi was driven: `unknown` until
+`POST /api/pi/start`, then `Claude agent connected (N sessions)`. On either,
+`POST /api/pi/stop` or a failed `POST /api/pi/start` makes it `down` with that.
 
 Both this answer and `GET /`'s have a schema in `@studio/contracts`,
 `gateway-info.schema.json` (#185): `HealthReport` and `GatewayInfo`, held to

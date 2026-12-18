@@ -104,8 +104,9 @@ and were forwarded as Pi sent them.
 
 - A unit's session routes work on Pi as on Claude: `agent.unavailable` is null,
   and `AGENT_NOT_WIRED` is left for a backend that cannot converse, of which
-  there is none today. Health names the backend and its live sessions from the
-  start.
+  there is none today. On Pi, health says from the start which Pi, its
+  version and the sessions live, or is `down` with why no Pi can be used or
+  why the last session did not start; on Claude it is what it was before.
 - A client of the event stream follows the renamed definitions, reads
   `backend: "pi"` beside `"claude"`, and no longer receives Pi's raw events
   (`message_update`, `turn_end`, `queue_update`, Pi's `agent_end` with its

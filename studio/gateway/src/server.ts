@@ -267,10 +267,10 @@ export async function createGateway(
   });
   const sessionFeed = new SessionFeed(sessionRecord, (message) => app.log.warn(message)).attach(events.bus);
   piManager.start();
-  // Health says which agent the gateway runs and how many sessions it has
-  // live, from the start: sessions are started by a unit's session routes
-  // as much as by POST /api/pi/start.
-  piHealth.setManager(piManager);
+  // An agent that says its own health (Pi: which Pi, or why none can be
+  // used) is asked from the start: its sessions are started by a unit's
+  // session routes as much as by POST /api/pi/start.
+  piHealth.watch(piManager);
 
   // ── Adapter bridge health ──────────────────────────────────────────────
   const { AdapterBridge } = await import("./rpc/adapter-bridge.js");

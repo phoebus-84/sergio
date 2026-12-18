@@ -818,6 +818,65 @@ class UnwiredManager extends ClaudeSessionManager {
   override readonly unavailable = "This agent cannot take messages or be stopped from here. To talk to it, start the gateway with another backend.";
 }
 
+describe("the agent's health", () => {
+  let root: string;
+  beforeAll(() => { root = library(); });
+  afterAll(() => { rmSync(root, { recursive: true, force: true }); });
+  const health = async (running: Running) => (await running.request("/health")).body.pi as { status: string; detail: string };
+
+  it("is, on Claude, what it was before Pi was driven: not wired until /api/pi/start, then connected with its sessions", async () => {
+    const running = await gatewayOver(root, claudeAgent());
+    try {
+      expect(await health(running)).toMatchObject({ status: "unknown", detail: "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude." });
+      expect((await running.request("/api/pi/start", { method: "POST", body: { episode: `${CHANNEL}/${SERIES}/${EPISODE}` } })).status).toBe(200);
+      expect(await health(running)).toMatchObject({ status: "ready", detail: "Claude agent connected (1 session)" });
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("says, on Pi, which Pi and its version, and its live sessions", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    try {
+      expect(await health(running)).toEqual(expect.objectContaining({ status: "ready", detail: `Pi 0.84.2 (${join(pi.dir, "pi")}): 0 live sessions` }));
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello." } })).status).toBe(202);
+      expect((await health(running)).detail).toMatch(/: 1 live session$/);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("is down, on Pi, when no Pi can be used, saying why", async () => {
+    const pi = piAgent();
+    writeFileSync(join(pi.dir, "version"), "0.79.0");
+    const running = await gatewayOver(root, pi);
+    try {
+      const said = await health(running);
+      expect(said.status).toBe("down");
+      expect(said.detail).toMatch(/\(0\.79\.0\); the gateway needs Pi/);
+    } finally {
+      await running.stop();
+    }
+  });
+
+  it("is down, on Pi, after a session failed to start, saying why, and ready again once one starts", async () => {
+    const pi = piAgent();
+    const running = await gatewayOver(root, pi);
+    try {
+      pi.failNextStart("No models available.");
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } })).status).toBe(502);
+      const said = await health(running);
+      expect(said.status).toBe("down");
+      expect(said.detail).toMatch(/^The last Pi session did not start: Pi did not start: .*No models available\./);
+      expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Again." } })).status).toBe(202);
+      expect((await health(running)).status).toBe("ready");
+    } finally {
+      await running.stop();
+    }
+  });
+});
+
 describe("a unit's session with an agent the gateway cannot converse with", () => {
   let root: string;
   let script: Script;

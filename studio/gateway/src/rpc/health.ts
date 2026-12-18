@@ -14,14 +14,16 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /**
- * What health says of the agent before any session with it has started: the
- * gateway starts one when a unit's session is first asked for (a message, or
- * POST /api/pi/start).
+ * What health said of the agent before a manager was wired, as it said it
+ * before Pi was driven over its RPC; the Claude backend still says it, word
+ * for word, until POST /api/pi/start, for the clients that read it.
  */
-export const AGENT_NOT_STARTED = "No session with the agent has started yet: the gateway starts one when a unit's session is first asked for.";
+export const PI_NOT_WIRED = "Pi cannot take messages or be stopped from here yet. To talk to the agent here, start the gateway with AVG_AGENT_BACKEND=claude.";
 
 export class PiRpcHealth {
   private manager: AgentSessionManager | null = null;
+  /** The gateway's agent, when it says its own health (Pi): asked from the gateway's start. */
+  private agent: AgentSessionManager | null = null;
   private _connected = false;
   private _error: string | null = null;
   private _agentPackageFound: boolean;
@@ -30,6 +32,15 @@ export class PiRpcHealth {
     // Detect if pi-video-agent package exists
     const pkgPath = resolve(__dirname, "..", "..", "..", "pi-video-agent", "package.json");
     this._agentPackageFound = existsSync(pkgPath);
+  }
+
+  /**
+   * The gateway's agent, asked for its health from the start when it says
+   * one (Pi: which Pi, its version, or why none can be used, and a failed
+   * start). An agent that says none (Claude) is reported as before.
+   */
+  watch(agent: AgentSessionManager): void {
+    this.agent = agent.health ? agent : null;
   }
 
   /** Wire to a running AgentSessionManager. */
@@ -47,11 +58,14 @@ export class PiRpcHealth {
       return { status: "down", detail: this._error, lastChecked: now };
     }
 
+    const own = this.agent?.health?.();
+    if (own) return { ...own, lastChecked: now };
+
     if (this._connected && this.manager) {
       const sessions = this.manager.activeSessions;
       return {
         status: "ready",
-        detail: `${this.manager.backend === "pi" ? "Pi, over its RPC" : `${this.manager.label}, through the Agent SDK`}: ${sessions} live session${sessions !== 1 ? "s" : ""}`,
+        detail: `${this.manager.backend === "pi" ? "Pi RPC" : `${this.manager.label} agent`} connected (${sessions} session${sessions !== 1 ? "s" : ""})`,
         lastChecked: now,
       };
     }
@@ -66,7 +80,7 @@ export class PiRpcHealth {
 
     return {
       status: "unknown",
-      detail: AGENT_NOT_STARTED,
+      detail: PI_NOT_WIRED,
       lastChecked: now,
     };
   }

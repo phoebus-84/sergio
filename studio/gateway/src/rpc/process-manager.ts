@@ -20,6 +20,7 @@ import { MAX_PI_LINE_BYTES, PiRpcClient } from "../rpc/client.js";
 import type { AgentGateway, PiExit, PiUiRequest, RpcState, RpcEvent } from "../rpc/client.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
+import type { ComponentHealth } from "../health/index.js";
 import { turnContext, turnFor } from "./turns.js";
 import { choosePi, piCandidates, type PiChoice, type PiVersionProbe } from "./pi-choice.js";
 import { createRequire } from "node:module";
@@ -116,6 +117,8 @@ export class PiProcessManager implements AgentSessionManager {
   private readonly given: string | undefined;
   private readonly versionOf: PiVersionProbe | undefined;
   private chosen: PiChoice | null = null;
+  /** Why the last session did not start, until one does. */
+  private startFailure: string | null = null;
   private libraryRoot: string;
   private bus: EventBus;
   private idleTimeoutMs: number;
@@ -155,6 +158,19 @@ export class PiProcessManager implements AgentSessionManager {
   /** Why no Pi can be driven (which were found, their versions, the least needed), or null. */
   get unavailable(): string | null {
     return this.pi.unavailable;
+  }
+
+  /**
+   * Health, as GET /health says it: down with why no Pi can be used, or why
+   * the last session did not start; else which Pi, its version, and the
+   * sessions live.
+   */
+  health(): Omit<ComponentHealth, "lastChecked"> {
+    const { chosen, unavailable } = this.pi;
+    if (!chosen) return { status: "down", detail: unavailable ?? "No Pi can be driven." };
+    if (this.startFailure) return { status: "down", detail: `The last Pi session did not start: ${this.startFailure}` };
+    const n = this.activeSessions;
+    return { status: "ready", detail: `Pi ${chosen.version} (${chosen.name}): ${n} live session${n === 1 ? "" : "s"}` };
   }
 
   /** Start the idle eviction scanner. */
@@ -303,20 +319,20 @@ export class PiProcessManager implements AgentSessionManager {
       this.bus.publish(createEvent("pi", "session-closed", { backend: "pi", episodeSlug, sessionId }, episodeSlug));
     });
 
-    await client.connect();
-
-    instance.identity.pid = client.processPid;
-
     // Pi answers its first command once it has started, with its extensions
     // loaded; a Pi that cannot start (no model, a broken extension) exits
     // instead, and says why on stderr.
     try {
+      await client.connect();
+      instance.identity.pid = client.processPid;
       const state = await client.request({ type: "get_state" }, START_TIMEOUT_MS) as { sessionId?: unknown } | undefined;
       instance.piSessionId = typeof state?.sessionId === "string" ? state.sessionId : null;
     } catch (err) {
       await client.shutdown().catch(() => {});
-      throw new Error(`Pi did not start: ${err instanceof Error ? err.message : String(err)}`);
+      this.startFailure = `Pi did not start: ${err instanceof Error ? err.message : String(err)}`;
+      throw new Error(this.startFailure);
     }
+    this.startFailure = null;
 
     this.sessions.set(episodeSlug, instance);
 
