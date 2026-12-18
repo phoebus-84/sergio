@@ -15,6 +15,8 @@ export const ErrorCode = {
   // Runtime
   RUNTIME_UNREACHABLE: "RUNTIME_UNREACHABLE",
   RUNTIME_TIMEOUT: "RUNTIME_TIMEOUT",
+  /** The runtime ran and refused: asking again changes nothing. */
+  RUNTIME_REFUSED: "RUNTIME_REFUSED",
 
   // Pi
   PI_DISCONNECTED: "PI_DISCONNECTED",
@@ -224,6 +226,8 @@ function statusForCode(code: ErrorCodeType): number {
       return 415;
     case ErrorCode.RANGE_NOT_SATISFIABLE:
       return 416;
+    case ErrorCode.RUNTIME_REFUSED:
+      return 422;
     case ErrorCode.TOO_MANY_REQUESTS:
       return 429;
     case ErrorCode.VALIDATION:

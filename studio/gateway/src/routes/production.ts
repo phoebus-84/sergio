@@ -5,7 +5,7 @@
 // GET operations are read-only projections.
 
 import type { FastifyInstance, FastifyReply } from "fastify";
-import type { RuntimeClient, EpisodeRef } from "../runtime/client.js";
+import { runtimeRefusal, type RuntimeClient, type EpisodeRef } from "../runtime/client.js";
 import type { WorkspaceService } from "../workspace/service.js";
 import { ErrorCode, GatewayError } from "../errors/index.js";
 import type { ExecutionError, Result, StageOutcome } from "@studio/runtime";
@@ -252,12 +252,7 @@ export function registerProductionRoutes(
     const ref = parseEpisode(request.params as Record<string, string>);
     const pipeline = await inheritedPipeline(workspace, ref);
     const result = await runtime.resolve(ref, pipeline);
-    if (!result.ok) {
-      throw new GatewayError({
-        code: ErrorCode.RUNTIME_UNREACHABLE,
-        message: result.error ?? "Snapshot creation failed",
-      });
-    }
+    if (!result.ok) throw runtimeRefusal(result, options.libraryRoot);
     return { ok: true, snapshot: result.data, message: "Snapshot created" };
   });
 
@@ -912,6 +907,7 @@ export function registerProductionRoutes(
     const ref = parseEpisode(request.params as Record<string, string>);
     const { pipeline } = request.body as { pipeline?: string };
     const result = await runtime.init(ref, pipeline);
-    return { ok: result.ok, data: result.data, error: result.error };
+    if (!result.ok) throw runtimeRefusal(result, options.libraryRoot);
+    return { ok: true, data: result.data };
   });
 }

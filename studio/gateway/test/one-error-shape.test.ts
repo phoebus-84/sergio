@@ -268,6 +268,23 @@ describe("a cut asked of a unit that is not there is 404 no-unit, and nothing is
   });
 });
 
+describe("a runtime's refusal is not 'try again'", () => {
+  it("a snapshot of an episode whose pipeline is not there is 422 RUNTIME_REFUSED, not retryable", async () => {
+    const episode = join(library, "kitchen", "series", "basics", "episodes", "ep-lost-pipe");
+    await mkdir(episode, { recursive: true });
+    await writeFile(join(episode, "pipeline.yaml"), "pipeline: no-such-pipeline\n");
+    try {
+      const res = await gateway.app.inject({ method: "POST", url: "/api/channels/kitchen/series/basics/episodes/ep-lost-pipe/snapshot", headers: auth, payload: {} });
+      expect(res.statusCode, res.body).toBe(422);
+      heldToTheShape("a snapshot of a pipeline that is not there", 422, res.body);
+      expect(res.json().error).toBe("RUNTIME_REFUSED");
+      expect(res.json()).not.toHaveProperty("retryable");
+    } finally {
+      await rm(episode, { recursive: true, force: true });
+    }
+  }, 60_000);
+});
+
 async function listTree(root: string): Promise<string[]> {
   const entries = await readdir(root, { recursive: true });
   return entries.map(String).sort();

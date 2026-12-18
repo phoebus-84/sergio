@@ -15,6 +15,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
+import { ErrorCode, GatewayError, withoutLibraryPlace } from "../errors/index.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -37,6 +38,8 @@ export interface RuntimeCommandResult {
   data?: Record<string, unknown>;
   error?: string;
   durationMs: number;
+  /** Set when the runtime gave no answer at all: it did not start, or not in time. */
+  unanswered?: "not-started" | "timed-out";
 }
 
 export interface EpisodeRef {
@@ -60,6 +63,45 @@ export function builtinPipelinesPath(): string {
   } catch {
     return "";
   }
+}
+
+// ── Failures ────────────────────────────────────────────────────────────────
+
+/**
+ * A failed runtime command, as the gateway refuses it.
+ *
+ * Every failure was answered 503 RUNTIME_UNREACHABLE, and so said retryable:
+ * a pipeline that does not exist was "try again". A runtime that ran and
+ * exited non-zero refused: 422 RUNTIME_REFUSED, in the words of the `error`
+ * it printed, with the library's place taken out, never retryable. One that
+ * gave no answer (did not start, died by a signal, or not in time) is 503
+ * RUNTIME_UNREACHABLE or RUNTIME_TIMEOUT, retryable.
+ */
+export function runtimeRefusal(result: RuntimeCommandResult, libraryRoot: string): GatewayError {
+  if (result.unanswered === "timed-out") {
+    return new GatewayError({ code: ErrorCode.RUNTIME_TIMEOUT, message: "The runtime did not answer in time." });
+  }
+  if (result.unanswered === "not-started" || result.exitCode <= 0) {
+    return new GatewayError({ code: ErrorCode.RUNTIME_UNREACHABLE, message: "The runtime could not be started, or stopped before it answered." });
+  }
+  const said = saidError(result.stdout) ?? (result.stderr.trim() || null);
+  return new GatewayError({
+    code: ErrorCode.RUNTIME_REFUSED,
+    message: said ? withoutLibraryPlace(said, libraryRoot) : `The runtime refused (exit code ${result.exitCode}).`,
+    details: { exitCode: result.exitCode },
+  });
+}
+
+/** The `error` of the last JSON object the runtime printed, if it printed one. */
+function saidError(stdout: string): string | null {
+  const candidates = [stdout.trim(), ...stdout.trim().split("\n").reverse()];
+  for (const text of candidates) {
+    try {
+      const parsed = JSON.parse(text) as { error?: unknown };
+      if (parsed && typeof parsed.error === "string" && parsed.error.length > 0) return parsed.error;
+    } catch { /* not JSON */ }
+  }
+  return null;
 }
 
 // ── Client ──────────────────────────────────────────────────────────────────
@@ -219,6 +261,7 @@ export class RuntimeClient {
           stderr: "",
           error: err instanceof Error ? err.message : String(err),
           durationMs: 0,
+          unanswered: "not-started",
         });
         return;
       }
@@ -233,6 +276,7 @@ export class RuntimeClient {
           stderr,
           error: `Command timed out after ${timeoutMs}ms: vpr ${args.join(" ")}`,
           durationMs: 0,
+          unanswered: "timed-out",
         });
       }, timeoutMs);
 
