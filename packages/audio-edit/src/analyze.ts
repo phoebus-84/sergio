@@ -71,54 +71,80 @@ export async function silences(file: string, noiseDb = -50, minSeconds = 0.05): 
   return out;
 }
 
+export interface ScanOptions {
+  sampleRate?: number;
+  channels?: number;
+  /** Seconds a pair of peaks and an RMS stand for; WINDOW by default. A long sound drawn small takes a wider one: what is held grows with the windows, never with the samples. */
+  window?: number;
+  /** Ends FFmpeg; the scan is then refused as `cancelled`, once FFmpeg is gone. */
+  signal?: AbortSignal;
+}
+
 /** The file's samples, scanned once: peaks, RMS, clipping. */
-export async function scan(file: string, options: { sampleRate?: number; channels?: number } = {}): Promise<Scan> {
+export async function scan(file: string, options: ScanOptions = {}): Promise<Scan> {
   const sampleRate = options.sampleRate ?? 48000;
   const channels = options.channels ?? 1;
-  const per = Math.round(sampleRate * WINDOW);
+  const per = Math.max(1, Math.round(sampleRate * (options.window ?? WINDOW)));
+  const signal = options.signal;
+  const stopped = () => new AudioEditError("cancelled", `${file}: the scan was stopped`);
+  if (signal?.aborted) throw stopped();
   const ff = spawn(FFMPEG(), ["-hide_banner", "-nostats", "-v", "error", "-i", file, "-ac", String(channels), "-ar", String(sampleRate), "-f", "f32le", "-"], { stdio: ["ignore", "pipe", "pipe"] });
-  const peaks: [number, number][] = [];
-  const rms: number[] = [];
-  let clipped = 0;
-  let count = 0;
-  let lo = Infinity;
-  let hi = -Infinity;
-  let sq = 0;
-  let inWindow = 0;
-  let carry: Buffer = Buffer.alloc(0);
-  let stderr = "";
-  ff.stderr.on("data", (d) => (stderr += d));
-  for await (const chunk of ff.stdout as AsyncIterable<Buffer>) {
-    const buf: Buffer = carry.length ? Buffer.concat([carry, chunk]) : chunk;
-    const frameBytes = 4 * channels;
-    const whole = buf.length - (buf.length % frameBytes);
-    for (let o = 0; o < whole; o += frameBytes) {
-      let mixed = 0;
-      for (let c = 0; c < channels; c++) {
-        const x = buf.readFloatLE(o + 4 * c);
-        if (Math.abs(x) >= 0.999) clipped++;
-        mixed += x;
+  const closed: Promise<number> = new Promise((resolve) => ff.on("close", (code) => resolve(code ?? -1)));
+  const spawnFailed: Promise<never> = new Promise((_, reject) => ff.on("error", reject));
+  spawnFailed.catch(() => undefined);
+  const kill = () => ff.kill("SIGKILL");
+  signal?.addEventListener("abort", kill, { once: true });
+  try {
+    return await Promise.race([read(), spawnFailed]);
+  } finally {
+    signal?.removeEventListener("abort", kill);
+  }
+
+  async function read(): Promise<Scan> {
+    const peaks: [number, number][] = [];
+    const rms: number[] = [];
+    let clipped = 0;
+    let count = 0;
+    let lo = Infinity;
+    let hi = -Infinity;
+    let sq = 0;
+    let inWindow = 0;
+    let carry: Buffer = Buffer.alloc(0);
+    let stderr = "";
+    ff.stderr.on("data", (d) => (stderr += d));
+    for await (const chunk of ff.stdout as AsyncIterable<Buffer>) {
+      const buf: Buffer = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+      const frameBytes = 4 * channels;
+      const whole = buf.length - (buf.length % frameBytes);
+      for (let o = 0; o < whole; o += frameBytes) {
+        let mixed = 0;
+        for (let c = 0; c < channels; c++) {
+          const x = buf.readFloatLE(o + 4 * c);
+          if (Math.abs(x) >= 0.999) clipped++;
+          mixed += x;
+        }
+        mixed /= channels;
+        if (mixed < lo) lo = mixed;
+        if (mixed > hi) hi = mixed;
+        sq += mixed * mixed;
+        count++;
+        if (++inWindow === per) {
+          peaks.push([lo, hi]);
+          rms.push(Math.sqrt(sq / per));
+          lo = Infinity; hi = -Infinity; sq = 0; inWindow = 0;
+        }
       }
-      mixed /= channels;
-      if (mixed < lo) lo = mixed;
-      if (mixed > hi) hi = mixed;
-      sq += mixed * mixed;
-      count++;
-      if (++inWindow === per) {
-        peaks.push([lo, hi]);
-        rms.push(Math.sqrt(sq / per));
-        lo = Infinity; hi = -Infinity; sq = 0; inWindow = 0;
-      }
+      carry = Buffer.from(buf.subarray(whole));
     }
-    carry = Buffer.from(buf.subarray(whole));
+    const code = await closed;
+    if (signal?.aborted) throw stopped();
+    if (code !== 0) throw new AudioEditError("bad-audio", `${file}: ${stderr.trim().split("\n")[0] || `ffmpeg exited ${code}`}`);
+    if (inWindow > 0) {
+      peaks.push([lo, hi]);
+      rms.push(Math.sqrt(sq / inWindow));
+    }
+    return { durationSeconds: count / sampleRate, sampleRate, channels, clipped, peaks, rms };
   }
-  const code: number = await new Promise((resolve) => ff.on("close", resolve));
-  if (code !== 0) throw new AudioEditError("bad-audio", `${file}: ${stderr.trim().split("\n")[0] || `ffmpeg exited ${code}`}`);
-  if (inWindow > 0) {
-    peaks.push([lo, hi]);
-    rms.push(Math.sqrt(sq / inWindow));
-  }
-  return { durationSeconds: count / sampleRate, sampleRate, channels, clipped, peaks, rms };
 }
 
 /** Everything at once. */
