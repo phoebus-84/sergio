@@ -1839,7 +1839,8 @@ describe("a unit's session with Codex, over its app-server", () => {
       expect(sent.status).toBe(502);
       expect(sent.body.failure.error).toMatch(/^Codex did not take the message: Codex did not start: .*Error loading config\.toml: invalid type/);
       expect((await read(running, EPISODE_UNIT)).state).toBe("none");
-      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: expect.stringMatching(/^The last Codex session did not start: /) });
+      expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: expect.stringMatching(/^The last Codex session did not start: .*Error loading config\.toml: invalid type/) });
+      expect((await running.request("/health")).body.pi.detail).not.toMatch(/did not start: Codex did not start/);
       expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Again." } })).status).toBe(202);
       expect((await running.request("/health")).body.pi.status).toBe("ready");
     } finally {

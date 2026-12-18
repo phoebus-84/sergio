@@ -773,7 +773,7 @@ export class CodexSessionManager implements AgentSessionManager {
   private configured: string | null = null;
   private loginAsked = 0;
   private asking: Promise<void> | null = null;
-  /** Why the last session did not start, until one does. */
+  /** Why the last session did not start, until one does (after "did not start: "). */
   private startFailure: string | null = null;
   private evictionTimer: ReturnType<typeof setInterval> | null = null;
   private reviewSubscriber: EventSubscriber | null = null;
@@ -1026,8 +1026,10 @@ export class CodexSessionManager implements AgentSessionManager {
       const said = client.lastStderr;
       await client.shutdown().catch(() => {});
       rmSync(stateDir, { recursive: true, force: true });
-      this.startFailure = `Codex did not start: ${reason}${said && !reason.includes(said) ? `; Codex said last on stderr: ${said}` : ""}`;
-      throw new Error(this.startFailure);
+      // Why, said once: the client's own failure to start already says "Codex did not start".
+      const why = reason.replace(/^Codex did not start: /, "");
+      this.startFailure = `${why}${said && !why.includes(said) ? `; Codex said last on stderr: ${said}` : ""}`;
+      throw new Error(`Codex did not start: ${this.startFailure}`);
     }
     this.startFailure = null;
     this.sessions.set(episodeSlug, session);
