@@ -23,12 +23,15 @@
 //   die         exit, code 2, saying this file's text on stderr (removed)
 //   picture     n: the first tool's result carries a picture whose base64 is n bytes, as
 //               Pi's `tool_execution_end` carries a tool's whole result
+//   models      JSON: the models `get_available_models` answers, as Pi's Model objects (three
+//               when absent: one with xhigh, one without, one that does not reason)
 //   preflight   ms a prompt's preflight takes, as Pi's does (it is asynchronous): Pi asks
 //               whether a run is streaming before it, and answers and starts the run after
 //               it, so a second prompt inside the window passes the same check; it is then
 //               answered `success: true`, never run, and its failed start settles at once
 //               (`agent_settled`) while the first run goes on
 // and it writes:
+//   argv.jsonl       each start: the arguments it was given after the control directory
 //   received.jsonl   each message it answered: {text, via: "prompt" | "steer" | "followUp" | "self"}
 //   commands.jsonl   each command it was sent
 //   wire.jsonl       in order, each command read ("in:<type>") and each answer written ("out:<command>")
@@ -57,6 +60,22 @@ if (process.argv.includes("--version")) {
   process.stdout.write(`${has("version") ? text("version").trim() : "0.84.2"}\n`);
   process.exit(0);
 }
+
+appendFileSync(at("argv.jsonl"), `${JSON.stringify(process.argv.slice(3))}\n`);
+
+/** Pi's Model objects, as `get_available_models` answers them (docs/rpc.md, Model). */
+const MODELS = has("models") ? JSON.parse(text("models")) : [
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5", api: "anthropic-messages", provider: "anthropic", baseUrl: "https://example.invalid", reasoning: true, thinkingLevelMap: { xhigh: "xhigh", max: null }, input: ["text", "image"], contextWindow: 200000, maxTokens: 64000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+  { id: "gpt-6.2-sol", name: "GPT-6.2-Sol", api: "openai-responses", provider: "openai", baseUrl: "https://example.invalid", reasoning: true, input: ["text"], contextWindow: 200000, maxTokens: 64000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+  { id: "tiny", name: "Tiny", api: "openai-completions", provider: "local", baseUrl: "http://127.0.0.1:1", reasoning: false, input: ["text"], contextWindow: 8000, maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+];
+/** The model and level this Pi runs: `--model provider/id` and `--thinking`, else the first model at medium, as Pi's defaults would. */
+const argument = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] : undefined);
+const running = (() => {
+  const named = argument("--model");
+  const model = named ? MODELS.find((m) => `${m.provider}/${m.id}` === named) ?? null : MODELS[0] ?? null;
+  return { model, thinkingLevel: argument("--thinking") ?? "medium" };
+})();
 
 if (has("fail-start")) {
   process.stderr.write(`${take("fail-start")}\n`);
@@ -204,7 +223,7 @@ function handle(command) {
   const { id, type } = command;
   switch (type) {
     case "get_state":
-      return answer(id, "get_state", { data: { model: null, thinkingLevel: "off", isStreaming: streaming, isCompacting: false, steeringMode: "one-at-a-time", followUpMode: "one-at-a-time", sessionId: "scripted-session", autoCompactionEnabled: false, messageCount: 0, pendingMessageCount: steering.length + followUps.length } });
+      return answer(id, "get_state", { data: { model: running.model, thinkingLevel: running.thinkingLevel, isStreaming: streaming, isCompacting: false, steeringMode: "one-at-a-time", followUpMode: "one-at-a-time", sessionId: "scripted-session", autoCompactionEnabled: false, messageCount: 0, pendingMessageCount: steering.length + followUps.length } });
     case "prompt": {
       if (has("refuse")) return refuse(id, "prompt", text("refuse"));
       if (typeof command.message !== "string") return refuse(id, "prompt", "a prompt has a message");
@@ -218,6 +237,8 @@ function handle(command) {
       wake?.();
       idle.push(id);
       return;
+    case "get_available_models":
+      return answer(id, "get_available_models", { data: { models: MODELS } });
     case "extension_ui_response":
       appendFileSync(at("ui-answers.jsonl"), `${JSON.stringify(command)}\n`);
       if (command.id === "dialog-1") dialogAnswered();

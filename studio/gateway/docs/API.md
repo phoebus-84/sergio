@@ -190,7 +190,13 @@ Returns what the gateway is, what it serves, and where its endpoints are:
   "openapi": "/openapi.json",
   "ws": "/ws",
   "libraryRoots": ["/absolute/path/to/library"],
-  "agent": { "backend": "pi", "label": "Pi" }
+  "agent": {
+    "backend": "claude",
+    "label": "Claude",
+    "choice": { "model": "sonnet", "effort": "high" },
+    "defaultModel": null,
+    "takesHold": "next-turn"
+  }
 }
 ```
 
@@ -204,7 +210,11 @@ Returns what the gateway is, what it serves, and where its endpoints are:
 - `libraryRoots` are the libraries this gateway serves, as real paths.
 - `agent` is the agent the gateway runs (`AVG_AGENT_BACKEND`: `pi`,
   `claude` or `codex`), the one a unit's session routes below converse with, or `null`
-  when the gateway runs none.
+  when the gateway runs none. When its model can be chosen it also says the
+  studio's `choice` (`model` and `effort`, each `null` for the default), the
+  `defaultModel` a `null` model runs (`AVG_CLAUDE_MODEL` for Claude, `null`
+  where the backend chooses), and `takesHold`: when a live session takes a
+  new choice (see "The agent's model and effort" below).
 
 ### `GET /openapi.json` — OpenAPI Spec (public)
 
@@ -897,7 +907,11 @@ refusal below has a schema in `@studio/contracts`,
   do instead, for a person to read, word for word the message of the 503
   below, or `null` when it can); `state` is `none` (no live
   session: never started, or ended), `idle` or `working`; `session` is the live session
-  (`sessionId`, `createdAt`, `lastActiveAt`) or `null`; `entries` oldest
+  (`sessionId`, `createdAt`, `lastActiveAt`, and `runs`: the `model` and
+  `effort` it runs as its backend last said them, `null` when not said,
+  and `choice`, `held` when it runs the studio's latest choice, else
+  `next-turn` or `next-session`) or `null`; the agent also says the
+  studio's `choice`, `defaultModel` and `takesHold`, as `GET /` does; `entries` oldest
   first, the latest page by default. `?limit=` is 1 to 200 (50 by default),
   `?before=<id>` the page before, `?after=<id>` what came since (to catch up
   after a missed event); not both. `earlier` is the id to ask `before` with,
@@ -964,6 +978,79 @@ no listing of a unit's files offers it, and the `workspace` channel's
 The web studio's agent bar posts to `/api/intent`, which no gateway mounts
 (nor `/api/ui/pending` and `/api/ui/respond`): they answer 404.
 
+### The agent's model and effort (authenticated)
+
+The studio chooses one model and one effort level for the gateway's agent,
+each optional; a session started from then on runs them (ADR-0078). Both
+answers have a schema in `@studio/contracts`, `gateway-info.schema.json`.
+The fields they add to `GET /` and to a unit's page are additive for a
+client that ignores fields it does not know; a client generated earlier
+that validates strictly (`AgentRun` and `LiveSession` are closed) must be
+generated again.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/agent/models` | — | `200 AgentModels` |
+| `PUT /api/agent/choice` (operator only) | `AgentChoiceBody`: `{ model, effort }` | `200 AgentChoiceAnswer` |
+
+- **What it can run.** `{ backend, known, models, reason?, askedAt }`. Each
+  model has its `id` (what a choice names), `label`, `description`,
+  `resolvesTo` (the model an alias runs, when said), `isDefault`,
+  `takesEffort`, its `efforts` (the levels it takes, lowest first) and its
+  `defaultEffort` when said. The list comes from the backend itself and
+  never starts a turn: Claude's `supportedModels()`, from a live session or
+  from a query started without a message and closed once it answers; Pi's
+  `get_available_models`, from a Pi started only for the question (a Pi
+  with no provider's key lists none); Codex's `model/list`, from a live
+  app-server or one started for it, without a login. It is kept ten
+  minutes, a failure ten seconds. Each question is bounded (a live Claude
+  session 10 s, a query started for it 30 s). When the backend cannot be
+  asked, or does not answer in time, `known` is `false`, `models` is empty
+  and `reason` says why.
+- **Who chooses.** The operator: the request carries the operator key, as
+  a decision does. The same request with the gateway's token, which the
+  agent holds, is refused `403 OPERATOR_REQUIRED` before its body is read,
+  and nothing changes: what the agent's model and effort cost is the
+  person's to decide. The list is read with either.
+- **Choose.** `model` and `effort` are each a name without blanks, or
+  `null` for the default; both are given, so `{ "model": null, "effort":
+  null }` clears the choice. The answer is `{ backend, choice, defaultModel,
+  takesHold, checked, unchecked? }`. When the list is known, a model it
+  does not name (by `id`, or by the model an alias `resolvesTo`) or a level
+  the model does not take — the chosen model, else the default one — is
+  refused. A clear asks for no list; a choice waits for it at most 20 s.
+  When it is not known by then, or the default model is not in it, the
+  choice is kept with `checked: false` and why in `unchecked`; the backend
+  refuses what it cannot run when the session starts or at its next turn,
+  and says so on the event stream as `pi-stderr`.
+- **Where it is kept.** `agent-choice.json`, beside the operator key, or
+  the file the gateway's `agentChoiceFile` names (never inside a library):
+  `{ "choices": { "<backend>": { "model", "effort" } } }`, mode 0600,
+  written whole and renamed. It survives a restart and holds no key. A
+  choice in it the schema does not take is read as nothing chosen, and said
+  once on the gateway's log by the file's path and the fields' names. The
+  file's place is judged by its entry: a link inside a library is refused
+  even when it leads outside.
+- **When it takes hold.** A session started after the choice runs it. A
+  live one takes it as `takesHold` says: `next-turn` (Claude, between turns
+  by `setModel` and `applyFlagSettings`; Codex, on the next `turn/start`,
+  not on a steer) or `next-session` (Pi, started with `--model` and
+  `--thinking`, since its live commands write the operator's Pi settings).
+  Never during a turn. A live session that cannot take it says
+  `next-session`, never `held`: Claude refused `setModel` or
+  `applyFlagSettings`, or did not answer within 10 s (the message behind
+  it goes to the session as it is); a Codex thread started with a chosen
+  model, whose own model Codex never said, is cleared at its next session.
+- **Refused:** `400 BAD_REQUEST` for a body the schema does not take (with
+  `details.problems`); `422 MODEL_NOT_OFFERED` and `422
+  EFFORT_NOT_OFFERED`, each with a sentence naming what is offered;
+  `503 AGENT_NOT_CHOOSABLE` on both routes when the gateway runs no agent
+  or its model cannot be chosen.
+
+A unit's session page (below) names the same `choice`, `defaultModel` and
+`takesHold` in its `agent`, and its live `session.runs` what that session
+runs.
+
 ## Error Responses
 
 Every refusal of every route is one shape (ADR-0079, #186), `GatewayError`
@@ -1029,6 +1116,10 @@ Uploads are multipart and capped on their own.
 | `JOURNAL_UNREADABLE` | 500 | `GET …/journal`: the unit's journal is there and cannot be read; `message` has the system's reason (`EISDIR`, `EACCES`…), never a path |
 | `UNIT_NOT_FOUND` | 404 | A film's journal; a unit's session routes, and the production routes that read or run its pipeline (status, journal, takes, execute, claim, complete, approve, reject, select, rerun-plan): no such unit in the library |
 | `AGENT_NOT_WIRED` | 503 | A unit's session routes: the gateway cannot converse with its agent |
+| `OPERATOR_REQUIRED` | 403 | `PUT /api/agent/choice` asked with the gateway's token: only the operator chooses the agent's model and effort; also the release of a spend reservation |
+| `MODEL_NOT_OFFERED` | 422 | `PUT /api/agent/choice`: a model the agent's backend does not offer |
+| `EFFORT_NOT_OFFERED` | 422 | `PUT /api/agent/choice`: a level the model does not take |
+| `AGENT_NOT_CHOOSABLE` | 503 | The agent's model routes: the gateway runs no agent, or its model cannot be chosen |
 | `GATEWAY_NOT_READY` | 503 | Server not fully initialized |
 | `RUNTIME_UNREACHABLE` | 503 | The runtime could not be started, or stopped before it answered; `retryable` |
 | `RUNTIME_TIMEOUT` | 503 | The runtime did not answer in time; `retryable` |

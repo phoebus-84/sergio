@@ -26,6 +26,7 @@ import type { ComponentHealth } from "../health/index.js";
 import { turnContext, turnFor } from "./turns.js";
 import { choosePi, piCandidates, type PiChoice, type PiVersionProbe } from "./pi-choice.js";
 import { AgentChooser } from "./agent-choice.js";
+import { RunChoiceKeeper, type AgentModel, type ModelsSaid, type SessionRuns } from "./run-choice.js";
 import { createRequire } from "node:module";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 
@@ -96,8 +97,12 @@ export function resolveAgentExtension(): string {
   }
 }
 
-/** Pi's arguments for a unit's session, after the command that starts Pi. */
-export function piArguments({ sessionId, sessionDir, agentExtension }: { sessionId: string; sessionDir: string; agentExtension: string }): string[] {
+/**
+ * Pi's arguments for a unit's session, after the command that starts Pi:
+ * with the studio's choice of model (`provider/id`) and thinking level when
+ * there is one (ADR-0078), which Pi takes for the session alone.
+ */
+export function piArguments({ sessionId, sessionDir, agentExtension, model, thinking }: { sessionId: string; sessionDir: string; agentExtension: string; model?: string | null; thinking?: string | null }): string[] {
   return [
     "--mode", "rpc",
     "--session-id", sessionId,
@@ -105,7 +110,54 @@ export function piArguments({ sessionId, sessionDir, agentExtension }: { session
     // Without the studio extension Pi starts with none of the production
     // tools, so a session would connect and be unable to do anything.
     ...(agentExtension ? ["-e", agentExtension] : []),
+    ...(model ? ["--model", model] : []),
+    ...(thinking ? ["--thinking", thinking] : []),
   ];
+}
+
+/**
+ * The arguments of a Pi started only to say its models: no session kept, no
+ * extension, skill, template or context file loaded, nothing fetched at its
+ * start. It is asked `get_state` and `get_available_models`, never a prompt.
+ */
+export const PI_MODELS_ARGUMENTS = Object.freeze([
+  "--mode", "rpc", "--no-session", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files", "--offline",
+]);
+
+/** Pi's thinking levels, lowest first (pi-ai's EXTENDED_THINKING_LEVELS). */
+export const PI_THINKING_LEVELS = Object.freeze(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+/** A model as Pi says it (docs/rpc.md, Model): the part read here. */
+interface PiModel {
+  id?: unknown;
+  name?: unknown;
+  provider?: unknown;
+  reasoning?: unknown;
+  thinkingLevelMap?: Record<string, unknown>;
+}
+
+/** `provider/id`, how a choice and Pi's `--model` name a model of Pi's. */
+export function piModelId(model: PiModel | null | undefined): string | null {
+  return model && typeof model.provider === "string" && typeof model.id === "string" ? `${model.provider}/${model.id}` : null;
+}
+
+/**
+ * A model of Pi's in the words of GET /api/agent/models. Its levels are those
+ * Pi gives it, by Pi's own rule (pi-ai's getSupportedThinkingLevels): none
+ * for a model that does not reason; else each level its thinkingLevelMap
+ * does not mark null, xhigh and max only when the map names them.
+ */
+export function piModel(model: PiModel, defaultId: string | null): AgentModel | null {
+  const id = piModelId(model);
+  if (!id) return null;
+  const map = model.thinkingLevelMap ?? {};
+  const efforts = model.reasoning !== true ? [] : PI_THINKING_LEVELS.filter((level) => {
+    const mapped = map[level];
+    if (mapped === null) return false;
+    if (level === "xhigh" || level === "max") return mapped !== undefined;
+    return true;
+  });
+  return { id, label: typeof model.name === "string" && model.name ? model.name : id, isDefault: id === defaultId, takesEffort: efforts.length > 0, efforts };
 }
 
 /** How long Pi has to answer its first command before its session is given up. */
@@ -144,6 +196,13 @@ export class PiProcessManager implements AgentSessionManager {
   private evictionScanMs: number;
   private agentExtension: string;
   private gateway: AgentGateway | undefined;
+  /**
+   * The model and level the studio chose (ADR-0078). A live Pi keeps its
+   * own until its unit's next session: Pi's set_model and
+   * set_thinking_level would also write them as the operator's own Pi
+   * defaults (its settings file), which the gateway does not touch.
+   */
+  readonly runChoice: RunChoiceKeeper;
 
   constructor(options: ProcessManagerOptions) {
     this.libraryRoot = options.libraryRoot;
@@ -160,6 +219,40 @@ export class PiProcessManager implements AgentSessionManager {
     this.idleTimeoutMs = options.idleTimeoutMs ?? 300_000; // 5 minutes
     this.maxProcesses = options.maxProcesses ?? 4;
     this.evictionScanMs = options.evictionScanMs ?? 60_000; // 1 minute
+    this.runChoice = new RunChoiceKeeper("pi", "next-session", null, () => this.askModels());
+  }
+
+  /**
+   * What Pi can run, asked of a Pi started only for the question
+   * (PI_MODELS_ARGUMENTS): its `get_available_models`, and its `get_state`
+   * for the model it runs when none is chosen. No login is needed to ask,
+   * and no prompt is sent. A live session is not asked: what it runs may be
+   * the studio's choice, not Pi's default.
+   */
+  private async askModels(): Promise<ModelsSaid> {
+    const choice = await this.choosing();
+    const pi = choice.chosen;
+    if (!pi) return { reason: choice.unavailable ?? "No Pi can be driven." };
+    const client = new PiRpcClient({
+      piCommand: pi.command,
+      piArgs: [...pi.prefix, ...PI_MODELS_ARGUMENTS],
+      cwd: this.libraryRoot,
+      defaultTimeoutMs: START_TIMEOUT_MS,
+    });
+    try {
+      await client.connect();
+      const state = await client.request({ type: "get_state" }, START_TIMEOUT_MS) as { model?: PiModel | null } | undefined;
+      const listed = await client.request({ type: "get_available_models" }, START_TIMEOUT_MS) as { models?: unknown } | undefined;
+      if (!Array.isArray(listed?.models)) return { reason: "Pi answered get_available_models without a list of models." };
+      const defaultId = piModelId(state?.model);
+      return { models: (listed.models as PiModel[]).map((model) => piModel(model, defaultId)).filter((model): model is AgentModel => model !== null) };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      const said = client.lastStderr;
+      return { reason: `Pi (${pi.name}) did not say its models: ${reason}${said && !reason.includes(said) ? `; Pi said last on stderr: ${said}` : ""}` };
+    } finally {
+      await client.shutdown().catch(() => {});
+    }
   }
 
   /**
@@ -256,9 +349,10 @@ export class PiProcessManager implements AgentSessionManager {
       : `${this.libraryRoot}/${episodeSlug}`;
     const sessionId = `pi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
+    const { effort } = this.runChoice.choice;
     const client = new PiRpcClient({
       piCommand: pi.command,
-      piArgs: [...pi.prefix, ...piArguments({ sessionId, sessionDir, agentExtension: this.agentExtension })],
+      piArgs: [...pi.prefix, ...piArguments({ sessionId, sessionDir, agentExtension: this.agentExtension, model: this.runChoice.model, thinking: effort })],
       cwd: sessionDir,
       defaultTimeoutMs: 30_000,
       ...(this.gateway ? { gateway: this.gateway } : {}),
@@ -280,6 +374,7 @@ export class PiProcessManager implements AgentSessionManager {
       Date.now(),
       (type, data) => this.bus.publish(createEvent("pi", type, { backend: "pi", episodeSlug, ...data }, episodeSlug)),
     );
+    instance.choiceVersion = this.runChoice.version;
 
     // Forward Pi state changes to event bus
     client.on("state", (state: RpcState) => {
@@ -344,8 +439,10 @@ export class PiProcessManager implements AgentSessionManager {
     try {
       await client.connect();
       instance.identity.pid = client.processPid;
-      const state = await client.request({ type: "get_state" }, START_TIMEOUT_MS) as { sessionId?: unknown } | undefined;
+      const state = await client.request({ type: "get_state" }, START_TIMEOUT_MS) as { sessionId?: unknown; model?: PiModel | null; thinkingLevel?: unknown } | undefined;
       instance.piSessionId = typeof state?.sessionId === "string" ? state.sessionId : null;
+      // What it runs, as Pi says it at its start: the model and level it took (a level Pi clamps is said clamped).
+      instance.said = { model: piModelId(state?.model), effort: typeof state?.thinkingLevel === "string" ? state.thinkingLevel : null };
     } catch (err) {
       // A Pi that exited says why in the error already; one that never
       // answered (a time-out) is given up with what it said last on stderr.
@@ -383,7 +480,8 @@ export class PiProcessManager implements AgentSessionManager {
   peek(episodeSlug: string): LiveSessionView | null {
     const instance = this.sessions.get(episodeSlug);
     if (!instance || instance.client.currentState !== "connected") return null;
-    return { identity: { ...instance.identity }, working: instance.busy };
+    const runs: SessionRuns = { ...instance.said, choice: this.runChoice.sessionChoice(instance.choiceVersion) };
+    return { identity: { ...instance.identity }, working: instance.busy, runs };
   }
 
   /** List all active session identities. */
@@ -536,6 +634,10 @@ class SessionInstance {
   lastActive: number;
   /** Pi's own id of its session, from its first `get_state`. */
   piSessionId: string | null = null;
+  /** The version of the studio's choice it was started with (RunChoiceKeeper). */
+  choiceVersion = 0;
+  /** The model (`provider/id`) and thinking level it said it runs at its start. */
+  said: { model: string | null; effort: string | null } = { model: null, effort: null };
   /**
    * Sends Pi took whose turn has not ended. Pi settles once it has nothing
    * left to do, steered and followed-up messages included, so a settle ends

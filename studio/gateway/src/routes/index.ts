@@ -15,6 +15,7 @@ import type { AdapterBridge } from "../rpc/adapter-bridge.js";
 import type { AgentSessionManager } from "../rpc/agent-sessions.js";
 import { PI_NOT_WIRED } from "../rpc/health.js";
 import type { GatewayInfo } from "../contracts/types.js";
+import { agentRun } from "./agent-run.js";
 
 /**
  * Register all REST API routes.
@@ -134,8 +135,9 @@ export function registerRoutes(
       // while the work sat on disk. Publishing the roots lets a client detect
       // that instead of guessing.
       libraryRoots: canonicalizeRoots(config.libraryRoots),
-      // Which agent the studio's intents reach (AVG_AGENT_BACKEND).
-      agent: piManager ? { backend: piManager.backend, label: piManager.label } : null,
+      // Which agent the studio's intents reach (AVG_AGENT_BACKEND), and the
+      // model and effort the studio chose for it (ADR-0078).
+      agent: piManager ? agentRun(piManager) : null,
     };
   });
 

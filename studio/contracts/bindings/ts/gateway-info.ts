@@ -12,9 +12,80 @@ export interface EngineVersion {
 }
 
 export interface AgentRun {
-  backend: "pi" | "claude" | "codex";
+  backend: AgentBackend;
   /** Its name as people read it. */
   label: string;
+  choice?: RunChoice;
+  defaultModel?: DefaultModel;
+  takesHold?: ChoiceTakesHold;
+}
+
+export type AgentBackend = "pi" | "claude" | "codex";
+
+export type ModelId = string;
+
+export type EffortLevel = string;
+
+export interface RunChoice {
+  model: ModelId | null;
+  effort: EffortLevel | null;
+}
+
+export type DefaultModel = ModelId | null;
+
+export type ChoiceTakesHold = "next-turn" | "next-session";
+
+export interface AgentModel {
+  /** What a choice names it by. */
+  id: ModelId;
+  /** Its name as people read it. */
+  label: string;
+  /** What the backend says of it. */
+  description?: string;
+  /** The model an alias stands for, when the backend says it (Claude's `opus` for `claude-opus-5-5`). A choice may name either. */
+  resolvesTo?: ModelId;
+  /** The backend's default, run when no model is chosen and the gateway names none. */
+  isDefault: boolean;
+  /** Whether a level of effort can be chosen with it. */
+  takesEffort: boolean;
+  /** The levels it takes, lowest first as the backend lists them; empty when it takes none. */
+  efforts: EffortLevel[];
+  /** The level it runs when none is chosen, when the backend says. */
+  defaultEffort?: EffortLevel | null;
+}
+
+export interface AgentModels {
+  backend: AgentBackend;
+  known: boolean;
+  models: AgentModel[];
+  /** Why the list is not known, for a person to read. Present when, and only when, `known` is false. */
+  reason?: string;
+  /** When the backend was asked. */
+  askedAt: string;
+}
+
+export type AgentChoiceBody = RunChoice;
+
+export interface AgentChoiceAnswer {
+  backend: AgentBackend;
+  choice: RunChoice;
+  defaultModel: DefaultModel;
+  takesHold: ChoiceTakesHold;
+  /** Whether the choice was held to the backend's list. False when the list could not be asked: then the backend itself says, at the session's start, a model it cannot run. */
+  checked: boolean;
+  /** Why it was not checked. Present when, and only when, `checked` is false. */
+  unchecked?: string;
+}
+
+export type AgentChoiceErrorCode = "OPERATOR_REQUIRED" | "BAD_REQUEST" | "MODEL_NOT_OFFERED" | "EFFORT_NOT_OFFERED" | "AGENT_NOT_CHOOSABLE";
+
+export interface AgentChoiceError {
+  error: AgentChoiceErrorCode;
+  /** What was refused and why, for a person to read: for a model or a level, those the backend offers. */
+  message: string;
+  correlationId: string;
+  /** A body's problems, each with its path. */
+  details?: Record<string, unknown>;
 }
 
 export interface GatewayInfo {

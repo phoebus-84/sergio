@@ -15,5 +15,16 @@
   { "name": "a check that says a result there is not", "definition": "ProviderKeyCheck", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/result", "value": "maybe" }] },
   { "name": "a check that hands back the key", "definition": "ProviderKeyCheck", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/value", "value": "fal-0123" }] },
   { "name": "a key found somewhere the agent reads none", "definition": "ProviderKey", "base": 0, "code": "oneOf", "patch": [{ "op": "replace", "path": "/source", "value": "keychain" }] },
-  { "name": "a key named as no variable is", "definition": "ProviderKey", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/name", "value": "MAPILLARY TOKEN" }] }
+  { "name": "a key named as no variable is", "definition": "ProviderKey", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/name", "value": "MAPILLARY TOKEN" }] },
+  { "name": "a choice without its effort", "definition": "GatewayInfo", "base": 2, "code": "required", "patch": [{ "op": "remove", "path": "/agent/choice/effort" }] },
+  { "name": "a choice taking hold at a time there is not", "definition": "GatewayInfo", "base": 2, "code": "enum", "patch": [{ "op": "replace", "path": "/agent/takesHold", "value": "now" }] },
+  { "name": "a model named with a blank", "definition": "RunChoice", "base": 1, "code": "pattern", "patch": [{ "op": "replace", "path": "/model", "value": "claude opus" }] },
+  { "name": "an effort that is no level", "definition": "RunChoice", "base": 1, "code": "pattern", "patch": [{ "op": "replace", "path": "/effort", "value": "Very High" }] },
+  { "name": "a list not known that says no reason", "definition": "AgentModels", "base": 2, "code": "required", "patch": [{ "op": "remove", "path": "/reason" }] },
+  { "name": "a list not known that lists models", "definition": "AgentModels", "base": 2, "code": "maxItems", "patch": [{ "op": "add", "path": "/models/0", "value": { "id": "x", "label": "X", "isDefault": false, "takesEffort": false, "efforts": [] } }] },
+  { "name": "a known list with a reason", "definition": "AgentModels", "base": 0, "code": "false schema", "patch": [{ "op": "add", "path": "/reason", "value": "no" }] },
+  { "name": "a model that does not say whether it takes an effort", "definition": "AgentModel", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/takesEffort" }] },
+  { "name": "a body with a field a choice does not have", "definition": "AgentChoiceBody", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/thinking", "value": "high" }] },
+  { "name": "an unchecked answer that says not why", "definition": "AgentChoiceAnswer", "base": 1, "code": "required", "patch": [{ "op": "remove", "path": "/unchecked" }] },
+  { "name": "a refusal with a code there is not", "definition": "AgentChoiceError", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/error", "value": "NOPE" }] }
 ]

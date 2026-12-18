@@ -4,6 +4,7 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { ModelId, EffortLevel, RunChoice, DefaultModel, ChoiceTakesHold } from "./gateway-info";
 import type { GatewayError } from "./gateway-error";
 
 export type EntryId = string;
@@ -111,12 +112,26 @@ export interface AgentBackendName {
   label: string;
   /** Why the agent cannot take a message or be stopped through the gateway, in sentences a person reads (what cannot be done, and what to do instead): the message its 503 AGENT_NOT_WIRED gives, word for word; null when it can, as it is for Claude, for a Pi the gateway can drive (ADR-0075), and for a Codex it can drive that is logged in and whose configuration leaves the pva server as the gateway gives it (ADR-0076). Known before anything is written: a client shows it in place of a field to write in. */
   unavailable: string | null;
+  /** The model and effort the studio chose for the agent (ADR-0078), as GET / says them. */
+  choice?: RunChoice;
+  defaultModel?: DefaultModel;
+  takesHold?: ChoiceTakesHold;
+}
+
+export interface SessionRuns {
+  /** The model the session said it runs: the last its backend named (Claude's init and replies, Codex's thread and its settings, Pi's state at the session's start). null before it said one. */
+  model: ModelId | null;
+  /** The level the session said it runs, which may be lower than the one chosen when the backend lowered it; null when it has not said one (Claude says its level only where its host publishes it). */
+  effort: EffortLevel | null;
+  /** `held`: the session was given the studio's present choice. `next-turn`: the choice changed since, and the session takes it at its next turn. `next-session`: it does not take it; the unit's next session will. */
+  choice: "held" | "next-turn" | "next-session";
 }
 
 export interface LiveSession {
   sessionId: string;
   createdAt: string;
   lastActiveAt: string;
+  runs?: SessionRuns;
 }
 
 export interface AgentSessionQuery {

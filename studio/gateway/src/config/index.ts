@@ -52,7 +52,8 @@ export function loadConfig(filePath?: string): Config {
 
 /**
  * The configuration with the paths it names made absolute from `dir`: the
- * token's file, the operator key's file and the library roots. A path that is
+ * token's file, the operator key's file, the library roots, and the address
+ * and agent choice files when given. A path that is
  * already absolute is kept.
  *
  * `loadConfig` leaves them as written, for the process's working directory to
@@ -66,6 +67,7 @@ export function resolveConfigPaths(config: Config, dir: string): Config {
     operatorKey: { ...config.operatorKey, file: resolve(dir, config.operatorKey.file) },
     libraryRoots: config.libraryRoots.map((root) => resolve(dir, root)),
     ...(config.addressFile ? { addressFile: resolve(dir, config.addressFile) } : {}),
+    ...(config.agentChoiceFile ? { agentChoiceFile: resolve(dir, config.agentChoiceFile) } : {}),
   };
 }
 
