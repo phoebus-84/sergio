@@ -14,7 +14,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { H3_MAX_LIP_SYNC, h3MaxLipSyncPriceUsd, minimaxH3MaxLipSync } from "@av/fal-media";
@@ -330,6 +330,22 @@ describe("pva_generate_avatar_speech", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(journal()).toEqual([]);
     expect(existsSync(clip())).toBe(false);
+  });
+
+  it("refuses before spending when the video folder or the clip's provenance leads out of the episode through a link (#280)", async () => {
+    budget(100_000_000);
+    const outside = mkdtempSync(join(tmpdir(), "pva-avatar-out-"));
+    try {
+      symlinkSync(outside, join(dir, "assets", "video"));
+      await expect(generate()).rejects.toThrow(/outside|link/i);
+      rmSync(join(dir, "assets", "video"));
+      mkdirSync(join(dir, "assets", "video"));
+      symlinkSync(join(outside, "stolen.json"), join(dir, "assets", "video", "shot-1.provenance.json"));
+      await expect(generate()).rejects.toThrow(/outside|link/i);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(journal()).toEqual([]);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   it("releases the reservation when an upload fails or fal refuses the request", async () => {

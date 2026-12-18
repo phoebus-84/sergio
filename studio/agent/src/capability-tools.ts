@@ -594,6 +594,11 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     }
     const imgDir = join(dir, "assets", "images");
     mkdirSync(await writePlace(LIBRARY_ROOT, dir, imgDir), { recursive: true });
+    // fal's picture is a JPEG, so its name is known now: one linked out of the workspace is refused before the spend.
+    if (provider.kind === "fal") {
+      await writePlace(LIBRARY_ROOT, dir, join(imgDir, `${params.sceneId}.jpg`));
+      if (params.outputWidth !== undefined) await writePlace(LIBRARY_ROOT, dir, join(imgDir, "source", `${params.sceneId}.jpg`));
+    }
     const referenceImages: CodexReferenceImage[] = [];
     for (const relativePath of params.referenceImagePaths ?? []) {
       const guard = await guardWorkspacePath(LIBRARY_ROOT, where(params), relativePath,
@@ -845,6 +850,11 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         }
         const priceUsd = Math.round(perSecond * params.durationSeconds * 1000) / 1000;
 
+        // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
+        const videoDir = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "video"));
+        const outputPath = await writePlace(LIBRARY_ROOT, dir, join(videoDir, `${params.shotId}.mp4`));
+        const provenancePath = await writePlace(LIBRARY_ROOT, dir, join(videoDir, `${params.shotId}.provenance.json`));
+
         // Sent to fal and hashed: read once, as checked (#280).
         const frameBytes = await Promise.all(resolvedFrames.map((frame) => readCheckedFile(dir, frame)));
         const parameters: Record<string, unknown> = {
@@ -910,10 +920,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         if (!download.ok) throw new Error(`Failed to download MiniMax H3 output: ${download.status}`);
         const data = Buffer.from(await download.arrayBuffer());
 
-        const videoDir = join(dir, "assets", "video");
         mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
-        const outputPath = join(videoDir, `${params.shotId}.mp4`);
-        const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
         writeFileSync(await writePlace(LIBRARY_ROOT, dir, outputPath), data);
         writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), JSON.stringify({
           version: 1,

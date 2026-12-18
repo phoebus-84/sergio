@@ -203,7 +203,9 @@ export function registerRigTools(pi: ExtensionAPI): void {
       if (resolve(modelFull).startsWith(resolve(modelDir) + "/") && basename(modelFull).startsWith(`${params.rigId}.`)) {
         throw new Error(`rigId "${params.rigId}" is the name of the model it is made from: give the rig its own name`);
       }
-      const provenancePath = join(modelDir, `${params.rigId}.provenance.json`);
+      // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
+      await writePlace(LIBRARY_ROOT, dir, modelDir);
+      const provenancePath = await writePlace(LIBRARY_ROOT, dir, join(modelDir, `${params.rigId}.provenance.json`));
       if (existsSync(provenancePath) && !params.overwrite) {
         throw new Error(`assets/models/${params.rigId} already exists: pick another rigId, or pass overwrite: true`);
       }

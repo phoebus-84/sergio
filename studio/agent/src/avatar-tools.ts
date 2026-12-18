@@ -264,9 +264,10 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       const audioType = AUDIO_TYPES[extname(audioFull).toLowerCase()];
       if (!audioType) throw new Error(`Unsupported audio type: ${extname(audioFull) || "no extension"} (wav, mp3 or m4a)`);
 
-      const videoDir = join(dir, "assets", "video");
-      const outputPath = join(videoDir, `${params.shotId}.mp4`);
-      const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
+      // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
+      const videoDir = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "video"));
+      const outputPath = await writePlace(LIBRARY_ROOT, dir, join(videoDir, `${params.shotId}.mp4`));
+      const provenancePath = await writePlace(LIBRARY_ROOT, dir, join(videoDir, `${params.shotId}.provenance.json`));
       // Before anything is spent: a name already taken is a mistake more often than a retake.
       if (existsSync(outputPath) && !params.overwrite) {
         throw new Error(`assets/video/${params.shotId}.mp4 already exists: pick another shotId, or pass overwrite: true`);

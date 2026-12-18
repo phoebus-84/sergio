@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TunnelPool, type Exec, type SignalSource } from "@av/machines";
@@ -235,6 +235,24 @@ describe("many lines of Qwen speech on one rented machine", () => {
     const ok = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES, replace: true });
     expect(ok.error, ok.text).toBe(false);
     expect(readFileSync(narration("n2.wav"), "utf-8")).toContain("RIFF");
+  });
+
+  it("refuses before renting when a take's name or the narration folder leads out of the episode through a link (#280)", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "pva-qwen-out-"));
+    try {
+      mkdirSync(narration(""), { recursive: true });
+      symlinkSync(join(outside, "n2.wav"), narration("n2.wav"));
+      const refused = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES, replace: true });
+      expect(refused.error).toBe(true);
+      expect(refused.text).toMatch(/outside|link/i);
+      rmSync(narration(""), { recursive: true });
+      symlinkSync(outside, narration(""));
+      const folder = await speak({ provider: "qwen", machine: "cloud-gpu", approvedUsd: 5, lines: LINES });
+      expect(folder.error).toBe(true);
+      expect(folder.text).toMatch(/outside|link/i);
+      expect(posts()).toHaveLength(0);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   it("deletes the machine when the install or the runner fails, and records what it cost", async () => {

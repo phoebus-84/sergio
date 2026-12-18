@@ -64,6 +64,10 @@ export interface ElevenLabsSpeechResult {
 
 export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Promise<ElevenLabsSpeechResult> {
   const estimatedCostUsd = speechSynthesisUsd(r.text.length);
+  // Placed before anything is spent, and again at each write: a name linked out of the workspace is refused for free.
+  const narrationDir = await writePlace(r.dir, r.dir, join(r.dir, "artifacts", "narration"));
+  const audioPath = await writePlace(r.dir, r.dir, join(narrationDir, `${r.sceneId}.wav`));
+  const receiptPath = await writePlace(r.dir, r.dir, join(narrationDir, `${r.sceneId}.synthesis.json`));
   const speech = await paidCall(
     r.target,
     {
@@ -95,9 +99,6 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
     },
   );
 
-  const narrationDir = join(r.dir, "artifacts", "narration");
-  const audioPath = join(narrationDir, `${r.sceneId}.wav`);
-  const receiptPath = join(narrationDir, `${r.sceneId}.synthesis.json`);
   mkdirSync(await writePlace(r.dir, r.dir, narrationDir), { recursive: true });
   writeFileSync(await writePlace(r.dir, r.dir, audioPath), speech.wav);
   const durationSeconds = Math.round(speech.durationSeconds * 1000) / 1000;

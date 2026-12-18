@@ -101,6 +101,8 @@ export async function generateFlux3MaxVideo(
   // refused, never replaced.
   const taken = () => new Error(`assets/video/flux-3-max/${params.name}.mp4 already exists: pick another name`);
   if (existsSync(outputPath) || existsSync(provenancePath)) throw taken();
+  // Its provenance is placed now too: a name linked out of the episode is refused before any request, not after the spend.
+  await writePlace(libraryRoot, dir, provenancePath);
 
   const config = await resolveConfig();
   if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");

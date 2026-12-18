@@ -245,7 +245,11 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
   if (!machine.provision) throw new Error(`${machine.name} is not rented`);
   if (!machine.roles["heavy-gpu"] && !machine.roles.comfyui) throw new Error(`${machine.name} has neither the heavy-gpu nor the comfyui role in the library's machines file: speech runs on a GPU machine`);
   const checked = checkQwenLines(o.dir, o.lines, o.speakers, o.languages);
-  const narrationDir = join(o.dir, "artifacts", "narration");
+  // Placed before anything is rented, and again at each write: a folder or a name linked out of the episode is refused for free.
+  const narrationDir = await writePlace(o.libraryRoot, o.dir, join(o.dir, "artifacts", "narration"));
+  for (const c of checked) {
+    for (const f of [`${c.line.sceneId}.wav`, `${c.line.sceneId}.synthesis.json`]) await writePlace(o.libraryRoot, o.dir, join(narrationDir, f));
+  }
   if (!o.replace) {
     const there = checked.flatMap((c) => [`${c.line.sceneId}.wav`, `${c.line.sceneId}.synthesis.json`].filter((f) => existsSync(join(narrationDir, f))));
     if (there.length > 0) throw new Error(`the batch was not started: artifacts/narration already has ${there.join(", ")}; narration is never overwritten: use other sceneIds, or say replace: true when the operator asked for it`);
