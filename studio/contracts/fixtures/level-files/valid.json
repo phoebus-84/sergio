@@ -260,6 +260,54 @@
       "deselected": []
     }
   ],
+  "MediaMeasure": [
+    {
+      "path": "assets/audio/take-03.wav",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "kind": "sound",
+      "bytes": 384044,
+      "durationSeconds": 4,
+      "width": null,
+      "height": null,
+      "fps": null,
+      "hasSound": true,
+      "posterUrl": null,
+      "sheetUrl": null,
+      "peaksUrl": "/api/channels/acme/series/s1/episodes/ep-01/media/assets/audio/take-03.wav?part=peaks",
+      "measuredAt": "2026-08-01T10:00:00.000Z"
+    },
+    {
+      "path": "assets/video/sky.mp4",
+      "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "kind": "film",
+      "bytes": 81413,
+      "durationSeconds": 2,
+      "width": 320,
+      "height": 180,
+      "fps": 30,
+      "hasSound": true,
+      "posterUrl": "/api/channels/acme/series/s1/media/assets/video/sky.mp4?part=poster",
+      "sheetUrl": "/api/channels/acme/series/s1/media/assets/video/sky.mp4?part=sheet",
+      "peaksUrl": "/api/channels/acme/series/s1/media/assets/video/sky.mp4?part=peaks",
+      "measuredAt": "2026-08-01T10:00:00.000Z"
+    },
+    {
+      "path": "notes/brief.md",
+      "hash": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "kind": "other",
+      "bytes": 12,
+      "durationSeconds": null,
+      "width": null,
+      "height": null,
+      "fps": null,
+      "hasSound": false,
+      "posterUrl": null,
+      "sheetUrl": null,
+      "peaksUrl": null,
+      "measuredAt": "2026-08-01T10:00:00.000Z",
+      "reason": "not a media file"
+    }
+  ],
   "FileEntry": [
     {
       "name": "hero.md",
@@ -376,6 +424,25 @@
       "message": "series/s1/episodes/e1/.revisions/notes.md is in the store of a file's earlier contents, which only the engine writes: it can be read here, not changed. Nothing was changed",
       "correlationId": "5d1a7c2e-3b4f-4e8a-9c0d-1f2e3a4b5c6e",
       "details": { "path": "series/s1/episodes/e1/.revisions/notes.md", "record": "revisions" }
+    }
+  ],
+  "MediaPeaks": [
+    {
+      "window": 0.01,
+      "peaks": [
+        [
+          -0.012,
+          0.011
+        ],
+        [
+          -0.3,
+          0.298
+        ],
+        [
+          0,
+          0
+        ]
+      ]
     }
   ]
 }

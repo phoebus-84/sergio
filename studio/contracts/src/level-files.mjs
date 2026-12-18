@@ -3,8 +3,8 @@
 // ---------------------------------------------------------------------------
 // What the gateway answers about the files of a channel, a series and an
 // episode: their listing, a file made, uploaded, moved, written, deleted, its
-// earlier states and their restore, the older `…/file/*` reads and writes, and
-// an episode's asset attempts. `{level}` in a route stands for each of
+// earlier states and their restore, the older `…/file/*` reads and writes,
+// an episode's asset attempts, and a file measured to be drawn small. `{level}` in a route stands for each of
 // `/api/channels/:channel`, `/api/channels/:channel/series/:series` and
 // `/api/channels/:channel/series/:series/episodes/:episode`: the answer is the
 // same at the three. The gateway's tests hold its answers to these
@@ -37,13 +37,15 @@ export const LEVEL_FILES_ROUTES = Object.freeze({
   "PUT /api/channels/:channel/series/:series/file/*": "LevelFileWritten",
   [`GET ${EPISODE}/assets`]: "AssetList",
   [`POST ${EPISODE}/assets/select`]: "AssetSelected",
+  // A file measured to be drawn small (#220); `?part=peaks` answers MediaPeaks, `?part=poster` and `?part=sheet` a JPEG.
+  "GET {level}/media/*": "MediaMeasure",
 });
 
 /** The definitions that are a route's whole answer. */
 export const LEVEL_FILES_ANSWERS = Object.freeze([...new Set(Object.values(LEVEL_FILES_ROUTES))]);
 
-/** Every definition a document can be held to: the answers, one entry of a listing, one stored state, a folder an episode's file read lists, the refusal of what is a person's, and of a record only the engine writes. */
-export const LEVEL_FILES_DEFINITIONS = Object.freeze([...LEVEL_FILES_ANSWERS, "FileEntry", "RevisionMeta", "FolderListing", "FileRefusal", "EngineRecordRefusal"]);
+/** Every definition a document can be held to: the answers, one entry of a listing, one stored state, a folder an episode's file read lists, the refusal of what is a person's, and of a record only the engine writes, and the peaks of a measured file's sound. */
+export const LEVEL_FILES_DEFINITIONS = Object.freeze([...LEVEL_FILES_ANSWERS, "FileEntry", "RevisionMeta", "FolderListing", "FileRefusal", "EngineRecordRefusal", "MediaPeaks"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
