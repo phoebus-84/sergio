@@ -5,6 +5,8 @@
 ```
 packages/     reusable outside this project
 studio/       the product, built on packages/
+integrations/ one folder per integration: describes itself, handed the
+              studio's services, imports only packages/ (ADR-0074)
 skills/       shared/ for any workflow, studio/ for production stages,
               development/ for whoever works on this code
 tools/        workspace tooling (compose, checks, doc generation)
@@ -27,6 +29,17 @@ So the rule is one-directional:
 dependency, a `@studio/*` import, or any workspace reaching into another by
 relative path. See [ADR-0032](adr/0032-single-repository-with-reusable-packages.md).
 
+An integration has a line of its own:
+
+> **`integrations/*` may depend on `packages/*` and nothing else of this
+> repository.**
+
+It never imports the studio's services; each call of its tools is handed
+them (`execute(params, services, call)`, typed by `@av/integration`). The
+same check fails on an integration that imports `@studio/*`, another
+integration, or a file outside its folder. See
+[ADR-0074](adr/0074-an-integration-describes-itself-and-is-handed-the-studios-services.md).
+
 Every workspace, one line each, with the entry points: the [code map](map.md).
 
 ## Where does my code go?
@@ -36,9 +49,14 @@ Every workspace, one line each, with the entry points: the [code map](map.md).
 | …could be useful to someone who never heard of this studio | `packages/` |
 | …knows what an episode, series, pipeline or stage is | `studio/` |
 | …connects a package to the studio's contracts | `studio/agent` |
+| …is a tool that needs only the services an integration is handed (today: the unit) | `integrations/<id>/` |
 | …teaches Pi a technique reusable in other workflows | `skills/shared/` |
 | …teaches Pi how to perform a production stage | `skills/studio/` |
 | …helps someone work on this code, not make a video | `skills/development/` |
+
+Most tools are still written the old way, in `studio/agent/src/`: an
+integration is handed only the services that exist so far, and a tool that
+needs money, a rented machine or a receipt stays in the studio until they do.
 
 The third row is the one people get wrong. When `packages/voice` needs to
 produce narration segments that satisfy the studio's narration contract, that
@@ -51,6 +69,7 @@ stays a voice tool.
 |---|---|
 | `@av/*` | reusable package |
 | `@studio/*` | part of the product |
+| `@integration/*` | an integration; its folder's name is its id |
 
 The scope tells you which side of the line you are on, so a wrong import is
 visible while reading, before any tool runs.

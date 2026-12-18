@@ -2,11 +2,52 @@
 
 ## Status
 
-Proposed. Nothing here is implemented: this record says what was measured in
-the code, what is decided, and in which order it is done. It keeps the rule of
-ADR-0032 (`packages/*` never import `studio/*`) and restates its reason.
-It adds to ADR-0015 (capabilities are provider-neutral) and ADR-0048 (a tool
-is written once and served to any harness); it leaves both as they are.
+Accepted; step 1 begun. It keeps the rule of ADR-0032 (`packages/*` never
+import `studio/*`) and restates its reason. It adds to ADR-0015 (capabilities
+are provider-neutral) and ADR-0048 (a tool is written once and served to any
+harness); it leaves both as they are. Of step 1, this exists:
+- `@av/integration` (`packages/integration/`): the description (id, version,
+  tools, each with a name, a schema and an `execute`), the services, their
+  types, `checkIntegration` and `defineIntegration`. It imports nothing of the
+  studio or of Pi; it is the one package that names the studio's unit, because
+  it is the studio's side of the contract.
+- One service: the unit (`services.unit.of(params)`, the episode, source,
+  scene or shot the parameters name, over `workspace-target.ts`). The unit's
+  parameters (`UNIT_PARAMS`) are defined there once; `WORKSPACE_PARAMS` is
+  them.
+- `integrations/<id>/`, npm name `@integration/<id>`, a workspace by the
+  pattern `integrations/*`. `check:boundaries` holds an integration to
+  `@av/*`: no `@studio/*`, no other integration, no file outside its folder,
+  in its code and in its tests.
+- Registration is generated: `tools/gen-integrations.mjs` writes
+  `studio/agent/src/integrations.generated.ts`, `bun install` runs it,
+  `check:integrations` (part of `check`) fails when it is stale, and
+  `extensions/index.ts` registers the list with one call
+  (`src/integration-host.ts`). The test of the extension takes the names of
+  integration tools from their descriptions; the code map has a section of
+  integrations, from their `package.json`.
+- One integration moved, unchanged: `pva_render_graphics`
+  (`integrations/graphics/`). Its name, label, description and schema are
+  what they were, and so are the definitions of the other 118 tools.
+
+Not done, and said here so that it is not taken for done:
+- **Not the integrations this record names.** Archive media was not moved
+  first: its five `@studio/episode` functions (fetch with a receipt, derive,
+  find and reuse in the channel, check provenance) are used by no other tool,
+  `mapillary-tools.ts` imports its `archiveSettings`, and it reads keys by
+  value (`readEnv`). Services made for it alone would not be general. The
+  paid fal model and the rented door are not begun; money and rented
+  machines are not services yet.
+- **A description has no capabilities, requirements, readiness, skills, jobs
+  or workflows.** `pva_capability_status` still says `graphics-rendering`
+  from `capability-tools.ts`; the component in `compose.config.json`, the
+  reference page and the tools named in the executive producer's skill are
+  not made from descriptions.
+- **A failure may still be returned.** The interface says a failure is
+  thrown, but the moved tool returns `isError` as it did, so the result keeps
+  `isError` for tools moved unchanged.
+- The order of the tools as the MCP server lists them changed: the moved tool
+  comes after the capability tools.
 
 ## Context
 

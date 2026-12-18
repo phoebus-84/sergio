@@ -22,6 +22,33 @@ bun run check   # paths + boundaries + typecheck + tests
 Do not import anything from `studio/` — that is what makes it a package rather
 than a module. `check:boundaries` will tell you immediately.
 
+## Adding an integration
+
+A tool that needs only the services an integration is handed (today, the
+unit it works in) is one folder, and nothing else is edited
+([ADR-0074](adr/0074-an-integration-describes-itself-and-is-handed-the-studios-services.md)):
+
+1. Create `integrations/<id>/` with a `package.json` named
+   `@integration/<id>`, a semver `version`, `"exports": { ".": "./src/index.ts" }`,
+   and dependencies on `@av/integration` and the `@av/*` package it drives.
+2. Export its description by default from `src/index.ts`:
+   `defineIntegration({ id, version, tools })`. Each tool has a `pva_` name,
+   a label, a description, parameters (a TypeBox `Type.Object`; spread
+   `UNIT_PARAMS` to name a unit) and `execute(params, services, call)`.
+   Reach the studio through `services` only; throw on failure.
+3. Test it in `test/` with services you hand it; it needs no library.
+4. `bun install`: it links the workspace and writes
+   `studio/agent/src/integrations.generated.ts`, which registers it. Commit
+   that file; `check:integrations` fails when it is stale.
+5. `bun run docs:generate`: the code map gets its line from the
+   `package.json`.
+
+`check:boundaries` fails on an integration that imports `@studio/*`, another
+integration, or a file outside its folder. A tool that needs what is not a
+service yet (money, a rented machine, a receipt) is still added the old way,
+below; a service is added in `@av/integration` and `studio/agent/src/integration-host.ts`,
+over the module that already keeps the promise.
+
 ## Adding a capability
 
 Capabilities are provider-neutral (ADR-0015). A stage asks for
@@ -43,7 +70,8 @@ Use this end-to-end checklist (Blender is the scene-provider example):
    `compose.config.json`. Multiple providers are supported: each overlapping
    capability needs an explicit profile `defaultProviders` choice. No silent fallback.
 5. Add the agent dependency and a small studio adapter/tool-registration module.
-   Register it in `studio/agent/extensions/index.ts`. Check composition bindings
+   Register it in `studio/agent/extensions/index.ts` (or, when it needs only
+   the services, make it an integration: above). Check composition bindings
    and live readiness; respect episode paths including symlinks. Throw tool errors
    rather than returning an `isError` property from Pi tool `execute`.
 6. Add the technique/stage skill to `skills/`, and a versioned manifest or a
