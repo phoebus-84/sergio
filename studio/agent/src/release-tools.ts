@@ -89,7 +89,7 @@ const FACE_LAYER = ["face.json", "base.png", "masks.png", "landmark.png"];
 async function faceIn(libraryRoot: string, ref: { channel: string; series: string; episode: string }, path: string): Promise<FaceKept> {
   const guard = await guardEpisodePath(libraryRoot, ref.channel, ref.series, ref.episode, path);
   if (!guard.allowed) throw new Error(guard.reason ?? `Face path rejected: ${path}`);
-  const dir = join(episodePath(libraryRoot, ref.channel, ref.series, ref.episode), path);
+  const dir = guard.resolved!;
   for (const file of FACE_LAYER) if (!existsSync(join(dir, file))) throw new Error(`the face in ${path} has no ${file}: make it with pva_make_face`);
   const sheet = readJson<FaceKept["sheet"]>(join(dir, "sheet.json"));
   if (!sheet || !existsSync(join(dir, "sheet.png"))) throw new Error(`the face has no sheet: make it with pva_make_face and look at it`);
@@ -273,7 +273,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       }
       const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.modelPath);
       if (!guard.allowed) throw new Error(guard.reason ?? `Model path rejected: ${params.modelPath}`);
-      const modelFull = join(dir, params.modelPath);
+      const modelFull = guard.resolved!;
       if (!existsSync(modelFull) || !statSync(modelFull).isFile()) throw new Error(`Model not found: ${params.modelPath}`);
       if (!/\.glb$/i.test(modelFull)) throw new Error(`a model is released from a binary glTF (.glb): ${params.modelPath}`);
       const bytes = readFileSync(modelFull);
@@ -439,8 +439,8 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
           });
         }
         if (modelRecord?.imagePath) {
-          const picture = join(dir, modelRecord.imagePath);
           const allowed = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, modelRecord.imagePath);
+          const picture = allowed.resolved ?? join(dir, modelRecord.imagePath);
           if (allowed.allowed && existsSync(picture) && statSync(picture).isFile()) keep(picture, `reference/picture${extname(picture).toLowerCase()}`);
         }
         const previewBase = rigged && rigRecord?.modelPath ? basename(rigRecord.modelPath).replace(/\.[^.]+$/, "") : base;

@@ -165,7 +165,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
   const inEpisode = async (ref: Ref, path: string, what: string, extensions: RegExp): Promise<string> => {
     const guard = await guardEpisodePath(LIBRARY_ROOT, ref.channel, ref.series, ref.episode, path);
     if (!guard.allowed) throw new Error(guard.reason ?? `${what} path rejected: ${path}`);
-    const full = join(episodePath(LIBRARY_ROOT, ref.channel, ref.series, ref.episode), path);
+    const full = guard.resolved!;
     if (!existsSync(full) || !statSync(full).isFile()) throw new Error(`${what} not found: ${path}`);
     if (!extensions.test(full)) throw new Error(`${what} must be ${extensions.source.includes("fbx") ? "a .glb or an .fbx" : "a binary glTF (.glb)"}: ${path}`);
     return full;

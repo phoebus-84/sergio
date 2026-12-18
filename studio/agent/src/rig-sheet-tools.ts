@@ -164,7 +164,7 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
       const inEpisode = async (path: string, what: string): Promise<string> => {
         const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, path);
         if (!guard.allowed) throw new Error(guard.reason ?? `${what} path rejected: ${path}`);
-        const full = join(dir, path);
+        const full = guard.resolved!;
         if (!existsSync(full) || !statSync(full).isFile()) throw new Error(`${what} not found: ${path}`);
         if (!/\.glb$/i.test(full)) throw new Error(`${what} must be a binary glTF (.glb): ${path}`);
         return full;

@@ -45,6 +45,7 @@ import {
   comfyUiConfig, comfyUiEndpoint, comfyUiEndpointOn, COMFYUI_CONFIG_RELATIVE, COMFYUI_NOT_CONFIGURED, describeEndpoint, onServer, serverOf, type ComfyUiEndpoint,
 } from "./comfyui-speech.js";
 import { guardWorkspacePath, workspaceOf, WORKSPACE_PARAMS, type Workspace } from "./workspace-target.js";
+import { readCheckedFile } from "./trust-guards.js";
 import { findMachine, LOCAL } from "@av/machines";
 import { runComfyUiBatchRented, rentedSummaryLine } from "./comfyui-rented.js";
 import { chooseExecutor } from "./executors.js";
@@ -349,9 +350,10 @@ export async function prepareComfyUiRun(r: RunRequest): Promise<PreparedRun> {
       if (typeof value !== "string") throw new Error(`${key}: the workspace-relative path of a ${d.type} file`);
       const guard = await guardWorkspacePath(r.libraryRoot, r.ws, value);
       if (!guard.allowed) throw new Error(`${key}: ${guard.reason ?? "rejected"}`);
-      const absolute = join(r.ws.dir, value);
+      const absolute = guard.resolved!;
       if (!existsSync(absolute)) throw new Error(`${key}: there is no ${value} in ${r.ws.label}`);
-      const bytes = readFileSync(absolute);
+      // Sent to the server: read as checked (#280).
+      const bytes = await readCheckedFile(r.ws.dir, absolute);
       // Only the extension leaves this machine: the upload is named by its content's hash.
       values[key] = { bytes, filename: `input${extname(value).toLowerCase()}` };
       files[key] = { path: posix(value), sha256: sha256(bytes) };
@@ -414,7 +416,10 @@ export async function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, o
   };
   let receipt: Record<string, unknown> = common;
   for (const { output, path } of planned) {
-    const absolute = join(r.ws.dir, path);
+    // Guarded again where it is written, after the run: the folder was checked before the GPU was used (#280).
+    const placed = await guardWorkspacePath(r.libraryRoot, r.ws, path);
+    if (!placed.allowed) throw new Error(`${path}: ${placed.reason ?? "rejected"}`);
+    const absolute = placed.resolved!;
     mkdirSync(dirname(absolute), { recursive: true });
     writeFileSync(`${absolute}.tmp`, output.bytes, { flag: "wx" });
     renameSync(`${absolute}.tmp`, absolute);
@@ -428,7 +433,7 @@ export async function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, o
       },
     };
     const receiptPath = `${path}${RECEIPT_SUFFIX}`;
-    writeFileSync(join(r.ws.dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
+    writeFileSync(`${absolute}${RECEIPT_SUFFIX}`, `${JSON.stringify(receipt, null, 2)}\n`, { flag: "wx" });
     written.push({ path, receiptPath, role: output.role, bytes: output.bytes.length, durationSeconds });
   }
 

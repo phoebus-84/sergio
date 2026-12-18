@@ -5,7 +5,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash, randomInt } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, unlinkSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import {
   createFalClient,
@@ -17,7 +17,7 @@ import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { paidCall, providerCost } from "./spend.js";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile } from "./trust-guards.js";
 
 export const FLUX3_MAX_TEXT_PROFILE_ID = "blackforestlabs/flux-3-max/text-to-video@v1";
 export const FLUX3_MAX_IMAGE_PROFILE_ID = "blackforestlabs/flux-3-max/image-to-video@v1";
@@ -52,14 +52,14 @@ interface LivePrice {
   currency: string;
 }
 
-function imageDataUrl(filePath: string): string {
+function imageDataUrl(filePath: string, bytes: Buffer): string {
   const ext = extname(filePath).toLowerCase();
   const mime = ext === ".png" ? "image/png"
     : ext === ".jpg" || ext === ".jpeg" ? "image/jpeg"
     : ext === ".webp" ? "image/webp"
     : null;
   if (!mime) throw new Error(`Unsupported image type: ${ext || "no extension"} (png, jpg or webp)`);
-  return `data:${mime};base64,${readFileSync(filePath).toString("base64")}`;
+  return `data:${mime};base64,${bytes.toString("base64")}`;
 }
 
 /** Get the price actually assigned to this API key; account discounts apply. */
@@ -113,20 +113,23 @@ export async function generateFlux3MaxVideo(
   const resolveImage = async (relativePath: string): Promise<string> => {
     const guard = await guardEpisodePath(libraryRoot, params.channel, params.series, params.episode, relativePath);
     if (!guard.allowed) throw new Error(guard.reason ?? `Image path rejected: ${relativePath}`);
-    const full = join(dir, relativePath);
+    const full = guard.resolved!;
     if (!existsSync(full)) throw new Error(`Image not found: ${relativePath}`);
     return full;
   };
   const startPath = params.imagePath ? await resolveImage(params.imagePath) : undefined;
   const endPath = params.endImagePath ? await resolveImage(params.endImagePath) : undefined;
+  // Sent to fal, hashed and recorded: read once, as checked (#280).
+  const startBytes = startPath ? await readCheckedFile(dir, startPath) : undefined;
+  const endBytes = endPath ? await readCheckedFile(dir, endPath) : undefined;
 
   const livePrice = await flux3MaxLivePrice(config.falKeyRef, profile.endpointId, signal);
   const billingUnits = params.durationSeconds * FLUX3_MAX_720P_BILLING_UNITS_PER_OUTPUT_SECOND;
   const estimatedCost = livePrice.unitPrice * billingUnits;
   const seed = params.seed ?? randomInt(0, 2 ** 31 - 1);
   const parameters = {
-    ...(startPath ? { image_url: imageDataUrl(startPath) } : {}),
-    ...(endPath ? { end_image_url: imageDataUrl(endPath) } : {}),
+    ...(startPath ? { image_url: imageDataUrl(startPath, startBytes!) } : {}),
+    ...(endPath ? { end_image_url: imageDataUrl(endPath, endBytes!) } : {}),
     prompt: params.prompt,
     duration: params.durationSeconds,
     resolution: "720p",
@@ -219,8 +222,8 @@ export async function generateFlux3MaxVideo(
       idempotencyKey: result.idempotencyKey,
       prompt: params.prompt,
       mode: imageMode ? "image-to-video" : "text-to-video",
-      ...(params.imagePath ? { imagePath: params.imagePath, imageSha256: createHash("sha256").update(readFileSync(startPath!)).digest("hex") } : {}),
-      ...(params.endImagePath ? { endImagePath: params.endImagePath, endImageSha256: createHash("sha256").update(readFileSync(endPath!)).digest("hex") } : {}),
+      ...(params.imagePath ? { imagePath: params.imagePath, imageSha256: createHash("sha256").update(startBytes!).digest("hex") } : {}),
+      ...(params.endImagePath ? { endImagePath: params.endImagePath, endImageSha256: createHash("sha256").update(endBytes!).digest("hex") } : {}),
       durationSeconds: params.durationSeconds,
       resolution: "720p",
       aspectRatio: parameters.aspect_ratio,

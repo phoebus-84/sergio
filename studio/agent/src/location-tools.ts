@@ -64,7 +64,7 @@ import { ATLAS_ENV_KEYS, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
-import { guardPath } from "./trust-guards.js";
+import { guardPath, readCheckedFile } from "./trust-guards.js";
 
 export const LOCATION_SET_TOOL = "pva_location_set";
 export const LOCATION_VIEWS_TOOL = "pva_location_views";
@@ -604,17 +604,18 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       if (params.refinePoses && params.pictures.length < 2) throw new Error("refinePoses adjusts cameras against each other: it needs two or more pictures");
       const [width, height] = gridOf(size);
 
-      const pictures: (LocationSetRecord["pictures"][number] & { full: string; type: string })[] = [];
+      const pictures: (LocationSetRecord["pictures"][number] & { full: string; type: string; data: Buffer })[] = [];
       for (const relative of params.pictures) {
         const guard = await guardPath(ctx.place.filmDir, relative);
         if (!guard.allowed) throw new Error(guard.reason ?? `Picture path rejected: ${relative}`);
-        const full = join(ctx.place.filmDir, relative);
+        const full = guard.resolved!;
         if (!existsSync(full) || !statSync(full).isFile()) throw new Error(`Picture not found in the film: ${relative}`);
         const type = PICTURE_TYPES[extname(full).toLowerCase()];
         if (!type) throw new Error(`Unsupported picture type: ${relative} (png, jpg or webp)`);
-        const bytes = readFileSync(full);
+        // Sent to the provider, and hashed: read once, as checked (#280).
+        const bytes = await readCheckedFile(ctx.place.filmDir, full);
         const measured = pictureSize(bytes);
-        pictures.push({ file: relative, sha256: sha256(bytes), bytes: bytes.length, ...(measured ?? {}), full, type });
+        pictures.push({ file: relative, sha256: sha256(bytes), bytes: bytes.length, ...(measured ?? {}), full, type, data: bytes });
       }
       if (existing && (existing.size !== size || JSON.stringify(existing.pictures.map((p) => p.sha256)) !== JSON.stringify(pictures.map((p) => p.sha256)))) {
         throw new Error(`${ctx.place.shown} was started at ${existing.size} with other pictures (${existing.pictures.map((p) => p.file).join(", ")}): give those again to go on, or start another set`);
@@ -624,7 +625,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
       const record: LocationSetRecord = existing ?? {
         version: 1, film: params.film, location: params.location, set: params.set, provider: ATLAS_PROVIDER, createdAt: new Date().toISOString(), size,
-        pictures: pictures.map(({ full: _full, type: _type, ...kept }) => kept), views: {}, splats: {}, meshes: {},
+        pictures: pictures.map(({ full: _full, type: _type, data: _data, ...kept }) => kept), views: {}, splats: {}, meshes: {},
       };
 
       const step: Step = {
@@ -639,7 +640,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
           const assets = [];
           for (const [index, picture] of pictures.entries()) {
             ctx.say(`Uploading ${picture.file} (${index + 1}/${pictures.length})…`);
-            assets.push(await client.uploadFile({ bytes: readFileSync(picture.full), fileName: `picture-${String(index + 1).padStart(3, "0")}${extname(picture.full).toLowerCase()}`, contentType: picture.type }, signal));
+            assets.push(await client.uploadFile({ bytes: picture.data, fileName: `picture-${String(index + 1).padStart(3, "0")}${extname(picture.full).toLowerCase()}`, contentType: picture.type }, signal));
           }
           // On one grid from the start: one picture, or pictures from one spot, come back on another unless it is asked for, and a splat would refuse them.
           return images2PosedRGBDBody({ images: assets, targetResolution: [width, height], ...(params.refinePoses ? { refinePoses: true } : {}) });

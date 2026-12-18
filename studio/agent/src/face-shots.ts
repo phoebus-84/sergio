@@ -27,7 +27,7 @@ export async function faceOf(libraryRoot: string, ref: FaceRef, dir: string, rig
   if (face !== undefined) {
     const guard = await guardEpisodePath(libraryRoot, ref.channel, ref.series, ref.episode, face);
     if (!guard.allowed) throw new Error(guard.reason ?? `Face path rejected: ${face}`);
-    const full = join(dir, face);
+    const full = guard.resolved!;
     if (!existsSync(join(full, "face.json"))) throw new Error(`${face} holds no face: make one with pva_make_face`);
     // A face is placed on the head it was made on: another rig's lands where that head was.
     const sheet = readJson(join(full, "sheet.json"));

@@ -43,7 +43,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile } from "./trust-guards.js";
 import { paidCall, providerCost } from "./spend.js";
 import { FACINGS, turnToFaceZ, type Facing } from "./glb.js";
 import { describeRigExam, examineRig, type RigExam } from "./rig-exam.js";
@@ -191,9 +191,10 @@ export function registerRigTools(pi: ExtensionAPI): void {
 
       const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.modelPath);
       if (!guard.allowed) throw new Error(guard.reason ?? `Model path rejected: ${params.modelPath}`);
-      const modelFull = join(dir, params.modelPath);
+      const modelFull = guard.resolved!;
       if (!existsSync(modelFull) || !statSync(modelFull).isFile()) throw new Error(`Model not found: ${params.modelPath}`);
-      const sourceBytes = readFileSync(modelFull);
+      // Sent to the provider: read as checked (#280).
+      const sourceBytes = await readCheckedFile(dir, modelFull);
       const kind = modelExtension(sourceBytes);
       if (!kind) throw new Error(`${params.modelPath} is neither a binary glTF nor a binary FBX`);
 
@@ -251,7 +252,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
       if (params.imagePath !== undefined) {
         const imageGuard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.imagePath);
         if (!imageGuard.allowed) throw new Error(imageGuard.reason ?? `Image path rejected: ${params.imagePath}`);
-        imageFull = join(dir, params.imagePath);
+        imageFull = imageGuard.resolved!;
         if (!existsSync(imageFull) || !statSync(imageFull).isFile()) throw new Error(`Image not found: ${params.imagePath}`);
         if (!IMAGE_TYPES[extname(imageFull).toLowerCase()]) throw new Error(`Unsupported image type: ${extname(imageFull) || "no extension"} (png, jpg or webp)`);
       }
@@ -317,7 +318,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
               // The uploads are free and come first: if they fail, nothing was rigged.
               const modelUrl = await client.uploadFile({ bytes: sendBytes, fileName: `model${sendKind}`, contentType: MODEL_TYPES[sendKind]! }, signal);
               const imageUrl = imageFull
-                ? await client.uploadFile({ bytes: readFileSync(imageFull), fileName: `image${extname(imageFull).toLowerCase()}`, contentType: IMAGE_TYPES[extname(imageFull).toLowerCase()]! }, signal)
+                ? await client.uploadFile({ bytes: await readCheckedFile(dir, imageFull), fileName: `image${extname(imageFull).toLowerCase()}`, contentType: IMAGE_TYPES[extname(imageFull).toLowerCase()]! }, signal)
                 : undefined;
               spend.sending();
               const rigged = await client.submitAndWait({

@@ -22,7 +22,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash, randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import {
   createFalClient,
@@ -36,7 +36,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { paidCall, providerCost } from "./spend.js";
 import { IDENTITY, multiply, nodeMatrix, readGlb, type GltfDocument, type Mat4 } from "./glb.js";
@@ -241,15 +241,19 @@ export function registerModelTools(pi: ExtensionAPI): void {
 
       // The picture: in the episode, or in a channel source.
       let imageFull: string;
+      /** The unit the picture is checked in: what it is read against before it is sent. */
+      let imageUnit: string;
       if (params.imageSource !== undefined) {
         const source = workspaceOf(LIBRARY_ROOT, { channel: params.channel, source: params.imageSource });
         const guard = await guardWorkspacePath(LIBRARY_ROOT, source, params.imagePath);
         if (!guard.allowed) throw new Error(guard.reason ?? `Image path rejected: ${params.imagePath}`);
-        imageFull = join(source.dir, params.imagePath);
+        imageFull = guard.resolved!;
+        imageUnit = source.dir;
       } else {
         const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.imagePath);
         if (!guard.allowed) throw new Error(guard.reason ?? `Image path rejected: ${params.imagePath}`);
-        imageFull = join(dir, params.imagePath);
+        imageFull = guard.resolved!;
+        imageUnit = dir;
       }
       const imageLabel = params.imageSource !== undefined ? `sources/${params.imageSource}/${params.imagePath}` : params.imagePath;
       if (!existsSync(imageFull) || !statSync(imageFull).isFile()) throw new Error(`Image not found: ${imageLabel}`);
@@ -271,7 +275,8 @@ export function registerModelTools(pi: ExtensionAPI): void {
       const config = await resolveConfig();
       if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
 
-      const imageBytes = readFileSync(imageFull);
+      // Sent to the provider: read as checked (#280).
+      const imageBytes = await readCheckedFile(imageUnit, imageFull);
       const imageSha256 = createHash("sha256").update(imageBytes).digest("hex");
       // Picked here when not given, so the provenance always says how to make the same model again.
       const seed = params.seed ?? randomInt(0, 2 ** 31 - 1);

@@ -9,7 +9,7 @@ import { runBlender, probe } from "@av/blender";
 import { searchAssets, assetFiles, downloadAsset } from "@av/blender/poly-haven";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, PATH_LINK_ESCAPE } from "./trust-guards.js";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, renderFrames, runBlenderBatch, type BlenderJobSpec } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
 
@@ -34,7 +34,8 @@ export async function blenderEpisodePath(root: string, ref: Episode, input: stri
   const path = input.replace(/^@/, "");
   if (isAbsolute(path)) throw new Error("Use an episode-relative path");
   const guard = await guardEpisodePath(root, ref.channel, ref.series, ref.episode, path);
-  if (!guard.allowed) throw new Error(guard.reason);
+  // A link out of the episode is said below in this adapter's own, narrower words (a dangling link is refused here even inside).
+  if (!guard.allowed && guard.code !== PATH_LINK_ESCAPE) throw new Error(guard.reason);
   const episode = episodePath(root, ref.channel, ref.series, ref.episode);
   const actualRoot = await realpath(root);
   const actualEpisode = await realpath(episode);
@@ -57,7 +58,8 @@ export async function blenderEpisodePath(root: string, ref: Episode, input: stri
       parent = dirname(parent);
     }
   }
-  return target;
+  if (!guard.allowed) throw new Error(guard.reason);
+  return guard.resolved!;
 }
 async function requireComposition(capability: string): Promise<void> {
   const manifest = JSON.parse(await readFile(new URL("../../../composed.json", import.meta.url), "utf8"));
