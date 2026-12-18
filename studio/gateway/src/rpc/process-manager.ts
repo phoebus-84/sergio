@@ -486,6 +486,8 @@ class SessionInstance {
   /** A stop was asked of the turn in progress: its settle ends it as cancelled. */
   private stopping = false;
   private run: Run = freshRun();
+  /** The last prompt written, settled once Pi has answered it: the next waits for it. */
+  private prompts: Promise<void> = Promise.resolve();
   /** What the session's messages cost since Pi started: the running total. */
   private total = 0;
 
@@ -520,13 +522,20 @@ class SessionInstance {
    */
   async send(text: string, origin: string, behavior: "steer" | "followUp", answers?: string): Promise<void> {
     this.touch();
-    // `streamingBehavior` is always given: Pi reads it only while a turn
-    // runs, and the gateway cannot know that Pi has not just started one.
-    await this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
+    // One prompt at a time: Pi reads its input lines concurrently and asks
+    // whether a run is streaming before a prompt's asynchronous preflight, so
+    // a second prompt written inside that window is answered `success: true`,
+    // never run, and settles at once while the first runs. The next prompt is
+    // written once Pi has answered the one before; by then the run it started
+    // is streaming, and `streamingBehavior` says how the next one waits (Pi
+    // reads it only while a run streams).
+    const answered = this.prompts.then(() => this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
       if (!response.success) return;
       this.pending += 1;
       this.emit("agent_start", { origin, ...(answers ? { answers } : {}) });
-    });
+    }));
+    this.prompts = answered.then(() => {}, () => {});
+    await answered;
   }
 
   /** Asks Pi to abort the turn in progress; says whether there was one. */

@@ -18,9 +18,16 @@
 //               folder starts a run of its own with the text (the file is removed), as an
 //               extension does
 //   die         exit, code 2, saying this file's text on stderr (removed)
+//   preflight   ms a prompt's preflight takes, as Pi's does (it is asynchronous): Pi asks
+//               whether a run is streaming before it, and answers and starts the run after
+//               it, so a second prompt inside the window passes the same check; it is then
+//               answered `success: true`, never run, and its failed start settles at once
+//               (`agent_settled`) while the first run goes on
 // and it writes:
 //   received.jsonl   each message it answered: {text, via: "prompt" | "steer" | "followUp" | "self"}
 //   commands.jsonl   each command it was sent
+//   wire.jsonl       in order, each command read ("in:<type>") and each answer written ("out:<command>")
+//   swallowed        one line per prompt answered and never run
 //   aborts           one line per abort
 //   ui-answers.jsonl each answer to a dialog
 
@@ -51,7 +58,10 @@ if (has("fail-start")) {
   process.exit(1);
 }
 
-const out = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
+const out = (line) => {
+  if (line.type === "response") appendFileSync(at("wire.jsonl"), `${JSON.stringify(`out:${line.command}`)}\n`);
+  process.stdout.write(`${JSON.stringify(line)}\n`);
+};
 const answer = (id, command, fields = {}) => out({ ...(id !== undefined ? { id } : {}), type: "response", command, success: true, ...fields });
 const refuse = (id, command, error) => out({ ...(id !== undefined ? { id } : {}), type: "response", command, success: false, error });
 
@@ -155,8 +165,30 @@ async function run(message, via) {
   for (const id of waiting) answer(id, "abort");
 }
 
+async function prompt(id, command) {
+  const streamingAtCheck = streaming;
+  if (streamingAtCheck && !command.streamingBehavior) return refuse(id, "prompt", "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
+  if (has("preflight")) await sleep(Number(text("preflight")));
+  answer(id, "prompt");
+  if (streamingAtCheck) {
+    (command.streamingBehavior === "followUp" ? followUps : steering).push(command.message);
+    out({ type: "queue_update", steering: [...steering], followUp: [...followUps] });
+    return;
+  }
+  if (streaming) {
+    // Another prompt's run started inside this one's preflight: Pi's agent
+    // refuses a second run, and the failed start settles all the same.
+    appendFileSync(at("swallowed"), `${command.message}\n`);
+    streaming = false;
+    out({ type: "agent_settled" });
+    return;
+  }
+  void run(command.message, "prompt");
+}
+
 function handle(command) {
   appendFileSync(at("commands.jsonl"), `${JSON.stringify(command)}\n`);
+  appendFileSync(at("wire.jsonl"), `${JSON.stringify(`in:${command.type}`)}\n`);
   const { id, type } = command;
   switch (type) {
     case "get_state":
@@ -164,14 +196,7 @@ function handle(command) {
     case "prompt": {
       if (has("refuse")) return refuse(id, "prompt", text("refuse"));
       if (typeof command.message !== "string") return refuse(id, "prompt", "a prompt has a message");
-      if (streaming && !command.streamingBehavior) return refuse(id, "prompt", "Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.");
-      answer(id, "prompt");
-      if (streaming) {
-        (command.streamingBehavior === "followUp" ? followUps : steering).push(command.message);
-        out({ type: "queue_update", steering: [...steering], followUp: [...followUps] });
-        return;
-      }
-      void run(command.message, "prompt");
+      void prompt(id, command);
       return;
     }
     case "abort":

@@ -934,6 +934,35 @@ describe("a unit's session with Pi, over its RPC", () => {
     }
   });
 
+  it("writes a session's next prompt only once Pi has answered the one before, so that none falls in Pi's preflight", async () => {
+    const pi = piAgent();
+    writeFileSync(join(pi.dir, "preflight"), "100");
+    pi.setHold(true);
+    const bus = new EventBus();
+    const published: GatewayEvent[] = [];
+    bus.subscribe({ send: (e) => published.push(e), close: () => {}, isAlive: () => true });
+    const manager = pi.make(root, bus);
+    const unit = `${CHANNEL}/${SERIES}/${EPISODE}`;
+    try {
+      const session = await manager.session(unit);
+      await Promise.all([
+        session.request("pva_follow_up", { response: "Shorter.", threadId: "t-1" }),
+        session.request("pva_follow_up", { response: "And brighter.", threadId: "t-1" }),
+      ]);
+      expect(pi.lines("wire.jsonl")).toEqual(["in:get_state", "out:get_state", "in:prompt", "out:prompt", "in:prompt", "out:prompt"]);
+      expect(existsSync(join(pi.dir, "swallowed"))).toBe(false);
+      expect(manager.peek(unit)?.working).toBe(true);
+      expect(published.filter((e) => e.type === "agent_end" || e.type === "agent_cancelled")).toEqual([]);
+      pi.setHold(false);
+      await pi.release();
+      await waitFor(() => manager.peek(unit)?.working === false, "the turn's end");
+      expect(pi.lines("received.jsonl").map((line) => line.via)).toEqual(["prompt", "steer"]);
+      expect(published.filter((e) => e.type === "agent_end")).toHaveLength(1);
+    } finally {
+      await manager.stop();
+    }
+  });
+
   it("refuses an extension's dialog, so that Pi does not wait for a person who is not there", async () => {
     const pi = piAgent();
     writeFileSync(join(pi.dir, "dialog"), "");

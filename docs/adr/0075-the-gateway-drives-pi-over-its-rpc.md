@@ -37,11 +37,16 @@ and were forwarded as Pi sent them.
   `turnFor` (`studio/gateway/src/rpc/turns.ts`), for Pi and for Claude alike.
   A stop is `abort`; a session starts by asking `get_state`, and a Pi that
   does not answer it is given up with what it said on stderr.
-- **A prompt always says how it waits** (`streamingBehavior`), since the
-  gateway cannot know that Pi has not just started a turn: what bears on the
-  work in progress goes into it (`steer`: a person's message, an answer, an
-  edited file); new work waits for the turn to end (`followUp`: a production
-  prompt, a rerun).
+- **One prompt at a time per session.** Pi reads its input lines
+  concurrently, and asks whether a run is streaming before a prompt's
+  asynchronous preflight: a second prompt written inside that window is
+  answered `success: true`, is never run, and settles at once while the first
+  runs. So a session's next prompt is written only once Pi has answered the
+  one before; by then the run that one started is streaming, and the prompt
+  says how it waits (`streamingBehavior`, which Pi reads only while a run
+  streams): what bears on the work in progress goes into it (`steer`: a
+  person's message, an answer, an edited file); new work waits for the turn to
+  end (`followUp`: a production prompt, a rerun).
 - **A turn ends when Pi settles** (`agent_settled`): Pi has nothing left to
   do, steered and followed-up messages included, so the settle ends every send
   Pi took. A send is counted, and its start said, when Pi's answer to it is
