@@ -1264,7 +1264,9 @@ describe("a unit's session with Codex, over its app-server", () => {
       expect(methods).toEqual(expect.arrayContaining(["initialize", "initialized", "account/read"]));
       expect(methods).not.toContain("thread/start");
       expect(methods).not.toContain("turn/start");
-      expect(codex.lines("starts.jsonl")[0]!.args).toEqual(["app-server"]);
+      // Asked as a session's would be: with the pva server, so that its configuration can be read too.
+      expect((codex.lines("starts.jsonl")[0]!.args as string[])[0]).toBe("app-server");
+      expect(codex.lines("starts.jsonl")[0]!.args).toContain("mcp_servers.pva.required=true");
 
       rmSync(join(codex.dir, "logged-out"));
       for (let i = 0; i < 400 && (await read(running, EPISODE_UNIT)).agent.unavailable !== null; i++) await new Promise((resolve) => setTimeout(resolve, 10));
@@ -1311,6 +1313,53 @@ describe("a unit's session with Codex, over its app-server", () => {
     }
   });
 
+  for (const [what, toml, said] of [
+    ["turns the pva server off", { enabled: false }, /mcp_servers\.pva\.enabled is false/],
+    ["turns some of its tools off", { disabled_tools: ["pva_journal"] }, /mcp_servers\.pva\.disabled_tools turns off pva_journal/],
+    ["gives it only some of its tools", { enabled_tools: ["pva_journal"] }, /mcp_servers\.pva\.enabled_tools keeps only pva_journal/],
+    ["hands it another library", { env: { AVG_LIBRARY_ROOT: "/another/library" } }, /mcp_servers\.pva\.env sets AVG_LIBRARY_ROOT/],
+  ] as const) {
+    it(`says unavailable, with the file to look at, a Codex whose configuration ${what}, and starts no session; and takes messages once it no longer does`, async () => {
+      const codex = codexAgent({ loginRecheckMs: 0 });
+      writeFileSync(join(codex.dir, "config-toml"), JSON.stringify(toml));
+      const running = await gatewayOver(root, codex);
+      try {
+        await codexKnown(running);
+        const page = await read(running, EPISODE_UNIT);
+        expect(page.agent.unavailable).toMatch(/^Codex's configuration changes the pva server the gateway gives it/);
+        expect(page.agent.unavailable).toMatch(said);
+        expect(page.agent.unavailable).toContain(`(in ${join(codex.dir, ".codex", "config.toml")})`);
+        expect((await running.request("/health")).body.pi).toMatchObject({ status: "down", detail: page.agent.unavailable });
+        const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } });
+        expect(sent.status).toBe(503);
+        expect(sent.body.message).toBe(page.agent.unavailable);
+        expect(codex.lines("requests.jsonl").map((line) => line.method)).not.toContain("thread/start");
+
+        rmSync(join(codex.dir, "config-toml"));
+        for (let i = 0; i < 400 && (await read(running, EPISODE_UNIT)).agent.unavailable !== null; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+        expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Now?" } })).status).toBe(202);
+      } finally {
+        await running.stop();
+      }
+    });
+  }
+
+  it("refuses to start a session whose folder's configuration changes the pva server, saying why", async () => {
+    const codex = codexAgent();
+    const { manager } = managed(codex);
+    try {
+      await manager.choosing();
+      await manager.askLogin();
+      expect(manager.unavailable).toBeNull();
+      writeFileSync(join(codex.dir, "config-toml"), JSON.stringify({ tools: { pva_render: { approval_mode: "prompt" } }, startup_timeout_sec: 30 }));
+      await expect(manager.session(unit)).rejects.toThrow(/Codex's configuration changes the pva server the gateway gives it: mcp_servers\.pva\.tools\.pva_render\.approval_mode is "prompt", so its calls would be refused/);
+      expect(manager.unavailable).toMatch(/^Codex's configuration changes the pva server/);
+      expect(codex.lines("requests.jsonl").map((line) => line.method)).not.toContain("thread/start");
+    } finally {
+      await manager.stop();
+    }
+  });
+
   it("says, while it chooses, that it is choosing, without holding the gateway", async () => {
     let answer!: (version: string) => void;
     const manager = new CodexSessionManager({ libraryRoot: root, bus: new EventBus(), codexCommand: "/opt/codex", repoRoot: "/repo", versionOf: () => new Promise<string>((resolve) => { answer = resolve; }) });
@@ -1337,7 +1386,7 @@ describe("a unit's session with Codex, over its app-server", () => {
       await codex.release();
       await waitFor(() => manager.peek(unit)?.working === false, "the turn's end");
 
-      const start = codex.lines("starts.jsonl").find((line) => (line.args as string[]).length > 1)!;
+      const start = codex.lines("starts.jsonl").at(-1)!;
       const args = start.args as string[];
       const folder = episodePath(root, CHANNEL, SERIES, EPISODE);
       expect(args[0]).toBe("app-server");
@@ -1365,8 +1414,9 @@ describe("a unit's session with Codex, over its app-server", () => {
       const requests = codex.lines("requests.jsonl");
       // The session's own, after the question of its login asked at the start.
       const sessionRequests = requests.slice(requests.findLastIndex((line) => line.method === "initialize"));
-      expect(sessionRequests.map((line) => line.method)).toEqual(["initialize", "initialized", "account/read", "skills/extraRoots/set", "thread/start", "turn/start", "turn/steer"]);
-      const [init, , , skills, thread, turn, steer] = sessionRequests.map((line) => line.params as Record<string, any>);
+      expect(sessionRequests.map((line) => line.method)).toEqual(["initialize", "initialized", "account/read", "config/read", "skills/extraRoots/set", "thread/start", "turn/start", "turn/steer"]);
+      const [init, , , config, skills, thread, turn, steer] = sessionRequests.map((line) => line.params as Record<string, any>);
+      expect(config).toEqual({ cwd: folder, includeLayers: false });
       expect(init!.capabilities).toMatchObject({ experimentalApi: false, optOutNotificationMethods: expect.arrayContaining(["item/agentMessage/delta", "item/commandExecution/outputDelta", "item/mcpToolCall/progress"]) });
       expect(skills).toEqual({ extraRoots: ["/repo/plugin/skills"] });
       expect(thread).toEqual({ cwd: folder, approvalPolicy: "never", sandbox: "workspace-write" });

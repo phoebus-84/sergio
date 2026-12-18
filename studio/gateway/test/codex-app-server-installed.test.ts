@@ -15,14 +15,14 @@
 // dependency of the repository: without one installed, it is skipped.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askVersion, versionAtLeast } from "../src/rpc/agent-choice.js";
 import { resolveRepoRoot } from "../src/rpc/claude-manager.js";
 import { CodexClient, CodexRequestError } from "../src/rpc/codex-client.js";
 import { chooseCodex, codexCandidates, LEAST_CODEX_VERSION } from "../src/rpc/codex-choice.js";
-import { codexArguments, codexSpawnEnv, CodexSessionManager, DELTAS, PVA_TOOL_TIMEOUT_SEC } from "../src/rpc/codex-manager.js";
+import { codexArguments, codexSpawnEnv, CodexSessionManager, DELTAS, PVA_TOOL_TIMEOUT_SEC, pvaConfigProblems, pvaServer } from "../src/rpc/codex-manager.js";
 import { EventBus } from "../src/events/bus.js";
 
 const home = mkdtempSync(join(tmpdir(), "codex-installed-"));
@@ -88,8 +88,39 @@ describe.skipIf(!codex)(`the installed Codex (${codex ? `${codex.version ?? "ver
   }, 120_000);
 
   it("reads the pva server as the gateway gave it, its tools' time-out included, in the configuration it says it runs with", async () => {
-    const { config } = await client.request("config/read", { cwd: library, includeLayers: false }) as { config: { mcp_servers?: Record<string, Record<string, unknown>> } };
+    const read = await client.request("config/read", { cwd: library, includeLayers: false });
+    const { config } = read as { config: { mcp_servers?: Record<string, Record<string, unknown>> } };
     expect(config.mcp_servers?.pva).toMatchObject({ cwd: library, default_tools_approval_mode: "approve", required: true, tool_timeout_sec: PVA_TOOL_TIMEOUT_SEC });
+    expect(pvaConfigProblems(read, { ...pvaServer(resolveRepoRoot()), cwd: library, envNames: Object.keys(env(library)) })).toBeNull();
+  }, 60_000);
+
+  it("says, through config/read, what an operator's config.toml changes of the pva server the command line gives, and in which file", async () => {
+    const other = join(home, "configured-home");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "config.toml"), "[mcp_servers.pva]\nenabled = false\ndisabled_tools = [\"pva_journal\"]\ntool_timeout_sec = 30\n[mcp_servers.pva.env]\nAVG_LIBRARY_ROOT = \"/another/library\"\n");
+    const given = { ...env(library), CODEX_HOME: other };
+    const configured = new CodexClient({
+      command: codex!.command,
+      args: [...codex!.prefix, ...codexArguments({ repoRoot: resolveRepoRoot(), libraryRoot: library, envNames: Object.keys(given) })],
+      cwd: library,
+      env: given,
+      defaultTimeoutMs: 60_000,
+    });
+    try {
+      await configured.connect();
+      await configured.request("initialize", { clientInfo: { name: "sergio-gateway", title: "Sergio's gateway", version: "0.0.0" }, capabilities: { experimentalApi: false } });
+      configured.notify("initialized");
+      const read = await configured.request("config/read", { cwd: library, includeLayers: false });
+      const said = pvaConfigProblems(read, { ...pvaServer(resolveRepoRoot()), cwd: library, envNames: Object.keys(given) });
+      const file = join(other, "config.toml");
+      expect(said).toContain(`mcp_servers.pva.enabled is false (in ${file})`);
+      expect(said).toContain(`mcp_servers.pva.disabled_tools turns off pva_journal (in ${file})`);
+      expect(said).toContain(`mcp_servers.pva.env sets AVG_LIBRARY_ROOT, which the gateway hands it (in ${file})`);
+      // The command line's time-out wins over the file's.
+      expect(said).not.toContain("tool_timeout_sec");
+    } finally {
+      await configured.shutdown();
+    }
   }, 60_000);
 
   it("refuses an interrupt of a thread it does not have, in words, and a line that is not JSON, and goes on", async () => {

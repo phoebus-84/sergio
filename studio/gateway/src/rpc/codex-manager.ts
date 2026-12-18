@@ -139,6 +139,62 @@ export function codexArguments({ repoRoot, libraryRoot, envNames }: { repoRoot: 
   ];
 }
 
+/** What the gateway gives the pva server, against which the configuration Codex runs with is read. */
+export interface PvaGiven {
+  command: string;
+  args: string[];
+  cwd: string;
+  /** The variables handed to it by name. */
+  envNames: string[];
+}
+
+/**
+ * What in the configuration Codex says it runs with (`config/read`) changes
+ * the pva server the gateway gives it, each with the file that says it; null
+ * when nothing does. The command line's `-c` wins over the operator's
+ * config.toml for what it sets, but not for what it leaves out: the server
+ * turned off, some of its tools turned off or the others left out, a call
+ * that asks for approval (which nobody answers), or variables of its own
+ * that would point it at another library or gateway. What the command line
+ * sets is read too, should another layer ever win over it.
+ */
+export function pvaConfigProblems(read: unknown, given: PvaGiven): string | null {
+  const config = record(record(read)?.config);
+  const origins = record(record(read)?.origins) ?? {};
+  const where = (key: string): string => {
+    const files = new Set<string>();
+    for (const [path, origin] of Object.entries(origins)) {
+      if (path !== `mcp_servers.pva.${key}` && !path.startsWith(`mcp_servers.pva.${key}.`)) continue;
+      const name = record(record(origin)?.name);
+      files.add(str(name?.file) ?? (name?.type === "sessionFlags" ? "the command line" : String(name?.type ?? "a layer of Codex's configuration")));
+    }
+    return files.size ? ` (in ${[...files].join(", ")})` : "";
+  };
+  const pva = record(record(config?.mcp_servers)?.pva);
+  if (!pva) return "Codex's configuration has no pva server: Codex did not take the one the gateway gives it on the command line.";
+  const problems: string[] = [];
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  if (pva.enabled === false) problems.push(`mcp_servers.pva.enabled is false${where("enabled")}`);
+  const disabled = Array.isArray(pva.disabled_tools) ? pva.disabled_tools.map(String) : [];
+  if (disabled.length) problems.push(`mcp_servers.pva.disabled_tools turns off ${disabled.join(", ")}${where("disabled_tools")}`);
+  if (Array.isArray(pva.enabled_tools)) problems.push(`mcp_servers.pva.enabled_tools keeps only ${pva.enabled_tools.map(String).join(", ") || "no tool"}${where("enabled_tools")}`);
+  for (const [tool, settings] of Object.entries(record(pva.tools) ?? {})) {
+    const mode = record(settings)?.approval_mode;
+    if (mode !== undefined && mode !== null && mode !== "approve") problems.push(`mcp_servers.pva.tools.${tool}.approval_mode is ${JSON.stringify(mode)}, so its calls would be refused${where(`tools.${tool}`)}`);
+  }
+  const env = Object.keys(record(pva.env) ?? {}).filter((name) => given.envNames.includes(name));
+  if (env.length) problems.push(`mcp_servers.pva.env sets ${env.join(", ")}, which the gateway hands it${where("env")}`);
+  if (pva.command !== given.command) problems.push(`mcp_servers.pva.command is ${JSON.stringify(pva.command)}, not ${JSON.stringify(given.command)}${where("command")}`);
+  if (!same(pva.args, given.args)) problems.push(`mcp_servers.pva.args is ${JSON.stringify(pva.args)}${where("args")}`);
+  if (pva.cwd !== given.cwd) problems.push(`mcp_servers.pva.cwd is ${JSON.stringify(pva.cwd)}, not the library${where("cwd")}`);
+  if (pva.default_tools_approval_mode !== "approve") problems.push(`mcp_servers.pva.default_tools_approval_mode is ${JSON.stringify(pva.default_tools_approval_mode)}${where("default_tools_approval_mode")}`);
+  if (pva.required !== true) problems.push(`mcp_servers.pva.required is not true${where("required")}`);
+  if (!(typeof pva.tool_timeout_sec === "number" && pva.tool_timeout_sec >= PVA_TOOL_TIMEOUT_SEC)) problems.push(`mcp_servers.pva.tool_timeout_sec is ${JSON.stringify(pva.tool_timeout_sec ?? null)}, under the ${PVA_TOOL_TIMEOUT_SEC} s the gateway gives${where("tool_timeout_sec")}`);
+  if (!problems.length) return null;
+  return `Codex's configuration changes the pva server the gateway gives it: ${problems.join("; ")}. ` +
+    "Take that out of the file named, then send the message again; or start the gateway with another AVG_AGENT_BACKEND (pi or claude).";
+}
+
 /**
  * The environment a Codex session gets: the one Pi gets (no operator key,
  * headless, this gateway's address and token), without the variables of a
@@ -713,6 +769,8 @@ export class CodexSessionManager implements AgentSessionManager {
   private chosen: AgentChoice | null = null;
   private choice: Promise<AgentChoice> | null = null;
   private login: Login = { state: "unknown" };
+  /** How Codex's configuration changes the pva server, when it does (pvaConfigProblems). */
+  private configured: string | null = null;
   private loginAsked = 0;
   private asking: Promise<void> | null = null;
   /** Why the last session did not start, until one does. */
@@ -764,20 +822,28 @@ export class CodexSessionManager implements AgentSessionManager {
     return this.choice;
   }
 
+  /** What the gateway gives the pva server of a session with this environment. */
+  private pvaGiven(env: Record<string, string>): PvaGiven {
+    return { ...pvaServer(this.repoRoot), cwd: this.options.libraryRoot, envNames: Object.keys(env) };
+  }
+
   /**
-   * Asks the chosen Codex whether it is logged in (`account/read`), in an
-   * app-server of its own that starts no thread and no turn. Once at a time.
+   * Asks the chosen Codex whether it is logged in (`account/read`), and how
+   * its configuration leaves the pva server (`config/read`), in an
+   * app-server of its own, started as a session's is, that starts no thread
+   * and no turn. Once at a time.
    */
   askLogin(): Promise<void> {
     if (this.asking) return this.asking;
     const codex = this.chosen?.chosen;
     if (!codex) return Promise.resolve();
     this.loginAsked = Date.now();
+    const env = this.spawnEnv();
     const client = new CodexClient({
       command: codex.command,
-      args: [...codex.prefix, "app-server"],
+      args: [...codex.prefix, ...codexArguments({ repoRoot: this.repoRoot, libraryRoot: this.options.libraryRoot, envNames: Object.keys(env) })],
       cwd: this.options.libraryRoot,
-      env: this.spawnEnv(),
+      env,
       defaultTimeoutMs: START_TIMEOUT_MS,
     });
     this.asking = (async () => {
@@ -786,6 +852,7 @@ export class CodexSessionManager implements AgentSessionManager {
         await client.request("initialize", { clientInfo: clientInfo(), capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: DELTAS } });
         client.notify("initialized");
         this.login = this.loginOf(await client.request("account/read", {}));
+        this.configured = pvaConfigProblems(await client.request("config/read", { cwd: this.options.libraryRoot, includeLayers: false }), this.pvaGiven(env));
       } catch (error) {
         const said = client.lastStderr;
         const reason = error instanceof Error ? error.message : String(error);
@@ -814,17 +881,19 @@ export class CodexSessionManager implements AgentSessionManager {
 
   /**
    * Why no Codex can be driven (which were found, their versions, the least
-   * needed), or that it is not logged in, with what to do; null otherwise,
-   * and while it is being asked. A Codex that said it is not logged in is
-   * asked again when this is read, at most every few seconds.
+   * needed), that it is not logged in, or how its configuration changes the
+   * pva server, with what to do; null otherwise, and while it is being
+   * asked. A Codex that said one of the last two is asked again when this is
+   * read, at most every few seconds.
    */
   get unavailable(): string | null {
     void this.choosing();
     if (!this.chosen) return null;
     if (this.chosen.unavailable) return this.chosen.unavailable;
-    if (this.login.state === "out") {
+    const words = this.login.state === "out" ? this.login.words : this.configured;
+    if (words !== null) {
       if (Date.now() - this.loginAsked >= (this.options.loginRecheckMs ?? LOGIN_RECHECK_MS)) void this.askLogin();
-      return this.login.words;
+      return words;
     }
     return null;
   }
@@ -843,6 +912,7 @@ export class CodexSessionManager implements AgentSessionManager {
     const which = `Codex ${codex.version ?? "(version unknown)"} (${codex.name})`;
     if (this.login.state === "unknown") return { status: "unknown", detail: `Asking ${which} whether it is logged in.` };
     if (this.login.state === "out" || this.login.state === "failed") return { status: "down", detail: this.login.words };
+    if (this.configured) return { status: "down", detail: this.configured };
     if (this.startFailure) return { status: "down", detail: `The last Codex session did not start: ${this.startFailure}` };
     const n = this.activeSessions;
     return { status: "ready", detail: `${which}: ${n} live session${n === 1 ? "" : "s"}` };
@@ -944,6 +1014,8 @@ export class CodexSessionManager implements AgentSessionManager {
       this.login = login;
       this.loginAsked = Date.now();
       if (login.state === "out") throw new Error(login.words);
+      this.configured = pvaConfigProblems(await client.request("config/read", { cwd: folder, includeLayers: false }, { timeoutMs: START_TIMEOUT_MS }), this.pvaGiven(env));
+      if (this.configured) throw new Error(this.configured);
       await client.request("skills/extraRoots/set", { extraRoots: [resolve(this.repoRoot, "plugin", "skills")] }, { timeoutMs: START_TIMEOUT_MS });
       session.threadId = await this.thread(client, episodeSlug, folder, stderr);
     } catch (error) {

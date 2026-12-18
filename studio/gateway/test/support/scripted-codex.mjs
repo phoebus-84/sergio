@@ -33,6 +33,8 @@
 //   stray-end         each turn begins with a turn/completed of another turn of the thread
 //   steer-ended       refuse a turn/steer as if the turn had just ended, and end it then (its
 //                     turn/completed after the refusal)
+//   config-toml       JSON: what the operator's config.toml sets under [mcp_servers.pva], merged
+//                     under the command line's `-c mcp_servers.pva.*` (which win), as config/read says
 //   hold-answer       hold each turn/start, unanswered and its turn not begun, until `answer-release`
 //   answer-holding    written by this script while it holds a turn/start (removed after)
 // and it writes:
@@ -229,6 +231,20 @@ function handle(message) {
         : { account: { type: "apiKey" }, userId: null, requiresOpenaiAuth: true });
     case "skills/extraRoots/set":
       return answer(id, {});
+    case "config/read": {
+      // The command line's `-c mcp_servers.pva.<key>=<value>` over the operator's file, with where each came from.
+      const file = `${process.env.CODEX_HOME ?? `${process.env.HOME}/.codex`}/config.toml`;
+      const fromFile = has("config-toml") ? JSON.parse(text("config-toml")) : {};
+      const pva = { ...fromFile };
+      const origins = Object.fromEntries(Object.keys(fromFile).map((key) => [`mcp_servers.pva.${key}`, { name: { type: "user", file, profile: null }, version: "sha256:0" }]));
+      for (let i = 0; i < args.length - 1; i++) {
+        const match = args[i] === "-c" ? /^mcp_servers\.pva\.([a-z_]+)=(.*)$/.exec(args[i + 1]) : null;
+        if (!match) continue;
+        pva[match[1]] = JSON.parse(match[2]);
+        origins[`mcp_servers.pva.${match[1]}`] = { name: { type: "sessionFlags" }, version: "sha256:1" };
+      }
+      return answer(id, { config: { model: null, ...(Object.keys(pva).length ? { mcp_servers: { pva } } : {}) }, origins, layers: null });
+    }
     case "thread/start":
     case "thread/resume": {
       if (method === "thread/resume" && !lines("threads").includes(params.threadId)) return refuse(id, `thread not found: ${params.threadId}`);
