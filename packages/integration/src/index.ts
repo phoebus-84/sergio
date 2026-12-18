@@ -2,10 +2,11 @@
 // What an integration is, and what the studio hands it (ADR-0074)
 // ---------------------------------------------------------------------------
 // An integration lives in its own folder (integrations/<id>/) and exports one
-// description: its id, its version and the tools it adds. It never imports
-// the studio. What it needs of the studio (the unit it works in, and later
-// money, rented machines, results with their receipts, keys by name) it is
-// handed with each call: `execute(params, call)`.
+// description: its id, its version, the keys it reads and the tools it adds.
+// It never imports the studio. What it needs of the studio (the unit it works
+// in, money on the unit's ledger, paths inside the unit, the keys it declared;
+// later rented machines and results with their receipts) it is handed with
+// each call: `execute(params, call)`.
 //
 // This package is the studio's side of that contract. It names none of the
 // studio's things: a tool that works in one of the studio's units says so
@@ -27,13 +28,74 @@ export interface Unit {
   label: string;
 }
 
-/**
- * What the studio does for an integration. Empty in this first version: the
- * one thing the moved integration needs, its unit, comes with the call. It
- * grows with the integrations that move (money, rented machines, results with
- * their receipts, keys by name).
- */
-export interface StudioServices {}
+/** An amount of money as a provider says it: `{ amount: 0.1, currency: "USD" }`. The studio does the ledger's arithmetic. */
+export interface Amount {
+  amount: number;
+  currency: string;
+}
+
+/** What a paid call is, for the unit's ledger: what it is held against the budget at, and what it is for. */
+export interface PaidRequest {
+  /** What is bought: "video.generate". */
+  capability: string;
+  /** Who is paid: "fal". */
+  provider: string;
+  /** The model or profile called; the ledger names the call by it. */
+  model: string;
+  /** What the call is for, in a few words: "clip shot-2". */
+  purpose: string;
+  /** What it is expected to cost: reserved on the unit's budget before the request leaves, and refused over it. */
+  estimate: Amount;
+}
+
+/** How far a paid call got: said by the integration while it performs it. */
+export interface Spend {
+  /** The request is about to leave: from here a failure may have been billed, and is settled at the estimate. */
+  sending(): void;
+  /** The provider answered with a refusal and did no work: the reservation is released. */
+  refused(): void;
+}
+
+/** What a paid call brings back: its value and, when the provider said it, what it charged. */
+export interface PaidOutcome<T> {
+  value: T;
+  /** What the provider reports it charged; without one, the estimate is what is settled. */
+  cost?: Amount | null;
+  providerRequestId?: string;
+}
+
+/** Money on the ledger of the call's unit: an integration cannot name another's. */
+export interface MoneyService {
+  /**
+   * Reserve `request.estimate` on the unit's budget, perform, settle at the cost
+   * reported (or the estimate). Over the budget it throws, saying so, and
+   * `perform` is never called.
+   */
+  paid<T>(request: PaidRequest, perform: (spend: Spend) => Promise<PaidOutcome<T>>): Promise<T>;
+}
+
+/** Paths inside the call's unit. */
+export interface PathService {
+  /** The absolute path of `relative` inside the unit; throws the studio's reason when it leaves the unit. */
+  inside(relative: string): Promise<string>;
+}
+
+/** The keys the integration declared (`Integration.keys`), by name. */
+export interface KeyService {
+  /** The value of a declared key; throws when the name was not declared, or the key is not set. */
+  get(name: string): Promise<string>;
+}
+
+/** What the studio does for any call of an integration's tools. */
+export interface StudioServices {
+  keys: KeyService;
+}
+
+/** What it does, besides, for a call in a unit: money on its ledger, and paths inside it. */
+export interface UnitServices extends StudioServices {
+  money: MoneyService;
+  paths: PathService;
+}
 
 /** One call of a tool, built for that call: never kept from one call to the next. */
 export interface ToolCall {
@@ -45,12 +107,14 @@ export interface ToolCall {
 }
 
 /**
- * A call of a tool that declared `unit: true`. `unit` is resolved when it is
- * first read, and throws there, saying what is wrong, when the parameters name
- * no unit, or two, or a name is not a slug.
+ * A call of a tool that works in a unit. `unit` is resolved when it is first
+ * read (and so is the unit of `services.money` and `services.paths`), and
+ * throws there, saying what is wrong, when the parameters name no unit, or
+ * two, or a name is not a slug.
  */
 export interface UnitToolCall extends ToolCall {
   readonly unit: Unit;
+  services: UnitServices;
 }
 
 // ── A tool ──────────────────────────────────────────────────────────────────
@@ -88,9 +152,18 @@ interface ToolBase {
   parameters: ObjectSchema;
 }
 
+/**
+ * Which units a tool works in. `true`: any unit the studio has, a source among
+ * them. `"budgeted"`: only a unit with a budget, named by the parameters the
+ * studio's paid tools have always taken. The studio adds the parameters, never
+ * the tool.
+ */
+export type UnitKind = true | "budgeted";
+export const UNIT_KINDS: readonly UnitKind[] = [true, "budgeted"];
+
 /** A tool that works in a unit: the studio adds the unit's parameters and hands it `call.unit`. */
 export interface UnitTool<P = any> extends ToolBase {
-  unit: true;
+  unit: UnitKind;
   execute(params: P, call: UnitToolCall): Promise<ToolResult>;
 }
 
@@ -108,6 +181,8 @@ export interface Integration {
   id: string;
   /** Semantic version, the one in its package.json. */
   version: string;
+  /** The keys its tools read, by name (FAL_KEY); `call.services.keys` refuses any other. */
+  keys?: readonly string[];
   tools: readonly IntegrationTool[];
 }
 
@@ -116,6 +191,7 @@ export interface Integration {
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const TOOL_NAME = /^pva_[a-z0-9_]+$/;
+const KEY_NAME = /^[A-Z][A-Z0-9_]*$/;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -129,6 +205,10 @@ export function checkIntegration(value: unknown): string[] {
   const where = id ?? "the integration";
   if (id === undefined || !ID.test(id)) problems.push(`${where}: id must be a slug (lower case letters, digits, -), not ${JSON.stringify(value.id)}`);
   if (typeof value.version !== "string" || !SEMVER.test(value.version)) problems.push(`${where}: version must be semver (1.2.3), not ${JSON.stringify(value.version)}`);
+  if (value.keys !== undefined) {
+    if (!Array.isArray(value.keys)) problems.push(`${where}: keys must be a list of names`);
+    else for (const key of value.keys) if (typeof key !== "string" || !KEY_NAME.test(key)) problems.push(`${where}: a key is named in upper case letters, digits and _ (FAL_KEY), not ${JSON.stringify(key)}`);
+  }
   if (!Array.isArray(value.tools)) {
     problems.push(`${where}: tools must be a list`);
     return problems;
@@ -151,7 +231,7 @@ export function checkIntegration(value: unknown): string[] {
       problems.push(`${at}: parameters must be a JSON Schema object (type "object", with properties)`);
     }
     if (typeof tool.execute !== "function") problems.push(`${at}: execute must be a function`);
-    if (tool.unit !== undefined && typeof tool.unit !== "boolean") problems.push(`${at}: unit must be true or false`);
+    if (tool.unit !== undefined && tool.unit !== false && !UNIT_KINDS.includes(tool.unit as UnitKind)) problems.push(`${at}: unit must be true, "budgeted" or false`);
   });
   return problems;
 }

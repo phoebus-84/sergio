@@ -100,7 +100,7 @@ describe("a new integration", () => {
     expect(params).toEqual({ text: "hi" });
     expect(call.toolCallId).toBe("call-1");
     expect(call.signal).toBe(signal);
-    expect(call.services).toEqual({});
+    expect(Object.keys(call.services as object).sort()).toEqual(["keys", "money", "paths"]);
     expect(updates).toEqual([{ message: "half" }]);
     // What a call receives is made for that call.
     const again = await tool.execute("call-2", { channel: "c", series: "s", episode: "e", text: "hi" });
@@ -125,6 +125,21 @@ describe("registerIntegrations", () => {
     expect(params).toEqual({ channel: "kept" });
     expect("unit" in call).toBe(false);
     expect(pi.tools.get("pva_plain")!.parameters).toEqual({ type: "object", properties: {} });
+  });
+
+  it("names a unit with a budget by channel, series and episode, all required, as the studio's paid tools always have", () => {
+    const paid = tool("pva_paid", { unit: "budgeted", parameters: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } });
+    const schema = JSON.parse(JSON.stringify(publishedSchema(paid as never)));
+    expect(schema).toEqual({
+      type: "object",
+      required: ["channel", "series", "episode", "name"],
+      properties: {
+        channel: { type: "string", description: "Channel slug" },
+        series: { type: "string", description: "Series slug" },
+        episode: { type: "string", description: "Episode slug" },
+        name: { type: "string" },
+      },
+    });
   });
 
   it("registers nothing when a description is not valid, and says what is wrong", () => {

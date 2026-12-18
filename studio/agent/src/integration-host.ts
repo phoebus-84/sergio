@@ -7,39 +7,99 @@
 // builds what each call receives: the unit when the tool works in one, the
 // services, the call's signal, onUpdate and id.
 //
-// The integration never sees the studio's words. For a tool that declares
-// `unit: true` the unit's parameters (WORKSPACE_PARAMS) are added to its
-// schema here, resolved here (workspaceOf: names are slugs, one unit and
-// only one), and taken out of what the tool receives: it gets the unit's
-// folder and label.
+// The integration never sees the studio's words. For a tool that works in a
+// unit, the unit's parameters are added to its schema here (WORKSPACE_PARAMS
+// for `unit: true`, EPISODE_PARAMS for `unit: "budgeted"`), resolved here
+// (workspaceOf: names are slugs, one unit and only one), and taken out of
+// what the tool receives: it gets the unit's folder and label.
+//
+// The services are the studio's own modules, bound to the call: money is
+// spend.ts's paidCall on the unit's ledger (the integration speaks in amounts,
+// converted to the ledger's micros here), a path is guarded inside the unit
+// by trust-guards' guard, and a key is read as config.ts reads it, by a name
+// the integration declared. Nothing is reimplemented here.
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
 import { Type } from "typebox";
-import { checkIntegration, type Integration, type IntegrationTool, type ObjectSchema, type StudioServices, type ToolCall, type Unit, type UnitToolCall } from "@av/integration";
-import { WORKSPACE_PARAMS, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
+import {
+  checkIntegration,
+  type Integration, type IntegrationTool, type KeyService, type MoneyService, type ObjectSchema, type PathService,
+  type StudioServices, type ToolCall, type Unit, type UnitKind, type UnitServices, type UnitToolCall,
+} from "@av/integration";
+import { toMicros } from "@studio/contracts/src/budget.mjs";
+import { EPISODE_PARAMS, WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type Workspace, type WorkspaceParams } from "./workspace-target.js";
+import { paidCall, providerCost } from "./spend.js";
+import { readEnv } from "./config.js";
 import { INTEGRATIONS } from "./integrations.generated.js";
 
-const UNIT_KEYS = Object.keys(WORKSPACE_PARAMS);
-/** Which of the unit's parameters are required: channel. */
-const UNIT_REQUIRED: string[] = Type.Object(WORKSPACE_PARAMS).required ?? [];
+/** The parameters the studio adds for each kind of unit, and which of them are required. */
+const UNIT_PARAMS = new Map<UnitKind, { params: Record<string, unknown>; keys: string[]; required: string[] }>(
+  ([[true, WORKSPACE_PARAMS], ["budgeted", EPISODE_PARAMS]] as const).map(([kind, params]) => [
+    kind,
+    // Required is read from TypeBox here, once: a plain JSON Schema's properties carry no TypeBox marks.
+    { params, keys: Object.keys(params), required: Type.Object(params).required ?? [] },
+  ]),
+);
+const unitParams = (kind: UnitKind) => UNIT_PARAMS.get(kind)!;
 
 /** Where the library is, read at each call. */
 export const libraryRootNow = (): string => process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
 
-/** The services a call receives, for one library. Empty until an integration needs one. */
-export function studioServices(_libraryRoot: string): StudioServices {
-  return {};
+/** The keys an integration declared, read as config.ts reads them (the environment, then the studio's .env); any other name is refused. */
+export function keyService(integration: Pick<Integration, "id" | "keys">): KeyService {
+  const declared = new Set(integration.keys ?? []);
+  return {
+    async get(name: string): Promise<string> {
+      if (!declared.has(name)) throw new Error(`${integration.id} did not declare the key ${name}: name it in its description's keys`);
+      const env = (await readEnv()) as Record<string, string | undefined>;
+      const value = env[name] ?? process.env[name];
+      if (!value) throw new Error(`${name} env var not set`);
+      return value;
+    },
+  };
+}
+
+/** Money on the unit's ledger: paidCall, for the unit the call names and no other. */
+export function moneyService(libraryRoot: string, workspace: () => Workspace, toolName: string): MoneyService {
+  return {
+    async paid(request, perform) {
+      const target = { libraryRoot, ...episodeOf(workspace(), toolName) };
+      const { amount, currency } = request.estimate;
+      return paidCall(target, {
+        capability: request.capability,
+        provider: request.provider,
+        model: request.model,
+        purpose: request.purpose,
+        estimate: { estimate: { currency, micros: toMicros(amount) }, priced: true, profile: request.model },
+      }, async (spend) => {
+        const out = await perform({ sending: () => spend.sending(), refused: () => spend.refused() });
+        return { value: out.value, cost: providerCost(out.cost), ...(out.providerRequestId ? { providerRequestId: out.providerRequestId } : {}) };
+      });
+    },
+  };
+}
+
+/** Paths inside the unit: the studio's guard, in its own words. */
+export function pathService(libraryRoot: string, workspace: () => Workspace): PathService {
+  return {
+    async inside(relative: string): Promise<string> {
+      const ws = workspace();
+      const guard = await guardWorkspacePath(libraryRoot, ws, relative);
+      if (!guard.allowed) throw new Error(guard.reason ?? `Path rejected: ${relative}`);
+      return join(ws.dir, relative);
+    },
+  };
 }
 
 /** A tool's schema as the harness sees it: for a unit tool, the unit's parameters first, then its own. */
 export function publishedSchema(tool: IntegrationTool): ObjectSchema {
   if (!tool.unit) return tool.parameters;
+  const unit = unitParams(tool.unit);
   const { type: _type, properties, required, ...options } = tool.parameters;
-  const schema = Type.Object({ ...WORKSPACE_PARAMS, ...properties } as never, options as never) as unknown as ObjectSchema;
-  // Required is said, not inferred: a plain JSON Schema's properties carry no TypeBox marks.
-  const all = [...UNIT_REQUIRED, ...(required ?? [])];
+  const schema = Type.Object({ ...unit.params, ...properties } as never, options as never) as unknown as ObjectSchema;
+  const all = [...unit.required, ...(required ?? [])];
   if (all.length > 0) schema.required = all;
   else delete schema.required;
   return schema;
@@ -47,23 +107,30 @@ export function publishedSchema(tool: IntegrationTool): ObjectSchema {
 
 /** What one call of a tool receives; built anew for every call. */
 export function callFor(
+  integration: Pick<Integration, "id" | "keys">,
   tool: IntegrationTool,
   params: Record<string, unknown>,
   call: { toolCallId: string; signal: AbortSignal | undefined; onUpdate: ((update: unknown) => void) | undefined },
   libraryRoot: string,
 ): { params: Record<string, unknown>; call: ToolCall | UnitToolCall } {
-  const base: ToolCall = { toolCallId: call.toolCallId, signal: call.signal, onUpdate: call.onUpdate, services: studioServices(libraryRoot) };
+  const services: StudioServices = { keys: keyService(integration) };
+  const base: ToolCall = { toolCallId: call.toolCallId, signal: call.signal, onUpdate: call.onUpdate, services };
   if (!tool.unit) return { params, call: base };
+  const unitKeys = unitParams(tool.unit).keys;
   const own: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(params ?? {})) if (!UNIT_KEYS.includes(key)) own[key] = value;
+  for (const [key, value] of Object.entries(params ?? {})) if (!unitKeys.includes(key)) own[key] = value;
+  let ws: Workspace | undefined;
   let unit: Unit | undefined;
-  // Resolved when the tool first reads it, so that a unit that cannot be named fails inside the tool, as before.
+  // Resolved when the tool first reads it (its unit, or a service of the unit), so that a unit that cannot be named fails inside the tool, as before.
+  const workspace = (): Workspace => (ws ??= workspaceOf(libraryRoot, params as unknown as WorkspaceParams));
+  const unitServices: UnitServices = { ...services, money: moneyService(libraryRoot, workspace, tool.name), paths: pathService(libraryRoot, workspace) };
+  base.services = unitServices;
   const withUnit = Object.defineProperty(base, "unit", {
     enumerable: true,
     get(): Unit {
       if (!unit) {
-        const ws = workspaceOf(libraryRoot, params as unknown as WorkspaceParams);
-        unit = { dir: ws.dir, label: ws.label };
+        const { dir, label } = workspace();
+        unit = { dir, label };
       }
       return unit;
     },
@@ -94,7 +161,7 @@ export function registerIntegrations(
       if (other !== undefined) problems.push(`${tool.name} is claimed by ${other} and ${id}`);
       claimed.set(tool.name, id);
       if (tool.unit) {
-        const clash = UNIT_KEYS.filter((key) => key in tool.parameters.properties);
+        const clash = unitParams(tool.unit).keys.filter((key) => key in tool.parameters.properties);
         if (clash.length > 0) problems.push(`${id}: ${tool.name} works in a unit, so its parameters may not name ${clash.join(", ")}: the studio adds them`);
       }
     }
@@ -110,7 +177,7 @@ export function registerIntegrations(
         description: tool.description,
         parameters: publishedSchema(tool) as never,
         execute: (toolCallId, params, signal, onUpdate) => {
-          const made = callFor(tool, params as Record<string, unknown>, { toolCallId, signal, onUpdate: onUpdate as ((update: unknown) => void) | undefined }, libraryRoot());
+          const made = callFor(integration, tool, params as Record<string, unknown>, { toolCallId, signal, onUpdate: onUpdate as ((update: unknown) => void) | undefined }, libraryRoot());
           return tool.execute(made.params, made.call as UnitToolCall) as never;
         },
       });

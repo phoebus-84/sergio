@@ -21,6 +21,17 @@ export const WORKSPACE_PARAMS = {
   source: Type.Optional(Type.String({ description: "Instead of series and episode: a channel source's name (library/<channel>/sources/<name>)" })),
 };
 
+/**
+ * The parameters the studio's paid tools have always taken: an episode (or a
+ * film's level, by its three names: ADR-0050), never a channel source, which
+ * has no budget. What an integration's tool with `unit: "budgeted"` is named by.
+ */
+export const EPISODE_PARAMS = {
+  channel: Type.String({ description: "Channel slug" }),
+  series: Type.String({ description: "Series slug" }),
+  episode: Type.String({ description: "Episode slug" }),
+};
+
 export interface WorkspaceParams {
   channel: string;
   series?: string;

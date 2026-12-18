@@ -1,0 +1,138 @@
+/**
+ * The services the studio hands an integration (ADR-0074), the real ones, on a
+ * scratch library: money is spend.ts's paidCall on the unit's ledger, a path
+ * is the studio's guard, a key is read as config.ts reads it. No provider is
+ * called and no real key is read.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Integration, PaidOutcome, Spend, UnitServices, UnitToolCall } from "@av/integration";
+import type { Money, SpendCall } from "@studio/contracts/src/budget.mjs";
+import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { callFor } from "../src/integration-host.js";
+import { guardEpisodePath } from "../src/trust-guards.js";
+import { sourcePath } from "@studio/contracts/src/layout.mjs";
+
+// What the contracts hand the host must still be what the interface promises an
+// integration: a change of SpendCall or Money that breaks it fails `tsc` here,
+// and this file's runs below, not a user.
+type Fits<A extends B, B> = A;
+export type SpendFits = Fits<SpendCall, Spend>;
+export type MoneyIsMicros = Fits<Money, { currency: string; micros: number }>;
+
+const CHANNEL = "chan";
+const SERIES = "ser";
+const EPISODE = "ep";
+
+let root: string;
+let dir: string;
+const saved: Record<string, string | undefined> = {};
+const setEnv = (name: string, value: string | undefined) => {
+  if (!(name in saved)) saved[name] = process.env[name];
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+};
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "pva-services-"));
+  dir = join(root, CHANNEL, "series", SERIES, "episodes", EPISODE);
+  mkdirSync(join(dir, "journal"), { recursive: true });
+  mkdirSync(join(dir, "assets", "crops"), { recursive: true });
+  writeFileSync(join(dir, "assets", "crops", "fuoco.png"), Buffer.from("png"));
+  // Never the checkout's .env: keys come from the environment and this file only.
+  setEnv("SERGIO_ENV_FILE", join(root, "studio.env"));
+  setEnv("FAL_KEY", undefined);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  for (const [name, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+    delete saved[name];
+  }
+  rmSync(root, { recursive: true, force: true });
+});
+
+const budget = (limitMicros: number) => writeFileSync(join(root, CHANNEL, "series", SERIES, "settings.yaml"), `budget:\n  currency: USD\n  limitMicros: ${limitMicros}\n`);
+const journal = () => (existsSync(join(dir, JOURNAL_RELATIVE_PATH)) ? parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")) : []);
+
+const paidTool = { name: "pva_paid", label: "Paid", description: "Pays.", unit: "budgeted" as const, parameters: { type: "object" as const, properties: {} }, execute: async () => ({ content: [], details: {} }) };
+const integration: Pick<Integration, "id" | "keys"> = { id: "sample", keys: ["FAL_KEY"] };
+const unitCall = (params: Record<string, unknown> = { channel: CHANNEL, series: SERIES, episode: EPISODE }, tool: typeof paidTool | (Omit<typeof paidTool, "unit"> & { unit: true }) = paidTool) =>
+  callFor(integration, tool, params, { toolCallId: "c", signal: undefined, onUpdate: undefined }, root).call as UnitToolCall;
+const request = { capability: "video.generate", provider: "fal", model: "some/model@v1", purpose: "clip a", estimate: { amount: 0.075, currency: "USD" } };
+
+describe("services.money", () => {
+  it("reserves on the unit's ledger before perform, and settles at the cost the provider reports, in the ledger's micros", async () => {
+    budget(1_000_000);
+    const services: UnitServices = unitCall().services;
+    const value = await services.money.paid(request, async (spend): Promise<PaidOutcome<string>> => {
+      expect(journal().map((e) => e.type)).toEqual(["spend-reserved"]);
+      spend.sending();
+      return { value: "made", cost: { amount: 0.0123, currency: "USD" }, providerRequestId: "r-1" };
+    });
+    expect(value).toBe("made");
+    const events = journal();
+    expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(events[0]!.data).toMatchObject({ capability: "video.generate", provider: "fal", profile: "some/model@v1", purpose: "clip a", estimate: { currency: "USD", micros: 75_000 } });
+    expect(events[1]!.data).toMatchObject({ cost: { currency: "USD", micros: 12_300 }, basis: "provider", providerRequestId: "r-1" });
+  });
+
+  it("settles at the estimate when the provider reports no cost, or a cost that is not one", async () => {
+    await unitCall().services.money.paid(request, async (spend) => { spend.sending(); return { value: 1, cost: { amount: -1, currency: "USD" } }; });
+    expect(journal()[1]!.data).toMatchObject({ cost: { micros: 75_000 }, basis: "estimate" });
+  });
+
+  it("refuses over the budget in the ledger's own words, without performing", async () => {
+    budget(50_000);
+    let performed = false;
+    const refused = unitCall().services.money.paid(request, async () => { performed = true; return { value: 0 }; });
+    await expect(refused).rejects.toThrow("This call (about $0.075) would take the episode past its $0.05 budget: $0.00 spent, $0.00 reserved by calls still open. Raise budget.limitMicros in settings.yaml to continue");
+    expect(performed).toBe(false);
+    expect(journal()).toEqual([]);
+  });
+
+  it("releases what the provider refused, and charges only the unit the call names", async () => {
+    await expect(unitCall().services.money.paid(request, async (spend) => { spend.sending(); spend.refused(); throw new Error("422"); })).rejects.toThrow("422");
+    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    // Another episode's ledger is untouched: the integration cannot name it.
+    expect(existsSync(join(root, CHANNEL, "series", SERIES, "episodes", "other"))).toBe(false);
+  });
+
+  it("refuses a unit with no budget: a source", async () => {
+    mkdirSync(sourcePath(root, CHANNEL, "src"), { recursive: true });
+    const anyUnit = { ...paidTool, unit: true as const };
+    const call = unitCall({ channel: CHANNEL, source: "src" }, anyUnit);
+    await expect(call.services.money.paid(request, async () => ({ value: 0 }))).rejects.toThrow("pva_paid is paid, and a source has no budget");
+  });
+});
+
+describe("services.paths", () => {
+  it("gives a path inside the unit, and refuses one outside it in the guard's own words", async () => {
+    const paths = unitCall().services.paths;
+    expect(await paths.inside("assets/crops/fuoco.png")).toBe(join(dir, "assets", "crops", "fuoco.png"));
+    const outside = "../../../../secret.png";
+    const today = await guardEpisodePath(root, CHANNEL, SERIES, EPISODE, outside);
+    expect(today.allowed).toBe(false);
+    await expect(paths.inside(outside)).rejects.toThrow(today.reason!);
+    await expect(paths.inside("/etc/passwd")).rejects.toThrow(/escapes/);
+  });
+});
+
+describe("services.keys", () => {
+  it("gives a declared key from the environment or the studio's .env, refuses an undeclared one, and fails on a missing one as before", async () => {
+    const keys = unitCall().services.keys;
+    await expect(keys.get("FAL_KEY")).rejects.toThrow(/^FAL_KEY env var not set$/);
+    writeFileSync(join(root, "studio.env"), "FAL_KEY=from-the-env-file\n");
+    expect(await keys.get("FAL_KEY")).toBe("from-the-env-file");
+    setEnv("FAL_KEY", "from-the-environment");
+    expect(await keys.get("FAL_KEY")).toBe("from-the-environment");
+    setEnv("ELEVENLABS_API_KEY", "not-for-this-integration");
+    const undeclared = keys.get("ELEVENLABS_API_KEY");
+    await expect(undeclared).rejects.toThrow("sample did not declare the key ELEVENLABS_API_KEY");
+    await expect(undeclared).rejects.not.toThrow(/not-for-this-integration/);
+  });
+});
