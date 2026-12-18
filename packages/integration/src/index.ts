@@ -82,8 +82,9 @@ export interface MoneyService {
 export interface PathService {
   /**
    * The absolute path of `relative` inside the unit, at its real place (every
-   * symbolic link in it resolved): read and write this one. Throws the
-   * studio's reason when it leaves the unit.
+   * symbolic link below the unit's folder resolved, under `unit.dir` as
+   * given): read and write this one. Throws the studio's reason when it
+   * leaves the unit.
    */
   inside(relative: string): Promise<string>;
   /**

@@ -111,7 +111,10 @@ describe.each(guards)("$name decides on the real path", (guard) => {
     const linkedRoot = join(scratch, "library-link");
     symlinkSync(root, linkedRoot, "dir");
     const inUnit = relativeTo(unit, "assets/crops/fuoco.png");
-    expect(await guard.check(inUnit, linkedRoot)).toMatchObject({ allowed: true, resolved: join(unit, "assets", "crops", "fuoco.png") });
+    // Given back under the root as the caller spelled it: a path relative to the unit stays one.
+    const spelled = join(linkedRoot, unit.slice(root.length + 1), "assets", "crops", "fuoco.png");
+    expect(await guard.check(inUnit, linkedRoot)).toMatchObject({ allowed: true, resolved: spelled });
+    expect(realpathSync(spelled)).toBe(join(unit, "assets", "crops", "fuoco.png"));
     expect((await guard.check(relativeTo(unit, "assets/new/x.png"), linkedRoot)).allowed).toBe(true);
     symlinkSync(join(outside, "secret.png"), join(unit, "assets", "crops", "link.png"));
     expect(await guard.check(relativeTo(unit, "assets/crops/link.png"), linkedRoot)).toMatchObject({ allowed: false, code: "PATH_LINK_ESCAPE" });

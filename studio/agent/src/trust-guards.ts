@@ -22,8 +22,10 @@ export interface TrustCheck {
   /** Machine-readable error code. */
   code?: string;
   /**
-   * When allowed: the path's real place, every symbolic link in it resolved.
-   * Read and write this one, not the path as asked: it is the one checked.
+   * When allowed: the place checked, every symbolic link below the guarded
+   * folder resolved, spelled under that folder as the caller gave it (so a
+   * library reached through a link keeps its spelling, and a path relative
+   * to the unit stays one). Read and write this one, not the path as asked.
    */
   resolved?: string;
 }
@@ -75,10 +77,10 @@ function isWithin(outer: string, inner: string): boolean {
  * path too, so a library reached through a link keeps working; a link that
  * stays inside the root is allowed.
  */
-async function realPlaceWithin(root: string, target: string): Promise<{ inside: boolean; real: string }> {
+async function realPlaceWithin(root: string, target: string): Promise<{ inside: boolean; real: string; realRoot: string }> {
   const realRoot = await realPathOf(path.resolve(root));
   const real = await realPathOf(path.resolve(root, target));
-  return { inside: isWithin(realRoot, real), real };
+  return { inside: isWithin(realRoot, real), real, realRoot };
 }
 
 export interface GuardContext {
@@ -135,7 +137,7 @@ export async function guardPath(libraryRoot: string, targetPath: string): Promis
     };
   }
 
-  return { allowed: true, resolved: place.real };
+  return { allowed: true, resolved: path.join(normalizedRoot, path.relative(place.realRoot, place.real)) };
 }
 
 /**

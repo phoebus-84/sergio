@@ -84,8 +84,10 @@ function fakePaths(unit: Unit) {
     const full = resolve(unit.dir, relative);
     if (!relative || relative.includes("..") || outsideOf(resolve(unit.dir), full)) throw new Error(`Path "${relative}" escapes the unit`);
     const real = await realPathOf(full);
-    if (outsideOf(await realPathOf(resolve(unit.dir)), real)) throw new Error(`Path "${relative}" escapes the unit through a symbolic link`);
-    return real;
+    const realDir = await realPathOf(resolve(unit.dir));
+    if (outsideOf(realDir, real)) throw new Error(`Path "${relative}" escapes the unit through a symbolic link`);
+    // As the studio gives it: links below the unit's folder resolved, under the folder as it was given.
+    return join(resolve(unit.dir), relativeTo(realDir, real));
   };
   return { inside, read: async (relative: string): Promise<Buffer> => readFile(await inside(relative)) };
 }
