@@ -1326,6 +1326,9 @@ describe("a unit's session with Codex, over its app-server", () => {
     const { manager, published } = managed(codex);
     try {
       codex.setHold(true);
+      // Its login asked first, in an app-server of its own, so that the session's requests come after.
+      await manager.choosing();
+      await manager.askLogin();
       const session = await manager.session(unit);
       await session.request("pva_steer", { guidance: "Shorter." });
       await waitFor(() => existsSync(join(codex.dir, "holding")), "a held turn");
