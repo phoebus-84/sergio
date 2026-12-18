@@ -23,7 +23,7 @@ import { CUT_TIMELINE_PATH, TRANSITIONS, type CutProblem, type CutTimeline } fro
 import {
   FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut,
   filmTree, ingestFootage, inspectMedia, levelOf, listEffects, listFilms, nextSteps, readCut, renderUnit, renderUnitFrame, searchFootage,
-  setOrder, unitKey, unitLabel, unitOf, updateManifest, sceneNode,
+  changeManifest, unitKey, unitLabel, unitOf, sceneNode,
   type CutOp, type CutStatus, type FilmTree, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { resolveConfig } from "./config.js";
@@ -315,23 +315,13 @@ export function registerFilmTools(pi: ExtensionAPI): void {
         const library = await root();
         const ref = unit(params);
         const changed: string[] = [];
-        if (params.set && Object.keys(params.set).length > 0) {
-          for (const key of ["slug", "kind", "apiVersion"]) if (key in params.set) throw new Error(`"${key}" is what the unit is: it is not changed`);
-          updateManifest(library, ref, (manifest) => {
-            const next = { ...manifest } as Record<string, unknown>;
-            for (const [key, value] of Object.entries(params.set!)) {
-              if (value === null) delete next[key];
-              else next[key] = value;
-            }
-            return next as unknown as typeof manifest;
-          });
-          changed.push(`set ${Object.keys(params.set).join(", ")}`);
-        }
-        if (params.order) {
-          setOrder(library, ref, params.order);
-          changed.push(`order: ${params.order.join(" → ")}`);
-        }
+        const setting = params.set !== undefined && Object.keys(params.set).length > 0;
+        if (setting) changed.push(`set ${Object.keys(params.set!).join(", ")}`);
+        if (params.order) changed.push(`order: ${params.order.join(" → ")}`);
         if (changed.length === 0) throw new Error("give set, order, or both");
+        // The fields and the order in one write, or neither: an order refused
+        // used to leave the fields written.
+        changeManifest(library, ref, { ...(setting ? { set: params.set } : {}), ...(params.order ? { order: params.order } : {}) });
         return ok(`✅ ${unitLabel(ref)}: ${changed.join("; ")}`, { unit: ref });
       } catch (error) {
         return fail(error);

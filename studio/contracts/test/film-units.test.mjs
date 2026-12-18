@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FILM_UNIT_ANSWERS, FILM_UNIT_DEFINITIONS, FILM_UNIT_ROUTES, validateFilmUnits } from "../src/film-units.mjs";
+import { FILM_UNIT_ANSWERS, FILM_UNIT_BODIES, FILM_UNIT_DEFINITIONS, FILM_UNIT_ROUTES, validateFilmUnits } from "../src/film-units.mjs";
 import { applyPatch } from "../scripts/lib/json-patch.mjs";
 
 const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf-8"));
@@ -17,7 +17,8 @@ test("making a film, a scene and a shot, and a unit's manifest, each name the an
     "GET /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
     "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestAnswer",
   });
-  for (const name of FILM_UNIT_ANSWERS) assert.ok(FILM_UNIT_DEFINITIONS.includes(name));
+  assert.deepEqual(FILM_UNIT_BODIES, { "PUT /api/films/:film/units/:scene/:shot/manifest": "UnitManifestChange" });
+  for (const name of [...FILM_UNIT_ANSWERS, ...Object.values(FILM_UNIT_BODIES)]) assert.ok(FILM_UNIT_DEFINITIONS.includes(name));
   for (const name of FILM_UNIT_DEFINITIONS) assert.ok(schema.$defs[name], `${name} is a definition of the schema`);
 });
 
@@ -53,6 +54,15 @@ test("every invalid fixture is refused by the rule it names", () => {
     const problems = validateFilmUnits(entry.definition, applyPatch(valid[entry.definition][entry.base], entry.patch));
     assert.ok(problems.some((p) => p.code === entry.code), `${entry.name}: expected ${entry.code}, got ${problems.map((p) => p.code).join(", ") || "nothing"}`);
   }
+});
+
+test("a manifest's answer says its state, and a change names it as the answer gave it or not at all (#194)", () => {
+  for (const answer of valid.UnitManifestAnswer) assert.ok("hash" in answer);
+  const change = valid.UnitManifestChange[1];
+  assert.equal(change.expectedHash, valid.UnitManifestAnswer[0].hash);
+  assert.deepEqual(validateFilmUnits("UnitManifestChange", { set: { title: "X" } }), []);
+  const conflict = valid.FilmRefusal.find((refusal) => refusal.error === "revision-conflict");
+  assert.deepEqual(Object.keys(conflict.details), ["expectedHash", "hash"]);
 });
 
 test("refuses to hold a document to a definition there is not", () => {

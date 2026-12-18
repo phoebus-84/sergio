@@ -8,6 +8,7 @@
 // reads their manifests and lists them in running order. It writes nothing.
 // ---------------------------------------------------------------------------
 
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -102,27 +103,38 @@ export interface ReadManifest<T> {
   manifest: T | null;
   problems: ManifestProblem[];
   path: string;
+  /**
+   * The SHA-256 of the file's bytes, in hexadecimal: the state the manifest
+   * was read in, which a change names to be refused when the file moved on
+   * since (#194). Null when there is no file.
+   */
+  hash: string | null;
 }
+
+/** The state of a manifest file's bytes, as ReadManifest's `hash` says it. */
+export const manifestHash = (bytes: Buffer | string): string => createHash("sha256").update(bytes).digest("hex");
 
 /** A unit's manifest as it is on disk, with what is wrong with it. Never throws for a bad file. */
 export function readManifest<T = FilmManifest | SceneManifest | ShotManifest>(root: string, ref: UnitRef): ReadManifest<T> {
   const level = levelOf(ref);
   const path = join(unitDir(root, ref), MANIFEST_NAME[level]);
-  let text: string;
+  let bytes: Buffer;
   try {
-    text = readFileSync(path, "utf-8");
+    bytes = readFileSync(path);
   } catch {
-    return { manifest: null, problems: [{ code: "missing", path: "$", message: `${MANIFEST_NAME[level]} is not there` }], path };
+    return { manifest: null, problems: [{ code: "missing", path: "$", message: `${MANIFEST_NAME[level]} is not there` }], path, hash: null };
   }
+  // One read for the document and its state, so the two always agree.
+  const hash = manifestHash(bytes);
   let doc: unknown;
   try {
-    doc = parseYaml(text);
+    doc = parseYaml(bytes.toString("utf-8"));
   } catch (error) {
-    return { manifest: null, problems: [{ code: "yaml", path: "$", message: `does not parse: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}` }], path };
+    return { manifest: null, problems: [{ code: "yaml", path: "$", message: `does not parse: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}` }], path, hash };
   }
   const problems = validateManifest(level, doc);
   const usable = doc !== null && typeof doc === "object" && !Array.isArray(doc);
-  return { manifest: usable ? (doc as T) : null, problems, path };
+  return { manifest: usable ? (doc as T) : null, problems, path, hash };
 }
 
 const isUnitDirectory = (dir: string, name: string): boolean => {
