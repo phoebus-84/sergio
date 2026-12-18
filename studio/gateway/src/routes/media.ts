@@ -11,7 +11,6 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createReadStream } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { channelPath } from "@studio/contracts/src/layout.mjs";
@@ -137,11 +136,23 @@ export function registerMediaRoutes(app: FastifyInstance, options: { root: strin
         if (part === "poster" && measure.poster) file = keptFile(dir, "poster");
         if (part === "peaks" && measure.peaks) file = keptFile(dir, "peaks");
         if (part === "sheet" && measure.kind === "film" && measure.durationSeconds) file = await measures.sheet(place.real, dir, measure, signal);
-        if (!file) return refuse(reply, 404, ErrorCode.NOT_FOUND, `${filePath} has no ${part}: it is ${measure.kind === "other" ? "not media" : `a ${measure.kind}`}`, { path: filePath, part });
+        if (!file) return refuse(reply, 404, ErrorCode.NOT_FOUND, `${filePath} has no ${part}: ${measure.kind === "other" ? "it is not media" : measure.kind === "film" && part === "sheet" ? "FFmpeg made none" : `it is a ${measure.kind}${part === "poster" ? " FFmpeg made no still of" : ""}`}`, { path: filePath, part });
+        // Opened before the answer starts: a part cleaned away meanwhile is
+        // refused in the one shape, never a stream that fails after its headers.
+        let opened: fs.FileHandle | undefined;
+        let size: number;
+        try {
+          opened = await fs.open(file, "r");
+          size = (await opened.stat()).size;
+        } catch {
+          await opened?.close().catch(() => undefined);
+          return refuse(reply, 404, ErrorCode.NOT_FOUND, `${filePath} has no ${part} kept any more: ask it again to measure it again`, { path: filePath, part });
+        }
         return reply
           .header("Content-Type", part === "peaks" ? "application/json" : "image/jpeg")
+          .header("Content-Length", size)
           .header("ETag", `"${measure.hash.slice("sha256:".length)}-${part}"`)
-          .send(createReadStream(file));
+          .send(opened.createReadStream());
       } catch (error) {
         if (error instanceof MeasureRefusal) return refuseMeasure(reply, error, filePath);
         return refuseRead(request, reply, error, filePath);

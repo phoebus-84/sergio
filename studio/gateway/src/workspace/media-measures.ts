@@ -160,17 +160,18 @@ export class MediaMeasures {
     return { measure, dir };
   }
 
-  /** The path of a film's sheet, made at its first ask and kept beside its measure. */
-  async sheet(file: string, dir: string, measure: KeptMeasure, signal?: AbortSignal): Promise<string> {
+  /** The path of a film's sheet, made at its first ask and kept beside its measure; null when FFmpeg made none. */
+  async sheet(file: string, dir: string, measure: KeptMeasure, signal?: AbortSignal): Promise<string | null> {
     const sheet = path.join(dir, KEPT.sheet);
-    if (await exists(sheet)) return sheet;
+    if (await madeFile(sheet)) return sheet;
     return this.join(`${path.basename(dir)}:sheet`, async (own) => {
-      if (await exists(sheet)) return sheet;
+      if (await madeFile(sheet)) return sheet;
       const partial = path.join(dir, `.${KEPT.sheet}.${process.pid}.${(made += 1)}.partial.jpg`);
       try {
-        await this.tool(own, () => contactSheet(file, partial, {
+        const done = await this.tool(own, () => contactSheet(file, partial, {
           ...this.tools, signal: own, tileWidth: SHEET_TILE_WIDTH, ...(measure.durationSeconds ? { duration: measure.durationSeconds } : {}),
-        }));
+        })).then(() => madeFile(partial), (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
+        if (!done) return null;
         await fs.rename(partial, sheet);
         return sheet;
       } finally {
@@ -280,11 +281,13 @@ export class MediaMeasures {
       const dir = path.join(store, hex);
       try {
         await fs.rename(partial, dir);
-      } catch (error) {
+      } catch {
         // Kept meanwhile by another gateway on the same library: theirs is the same measure.
         const theirs = await readKept(dir);
-        if (!theirs) throw error;
-        return theirs;
+        if (theirs) return theirs;
+        // A kept measure missing what it lists (cleaned by hand): this one takes its place.
+        await fs.rm(dir, { recursive: true, force: true });
+        await fs.rename(partial, dir);
       }
       return measure;
     } finally {
@@ -316,9 +319,11 @@ export class MediaMeasures {
       hasSound: info.hasAudio, poster: false, peaks: false,
     };
     // A poster and the peaks help drawing the file: a failure of one is said by its absence.
+    // A part is made when its file is there and holds something: an FFmpeg that ends well may have written nothing.
     if (kind !== "sound") {
-      measure.poster = await this.tool(signal, () => extractStill(file, kind === "film" ? (info.duration ?? 0) / 2 : 0, path.join(into, KEPT.poster), { ...this.tools, signal, width: POSTER_WIDTH }))
-        .then(() => true, (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
+      const poster = path.join(into, KEPT.poster);
+      measure.poster = await this.tool(signal, () => extractStill(file, kind === "film" ? (info.duration ?? 0) / 2 : 0, poster, { ...this.tools, signal, width: POSTER_WIDTH }))
+        .then(() => madeFile(poster), (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
     }
     if (info.hasAudio) {
       // A whole number of samples a window, at the rate the scan reads: the window said is the one drawn.
@@ -328,7 +333,7 @@ export class MediaMeasures {
         .then(async (scanned) => {
           const peaks: KeptPeaks = { window: Math.round((samples / PEAKS_RATE) * 1e6) / 1e6, peaks: scanned.peaks.map(([lo, hi]) => [round3(lo), round3(hi)]) };
           await fs.writeFile(path.join(into, KEPT.peaks), `${JSON.stringify(peaks)}\n`);
-          return true;
+          return madeFile(path.join(into, KEPT.peaks));
         }, (error: unknown) => { if (error instanceof MeasureRefusal) throw error; return false; });
     }
     return measure;
@@ -343,18 +348,27 @@ function refusalOf(signal: AbortSignal): MeasureRefusal {
   return reason instanceof MeasureRefusal ? reason : new MeasureRefusal("stopped", "the measure was stopped");
 }
 
-async function exists(file: string): Promise<boolean> {
-  return fs.access(file).then(() => true, () => false);
+/** A part made: a file of its own (no link), that holds something. */
+async function madeFile(file: string): Promise<boolean> {
+  return fs.lstat(file).then((stat) => stat.isFile() && stat.size > 0, () => false);
 }
 
-/** A kept measure, or null when there is none whole. */
+/**
+ * A kept measure, or null when there is none whole: a measure whose poster
+ * or peaks it lists are gone (a .cache cleaned by hand) is not trusted, and
+ * the file is measured again, which makes them again.
+ */
 async function readKept(dir: string): Promise<KeptMeasure | null> {
+  let kept: KeptMeasure;
   try {
-    const kept = JSON.parse(await fs.readFile(path.join(dir, KEPT.measure), "utf-8")) as KeptMeasure;
-    return typeof kept?.hash === "string" && typeof kept.kind === "string" ? kept : null;
+    kept = JSON.parse(await fs.readFile(path.join(dir, KEPT.measure), "utf-8")) as KeptMeasure;
   } catch {
     return null;
   }
+  if (typeof kept?.hash !== "string" || typeof kept.kind !== "string") return null;
+  if (kept.poster && !(await madeFile(path.join(dir, KEPT.poster)))) return null;
+  if (kept.peaks && !(await madeFile(path.join(dir, KEPT.peaks)))) return null;
+  return kept;
 }
 
 /** sha256 of a file, hex, read as a stream. */

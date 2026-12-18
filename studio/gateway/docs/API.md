@@ -723,7 +723,11 @@ are the same route with `?part=`, fetched with the same credential:
 | `sheet` | A film's contact sheet (JPEG), as footage has: made at its first ask, then kept |
 | `peaks` | `MediaPeaks`: `{ window, peaks: [[low, high], …] }`, the lowest and highest sample of the channels' mix per `window` seconds, as an edited recording's `.peaks.json`. 10 ms, wider for a sound longer than 10 000 windows (100 s), so no answer holds more than 10 000 pairs |
 
-A part a file does not have is `404 NOT_FOUND` with `details: { path, part }`.
+A part is listed only when its file was made and holds something. A part a
+file does not have is `404 NOT_FOUND` with `details: { path, part }`, and so
+is one cleaned away between its measure and its read. A kept measure whose
+poster or peaks are gone (a `.cache` cleaned by hand) is not trusted: the
+file is measured again, and its parts made again.
 
 The file is found as `GET {level}/file/*` finds it, and refused as it
 refuses: a path out of the level by its text, or through a link that leads

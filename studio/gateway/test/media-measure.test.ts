@@ -154,6 +154,61 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
     expect(measures.started).toBe(1);
   });
 
+  it("measures again what was kept but cleaned by hand: a poster, peaks or a sheet that is gone or empty", async () => {
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=2", "-f", "lavfi", "-i", "sine=frequency=330:sample_rate=48000:duration=2",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", join(unit(), "assets", "sky.mp4"));
+    const film = await measured("assets/sky.mp4");
+    const dir = join(store(), film.hash.slice(7));
+    expect((await get(film.sheetUrl)).statusCode).toBe(200);
+    expect(measures.started).toBe(2);
+
+    await rm(join(dir, "poster.jpg"));
+    const poster = await get(film.posterUrl);
+    expect(poster.statusCode, poster.body).toBe(200);
+    expect(poster.rawPayload.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    expect(measures.started).toBe(3);
+
+    await writeFile(join(dir, "peaks.json"), "");
+    expect(await measured("assets/sky.mp4")).toMatchObject({ peaksUrl: film.peaksUrl, posterUrl: film.posterUrl });
+    expect((await get(film.peaksUrl)).json().peaks.length).toBeGreaterThan(0);
+    expect(measures.started).toBe(4);
+
+    await writeFile(join(dir, "sheet.jpg"), "");
+    const sheet = await get(film.sheetUrl);
+    expect(sheet.statusCode).toBe(200);
+    expect(sheet.rawPayload.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+    expect(measures.started).toBe(5);
+  });
+
+  it("lists no poster FFmpeg did not make, and refuses it as not there", async () => {
+    // An FFmpeg that says it made a still and made none.
+    const liar = join(root, "..", "ffmpeg-makes-nothing");
+    await writeFile(liar, "#!/bin/sh\nexit 0\n");
+    await chmod(liar, 0o755);
+    await serve({ ffmpegPath: liar });
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x360", "-frames:v", "1", join(unit(), "assets", "plate.png"));
+    const plate = await measured("assets/plate.png");
+    expect(plate).toMatchObject({ kind: "picture", posterUrl: null });
+    expect(await readdir(join(store(), plate.hash.slice(7)))).toEqual(["measure.json"]);
+    const none = refused(await get(`${EPISODE}/media/assets/plate.png?part=poster`), 404, "NOT_FOUND");
+    expect(none.details).toEqual({ path: "assets/plate.png", part: "poster" });
+  });
+
+  it("answers a part gone between its measure and its read as not there, in the one shape, and does not hang", async () => {
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=size=640x360", "-frames:v", "1", join(unit(), "assets", "plate.png"));
+    await measured("assets/plate.png");
+    // Cleaned by hand just after the measure was read.
+    const read = measures.measure.bind(measures);
+    measures.measure = async (...args) => {
+      const done = await read(...args);
+      await rm(join(done.dir, "poster.jpg"), { force: true });
+      return done;
+    };
+    const gone = refused(await get(`${EPISODE}/media/assets/plate.png?part=poster`), 404, "NOT_FOUND");
+    expect(gone.details).toEqual({ path: "assets/plate.png", part: "poster" });
+    expect(gone.message).not.toMatch(/ENOENT|\.cache/);
+  });
+
   it("measures a file at the level it is asked of, and a film's unit as an episode", async () => {
     await mkdir(join(root, "acme", "series", "s1", "music"), { recursive: true });
     ffmpeg("-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=1", join(root, "acme", "series", "s1", "music", "bed.wav"));
