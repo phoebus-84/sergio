@@ -8,7 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Type, type Static } from "typebox";
 import { defineIntegration, type UnitToolCall } from "@av/integration";
 
@@ -38,10 +38,11 @@ export default defineIntegration({
       async execute(params: Static<typeof parameters>, call: UnitToolCall) {
         try {
           // For MVP, generate simple PNG via ffmpeg drawtext
-          const dir = call.unit.dir;
-          const gfxDir = join(dir, "artifacts", "graphics");
-          mkdirSync(gfxDir, { recursive: true });
-          const outPath = join(gfxDir, `${params.contentKind}.png`);
+          // The unit first: one that cannot be named fails here, before anything is drawn.
+          void call.unit.dir;
+          // The picture is guarded as a file of the unit right before ffmpeg writes it: a linked folder does not carry it out (#280).
+          const outPath = await call.services.paths.inside(join("artifacts", "graphics", `${params.contentKind}.png`));
+          mkdirSync(dirname(outPath), { recursive: true });
 
           const fontSize = params.contentKind === "title-card" ? 96 : 48;
           // No shell, and the text in a file named relative to ffmpeg's folder, so that no path needs escaping: whatever it holds ($(…), quotes, :, %, \, new lines) is drawn, never run or parsed.
