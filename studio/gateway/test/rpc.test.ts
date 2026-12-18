@@ -321,6 +321,7 @@ describe("PiRpcClient", () => {
       await new Promise((r) => setTimeout(r, 10));
       expect(lines).toContain("warning: disk low");
       expect(lines).toContain("info: retry");
+      expect(c.lastStderr).toBe("info: retry");
     });
 
     it("recentStderr returns and clears", async () => {

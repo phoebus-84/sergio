@@ -235,6 +235,7 @@ export class PiRpcClient extends EventEmitter {
   }>();
   private reqCounter = 0;
   private stderrBuf: string[] = [];
+  private lastStderrLine: string | null = null;
   private readonly gateway: AgentGateway | undefined;
 
   constructor(options: RpcClientOptions = {}) {
@@ -293,6 +294,7 @@ export class PiRpcClient extends EventEmitter {
           for (const line of lines) {
             if (line.trim()) {
               this.stderrBuf.push(line);
+              this.lastStderrLine = line;
               this.emit("stderr", line);
             }
           }
@@ -300,6 +302,7 @@ export class PiRpcClient extends EventEmitter {
         p.stderr.on("end", () => {
           if (buf.trim()) {
             this.stderrBuf.push(buf);
+            this.lastStderrLine = buf;
             this.emit("stderr", buf);
           }
           buf = "";
@@ -411,6 +414,9 @@ export class PiRpcClient extends EventEmitter {
     this.stderrBuf = [];
     return lines;
   }
+
+  /** The last line Pi wrote on stderr, or null: why it stopped or waits, as often as not. */
+  get lastStderr(): string | null { return this.lastStderrLine; }
 
   get pendingCount(): number { return this.pending.size; }
 

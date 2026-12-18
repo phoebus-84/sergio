@@ -190,6 +190,15 @@ describe("PiProcessManager", () => {
     const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), versionOf: () => "0.84.2" });
     await expect(mgr.session("ch1/series1/ep2")).rejects.toThrow(/^Pi did not start: .*No models available\./);
     expect(mgr.activeSessions).toBe(0);
+
+    // A Pi that never answers is given up on the time-out, with what it said on stderr.
+    vi.mocked(PiRpcClient).mockImplementationOnce((() => ({
+      on: vi.fn(), connect: vi.fn(async () => {}), shutdown: vi.fn(async () => {}),
+      request: vi.fn(async () => { throw new Error("RPC request rpc-1 timed out after 30000ms"); }),
+      currentState: "connected", processPid: 1, lastStderr: "Loading extension: waiting for a confirmation",
+    })) as any);
+    const silent = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), versionOf: () => "0.84.2" });
+    await expect(silent.session("ch1/series1/ep3")).rejects.toThrow("Pi did not start: RPC request rpc-1 timed out after 30000ms; Pi said last on stderr: Loading extension: waiting for a confirmation");
   });
 
   it("says a message's turn, what the agent said and did, and its end with its cost, in the agent's words", async () => {

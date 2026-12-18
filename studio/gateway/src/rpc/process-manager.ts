@@ -328,8 +328,12 @@ export class PiProcessManager implements AgentSessionManager {
       const state = await client.request({ type: "get_state" }, START_TIMEOUT_MS) as { sessionId?: unknown } | undefined;
       instance.piSessionId = typeof state?.sessionId === "string" ? state.sessionId : null;
     } catch (err) {
+      // A Pi that exited says why in the error already; one that never
+      // answered (a time-out) is given up with what it said last on stderr.
+      const reason = err instanceof Error ? err.message : String(err);
+      const said = client.lastStderr;
       await client.shutdown().catch(() => {});
-      this.startFailure = `Pi did not start: ${err instanceof Error ? err.message : String(err)}`;
+      this.startFailure = `Pi did not start: ${reason}${said && !reason.includes(said) ? `; Pi said last on stderr: ${said}` : ""}`;
       throw new Error(this.startFailure);
     }
     this.startFailure = null;
