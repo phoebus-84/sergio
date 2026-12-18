@@ -13,6 +13,7 @@ import * as path from "node:path";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { ErrorCode, refuse } from "../errors/index.js";
+import { missingIn } from "../workspace/filesystem-service.js";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -202,6 +203,9 @@ export function registerReviewRoutes(
     Body: { anchor: string; body?: string };
   }>, reply: FastifyReply) => {
     const { channel, series, episode } = request.params;
+    // A thread is opened on an episode that is there: it made the episode (#200).
+    const missing = await missingIn([root], { channel, series, episode });
+    if (missing) return refuse(reply, 404, missing.code, missing.message, missing.details);
     const { anchor, body } = request.body;
     const threadId = `review-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const now = new Date().toISOString();

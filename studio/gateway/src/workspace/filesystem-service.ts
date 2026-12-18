@@ -469,25 +469,7 @@ export class FileSystemWorkspaceService implements WorkspaceService {
   }
 
   async missing(ref: { channel: string; series?: string; episode?: string }): Promise<NotInLibrary | null> {
-    const isFolder = (dir: string) => fs.stat(dir).then((stat) => stat.isDirectory(), () => false);
-    const { channel, series, episode } = ref;
-    // The roots in which the channel is, as a content folder: none, and it is not there.
-    const roots: string[] = [];
-    if (!channel.startsWith(".") && !channel.startsWith("_")) {
-      for (const root of this.roots) if (await isFolder(path.join(root, channel))) roots.push(root);
-    }
-    if (roots.length === 0) return notInLibrary("channel", "channel", ref);
-    const kind = projectKind(roots[0]!, channel);
-    if (series === undefined) return null;
-    const placed = async (place: (root: string) => string) => {
-      for (const root of roots) if (await isFolder(place(root))) return true;
-      return false;
-    };
-    // A film's `_` is the film itself; a shot named without its scene is the layout's refusal, 400.
-    if (!(await placed((root) => seriesPath(root, channel, series)))) return notInLibrary(kind, "series", ref);
-    if (episode === undefined) return null;
-    if (!(await placed((root) => episodePath(root, channel, series, episode)))) return notInLibrary(kind, "episode", ref);
-    return null;
+    return missingIn(this.roots, ref);
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────
@@ -658,4 +640,34 @@ export function srtSecondsOf(stamp: string): number | null {
     + Number(match[3])
     + Number(match[4]) / 1000
   );
+}
+
+/**
+ * The first level of a unit that is not in the library, as a refusal; null
+ * when every level named is there. A channel is looked for in every root; a
+ * shot named without its scene is the layout's refusal (UnitNameError, 400).
+ */
+export async function missingIn(
+  roots: readonly string[],
+  ref: { channel: string; series?: string; episode?: string },
+): Promise<NotInLibrary | null> {
+  const isFolder = (dir: string) => fs.stat(dir).then((stat) => stat.isDirectory(), () => false);
+  const { channel, series, episode } = ref;
+  // The roots in which the channel is, as a content folder: none, and it is not there.
+  const found: string[] = [];
+  if (!channel.startsWith(".") && !channel.startsWith("_")) {
+    for (const root of roots) if (await isFolder(path.join(root, channel))) found.push(root);
+  }
+  if (found.length === 0) return notInLibrary("channel", "channel", ref);
+  const kind = projectKind(found[0]!, channel);
+  if (series === undefined) return null;
+  const placed = async (place: (root: string) => string) => {
+    for (const root of found) if (await isFolder(place(root))) return true;
+    return false;
+  };
+  // A film's `_` is the film itself.
+  if (!(await placed((root) => seriesPath(root, channel, series)))) return notInLibrary(kind, "series", ref);
+  if (episode === undefined) return null;
+  if (!(await placed((root) => episodePath(root, channel, series, episode)))) return notInLibrary(kind, "episode", ref);
+  return null;
 }

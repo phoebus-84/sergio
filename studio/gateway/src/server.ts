@@ -79,9 +79,10 @@ export interface GatewayInstance {
   misplacedPipelines: Promise<string[]>;
   /**
    * Every route the gateway serves, as registered: what a test walks to hold
-   * each one's refusals to the one error shape (ADR-0078).
+   * each one's refusals to the one error shape (ADR-0078), with the schema of
+   * its body when it declares one.
    */
-  routes: ReadonlyArray<{ method: string; url: string }>;
+  routes: ReadonlyArray<{ method: string; url: string; body?: unknown }>;
 }
 
 export interface GatewayOptions {
@@ -133,9 +134,10 @@ export async function createGateway(
   });
 
   // Every route, as it is registered: before any is (ADR-0078).
-  const routes: { method: string; url: string }[] = [];
+  const routes: { method: string; url: string; body?: unknown }[] = [];
   app.addHook("onRoute", (route) => {
-    for (const method of [route.method].flat()) routes.push({ method, url: route.url });
+    const body = (route.schema as { body?: unknown } | undefined)?.body;
+    for (const method of [route.method].flat()) routes.push({ method, url: route.url, ...(body ? { body } : {}) });
   });
 
   // ── Plugins ──────────────────────────────────────────────────────────────

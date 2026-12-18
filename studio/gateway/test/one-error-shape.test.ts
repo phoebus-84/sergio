@@ -108,6 +108,29 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
     expect(await listTree(library)).toEqual(before);
   }, 120_000);
 
+  // With `{}`, a route whose body has required fields is refused by its
+  // schema before it runs. Asked again with a body its schema takes, as far
+  // as one can be made from the schema (a value that must match a pattern is
+  // left out), its handler runs and its own refusals are held too.
+  it("answers every write asked of what is in no library with a body it takes, in it, and makes none of it", async () => {
+    let ranHandler = 0;
+    for (const { method, url, body } of gateway.routes) {
+      if (method === "GET" || method === "HEAD" || method === "OPTIONS" || NOT_WALKED.has(url) || url.startsWith("/docs")) continue;
+      const given = BODIES.find(([m, suffix]) => m === method && url.endsWith(suffix))?.[2];
+      if (!body && !given) continue;
+      const target = urlOf(url, () => "walked-nowhere") + (method === "DELETE" ? "?path=walked.md" : "");
+      const payload = given ?? bodyFor(body);
+      const res = await gateway.app.inject({
+        method: method as "POST", url: target, headers: { ...auth, ...(method === "DELETE" ? {} : { "content-type": "application/json" }) },
+        ...(method === "DELETE" ? {} : { payload: JSON.stringify(payload) }),
+      });
+      if (res.statusCode >= 400) heldToTheShape(`${method} ${target} with a body`, res.statusCode, res.body);
+      if (!(res.statusCode === 400 && ["VALIDATION", "BAD_REQUEST"].includes(res.json().error))) ranHandler += 1;
+    }
+    expect(ranHandler).toBeGreaterThan(10);
+    expect((await listTree(library)).filter((path) => path.includes("walked-nowhere"))).toEqual([]);
+  }, 120_000);
+
   it("answers every read asked of what is there, when it refuses, in it", async () => {
     for (const { method, url } of gateway.routes) {
       if (method !== "GET" || NOT_WALKED.has(url) || url.startsWith("/docs")) continue;
@@ -409,3 +432,44 @@ function isReplyStatement(node: ts.CallExpression): boolean {
   return ts.isExpressionStatement(node.parent);
 }
 
+/** Bodies of the writes that check theirs by hand, so declare no schema: what each takes. */
+const BODIES: [string, string, unknown][] = [
+  ["PUT", "/file/*", { content: "walked" }],
+  ["POST", "/files", { path: "walked.md", content: "walked" }],
+  ["PUT", "/files", { path: "walked.md", content: "walked" }],
+  ["DELETE", "/files", undefined],
+  ["POST", "/move", { from: "walked.md", to: "walked-too.md" }],
+  ["POST", "/revisions/restore", { path: "walked.md", id: "0000000000000000" }],
+  ["POST", "/assets/select", { attemptId: "walked" }],
+  ["PUT", "/manifest", { set: {} }],
+  ["PUT", "/cut", { expectedRevision: 0, ops: [] }],
+  ["POST", "/cut/assemble", {}],
+  ["POST", "/cut/frame", { frame: 0 }],
+  ["POST", "/cut/render", { quality: "preview" }],
+  ["POST", "/cut/accept", {}],
+];
+
+/** A body a JSON schema takes, as far as one is made without guessing: a pattern's value is not. */
+function bodyFor(schema: unknown): unknown {
+  const node = (schema ?? {}) as Record<string, unknown>;
+  if ("const" in node) return node.const;
+  if (Array.isArray(node.enum)) return node.enum[0];
+  if ("default" in node) return node.default;
+  const branches = (node.anyOf ?? node.oneOf) as unknown[] | undefined;
+  if (Array.isArray(branches) && branches.length > 0) return bodyFor(branches[0]);
+  const type = Array.isArray(node.type) ? node.type[0] : node.type;
+  switch (type) {
+    case "object": {
+      const properties = (node.properties ?? {}) as Record<string, unknown>;
+      const required = (node.required ?? []) as string[];
+      return Object.fromEntries(required.filter((key) => key in properties).map((key) => [key, bodyFor(properties[key])]));
+    }
+    case "array": return Array.from({ length: Number(node.minItems ?? 0) }, () => bodyFor(node.items));
+    case "integer":
+    case "number": return Number(node.minimum ?? 0);
+    case "boolean": return false;
+    case "null": return null;
+    case "string": return "walked-body".padEnd(Number(node.minLength ?? 0), "x").slice(0, Number(node.maxLength ?? 64));
+    default: return {};
+  }
+}

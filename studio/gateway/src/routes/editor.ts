@@ -33,6 +33,7 @@ import { TEXT_LIMIT, FILE_BODY_LIMIT } from "../lib/text-limit.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import type { EventBus } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
+import { missingIn } from "../workspace/filesystem-service.js";
 import type { EpisodeFileWritten, FileText, FolderListing, LevelFileWritten } from "@studio/contracts/bindings/ts/level-files.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -316,6 +317,9 @@ export function registerEditorRoutes(
     const levelDir = levelDirOf(root, channel, series, episode);
     const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return refuseOutsideLevel(reply, filePath, "episode");
+    // A file is written in an episode that is there: it made the episode (#200).
+    const missing = await missingIn([root], { channel, series, episode });
+    if (missing) return refuse(reply, 404, missing.code, missing.message, missing.details);
 
     return putText(request, reply, levelDir, absPath, filePath, request.body.content, request.headers["if-match"] as string | undefined, textLimit, { root, level: "episode", params: { channel, series, episode } }, (result) => {
       announceWrite(bus, "episode", { channel, series, episode }, result.key, result.revision, result.size);
@@ -616,6 +620,9 @@ export function registerChannelFileRoutes(
     const levelDir = levelDirOf(root, channel, "", "");
     const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return refuseOutsideLevel(reply, filePath, "channel");
+    // A file is written in a channel that is there: it made the channel (#200).
+    const missing = await missingIn([root], { channel });
+    if (missing) return refuse(reply, 404, missing.code, missing.message, missing.details);
     const content = (request.body as any)?.content ?? (request.body as string);
     return putText(request, reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, { root, level: "channel", params: { channel } }, (result) =>
       reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath } satisfies LevelFileWritten));
@@ -654,6 +661,9 @@ export function registerSeriesFileRoutes(
     const levelDir = levelDirOf(root, channel, series, "");
     const absPath = resolveInside(levelDir, filePath);
     if (!absPath) return refuseOutsideLevel(reply, filePath, "series");
+    // A file is written in a series that is there: it made the series (#200).
+    const missing = await missingIn([root], { channel, series });
+    if (missing) return refuse(reply, 404, missing.code, missing.message, missing.details);
     const content = (request.body as any)?.content ?? (request.body as string);
     return putText(request, reply, levelDir, absPath, filePath, content, request.headers["if-match"] as string | undefined, textLimit, { root, level: "series", params: { channel, series } }, (result) =>
       reply.header("X-Content-Revision", result.revision).send({ ok: true, revision: result.revision, path: filePath } satisfies LevelFileWritten));
