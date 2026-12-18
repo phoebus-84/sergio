@@ -11,6 +11,7 @@
 //   holding     written by this script while it holds (removed after)
 //   release     written by the test to end the run held
 //   refuse      answer the next prompts `success: false`, with this file's text
+//   version     what `--version` prints (0.84.2 when absent)
 //   fail-start  exit at once, code 1, saying this file's text on stderr (removed)
 //   dialog      open a confirm dialog at start, and take no command until it is answered
 //   self-turn   {"unit": folder, "text": …}: the process whose --session-dir ends with that
@@ -38,6 +39,12 @@ const take = (name) => {
   return value;
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// `pi --version`: the version in `version`, else the one installed with the repository at the time of writing.
+if (process.argv.includes("--version")) {
+  process.stdout.write(`${has("version") ? text("version").trim() : "0.84.2"}\n`);
+  process.exit(0);
+}
 
 if (has("fail-start")) {
   process.stderr.write(`${take("fail-start")}\n`);

@@ -24,6 +24,7 @@ import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
 import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
 import { PiProcessManager, type SessionHandle } from "../src/rpc/process-manager.js";
+import { LEAST_PI_VERSION } from "../src/rpc/pi-choice.js";
 import type { AgentBackend, AgentSessionManager } from "../src/rpc/agent-sessions.js";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 
@@ -865,6 +866,23 @@ describe("a unit's session with Pi, over its RPC", () => {
 
   afterAll(() => {
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it("starts no Pi older than the least it can drive, and says which it found on the page and in the refusal", async () => {
+    const pi = piAgent();
+    writeFileSync(join(pi.dir, "version"), "0.79.0");
+    const running = await gatewayOver(root, pi);
+    try {
+      const page = await read(running, EPISODE_UNIT);
+      expect(page.agent.unavailable).toMatch(new RegExp(`\\(0\\.79\\.0\\); the gateway needs Pi ${LEAST_PI_VERSION.replace(/\./g, "\\.")} or later`));
+      const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } });
+      expect(sent.status).toBe(503);
+      refused(sent.body, "AGENT_NOT_WIRED");
+      expect(sent.body.message).toBe(page.agent.unavailable);
+      expect(pi.lines("commands.jsonl")).toEqual([]);
+    } finally {
+      await running.stop();
+    }
   });
 
   it("speaks Pi's RPC: a prompt with how it waits while a turn runs, an abort for a stop, and no pva_* method", async () => {

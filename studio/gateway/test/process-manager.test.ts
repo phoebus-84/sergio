@@ -59,12 +59,13 @@ describe("PiProcessManager", () => {
       idleTimeoutMs: 500,
       maxProcesses: 2,
       evictionScanMs: 200,
+      versionOf: () => "0.84.2",
     }) };
   }
 
   it("hands each Pi session the gateway's address and token", async () => {
     const gateway = { url: "http://127.0.0.1:5198", token: "live-token" };
-    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), gateway });
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), gateway, versionOf: () => "0.84.2" });
     await mgr.session("ch1/series1/ep1");
     expect(vi.mocked(PiRpcClient).mock.calls[0]![0]).toMatchObject({ gateway });
   });
@@ -162,7 +163,7 @@ describe("PiProcessManager", () => {
     const bus = new EventBus();
     const published: GatewayEvent[] = [];
     bus.subscribe({ send: (e) => { if (e.channel === "pi" && !["state-changed", "session-created"].includes(e.type)) published.push(e); }, close: () => {}, isAlive: () => true });
-    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus });
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus, versionOf: () => "0.84.2" });
     const handle = await mgr.session("ch1/series1/ep1");
     const client = vi.mocked(PiRpcClient).mock.results.at(-1)!.value;
     const pi = (event: Record<string, unknown>) => {
@@ -182,7 +183,7 @@ describe("PiProcessManager", () => {
       request: vi.fn(async () => { throw new Error("Pi process exited (code=1, signal=null): No models available."); }),
       currentState: "connected", processPid: 1,
     })) as any);
-    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus() });
+    const mgr = new PiProcessManager({ libraryRoot: "/tmp/test-library", bus: new EventBus(), versionOf: () => "0.84.2" });
     await expect(mgr.session("ch1/series1/ep2")).rejects.toThrow(/^Pi did not start: .*No models available\./);
     expect(mgr.activeSessions).toBe(0);
   });

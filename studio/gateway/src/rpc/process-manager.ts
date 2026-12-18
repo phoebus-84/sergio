@@ -21,10 +21,7 @@ import type { AgentGateway, PiExit, PiUiRequest, RpcState, RpcEvent } from "../r
 import { EventBus, createEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import { turnContext, turnFor } from "./turns.js";
-import { installedPi } from "./installed-pi.js";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { choosePi, piCandidates, type PiChoice, type PiVersionProbe } from "./pi-choice.js";
 import { createRequire } from "node:module";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 
@@ -46,6 +43,8 @@ export interface SessionIdentity {
 export interface ProcessManagerOptions {
   /** Path to the Pi executable. Resolved when omitted. */
   piCommand?: string;
+  /** How a Pi found is asked its version; `pi --version` when omitted. Injected by tests. */
+  versionOf?: PiVersionProbe;
   /** Studio extension Pi loads, giving it the production tools. */
   agentExtension?: string;
   /** Library root for working directories. */
@@ -77,29 +76,6 @@ export interface SessionHandle {
 }
 
 // ── Implementation ──────────────────────────────────────────────────────────
-
-/**
- * Locate Pi: the command to run and the arguments that come before Pi's own.
- *
- * spawn() does not go through a shell, so a `pi` shell function or an alias is
- * invisible to it. The common install locations are checked first; then the
- * Pi installed with the repository, run by this Node; then the bare name for
- * a real binary on PATH.
- */
-function resolvePi(): { command: string; prefix: string[] } {
-  const candidates = [
-    join(homedir(), ".bun", "bin", "pi"),
-    join(homedir(), ".local", "bin", "pi"),
-    "/usr/local/bin/pi",
-    "/opt/homebrew/bin/pi",
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return { command: candidate, prefix: [] };
-  }
-  const installed = installedPi();
-  if (installed) return { command: process.execPath, prefix: [installed.cli] };
-  return { command: "pi", prefix: [] };
-}
 
 /**
  * The studio's Pi package, which Pi must load to have any production tools
@@ -134,7 +110,9 @@ const AFTER_THE_TURN = new Set(["pva_run_pipeline", "pva_plan_rerun"]);
 export class PiProcessManager implements AgentSessionManager {
   readonly backend = "pi" as const;
   readonly label = "Pi";
-  readonly unavailable: string | null = null;
+  private readonly given: string | undefined;
+  private readonly versionOf: PiVersionProbe | undefined;
+  private chosen: PiChoice | null = null;
   private libraryRoot: string;
   private bus: EventBus;
   private idleTimeoutMs: number;
@@ -142,9 +120,6 @@ export class PiProcessManager implements AgentSessionManager {
   private sessions = new Map<string, SessionInstance>();
   private evictionTimer: ReturnType<typeof setInterval> | null = null;
   private evictionScanMs: number;
-  private piCommand: string;
-  /** Arguments before Pi's own: the entry point, when Pi is run by Node. */
-  private piPrefix: string[];
   private agentExtension: string;
   private gateway: AgentGateway | undefined;
 
@@ -156,14 +131,27 @@ export class PiProcessManager implements AgentSessionManager {
     // a binary on PATH, and spawn() does not consult the shell — so spawning
     // the bare name failed with ENOENT. Resolve it, and let an operator
     // override.
-    const given = options.piCommand ?? process.env.AVG_PI_COMMAND;
-    const found = given ? { command: given, prefix: [] } : resolvePi();
-    this.piCommand = found.command;
-    this.piPrefix = found.prefix;
+    this.given = options.piCommand ?? process.env.AVG_PI_COMMAND;
+    this.versionOf = options.versionOf;
     this.agentExtension = options.agentExtension ?? process.env.AVG_AGENT_EXTENSION ?? resolveAgentExtension();
     this.idleTimeoutMs = options.idleTimeoutMs ?? 300_000; // 5 minutes
     this.maxProcesses = options.maxProcesses ?? 4;
     this.evictionScanMs = options.evictionScanMs ?? 60_000; // 1 minute
+  }
+
+  /**
+   * The Pi this manager starts, chosen the first time it is asked: each Pi
+   * found is asked its version, and one older than LEAST_PI_VERSION is
+   * passed over (pi-choice.ts).
+   */
+  get pi(): PiChoice {
+    if (!this.chosen) this.chosen = choosePi(piCandidates(this.given), this.versionOf);
+    return this.chosen;
+  }
+
+  /** Why no Pi can be driven (which were found, their versions, the least needed), or null. */
+  get unavailable(): string | null {
+    return this.pi.unavailable;
   }
 
   /** Start the idle eviction scanner. */
@@ -199,6 +187,9 @@ export class PiProcessManager implements AgentSessionManager {
       return this.wrapHandle(existing);
     }
 
+    const pi = this.pi.chosen;
+    if (!pi) throw new Error(this.pi.unavailable ?? "No Pi can be driven.");
+
     // Evict dead sessions
     if (existing) {
       await existing.client.shutdown().catch(() => {});
@@ -220,9 +211,9 @@ export class PiProcessManager implements AgentSessionManager {
     const sessionId = `pi-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
     const client = new PiRpcClient({
-      piCommand: this.piCommand,
+      piCommand: pi.command,
       piArgs: [
-        ...this.piPrefix,
+        ...pi.prefix,
         "--mode", "rpc",
         "--session-id", sessionId,
         "--session-dir", sessionDir,
