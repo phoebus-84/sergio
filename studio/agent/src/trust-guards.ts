@@ -180,8 +180,8 @@ async function placeOfOpen(fd: number): Promise<string | null> {
  * - Elsewhere (macOS, Windows), by the path: the file now at the checked
  *   place must be the one opened (device and inode). That catches a link
  *   swapped in and left, but not one swapped in before the open and back
- *   before the look: there, a link swapped in and back during the read can
- *   get an outside file through.
+ *   before the look. The race is open there: a swap loop got 65 outside
+ *   reads through this check in review.
  *
  * Everywhere: a hard link inside the root to a file outside it is a file of
  * the root.

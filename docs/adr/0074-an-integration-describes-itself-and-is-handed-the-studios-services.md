@@ -36,8 +36,8 @@ harness); it leaves both as they are. Of step 1, this exists:
   real place and gives that place back, and `paths.read(relative)` reads
   the file with `readCheckedFile`, so that what is sent is what was checked
   (#280: on Linux by the kernel's place of the open file; on macOS and
-  Windows by path, where a link swapped in and back during the read can
-  still get through). An integration is to guard every file it writes with
+  Windows by path and inode, which leaves the race open: a link swapped in
+  and back during the read gets an outside file through). An integration is to guard every file it writes with
   `paths.inside`, right before it writes it. `keys.get(name)` gives
   the value of a key the description declared, from the environment; from
   the studio's `.env` only for the names `config.ts` already reads there

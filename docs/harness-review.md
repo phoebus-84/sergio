@@ -309,13 +309,24 @@ hashes match; stale worker results cannot replace newer selected takes.
   refused, and so is one that leads to another unit; a unit's own folder that
   is a link to another unit inside the library stays allowed, and the guard
   then holds paths to that unit. A file a tool writes is guarded as a file
-  path right before the write (`writePlace`). A file sent to a provider is
-  read with `readCheckedFile`: on Linux the open file's place is asked of the
-  kernel (`/proc/self/fd`), so a link swapped in and back during the read
-  cannot get an outside file through; on macOS and Windows the check is by
-  path, and a link swapped in before the open and back before the check can.
-  Everywhere, a hard link inside a unit to a file outside is a file of the
-  unit. Blender's adapter adds its own realpath checks, but explicit Python still needs OS
+  path right before the write (`writePlace`, or `writePlaceSync` in code
+  that cannot wait), and a paid tool places what it will write before it
+  spends. A file sent to a provider is read with `readCheckedFile`: on Linux
+  the open file's place is asked of the kernel (`/proc/self/fd`), so a link
+  swapped in and back during the read cannot get an outside file through.
+  What is left open:
+  - On macOS and Windows the check is by path and inode, and the race is
+    open there: a swap loop got 65 outside reads through it in review.
+  - A hard link inside a unit to a file outside is a file of the unit,
+    everywhere.
+  - Library records written by names built from the library root, not
+    guarded: a job run's record (`studio/agent/src/job-tools.ts:569`), a
+    rented machine's unsettled stop (`studio/agent/src/rented.ts:617`), an
+    issue report (`studio/agent/src/issue-report.ts:268`).
+  - A batch result's own subfolders under its guarded output folder
+    (`packages/jobs/src/job-run.ts:471`).
+
+  Blender's adapter adds its own realpath checks, but explicit Python still needs OS
   isolation for untrusted execution. Do not claim that `--disable-autoexec` is a
   sandbox. Control network access and add-on allowlists in the worker boundary.
 - Record complete dependencies (textures, linked libraries, fonts, audio, caches,

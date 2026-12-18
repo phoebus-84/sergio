@@ -60,8 +60,9 @@ export default defineIntegration({
     writing it, not only for the folder. `paths.read(relative)`: the bytes
     of that file, read so that a link swapped in after the check is refused
     (on Linux by the kernel's place of the open file; on macOS and Windows
-    by path, where a link swapped in and back during the read can still get
-    through); the way to read a file the tool sends out.
+    by path and inode, which leaves the race open: a link swapped in and
+    back during the read gets an outside file through); the way to read a
+    file the tool sends out.
 - **Tests** run on fake services: `fakeUnitCall(unit, { keys, budget })`
   and `fakeCall()` from `@av/integration/testing` keep the contract in
   memory and record what money did in `call.ledger`.
