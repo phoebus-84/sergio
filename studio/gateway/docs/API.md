@@ -926,6 +926,10 @@ The web studio's agent bar posts to `/api/intent`, which no gateway mounts
 The studio chooses one model and one effort level for the gateway's agent,
 each optional; a session started from then on runs them (ADR-0078). Both
 answers have a schema in `@studio/contracts`, `gateway-info.schema.json`.
+The fields they add to `GET /` and to a unit's page are additive for a
+client that ignores fields it does not know; a client generated earlier
+that validates strictly (`AgentRun` and `LiveSession` are closed) must be
+generated again.
 
 | Route | Body | Answer |
 |---|---|---|
@@ -942,28 +946,39 @@ answers have a schema in `@studio/contracts`, `gateway-info.schema.json`.
   `get_available_models`, from a Pi started only for the question (a Pi
   with no provider's key lists none); Codex's `model/list`, from a live
   app-server or one started for it, without a login. It is kept ten
-  minutes, a failure ten seconds. When the backend cannot be asked, `known`
-  is `false`, `models` is empty and `reason` says why.
+  minutes, a failure ten seconds. Each question is bounded (a live Claude
+  session 10 s, a query started for it 30 s). When the backend cannot be
+  asked, or does not answer in time, `known` is `false`, `models` is empty
+  and `reason` says why.
 - **Choose.** `model` and `effort` are each a name without blanks, or
   `null` for the default; both are given, so `{ "model": null, "effort":
   null }` clears the choice. The answer is `{ backend, choice, defaultModel,
   takesHold, checked, unchecked? }`. When the list is known, a model it
   does not name (by `id`, or by the model an alias `resolvesTo`) or a level
   the model does not take — the chosen model, else the default one — is
-  refused. When it is not known, or the default model is not in it, the
+  refused. A clear asks for no list; a choice waits for it at most 20 s.
+  When it is not known by then, or the default model is not in it, the
   choice is kept with `checked: false` and why in `unchecked`; the backend
   refuses what it cannot run when the session starts or at its next turn,
   and says so on the event stream as `pi-stderr`.
 - **Where it is kept.** `agent-choice.json`, beside the operator key, or
   the file the gateway's `agentChoiceFile` names (never inside a library):
   `{ "choices": { "<backend>": { "model", "effort" } } }`, mode 0600,
-  written whole and renamed. It survives a restart and holds no key.
+  written whole and renamed. It survives a restart and holds no key. A
+  choice in it the schema does not take is read as nothing chosen, and said
+  once on the gateway's log by the file's path and the fields' names. The
+  file's place is judged by its entry: a link inside a library is refused
+  even when it leads outside.
 - **When it takes hold.** A session started after the choice runs it. A
   live one takes it as `takesHold` says: `next-turn` (Claude, between turns
   by `setModel` and `applyFlagSettings`; Codex, on the next `turn/start`,
   not on a steer) or `next-session` (Pi, started with `--model` and
   `--thinking`, since its live commands write the operator's Pi settings).
-  Never during a turn.
+  Never during a turn. A live session that cannot take it says
+  `next-session`, never `held`: Claude refused `setModel` or
+  `applyFlagSettings`, or did not answer within 10 s (the message behind
+  it goes to the session as it is); a Codex thread started with a chosen
+  model, whose own model Codex never said, is cleared at its next session.
 - **Refused:** `400 BAD_REQUEST` for a body the schema does not take (with
   `details.problems`); `422 MODEL_NOT_OFFERED` and `422
   EFFORT_NOT_OFFERED`, each with a sentence naming what is offered;

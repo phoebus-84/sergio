@@ -48,8 +48,11 @@ Each backend can say what it runs and what it offers, without a turn:
 - **The gateway keeps it, in its own state.** `agent-choice.json`, beside the
   operator key (another path with the gateway's `agentChoiceFile`, refused
   inside a library), `{ "choices": { "<backend>": { model, effort } } }`,
-  written whole to a temporary file and renamed, mode 0600, read at start. It
-  holds no key and is never in a library. `AVG_CLAUDE_MODEL` stays Claude's
+  written whole to a temporary file and renamed, mode 0600, read at start
+  and held to the schema a write is held to: a choice that does not hold is
+  nothing chosen, said once on the gateway's log with the file's path and
+  the fields' names. Its place is judged by its entry, not by where a link
+  there leads. It holds no key and is never in a library. `AVG_CLAUDE_MODEL` stays Claude's
   default model, the one a cleared choice runs.
 - **When it takes hold.** A session started after a change runs it. A live
   session takes it at its next turn where the protocol lets the gateway give
@@ -59,9 +62,13 @@ Each backend can say what it runs and what it offers, without a turn:
   (on the next `turn/start`; a steer into a running turn carries none);
   `next-session` for Pi, because its live commands would rewrite the
   operator's Pi settings, so a Pi session is started with `--model` and
-  `--thinking`. A live session that cannot take it (Claude refuses the
-  calls; Codex cannot give back a cleared effort it never said) says
-  `next-session` for itself.
+  `--thinking`. A live session that cannot take it says `next-session` for
+  itself, never `held`: Claude refuses `setModel` or `applyFlagSettings`, or
+  does not answer within 10 s; Codex cannot give back what a cleared part
+  was before (a thread started with a chosen model answers that model, not
+  its own, so a clear of it waits for the next session). A message waiting
+  behind a change that fails or does not answer goes to the session as it
+  is.
 - **Read.** `GET /` and a unit's session page name the agent's `choice`, its
   `defaultModel` (`AVG_CLAUDE_MODEL` for Claude; null where the backend
   chooses) and `takesHold`. The page's live `session.runs` says the model and
@@ -77,20 +84,27 @@ Each backend can say what it runs and what it offers, without a turn:
   never a live session, which may run the choice rather than Pi's default.
   Codex: a live session's `model/list`, else an app-server started for it,
   asked `initialize` and `model/list` and no thread. When none can answer,
-  `known: false` with the reason.
+  `known: false` with the reason. Every question is bounded: a live Claude
+  session's 10 s, a query started for it 30 s; a stopping gateway leaves
+  the question.
 - **Write.** `PUT /api/agent/choice` with `{ model, effort }` sets or clears
   it. When the list is known, a model the backend does not offer is refused
   `422 MODEL_NOT_OFFERED`, a level the model (chosen, else the default) does
   not take `422 EFFORT_NOT_OFFERED`, each with a sentence that names what is
-  offered. When the list is not known the choice is kept, `checked: false`,
+  offered. A clear asks for no list. A choice waits for the list at most 20
+  s. When the list is not known by then the choice is kept, `checked: false`,
   with why in `unchecked`; the backend refuses it at the session's start or
   next turn, and the session says so as `pi-stderr`. A level that cannot be
   held to a model the list names is kept the same way. A backend whose model
   cannot be chosen answers `503 AGENT_NOT_CHOOSABLE`.
-- **The answers are schemas,** additive, in `gateway-info.schema.json`
+- **The answers are schemas,** in `gateway-info.schema.json`
   (`AgentModels`, `AgentChoiceBody`, `AgentChoiceAnswer`, `AgentChoiceError`,
   and `AgentRun`'s new fields) and `agent-session.schema.json`
-  (`SessionRuns`).
+  (`SessionRuns`). They add fields and routes and change none: additive for a
+  client that ignores fields it does not know. `AgentRun` and `LiveSession`
+  were closed (`additionalProperties: false`), so a client generated before
+  this that validates strictly refuses the new answers and must be
+  generated again, as after #259.
 
 ## What Pi and Codex do not give
 
@@ -100,7 +114,9 @@ Each backend can say what it runs and what it offers, without a turn:
   empty list), and then every model is refused.
 - Codex: an effort at a thread's start (only per turn), and a way to give a
   turn "no override": a cleared choice gives back the model and level the
-  thread started with, or the model's default level from `model/list`.
+  thread started with, or the model's default level from `model/list`. A
+  thread started with a chosen model never says its own, so a clear of
+  that model takes hold at the unit's next session.
 - Neither names a default model the gateway could set; `defaultModel` is null
   for both, and their list's `isDefault` says which one runs.
 
