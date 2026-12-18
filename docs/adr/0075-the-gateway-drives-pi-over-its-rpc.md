@@ -46,7 +46,10 @@ and were forwarded as Pi sent them.
   says how it waits (`streamingBehavior`, which Pi reads only while a run
   streams): what bears on the work in progress goes into it (`steer`: a
   person's message, an answer, an edited file); new work waits for the turn to
-  end (`followUp`: a production prompt, a rerun).
+  end (`followUp`: a production prompt, a rerun). A message waits behind a prompt Pi
+  has not answered for at most the client's 30 s, then fails. A stop drops the
+  prompts still waiting to be written, each answered to its sender as not
+  sent, so that none runs after the person stopped.
 - **A turn ends when Pi settles** (`agent_settled`): Pi has nothing left to
   do, steered and followed-up messages included, so the settle ends every send
   Pi took. A send is counted, and its start said, when Pi's answer to it is

@@ -531,6 +531,8 @@ class SessionInstance {
   /** A stop was asked of the turn in progress: its settle ends it as cancelled. */
   private stopping = false;
   private run: Run = freshRun();
+  /** Stops asked so far: a prompt queued before the last one is not written. */
+  private stops = 0;
   /** The last prompt written, settled once Pi has answered it: the next waits for it. */
   private prompts: Promise<void> = Promise.resolve();
   /** What the session's messages cost since Pi started: the running total. */
@@ -574,7 +576,11 @@ class SessionInstance {
     // written once Pi has answered the one before; by then the run it started
     // is streaming, and `streamingBehavior` says how the next one waits (Pi
     // reads it only while a run streams).
+    // A stop drops what is still waiting to be written: it would run after
+    // the person stopped.
+    const stops = this.stops;
     const answered = this.prompts.then(async () => {
+      if (this.stops !== stops) throw new Error("Not sent: the turn was stopped before Pi could take this message.");
       await this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
         if (!response.success) return;
         this.pending += 1;
@@ -605,6 +611,7 @@ class SessionInstance {
 
   /** Asks Pi to abort the turn in progress; says whether there was one. */
   async stop(): Promise<boolean> {
+    this.stops += 1;
     const working = this.busy;
     if (working) this.stopping = true;
     try {

@@ -327,6 +327,24 @@ describe("PiProcessManager", () => {
     expect(said().map(([type]) => type)).toEqual(["agent_start"]);
   });
 
+  it("drops, as not sent, the prompts a stop finds waiting behind one Pi has not answered", async () => {
+    const { handle, client } = await live();
+    let answer!: () => void;
+    client.request.mockImplementationOnce((command: any, _t: unknown, onAnswer?: (r: any) => void) => new Promise((resolve) => {
+      answer = () => { onAnswer?.({ type: "response", command: command.type, success: true }); resolve(undefined); };
+    }));
+    const first = handle.request("pva_steer", { guidance: "First." });
+    const second = handle.request("pva_steer", { guidance: "Second." });
+    const secondSettled = second.then(() => "sent", (error: Error) => error.message);
+    await new Promise((resolve) => setImmediate(resolve));
+    await handle.request("pva_cancel", {});
+    answer();
+    await first;
+    expect(await secondSettled).toMatch(/^Not sent: the turn was stopped/);
+    const prompts = client.request.mock.calls.map((call: any[]) => call[0]).filter((command: any) => command.type === "prompt");
+    expect(prompts.map((command: any) => command.message)).toEqual([expect.stringMatching(/First\.$/)]);
+  });
+
   it("takes what Pi does on its own (an extension's turn) as a turn, with no start of the gateway's, and leaves review activity to it", async () => {
     const { mgr, handle, client, pi, said } = await live();
     const asked = client.request.mock.calls.length;
