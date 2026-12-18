@@ -187,9 +187,8 @@
           "description": "The film's scenes in running order, or the scene's shots in cutting order. A shot has none: 400 `bad-unit`."
         },
         "expectedHash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "description": "The manifest's `hash` as it was read (UnitManifestAnswer). When the file is no longer in that state the change is refused, 409 `revision-conflict` with `details: { expectedHash, hash }`, and nothing is written. Left out, the change is applied to the manifest as it is, as before #194: two writers that change different fields both keep theirs, and a field or an order changed since the read is replaced."
+          "$ref": "#/$defs/UnitManifestHash",
+          "description": "The manifest's `hash` as it was read (UnitManifestAnswer), null when the read found no file. When the file is no longer in that state (its bytes changed, it went, or for null a file appeared) the change is refused, 409 `revision-conflict` with `details: { expectedHash, hash }`, and nothing is written. Null with no file still there is answered as a change of a unit with no manifest was before: nothing to set or order is 200 with the problem `missing`, a field or an order 404 `no-unit`. A change with nothing to set and no order compares the state and writes nothing. Left out, the change is applied to the manifest as it is, as before #194: two writers that change different fields both keep theirs, and a field or an order changed since the read is replaced."
         }
       }
     },
@@ -248,14 +247,12 @@
               "description": "What is wrong with the document the refusal is about: a manifest's problems, or a cut's with their severity. Absent, or empty, when it is about no document."
             },
             "expectedHash": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$",
-              "description": "With `revision-conflict` on a manifest: the state the change was made on."
+              "$ref": "#/$defs/UnitManifestHash",
+              "description": "With `revision-conflict` on a manifest: the state the change was made on, null for no file."
             },
             "hash": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$",
-              "description": "With `revision-conflict` on a manifest: the state its file is in now. Read the manifest again, and repeat the change on it."
+              "$ref": "#/$defs/UnitManifestHash",
+              "description": "With `revision-conflict` on a manifest: the state its file is in now, null when there is none. Read the manifest again, and repeat the change on it."
             },
             "rendering": {
               "oneOf": [{ "type": "string", "pattern": "^[^/]+/[^/]+/[^/]+$" }, { "type": "null" }],

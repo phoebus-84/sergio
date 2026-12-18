@@ -219,6 +219,24 @@ describe("a manifest changed on the state it was read in (#194)", () => {
     }
   });
 
+  it("takes the state of no file, null, as the read gave it: it holds while there is still no file, and is 409 once one appeared", async () => {
+    const { root, answer, refusal } = await library();
+    const bare = join(root, "tide", "scenes", "020-bare");
+    await mkdir(bare, { recursive: true });
+    const BARE = "/api/films/tide/units/020-bare/_/manifest";
+    const read = await answer(GET, BARE, undefined, 200);
+    expect(read.hash).toBeNull();
+    expect((await answer(PUT, BARE, { expectedHash: null }, 200)).hash).toBeNull();
+    // As before for a scene with no manifest: there is nothing to change.
+    await refusal("PUT", BARE, { set: { title: "Bare" }, expectedHash: null }, 404, "no-unit");
+    const made = "apiVersion: studio.video/v1alpha1\nkind: Scene\nslug: 020-bare\ntitle: Bare by hand\n";
+    await writeFile(join(bare, "scene.yaml"), made);
+    const refused = await refusal("PUT", BARE, { set: { title: "Bare" }, expectedHash: null }, 409, "revision-conflict");
+    expect(refused.details).toEqual({ expectedHash: null, hash: await digest(join(bare, "scene.yaml")) });
+    await refusal("PUT", BARE, { expectedHash: null }, 409, "revision-conflict");
+    expect(await readFile(join(bare, "scene.yaml"), "utf-8")).toBe(made);
+  });
+
   it("refuses a body it does not take, 400 bad-input, rather than drop a state misspelt", async () => {
     const { refusal, files } = await library();
     const before = await readFile(files.sky, "utf-8");

@@ -177,7 +177,8 @@
     {"set": {"title": "The evening sky", "notes": null}},
     {"set": {"title": "The long shore"}, "order": ["020-wave", "010-sky"], "expectedHash": "3f5b1c0e9a7d2b4f6e8a0c1d3b5f7e9a2c4d6f8b0a1c3e5d7f9b2a4c6e8d0f1a"},
     {"order": ["010-shore", "020-lamp"]},
-    {}
+    {},
+    {"expectedHash": null}
   ],
   "FilmRefusal": [
     {"error": "no-unit", "message": "there is no shot tide/010-shore/090-gone", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f10"},
@@ -187,6 +188,7 @@
     {"error": "invalid-cut", "message": "the cut cannot be rendered", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f14", "details": {"problems": [{"code": "json", "path": "$", "message": "artifacts/cut.json is not JSON", "severity": "error"}]}},
     {"error": "render-in-progress", "message": "tide/_/_ is being rendered (final): wait for it, or stop it", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f15", "details": {"rendering": "tide/_/_"}, "retryable": true},
     {"error": "render-in-progress", "message": "A render of the film is being started by another process, the agent's or a stage's: wait for it", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f16", "details": {"rendering": null}, "retryable": true},
-    {"error": "revision-conflict", "message": "the shot.yaml of tide/010-shore/010-sky changed since it was read: read it again and repeat the change", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f17", "details": {"expectedHash": "3f5b1c0e9a7d2b4f6e8a0c1d3b5f7e9a2c4d6f8b0a1c3e5d7f9b2a4c6e8d0f1a", "hash": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b0d2f4e6a8c0b1d3f5e7a9c2b4d6f8e0a"}}
+    {"error": "revision-conflict", "message": "the shot.yaml of tide/010-shore/010-sky changed since it was read: read it again and repeat the change", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f17", "details": {"expectedHash": "3f5b1c0e9a7d2b4f6e8a0c1d3b5f7e9a2c4d6f8b0a1c3e5d7f9b2a4c6e8d0f1a", "hash": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b0d2f4e6a8c0b1d3f5e7a9c2b4d6f8e0a"}},
+    {"error": "revision-conflict", "message": "the scene.yaml of tide/020-lamp/_ appeared since it was read: read it again and repeat the change", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7f18", "details": {"expectedHash": null, "hash": "9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b0d2f4e6a8c0b1d3f5e7a9c2b4d6f8e0a"}}
   ]
 }

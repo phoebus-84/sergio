@@ -278,30 +278,42 @@ export function createShot(root: string, input: CreateShotInput): CreateResult<"
 
 export interface ManifestWriteOptions {
   /**
-   * The state the change was made on: the manifest's `hash` as it was read.
-   * The change is refused (`revision-conflict`) when the file's bytes are no
-   * longer those, and nothing is written. Left out, the change is applied to
-   * the manifest as it is, as before.
+   * The state the change was made on: the manifest's `hash` as it was read,
+   * null for no file. The change is refused (`revision-conflict`) when the
+   * file is no longer in that state (a file appeared, went, or its bytes
+   * changed), and nothing is written. Left out, the change is applied to the
+   * manifest as it is, as before.
    */
-  expectedHash?: string;
+  expectedHash?: string | null;
 }
 
 /** A conflict of a manifest's state: the state the writer named, and the one the file is in. */
 export class ManifestConflict extends FilmError {
-  constructor(message: string, readonly expectedHash: string, readonly hash: string) {
+  constructor(message: string, readonly expectedHash: string | null, readonly hash: string | null) {
     super(message, "revision-conflict");
   }
 }
 
-function refuseMovedOn(ref: UnitRef, bytes: Buffer, expectedHash: string | undefined): void {
+function refuseMovedOn(ref: UnitRef, bytes: Buffer | null, expectedHash: string | null | undefined): void {
   if (expectedHash === undefined) return;
-  const hash = manifestHash(bytes);
+  const hash = bytes === null ? null : manifestHash(bytes);
   if (hash === expectedHash) return;
+  const name = manifestName(levelOf(ref));
+  const how = expectedHash === null ? "appeared" : hash === null ? "went" : "changed";
   throw new ManifestConflict(
-    `the ${manifestName(levelOf(ref))} of ${unitLabel(ref)} changed since it was read: read it again and repeat the change`,
+    `the ${name} of ${unitLabel(ref)} ${how} since it was read: read it again and repeat the change`,
     expectedHash,
     hash,
   );
+}
+
+/** A manifest file's bytes, or null when there is none. */
+function manifestBytes(path: string): Buffer | null {
+  try {
+    return readFileSync(path);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -314,13 +326,10 @@ export function updateManifest<T extends FilmManifest | SceneManifest | ShotMani
 ): T {
   const level = levelOf(ref);
   const path = join(unitDir(root, ref), manifestName(level));
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(path);
-  } catch {
-    throw new FilmError(`${unitLabel(ref)} has no ${manifestName(level)}`, "no-unit");
-  }
+  const bytes = manifestBytes(path);
+  // The state first: a file that appeared or went since it was read is that.
   refuseMovedOn(ref, bytes, options.expectedHash);
+  if (bytes === null) throw new FilmError(`${unitLabel(ref)} has no ${manifestName(level)}`, "no-unit");
   const source = bytes.toString("utf-8");
   const document = parseDocument(source);
   if (document.errors.length > 0) throw new FilmError(`${manifestName(level)} of ${unitLabel(ref)} does not parse: ${document.errors[0]!.message.split("\n")[0]}`, "bad-manifest");
@@ -376,15 +385,11 @@ export function changeManifest<T extends FilmManifest | SceneManifest | ShotMani
     // Nothing to change: the state alone is compared, and nothing is written.
     // A write would give the file back as the YAML writer lays it out, and a
     // file written by hand would change its bytes, and its hash, for nothing.
-    const path = join(unitDir(root, ref), manifestName(level));
-    let bytes: Buffer;
-    try {
-      bytes = readFileSync(path);
-    } catch {
-      throw new FilmError(`${unitLabel(ref)} has no ${manifestName(level)}`, "no-unit");
-    }
+    const bytes = manifestBytes(join(unitDir(root, ref), manifestName(level)));
     refuseMovedOn(ref, bytes, options.expectedHash);
-    return parseDocument(bytes.toString("utf-8")).toJS() as T;
+    // No file and nothing to change is what it was before a state was named:
+    // the caller answers the manifest as it reads it, `missing`.
+    return (bytes === null ? null : parseDocument(bytes.toString("utf-8")).toJS()) as T;
   }
   return updateManifest<T>(root, ref, (manifest) => {
     let next = { ...manifest } as Record<string, unknown>;

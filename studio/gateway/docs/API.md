@@ -551,11 +551,23 @@ it with the fields; the manifests of the scenes or shots it orders are not
 read. Fields and order are one write: an order refused leaves the fields
 unwritten too (they were written before the order was checked).
 
+A read that found no file answers `hash: null`, and a change sends that
+back as it is: `expectedHash: null` holds while there is still no file, and
+the change is then answered as one of a unit with no manifest was before
+(nothing to set or order, `200` with the problem `missing`; a field or an
+order, `404 no-unit`); once a file has appeared it is `409
+revision-conflict` with `expectedHash: null`. A state named for a file that
+has gone since is `409` with `hash: null`. A change with nothing to set and
+no order (`{ expectedHash }`, `{}`, `{ set: {} }`) compares the state and
+writes nothing, so a file written by hand keeps its bytes and its hash; a
+`set` whose values equal the file's still writes it back, laid out by the
+YAML writer, as it did before #194.
+
 `expectedHash` is optional: without it a change is applied to the manifest
 as it is, as before, so two writers that change different fields both keep
 theirs. The body is held to `UnitManifestChange`: one it does not take (a
 field it does not name, `expectedRevision` among them, or a state that is
-not 64 hexadecimal digits) is `400 bad-input` with its `problems`, rather
+neither 64 hexadecimal digits nor null) is `400 bad-input` with its `problems`, rather
 than a state dropped without a word.
 
 ### A level's files (authenticated)
