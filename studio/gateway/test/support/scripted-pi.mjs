@@ -15,7 +15,8 @@
 //   refuse      answer the next prompts `success: false`, with this file's text
 //   version     what `--version` prints (0.84.2 when absent)
 //   fail-start  exit at once, code 1, saying this file's text on stderr (removed)
-//   dialog      open a confirm dialog at start, and take no command until it is answered
+//   dialog      open a confirm dialog in each run, and go on once it is answered (an extension's
+//               tool asks); never at start: Pi reads no stdin until its extensions have started
 //   self-turn   {"unit": folder, "text": …}: the process whose --session-dir ends with that
 //               folder starts a run of its own with the text (the file is removed), as an
 //               extension does
@@ -143,6 +144,11 @@ async function run(message, via) {
   streaming = true;
   aborted = false;
   out({ type: "agent_start" });
+  if (has("dialog")) {
+    const answered = new Promise((resolve) => { dialogAnswered = resolve; });
+    out({ type: "extension_ui_request", id: "dialog-1", method: "confirm", title: "Allow the scripted extension?", message: "It waits for an answer." });
+    await answered;
+  }
   const queue = [[message, via]];
   while (!aborted) {
     if (queue.length === 0) queue.push(...followUps.splice(0).map((m) => [m, "followUp"]));
@@ -221,15 +227,10 @@ function handle(command) {
   }
 }
 
-let blocked = has("dialog");
-const held = [];
-function dialogAnswered() {
-  blocked = false;
-  for (const command of held.splice(0)) handle(command);
-}
+/** Resolves the dialog a run waits on. */
+let dialogAnswered = () => {};
 
 out({ type: "extension_ui_request", id: "status-1", method: "setStatus", statusKey: "pva", statusText: "pva (ready)" });
-if (blocked) out({ type: "extension_ui_request", id: "dialog-1", method: "confirm", title: "Allow the scripted extension?", message: "It waits for an answer." });
 
 let buffer = "";
 process.stdin.setEncoding("utf-8");
@@ -247,8 +248,7 @@ process.stdin.on("data", (chunk) => {
       refuse(undefined, "parse", `Failed to parse command: ${error.message}`);
       continue;
     }
-    if (blocked && command.type !== "extension_ui_response") held.push(command);
-    else handle(command);
+    handle(command);
   }
 });
 process.stdin.on("end", () => process.exit(0));

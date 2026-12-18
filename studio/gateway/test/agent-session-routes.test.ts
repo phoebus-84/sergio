@@ -1005,15 +1005,17 @@ describe("a unit's session with Pi, over its RPC", () => {
     }
   });
 
-  it("refuses an extension's dialog, so that Pi does not wait for a person who is not there", async () => {
+  it("refuses an extension's dialog during a turn, so that Pi does not wait for a person who is not there", async () => {
     const pi = piAgent();
     writeFileSync(join(pi.dir, "dialog"), "");
     const running = await gatewayOver(root, pi);
     try {
       const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Are you there?" } });
       expect(sent.status, JSON.stringify(sent.body)).toBe(202);
+      const page = await until(running, EPISODE_UNIT, "idle");
       expect(pi.lines("ui-answers.jsonl")).toEqual([{ type: "extension_ui_response", id: "dialog-1", cancelled: true }]);
-      await until(running, EPISODE_UNIT, "idle");
+      expect(pi.received().at(-1)).toMatch(/Are you there\?$/);
+      expect(shape(page.entries).at(-1)).toBe("turn-end:done");
       expect(running.events.some((event) => event.type === "pi-stderr" && /Allow the scripted extension\?.*refused/.test(String(event.data.line)))).toBe(true);
     } finally {
       await running.stop();

@@ -83,7 +83,9 @@ and were forwarded as Pi sent them.
   `editor` an extension opens is refused at once (`cancelled: true`), so Pi is
   never left waiting for a person who is not there, and the refusal is said on
   the `adapter` channel as `pi-stderr`. What needs no answer (a status, a
-  notice) is not answered.
+  notice) is not answered. A dialog an extension opens at start cannot be
+  refused: Pi reads no input until its extensions have started, so it waits,
+  and its session is given up when its first `get_state` goes unanswered.
 - **Review activity under Pi stays the studio extension's.** It hears it on the
   gateway's stream and starts the turn; the gateway does not prompt Pi for it
   too.
