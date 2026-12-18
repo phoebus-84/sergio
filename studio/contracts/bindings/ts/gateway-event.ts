@@ -16,7 +16,7 @@ export type Timestamp = string;
 
 export type ClaudeBackend = "claude";
 
-export type AgentBackend = "pi" | "claude";
+export type AgentBackend = "pi" | "claude" | "codex";
 
 export interface ConnectedData {
   /** `sse` on GET /events, `websocket` on GET /ws. */
@@ -344,13 +344,16 @@ export interface AgentTurnCancelledData {
   backend: AgentBackend;
   /** The unit's key the session is kept under. */
   episodeSlug: string;
-  /** The running total of the session, not the turn's cost: under Claude the SDK's total_cost_usd (over its query() call); under Pi the sum of what its messages' usage says they cost, since its process started. An estimate, not a bill. */
+  /** The running total of the session, not the turn's cost: under Claude the SDK's total_cost_usd (over its query() call); under Pi the sum of what its messages' usage says they cost, since its process started; under Codex 0, which says nothing: Codex says no cost in money, only tokens, and `costKnown` is false (ADR-0076). An estimate, not a bill. */
   costUsd: number;
-  /** The turn's own cost, to the billionth of a dollar; for a turn the agent folded several sends into, all of them together. Under Claude, costUsd less the total at the session's turn before it, absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. Under Pi, the sum of what the turn's messages cost by their usage. */
+  /** The turn's own cost, to the billionth of a dollar; for a turn the agent folded several sends into, all of them together. Under Claude, costUsd less the total at the session's turn before it, absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. Under Pi, the sum of what the turn's messages cost by their usage. Never under Codex, which says no cost in money. */
   turnCostUsd?: number;
-  /** The model's round trips in the turn: num_turns under Claude, Pi's turn_end events under Pi. */
+  /** Whether the backend says what its turns cost in money. false under Codex, which reports tokens only: `costUsd` is then 0 and says nothing, `turnCostUsd` is absent, and `tokens` says what the turn used. Absent when the cost is known (Claude, Pi): a client reads an absent `costKnown` as true. */
+  costKnown?: boolean;
+  tokens?: AgentTokens;
+  /** The model's round trips in the turn: num_turns under Claude, Pi's turn_end events under Pi; under Codex, which counts none, the reports of token usage during the turn whose total grew, one per model response as Codex's source sends them (not verified on a billed turn). */
   turns: number;
-  /** Sends still waiting, when the backend counts them: the SDK's count under Claude; 0 under Pi, which ends a turn only once it has settled with nothing left to do. */
+  /** Sends still waiting, when the backend counts them: the SDK's count under Claude; 0 under Pi, which ends a turn only once it has settled with nothing left to do; 0 under Codex too: a follow-up (a production prompt, a rerun) is held by the gateway until the turn ends and then starts a turn of its own, so none waits in this one. */
   queued?: number;
 }
 
@@ -364,14 +367,37 @@ export interface AgentTurnEndedData {
   result?: string;
   /** Why the turn failed, when the backend says it in words (Pi: the model's error, or that a line Pi wrote during the turn was over the gateway's bound and not read). */
   error?: string;
-  /** The running total of the session, not the turn's cost: under Claude the SDK's total_cost_usd (over its query() call); under Pi the sum of what its messages' usage says they cost, since its process started. An estimate, not a bill. */
+  /** The running total of the session, not the turn's cost: under Claude the SDK's total_cost_usd (over its query() call); under Pi the sum of what its messages' usage says they cost, since its process started; under Codex 0, which says nothing: Codex says no cost in money, only tokens, and `costKnown` is false (ADR-0076). An estimate, not a bill. */
   costUsd: number;
-  /** The turn's own cost, to the billionth of a dollar; for a turn the agent folded several sends into, all of them together. Under Claude, costUsd less the total at the session's turn before it, absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. Under Pi, the sum of what the turn's messages cost by their usage. */
+  /** The turn's own cost, to the billionth of a dollar; for a turn the agent folded several sends into, all of them together. Under Claude, costUsd less the total at the session's turn before it, absent when it is not known: a resumed session's first turn; a result that is a startup failure or an error with a zero total; a total that went down; and the turn after any of these or after a missing total. Under Pi, the sum of what the turn's messages cost by their usage. Never under Codex, which says no cost in money. */
   turnCostUsd?: number;
-  /** The model's round trips in the turn: num_turns under Claude, Pi's turn_end events under Pi. */
+  /** Whether the backend says what its turns cost in money. false under Codex, which reports tokens only: `costUsd` is then 0 and says nothing, `turnCostUsd` is absent, and `tokens` says what the turn used. Absent when the cost is known (Claude, Pi): a client reads an absent `costKnown` as true. */
+  costKnown?: boolean;
+  tokens?: AgentTokens;
+  /** The model's round trips in the turn: num_turns under Claude, Pi's turn_end events under Pi; under Codex, which counts none, the reports of token usage during the turn whose total grew, one per model response as Codex's source sends them (not verified on a billed turn). */
   turns: number;
-  /** Sends still waiting, when the backend counts them: the SDK's count under Claude; 0 under Pi, which ends a turn only once it has settled with nothing left to do. */
+  /** Sends still waiting, when the backend counts them: the SDK's count under Claude; 0 under Pi, which ends a turn only once it has settled with nothing left to do; 0 under Codex too: a follow-up (a production prompt, a rerun) is held by the gateway until the turn ends and then starts a turn of its own, so none waits in this one. */
   queued?: number;
+}
+
+export interface AgentTokens {
+  /** This turn's: the session's total at its end less the total at its start. */
+  turn: AgentTokenCounts;
+  /** The session's so far: under Codex, its thread's total, which a thread resumed after the gateway closed its session carries on from. */
+  session: AgentTokenCounts;
+}
+
+export interface AgentTokenCounts {
+  /** Tokens read, cached ones included. */
+  input: number;
+  /** Of those read, the ones read from the provider's cache. */
+  cachedInput: number;
+  /** Tokens written, reasoning included. */
+  output: number;
+  /** Of those written, the model's reasoning. */
+  reasoningOutput: number;
+  /** All of them, as the backend totals them. */
+  total: number;
 }
 
 export interface AgentErrorData {

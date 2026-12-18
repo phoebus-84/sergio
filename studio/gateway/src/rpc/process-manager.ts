@@ -17,12 +17,15 @@
 // ---------------------------------------------------------------------------
 
 import { MAX_PI_LINE_BYTES, PiRpcClient } from "../rpc/client.js";
+import { boundWords, unreadWords } from "./lines.js";
+import { OneAtATime } from "./one-at-a-time.js";
 import type { AgentGateway, PiExit, PiUiRequest, RpcState, RpcEvent } from "../rpc/client.js";
 import { EventBus, createEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import type { ComponentHealth } from "../health/index.js";
 import { turnContext, turnFor } from "./turns.js";
 import { choosePi, piCandidates, type PiChoice, type PiVersionProbe } from "./pi-choice.js";
+import { AgentChooser } from "./agent-choice.js";
 import { createRequire } from "node:module";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 
@@ -46,6 +49,8 @@ export interface ProcessManagerOptions {
   piCommand?: string;
   /** How a Pi found is asked its version; `pi --version` when omitted. Injected by tests. */
   versionOf?: PiVersionProbe;
+  /** How long a choice that found no Pi to drive is kept before it is made again (RECHOOSE_MS). */
+  rechooseMs?: number;
   /** Studio extension Pi loads, giving it the production tools. */
   agentExtension?: string;
   /** Library root for working directories. */
@@ -110,7 +115,7 @@ const START_TIMEOUT_MS = 30_000;
 const ABORT_TIMEOUT_MS = 60_000;
 
 /** The client's bound on a line from Pi, as said. */
-const BOUND = `${MAX_PI_LINE_BYTES / (1024 * 1024)} MiB`;
+const BOUND = boundWords(MAX_PI_LINE_BYTES);
 
 /** A turn's cost is said to the billionth of a dollar, as the Claude backend says it. */
 const COST_STEP = 1e9;
@@ -127,9 +132,7 @@ export class PiProcessManager implements AgentSessionManager {
   readonly backend = "pi" as const;
   readonly label = "Pi";
   private readonly given: string | undefined;
-  private readonly versionOf: PiVersionProbe | undefined;
-  private chosen: PiChoice | null = null;
-  private choice: Promise<PiChoice> | null = null;
+  private readonly chooser: AgentChooser;
   /** Why the last session did not start, until one does. */
   private startFailure: string | null = null;
   private libraryRoot: string;
@@ -151,7 +154,8 @@ export class PiProcessManager implements AgentSessionManager {
     // the bare name failed with ENOENT. Resolve it, and let an operator
     // override.
     this.given = options.piCommand ?? process.env.AVG_PI_COMMAND;
-    this.versionOf = options.versionOf;
+    const given = this.given;
+    this.chooser = new AgentChooser(() => choosePi(piCandidates(given), options.versionOf), options.rechooseMs);
     this.agentExtension = options.agentExtension ?? process.env.AVG_AGENT_EXTENSION ?? resolveAgentExtension();
     this.idleTimeoutMs = options.idleTimeoutMs ?? 300_000; // 5 minutes
     this.maxProcesses = options.maxProcesses ?? 4;
@@ -159,40 +163,35 @@ export class PiProcessManager implements AgentSessionManager {
   }
 
   /**
-   * Chooses the Pi this manager starts, once, without holding the event
-   * loop: each Pi found is asked its version, and one older than
-   * LEAST_PI_VERSION is passed over (pi-choice.ts). Begun by start(), or by
-   * the first question that needs it.
+   * Chooses the Pi this manager starts, without holding the event loop: each
+   * Pi found is asked its version, and one older than LEAST_PI_VERSION is
+   * passed over (pi-choice.ts). Begun by start(), or by the first question
+   * that needs it; kept once it found a Pi, made again a short while after
+   * it found none (AgentChooser).
    */
   choosing(): Promise<PiChoice> {
-    if (!this.choice) {
-      this.choice = choosePi(piCandidates(this.given), this.versionOf).then((chosen) => {
-        this.chosen = chosen;
-        return chosen;
-      });
-    }
-    return this.choice;
+    return this.chooser.choose();
   }
 
   /**
    * Why no Pi can be driven (which were found, their versions, the least
-   * needed), or null: null too while the choice is being made, since a
-   * session waits for it.
+   * needed), or null: null too while the first choice is being made, since a
+   * session waits for it. A choice made again says the one before until it
+   * settles.
    */
   get unavailable(): string | null {
-    void this.choosing();
-    return this.chosen?.unavailable ?? null;
+    return this.chooser.last?.unavailable ?? null;
   }
 
   /**
-   * Health, as GET /health says it: unknown while the Pi is being chosen;
+   * Health, as GET /health says it: unknown while the Pi is first chosen;
    * down with why no Pi can be used, or why the last session did not start;
    * else which Pi, its version, and the sessions live.
    */
   health(): Omit<ComponentHealth, "lastChecked"> {
-    void this.choosing();
-    if (!this.chosen) return { status: "unknown", detail: "Choosing which Pi to start: each one found is asked its version." };
-    const { chosen, unavailable } = this.chosen;
+    const last = this.chooser.last;
+    if (!last) return { status: "unknown", detail: "Choosing which Pi to start: each one found is asked its version." };
+    const { chosen, unavailable } = last;
     if (!chosen) return { status: "down", detail: unavailable ?? "No Pi can be driven." };
     if (this.startFailure) return { status: "down", detail: `The last Pi session did not start: ${this.startFailure}` };
     const n = this.activeSessions;
@@ -547,10 +546,8 @@ class SessionInstance {
   /** A stop was asked of the turn in progress: its settle ends it as cancelled. */
   private stopping = false;
   private run: Run = freshRun();
-  /** Stops asked so far: a prompt queued before the last one is not written. */
-  private stops = 0;
-  /** The last prompt written, settled once Pi has answered it: the next waits for it. */
-  private prompts: Promise<void> = Promise.resolve();
+  /** One prompt at a time; a stop drops those still waiting to be written. */
+  private readonly handOver = new OneAtATime("Not sent: the turn was stopped before Pi could take this message.");
   /** What the session's messages cost since Pi started: the running total. */
   private total = 0;
 
@@ -594,9 +591,7 @@ class SessionInstance {
     // reads it only while a run streams).
     // A stop drops what is still waiting to be written: it would run after
     // the person stopped.
-    const stops = this.stops;
-    const answered = this.prompts.then(async () => {
-      if (this.stops !== stops) throw new Error("Not sent: the turn was stopped before Pi could take this message.");
+    await this.handOver.run(async () => {
       await this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
         if (!response.success) return;
         this.pending += 1;
@@ -604,8 +599,6 @@ class SessionInstance {
       });
       await this.idleCheck();
     });
-    this.prompts = answered.then(() => {}, () => {});
-    await answered;
   }
 
   /**
@@ -627,7 +620,7 @@ class SessionInstance {
 
   /** Asks Pi to abort the turn in progress; says whether there was one. */
   async stop(): Promise<boolean> {
-    this.stops += 1;
+    this.handOver.drop();
     const working = this.busy;
     if (working) this.stopping = true;
     try {
@@ -742,9 +735,7 @@ class SessionInstance {
       this.emit("agent_cancelled", spent);
       return;
     }
-    const unread = run.dropped > 0
-      ? `Pi wrote ${run.dropped} line${run.dropped === 1 ? "" : "s"} during the turn over the gateway's bound of ${BOUND}, not read: what ${run.dropped === 1 ? "it" : "they"} said (a tool's end, perhaps) is not known.`
-      : null;
+    const unread = unreadWords("Pi", run.dropped, MAX_PI_LINE_BYTES);
     if (run.error !== null || unread !== null) {
       const error = [run.error, unread].filter((part): part is string => part !== null).join(" ");
       this.emit("agent_end", { isError: true, subtype: "error", error, ...spent });

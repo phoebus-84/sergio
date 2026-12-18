@@ -933,6 +933,38 @@
         "queued": 0
       },
       "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800067-67-k3x9qa",
+      "channel": "pi",
+      "type": "agent_cancelled",
+      "timestamp": "2026-12-10T10:01:07.000Z",
+      "data": {
+        "backend": "codex",
+        "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "costUsd": 0,
+        "costKnown": false,
+        "tokens": {
+          "turn": {
+            "input": 1200,
+            "cachedInput": 0,
+            "output": 40,
+            "reasoningOutput": 0,
+            "total": 1240
+          },
+          "session": {
+            "input": 11000,
+            "cachedInput": 7168,
+            "output": 680,
+            "reasoningOutput": 250,
+            "total": 11680
+          }
+        },
+        "turns": 1,
+        "queued": 0
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
     }
   ],
   "AgentTurnEnded": [
@@ -968,6 +1000,40 @@
         "error": "529 overloaded_error: Overloaded",
         "costUsd": 0.02,
         "turnCostUsd": 0.015,
+        "turns": 2,
+        "queued": 0
+      },
+      "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800066-66-k3x9qa",
+      "channel": "pi",
+      "type": "agent_end",
+      "timestamp": "2026-12-10T10:01:06.000Z",
+      "data": {
+        "backend": "codex",
+        "episodeSlug": "open-source-atlas/runtime-guides/pipeline-runtime-tour",
+        "isError": false,
+        "subtype": "success",
+        "costUsd": 0,
+        "costKnown": false,
+        "tokens": {
+          "turn": {
+            "input": 5200,
+            "cachedInput": 4096,
+            "output": 310,
+            "reasoningOutput": 120,
+            "total": 5510
+          },
+          "session": {
+            "input": 9800,
+            "cachedInput": 7168,
+            "output": 640,
+            "reasoningOutput": 250,
+            "total": 10440
+          }
+        },
         "turns": 2,
         "queued": 0
       },

@@ -9,6 +9,9 @@ backend that could not converse) and one line of
 `node_modules` is now one the gateway may start). Builds on
 [ADR-0048](0048-tools-written-once-served-to-any-harness.md) and
 [ADR-0063](0063-the-answers-a-client-of-the-gateway-reads-are-schemas.md).
+Amended by [ADR-0076](0076-the-gateway-drives-codex-over-its-app-server.md):
+the vocabulary's `backend` grows by `codex`, and a turn's end may say its
+tokens and that its cost is not known.
 
 ## Context
 

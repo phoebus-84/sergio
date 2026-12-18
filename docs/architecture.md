@@ -34,7 +34,7 @@ leases, attempts, dependencies, staleness, reviews and the spend ledger. The CLI
 and gateway use that service. It does not write prose or silently choose a
 creative provider.
 
-The **Agent Gateway** owns the agent sessions the browser talks to: Pi RPC processes or Claude Agent SDK sessions (`AVG_AGENT_BACKEND`). Browser clients connect to the gateway, not to the agent's stdin/stdout. The gateway associates sessions with episodes, maps comments to `prompt`, `steer`, or `follow_up`, handles extension UI requests, and streams both agent and production events. It never produces an artifact (ADR-0027).
+The **Agent Gateway** owns the agent sessions the browser talks to: Pi RPC processes, Claude Agent SDK sessions or Codex app-server processes (`AVG_AGENT_BACKEND`). Browser clients connect to the gateway, not to the agent's stdin/stdout. The gateway associates sessions with episodes, maps comments to `prompt`, `steer`, or `follow_up`, handles extension UI requests, and streams both agent and production events. It never produces an artifact (ADR-0027).
 
 ## Data plane
 

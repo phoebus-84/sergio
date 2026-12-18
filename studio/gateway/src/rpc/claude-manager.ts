@@ -71,7 +71,7 @@ export interface ClaudeManagerOptions {
 export const DEFAULT_ALLOWED_TOOLS = ["mcp__pva", "Skill", "Read", "Write", "Edit", "Glob", "Grep", "Bash"];
 
 /** Variables naming the Claude Code session a process runs in; never passed on. */
-const INHERITED_SESSION_ENV = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"];
+export const INHERITED_SESSION_ENV = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"];
 
 /** The repository root, found through the agent package the MCP server ships in. */
 /**

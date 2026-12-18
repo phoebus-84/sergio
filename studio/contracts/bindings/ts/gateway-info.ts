@@ -12,7 +12,7 @@ export interface EngineVersion {
 }
 
 export interface AgentRun {
-  backend: "pi" | "claude";
+  backend: "pi" | "claude" | "codex";
   /** Its name as people read it. */
   label: string;
 }
