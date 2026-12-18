@@ -36,8 +36,12 @@
   {"name":"a journal line that is no event of the journal","definition":"JournalAppended","base":0,"code":"required","patch":[{"op":"remove","path":"/data/entry/episodeRef"}]},
   {"name":"a journal line of a kind the journal does not have","definition":"JournalAppended","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/entry/type","value":"file-renamed"}]},
   {"name":"an agent's event that names no backend","definition":"AgentTurnEnded","base":0,"code":"unknown-event","patch":[{"op":"remove","path":"/data/backend"}]},
-  {"name":"an agent's event of a backend the gateway does not run","definition":"AgentSaid","base":0,"code":"unknown-event","patch":[{"op":"replace","path":"/data/backend","value":"codex"}]},
+  {"name":"an agent's event of a backend the gateway does not run","definition":"AgentSaid","base":0,"code":"unknown-event","patch":[{"op":"replace","path":"/data/backend","value":"gemini"}]},
   {"name":"a Pi event that says a tool's input","definition":"AgentToolStarted","base":1,"code":"additionalProperties","patch":[{"op":"add","path":"/data/args","value":{"command":"ls"}}]},
   {"name":"a turn's error that says nothing","definition":"AgentTurnEnded","base":1,"code":"minLength","patch":[{"op":"replace","path":"/data/error","value":""}]},
-  {"name":"a session-ready of Pi's: only Claude says one","definition":"ClaudeSessionReady","base":0,"code":"unknown-event","patch":[{"op":"replace","path":"/data/backend","value":"pi"}]}
+  {"name":"a session-ready of Pi's: only Claude says one","definition":"ClaudeSessionReady","base":0,"code":"unknown-event","patch":[{"op":"replace","path":"/data/backend","value":"pi"}]},
+  {"name":"a cost said under Codex, which says none","definition":"AgentTurnEnded","base":2,"code":"const","patch":[{"op":"replace","path":"/data/costUsd","value":0.02}]},
+  {"name":"a turn's own cost said where the cost is not known","definition":"AgentTurnCancelled","base":2,"code":"false schema","patch":[{"op":"add","path":"/data/turnCostUsd","value":0}]},
+  {"name":"a count of tokens below nothing","definition":"AgentTurnEnded","base":2,"code":"minimum","patch":[{"op":"replace","path":"/data/tokens/turn/output","value":-1}]},
+  {"name":"the session's tokens left out","definition":"AgentTurnEnded","base":2,"code":"required","patch":[{"op":"remove","path":"/data/tokens/session"}]}
 ]

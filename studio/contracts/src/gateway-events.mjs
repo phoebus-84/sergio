@@ -60,8 +60,9 @@ export const GATEWAY_EVENTS = Object.freeze({
 /**
  * The events of a unit's session with the agent, by type: published on the
  * `pi` channel, built by the gateway for either backend, with the backend in
- * their data (`backend: "pi"` or `"claude"`). Pi's own events are read by
- * the gateway and never forwarded (ADR-0075).
+ * their data (`backend: "pi"`, `"claude"` or `"codex"`). Pi's and Codex's
+ * own events are read by the gateway and never forwarded (ADR-0075,
+ * ADR-0076).
  */
 export const AGENT_EVENTS = Object.freeze({
   agent_start: "AgentTurnStarted",
@@ -79,7 +80,7 @@ export const CLAUDE_EVENTS = Object.freeze({
 });
 
 /** The backends whose events the agent's channel carries. */
-export const AGENT_BACKENDS = Object.freeze(["pi", "claude"]);
+export const AGENT_BACKENDS = Object.freeze(["pi", "claude", "codex"]);
 
 /** Every event definition: one per kind. */
 export const GATEWAY_EVENT_DEFINITIONS = Object.freeze([

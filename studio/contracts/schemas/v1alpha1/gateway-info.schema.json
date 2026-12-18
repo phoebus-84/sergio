@@ -23,7 +23,7 @@
       "required": ["backend", "label"],
       "description": "The agent the gateway runs (AVG_AGENT_BACKEND): the one a unit's session routes converse with.",
       "properties": {
-        "backend": { "type": "string", "enum": ["pi", "claude"] },
+        "backend": { "type": "string", "enum": ["pi", "claude", "codex"] },
         "label": { "type": "string", "minLength": 1, "description": "Its name as people read it." }
       }
     },
