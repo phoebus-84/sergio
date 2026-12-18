@@ -18,6 +18,9 @@ import { join } from "node:path";
 import { PiCommandError, PiRpcClient } from "../src/rpc/client.js";
 import { installedPi } from "../src/rpc/installed-pi.js";
 import { askVersion, atLeast, LEAST_PI_VERSION } from "../src/rpc/pi-choice.js";
+
+/** The time an installed Pi has to say its version here: well inside the test's 60 s. */
+const INSTALLED_VERSION_TIMEOUT_MS = 45_000;
 import { piArguments, resolveAgentExtension } from "../src/rpc/process-manager.js";
 
 const pi = installedPi();
@@ -55,7 +58,9 @@ describe.skipIf(!pi)(`the installed Pi (${pi?.version ?? "not installed"}), in R
 
   it(`is ${LEAST_PI_VERSION} or later, the least the gateway drives, and says so to --version`, async () => {
     expect(atLeast(pi!.version), pi!.version).toBe(true);
-    expect(await askVersion({ command: process.execPath, prefix: [pi!.cli] })).toBe(pi!.version);
+    // What is held is what the installed Pi says, not how fast it says it: a
+    // loaded runner has taken longer than the gateway's 5 s to start it.
+    expect(await askVersion({ command: process.execPath, prefix: [pi!.cli] }, INSTALLED_VERSION_TIMEOUT_MS)).toBe(pi!.version);
   }, 60_000);
 
   it("answers get_state with its state, idle, with the studio's extension loaded and no extension failing", async () => {

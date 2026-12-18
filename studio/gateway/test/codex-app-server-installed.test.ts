@@ -27,7 +27,10 @@ import { EventBus } from "../src/events/bus.js";
 
 const home = mkdtempSync(join(tmpdir(), "codex-installed-"));
 const env = (library: string) => codexSpawnEnv({ PATH: process.env.PATH ?? "", HOME: join(home, "home") }, { libraryRoot: library, repoRoot: resolveRepoRoot(), codexHome: join(home, "codex-home") });
-const choice = await chooseCodex(codexCandidates(process.env.AVG_CODEX_COMMAND || undefined), (line) => askVersion(line, 10_000, env(home)));
+// What is held is what the installed Codex says, not how fast it says it
+// (the gateway gives it 5 s): it has the time a loaded machine may need.
+const INSTALLED_VERSION_TIMEOUT_MS = 45_000;
+const choice = await chooseCodex(codexCandidates(process.env.AVG_CODEX_COMMAND || undefined), (line) => askVersion(line, INSTALLED_VERSION_TIMEOUT_MS, env(home)));
 const codex = choice.chosen;
 if (!codex) {
   console.warn(`Skipped: no Codex the gateway can drive is installed (${choice.unavailable}).`);
