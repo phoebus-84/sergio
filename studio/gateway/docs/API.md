@@ -737,7 +737,7 @@ The file is found as `GET {level}/file/*` finds it, and refused as it
 refuses: a path out of the level by its text, or through a link that leads
 out of it, `403 FORBIDDEN`; a file that is not there `404 NOT_FOUND`; a
 folder `400 BAD_REQUEST`, and so is a pipe or a device, which would hold
-the read that hashes it. FFmpeg or FFprobe missing on the gateway's machine
+the read that hashes it. FFmpeg or FFprobe missing from the gateway's PATH
 is `503 FFMPEG_UNAVAILABLE`; a measure past its time-out (2 minutes) `503
 MEASURE_TIMEOUT`, `retryable`; one the gateway's stop ended `503
 GATEWAY_NOT_READY`, `retryable`. A client that goes away is answered
@@ -1207,7 +1207,7 @@ Uploads are multipart and capped on their own.
 | `PI_DISCONNECTED` | 503 | Pi RPC process disconnected |
 | `PI_RPC_ERROR` | 503 | Pi RPC returned an error |
 | `PI_TIMEOUT` | 503 | Pi RPC timed out |
-| `FFMPEG_UNAVAILABLE` | 503 | `GET {level}/media/*`: FFmpeg or FFprobe is not on the gateway's machine, with `details.path` |
+| `FFMPEG_UNAVAILABLE` | 503 | `GET {level}/media/*`: FFmpeg or FFprobe is not on the gateway's PATH (where it looks for them), with `details.path` |
 | `MEASURE_TIMEOUT` | 503 | `GET {level}/media/*`: the file's measure ran past its time-out and was ended, nothing kept, with `details.path`; `retryable` |
 | `ADAPTER_UNREACHABLE` | 503 | Extension bridge disconnected |
 | `INTERNAL` | 500 | Unexpected server error (details never leaked) |

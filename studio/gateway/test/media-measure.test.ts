@@ -333,7 +333,10 @@ describe.skipIf(!hasFfmpeg)("a file of a level, measured to be drawn small", () 
   it("says, in the one shape, that FFmpeg is not on the machine", async () => {
     await serve({ ffprobePath: join(root, "no-ffprobe-here") });
     ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", join(unit(), "assets", "take.wav"));
-    refused(await get(`${EPISODE}/media/assets/take.wav`), 503, "FFMPEG_UNAVAILABLE");
+    const missing = refused(await get(`${EPISODE}/media/assets/take.wav`), 503, "FFMPEG_UNAVAILABLE");
+    // Said as it is: the gateway looks for them on its PATH, and reads no FFMPEG_PATH for them.
+    expect(missing.message).toMatch(/PATH/);
+    expect(missing.message).not.toMatch(/FFMPEG_PATH|FFPROBE_PATH/);
     expect(await kept()).toEqual([]);
   });
 

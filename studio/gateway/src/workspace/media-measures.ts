@@ -297,7 +297,8 @@ export class MediaMeasures {
       return done;
     } catch (error) {
       if (signal.aborted) throw refusalOf(signal);
-      if (spawnMissing(error)) throw new MeasureRefusal("tools-missing", "FFmpeg or FFprobe is not on this machine: install FFmpeg, or name it in FFMPEG_PATH and FFPROBE_PATH");
+      // The gateway gives the tools no path of their own: they are looked for on its PATH.
+      if (spawnMissing(error)) throw new MeasureRefusal("tools-missing", "FFmpeg or FFprobe is not on the gateway's PATH: install FFmpeg where the gateway's PATH finds ffmpeg and ffprobe, and start it again");
       throw error;
     }
   }
