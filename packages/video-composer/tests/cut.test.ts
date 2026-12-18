@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -193,8 +193,22 @@ describe.skipIf(!hasFfmpeg)("rendering with FFmpeg", () => {
     ffmpeg("-f", "lavfi", "-i", "testsrc2=size=4000x3000", "-frames:v", "1", file("big.jpg"));
     expect((await probeFile(await extractStill(file("big.jpg"), 0, file("stills/big.jpg"), { width: 320 }))).width).toBe(320);
     // Past the end of a clip there is no frame: said, never a path to nothing.
-    await expect(extractStill(file("a.mp4"), 60, file("stills/after.jpg"))).rejects.toMatchObject({ code: "no-frame" });
+    // FFmpeg 6 exits 0 having written nothing (`no-frame`); FFmpeg 9 fails (`ffmpeg-failed`).
+    await expect(extractStill(file("a.mp4"), 60, file("stills/after.jpg"))).rejects.toMatchObject({ code: expect.stringMatching(/^(no-frame|ffmpeg-failed)$/) });
     expect(existsSync(file("stills/after.jpg"))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("leaves no still behind, whichever way FFmpeg says it made none", async () => {
+    // Two stand-ins for the two ways: one writes an empty file and exits 0, the other writes it and fails.
+    const standIn = (name: string, exit: number) => {
+      writeFileSync(file(name), `#!/bin/sh\nfor a; do out="$a"; done\n: > "$out"\nexit ${exit}\n`);
+      chmodSync(file(name), 0o755);
+      return file(name);
+    };
+    await expect(extractStill(file("a.mp4"), 1, file("stills/quiet.jpg"), { ffmpegPath: standIn("ffmpeg-quiet", 0) })).rejects.toMatchObject({ code: "no-frame" });
+    expect(existsSync(file("stills/quiet.jpg"))).toBe(false);
+    await expect(extractStill(file("a.mp4"), 1, file("stills/failed.jpg"), { ffmpegPath: standIn("ffmpeg-failing", 1) })).rejects.toMatchObject({ code: "ffmpeg-failed" });
+    expect(existsSync(file("stills/failed.jpg"))).toBe(false);
   });
 
   it("renders a cut to the frame, to its loudness, and keeps what it made", async () => {

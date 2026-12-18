@@ -103,8 +103,9 @@ async function ffmpeg(args: string[], tools: Tools, what: string): Promise<strin
 
 /**
  * One frame of a picture file as a JPEG or PNG (by the output's extension),
- * `width` pixels wide. Refused `no-frame` when FFmpeg wrote none (an instant
- * past the end): it exits 0 then, having written nothing.
+ * `width` pixels wide. Refused when FFmpeg made none (an instant past the
+ * end): `no-frame` where it exits 0 having written nothing (FFmpeg 6),
+ * `ffmpeg-failed` where it fails (FFmpeg 9). Either way no file is left.
  */
 export async function extractStill(file: string, atSeconds: number, output: string, options: Tools & { width?: number } = {}): Promise<string> {
   await mkdir(path.dirname(output), { recursive: true });
@@ -112,7 +113,13 @@ export async function extractStill(file: string, atSeconds: number, output: stri
   // No seek for the first frame: FFmpeg 6.1 reads no frame of a JPEG it is asked to seek in, even to 0.
   const seek = atSeconds > 0 ? ["-ss", String(atSeconds)] : [];
   await rm(output, { force: true });
-  await ffmpeg([...seek, "-i", file, "-frames:v", "1", ...scale, "-q:v", "3", output], options, `a still of ${path.basename(file)}`);
+  try {
+    await ffmpeg([...seek, "-i", file, "-frames:v", "1", ...scale, "-q:v", "3", output], options, `a still of ${path.basename(file)}`);
+  } catch (error) {
+    // A failed or cancelled FFmpeg may have opened its output: nothing of it is left to be taken for a still.
+    await rm(output, { force: true });
+    throw error;
+  }
   const made = await stat(output).catch(() => null);
   if (!made || made.size === 0) {
     await rm(output, { force: true });
