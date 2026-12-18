@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OPERATOR_KEY_ENV } from "@studio/contracts/src/operator-key.mjs";
 import { LEAST_PI_VERSION, VERSION_TIMEOUT_MS, askVersion, atLeast, choosePi, piCandidates } from "../src/rpc/pi-choice.js";
+import { askVersionOrSilence } from "../src/rpc/agent-choice.js";
 import { PiProcessManager } from "../src/rpc/process-manager.js";
 import { EventBus } from "../src/events/bus.js";
 
@@ -76,6 +77,39 @@ describe("asking a Pi its version", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(settled).toBe(false);
     expect(await asked).toBeNull();
+  });
+
+  it("tells a Pi that did not say its version in time from one that said none", async () => {
+    const pi = script("setInterval(() => {}, 1000);");
+    expect(await askVersionOrSilence(pi, 300)).toEqual({ notSaidWithinMs: 300 });
+    expect(await askVersionOrSilence(script("process.stdout.write('no version here\\n');"), 5_000)).toBeNull();
+    const choice = await choosePi([at("/slow/pi"), at("/odd/pi")], ({ command }) => (command === "/slow/pi" ? { notSaidWithinMs: 5_000 } : null));
+    expect(choice.unavailable).toMatch(/^The Pi found are \/slow\/pi \(did not say its version within 5 s\), \/odd\/pi \(no version said\)/);
+  });
+
+  it("chooses again, a short while after, when the choice found no Pi it can drive: no restart once a newer Pi is there", async () => {
+    let version: string | null = "0.74.0";
+    let asked = 0;
+    const manager = new PiProcessManager({ libraryRoot: tmpdir(), bus: new EventBus(), piCommand: "/opt/pi", rechooseMs: 100, versionOf: () => { asked += 1; return version; } });
+    await manager.choosing();
+    expect(manager.health()).toMatchObject({ status: "down" });
+    expect(manager.unavailable).toMatch(/\/opt\/pi \(0\.74\.0\)/);
+    version = "0.84.2";
+    // Not asked again before the while has passed.
+    expect(manager.unavailable).not.toBeNull();
+    expect(asked).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    // Asked again when it is read; meanwhile the last answer is said, not "unknown".
+    expect(manager.health()).toMatchObject({ status: "down" });
+    await manager.choosing();
+    expect(asked).toBe(2);
+    expect(manager.unavailable).toBeNull();
+    expect(manager.health()).toMatchObject({ status: "ready", detail: "Pi 0.84.2 (/opt/pi): 0 live sessions" });
+    // A Pi it can drive is kept: never asked again.
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    manager.health();
+    await manager.choosing();
+    expect(asked).toBe(2);
   });
 
   it("leaves the gateway answering while it chooses: health says the choice is being made", async () => {

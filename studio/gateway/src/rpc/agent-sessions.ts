@@ -5,7 +5,8 @@
 // session routes need one thing from the agent: a session per unit (an
 // episode, or a film's unit) they can send requests to. Pi
 // provides it (PiProcessManager, Pi RPC subprocesses); so does Claude
-// (ClaudeSessionManager, the Claude Agent SDK). The gateway picks one with
+// (ClaudeSessionManager, the Claude Agent SDK), and so does Codex
+// (CodexSessionManager, `codex app-server`). The gateway picks one with
 // AVG_AGENT_BACKEND; Pi is the default.
 // ---------------------------------------------------------------------------
 
@@ -14,7 +15,7 @@ import type { ComponentHealth } from "../health/index.js";
 
 export type { SessionHandle, SessionIdentity };
 
-export type AgentBackend = "pi" | "claude";
+export type AgentBackend = "pi" | "claude" | "codex";
 
 /** A unit's live session, as a reader may see it without touching it. */
 export interface LiveSessionView {
@@ -26,7 +27,7 @@ export interface LiveSessionView {
 export interface AgentSessionManager {
   /** Which agent this manager runs. */
   readonly backend: AgentBackend;
-  /** The agent's name as people read it ("Pi", "Claude"). */
+  /** The agent's name as people read it ("Pi", "Claude", "Codex"). */
   readonly label: string;
   /**
    * Why a person cannot converse with this agent through the gateway, or
@@ -60,5 +61,6 @@ export function agentBackendFrom(env: NodeJS.ProcessEnv = process.env): AgentBac
   const value = (env.AVG_AGENT_BACKEND ?? "pi").trim().toLowerCase();
   if (value === "pi" || value === "") return "pi";
   if (value === "claude") return "claude";
-  throw new Error(`AVG_AGENT_BACKEND must be "pi" or "claude", not "${env.AVG_AGENT_BACKEND}"`);
+  if (value === "codex") return "codex";
+  throw new Error(`AVG_AGENT_BACKEND must be "pi", "claude" or "codex", not "${env.AVG_AGENT_BACKEND}"`);
 }

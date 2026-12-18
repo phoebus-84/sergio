@@ -1258,7 +1258,11 @@ over Pi's RPC (ADR-0075). It runs the `pi` it finds in `~/.bun/bin`,
 with the repository (run by the gateway's Node), else `pi` on PATH;
 `AVG_PI_COMMAND` names another. Each Pi found is asked `--version` first
 (at most 5 s, without holding the gateway; health's `pi` says `unknown` while
-it asks) and one older than 0.80.4 is passed over. The Pi `AVG_PI_COMMAND`
+it asks) and one older than 0.80.4 is passed over. A choice that found no Pi
+to drive (none there, all too old, or none that said its version within 5 s)
+is made again when next asked for, 10 s or more later, so a Pi slow to
+answer, or installed while the gateway runs, is taken without a restart; a
+Codex is chosen the same way. The Pi `AVG_PI_COMMAND`
 names is taken even when it says no version, as a wrapper may not pass
 `--version` on: health then reads "version unknown", and that Pi must be
 0.80.4 or later, or a turn never ends. Pi uses its own model and keys (`pi` and
@@ -1296,7 +1300,7 @@ What the agent does is published on the agent's event channel (`pi`):
 `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`
 (whether the tool failed, never what it answered), `agent_end` (with its
 cost) or `agent_cancelled` for a stopped turn, each with its `backend`
-(`"pi"` or `"claude"`); and each entry the gateway records, as
+(`"pi"`, `"claude"` or `"codex"`); and each entry the gateway records, as
 `session-entry`. The gateway builds them from what the agent did; Pi's own
 events (a tool's input and output, every streamed word) are not forwarded. `GET /`
 names the backend. `GET /` also says which Sergio the gateway is (`engine`:
@@ -1309,6 +1313,34 @@ skills are allowed — what Pi has — and anything else is refused. Change that
 with `AVG_CLAUDE_ALLOWED_TOOLS` and `AVG_CLAUDE_PERMISSION_MODE`. It uses the
 Claude credentials of the user running the gateway (`claude` login or
 `ANTHROPIC_API_KEY`); `AVG_CLAUDE_MODEL` picks the model.
+
+With `AVG_AGENT_BACKEND=codex` it is a Codex session (ADR-0076): the gateway
+starts one `codex app-server` per unit, in the unit's folder, and drives it
+over its JSON-RPC on stdin and stdout. It runs the `codex` named by
+`AVG_CODEX_COMMAND`, else the one it finds in `~/.local/bin`, `~/.bun/bin`,
+`/usr/local/bin` or `/opt/homebrew/bin`, else `codex` on PATH, and passes
+over one older than 0.179.0 (the version verified, not a measured minimum);
+install it with `npm install -g @openai/codex`. Codex uses its own login and
+configuration: the operator's `CODEX_HOME` (`~/.codex`), or the folder
+`AVG_CODEX_HOME` names. The gateway writes nothing there; Codex keeps its
+threads and state there, so the gateway's threads show in that Codex's
+history. Until `codex login` has been run, the session is unavailable and
+says so; the login is read again on a later request. The studio's tools come
+as the MCP server `pva`, approved without asking and never cut off by
+Codex's own time-out, and the producer's skills from the repository; the
+operator's other MCP servers load too. When `config.toml` undoes the `pva`
+server (`enabled = false`, `disabled_tools`, `enabled_tools`, a tool's
+`approval_mode`, or an `env` of its own for it), Codex is unavailable, saying
+what and in which file. A session runs with no approvals asked
+(`approvalPolicy` `never`); the model's own shell commands and edits write
+only in the unit's folder, `/tmp` and `$TMPDIR`, without network, while
+Sergio's tools and the operator's MCP servers run outside that sandbox, with
+the network. An approval or a question Codex asks is refused at once and
+said as `pi-stderr`. A message is a new turn, or a steer into the one in
+progress; a new production or a rerun waits for the turn's end. A stop
+interrupts the turn, or the turn about to start. Codex says no cost: `agent_end` has
+`costUsd` 0 with `costKnown: false`, and the turn's and session's tokens.
+The model and effort are Codex's defaults.
 
 ## 3. Agent as an RPC subprocess
 
@@ -1989,7 +2021,9 @@ the same absolute path for every process that needs to be the operator.
 | `AVG_TTS_WORKER_URL` | local worker | Speech synthesis endpoint |
 | `AVG_MACHINES` | `library/.render/machines.json` | The machines file ([Your other machines](#your-other-machines)); a file named here must exist |
 | `STRUDEL_CHROME_PATH` | Remotion's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
-| `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi` or `claude` |
+| `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
+| `AVG_CODEX_COMMAND` | the install folders, else PATH | The `codex` the gateway runs for a Codex session |
+| `AVG_CODEX_HOME` | `CODEX_HOME`, else `~/.codex` | The Codex login and configuration those sessions use; the gateway writes nothing there, Codex keeps their threads there |
 | `AVG_CLAUDE_MODEL` | Claude Code's default | Model of the gateway's Claude sessions |
 | `AVG_CLAUDE_PERMISSION_MODE` | `dontAsk` | Permission mode of the gateway's Claude sessions |
 | `AVG_CLAUDE_ALLOWED_TOOLS` | `mcp__pva,Skill,Read,Write,Edit,Glob,Grep,Bash` | Tools those sessions use without asking |
