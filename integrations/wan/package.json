@@ -1,0 +1,25 @@
+{
+  "name": "@integration/wan",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "description": "Wan 2.2 A14B turbo image-to-video through fal.ai: one still of a unit animated into a ~5 s clip, a closed loop when it ends on the same image, paid on the unit's ledger.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@av/fal-media": "workspace:*",
+    "@av/integration": "workspace:*",
+    "typebox": ">=1.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.0"
+  }
+}

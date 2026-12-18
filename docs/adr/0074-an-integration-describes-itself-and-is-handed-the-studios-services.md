@@ -7,19 +7,39 @@ import `studio/*`) and restates its reason. It adds to ADR-0015 (capabilities
 are provider-neutral) and ADR-0048 (a tool is written once and served to any
 harness); it leaves both as they are. Of step 1, this exists:
 - `@av/integration` (`packages/integration/`): the description (id, version,
-  tools, each with a name, its own schema and an `execute`), what a call
-  receives, `checkIntegration` and `defineIntegration`. It imports nothing of
+  the keys it reads by name, tools, each with a name, its own schema and an
+  `execute`), what a call receives, `checkIntegration` and
+  `defineIntegration`; and `@av/integration/testing`, fake services that
+  keep the same contract in memory, for an integration's tests. It imports nothing of
   the studio or of Pi, and names none of the studio's things: ADR-0032 holds
   for it as for any package.
-- The unit is opaque. A tool says `unit: true`; the studio
+- The unit is opaque. A tool says `unit: true` (any unit, a source among
+  them) or `unit: "budgeted"` (only a unit with a budget); the studio
   (`studio/agent/src/integration-host.ts`) adds the unit's parameters
-  (`WORKSPACE_PARAMS`) before the tool's own in the schema it publishes,
-  resolves them with `workspaceOf` when the tool first reads `call.unit`, and
-  hands the tool its own parameters and `{ dir, label }`.
+  (`WORKSPACE_PARAMS`, or `EPISODE_PARAMS`: channel, series and episode, all
+  required, as the paid tools have always been named) before the tool's own
+  in the schema it publishes, resolves them with `workspaceOf` when the tool
+  first reads `call.unit` or a service of the unit, and hands the tool its
+  own parameters and `{ dir, label }`.
 - `execute(params, call)`: `call` is made for each call and holds the unit
-  (when declared), the services (empty: nothing moved needs one yet),
-  `signal`, `onUpdate` and `toolCallId`. A result is the work, or an answer
-  that is neither the work nor a failure; a failure is thrown.
+  (when declared), the services, `signal`, `onUpdate` and `toolCallId`. A
+  result is the work, or an answer that is neither the work nor a failure;
+  a failure is thrown.
+- The services, each over the module that already kept the promise, none
+  reimplemented: `money.paid(request, perform)` is `spend.ts`'s `paidCall`
+  on the ledger of the call's unit, which the integration cannot name; it
+  speaks in an amount and a currency, and the host converts the estimate
+  and the cost the provider reports to the ledger's micros. A budget's
+  refusal reaches the person in the ledger's words. `paths.inside(relative)`
+  is the unit's guard (`guardWorkspacePath`, for an episode the same two
+  checks as `guardEpisodePath`), in its own words. `keys.get(name)` gives
+  the value of a key the description declared, from the environment; from
+  the studio's `.env` only for the names `config.ts` already reads there
+  (the contracts' `ENV_FILE_KEY_NAMES`), because the gateway reads that file
+  for the same names to report which keys the engine has, and would say
+  nothing of another. A name not declared is refused. The studio's test
+  runs them on a scratch library, and checks by type that the contracts'
+  `SpendCall` and `Money` still fit them.
 - `integrations/<id>/`, npm name `@integration/<id>`, a workspace by the
   pattern `integrations/*`. `check:boundaries` holds an integration to
   nothing of this repository but `@av/*` (third parties are allowed): no
@@ -37,18 +57,29 @@ harness); it leaves both as they are. Of step 1, this exists:
   extension's test reads integration tools' names from their descriptions;
   the code map has a section of integrations; CI tests every integration
   with one entry.
-- One integration moved: `pva_render_graphics` (`integrations/graphics/`).
-  Its name, label, description and schema are what they were on main, and
-  so are the definitions of the other 118 tools. Moving it found that it ran
-  its text through a shell; it now runs ffmpeg without one.
+- Two integrations moved. `pva_render_graphics` (`integrations/graphics/`)
+  needs only its unit; moving it found that it ran its text through a
+  shell, and it now runs ffmpeg without one. `pva_generate_wan_video`
+  (`integrations/wan/`) is the first that spends: it declares `FAL_KEY`,
+  works in a unit with a budget, and imports nothing of the studio. The
+  definitions of all 119 tools, as the MCP server lists them, are what they
+  were before each move, byte for byte.
 
 Not done, and said here so that it is not taken for done:
-- **Not the integrations this record names.** Archive media was not moved
-  first: its five `@studio/episode` functions (fetch with a receipt, derive,
-  find and reuse in the channel, check provenance) are used by no other tool,
-  `mapillary-tools.ts` imports its `archiveSettings`, and it reads keys by
-  value (`readEnv`). Services made for it alone would not be general. The
-  paid fal model and the rented door are not begun.
+- **Not all the integrations this record names.** Archive media was not
+  moved first: its five `@studio/episode` functions (fetch with a receipt,
+  derive, find and reuse in the channel, check provenance) are used by no
+  other tool, `mapillary-tools.ts` imports its `archiveSettings`, and
+  services made for it alone would not be general. The paid fal model is
+  moved (Wan); the rented door is not begun.
+- **A key is handed over as its value**, against the table below. In step 1
+  an integration runs in the studio's process, which holds the key or can
+  read the `.env` it comes from: hiding the value from code that shares the
+  process would protect nothing. What the description gives is the name,
+  so that a call cannot ask for a key it did not declare. Step 2 must
+  decide again before code from outside runs: a transport that adds the
+  key to requests for the hosts the integration declares, so that the value
+  never reaches it.
 - **What the interface cannot hold yet**, found reading the tools that would
   move next; the groups that move money and rented machines answer it:
   - a run over several units, and the library's ledger when there is no unit
@@ -56,7 +87,11 @@ Not done, and said here so that it is not taken for done:
   - a reservation settled by a later call or another process
     (`settleLeftOpen` in `spend.ts`): a call's services end with the call;
   - a source unit, which has no ledger: `{ dir, label }` does not say which
-    kind of unit it is, nor whether it can be charged;
+    kind of unit it is. A tool can now ask for a unit with a budget
+    (`unit: "budgeted"`); one that takes any unit and pays is refused on a
+    source by `money.paid`, in `episodeOf`'s words;
+  - a call the operator's subscription covers (`includedCall`), a receipt
+    beside a result, and a rented machine: no tool moved uses them;
   - the harness's model registry (`ctx.modelRegistry`, read by the image
     tool in `capability-tools.ts` for a Codex login): a call does not carry
     it.
@@ -218,7 +253,7 @@ version of that argument is exactly what the tool files import today, no more:
 | money on the unit's ledger | `spend.ts` (`paidCall`), the contracts' budget |
 | a rented machine | `rented.ts` (`runRented`), `executors.ts`, `machines.ts` |
 | results | a file never overwritten, its receipt beside it, its line in the journal |
-| settings and keys | `config.ts`: a key is named, never handed over as a value |
+| settings and keys | `config.ts`: a key is named by the description; in step 1 its value is handed over (see Status) |
 
 The types of that argument are one small package on the `packages/` side,
 with no import of the studio; `studio/agent` implements it. An integration

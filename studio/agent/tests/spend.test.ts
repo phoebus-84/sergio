@@ -30,6 +30,8 @@ describe("falEstimate", () => {
       estimate: { currency: "USD", micros: 5_000 }, priced: true, profile: "fal-ai/flux/dev@v1",
     });
     expect(falEstimate("minimax/h3/image-to-video@v1").estimate.micros).toBe(480_000);
+    // Wan's profile carries its 720p price; pva_generate_wan_video reserves the resolution it is asked for.
+    expect(falEstimate("fal-ai/wan/v2.2-a14b/image-to-video/turbo")).toMatchObject({ priced: true, estimate: { micros: 100_000 }, profile: "wan/v2.2-a14b/image-to-video/turbo@v1" });
   });
 
   it("says when nobody knows what a model costs", () => {

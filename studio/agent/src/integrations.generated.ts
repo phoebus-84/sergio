@@ -2,6 +2,7 @@
 // run `npm run integrations:generate`.
 
 import graphicsIntegration from "@integration/graphics";
+import wanIntegration from "@integration/wan";
 
 /** Every integration under integrations/, in the order of their folders (ADR-0074). */
-export const INTEGRATIONS = [graphicsIntegration] as const;
+export const INTEGRATIONS = [graphicsIntegration, wanIntegration] as const;
