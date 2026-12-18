@@ -353,7 +353,7 @@ export function refuseOutside(reply: FastifyReply, relative: string): FastifyRep
 export function refuseRecord(reply: FastifyReply, hit: RecordHit): FastifyReply {
   const error = new GatewayError({
     code: ErrorCode.ENGINE_RECORD,
-    message: `${hit.path} is ${RECORD_NAMES[hit.record]}, which only the engine writes: it can be read here, not changed. Nothing was changed`,
+    message: `${hit.path} is ${RECORD_NAMES[hit.record]}, which only the engine writes: it can be read here, not changed.${RECORD_WAY_OUT[hit.record] ?? ""} Nothing was changed`,
     details: { path: hit.path, record: hit.record },
   });
   return reply.status(error.statusCode).send(error.toJSON());
@@ -367,6 +367,11 @@ const RECORD_NAMES: Record<RecordHit["record"], string> = {
   "reference-snapshot": "in a reference's frozen snapshot, which its signed approval binds",
   "reference-source": "a render, or its report, that a reference of the series names and binds",
   revisions: "in the store of a file's earlier contents",
+};
+
+/** What a person can do instead, where there is something: said after the refusal. */
+const RECORD_WAY_OUT: Partial<Record<RecordHit["record"], string>> = {
+  "reference-source": " While the reference stands, its episode is not renamed, moved or deleted either; the operator withdraws the reference first (`vpr reference withdraw`), and the render is the episode's again.",
 };
 
 /**

@@ -169,8 +169,12 @@ describe("a reference's snapshot, and the render it names, refused to the file r
     });
   }
 
-  it("refuses a delete or a move of the episode a reference names, its source", async () => {
-    await refused(await fetch(`${base}${LEVELS.series.prefix}/files?path=episodes/ep-01&recursive=true`, { method: "DELETE", headers: auth() }));
+  it("refuses a delete or a move of the episode a reference names, its source, and says the way out", async () => {
+    const res = await fetch(`${base}${LEVELS.series.prefix}/files?path=episodes/ep-01&recursive=true`, { method: "DELETE", headers: auth() });
+    const said = await res.clone().json() as { message: string; details: { record: string } };
+    expect(said.details.record).toBe("reference-source");
+    expect(said.message).toMatch(/withdraws the reference first \(`vpr reference withdraw`\)/);
+    await refused(res);
     await refused(await fetch(`${base}${LEVELS.series.prefix}/move`, { method: "POST", headers: json(), body: JSON.stringify({ from: "episodes/ep-01", to: "episodes/ep-02" }) }));
   });
 

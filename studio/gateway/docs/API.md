@@ -605,8 +605,11 @@ withdrawal (`reference`), anything in an episode's `reviews/references/`
 (`reference-snapshot`), the render and report a reference that is not
 withdrawn names (`reference-source`), and anything in a `.revisions`
 (`revisions`). Reading them stays. A folder that holds one is refused too,
-unless the record's owner is in it (a unit moved or deleted whole). The list
-is `src/workspace/engine-records.ts`.
+unless the record's owner is in it (a unit moved or deleted whole). So an
+episode whose render a standing reference names is not renamed, moved or
+deleted, short of its whole series: the refusal says the way out, which is
+the operator's withdrawal of the reference (`vpr reference withdraw`). The
+list is `src/workspace/engine-records.ts`.
 
 **One limit for a text: 8 MiB of its bytes** (ADR-0065) (`TEXT_LIMIT` in
 `src/lib/text-limit.ts`). A read through `file/*` sends a text whole up to
