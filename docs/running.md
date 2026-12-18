@@ -1318,15 +1318,23 @@ over its JSON-RPC on stdin and stdout. It runs the `codex` named by
 over one older than 0.179.0 (the version verified, not a measured minimum);
 install it with `npm install -g @openai/codex`. Codex uses its own login and
 configuration: the operator's `CODEX_HOME` (`~/.codex`), or the folder
-`AVG_CODEX_HOME` names; the gateway writes nothing there. Until `codex login`
-has been run, the session is unavailable and says so; the login is read
-again on a later request. The studio's tools come as the MCP server `pva`,
-approved without asking, and the producer's skills from the repository. A
-session runs with no approvals asked (`approvalPolicy` `never`), writes only
-in the unit's folder and has no network; an approval or a question Codex
-asks is refused at once and said as `pi-stderr`. A message is a new turn, or
-a steer into the one in progress; a new production or a rerun waits for the
-turn's end. A stop interrupts the turn. Codex says no cost: `agent_end` has
+`AVG_CODEX_HOME` names. The gateway writes nothing there; Codex keeps its
+threads and state there, so the gateway's threads show in that Codex's
+history. Until `codex login` has been run, the session is unavailable and
+says so; the login is read again on a later request. The studio's tools come
+as the MCP server `pva`, approved without asking and never cut off by
+Codex's own time-out, and the producer's skills from the repository; the
+operator's other MCP servers load too. When `config.toml` undoes the `pva`
+server (`enabled = false`, `disabled_tools`, `enabled_tools`, a tool's
+`approval_mode`, or an `env` of its own for it), Codex is unavailable, saying
+what and in which file. A session runs with no approvals asked
+(`approvalPolicy` `never`); the model's own shell commands and edits write
+only in the unit's folder, `/tmp` and `$TMPDIR`, without network, while
+Sergio's tools and the operator's MCP servers run outside that sandbox, with
+the network. An approval or a question Codex asks is refused at once and
+said as `pi-stderr`. A message is a new turn, or a steer into the one in
+progress; a new production or a rerun waits for the turn's end. A stop
+interrupts the turn, or the turn about to start. Codex says no cost: `agent_end` has
 `costUsd` 0 with `costKnown: false`, and the turn's and session's tokens.
 The model and effort are Codex's defaults.
 
@@ -2011,7 +2019,7 @@ the same absolute path for every process that needs to be the operator.
 | `STRUDEL_CHROME_PATH` | Remotion's Chrome, else Playwright's or the machine's | The Chrome music is rendered with |
 | `AVG_AGENT_BACKEND` | `pi` | Which agent the gateway runs per episode: `pi`, `claude` or `codex` |
 | `AVG_CODEX_COMMAND` | the install folders, else PATH | The `codex` the gateway runs for a Codex session |
-| `AVG_CODEX_HOME` | `CODEX_HOME`, else `~/.codex` | The Codex login and configuration those sessions use; never written |
+| `AVG_CODEX_HOME` | `CODEX_HOME`, else `~/.codex` | The Codex login and configuration those sessions use; the gateway writes nothing there, Codex keeps their threads there |
 | `AVG_CLAUDE_MODEL` | Claude Code's default | Model of the gateway's Claude sessions |
 | `AVG_CLAUDE_PERMISSION_MODE` | `dontAsk` | Permission mode of the gateway's Claude sessions |
 | `AVG_CLAUDE_ALLOWED_TOOLS` | `mcp__pva,Skill,Read,Write,Edit,Glob,Grep,Bash` | Tools those sessions use without asking |

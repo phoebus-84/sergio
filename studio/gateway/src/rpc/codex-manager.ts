@@ -14,9 +14,10 @@
 // skills are the plugin's folder, given with `skills/extraRoots/set`. Nothing
 // is written to any Codex configuration file: the operator's own CODEX_HOME
 // (or AVG_CODEX_HOME) is read as it is, login included. A turn runs
-// unattended: approvals never asked (`approvalPolicy: "never"`), the shell
-// held to the unit's folder with no network (`workspaceWrite`), and a
-// request of Codex's that asks a person something is refused at once.
+// unattended: approvals never asked (`approvalPolicy: "never"`), the model's
+// own shell and edits held to the unit's folder and the temporary folders,
+// with no network (`workspaceWrite`), and a request of Codex's that asks a
+// person something is refused at once.
 //
 // What a session does goes to the event bus on the "pi" channel in the words
 // the other backends use (ADR-0064, ADR-0075), each with backend: "codex".
@@ -478,9 +479,10 @@ class CodexSession {
         threadId: this.threadId,
         input: this.input(text),
         approvalPolicy: "never",
-        // The unit's folder is the one place the model's own commands and
-        // edits may write, with no network; Sergio's tools run outside the
-        // sandbox, as MCP servers do.
+        // The model's own commands and edits write in the unit's folder (and
+        // in /tmp and $TMPDIR, left writable), with no network; Sergio's tools
+        // and the operator's MCP servers run outside the sandbox, as MCP
+        // servers do, with the network.
         sandboxPolicy: { type: "workspaceWrite", writableRoots: [this.folder], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
       }, {
         onAnswer: (answer) => {

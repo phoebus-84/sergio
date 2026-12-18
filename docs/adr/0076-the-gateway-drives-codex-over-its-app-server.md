@@ -55,15 +55,32 @@ generates (`codex app-server generate-json-schema`) and its source at
   trust, `AGENTS.md` lookup) applies too. `AVG_CODEX_HOME` names another. The
   gateway writes nothing there. Sergio's tools are the `pva` server the Claude
   backend gives (`node bin/sergio mcp`, in the library), named on the command
-  line: `-c mcp_servers.pva.{command,args,cwd,env_vars,default_tools_approval_mode="approve",required=true}`.
+  line: `-c mcp_servers.pva.{command,args,cwd,env_vars,default_tools_approval_mode="approve",required=true,tool_timeout_sec}`.
   Its environment is handed by name (`env_vars`), so no token reaches the
-  command line. Sergio's skills are the plugin's folder, given with
-  `skills/extraRoots/set`, held in memory by Codex. Nothing is written to any
-  configuration file.
+  command line. Its tools' time-out is two days, above the longest bound a
+  tool keeps itself (a rented machine's day and its waits): Codex's 300 s
+  default would end a render as failed while it still ran, and Codex's
+  time-out must never be the one that fires. Sergio's skills are the plugin's
+  folder, given with `skills/extraRoots/set`, held in memory by Codex. The
+  gateway writes nothing to any configuration file; Codex itself keeps its
+  threads and state in that `CODEX_HOME`, so the gateway's threads show in the
+  operator's Codex history.
+- **The configuration is read before a session.** The command line wins over
+  `config.toml` only for what it sets: the operator's file may still turn the
+  `pva` server off, turn some of its tools off (`disabled_tools`) or keep only
+  some (`enabled_tools`), ask approval for one (`tools.<name>.approval_mode`),
+  or give it an `env` that points it at another library. The gateway reads the
+  configuration Codex runs with (`config/read`, in the stable API) when it asks
+  the login, and at each session's start in the unit's folder; when the `pva`
+  server is not what it gave, Codex is unavailable, saying what and in which
+  file, and asked again until it no longer is.
 - **Unattended and confined.** `approvalPolicy: "never"`; the sandbox
   `workspace-write`, with the unit's folder as the writable root and no
-  network (`sandboxPolicy` on each `turn/start`). Sergio's tools run outside
-  the sandbox, as MCP servers do, approved by `default_tools_approval_mode`:
+  network (`sandboxPolicy` on each `turn/start`). What is confined is the
+  model's own shell commands and file edits; they may still write in `/tmp`
+  and `$TMPDIR`, which the sandbox leaves writable. Sergio's tools, and the
+  operator's own MCP servers, run outside the sandbox, with the network, as
+  MCP servers do, approved by `default_tools_approval_mode`:
   under `never`, a tool without annotations would otherwise be denied. A
   request of Codex's that asks a person something is refused at once and said
   on `pi-stderr`: a command's or a file change's approval is declined, an MCP
@@ -72,10 +89,17 @@ generates (`codex app-server generate-json-schema`) and its source at
   goes into it (`turn/steer` with the turn's id). New work (a production
   prompt, a rerun: Pi's follow-ups) is held by the gateway and started as a
   turn of its own at `turn/completed`; the stable API has no queue (the
-  `thread/queue/*` methods are experimental). A send is counted, and its start
-  said, when Codex's answer to it is read. A stop is `turn/interrupt`: the
-  turn ends as `agent_cancelled` only on `turn/completed` with status
-  `interrupted`; a refused or unanswered interrupt fails the stop and leaves
+  `thread/queue/*` methods are experimental). A steer Codex refuses (its turn
+  ended before the gateway read the end) goes again as `turn/start`, so the
+  message is not lost. The answer to `turn/start` and the turn's own
+  notifications may come in any order: a turn is known by its id from
+  whichever comes first, its send counted, and its start said, once, before
+  its end; an ended turn is never reopened by what comes after it, and the end
+  of another turn than the one in progress ends nothing. A stop is
+  `turn/interrupt`: the turn ends as `agent_cancelled` only on
+  `turn/completed` with status `interrupted`; a stop asked while a
+  `turn/start` is on its way waits, within its time, for that turn's id and
+  interrupts it; a refused or unanswered interrupt fails the stop and leaves
   the turn working. A stop drops what is held, and what waits to be handed
   over, each sender told it was not sent. Review activity starts a turn, as
   under Claude: the gateway hears it.
@@ -129,8 +153,10 @@ real turn would show was not seen:
 - that `default_tools_approval_mode = "approve"` with `approvalPolicy:
   "never"` lets every `pva_*` call run, and that no other request (a sandbox
   escalation, an elicitation) is raised in practice;
-- whether a long tool call that reports progress outlives Codex's default
-  300 s `tool_timeout_sec` (not set here);
+- the order in which Codex writes its answer to `turn/start`, `turn/started`
+  and `turn/completed` (the gateway holds in any order);
+- that a tool call longer than 300 s runs to its end under the
+  `tool_timeout_sec` given (Codex reads it back through `config/read`);
 - whether `thread/start.config` takes `mcp_servers` per thread (the command
   line is used instead);
 - `thread/resume` after a session ended: whether an unfinished turn's replay is
@@ -146,9 +172,14 @@ real turn would show was not seen:
 - A unit's session routes work on Codex as on Pi and Claude; a client reads
   `backend: "codex"` beside the others in the event stream, the page and
   `GET /`, and reads an absent `costKnown` as true.
-- An operator's Codex configuration applies to the gateway's sessions; Codex
-  also reads the `AGENTS.md` files above the unit's folder up to its project
-  root, so a library kept inside a checkout hands it that checkout's.
+- An operator's Codex configuration applies to the gateway's sessions, but
+  for what would undo the `pva` server, which makes Codex unavailable: their
+  other MCP servers load beside it (with the network, outside the sandbox),
+  and Codex reads the `AGENTS.md` files above the unit's folder up to its
+  project root, so a library kept inside a checkout hands it that checkout's.
+  Neither was seen in a real turn.
+- The gateway's threads are kept by Codex in the operator's `CODEX_HOME` and
+  show in their Codex history.
 - A new version of Codex is taken by its test against an installed binary and
   by the scripted app-server; what only a real turn shows (the list above) is
   the first place to look when a turn reads wrong on Codex.

@@ -866,7 +866,8 @@ refusal below has a schema in `@studio/contracts`,
   take (with `details.problems`), recording nothing; `404 UNIT_NOT_FOUND`
   on all three for a unit that is not there; `503 AGENT_NOT_WIRED` for a
   message or a stop when the gateway cannot converse with its agent: no Pi
-  or Codex it can drive was found, or Codex is not logged in (the read
+  or Codex it can drive was found, Codex is not logged in or could not be
+  asked, or its configuration undoes the `pva` server (the read
   still answers, with `state: "none"`, the reason in `agent.unavailable`
   and what the record holds, and no process is started).
 

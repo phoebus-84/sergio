@@ -107,7 +107,7 @@ export interface AgentBackendName {
   backend: "pi" | "claude" | "codex";
   /** Its name as people read it. */
   label: string;
-  /** Why the agent cannot take a message or be stopped through the gateway, in sentences a person reads (what cannot be done, and what to do instead): the message its 503 AGENT_NOT_WIRED gives, word for word; null when it can, as it is for Claude, for a Pi the gateway can drive (ADR-0075), and for a Codex it can drive that is logged in (ADR-0076). Known before anything is written: a client shows it in place of a field to write in. */
+  /** Why the agent cannot take a message or be stopped through the gateway, in sentences a person reads (what cannot be done, and what to do instead): the message its 503 AGENT_NOT_WIRED gives, word for word; null when it can, as it is for Claude, for a Pi the gateway can drive (ADR-0075), and for a Codex it can drive that is logged in and whose configuration leaves the pva server as the gateway gives it (ADR-0076). Known before anything is written: a client shows it in place of a field to write in. */
   unavailable: string | null;
 }
 
