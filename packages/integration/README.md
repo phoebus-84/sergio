@@ -7,10 +7,10 @@ An integration lives in `integrations/<id>/` (npm name `@integration/<id>`)
 and its main module exports one description by default:
 
 ```ts
-import { Type } from "typebox";
-import { defineIntegration, UNIT_PARAMS, type StudioServices } from "@av/integration";
+import { Type, type Static } from "typebox";
+import { defineIntegration, type UnitToolCall } from "@av/integration";
 
-const parameters = Type.Object({ ...UNIT_PARAMS, text: Type.String() });
+const parameters = Type.Object({ text: Type.String() });
 
 export default defineIntegration({
   id: "example",
@@ -19,30 +19,32 @@ export default defineIntegration({
     name: "pva_example",
     label: "Example",
     description: "What the agent reads to decide to call it.",
+    unit: true,
     parameters,
-    async execute(params: { channel: string; text: string }, services: StudioServices) {
-      const unit = services.unit.of(params);
-      return { content: [{ type: "text", text: `${unit.label}: ${params.text}` }], details: {} };
+    async execute(params: Static<typeof parameters>, call: UnitToolCall) {
+      return { content: [{ type: "text", text: `${call.unit.label}: ${params.text}` }], details: {} };
     },
   }],
 });
 ```
 
-- **The description**: `id` (the folder's name), `version` (semver),
-  `tools`. Each tool has a `pva_` name, a label, a description, parameters
-  as a JSON Schema object (a TypeBox `Type.Object` is one) and `execute`.
-  `checkIntegration` says what is wrong with one; `defineIntegration` throws
-  it.
-- **The services** are `execute`'s second argument: `execute(params,
-  services, call)`, handed on every call. Today they hold the unit (`services.unit.of(params)`:
-  the episode, source, scene or shot the parameters name, with its folder).
-  They grow with the integrations that move onto them.
-- **A failure is thrown.** `isError` in a result is kept only for tools that
-  moved here unchanged.
+- **The description**: `id` (the folder's name), `version` (its
+  `package.json`'s), `tools`. Each tool has a `pva_` name, a label, a
+  description, its own parameters as a JSON Schema object (a TypeBox
+  `Type.Object` is one) and `execute`. `checkIntegration` says what is wrong
+  with one; `defineIntegration` throws it.
+- **The unit is opaque.** A tool that works in one says `unit: true`. The
+  studio adds the parameters that name a unit to the schema it publishes,
+  resolves them, and hands the tool its own parameters and `call.unit`: a
+  folder and a label. This package names none of the studio's things.
+- **The call**: `execute(params, call)`, with `call` made for that call:
+  `unit` (when declared), `services` (empty in this first version), `signal`,
+  `onUpdate`, `toolCallId`.
+- **The result** is the work, or an answer that is neither the work nor a
+  failure (an approval that is needed). **A failure is thrown.** `isError` is
+  kept only for tools that moved here unchanged.
 
-The package imports nothing of the studio and nothing of the harness. It is
-the studio's side of the contract, so it is the one package that names the
-studio's unit. `studio/agent` implements the services
-(`src/integration-host.ts`) and registers every integration from a generated
-list (`src/integrations.generated.ts`, written by
-`tools/gen-integrations.mjs`).
+The package imports nothing of the studio and nothing of the harness.
+`studio/agent` builds each call and registers every integration
+(`src/integration-host.ts`) from a generated list
+(`src/integrations.generated.ts`, written by `npm run integrations:generate`).

@@ -27,7 +27,7 @@ rule that splits `packages/` from `studio/`, and each workspace's README for its
 - `packages/fal-media/` (`@av/fal-media`): Tracked image, video, 3D model, rigging and motion jobs against fal.ai, with provenance and cost — `image.generate`, `image.edit`, `video.generate`, `model.generate`, `rig.create`, `motion.generate`
 - `packages/graphics/` (`@av/graphics`): Deterministic SVG/PNG rendering of code frames, diagrams, callouts and titles — `graphics.render`
 - `packages/infographics/` (`@av/infographics`): Frame-accurate animated infographics rendered through Remotion — `graphics.animate`
-- `packages/integration/` (`@av/integration`): What an integration is and what the studio hands it (ADR-0074): the description an integration exports, the services each of its tool calls receives, and the check of a description
+- `packages/integration/` (`@av/integration`): What an integration is and what the studio hands it (ADR-0074): the description an integration exports, what each call of its tools receives, and the check of a description
 - `packages/jobs/` (`@av/jobs`): A kit's tool declared once as a job (a `<name>.job.yaml`: install recipe, inputs, typed params, command, outputs, final step), checked so that no value runs as code, and run unit by unit on any machine @av/machines reaches: here, a fixed workstation or a rented one, in lanes sized on its CPUs and GPUs, files streamed both ways
 - `packages/machines/` (`@av/machines`): The operator's machines, declared once in a library file: how SSH reaches each, what each is for (Remotion, Blender, ComfyUI, heavy CPU or GPU work) and in which order to use them
 - `packages/media-measure/` (`@av/media-measure`): What can be said of a delivered video or sound file by measuring it: whether it is what was promised (streams, size, length, loudness), its defects with their timecodes (black, frozen picture, silence, clipping), how much of it changed between two versions outside a window, word error rate and caption timing over a transcript the caller supplies, and how close pictures stay to the references they were made from, as a calibrated index
@@ -53,7 +53,7 @@ rule that splits `packages/` from `studio/`, and each workspace's README for its
 - `studio/style/` (`@studio/style`): Style templates: optional, parametric roads to a look, applied to a channel, series, film or scene and pinned by what reads them
 - `studio/web/` (`@studio/web`): Browser studio for reviewing artifacts, attempts and deliverables
 
-## Integrations (`@integration/*`, import only `@av/*`; ADR-0074)
+## Integrations (`@integration/*`: nothing of this repository but `@av/*`; ADR-0074)
 
 - `integrations/graphics/` (`@integration/graphics`): Still graphics for a unit: a title card, an overlay, a lower third or an end card as a PNG, drawn with FFmpeg's drawtext
 

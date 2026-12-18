@@ -7,28 +7,40 @@ import `studio/*`) and restates its reason. It adds to ADR-0015 (capabilities
 are provider-neutral) and ADR-0048 (a tool is written once and served to any
 harness); it leaves both as they are. Of step 1, this exists:
 - `@av/integration` (`packages/integration/`): the description (id, version,
-  tools, each with a name, a schema and an `execute`), the services, their
-  types, `checkIntegration` and `defineIntegration`. It imports nothing of the
-  studio or of Pi; it is the one package that names the studio's unit, because
-  it is the studio's side of the contract.
-- One service: the unit (`services.unit.of(params)`, the episode, source,
-  scene or shot the parameters name, over `workspace-target.ts`). The unit's
-  parameters (`UNIT_PARAMS`) are defined there once; `WORKSPACE_PARAMS` is
-  them.
+  tools, each with a name, its own schema and an `execute`), what a call
+  receives, `checkIntegration` and `defineIntegration`. It imports nothing of
+  the studio or of Pi, and names none of the studio's things: ADR-0032 holds
+  for it as for any package.
+- The unit is opaque. A tool says `unit: true`; the studio
+  (`studio/agent/src/integration-host.ts`) adds the unit's parameters
+  (`WORKSPACE_PARAMS`) before the tool's own in the schema it publishes,
+  resolves them with `workspaceOf` when the tool first reads `call.unit`, and
+  hands the tool its own parameters and `{ dir, label }`.
+- `execute(params, call)`: `call` is made for each call and holds the unit
+  (when declared), the services (empty: nothing moved needs one yet),
+  `signal`, `onUpdate` and `toolCallId`. A result is the work, or an answer
+  that is neither the work nor a failure; a failure is thrown.
 - `integrations/<id>/`, npm name `@integration/<id>`, a workspace by the
   pattern `integrations/*`. `check:boundaries` holds an integration to
-  `@av/*`: no `@studio/*`, no other integration, no file outside its folder,
-  in its code and in its tests.
-- Registration is generated: `tools/gen-integrations.mjs` writes
-  `studio/agent/src/integrations.generated.ts`, `bun install` runs it,
-  `check:integrations` (part of `check`) fails when it is stale, and
-  `extensions/index.ts` registers the list with one call
-  (`src/integration-host.ts`). The test of the extension takes the names of
-  integration tools from their descriptions; the code map has a section of
-  integrations, from their `package.json`.
-- One integration moved, unchanged: `pva_render_graphics`
-  (`integrations/graphics/`). Its name, label, description and schema are
-  what they were, and so are the definitions of the other 118 tools.
+  nothing of this repository but `@av/*` (third parties are allowed): no
+  `@studio/*`, no harness, no other integration, no file outside its folder,
+  no dependency value that points into the repository, no `import()` of
+  anything but one string literal, in its code and its tests. It is a lint
+  against mistakes, not a sandbox.
+- Registration is generated: `npm run integrations:generate` writes
+  `studio/agent/src/integrations.generated.ts` and the agent's dependencies
+  on the integrations, and refuses a description whose id is not its folder's
+  name or whose version is not its `package.json`'s; an install does not run
+  it, and `check:integrations` (in `check` and in CI) fails when it has not
+  been run. `extensions/index.ts` registers the list last, with one call, and
+  refuses one that takes the name of a tool written in `studio/agent`. The
+  extension's test reads integration tools' names from their descriptions;
+  the code map has a section of integrations; CI tests every integration
+  with one entry.
+- One integration moved: `pva_render_graphics` (`integrations/graphics/`).
+  Its name, label, description and schema are what they were on main, and
+  so are the definitions of the other 118 tools. Moving it found that it ran
+  its text through a shell; it now runs ffmpeg without one.
 
 Not done, and said here so that it is not taken for done:
 - **Not the integrations this record names.** Archive media was not moved
@@ -36,18 +48,28 @@ Not done, and said here so that it is not taken for done:
   find and reuse in the channel, check provenance) are used by no other tool,
   `mapillary-tools.ts` imports its `archiveSettings`, and it reads keys by
   value (`readEnv`). Services made for it alone would not be general. The
-  paid fal model and the rented door are not begun; money and rented
-  machines are not services yet.
+  paid fal model and the rented door are not begun.
+- **What the interface cannot hold yet**, found reading the tools that would
+  move next; the groups that move money and rented machines answer it:
+  - a run over several units, and the library's ledger when there is no unit
+    (`runRented`'s `split` in `rented.ts`): a call has one unit or none;
+  - a reservation settled by a later call or another process
+    (`settleLeftOpen` in `spend.ts`): a call's services end with the call;
+  - a source unit, which has no ledger: `{ dir, label }` does not say which
+    kind of unit it is, nor whether it can be charged;
+  - the harness's model registry (`ctx.modelRegistry`, read by the image
+    tool in `capability-tools.ts` for a Codex login): a call does not carry
+    it.
 - **A description has no capabilities, requirements, readiness, skills, jobs
   or workflows.** `pva_capability_status` still says `graphics-rendering`
   from `capability-tools.ts`; the component in `compose.config.json`, the
   reference page and the tools named in the executive producer's skill are
-  not made from descriptions.
-- **A failure may still be returned.** The interface says a failure is
-  thrown, but the moved tool returns `isError` as it did, so the result keeps
-  `isError` for tools moved unchanged.
-- The order of the tools as the MCP server lists them changed: the moved tool
-  comes after the capability tools.
+  not made from descriptions. A new tool's line in `docs/running.md` and in
+  `READ_ONLY_TOOLS` is still written by hand.
+- **A failure may still be returned.** The moved tool returns `isError` as it
+  did, so the result keeps `isError` for tools moved unchanged.
+- The order of the tools as the MCP server lists them changed: integrations
+  come after every tool of `studio/agent`.
 
 ## Context
 

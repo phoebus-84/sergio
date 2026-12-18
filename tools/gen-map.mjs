@@ -74,7 +74,7 @@ export function renderMap(root = ROOT) {
     "",
     ...studio.map(row),
     ...(integrations.length
-      ? ["", "## Integrations (`@integration/*`, import only `@av/*`; ADR-0074)", "", ...integrations.map(row)]
+      ? ["", "## Integrations (`@integration/*`: nothing of this repository but `@av/*`; ADR-0074)", "", ...integrations.map(row)]
       : []),
     ...(python.length ? ["", "## Outside the Bun workspace", "", ...python.map(row)] : []),
     "",

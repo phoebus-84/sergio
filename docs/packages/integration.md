@@ -1,6 +1,6 @@
 # integration
 
-> What an integration is and what the studio hands it (ADR-0074): the description an integration exports, the services each of its tool calls receives, and the check of a description. The one package that names the studio's unit; it imports nothing of the studio or the harness.
+> What an integration is and what the studio hands it (ADR-0074): the description an integration exports, what each call of its tools receives, and the check of a description. It names none of the studio's things and imports nothing of the studio or the harness.
 
 |  |  |
 |---|---|

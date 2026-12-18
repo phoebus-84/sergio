@@ -5,8 +5,9 @@
 ```
 packages/     reusable outside this project
 studio/       the product, built on packages/
-integrations/ one folder per integration: describes itself, handed the
-              studio's services, imports only packages/ (ADR-0074)
+integrations/ one folder per integration: describes itself, is handed what
+              it needs, and of this repository imports only packages/
+              (ADR-0074)
 skills/       shared/ for any workflow, studio/ for production stages,
               development/ for whoever works on this code
 tools/        workspace tooling (compose, checks, doc generation)
@@ -35,9 +36,13 @@ An integration has a line of its own:
 > repository.**
 
 It never imports the studio's services; each call of its tools is handed
-them (`execute(params, services, call)`, typed by `@av/integration`). The
-same check fails on an integration that imports `@studio/*`, another
-integration, or a file outside its folder. See
+what it needs (`execute(params, call)`, typed by `@av/integration`, which
+names none of the studio's things: a tool that works in a unit says
+`unit: true` and gets the unit's folder and label). The same check fails on
+an integration that imports `@studio/*`, the harness, another integration,
+or a file outside its folder, or loads what cannot be read (an `import()` of
+anything but one string literal). The check is a lint against mistakes, not
+a sandbox. See
 [ADR-0074](adr/0074-an-integration-describes-itself-and-is-handed-the-studios-services.md).
 
 Every workspace, one line each, with the entry points: the [code map](map.md).
@@ -49,7 +54,7 @@ Every workspace, one line each, with the entry points: the [code map](map.md).
 | …could be useful to someone who never heard of this studio | `packages/` |
 | …knows what an episode, series, pipeline or stage is | `studio/` |
 | …connects a package to the studio's contracts | `studio/agent` |
-| …is a tool that needs only the services an integration is handed (today: the unit) | `integrations/<id>/` |
+| …is a tool that needs only what an integration is handed (today: the unit it works in) | `integrations/<id>/` |
 | …teaches Pi a technique reusable in other workflows | `skills/shared/` |
 | …teaches Pi how to perform a production stage | `skills/studio/` |
 | …helps someone work on this code, not make a video | `skills/development/` |
