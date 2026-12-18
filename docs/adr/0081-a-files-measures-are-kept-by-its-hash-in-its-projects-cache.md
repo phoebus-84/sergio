@@ -38,7 +38,12 @@ it, and an episode's render keeps its segments in the episode's own.
   changed is another hash and is measured again; the same bytes anywhere in
   the project are measured once. Never beside the file. The hash is read once
   while the file stays the same file (its identity, size and times, as git's
-  index does).
+  index does). What is kept by a hash depends on the bytes only: a file
+  answered `other` by its name (a text) keeps nothing.
+- **Trusted for what it holds**: a part is listed only when its file was
+  made and holds something, and a kept measure whose parts are gone (a
+  `.cache` cleaned by hand) is measured again. No link under the cache is
+  followed: a hash folder or a part that is one is no kept measure.
 - **Made whole or not at all**: in a folder of its own, renamed into place.
   A measure ended (its time-out, its last client gone, the gateway stopping)
   leaves nothing. A `.cache` that leads out of the project keeps nothing.
@@ -46,10 +51,12 @@ it, and an episode's render keeps its segments in the episode's own.
   sheet (`@av/video-composer`), the audio edit's peaks (`@av/audio-edit`'s
   `scan`, read as a stream, its window widened so that a sound is drawn with
   at most 10 000 pairs). No third copy.
-- **Bounded**: one measure of a file at a time, a ceiling on how many run at
-  once, a time-out on each, its FFmpeg killed when no client waits for it.
+- **Bounded**: one measure, and one hash, of a file at a time, a ceiling on
+  how many run at once, a time-out on each, its FFmpeg (or its read) ended
+  when no client waits for it; one who asks after that starts another.
 - **One read, `GET {level}/media/*`**, behind the file route's credential and
-  place checks, its poster, sheet and peaks at `?part=`. Listings that want
+  place checks (and no dot file or dot folder), its poster, sheet and peaks
+  at `?part=`, each tagged by the hash for a client to keep and ask again. Listings that want
   these fields link to it; a field on a listing is built on it, not beside it.
 
 ## Consequences
