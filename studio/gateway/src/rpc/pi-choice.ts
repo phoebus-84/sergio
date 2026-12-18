@@ -8,7 +8,8 @@
 // found and what it needs, rather than start one that cannot end a turn.
 // ---------------------------------------------------------------------------
 
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { piSpawnEnv } from "./client.js";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -36,6 +37,12 @@ export interface PiFound extends PiCommandLine {
   usable: boolean;
 }
 
+/** A place a Pi may be; `given` when the operator named it (AVG_PI_COMMAND). */
+export interface PiCandidate extends PiCommandLine {
+  name: string;
+  given?: boolean;
+}
+
 /** What was found, and the one the gateway uses (null when none can be). */
 export interface PiChoice {
   chosen: PiFound | null;
@@ -45,7 +52,7 @@ export interface PiChoice {
 }
 
 /** Asks a Pi its version: what `pi --version` prints, or null when it does not start or says none. */
-export type PiVersionProbe = (line: PiCommandLine) => string | null;
+export type PiVersionProbe = (line: PiCommandLine) => string | null | Promise<string | null>;
 
 /** `x.y.z` as numbers, null for what is not one. */
 function parts(version: string): [number, number, number] | null {
@@ -64,13 +71,26 @@ export function atLeast(version: string, least: string = LEAST_PI_VERSION): bool
   return true;
 }
 
-/** Runs `pi --version` (it starts no session, reads no stdin), for at most 15 s. */
-export const askVersion: PiVersionProbe = ({ command, prefix }) => {
-  const result = spawnSync(command, [...prefix, "--version"], { encoding: "utf-8", timeout: 15_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-  if (result.error || result.status !== 0) return null;
-  const line = /\d+\.\d+\.\d+\S*/.exec(result.stdout ?? "");
-  return line ? line[0] : null;
-};
+/**
+ * How long a Pi has to say its version. `pi --version` answers in about a
+ * second (it starts no session); one that takes longer is not waited for.
+ */
+export const VERSION_TIMEOUT_MS = 5_000;
+
+/**
+ * Runs `pi --version` without holding the event loop, with the environment a
+ * session gets (piSpawnEnv: no operator key's location), for at most
+ * `timeoutMs`.
+ */
+export function askVersion({ command, prefix }: PiCommandLine, timeoutMs: number = VERSION_TIMEOUT_MS): Promise<string | null> {
+  return new Promise((resolve) => {
+    execFile(command, [...prefix, "--version"], { encoding: "utf-8", timeout: timeoutMs, killSignal: "SIGKILL", windowsHide: true, env: piSpawnEnv(process.env) }, (error, stdout) => {
+      if (error) return resolve(null);
+      const line = /\d+\.\d+\.\d+\S*/.exec(stdout ?? "");
+      resolve(line ? line[0] : null);
+    }).stdin?.end();
+  });
+}
 
 /**
  * Where a Pi may be, in the order they are tried: what the operator named
@@ -78,8 +98,8 @@ export const askVersion: PiVersionProbe = ({ command, prefix }) => {
  * the repository (run by this Node, since its launcher asks PATH for `node`),
  * and `pi` on PATH.
  */
-export function piCandidates(given?: string): Array<PiCommandLine & { name: string }> {
-  if (given) return [{ command: given, prefix: [], name: given }];
+export function piCandidates(given?: string): PiCandidate[] {
+  if (given) return [{ command: given, prefix: [], name: given, given: true }];
   const folders = [
     join(homedir(), ".bun", "bin", "pi"),
     join(homedir(), ".local", "bin", "pi"),
@@ -91,14 +111,19 @@ export function piCandidates(given?: string): Array<PiCommandLine & { name: stri
   return [...folders, ...repository, { command: "pi", prefix: [], name: "pi on PATH" }];
 }
 
-/** The first Pi of `candidates` that says a version the gateway can drive. */
-export function choosePi(candidates: Array<PiCommandLine & { name: string }>, probe: PiVersionProbe = askVersion): PiChoice {
+/**
+ * The first Pi of `candidates` that says a version the gateway can drive.
+ * The Pi the operator named is taken though it says no version (a wrapper
+ * may not pass `--version` on), its version unknown; one it says is too old
+ * is refused all the same.
+ */
+export async function choosePi(candidates: PiCandidate[], probe: PiVersionProbe = askVersion): Promise<PiChoice> {
   const found: PiFound[] = [];
-  for (const candidate of candidates) {
-    const version = probe(candidate);
+  for (const { given, ...candidate } of candidates) {
+    const version = await probe(candidate);
     // `pi on PATH` that does not start is not a Pi found.
     if (version === null && candidate.name === "pi on PATH") continue;
-    const usable = version !== null && atLeast(version);
+    const usable = version !== null ? atLeast(version) : given === true;
     const pi: PiFound = { ...candidate, version, usable };
     found.push(pi);
     if (usable) return { chosen: pi, found, unavailable: null };

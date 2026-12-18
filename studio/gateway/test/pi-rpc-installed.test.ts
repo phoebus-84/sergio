@@ -53,9 +53,9 @@ describe.skipIf(!pi)(`the installed Pi (${pi?.version ?? "not installed"}), in R
     rmSync(home, { recursive: true, force: true });
   });
 
-  it(`is ${LEAST_PI_VERSION} or later, the least the gateway drives, and says so to --version`, () => {
+  it(`is ${LEAST_PI_VERSION} or later, the least the gateway drives, and says so to --version`, async () => {
     expect(atLeast(pi!.version), pi!.version).toBe(true);
-    expect(askVersion({ command: process.execPath, prefix: [pi!.cli] })).toBe(pi!.version);
+    expect(await askVersion({ command: process.execPath, prefix: [pi!.cli] })).toBe(pi!.version);
   }, 60_000);
 
   it("answers get_state with its state, idle, with the studio's extension loaded and no extension failing", async () => {

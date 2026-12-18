@@ -1256,7 +1256,12 @@ film, a scene or a shot. By default that session is Pi's: the gateway starts
 over Pi's RPC (ADR-0075). It runs the `pi` it finds in `~/.bun/bin`,
 `~/.local/bin`, `/usr/local/bin` or `/opt/homebrew/bin`, else the Pi installed
 with the repository (run by the gateway's Node), else `pi` on PATH;
-`AVG_PI_COMMAND` names another. Pi uses its own model and keys (`pi` and
+`AVG_PI_COMMAND` names another. Each Pi found is asked `--version` first
+(at most 5 s, without holding the gateway; health's `pi` says `unknown` while
+it asks) and one older than 0.80.4 is passed over. The Pi `AVG_PI_COMMAND`
+names is taken even when it says no version, as a wrapper may not pass
+`--version` on: health then reads "version unknown", and that Pi must be
+0.80.4 or later, or a turn never ends. Pi uses its own model and keys (`pi` and
 `/login` set them up); a Pi that cannot start, for want of a model, is said in
 the message's failure. With
 

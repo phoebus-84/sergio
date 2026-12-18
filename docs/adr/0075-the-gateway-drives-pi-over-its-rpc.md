@@ -103,7 +103,9 @@ and were forwarded as Pi sent them.
   backend drives a scripted process written from `docs/rpc.md`.
 - **Where Pi is.** A `pi` in the usual install folders comes first; then the
   Pi installed with the repository, run by the gateway's own Node; then `pi`
-  on PATH. `AVG_PI_COMMAND` overrides all three.
+  on PATH. `AVG_PI_COMMAND` overrides all three. Each is asked `--version`
+  without holding the event loop, with a session's environment, for at most
+  5 s; the one `AVG_PI_COMMAND` names is taken though it says no version.
 
 ## Consequences
 

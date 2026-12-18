@@ -129,6 +129,7 @@ export class PiProcessManager implements AgentSessionManager {
   private readonly given: string | undefined;
   private readonly versionOf: PiVersionProbe | undefined;
   private chosen: PiChoice | null = null;
+  private choice: Promise<PiChoice> | null = null;
   /** Why the last session did not start, until one does. */
   private startFailure: string | null = null;
   private libraryRoot: string;
@@ -158,35 +159,49 @@ export class PiProcessManager implements AgentSessionManager {
   }
 
   /**
-   * The Pi this manager starts, chosen the first time it is asked: each Pi
-   * found is asked its version, and one older than LEAST_PI_VERSION is
-   * passed over (pi-choice.ts).
+   * Chooses the Pi this manager starts, once, without holding the event
+   * loop: each Pi found is asked its version, and one older than
+   * LEAST_PI_VERSION is passed over (pi-choice.ts). Begun by start(), or by
+   * the first question that needs it.
    */
-  get pi(): PiChoice {
-    if (!this.chosen) this.chosen = choosePi(piCandidates(this.given), this.versionOf);
-    return this.chosen;
-  }
-
-  /** Why no Pi can be driven (which were found, their versions, the least needed), or null. */
-  get unavailable(): string | null {
-    return this.pi.unavailable;
+  choosing(): Promise<PiChoice> {
+    if (!this.choice) {
+      this.choice = choosePi(piCandidates(this.given), this.versionOf).then((chosen) => {
+        this.chosen = chosen;
+        return chosen;
+      });
+    }
+    return this.choice;
   }
 
   /**
-   * Health, as GET /health says it: down with why no Pi can be used, or why
-   * the last session did not start; else which Pi, its version, and the
-   * sessions live.
+   * Why no Pi can be driven (which were found, their versions, the least
+   * needed), or null: null too while the choice is being made, since a
+   * session waits for it.
+   */
+  get unavailable(): string | null {
+    void this.choosing();
+    return this.chosen?.unavailable ?? null;
+  }
+
+  /**
+   * Health, as GET /health says it: unknown while the Pi is being chosen;
+   * down with why no Pi can be used, or why the last session did not start;
+   * else which Pi, its version, and the sessions live.
    */
   health(): Omit<ComponentHealth, "lastChecked"> {
-    const { chosen, unavailable } = this.pi;
+    void this.choosing();
+    if (!this.chosen) return { status: "unknown", detail: "Choosing which Pi to start: each one found is asked its version." };
+    const { chosen, unavailable } = this.chosen;
     if (!chosen) return { status: "down", detail: unavailable ?? "No Pi can be driven." };
     if (this.startFailure) return { status: "down", detail: `The last Pi session did not start: ${this.startFailure}` };
     const n = this.activeSessions;
-    return { status: "ready", detail: `Pi ${chosen.version} (${chosen.name}): ${n} live session${n === 1 ? "" : "s"}` };
+    return { status: "ready", detail: `Pi ${chosen.version ?? "(version unknown)"} (${chosen.name}): ${n} live session${n === 1 ? "" : "s"}` };
   }
 
   /** Start the idle eviction scanner. */
   start(): void {
+    void this.choosing();
     if (this.evictionTimer) return;
     this.evictionTimer = setInterval(() => this.evictIdle(), this.evictionScanMs);
   }
@@ -218,8 +233,9 @@ export class PiProcessManager implements AgentSessionManager {
       return this.wrapHandle(existing);
     }
 
-    const pi = this.pi.chosen;
-    if (!pi) throw new Error(this.pi.unavailable ?? "No Pi can be driven.");
+    const choice = await this.choosing();
+    const pi = choice.chosen;
+    if (!pi) throw new Error(choice.unavailable ?? "No Pi can be driven.");
 
     // Evict dead sessions
     if (existing) {

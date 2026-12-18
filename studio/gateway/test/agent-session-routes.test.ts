@@ -335,6 +335,15 @@ async function until(running: Running, unit: string, state: AgentSessionPage["st
   throw new Error(`${unit} never became ${state}`);
 }
 
+/** Waits until the gateway has chosen its Pi: health says it, the agent's part no longer `unknown`. */
+async function piChosen(running: Running): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if ((await running.request("/health")).body.pi.status !== "unknown") return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("the gateway never chose its Pi");
+}
+
 const shape = (entries: AgentEntry[]) => entries.map((entry) => {
   switch (entry.kind) {
     case "person": return `person:${entry.text}`;
@@ -839,6 +848,7 @@ describe("the agent's health", () => {
     const pi = piAgent();
     const running = await gatewayOver(root, pi);
     try {
+      await piChosen(running);
       expect(await health(running)).toEqual(expect.objectContaining({ status: "ready", detail: `Pi 0.84.2 (${join(pi.dir, "pi")}): 0 live sessions` }));
       expect((await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello." } })).status).toBe(202);
       expect((await health(running)).detail).toMatch(/: 1 live session$/);
@@ -852,6 +862,7 @@ describe("the agent's health", () => {
     writeFileSync(join(pi.dir, "version"), "0.79.0");
     const running = await gatewayOver(root, pi);
     try {
+      await piChosen(running);
       const said = await health(running);
       expect(said.status).toBe("down");
       expect(said.detail).toMatch(/\(0\.79\.0\); the gateway needs Pi/);
@@ -933,6 +944,7 @@ describe("a unit's session with Pi, over its RPC", () => {
     writeFileSync(join(pi.dir, "version"), "0.79.0");
     const running = await gatewayOver(root, pi);
     try {
+      await piChosen(running);
       const page = await read(running, EPISODE_UNIT);
       expect(page.agent.unavailable).toMatch(new RegExp(`\\(0\\.79\\.0\\); the gateway needs Pi ${LEAST_PI_VERSION.replace(/\./g, "\\.")} or later`));
       const sent = await running.request(`${EPISODE_UNIT}/messages`, { method: "POST", body: { text: "Hello?" } });
