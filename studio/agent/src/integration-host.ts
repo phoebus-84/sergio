@@ -17,8 +17,11 @@
 // spend.ts's paidCall on the unit's ledger (the integration speaks in amounts,
 // converted to the ledger's micros here), a path is guarded inside the unit
 // by trust-guards' guard, on its real place, and read with its
-// readCheckedFile, and a key is read as config.ts reads it, by a name the
-// integration declared. Nothing is reimplemented here.
+// readCheckedFile, a key is read as config.ts reads it, by a name the
+// integration declared, and a rented machine is runRented's, paid from the
+// unit (rented-service.ts). Nothing is reimplemented here. A run that waits
+// for the operator's approved cap is answered as the studio's own tools
+// answer it (approvalAnswer), whatever the integration does with the error.
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -34,6 +37,8 @@ import { EPISODE_PARAMS, WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, worksp
 import { paidCall, providerCost } from "./spend.js";
 import { readCheckedFile } from "./trust-guards.js";
 import { readEnv } from "./config.js";
+import { approvalAnswer } from "./rented.js";
+import { rentedService } from "./rented-service.js";
 import { INTEGRATIONS } from "./integrations.generated.js";
 
 /** The parameters the studio adds for each kind of unit, and which of them are required. */
@@ -142,7 +147,10 @@ export function callFor(
   // Resolved when the tool first reads it (its unit, or a service of the unit), so that a unit that cannot be named fails inside the tool, as before.
   // Only from the parameters of its kind: a unit with a budget is never resolved to a source.
   const workspace = (): Workspace => (ws ??= workspaceOf(libraryRoot, names as unknown as WorkspaceParams));
-  const unitServices: UnitServices = { ...services, money: moneyService(libraryRoot, workspace, tool.name), paths: pathService(libraryRoot, workspace) };
+  const unitServices: UnitServices = {
+    ...services, money: moneyService(libraryRoot, workspace, tool.name), paths: pathService(libraryRoot, workspace),
+    rented: rentedService(libraryRoot, workspace, call.signal ? { signal: call.signal } : {}),
+  };
   base.services = unitServices;
   const withUnit = Object.defineProperty(base, "unit", {
     enumerable: true,
@@ -197,7 +205,12 @@ export function registerIntegrations(
         parameters: publishedSchema(tool) as never,
         execute: (toolCallId, params, signal, onUpdate) => {
           const made = callFor(integration, tool, params as Record<string, unknown>, { toolCallId, signal, onUpdate: onUpdate as ((update: unknown) => void) | undefined }, libraryRoot());
-          return tool.execute(made.params, made.call as UnitToolCall) as never;
+          // a rented run that waits for the operator's approved cap: the estimate and the cap to ask for, not a failure
+          return tool.execute(made.params, made.call as UnitToolCall).catch((e: unknown) => {
+            const waiting = approvalAnswer(e);
+            if (waiting) return waiting;
+            throw e;
+          }) as never;
         },
       });
     }

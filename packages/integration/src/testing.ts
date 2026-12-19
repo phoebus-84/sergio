@@ -8,13 +8,21 @@
 // is refused before `perform`; it is released when nothing was sent or the
 // provider refused, settled otherwise, at the provider's cost when that is
 // one; a path that leaves the unit is refused; a key not declared, or not
-// set, is refused. What they do is kept in `ledger`, for the test to read.
+// set, is refused. A rented machine is not started without an approved cap
+// of at least the estimate and the machine's stop (the error says the cap to
+// ask for); the cap, within the budget, is reserved before it starts; the
+// machine is cut at what the cap buys, deleted whatever happens, and settled
+// at what it lived. What they do is kept in `ledger` and `machines`, for the
+// test to read.
 //
 // A path is decided as the studio decides it, on its real place: a
 // symbolic link that leads out of the unit is refused, one that stays in it
 // is followed. Still looser than the studio: `read` does not hold the opened
 // file to the one checked, the budget is the fake's, not a unit's settings,
-// and the words of a budget's or a path's refusal are not the studio's.
+// and the words of a budget's or a path's refusal are not the studio's. A
+// rented machine's estimate is the integration's guess alone (the studio's
+// measured runs are not), its cap to ask for is simpler than the studio's,
+// and it lives `seconds` of a fake clock: nothing waits.
 //
 // It is not the studio: the studio's own test runs the real services on a
 // scratch library (studio/agent/tests/integration-services.test.ts).
@@ -22,13 +30,45 @@
 
 import { readFile, readlink, realpath } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative as relativeTo, resolve, sep } from "node:path";
-import type { Amount, PaidRequest, Spend, ToolCall, Unit, UnitToolCall } from "./index.js";
+import {
+  RENTED_APPROVAL_NEEDED,
+  type Amount, type PaidRequest, type RentedEstimate, type RentedOutcome, type RentedRequest, type RentedService, type RentedSession, type RentedWork,
+  type Spend, type ToolCall, type Unit, type UnitToolCall,
+} from "./index.js";
 
 /** One line of the fake ledger. */
 export type FakeLedgerEntry =
   | { type: "reserved"; request: PaidRequest }
   | { type: "settled"; request: PaidRequest; cost: Amount; basis: "provider" | "estimate"; providerRequestId?: string }
   | { type: "released"; request: PaidRequest; reason: string };
+
+/** What a fake rented machine did: started, then deleted, whatever happened between. */
+export type FakeMachineEntry =
+  | { type: "started"; machine: string; lease: string }
+  | { type: "deleted"; machine: string; lease: string; seconds: number };
+
+/** A rented machine of the fake machines file. */
+export interface FakeRentedMachine {
+  provider?: string;
+  roles?: string[];
+  /** Its cap: the most an hour may cost, in USD. */
+  maxPerHour: number;
+  /** What an hour of it costs once rented; default the cap. */
+  pricePerHour?: number;
+  type?: string;
+  region?: string;
+}
+
+/** What a command on a fake rented machine answers. */
+export type FakeExec = (command: string, input: Parameters<RentedSession["exec"]>[1]) => Promise<{ code: number; stdout: string; stderr: string }> | { code: number; stdout: string; stderr: string };
+
+export interface FakeRentedOptions {
+  machines: Record<string, FakeRentedMachine>;
+  /** Default: exit 0, nothing said. */
+  exec?: FakeExec;
+  /** How long a run's machine lives, in seconds; default the estimate's. Past what the cap buys, the run is cut there. */
+  seconds?: number | ((estimate: RentedEstimate) => number);
+}
 
 export interface FakeCallOptions {
   toolCallId?: string;
@@ -43,10 +83,17 @@ export interface FakeCallOptions {
 export interface FakeUnitCallOptions extends FakeCallOptions {
   /** What the unit may spend, all calls together; omitted, no budget. */
   budget?: Amount;
+  /** The rented machines `services.rented` knows; omitted, none. */
+  rented?: FakeRentedOptions;
 }
 
-/** A call with fake services, and what they did. */
-export type FakeCall<C> = C & { ledger: FakeLedgerEntry[] };
+/** Seconds a stop takes (the studio's hold and delete): the time limit leaves them out of what the cap buys. */
+export const FAKE_RENTED_STOP_SECONDS = 180;
+
+const cents = (usd: number): number => Math.ceil(Math.round(usd * 1e6) / 1e4) / 100;
+
+/** A call with fake services, and what they did: money in `ledger`, rented machines in `machines`. */
+export type FakeCall<C> = C & { ledger: FakeLedgerEntry[]; machines: FakeMachineEntry[] };
 
 function fakeKeys(options: FakeCallOptions) {
   return {
@@ -101,12 +148,126 @@ export function fakeCall(options: FakeCallOptions = {}): FakeCall<ToolCall> {
     onUpdate: options.onUpdate,
     services: { keys: fakeKeys(options) },
     ledger: [],
+    machines: [],
+  };
+}
+
+/** The fake rented door: the contract of the studio's, on a fake clock and the fake ledger. */
+function fakeRented(unit: Unit, options: FakeUnitCallOptions, ledger: FakeLedgerEntry[], machines: FakeMachineEntry[], room: () => number, signal: AbortSignal | undefined): RentedService {
+  const rented = options.rented ?? { machines: {} };
+  let leases = 0;
+  const machineOf = (name: string): FakeRentedMachine => {
+    const m = Object.hasOwn(rented.machines, name) ? rented.machines[name] : undefined;
+    if (!m) throw new Error(`there is no rented machine "${name}"`);
+    return m;
+  };
+  const estimate = async (work: RentedWork): Promise<RentedEstimate> => {
+    const m = machineOf(work.machine);
+    const overheadSeconds = Math.max(0, work.assumed.overheadSeconds ?? 0);
+    const workSeconds = work.units * work.assumed.secondsPerUnit;
+    const seconds = work.assumed.startSeconds + overheadSeconds + workSeconds;
+    return {
+      machine: work.machine, job: work.job, units: work.units, startSeconds: work.assumed.startSeconds, overheadSeconds, workSeconds, seconds,
+      pricePerHour: m.maxPerHour, usd: (seconds * m.maxPerHour) / 3600, basis: "assumed",
+    };
+  };
+  const leastCap = (e: RentedEstimate) => e.usd + (FAKE_RENTED_STOP_SECONDS * e.pricePerHour) / 3600;
+  const limitOf = (e: RentedEstimate, ceiling: number) => Math.max(1, Math.floor((ceiling * 3600) / e.pricePerHour) - FAKE_RENTED_STOP_SECONDS);
+  return {
+    async machine(name) {
+      const m = machineOf(name);
+      return { name, provider: m.provider ?? "fake", roles: [...(m.roles ?? [])], maxPerHour: m.maxPerHour };
+    },
+    estimate,
+    describe: (e, unitName = "units") => `${e.machine}: about ${Math.round(e.seconds)} s for ${e.units} ${unitName}, about $${e.usd.toFixed(3)} at its cap of $${e.pricePerHour}/h`,
+    async run<T>(request: RentedRequest, work: (session: RentedSession) => Promise<T>): Promise<RentedOutcome<T>> {
+      const m = machineOf(request.machine);
+      const e = await estimate(request);
+      const least = leastCap(e);
+      const approved = request.approvedUsd;
+      // The approval first: without it nothing is reserved or started, and the error says the cap to ask for.
+      if (typeof approved !== "number" || !Number.isFinite(approved) || approved <= 0 || approved + 1e-9 < least) {
+        const cap = { usd: Math.max(0.01, cents(least * 1.25)), seconds: 0 };
+        cap.seconds = limitOf(e, cap.usd);
+        const answer = {
+          started: false, approval: approved === undefined ? "needed" : "under-the-estimate", machine: request.machine, pricePerHour: e.pricePerHour,
+          estimate: { usd: cents(e.usd), seconds: Math.round(e.seconds), basis: e.basis }, cap, ...(approved !== undefined ? { approvedUsd: approved } : {}),
+          next: `Nothing was reserved or started: ask the operator for a cap of at least $${cents(least).toFixed(2)}, then call again with approvedUsd set to it`,
+        };
+        throw Object.assign(new Error(answer.next), { code: RENTED_APPROVAL_NEEDED, answer });
+      }
+      // The ceiling: the approved cap, never more than the budget has left; a budget that cannot take the least cap refuses.
+      if (options.budget && options.budget.currency !== "USD") {
+        throw new Error(`The budget is in ${options.budget.currency} and this call is priced in USD; they cannot be compared, so it was not reserved`);
+      }
+      const left = room();
+      if (left + 1e-9 < least) throw new Error(`over the budget: the run needs at least ${least} USD, ${left} left`);
+      const ceiling = Math.min(approved, left);
+      const limitSeconds = limitOf(e, ceiling);
+      const paid: PaidRequest = {
+        capability: "rented-machine", provider: m.provider ?? "fake", model: request.machine,
+        purpose: `${request.job} ×${request.units} ${request.unitName ?? "units"} on ${request.machine}`, estimate: { amount: ceiling, currency: "USD" },
+      };
+      if (signal?.aborted) throw new Error(`cancelled: ${request.machine} was not started, nothing reserved`);
+      ledger.push({ type: "reserved", request: paid });
+      const lease = `fake-lease-${++leases}`;
+      const price = m.pricePerHour ?? m.maxPerHour;
+      machines.push({ type: "started", machine: request.machine, lease });
+      request.onLog?.(`${request.machine} is up (${lease})`);
+      const stop = new AbortController();
+      const onAbort = () => stop.abort(signal?.reason);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const asked = typeof rented.seconds === "function" ? rented.seconds(e) : (rented.seconds ?? e.seconds);
+      const cut = asked > limitSeconds;
+      const seconds = Math.min(asked, limitSeconds);
+      let readyAt: number | undefined;
+      const session: RentedSession = {
+        lease: { id: lease, type: m.type ?? "fake-type", ...(m.region ? { region: m.region } : {}), pricePerHour: price },
+        signal: stop.signal,
+        ledger: unit.label,
+        async exec(command, input) {
+          if (stop.signal.aborted || input?.signal?.aborted) throw new Error(`interrupted: ${command} was not run`);
+          return (rented.exec ?? (() => ({ code: 0, stdout: "", stderr: "" })))(command, input);
+        },
+        ready: () => void (readyAt ??= Math.min(seconds, e.startSeconds)),
+      };
+      let result: T | undefined;
+      let failure: unknown;
+      try {
+        // a run its cap cannot buy: the work is stopped at the limit, whatever it does then
+        if (cut) stop.abort(new Error("time-limit"));
+        result = await work(session);
+      } catch (error) {
+        failure = error;
+      } finally {
+        signal?.removeEventListener("abort", onAbort);
+      }
+      if (cut) failure = Object.assign(new Error(`${request.machine} ran past what its ceiling of $${ceiling} buys (${limitSeconds} s)`), { code: "time-limit" });
+      // Deleted whatever happened, and settled at what it lived.
+      const cost = (seconds * price) / 3600;
+      machines.push({ type: "deleted", machine: request.machine, lease, seconds });
+      ledger.push({ type: "settled", request: paid, cost: { amount: cost, currency: "USD" }, basis: "provider", providerRequestId: lease });
+      if (failure !== undefined) {
+        const said = `${request.machine} was deleted after ${Math.round(seconds)} s; it cost $${cost.toFixed(4)}, recorded in the ${unit.label} ledger`;
+        if (failure instanceof Error) {
+          failure.message = `${failure.message} (${said})`;
+          throw failure;
+        }
+        throw new Error(`${String(failure)} (${said})`);
+      }
+      return {
+        result: result as T, machine: request.machine, provider: m.provider ?? "fake", type: session.lease.type, ...(m.region ? { region: m.region } : {}),
+        lease, seconds, pricePerHour: price, cost, estimate: e, ...(readyAt !== undefined ? { startSeconds: readyAt } : {}),
+        ledger: unit.label, ceiling: { usd: ceiling, seconds: limitSeconds },
+      };
+    },
   };
 }
 
 /** A call of a tool that works in `unit` (a real folder: the tool writes into it). */
 export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): FakeCall<UnitToolCall> {
   const ledger: FakeLedgerEntry[] = [];
+  const machines: FakeMachineEntry[] = [];
   const spent = (): number => ledger.reduce((sum, e) => sum + (e.type === "settled" ? e.cost.amount : 0), 0);
   const open = (): number => {
     let total = 0;
@@ -114,15 +275,18 @@ export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): Fak
     for (const e of ledger) if (e.type !== "reserved") total -= e.request.estimate.amount;
     return total;
   };
+  const room = (): number => (options.budget ? options.budget.amount - spent() - open() : Infinity);
   return {
     toolCallId: options.toolCallId ?? "call-1",
     signal: options.signal,
     onUpdate: options.onUpdate,
     unit,
     ledger,
+    machines,
     services: {
       keys: fakeKeys(options),
       paths: fakePaths(unit),
+      rented: fakeRented(unit, options, ledger, machines, room, options.signal),
       money: {
         async paid<T>(request: PaidRequest, perform: (spend: Spend) => Promise<{ value: T; cost?: Amount | null; providerRequestId?: string }>): Promise<T> {
           const budget = options.budget;
