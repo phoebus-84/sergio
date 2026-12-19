@@ -45,6 +45,7 @@ import { ELEVENLABS_PROVIDER, elevenLabsSpeechTerms, synthesizeWithElevenLabs } 
 import { QWEN_RENTED_PROVIDER, QWEN_SIZES, runQwenBatchRented, type QwenLine } from "./qwen-rented.js";
 import { chooseExecutor } from "./executors.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
+import { rentedService } from "./rented-service.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
 import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import {
@@ -1156,12 +1157,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
               }
             }
             const made = await runQwenBatchRented({
-              libraryRoot: LIBRARY_ROOT, dir: ws.dir, machine: named, lines, speakers: QWEN_SPEAKERS, languages: QWEN_LANGUAGES,
+              libraryRoot: LIBRARY_ROOT, dir: ws.dir, machine: named.name, lines, speakers: QWEN_SPEAKERS, languages: QWEN_LANGUAGES,
+              // the rented door an integration is handed, bound to this unit (an episode's ledger, else the library's) and this call's signal
+              rented: rentedService(LIBRARY_ROOT, () => ws, signal ? { signal } : {}),
               ...(params.modelSize ? { size: params.modelSize } : {}),
               ...(params.replace ? { replace: true } : {}),
               ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
-              ...(ws.kind === "episode" ? { unit: { channel: ws.channel, series: ws.series, episode: ws.episode } } : {}),
-              ...(signal ? { signal } : {}),
               onLog: (line) => onUpdate?.({ content: [{ type: "text" as const, text: line }], details: {} }),
             });
             const r = made.rented;

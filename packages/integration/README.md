@@ -63,9 +63,28 @@ export default defineIntegration({
     by path and inode, which leaves the race open: a link swapped in and
     back during the read gets an outside file through); the way to read a
     file the tool sends out.
-- **Tests** run on fake services: `fakeUnitCall(unit, { keys, budget })`
+  - `rented` (unit tools): a machine of the studio's machines file, rented
+    for one run and deleted after it, paid from the call's unit (a unit with
+    no budget of its own, a source, from the library's ledger).
+    `rented.machine(name)` says what it is (provider, roles, cap per hour);
+    `rented.estimate(work)` what the work should take and cost, from the
+    studio's measured runs of the job, else the integration's guess;
+    `rented.run(request, work)` runs `work` on the machine. Pass it
+    `approvedUsd` as the call carried it, the cap the operator approved:
+    in step 1 the studio trusts what the tool passes (step 2 must take it
+    from the operator). Without it nothing starts (the error, with `code`
+    `RENTED_APPROVAL_NEEDED`, is let through and answered by the studio with
+    the estimate and the cap to ask for). Whatever is passed, the cap is
+    reserved within the budget; the machine is stopped once it is spent, deleted whatever
+    happens, and its real cost settled. The estimate a run is held to is
+    the studio's, made again from the request. The work gets
+    `exec(command)`, its lease, its signal and `ready()`.
+- **Tests** run on fake services: `fakeUnitCall(unit, { keys, budget, rented })`
   and `fakeCall()` from `@av/integration/testing` keep the contract in
-  memory and record what money did in `call.ledger`.
+  memory and record what money did in `call.ledger` and what rented
+  machines did in `call.machines`. For a unit with no budget of its own
+  (a source), `rented: { library: true }` makes its rented runs pay from
+  the library's ledger (`call.libraryLedger`), as the studio does.
 - **The result** is the work, or an answer that is neither the work nor a
   failure (an approval that is needed). **A failure is thrown.** `isError` is
   kept only for tools that moved here unchanged.

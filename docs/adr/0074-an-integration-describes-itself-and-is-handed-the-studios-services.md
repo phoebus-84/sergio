@@ -70,6 +70,28 @@ harness); it leaves both as they are. Of step 1, this exists:
   works in a unit with a budget, and imports nothing of the studio. The
   definitions of all 119 tools, as the MCP server lists them, are what they
   were before each move, byte for byte.
+- The rented door is a service, with one engine on it. `rented.ts` is split
+  by concern (#224: the estimate, the approval and its cap, what a lease owes
+  its ledgers, this process's runs and its exit; `runRented` and the types of
+  a run stay in `rented.ts`, which re-exports the rest). A unit tool's call
+  is handed `services.rented` (`RentedService` in `@av/integration`):
+  `machine(name)`, `estimate(work)`, `describe(estimate)` and
+  `run(request, work)`, where `work` gets the machine's `exec`, its lease,
+  its signal, the ledger's name and `ready()`. The studio's side
+  (`studio/agent/src/rented-service.ts`) is `runRented` bound to the call's
+  unit and signal. The approved cap is passed by the tool (see below); the
+  ceiling reserved within the unit's budget, the time limit, the delete and
+  the settlement at the real cost stay in the studio's code whatever the
+  caller passes, and the estimate a run is held to is made again from the
+  request, never taken from it. A run
+  that waits for the operator's approved cap is answered by the host as the
+  studio's tools answer it. Qwen3-TTS on a rented GPU (`qwen-rented.ts`, the
+  rented path of `pva_synthesize_speech`) runs on that service, built by the
+  tool for its unit as the host builds it for an integration. The tool does
+  not move: it is the speech tool of four providers, and no engine's tool
+  can move whole yet (see below). `@av/integration/testing` has a fake
+  rented door. The definitions of the 119 tools are unchanged, byte for
+  byte, in the same order.
 
 Not done, and said here so that it is not taken for done:
 - **Not all the integrations this record names.** Archive media was not
@@ -77,7 +99,16 @@ Not done, and said here so that it is not taken for done:
   derive, find and reuse in the channel, check provenance) are used by no
   other tool, `mapillary-tools.ts` imports its `archiveSettings`, and
   services made for it alone would not be general. The paid fal model is
-  moved (Wan); the rented door is not begun.
+  moved (Wan). The rented door is a service, but no engine's tool moved
+  onto it: of the five engines, Qwen's is the rented path of a speech tool
+  of four providers; ComfyUI's (`comfyui-rented.ts`) is one path of
+  `pva_comfyui_run`, which also runs on the operator's server and reads
+  workflows from the studio, the library and the unit; Blender's
+  (`blender-place.ts`) serves five tools; the Remotion batch
+  (`rented-render.ts`) renders episodes with `@studio/episode` and builds
+  prepared images; `pva_run_job` (`job-tools.ts`) runs a library's jobs on
+  the operator's approval of local shell. Each would move with studio code,
+  or as a tool split in two.
 - **A key is handed over as its value**, against the table below. In step 1
   an integration runs in the studio's process, which holds the key or can
   read the `.env` it comes from: hiding the value from code that shares the
@@ -86,18 +117,52 @@ Not done, and said here so that it is not taken for done:
   decide again before code from outside runs: a transport that adds the
   key to requests for the hosts the integration declares, so that the value
   never reaches it.
+- **The approved cap is passed by the tool.** In step 1 an integration's
+  tool hands `rented.run` an `approvedUsd`, as the studio's own rented tools
+  pass the one their call carried, because an integration is this
+  repository's code; the host adds no approval parameter and reads none
+  from the call, so an integration that passes a number of its own rents
+  without the operator's approval. What the studio holds regardless of the
+  caller is the unit's budget (the ceiling never past what it has left),
+  the time limit (what that ceiling buys at the machine's price per hour as
+  the studio reads it, not an estimate's length), the settlement at the
+  real cost and the delete. Step 2 must decide again before code from outside runs: the
+  cap has to come from what the operator approved (the call as the studio
+  received it, or a signed approval), never from the integration's code.
+- **An integration's rented runs share the studio's names.** Its `job`,
+  `recipe`, `fingerprint` and `owner` are passed as given
+  (`rented-service.ts`): `job` keys the measured speeds
+  (`.render/rented-speeds.json`) and `recipe` and `fingerprint` the
+  recorded images (`.render/images.json`), and nothing is scoped by the
+  integration's id. An integration's runs can so change the estimates of
+  the studio's own jobs on the same machine, or the image they start from.
+  Step 2's to scope.
 - **What the interface cannot hold yet**, found reading the tools that would
   move next; the groups that move money and rented machines answer it:
-  - a run over several units, and the library's ledger when there is no unit
-    (`runRented`'s `split` in `rented.ts`): a call has one unit or none;
+  - a run over several units (`runRented`'s `split` in `rented.ts`): a call
+    has one unit or none, and the rented service pays from that unit. The
+    library's ledger is answered for a unit with no budget of its own (a
+    source pays its rented runs from it, as the speech tool always did); a
+    tool in no unit is not handed the rented service;
   - a reservation settled by a later call or another process
-    (`settleLeftOpen` in `spend.ts`): a call's services end with the call;
+    (`settleLeftOpen` in `spend.ts`): a call's services end with the call.
+    For a rented machine it is answered behind the service, because it is
+    `runRented`'s: a machine that cannot be shown deleted keeps its
+    reservation open, named in its lease, and the operator's
+    `sergio machines stop` settles it later. An integration cannot leave
+    one open on purpose;
   - a source unit, which has no ledger: `{ dir, label }` does not say which
     kind of unit it is. A tool can now ask for a unit with a budget
     (`unit: "budgeted"`); one that takes any unit and pays is refused on a
     source by `money.paid`, in `episodeOf`'s words;
-  - a call the operator's subscription covers (`includedCall`), a receipt
-    beside a result, and a rented machine: no tool moved uses them;
+  - a call the operator's subscription covers (`includedCall`) and a
+    receipt beside a result: no tool moved uses them. A rented machine is
+    answered for one run in one unit; what the service does not hold yet is
+    what no engine on it needed: choosing the machine from a unit's
+    `executors` defaults (the tool still names it), an image built and kept
+    for later runs (`rented-render.ts`'s `inFlight` and prepared images),
+    a tunnel to a port on the machine (ComfyUI), and an approval checked
+    before the work is prepared (the tools' own early `requireApproval`);
   - the harness's model registry (`ctx.modelRegistry`, read by the image
     tool in `capability-tools.ts` for a Codex login): a call does not carry
     it.

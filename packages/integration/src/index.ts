@@ -4,9 +4,9 @@
 // An integration lives in its own folder (integrations/<id>/) and exports one
 // description: its id, its version, the keys it reads and the tools it adds.
 // It never imports the studio. What it needs of the studio (the unit it works
-// in, money on the unit's ledger, paths inside the unit, the keys it declared;
-// later rented machines and results with their receipts) it is handed with
-// each call: `execute(params, call)`.
+// in, money on the unit's ledger, paths inside the unit, the keys it declared,
+// rented machines paid from the unit; later results with their receipts) it
+// is handed with each call: `execute(params, call)`.
 //
 // This package is the studio's side of that contract. It names none of the
 // studio's things: a tool that works in one of the studio's units says so
@@ -19,6 +19,8 @@
 // Step 1 of ADR-0074: the interface is written from the integrations moved
 // onto it and may change freely until the third is done.
 // ---------------------------------------------------------------------------
+
+import type { Writable } from "node:stream";
 
 // ── What a call receives ────────────────────────────────────────────────────
 
@@ -108,15 +110,159 @@ export interface KeyService {
   get(name: string): Promise<string>;
 }
 
+// ── A rented machine ────────────────────────────────────────────────────────
+// A machine of the studio's machines file, rented for one run and deleted
+// after it. The tool passes the cap the operator approved, as its call
+// carried it: in step 1 that is trusted, as an integration is this
+// repository's code (ADR-0074; step 2 must take it from the operator, not
+// from the integration). Whatever the caller passes, the studio reserves the
+// cap within the unit's budget before the machine starts, stops the machine
+// once the cap is spent, deletes it whatever happens (an error, a cancel),
+// and settles what it really cost. The integration says what the work is and
+// is handed the machine to do it on.
+
+/** A rented machine of the machines file, as an integration may know it. */
+export interface RentedMachineInfo {
+  name: string;
+  /** Who rents it out: "runpod", "aws". */
+  provider: string;
+  /** The roles the machines file gives it ("heavy-gpu", "comfyui"…). */
+  roles: string[];
+  /** The most an hour of it may cost, in USD. */
+  maxPerHour: number;
+}
+
+/** A run's work, for its estimate: the studio estimates from its measured runs of `job`, else from `assumed`. */
+export interface RentedWork {
+  /** The rented machine of the machines file. */
+  machine: string;
+  /** What is measured: runs of one job on one machine estimate the next. */
+  job: string;
+  /** How many units of work (seconds of speech, frames): what the estimate counts. */
+  units: number;
+  /** The integration's first guess, until the studio has measured a run of this job. */
+  assumed: { startSeconds: number; secondsPerUnit: number; overheadSeconds?: number };
+  /** What the machine will start from, when known: starts measured from it are preferred. */
+  image?: string;
+}
+
+/** What a run should take and cost, at the machine's cap per hour. */
+export interface RentedEstimate {
+  machine: string;
+  job: string;
+  units: number;
+  startSeconds: number;
+  overheadSeconds: number;
+  workSeconds: number;
+  seconds: number;
+  /** The machine's cap: the most an hour can cost, in USD. */
+  pricePerHour: number;
+  /** USD, at the cap. */
+  usd: number;
+  /** "measured": from the studio's earlier runs; "assumed": the integration's guess. */
+  basis: "measured" | "assumed";
+}
+
+/** A run on a rented machine: its work, and what the studio needs to run it. */
+export interface RentedRequest extends RentedWork {
+  /** What a unit is, for messages: "s of speech". */
+  unitName?: string;
+  /**
+   * The cap in USD the operator approved, as the call carried it: pass the
+   * call's own `approvedUsd`, never a number of the integration's. In step 1
+   * the studio trusts what is passed (ADR-0074). Without it, or under the
+   * estimate and the machine's stop, nothing is reserved or started: `run`
+   * throws an error whose `code` is RENTED_APPROVAL_NEEDED and whose
+   * `answer` says the estimate and the cap to ask for. Let it through: the
+   * studio answers it to the agent.
+   */
+  approvedUsd?: number;
+  /** The recipe its prepared image would have, and what makes one image differ from another. */
+  recipe?: string;
+  fingerprint?: string;
+  owner?: string;
+  onLog?: (line: string) => void;
+}
+
+/** What `run` throws when the call carries no approved cap, or one under the estimate: nothing was reserved or started. */
+export const RENTED_APPROVAL_NEEDED = "approval-needed";
+
+/** The machine's lease, as the work may know it. */
+export interface RentedLease {
+  id: string;
+  /** The machine type the provider gave. */
+  type: string;
+  region?: string;
+  /** What an hour of it costs, in USD. */
+  pricePerHour: number;
+}
+
+/** What the work runs on: commands on the machine, its lease, and `ready()` once it is prepared (for the measurements). */
+export interface RentedSession {
+  lease: RentedLease;
+  /** Aborted when the work must stop: the call's cancel, the cap spent, the process closing. */
+  signal: AbortSignal;
+  /** The ledger the run is paid from, as a person reads it: the unit's name, or "library". */
+  ledger: string;
+  /** Runs a shell command on the machine; stdout is collected unless `stdout` is given. */
+  exec(command: string, input?: {
+    stdin?: string | Buffer;
+    stdout?: Writable;
+    onStderrLine?: (line: string) => void;
+    signal?: AbortSignal;
+  }): Promise<{ code: number; stdout: string; stderr: string }>;
+  /** Says the machine is prepared and the work begins: what the next estimate's start is measured to. */
+  ready(): void;
+}
+
+/** What a run on a rented machine was: its result, the machine, what it cost and where it was recorded. */
+export interface RentedOutcome<T> {
+  result: T;
+  machine: string;
+  provider: string;
+  type: string;
+  region?: string;
+  lease: string;
+  seconds: number;
+  pricePerHour: number;
+  /** USD, as the provider charged. */
+  cost: number;
+  estimate: RentedEstimate;
+  startSeconds?: number;
+  /** The ledger the cost was recorded in. */
+  ledger: string;
+  /** What the run was allowed to cost, and so how long it could last. */
+  ceiling: { usd: number; seconds: number };
+}
+
+/** Rented machines, paid from the call's unit (or, for a unit with no budget of its own, the library's ledger). */
+export interface RentedService {
+  /** The rented machine of that name; throws when the machines file has none, or it is not rented. */
+  machine(name: string): Promise<RentedMachineInfo>;
+  /** What the work should take and cost. Starts nothing. */
+  estimate(work: RentedWork): Promise<RentedEstimate>;
+  /** One line for a tool's progress and answer: the estimate, and the cap to approve. */
+  describe(estimate: RentedEstimate, unitName?: string): string;
+  /**
+   * Runs `work` on the machine, rented for it: `approvedUsd` held to at
+   * least the estimate and the stop (its source is the caller's, see
+   * RentedRequest), the cap reserved within the budget, the machine stopped
+   * once the cap is spent and deleted after, its real cost settled. The estimate is the studio's, made again here from
+   * `request`. A failure of the work is thrown, with what the machine cost.
+   */
+  run<T>(request: RentedRequest, work: (session: RentedSession) => Promise<T>): Promise<RentedOutcome<T>>;
+}
+
 /** What the studio does for any call of an integration's tools. */
 export interface StudioServices {
   keys: KeyService;
 }
 
-/** What it does, besides, for a call in a unit: money on its ledger, and paths inside it. */
+/** What it does, besides, for a call in a unit: money on its ledger, paths inside it, and rented machines paid from it. */
 export interface UnitServices extends StudioServices {
   money: MoneyService;
   paths: PathService;
+  rented: RentedService;
 }
 
 /** One call of a tool, built for that call: never kept from one call to the next. */
