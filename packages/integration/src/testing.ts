@@ -66,6 +66,13 @@ export interface FakeRentedOptions {
   machines: Record<string, FakeRentedMachine>;
   /** Default: exit 0, nothing said. */
   exec?: FakeExec;
+  /**
+   * The unit has no budget of its own (a source): as the studio does, its
+   * runs are paid from the library's ledger, recorded in `call.libraryLedger`
+   * and named "library", never in the unit's `ledger` or held to `budget`
+   * (the fake library has no budget).
+   */
+  library?: boolean;
   /** How long a run's machine lives, in seconds; default the estimate's. Past what the cap buys, the run is cut there. */
   seconds?: number | ((estimate: RentedEstimate) => number);
 }
@@ -92,8 +99,8 @@ export const FAKE_RENTED_STOP_SECONDS = 180;
 
 const cents = (usd: number): number => Math.ceil(Math.round(usd * 1e6) / 1e4) / 100;
 
-/** A call with fake services, and what they did: money in `ledger`, rented machines in `machines`. */
-export type FakeCall<C> = C & { ledger: FakeLedgerEntry[]; machines: FakeMachineEntry[] };
+/** A call with fake services, and what they did: money in `ledger` (the library's rented runs, for a unit with none, in `libraryLedger`), rented machines in `machines`. */
+export type FakeCall<C> = C & { ledger: FakeLedgerEntry[]; libraryLedger: FakeLedgerEntry[]; machines: FakeMachineEntry[] };
 
 function fakeKeys(options: FakeCallOptions) {
   return {
@@ -148,13 +155,20 @@ export function fakeCall(options: FakeCallOptions = {}): FakeCall<ToolCall> {
     onUpdate: options.onUpdate,
     services: { keys: fakeKeys(options) },
     ledger: [],
+    libraryLedger: [],
     machines: [],
   };
 }
 
 /** The fake rented door: the contract of the studio's, on a fake clock and the fake ledger. */
-function fakeRented(unit: Unit, options: FakeUnitCallOptions, ledger: FakeLedgerEntry[], machines: FakeMachineEntry[], room: () => number, signal: AbortSignal | undefined): RentedService {
+function fakeRented(
+  unit: Unit, options: FakeUnitCallOptions, unitLedger: FakeLedgerEntry[], libraryLedger: FakeLedgerEntry[], machines: FakeMachineEntry[], unitRoom: () => number, signal: AbortSignal | undefined,
+): RentedService {
   const rented = options.rented ?? { machines: {} };
+  // Who pays, as the studio decides it: the unit, or for a unit with no budget of its own the library.
+  const ledger = rented.library ? libraryLedger : unitLedger;
+  const room = rented.library ? () => Infinity : unitRoom;
+  const ledgerName = rented.library ? "library" : unit.label;
   let leases = 0;
   const machineOf = (name: string): FakeRentedMachine => {
     const m = Object.hasOwn(rented.machines, name) ? rented.machines[name] : undefined;
@@ -197,7 +211,7 @@ function fakeRented(unit: Unit, options: FakeUnitCallOptions, ledger: FakeLedger
         throw Object.assign(new Error(answer.next), { code: RENTED_APPROVAL_NEEDED, answer });
       }
       // The ceiling: the approved cap, never more than the budget has left; a budget that cannot take the least cap refuses.
-      if (options.budget && options.budget.currency !== "USD") {
+      if (!rented.library && options.budget && options.budget.currency !== "USD") {
         throw new Error(`The budget is in ${options.budget.currency} and this call is priced in USD; they cannot be compared, so it was not reserved`);
       }
       const left = room();
@@ -224,7 +238,7 @@ function fakeRented(unit: Unit, options: FakeUnitCallOptions, ledger: FakeLedger
       const session: RentedSession = {
         lease: { id: lease, type: m.type ?? "fake-type", ...(m.region ? { region: m.region } : {}), pricePerHour: price },
         signal: stop.signal,
-        ledger: unit.label,
+        ledger: ledgerName,
         async exec(command, input) {
           if (stop.signal.aborted || input?.signal?.aborted) throw new Error(`interrupted: ${command} was not run`);
           return (rented.exec ?? (() => ({ code: 0, stdout: "", stderr: "" })))(command, input);
@@ -248,7 +262,7 @@ function fakeRented(unit: Unit, options: FakeUnitCallOptions, ledger: FakeLedger
       machines.push({ type: "deleted", machine: request.machine, lease, seconds });
       ledger.push({ type: "settled", request: paid, cost: { amount: cost, currency: "USD" }, basis: "provider", providerRequestId: lease });
       if (failure !== undefined) {
-        const said = `${request.machine} was deleted after ${Math.round(seconds)} s; it cost $${cost.toFixed(4)}, recorded in the ${unit.label} ledger`;
+        const said = `${request.machine} was deleted after ${Math.round(seconds)} s; it cost $${cost.toFixed(4)}, recorded in the ${ledgerName} ledger`;
         if (failure instanceof Error) {
           failure.message = `${failure.message} (${said})`;
           throw failure;
@@ -258,7 +272,7 @@ function fakeRented(unit: Unit, options: FakeUnitCallOptions, ledger: FakeLedger
       return {
         result: result as T, machine: request.machine, provider: m.provider ?? "fake", type: session.lease.type, ...(m.region ? { region: m.region } : {}),
         lease, seconds, pricePerHour: price, cost, estimate: e, ...(readyAt !== undefined ? { startSeconds: readyAt } : {}),
-        ledger: unit.label, ceiling: { usd: ceiling, seconds: limitSeconds },
+        ledger: ledgerName, ceiling: { usd: ceiling, seconds: limitSeconds },
       };
     },
   };
@@ -267,6 +281,7 @@ function fakeRented(unit: Unit, options: FakeUnitCallOptions, ledger: FakeLedger
 /** A call of a tool that works in `unit` (a real folder: the tool writes into it). */
 export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): FakeCall<UnitToolCall> {
   const ledger: FakeLedgerEntry[] = [];
+  const libraryLedger: FakeLedgerEntry[] = [];
   const machines: FakeMachineEntry[] = [];
   const spent = (): number => ledger.reduce((sum, e) => sum + (e.type === "settled" ? e.cost.amount : 0), 0);
   const open = (): number => {
@@ -282,11 +297,12 @@ export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): Fak
     onUpdate: options.onUpdate,
     unit,
     ledger,
+    libraryLedger,
     machines,
     services: {
       keys: fakeKeys(options),
       paths: fakePaths(unit),
-      rented: fakeRented(unit, options, ledger, machines, room, options.signal),
+      rented: fakeRented(unit, options, ledger, libraryLedger, machines, room, options.signal),
       money: {
         async paid<T>(request: PaidRequest, perform: (spend: Spend) => Promise<{ value: T; cost?: Amount | null; providerRequestId?: string }>): Promise<T> {
           const budget = options.budget;

@@ -84,3 +84,19 @@ test("a failure, a cancel or the cap running out still deletes the machine and s
   const settled = long.ledger.at(-1)!;
   assert.ok(settled.type === "settled" && settled.cost.amount <= 0.1);
 });
+
+test("the studio's payer: an episode's runs in its ledger, a unit with no budget of its own (a source) in the library's", async () => {
+  const episode = call({ budget: { amount: 1, currency: "USD" } });
+  const inUnit = await episode.services.rented.run({ ...REQUEST, approvedUsd: 0.2 }, async (s) => s.ledger);
+  assert.deepEqual([inUnit.result, inUnit.ledger], ["c/s/e", "c/s/e"]);
+  assert.deepEqual(episode.ledger.map((e) => e.type), ["reserved", "settled"]);
+  assert.deepEqual(episode.libraryLedger, []);
+
+  // the unit's budget would refuse the run: the library pays, so it is not asked
+  const source = call({ budget: { amount: 0.01, currency: "USD" }, rented: { machines: MACHINES, library: true } });
+  const inLibrary = await source.services.rented.run({ ...REQUEST, approvedUsd: 0.2 }, async (s) => s.ledger);
+  assert.deepEqual([inLibrary.result, inLibrary.ledger], ["library", "library"]);
+  assert.deepEqual(source.ledger, []);
+  assert.deepEqual(source.libraryLedger.map((e) => e.type), ["reserved", "settled"]);
+  await assert.rejects(source.services.rented.run({ ...REQUEST, approvedUsd: 0.2 }, async () => { throw new Error("broke"); }), /recorded in the library ledger/);
+});

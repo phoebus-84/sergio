@@ -82,7 +82,9 @@ export default defineIntegration({
 - **Tests** run on fake services: `fakeUnitCall(unit, { keys, budget, rented })`
   and `fakeCall()` from `@av/integration/testing` keep the contract in
   memory and record what money did in `call.ledger` and what rented
-  machines did in `call.machines`.
+  machines did in `call.machines`. For a unit with no budget of its own
+  (a source), `rented: { library: true }` makes its rented runs pay from
+  the library's ledger (`call.libraryLedger`), as the studio does.
 - **The result** is the work, or an answer that is neither the work nor a
   failure (an approval that is needed). **A failure is thrown.** `isError` is
   kept only for tools that moved here unchanged.
