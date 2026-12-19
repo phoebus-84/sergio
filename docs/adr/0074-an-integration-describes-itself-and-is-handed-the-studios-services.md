@@ -124,8 +124,9 @@ Not done, and said here so that it is not taken for done:
   from the call, so an integration that passes a number of its own rents
   without the operator's approval. What the studio holds regardless of the
   caller is the unit's budget (the ceiling never past what it has left),
-  the time limit from its own estimate, the settlement at the real cost and
-  the delete. Step 2 must decide again before code from outside runs: the
+  the time limit (what that ceiling buys at the machine's price per hour as
+  the studio reads it, not an estimate's length), the settlement at the
+  real cost and the delete. Step 2 must decide again before code from outside runs: the
   cap has to come from what the operator approved (the call as the studio
   received it, or a signed approval), never from the integration's code.
 - **An integration's rented runs share the studio's names.** Its `job`,

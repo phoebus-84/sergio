@@ -160,7 +160,12 @@ export function fakeCall(options: FakeCallOptions = {}): FakeCall<ToolCall> {
   };
 }
 
-/** The fake rented door: the contract of the studio's, on a fake clock and the fake ledger. */
+/**
+ * The fake rented door: the contract of the studio's, on a fake clock and the fake ledger.
+ * It cannot tell what kind of unit the call is in: without `rented.library` it pays from the
+ * unit's budget, as the studio does for an episode. A test of a tool in a unit with no budget
+ * of its own (a source) sets `rented.library`, or it sees a ledger the studio will not use.
+ */
 function fakeRented(
   unit: Unit, options: FakeUnitCallOptions, unitLedger: FakeLedgerEntry[], libraryLedger: FakeLedgerEntry[], machines: FakeMachineEntry[], unitRoom: () => number, signal: AbortSignal | undefined,
 ): RentedService {

@@ -9,10 +9,11 @@
 // in step 1 an integration is this repository's code (ADR-0074: step 2 must
 // take it from what the operator approved, never from the integration). What
 // the caller cannot choose stays in runRented: the ceiling reserved within
-// the unit's budget, the time limit from the studio's own estimate (made
-// again here from the work as described, never taken from the caller, so a
-// smaller price per hour buys no longer limit), the delete, and the
-// settlement at the real cost.
+// the unit's budget, the time limit (what that ceiling buys at the machine's
+// price per hour, read from the studio's own estimate: it is made again here
+// from the work as described, never taken from the caller, so a smaller
+// price per hour buys no longer limit), the delete, and the settlement at
+// the real cost.
 //
 // The studio's own engines take this service too (qwen-rented.ts), so what an
 // integration is handed is what they run on.
