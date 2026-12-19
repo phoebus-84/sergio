@@ -128,6 +128,14 @@ Not done, and said here so that it is not taken for done:
   the delete. Step 2 must decide again before code from outside runs: the
   cap has to come from what the operator approved (the call as the studio
   received it, or a signed approval), never from the integration's code.
+- **An integration's rented runs share the studio's names.** Its `job`,
+  `recipe`, `fingerprint` and `owner` are passed as given
+  (`rented-service.ts`): `job` keys the measured speeds
+  (`.render/rented-speeds.json`) and `recipe` and `fingerprint` the
+  recorded images (`.render/images.json`), and nothing is scoped by the
+  integration's id. An integration's runs can so change the estimates of
+  the studio's own jobs on the same machine, or the image they start from.
+  Step 2's to scope.
 - **What the interface cannot hold yet**, found reading the tools that would
   move next; the groups that move money and rented machines answer it:
   - a run over several units (`runRented`'s `split` in `rented.ts`): a call
