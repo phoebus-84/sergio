@@ -23,7 +23,7 @@ import { libraryLedgerDir, readBudget } from "@studio/contracts/src/budget.mjs";
 import { episodePath, seriesPath, sourcePath } from "@studio/contracts/src/layout.mjs";
 import { callFor, registerIntegrations } from "../src/integration-host.js";
 import { setMachineDeps } from "../src/machines.js";
-import { RentedApprovalNeeded } from "../src/rented.js";
+import { closeRentedOnShutdown, RentedApprovalNeeded } from "../src/rented.js";
 
 const UNIT = { channel: "chan", series: "ser", episode: "ep1" };
 const MACHINES = {
@@ -193,5 +193,39 @@ describe("the rented door an integration is handed", () => {
     const budget = await ledger();
     expect(budget.spentMicros).toBe(15_000);
     expect(budget.counts.open).toBe(0);
+  });
+});
+
+// Last in this file: once the process is closing, no rented run of this module starts again.
+describe("the process ends while a run started through the service works", () => {
+  it("stops and deletes its machine, settles what it lived, and starts nothing after", async () => {
+    let started: () => void = () => undefined;
+    const working = new Promise<void>((r) => (started = r));
+    const run = rentedOf().run({ ...WORK, approvedUsd: 0.2 }, (s) => new Promise<never>((_, reject) => {
+      s.signal.addEventListener("abort", () => reject(s.signal.reason), { once: true });
+      clock += 40_000;
+      started();
+    }));
+    run.catch(() => undefined);
+    await working;
+    expect([...rp.pods.values()].some((p) => !p.deleted)).toBe(true);
+
+    // what the MCP server's close and Pi's quit call (session_shutdown with no reason)
+    const said: string[] = [];
+    const closed = await closeRentedOnShutdown(undefined, (line) => void said.push(line));
+    expect(closed?.left).toEqual([]);
+    expect(said.join("\n")).toMatch(/stopped 1 rented machine/);
+    expect(allDeleted()).toBe(true);
+    expect(leaseFiles()).toEqual([]);
+    await expect(run).rejects.toThrow(/interrupted|closing|quit/i);
+    const budget = await ledger();
+    expect(budget.rentedMachines[0]).toMatchObject({ status: "settled", basis: "provider" });
+    expect(budget.counts.open).toBe(0);
+    expect(budget.spentMicros).toBe(8_000);
+
+    // closing: a run asked for through the service now starts and reserves nothing
+    await expect(rentedOf().run({ ...WORK, approvedUsd: 0.2 }, async () => 1)).rejects.toThrow(/closing/);
+    expect(rp.pods.size).toBe(1);
+    expect((await ledger()).rentedMachines).toHaveLength(1);
   });
 });
