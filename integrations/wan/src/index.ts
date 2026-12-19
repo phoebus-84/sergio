@@ -8,7 +8,8 @@
 //
 // Moved from studio/agent/src/wan-tools.ts. It works in a unit with a budget
 // (`unit: "budgeted"`) and is handed what it needs of the studio: the frames
-// are guarded inside the unit (`services.paths`) and sent as data URIs, the
+// are read inside the unit (`services.paths.read`: on their real place, a
+// link that leads out of the unit refused) and sent as data URIs, the
 // call goes through fal's queue via @av/fal-media with the key it declared
 // (`services.keys`), it is reserved at the price of the resolution asked for
 // and settled at what fal reports on the unit's ledger (`services.money`),
@@ -16,8 +17,8 @@
 // ---------------------------------------------------------------------------
 
 import { createHash, randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, extname, join } from "node:path";
 import { Type, type Static } from "typebox";
 import { createFalClient, getProfile, FalHttpError, FalValidationError, WAN_22_TURBO_PRICES_USD } from "@av/fal-media";
 import { defineIntegration, type UnitToolCall } from "@av/integration";
@@ -53,15 +54,23 @@ const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const HEARTBEAT_MS = 15_000;
 const MAX_WAIT_MS = 900_000;
 
-function imageDataUrl(filePath: string): string {
+function imageMime(filePath: string): string {
   const ext = extname(filePath).toLowerCase();
   const mime = ext === ".png" ? "image/png"
     : ext === ".jpg" || ext === ".jpeg" ? "image/jpeg"
     : ext === ".webp" ? "image/webp"
     : null;
   if (!mime) throw new Error(`Unsupported image type: ${ext || "no extension"} (png, jpg or webp)`);
-  return `data:${mime};base64,${readFileSync(filePath).toString("base64")}`;
+  return mime;
 }
+
+/** An image the tool sends, read once: the bytes sent, hashed and recorded are the same. */
+interface Frame {
+  path: string;
+  bytes: Buffer;
+}
+
+const imageDataUrl = (frame: Frame): string => `data:${imageMime(frame.path)};base64,${frame.bytes.toString("base64")}`;
 
 export interface WanRequest {
   prompt: string;
@@ -133,19 +142,22 @@ export default defineIntegration({
           throw new Error("loop: true ends on imagePath; do not also name a different endImagePath");
         }
 
-        const dir = call.unit.dir;
-        const resolveImage = async (relativePath: string): Promise<string> => {
+        // Read through the unit's guard, once: what is sent is the file checked (#280).
+        const readImage = async (relativePath: string): Promise<Frame> => {
           const full = await services.paths.inside(relativePath);
           if (!existsSync(full)) throw new Error(`Image not found: ${relativePath}`);
-          return full;
+          imageMime(full);
+          return { path: full, bytes: await services.paths.read(relativePath) };
         };
-        const startPath = await resolveImage(params.imagePath);
+        const start = await readImage(params.imagePath);
         const endRelative = params.loop ? params.imagePath : params.endImagePath;
-        const endPath = endRelative ? await resolveImage(endRelative) : undefined;
+        const end = endRelative ? (endRelative === params.imagePath ? start : await readImage(endRelative)) : undefined;
 
-        const videoDir = join(dir, "assets", "video", "wan");
-        const outputPath = join(videoDir, `${params.name}.mp4`);
-        const provenancePath = join(videoDir, `${params.name}.provenance.json`);
+        // Every file it writes is guarded as a file path: here, before anything is spent, and again right before it is written (#280).
+        const outputRelative = join("assets", "video", "wan", `${params.name}.mp4`);
+        const provenanceRelative = join("assets", "video", "wan", `${params.name}.provenance.json`);
+        const outputPath = await services.paths.inside(outputRelative);
+        const provenancePath = await services.paths.inside(provenanceRelative);
         // Before anything is spent: a name already taken is a mistake more often than a retake.
         if (existsSync(outputPath) && !params.overwrite) {
           throw new Error(`assets/video/wan/${params.name}.mp4 already exists: pick another name, or pass overwrite: true`);
@@ -160,8 +172,8 @@ export default defineIntegration({
         // fal does not report the seed through the client's result, so pick it
         // here: the provenance then always says how to make the same clip again.
         const seed = params.seed ?? randomInt(0, 2 ** 31 - 1);
-        const startData = imageDataUrl(startPath);
-        const endData = endPath ? (endPath === startPath ? startData : imageDataUrl(endPath)) : undefined;
+        const startData = imageDataUrl(start);
+        const endData = end ? (end === start ? startData : imageDataUrl(end)) : undefined;
         const body = wanRequestBody({
           prompt: params.prompt,
           imageDataUrl: startData,
@@ -175,8 +187,8 @@ export default defineIntegration({
         });
         const requestHash = createHash("sha256")
           .update(JSON.stringify({ ...body, image_url: undefined, end_image_url: undefined }))
-          .update(readFileSync(startPath))
-          .update(endPath ? readFileSync(endPath) : Buffer.alloc(0))
+          .update(start.bytes)
+          .update(end ? end.bytes : Buffer.alloc(0))
           .digest("hex")
           .slice(0, 20);
 
@@ -238,9 +250,10 @@ export default defineIntegration({
         if (!download.ok) throw new Error(`Failed to download the Wan 2.2 clip (fal request ${result.providerRequestId}): HTTP ${download.status}`);
         const data = Buffer.from(await download.arrayBuffer());
 
-        mkdirSync(videoDir, { recursive: true });
-        writeFileSync(outputPath, data);
-        const sha = (p: string) => createHash("sha256").update(readFileSync(p)).digest("hex");
+        const clipPlace = await services.paths.inside(outputRelative);
+        mkdirSync(dirname(clipPlace), { recursive: true });
+        writeFileSync(clipPlace, data);
+        const sha = (frame: Frame) => createHash("sha256").update(frame.bytes).digest("hex");
         const provenance = {
           version: 1,
           provider: "fal.ai",
@@ -252,8 +265,8 @@ export default defineIntegration({
           idempotencyKey: result.idempotencyKey,
           prompt: params.prompt,
           imagePath: params.imagePath,
-          imageSha256: sha(startPath),
-          ...(endRelative ? { endImagePath: endRelative, endImageSha256: sha(endPath!) } : {}),
+          imageSha256: sha(start),
+          ...(endRelative ? { endImagePath: endRelative, endImageSha256: sha(end!) } : {}),
           loop: Boolean(params.loop) || (endRelative !== undefined && endRelative === params.imagePath),
           resolution,
           aspectRatio,
@@ -267,7 +280,7 @@ export default defineIntegration({
           outputSha256: createHash("sha256").update(data).digest("hex"),
           completedAt: result.completedAt.toISOString(),
         };
-        writeFileSync(provenancePath, JSON.stringify(provenance, null, 2));
+        writeFileSync(await services.paths.inside(provenanceRelative), JSON.stringify(provenance, null, 2));
 
         return {
           content: [{

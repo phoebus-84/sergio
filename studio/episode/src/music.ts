@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -84,6 +84,13 @@ export interface MusicOptions {
   renderer?: StrudelRenderer;
   signal?: AbortSignal;
   now?: () => Date;
+  /**
+   * Where a file the render writes, relative to the workspace, really goes:
+   * the caller's guard, asked for every file (the output, its stems, its
+   * record, and each one's temporary file) right before it is written. It
+   * throws to refuse. Without it, the path is joined to the workspace.
+   */
+  place?: (relative: string) => Promise<string>;
 }
 
 const sha256 = (bytes: Buffer | string) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -330,14 +337,17 @@ export async function renderMusic(dir: string, request: MusicRequest, options: M
     if (problems.length > 0) throw new Error(`the render's record is not valid: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`);
 
     const recordPath = `${output}${MUSIC_RENDER_SUFFIX}`;
-    const write = (rel: string, bytes: Buffer | string) => {
-      const full = join(dir, rel);
-      mkdirSync(dirname(full), { recursive: true });
-      writeFileSync(`${full}.tmp`, bytes);
-      renameSync(`${full}.tmp`, full);
+    const place = options.place ?? (async (rel: string) => join(dir, rel));
+    const write = async (rel: string, bytes: Buffer | string) => {
+      const temporary = await place(`${rel}.tmp`);
+      mkdirSync(dirname(temporary), { recursive: true });
+      // A new file: never through whatever is at the temporary name.
+      rmSync(temporary, { force: true });
+      writeFileSync(temporary, bytes, { flag: "wx" });
+      renameSync(temporary, await place(rel));
     };
-    for (const file of files) write(file.path, file.bytes);
-    write(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+    for (const file of files) await write(file.path, file.bytes);
+    await write(recordPath, `${JSON.stringify(record, null, 2)}\n`);
     return { record, recordPath };
   });
 }

@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerFlux3MaxTools, FLUX3_MAX_TEXT_ENDPOINT_ID, FLUX3_MAX_IMAGE_ENDPOINT_ID } from "../src/flux3-max-tools.js";
@@ -130,6 +130,19 @@ describe("pva_generate_flux3_max_video", () => {
     await expect(generate({ overwrite: true })).rejects.toThrow(/already exists/);
     expect(readFileSync(join(clipDir(), "clip.mp4"), "utf-8")).toBe("old");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses before spending when the clip's provenance leads out of the episode through a link (#280)", async () => {
+    budget(1_000_000);
+    const outside = mkdtempSync(join(tmpdir(), "pva-flux-out-"));
+    try {
+      mkdirSync(clipDir(), { recursive: true });
+      symlinkSync(join(outside, "stolen.json"), join(clipDir(), "clip.provenance.json"));
+      await expect(generate()).rejects.toThrow(/outside|link/i);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(journal()).toEqual([]);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   it("takes the name before spending: the same name twice at once draws once", async () => {

@@ -37,7 +37,7 @@ import {
 import { channelPath, episodePath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { CLIP_NAME, resolveRig } from "./rig-source.js";
 import { THROUGH_MARK, throughText } from "./rig-sheet-tools.js";
-import { guardEpisodePath, guardPath } from "./trust-guards.js";
+import { guardEpisodePath, guardPath, writePlace } from "./trust-guards.js";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, runBlenderAt } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
 import { stageShotFrames } from "./shot-frames.js";
@@ -294,7 +294,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       if (params.set !== undefined) {
         const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.set);
         if (!guard.allowed) throw new Error(guard.reason ?? `Set path rejected: ${params.set}`);
-        setFull = join(dir, params.set);
+        setFull = guard.resolved!;
         setShown = params.set;
         if (!existsSync(setFull) || !statSync(setFull).isFile()) throw new Error(`Set not found: ${params.set}`);
         if (!/\.(blend|glb)$/i.test(setFull)) throw new Error(`a set is a .blend file or a .glb of a place: ${params.set}. Make a .blend with pva_blender_create_scene, or a location's set with pva_location_mesh`);
@@ -309,7 +309,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
         setShown = join(setDir, `${mesh}.glb`);
         const guard = await guardPath(filmDir, setShown);
         if (!guard.allowed) throw new Error(guard.reason ?? `Set path rejected: ${setShown}`);
-        setFull = join(filmDir, setShown);
+        setFull = guard.resolved!;
         if (!existsSync(setFull) || !statSync(setFull).isFile()) throw new Error(`the film has no ${setShown}: make the set's mesh with pva_location_mesh { film: "${params.channel}", location: "${location}", set: "${set}" }`);
       }
       const modelSet = setFull !== undefined && /\.glb$/i.test(setFull);
@@ -414,8 +414,8 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
           ...(frames !== undefined ? { frames, approvedUsd: params.approvedUsd } : {}),
         });
-        mkdirSync(videoDir, { recursive: true });
-        copyFileSync(mediaPath, videoFull);
+        mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
+        copyFileSync(mediaPath, await writePlace(LIBRARY_ROOT, dir, videoFull));
         const bytes = readFileSync(videoFull);
         const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
         // Every line on one track as long as the shot, at the moment its act began; each mouth measured against its voice.
@@ -436,7 +436,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           ]),
           ...report.players.filter((one) => one.face && Math.abs(one.face.head.yaw) >= 5).map((one) => `   ${one.name} turned its head ${Math.round(Math.abs(one.face!.head.yaw))}° to look`),
         ];
-        writeFileSync(provenancePath, `${JSON.stringify({
+        writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify({
           version: 1, tool: STAGE_SHOT_TOOL, file: `${params.shotId}.mp4`, sha256: sha256(bytes), bytes: bytes.length,
           // Who played and from which files, as they were asked for; the report below says what each did.
           staged: kept,

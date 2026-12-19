@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findChrome } from "@av/strudel";
@@ -94,6 +94,31 @@ describe("music tools", () => {
     }
     expect((await run("pva_music_check", { ...where, path: "music/none.strudel" })).content[0].text).toContain("no-such-piece");
     expect(existsSync(join(src(), "assets"))).toBe(false);
+  });
+
+  it.skipIf(!chrome)("writes no file of a render through a link out of the workspace, default output included (#280)", { timeout: 120_000 }, async () => {
+    const run = tools();
+    const outside = mkdtempSync(join(tmpdir(), "music-outside-"));
+    try {
+      // The default output's folder is a link out.
+      mkdirSync(join(src(), "assets"), { recursive: true });
+      symlinkSync(outside, join(src(), "assets", "sounds"), "dir");
+      const refused = await run("pva_music_render", { ...where, path: "music/sigla.strudel", cycles: 1 });
+      expect(refused.isError, refused.content[0].text).toBe(true);
+      expect(refused.content[0].text).toMatch(/symbolic link/);
+      expect(readdirSync(outside)).toEqual([]);
+      rmSync(join(src(), "assets", "sounds"));
+
+      // The output is given and inside; its temporary file is a link out.
+      mkdirSync(join(src(), "assets", "sounds"));
+      symlinkSync(join(outside, "b.wav"), join(src(), "assets", "sounds", "b.wav.tmp"));
+      const tmp = await run("pva_music_render", { ...where, path: "music/sigla.strudel", cycles: 1, output: "assets/sounds/b.wav" });
+      expect(tmp.isError, tmp.content[0].text).toBe(true);
+      expect(readdirSync(outside)).toEqual([]);
+      expect(existsSync(join(src(), "assets", "sounds", "b.wav"))).toBe(false);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it.skipIf(!chrome)("checks, renders with stems and lists a piece", { timeout: 180_000 }, async () => {

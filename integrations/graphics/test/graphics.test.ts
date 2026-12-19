@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { checkIntegration, type Unit, type UnitTool, type UnitToolCall } from "@av/integration";
@@ -33,12 +33,22 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** A call in a unit the test hands the tool; `read` counts how often the tool asked for it. */
-const callIn = (unit: () => Unit, read = { count: 0 }): UnitToolCall => ({
-  // The tool uses no service: the fakes are there because every unit call holds them.
-  toolCallId: "call", signal: undefined, onUpdate: undefined, services: fakeUnitCall({ dir: root, label: "unused" }).services,
-  get unit() { read.count += 1; return unit(); },
-});
+/**
+ * A call in a unit the test hands the tool; `read` counts how often the tool asked for it.
+ * Its services are the fakes' for that same unit, resolved when first used, as the studio's are:
+ * they were bound to another folder, which hid where the tool wrote (#280).
+ */
+const callIn = (unit: () => Unit, read = { count: 0 }): UnitToolCall => {
+  const fake = () => fakeUnitCall(unit()).services;
+  return {
+    toolCallId: "call", signal: undefined, onUpdate: undefined,
+    services: {
+      ...fakeUnitCall({ dir: root, label: "unused" }).services,
+      paths: { inside: (relative: string) => fake().paths.inside(relative), read: (relative: string) => fake().paths.read(relative) },
+    },
+    get unit() { read.count += 1; return unit(); },
+  };
+};
 const inUnit = () => callIn(() => ({ dir: join(root, "unit"), label: "c/s/e" }));
 const tool = graphics.tools.find((t) => t.name === "pva_render_graphics") as UnitTool;
 
@@ -68,6 +78,17 @@ describe("the graphics integration", () => {
     assert.equal(existsSync(pwned), false, "a command in the text ran");
     assert.equal(result.isError, undefined);
     assert.equal(readFileSync(join(root, "text"), "utf-8"), text);
+  });
+
+  it("draws nothing outside the unit through a linked output folder (#280)", { skip: !posix }, async () => {
+    const outside = join(root, "outside");
+    mkdirSync(outside);
+    mkdirSync(join(root, "unit", "artifacts"), { recursive: true });
+    symlinkSync(outside, join(root, "unit", "artifacts", "graphics"), "dir");
+    const result = await tool.execute({ contentKind: "title-card", text: "t" }, inUnit());
+    assert.equal(result.isError, true);
+    assert.match(JSON.stringify(result.content), /symbolic link/);
+    assert.deepEqual(readdirSync(outside), []);
   });
 
   it("says a unit it cannot resolve as a failed result", async () => {

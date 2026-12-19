@@ -45,7 +45,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { paidCall, providerCost } from "./spend.js";
 
@@ -220,15 +220,19 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
 
       // The photo: in the episode, or in a channel source.
       let imageFull: string;
+      /** The unit the photograph is checked in: what it is read against before it is sent. */
+      let imageUnit: string;
       if (params.imageSource !== undefined) {
         const source = workspaceOf(LIBRARY_ROOT, { channel: params.channel, source: params.imageSource });
         const guard = await guardWorkspacePath(LIBRARY_ROOT, source, params.imagePath);
         if (!guard.allowed) throw new Error(guard.reason ?? `Image path rejected: ${params.imagePath}`);
-        imageFull = join(source.dir, params.imagePath);
+        imageFull = guard.resolved!;
+        imageUnit = source.dir;
       } else {
         const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.imagePath);
         if (!guard.allowed) throw new Error(guard.reason ?? `Image path rejected: ${params.imagePath}`);
-        imageFull = join(dir, params.imagePath);
+        imageFull = guard.resolved!;
+        imageUnit = dir;
       }
       // The consent record is read from where the photograph is: beside the looks it allows.
       if (typeof params.likenessConsentPath !== "string" || !params.likenessConsentPath.trim()) {
@@ -239,11 +243,11 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         const source = workspaceOf(LIBRARY_ROOT, { channel: params.channel, source: params.imageSource });
         const guard = await guardWorkspacePath(LIBRARY_ROOT, source, params.likenessConsentPath);
         if (!guard.allowed) throw new Error(guard.reason ?? `Consent path rejected: ${params.likenessConsentPath}`);
-        consentFull = join(source.dir, params.likenessConsentPath);
+        consentFull = guard.resolved!;
       } else {
         const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.likenessConsentPath);
         if (!guard.allowed) throw new Error(guard.reason ?? `Consent path rejected: ${params.likenessConsentPath}`);
-        consentFull = join(dir, params.likenessConsentPath);
+        consentFull = guard.resolved!;
       }
       if (!existsSync(consentFull) || !statSync(consentFull).isFile()) {
         throw new Error(`there is no consent record ${params.likenessConsentPath}: the operator writes one for this photograph before it is made to speak`);
@@ -255,14 +259,15 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
 
       const audioGuard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.audioPath);
       if (!audioGuard.allowed) throw new Error(audioGuard.reason ?? `Audio path rejected: ${params.audioPath}`);
-      const audioFull = join(dir, params.audioPath);
+      const audioFull = audioGuard.resolved!;
       if (!existsSync(audioFull) || !statSync(audioFull).isFile()) throw new Error(`Audio not found: ${params.audioPath}`);
       const audioType = AUDIO_TYPES[extname(audioFull).toLowerCase()];
       if (!audioType) throw new Error(`Unsupported audio type: ${extname(audioFull) || "no extension"} (wav, mp3 or m4a)`);
 
-      const videoDir = join(dir, "assets", "video");
-      const outputPath = join(videoDir, `${params.shotId}.mp4`);
-      const provenancePath = join(videoDir, `${params.shotId}.provenance.json`);
+      // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
+      const videoDir = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "video"));
+      const outputPath = await writePlace(LIBRARY_ROOT, dir, join(videoDir, `${params.shotId}.mp4`));
+      const provenancePath = await writePlace(LIBRARY_ROOT, dir, join(videoDir, `${params.shotId}.provenance.json`));
       // Before anything is spent: a name already taken is a mistake more often than a retake.
       if (existsSync(outputPath) && !params.overwrite) {
         throw new Error(`assets/video/${params.shotId}.mp4 already exists: pick another shotId, or pass overwrite: true`);
@@ -284,8 +289,9 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       const config = await resolveConfig();
       if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
 
-      const imageBytes = readFileSync(imageFull);
-      const audioBytes = readFileSync(audioFull);
+      // Sent to the provider: read as checked (#280).
+      const imageBytes = await readCheckedFile(imageUnit, imageFull);
+      const audioBytes = await readCheckedFile(dir, audioFull);
       const imageSha256 = createHash("sha256").update(imageBytes).digest("hex");
       const audioSha256 = createHash("sha256").update(audioBytes).digest("hex");
       // Before anything is uploaded: whose face this is, and what allows making it speak.
@@ -370,8 +376,8 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       if (!download.ok) throw new Error(`Failed to download the avatar clip (fal request ${result.providerRequestId}): HTTP ${download.status}`);
       const data = Buffer.from(await download.arrayBuffer());
 
-      mkdirSync(videoDir, { recursive: true });
-      writeFileSync(outputPath, data);
+      mkdirSync(await writePlace(LIBRARY_ROOT, dir, videoDir), { recursive: true });
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, outputPath), data);
       const provenance = {
         version: 1,
         provider: "fal.ai",
@@ -399,7 +405,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         outputSha256: createHash("sha256").update(data).digest("hex"),
         completedAt: result.completedAt.toISOString(),
       };
-      writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify(provenance, null, 2)}\n`);
 
       return {
         content: [{

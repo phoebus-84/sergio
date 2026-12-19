@@ -32,7 +32,13 @@ harness); it leaves both as they are. Of step 1, this exists:
   and the cost the provider reports to the ledger's micros. A budget's
   refusal reaches the person in the ledger's words. `paths.inside(relative)`
   is the unit's guard (`guardWorkspacePath`, for an episode the same two
-  checks as `guardEpisodePath`), in its own words. `keys.get(name)` gives
+  checks as `guardEpisodePath`), in its own words; it decides on the path's
+  real place and gives that place back, and `paths.read(relative)` reads
+  the file with `readCheckedFile`, so that what is sent is what was checked
+  (#280: on Linux by the kernel's place of the open file; on macOS and
+  Windows by path and inode, which leaves the race open: a link swapped in
+  and back during the read gets an outside file through). An integration is to guard every file it writes with
+  `paths.inside`, right before it writes it. `keys.get(name)` gives
   the value of a key the description declared, from the environment; from
   the studio's `.env` only for the names `config.ts` already reads there
   (the contracts' `ENV_FILE_KEY_NAMES`), because the gateway reads that file

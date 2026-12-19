@@ -43,7 +43,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { paidCall, providerCost } from "./spend.js";
 import { FACINGS, turnToFaceZ, type Facing } from "./glb.js";
 import { describeRigExam, examineRig, type RigExam } from "./rig-exam.js";
@@ -191,9 +191,10 @@ export function registerRigTools(pi: ExtensionAPI): void {
 
       const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.modelPath);
       if (!guard.allowed) throw new Error(guard.reason ?? `Model path rejected: ${params.modelPath}`);
-      const modelFull = join(dir, params.modelPath);
+      const modelFull = guard.resolved!;
       if (!existsSync(modelFull) || !statSync(modelFull).isFile()) throw new Error(`Model not found: ${params.modelPath}`);
-      const sourceBytes = readFileSync(modelFull);
+      // Sent to the provider: read as checked (#280).
+      const sourceBytes = await readCheckedFile(dir, modelFull);
       const kind = modelExtension(sourceBytes);
       if (!kind) throw new Error(`${params.modelPath} is neither a binary glTF nor a binary FBX`);
 
@@ -202,7 +203,9 @@ export function registerRigTools(pi: ExtensionAPI): void {
       if (resolve(modelFull).startsWith(resolve(modelDir) + "/") && basename(modelFull).startsWith(`${params.rigId}.`)) {
         throw new Error(`rigId "${params.rigId}" is the name of the model it is made from: give the rig its own name`);
       }
-      const provenancePath = join(modelDir, `${params.rigId}.provenance.json`);
+      // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
+      await writePlace(LIBRARY_ROOT, dir, modelDir);
+      const provenancePath = await writePlace(LIBRARY_ROOT, dir, join(modelDir, `${params.rigId}.provenance.json`));
       if (existsSync(provenancePath) && !params.overwrite) {
         throw new Error(`assets/models/${params.rigId} already exists: pick another rigId, or pass overwrite: true`);
       }
@@ -251,7 +254,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
       if (params.imagePath !== undefined) {
         const imageGuard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.imagePath);
         if (!imageGuard.allowed) throw new Error(imageGuard.reason ?? `Image path rejected: ${params.imagePath}`);
-        imageFull = join(dir, params.imagePath);
+        imageFull = imageGuard.resolved!;
         if (!existsSync(imageFull) || !statSync(imageFull).isFile()) throw new Error(`Image not found: ${params.imagePath}`);
         if (!IMAGE_TYPES[extname(imageFull).toLowerCase()]) throw new Error(`Unsupported image type: ${extname(imageFull) || "no extension"} (png, jpg or webp)`);
       }
@@ -317,7 +320,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
               // The uploads are free and come first: if they fail, nothing was rigged.
               const modelUrl = await client.uploadFile({ bytes: sendBytes, fileName: `model${sendKind}`, contentType: MODEL_TYPES[sendKind]! }, signal);
               const imageUrl = imageFull
-                ? await client.uploadFile({ bytes: readFileSync(imageFull), fileName: `image${extname(imageFull).toLowerCase()}`, contentType: IMAGE_TYPES[extname(imageFull).toLowerCase()]! }, signal)
+                ? await client.uploadFile({ bytes: await readCheckedFile(dir, imageFull), fileName: `image${extname(imageFull).toLowerCase()}`, contentType: IMAGE_TYPES[extname(imageFull).toLowerCase()]! }, signal)
                 : undefined;
               spend.sending();
               const rigged = await client.submitAndWait({
@@ -352,12 +355,12 @@ export function registerRigTools(pi: ExtensionAPI): void {
       const rigKind = modelExtension(rigBytes) ?? ([".glb", ".fbx"].includes(extname(rigOutput.fileName ?? "").toLowerCase()) ? extname(rigOutput.fileName!).toLowerCase() : ".glb");
       const rigFile = `${params.rigId}${rigKind}`;
 
-      mkdirSync(modelDir, { recursive: true });
+      mkdirSync(await writePlace(LIBRARY_ROOT, dir, modelDir), { recursive: true });
       // A second attempt may come back with other files: what the name held before goes.
       for (const entry of readdirSync(modelDir)) {
         if (entry.startsWith(`${params.rigId}.`)) rmSync(join(modelDir, entry), { force: true });
       }
-      writeFileSync(join(modelDir, rigFile), rigBytes);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, rigFile)), rigBytes);
       const files: { role: string; file: string; sha256: string; bytes: number }[] = [
         { role: "rig", file: rigFile, sha256: createHash("sha256").update(rigBytes).digest("hex"), bytes: rigBytes.length },
       ];
@@ -376,7 +379,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
             : output.role === "rig-fbx" ? `${params.rigId}.fbx`
             : null;
           if (!file || file === rigFile) continue;
-          writeFileSync(join(modelDir, file), bytes);
+          writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, file)), bytes);
           files.push({ role: output.role, file, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length });
           if (clip) clips.push({ name: clip, file, exam: examineRig(bytes) });
         } catch {
@@ -410,7 +413,7 @@ export function registerRigTools(pi: ExtensionAPI): void {
         clips: clips.map((clip) => ({ name: clip.name, file: clip.file, clips: clip.exam.clips, findings: clip.exam.findings })),
         completedAt: result.completedAt.toISOString(),
       };
-      writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify(provenance, null, 2)}\n`);
 
       const clipLines = clips.map((clip) => {
         const inside = clip.exam.clips.find((one) => !one.still) ?? clip.exam.clips[0];

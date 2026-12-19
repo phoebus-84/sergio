@@ -64,7 +64,7 @@ import { ATLAS_ENV_KEYS, readEnv } from "./config.js";
 import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js";
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
-import { guardPath } from "./trust-guards.js";
+import { guardPath, readCheckedFile, writePlace, writePlaceSync } from "./trust-guards.js";
 
 export const LOCATION_SET_TOOL = "pva_location_set";
 export const LOCATION_VIEWS_TOOL = "pva_location_views";
@@ -209,6 +209,7 @@ interface PendingJob {
 }
 
 interface SetPlace {
+  libraryRoot: string;
   filmDir: string;
   /** Absolute. */
   dir: string;
@@ -223,10 +224,13 @@ function setPlace(libraryRoot: string, film: string, location: string, set: stri
   if (projectKind(libraryRoot, film) !== "film") throw new Error(`${film} is not a film: a location's set belongs to a film (library/${film}/film.yaml). Create one with pva_create_film`);
   const filmDir = channelPath(libraryRoot, film);
   const shown = `locations/${location}/sets/${set}`;
-  return { filmDir, dir: join(filmDir, shown), shown };
+  return { libraryRoot, filmDir, dir: join(filmDir, shown), shown };
 }
 
-const recordPath = (place: SetPlace) => join(place.dir, "set.json");
+/** A file of the set's film, its links resolved: refused when it leaves the film or the library. */
+const inFilm = (place: SetPlace, target: string) => writePlaceSync(place.libraryRoot, place.filmDir, target);
+
+const recordPath = (place: SetPlace) => inFilm(place, join(place.dir, "set.json"));
 
 function readRecord(place: SetPlace): LocationSetRecord | null {
   if (!existsSync(recordPath(place))) return null;
@@ -252,7 +256,7 @@ function updateRecord(place: SetPlace, started: LocationSetRecord, change: (reco
   writeRecord(place, record);
   return record;
 }
-const jobPath = (place: SetPlace, step: string) => join(place.dir, "jobs", `${step}.json`);
+const jobPath = (place: SetPlace, step: string) => inFilm(place, join(place.dir, "jobs", `${step}.json`));
 
 /** A job that is over, one way or another: its note goes, and the folder with the last of them. */
 function forgetJob(place: SetPlace, step: string): void {
@@ -341,7 +345,10 @@ interface StepDone {
  * asked for by name (pva_location_sets { cancel }).
  */
 async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
+  // Where the job's note, how it was made and the record go is known now: a link out of the film is refused before anything is reserved.
   const pending = jobPath(ctx.place, step.step);
+  inFilm(ctx.place, join(ctx.place.dir, "provenance"));
+  recordPath(ctx.place);
   const target = { libraryRoot: ctx.libraryRoot, channel: ctx.film, series: SELF, episode: SELF };
   const collected = () => forgetJob(ctx.place, step.step);
   const wait = { maxWaitMs: ctx.settings.maxWaitMinutes * 60_000, ...(ctx.signal ? { signal: ctx.signal } : {}) };
@@ -401,8 +408,8 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
             idempotencyKey: `sergio-${sha256(`${ctx.film}/${ctx.place.shown}/${step.step}/${asked}`).slice(0, 40)}`,
             onSubmitted: (operation) => {
               accepted = true;
-              mkdirSync(join(ctx.place.dir, "jobs"), { recursive: true });
-              writeFileSync(pending, json({ step: step.step, task: step.task, operationId: operation.id, asked, reserveId: spend.reserveId, submittedAt: new Date().toISOString(), price: step.price, request } satisfies PendingJob));
+              mkdirSync(inFilm(ctx.place, join(ctx.place.dir, "jobs")), { recursive: true });
+              writeFileSync(jobPath(ctx.place, step.step), json({ step: step.step, task: step.task, operationId: operation.id, asked, reserveId: spend.reserveId, submittedAt: new Date().toISOString(), price: step.price, request } satisfies PendingJob));
             },
           });
           // An operation does not say what it was charged: the price it was asked at stands.
@@ -436,9 +443,9 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
 
 /** Keep how a step was made, beside what it made. */
 function keepProvenance(ctx: StepContext, step: Step, done: StepDone, tool: string): StepRecord {
-  const dir = join(ctx.place.dir, "provenance");
+  const dir = inFilm(ctx.place, join(ctx.place.dir, "provenance"));
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${done.run.operation.id}.json`), json({
+  writeFileSync(inFilm(ctx.place, join(dir, `${done.run.operation.id}.json`)), json({
     tool, film: ctx.film, set: ctx.place.shown, step: step.step, capability: step.capability,
     ...provenanceOf(done.run, done.request, step.price),
     ...(done.resumed ? { resumed: true } : {}),
@@ -563,8 +570,8 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
   async function keep(ctx: StepContext, asset: TaskAsset, directory: string, stem: string, extension: string): Promise<FileRecord> {
     const bytes = await ctx.client().download({ ...(asset.assetId ? { assetId: asset.assetId } : {}), ...(asset.url ? { url: asset.url } : {}) }, ctx.signal);
     const named = pictureExtension(bytes) ?? extension;
-    mkdirSync(directory, { recursive: true });
-    writeFileSync(join(directory, `${stem}${named}`), bytes);
+    mkdirSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, directory), { recursive: true });
+    writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(directory, `${stem}${named}`)), bytes);
     return { file: `${stem}${named}`, sha256: sha256(bytes), bytes: bytes.byteLength };
   }
 
@@ -604,17 +611,18 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       if (params.refinePoses && params.pictures.length < 2) throw new Error("refinePoses adjusts cameras against each other: it needs two or more pictures");
       const [width, height] = gridOf(size);
 
-      const pictures: (LocationSetRecord["pictures"][number] & { full: string; type: string })[] = [];
+      const pictures: (LocationSetRecord["pictures"][number] & { full: string; type: string; data: Buffer })[] = [];
       for (const relative of params.pictures) {
         const guard = await guardPath(ctx.place.filmDir, relative);
         if (!guard.allowed) throw new Error(guard.reason ?? `Picture path rejected: ${relative}`);
-        const full = join(ctx.place.filmDir, relative);
+        const full = guard.resolved!;
         if (!existsSync(full) || !statSync(full).isFile()) throw new Error(`Picture not found in the film: ${relative}`);
         const type = PICTURE_TYPES[extname(full).toLowerCase()];
         if (!type) throw new Error(`Unsupported picture type: ${relative} (png, jpg or webp)`);
-        const bytes = readFileSync(full);
+        // Sent to the provider, and hashed: read once, as checked (#280).
+        const bytes = await readCheckedFile(ctx.place.filmDir, full);
         const measured = pictureSize(bytes);
-        pictures.push({ file: relative, sha256: sha256(bytes), bytes: bytes.length, ...(measured ?? {}), full, type });
+        pictures.push({ file: relative, sha256: sha256(bytes), bytes: bytes.length, ...(measured ?? {}), full, type, data: bytes });
       }
       if (existing && (existing.size !== size || JSON.stringify(existing.pictures.map((p) => p.sha256)) !== JSON.stringify(pictures.map((p) => p.sha256)))) {
         throw new Error(`${ctx.place.shown} was started at ${existing.size} with other pictures (${existing.pictures.map((p) => p.file).join(", ")}): give those again to go on, or start another set`);
@@ -624,7 +632,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
 
       const record: LocationSetRecord = existing ?? {
         version: 1, film: params.film, location: params.location, set: params.set, provider: ATLAS_PROVIDER, createdAt: new Date().toISOString(), size,
-        pictures: pictures.map(({ full: _full, type: _type, ...kept }) => kept), views: {}, splats: {}, meshes: {},
+        pictures: pictures.map(({ full: _full, type: _type, data: _data, ...kept }) => kept), views: {}, splats: {}, meshes: {},
       };
 
       const step: Step = {
@@ -633,13 +641,13 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
         asked: { pictures: pictures.map((picture) => picture.sha256), size, refinePoses: params.refinePoses ?? false },
         prepare: async (client) => {
           // The set begins here: once the step is reserved, and before anything is sent, so a job taken up later finds what it was for.
-          mkdirSync(ctx.place.dir, { recursive: true });
+          mkdirSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, ctx.place.dir), { recursive: true });
           writeRecord(ctx.place, record);
-          writeFileSync(join(ctx.place.dir, "licence.json"), json(licenceOf(ctx.settings)));
+          writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(ctx.place.dir, "licence.json")), json(licenceOf(ctx.settings)));
           const assets = [];
           for (const [index, picture] of pictures.entries()) {
             ctx.say(`Uploading ${picture.file} (${index + 1}/${pictures.length})…`);
-            assets.push(await client.uploadFile({ bytes: readFileSync(picture.full), fileName: `picture-${String(index + 1).padStart(3, "0")}${extname(picture.full).toLowerCase()}`, contentType: picture.type }, signal));
+            assets.push(await client.uploadFile({ bytes: picture.data, fileName: `picture-${String(index + 1).padStart(3, "0")}${extname(picture.full).toLowerCase()}`, contentType: picture.type }, signal));
           }
           // On one grid from the start: one picture, or pictures from one spot, come back on another unless it is asked for, and a splat would refuse them.
           return images2PosedRGBDBody({ images: assets, targetResolution: [width, height], ...(params.refinePoses ? { refinePoses: true } : {}) });
@@ -648,7 +656,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const done = await paidStep(ctx, step);
       const frames = readPosedFrames(done.run.operation.response);
       framesFor(frames, "what Atlas returned");
-      writeFileSync(join(ctx.place.dir, "posed.json"), json({ operationId: done.run.operation.id, frames }));
+      writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(ctx.place.dir, "posed.json")), json({ operationId: done.run.operation.id, frames }));
       // The depth and confidence maps: kept, so the set does not live only in the project at World Labs.
       const kept: string[] = [];
       for (const [index, frame] of frames.entries()) {
@@ -800,7 +808,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const stills: FileRecord[] = [];
       for (const [index, frame] of generated.entries()) stills.push(await keep(ctx, frame.imageAsset, viewsDir, String(index + 1).padStart(6, "0"), ".jpg"));
       const promptUsed = done.run.operation.response?.["promptUsed"];
-      writeFileSync(join(viewsDir, "views.json"), json({
+      writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(viewsDir, "views.json")), json({
         viewsId: params.viewsId, operationId: done.run.operation.id, path: kind, described, width, height, depth: withDepth,
         ...(typeof promptUsed === "string" ? { promptUsed } : {}),
         cameras: targets.map(wireCamera), stills,
@@ -972,7 +980,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const bytes = await ctx.client().download({ ...(mesh.assetId ? { assetId: mesh.assetId } : {}), ...(mesh.url ? { url: mesh.url } : {}) }, signal);
       const holds = summarizeModel(bytes);
       if (holds.format !== "glb") throw new Error(`what Atlas returned for ${done.run.operation.id} is not a binary glTF: it was paid for and is not kept as a set's mesh; read ${ctx.place.shown}/provenance/`);
-      writeFileSync(join(ctx.place.dir, `${meshId}.glb`), bytes);
+      writeFileSync(await writePlace(ctx.libraryRoot, ctx.place.filmDir, join(ctx.place.dir, `${meshId}.glb`)), bytes);
       const posedAt = existsSync(join(ctx.place.dir, "posed.json"))
         ? readFrames<PosedResult>(ctx.place, "posed.json").map((frame) => frame.camera?.extrinsics?.position ?? [])
         : [];

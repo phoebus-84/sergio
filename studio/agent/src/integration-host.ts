@@ -16,8 +16,9 @@
 // The services are the studio's own modules, bound to the call: money is
 // spend.ts's paidCall on the unit's ledger (the integration speaks in amounts,
 // converted to the ledger's micros here), a path is guarded inside the unit
-// by trust-guards' guard, and a key is read as config.ts reads it, by a name
-// the integration declared. Nothing is reimplemented here.
+// by trust-guards' guard, on its real place, and read with its
+// readCheckedFile, and a key is read as config.ts reads it, by a name the
+// integration declared. Nothing is reimplemented here.
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -31,6 +32,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { EPISODE_PARAMS, WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type Workspace, type WorkspaceParams } from "./workspace-target.js";
 import { paidCall, providerCost } from "./spend.js";
+import { readCheckedFile } from "./trust-guards.js";
 import { readEnv } from "./config.js";
 import { INTEGRATIONS } from "./integrations.generated.js";
 
@@ -88,14 +90,22 @@ export function moneyService(libraryRoot: string, workspace: () => Workspace, to
   };
 }
 
-/** Paths inside the unit: the studio's guard, in its own words. */
+/**
+ * Paths inside the unit: the studio's guard, in its own words, on the path's
+ * real place (#280). `inside` gives the place checked, not the path as asked;
+ * `read` reads it with readCheckedFile, so a link swapped in after the check
+ * is refused.
+ */
 export function pathService(libraryRoot: string, workspace: () => Workspace): PathService {
+  const inside = async (relative: string): Promise<string> => {
+    const guard = await guardWorkspacePath(libraryRoot, workspace(), relative);
+    if (!guard.allowed || !guard.resolved) throw new Error(guard.reason ?? `Path rejected: ${relative}`);
+    return guard.resolved;
+  };
   return {
-    async inside(relative: string): Promise<string> {
-      const ws = workspace();
-      const guard = await guardWorkspacePath(libraryRoot, ws, relative);
-      if (!guard.allowed) throw new Error(guard.reason ?? `Path rejected: ${relative}`);
-      return join(ws.dir, relative);
+    inside,
+    async read(relative: string): Promise<Buffer> {
+      return readCheckedFile(workspace().dir, await inside(relative));
     },
   };
 }

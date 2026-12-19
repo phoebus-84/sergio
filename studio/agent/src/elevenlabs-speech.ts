@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { ELEVENLABS_PROFILES, ElevenLabsError, speechSynthesisUsd, synthesizeSpeech } from "@av/elevenlabs";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { paidCall, type PaidCallTarget } from "./spend.js";
+import { writePlace } from "./trust-guards.js";
 
 export const ELEVENLABS_PROVIDER = "elevenlabs";
 export const ELEVENLABS_SPEECH_PROFILE = "elevenlabs-speech-synthesis";
@@ -63,6 +64,10 @@ export interface ElevenLabsSpeechResult {
 
 export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Promise<ElevenLabsSpeechResult> {
   const estimatedCostUsd = speechSynthesisUsd(r.text.length);
+  // Placed before anything is spent, and again at each write: a name linked out of the workspace is refused for free.
+  const narrationDir = await writePlace(r.dir, r.dir, join(r.dir, "artifacts", "narration"));
+  const audioPath = await writePlace(r.dir, r.dir, join(narrationDir, `${r.sceneId}.wav`));
+  const receiptPath = await writePlace(r.dir, r.dir, join(narrationDir, `${r.sceneId}.synthesis.json`));
   const speech = await paidCall(
     r.target,
     {
@@ -94,11 +99,8 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
     },
   );
 
-  const narrationDir = join(r.dir, "artifacts", "narration");
-  const audioPath = join(narrationDir, `${r.sceneId}.wav`);
-  const receiptPath = join(narrationDir, `${r.sceneId}.synthesis.json`);
-  mkdirSync(narrationDir, { recursive: true });
-  writeFileSync(audioPath, speech.wav);
+  mkdirSync(await writePlace(r.dir, r.dir, narrationDir), { recursive: true });
+  writeFileSync(await writePlace(r.dir, r.dir, audioPath), speech.wav);
   const durationSeconds = Math.round(speech.durationSeconds * 1000) / 1000;
   const receipt = {
     provider: ELEVENLABS_PROVIDER,
@@ -119,6 +121,6 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
     words: speech.words.map((w) => ({ text: w.text, start: Math.round(w.start * 1000) / 1000, end: Math.round(w.end * 1000) / 1000 })),
     createdAt: new Date().toISOString(),
   };
-  writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+  writeFileSync(await writePlace(r.dir, r.dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
   return { audioPath, receiptPath, durationSeconds, wordCount: speech.words.length, estimatedCostUsd, receipt };
 }

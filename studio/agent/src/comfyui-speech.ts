@@ -54,6 +54,7 @@ import {
 } from "@av/comfyui-speech";
 import { DEFAULT_COMFYUI_HOST, DEFAULT_COMFYUI_PORT, findMachine, machinesWith, reachService, withLock, type Machine } from "@av/machines";
 import { gpuLockOf, machineDeps, MACHINES_RELATIVE, studioMachines } from "./machines.js";
+import { writePlace } from "./trust-guards.js";
 
 export const COMFYUI_PROVIDER = "comfyui-qwen";
 export const COMFYUI_URL_ENV = "AVG_COMFYUI_URL";
@@ -439,11 +440,11 @@ export async function synthesizeWithComfyUi(r: ComfyUiSpeechRequest): Promise<Co
   const narrationDir = join(r.dir, "artifacts", "narration");
   const audioPath = join(narrationDir, `${r.sceneId}.wav`);
   const receiptPath = join(narrationDir, `${r.sceneId}.synthesis.json`);
-  mkdirSync(narrationDir, { recursive: true });
-  writeFileSync(audioPath, wav);
+  mkdirSync(await writePlace(r.libraryRoot, r.dir, narrationDir), { recursive: true });
+  writeFileSync(await writePlace(r.libraryRoot, r.dir, audioPath), wav);
   // The separated voice the model learned from, kept to be listened to: a bad separation explains a bad clone.
   const cleanedName = `${r.sceneId}.cleaned-reference.flac`;
-  if (speech.cleanedReference) writeFileSync(join(narrationDir, cleanedName), speech.cleanedReference.audio);
+  if (speech.cleanedReference) writeFileSync(await writePlace(r.libraryRoot, r.dir, join(narrationDir, cleanedName)), speech.cleanedReference.audio);
 
   const sampling = {
     ...(r.temperature !== undefined ? { temperature: r.temperature } : {}),
@@ -497,7 +498,7 @@ export async function synthesizeWithComfyUi(r: ComfyUiSpeechRequest): Promise<Co
     estimatedCost: { amount: 0, currency: "USD" },
     createdAt: new Date().toISOString(),
   };
-  writeFileSync(receiptPath, `${JSON.stringify(receipt, null, 2)}\n`);
+  writeFileSync(await writePlace(r.libraryRoot, r.dir, receiptPath), `${JSON.stringify(receipt, null, 2)}\n`);
   return {
     audioPath,
     receiptPath,
@@ -540,8 +541,8 @@ export async function cleanVoiceWithComfyUi(r: ComfyUiCleanRequest): Promise<{ r
     }), r.signal);
   const wav = await flacToWav(cleaned.audio, false, r.signal);
   r.signal?.throwIfAborted();
-  mkdirSync(dirname(r.output.absolutePath), { recursive: true });
-  writeFileSync(r.output.absolutePath, wav);
+  mkdirSync(await writePlace(r.libraryRoot, r.libraryRoot, dirname(r.output.absolutePath)), { recursive: true });
+  writeFileSync(await writePlace(r.libraryRoot, r.libraryRoot, r.output.absolutePath), wav);
   const durationSeconds = Math.round(wavSeconds(wav) * 1000) / 1000;
   const recordPath = `${r.output.absolutePath}.clean.json`;
   const record = {
@@ -560,6 +561,6 @@ export async function cleanVoiceWithComfyUi(r: ComfyUiCleanRequest): Promise<{ r
     estimatedCost: { amount: 0, currency: "USD" },
     createdAt: new Date().toISOString(),
   };
-  writeFileSync(recordPath, `${JSON.stringify(record, null, 2)}\n`);
+  writeFileSync(await writePlace(r.libraryRoot, r.libraryRoot, recordPath), `${JSON.stringify(record, null, 2)}\n`);
   return { recordPath, durationSeconds, elapsedSeconds: cleaned.elapsedSeconds, record };
 }

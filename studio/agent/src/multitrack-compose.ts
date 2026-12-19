@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import * as path from "node:path";
+import { writePlace } from "./trust-guards.js";
 
 export interface AudioCue {
   id: string;
@@ -143,14 +144,15 @@ export async function composeMultitrackVideo(options: {
     .digest("hex")
     .slice(0, 8);
   const renderId = `${label}-${Date.now()}-${digest}`;
-  const outputDir = path.join(episodeDir, "output");
-  const outputPath = path.join(outputDir, `${renderId}.mp4`);
+  // Every file it writes is guarded as a file path of the episode (#280).
+  const outputDir = await writePlace(episodeDir, episodeDir, path.join(episodeDir, "output"));
+  const outputPath = await writePlace(episodeDir, episodeDir, path.join(outputDir, `${renderId}.mp4`));
   const reportPath = path.join(outputDir, `${renderId}.report.json`);
   await mkdir(outputDir, { recursive: true });
 
   const sourceMedia = await probe(videoPath, options.signal);
-  const mixPath = path.join(outputDir, `.${renderId}.mix.wav`);
-  const normalizedPath = path.join(outputDir, `.${renderId}.normalized.wav`);
+  const mixPath = await writePlace(episodeDir, episodeDir, path.join(outputDir, `.${renderId}.mix.wav`));
+  const normalizedPath = await writePlace(episodeDir, episodeDir, path.join(outputDir, `.${renderId}.normalized.wav`));
   const mixArgs = ["-y"];
   if (audioCues.length === 0) {
     mixArgs.push(
@@ -239,8 +241,8 @@ export async function composeMultitrackVideo(options: {
     },
     createdAt: new Date().toISOString(),
   };
-  await writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf-8");
-  await writeFile(path.join(outputDir, "current.json"), `${JSON.stringify({ renderId, path: `${renderId}.mp4` }, null, 2)}\n`, "utf-8");
+  await writeFile(await writePlace(episodeDir, episodeDir, reportPath), `${JSON.stringify(report, null, 2)}\n`, "utf-8");
+  await writeFile(await writePlace(episodeDir, episodeDir, path.join(outputDir, "current.json")), `${JSON.stringify({ renderId, path: `${renderId}.mp4` }, null, 2)}\n`, "utf-8");
 
   return {
     renderId,

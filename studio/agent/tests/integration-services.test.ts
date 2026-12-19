@@ -6,10 +6,11 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Integration, PaidOutcome, Spend, UnitServices, UnitToolCall } from "@av/integration";
+import { fakeUnitCall } from "@av/integration/testing";
 import type { Money, SpendCall } from "@studio/contracts/src/budget.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { callFor, registerIntegrations } from "../src/integration-host.js";
@@ -134,6 +135,40 @@ describe("services.paths", () => {
   });
 });
 
+describe("services.paths and the fake's, in step", () => {
+  let elsewhere: string;
+  beforeEach(() => {
+    elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "pva-elsewhere-")));
+    writeFileSync(join(elsewhere, "secret.png"), "outside");
+    symlinkSync(join(elsewhere, "secret.png"), join(dir, "assets", "crops", "link.png"));
+    symlinkSync(elsewhere, join(dir, "assets", "away"), "dir");
+    symlinkSync(join(dir, "assets", "crops", "fuoco.png"), join(dir, "assets", "crops", "same.png"));
+  });
+  afterEach(() => rmSync(elsewhere, { recursive: true, force: true }));
+
+  it("refuse the same paths, a link that leaves the unit among them, and give the same real place for the rest", async () => {
+    const host = unitCall().services.paths;
+    const fake = fakeUnitCall({ dir, label: "u" }).services.paths;
+    for (const refused of ["../x.png", "/etc/passwd", "a/../../x", "", "assets/crops/link.png", "assets/away/secret.png", "assets/away/new.png"]) {
+      await expect(host.inside(refused), refused).rejects.toThrow();
+      await expect(fake.inside(refused), refused).rejects.toThrow();
+    }
+    for (const [allowed, real] of [
+      ["assets/crops/fuoco.png", join(dir, "assets", "crops", "fuoco.png")],
+      ["assets/crops/same.png", join(dir, "assets", "crops", "fuoco.png")],
+      ["assets/video/new.mp4", join(dir, "assets", "video", "new.mp4")],
+    ] as const) {
+      expect(await host.inside(allowed), allowed).toBe(real);
+      expect(await fake.inside(allowed), allowed).toBe(real);
+    }
+    await expect(host.inside("assets/crops/link.png")).rejects.toThrow(/symbolic link/);
+    expect((await host.read("assets/crops/same.png")).toString()).toBe("png");
+    expect((await fake.read("assets/crops/same.png")).toString()).toBe("png");
+    await expect(host.read("assets/crops/link.png")).rejects.toThrow(/symbolic link/);
+    await expect(fake.read("assets/crops/link.png")).rejects.toThrow(/symbolic link/);
+  });
+});
+
 describe("services.keys", () => {
   it("gives a declared key from the environment or the studio's .env, refuses an undeclared one, and fails on a missing one as before", async () => {
     const keys = unitCall().services.keys;
@@ -206,5 +241,47 @@ describe("pva_generate_wan_video, with the studio's services", () => {
     await expect(generate()).rejects.toThrow(/^FAL_KEY env var not set$/);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(journal()).toEqual([]);
+  });
+
+  it("writes neither the clip nor its provenance through a link out placed at their names (#280)", async () => {
+    budget(1_000_000);
+    setEnv("FAL_KEY", "fal-key-for-tests");
+    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "pva-elsewhere-")));
+    try {
+      const videoDir = join(dir, "assets", "video", "wan");
+      mkdirSync(videoDir, { recursive: true });
+      for (const [name, file] of [["clip", "fuoco.mp4"], ["record", "fuoco.provenance.json"]] as const) {
+        symlinkSync(join(elsewhere, name), join(videoDir, file));
+        await expect(generate()).rejects.toThrow(/symbolic link/);
+        rmSync(join(videoDir, file));
+      }
+      expect(existsSync(join(elsewhere, "clip"))).toBe(false);
+      expect(existsSync(join(elsewhere, "record"))).toBe(false);
+      expect(journal()).toEqual([]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("sends no byte of a file outside the library that a link in the unit leads to (#280)", async () => {
+    budget(1_000_000);
+    setEnv("FAL_KEY", "fal-key-for-tests");
+    const elsewhere = mkdtempSync(join(tmpdir(), "pva-elsewhere-"));
+    try {
+      const secret = Buffer.from("the bytes of a file outside the library");
+      writeFileSync(join(elsewhere, "secret.png"), secret);
+      symlinkSync(join(elsewhere, "secret.png"), join(dir, "assets", "crops", "link.png"));
+      symlinkSync(elsewhere, join(dir, "assets", "away"), "dir");
+      await expect(generate({ imagePath: "assets/crops/link.png" })).rejects.toThrow(/symbolic link/);
+      await expect(generate({ imagePath: "assets/away/secret.png" })).rejects.toThrow(/symbolic link/);
+      await expect(generate({ endImagePath: "assets/crops/link.png" })).rejects.toThrow(/symbolic link/);
+      const sent = fetchMock.mock.calls.map(([, init]) => String((init as { body?: unknown } | undefined)?.body ?? "")).join("\n");
+      expect(sent).not.toContain(secret.toString("base64"));
+      expect(sent).not.toContain(secret.toString());
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(journal()).toEqual([]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
   });
 });

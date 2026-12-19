@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HYPER3D_RIG, MESHY_RIG, hyper3dRigging, meshyRigging } from "@av/fal-media";
@@ -341,6 +341,18 @@ describe("pva_rig_model", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(journal()).toEqual([]);
     expect(mine()).toEqual([]);
+  });
+
+  it("refuses before spending when what it would write leads out of the episode through a link (#280)", async () => {
+    budget(100_000_000);
+    const outside = mkdtempSync(join(tmpdir(), "pva-rig-out-"));
+    try {
+      symlinkSync(join(outside, "stolen.json"), models("figure-rig.provenance.json"));
+      await expect(rig()).rejects.toThrow(/outside|link/i);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(journal()).toEqual([]);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   it("releases the reservation when the upload fails", async () => {

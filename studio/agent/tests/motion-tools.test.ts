@@ -9,7 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HUNYUAN_MOTION, hunyuanMotion } from "@av/fal-media";
@@ -174,6 +174,17 @@ describe("motion for a rig", () => {
       await expect(carry({ name: "b", action: "Run" })).rejects.toThrow("the file holds no clip named Run: it holds Wave, Idle");
       expect(models()).toEqual(["guide.clip.wave.glb", "guide.clip.wave.provenance.json", "guide.glb"]);
     });
+    it("does not write the clip or its provenance through a link out of the episode, dangling or not (#280)", async () => {
+      const outside = mkdtempSync(join(tmpdir(), "pva-motion-out-"));
+      try {
+        symlinkSync(join(outside, "clip.glb"), join(dir, "assets", "models", "guide.clip.wave.glb"));
+        await expect(carry({ overwrite: true })).rejects.toThrow(/outside|link/i);
+        rmSync(join(dir, "assets", "models", "guide.clip.wave.glb"));
+        symlinkSync(join(outside, "clip.json"), join(dir, "assets", "models", "guide.clip.wave.provenance.json"));
+        await expect(carry({ overwrite: true })).rejects.toThrow(/outside|link/i);
+        expect(readdirSync(outside)).toEqual([]);
+      } finally { rmSync(outside, { recursive: true, force: true }); }
+    });
   });
 
   describe("pva_generate_motion", () => {
@@ -206,6 +217,19 @@ describe("motion for a rig", () => {
       expect(lines[2]).toContain('pva_retarget_clip { channel, series, episode, rigPath: "assets/models/guide.glb", sourcePath: "assets/motion/greet.fbx", name: "greet" }');
       expect(existsSync(join(dir, "assets", "motion", "greet.fbx"))).toBe(true);
       expect(journal().map((event) => event.type)).toEqual(["spend-reserved", "spend-settled"]);
+    });
+
+    it("refuses before it spends when what it would write leaves the episode through a link (#280)", async () => {
+      budget(1_000_000);
+      const outside = mkdtempSync(join(tmpdir(), "pva-motion-out-"));
+      try {
+        rmSync(join(dir, "assets", "motion"), { recursive: true });
+        symlinkSync(outside, join(dir, "assets", "motion"));
+        await expect(generate()).rejects.toThrow(/outside|link/i);
+        expect(submitted).toBeUndefined();
+        expect(journal()).toEqual([]);
+        expect(readdirSync(outside)).toEqual([]);
+      } finally { rmSync(outside, { recursive: true, force: true }); }
     });
 
     it("spends nothing on what it would refuse, or cannot afford", async () => {

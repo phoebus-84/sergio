@@ -13,7 +13,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AtlasClient, FAKE_API_ROOT, FakeAtlas, NoopSleeper, WIRE, estimate, type FakeAtlasOptions } from "@av/worldlabs-atlas";
@@ -339,6 +339,34 @@ describe("a location's set", () => {
       await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow(/budget/);
       expect(fake.submitted("posedImages2Splats")).toEqual([]);
       expect(existsSync(join(setDir, "draft.spz"))).toBe(false);
+    });
+
+    it("refuses before anything is reserved or sent when the set's jobs, provenance or record leave the library through a link (#280)", async () => {
+      const outside = mkdtempSync(join(tmpdir(), "pva-location-out-"));
+      try {
+        const before = { requests: fake.requests.length, ledger: ledger().length };
+        const refusedWith = async (name: string, make: () => void) => {
+          make();
+          await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow(/outside|link/i);
+          expect(fake.requests.length).toBe(before.requests);
+          expect(ledger().length).toBe(before.ledger);
+          expect(readdirSync(outside)).toEqual([]);
+          rmSync(join(setDir, name), { recursive: true, force: true });
+        };
+        await refusedWith("jobs", () => symlinkSync(outside, join(setDir, "jobs")));
+        rmSync(join(setDir, "provenance"), { recursive: true, force: true });
+        await refusedWith("provenance", () => symlinkSync(outside, join(setDir, "provenance")));
+        mkdirSync(join(setDir, "provenance"));
+        const kept = readFileSync(join(setDir, "set.json"));
+        rmSync(join(setDir, "set.json"));
+        mkdirSync(join(outside, "copy"));
+        writeFileSync(join(outside, "copy", "set.json"), kept);
+        symlinkSync(join(outside, "copy", "set.json"), join(setDir, "set.json"));
+        await expect(run(LOCATION_SPLAT_TOOL)).rejects.toThrow(/outside|link/i);
+        expect(fake.requests.length).toBe(before.requests);
+        expect(ledger().length).toBe(before.ledger);
+        expect(readFileSync(join(outside, "copy", "set.json"))).toEqual(kept);
+      } finally { rmSync(outside, { recursive: true, force: true }); }
     });
 
     it("renders views all round the place with depth, priced per view, and keeps the stills and their frames", async () => {

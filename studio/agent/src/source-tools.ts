@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join } from "node:path";
 import { load as parseYaml } from "js-yaml";
 import { channelPath, sourcePath } from "@studio/contracts/src/layout.mjs";
+import { writePlace } from "./trust-guards.js";
 
 export const SOURCE_README = "README.md";
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -113,8 +114,8 @@ export function registerSourceTools(pi: ExtensionAPI): void {
         const dir = sourcePath(libraryRoot(), params.channel, params.name);
         const readme = join(dir, SOURCE_README);
         if (existsSync(readme)) throw new Error(`${params.channel}/sources/${params.name} already exists: use it, or choose another name`);
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(readme, sourceReadme({ title: params.title, ...(params.procedure ? { procedure: params.procedure } : {}), ...(params.description ? { description: params.description } : {}) }));
+        mkdirSync(await writePlace(libraryRoot(), libraryRoot(), dir), { recursive: true });
+        writeFileSync(await writePlace(libraryRoot(), libraryRoot(), readme), sourceReadme({ title: params.title, ...(params.procedure ? { procedure: params.procedure } : {}), ...(params.description ? { description: params.description } : {}) }));
         return {
           content: [{ type: "text" as const, text: `✅ ${params.channel}/sources/${params.name} (draft): fill its README.md as you make it; tools take source: "${params.name}"` }],
           details: { path: `sources/${params.name}`, readme: `sources/${params.name}/${SOURCE_README}` } as Record<string, unknown>,

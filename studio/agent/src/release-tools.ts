@@ -29,7 +29,7 @@ import { FACINGS, readGlb, type Facing } from "./glb.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_STRAIN_MARKS } from "./rig-sheet-tools.js";
 import { applyStand, standFigure, type Stand } from "./stand.js";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, writePlace } from "./trust-guards.js";
 
 export const RELEASE_TOOL = "pva_release_model";
 
@@ -89,7 +89,7 @@ const FACE_LAYER = ["face.json", "base.png", "masks.png", "landmark.png"];
 async function faceIn(libraryRoot: string, ref: { channel: string; series: string; episode: string }, path: string): Promise<FaceKept> {
   const guard = await guardEpisodePath(libraryRoot, ref.channel, ref.series, ref.episode, path);
   if (!guard.allowed) throw new Error(guard.reason ?? `Face path rejected: ${path}`);
-  const dir = join(episodePath(libraryRoot, ref.channel, ref.series, ref.episode), path);
+  const dir = guard.resolved!;
   for (const file of FACE_LAYER) if (!existsSync(join(dir, file))) throw new Error(`the face in ${path} has no ${file}: make it with pva_make_face`);
   const sheet = readJson<FaceKept["sheet"]>(join(dir, "sheet.json"));
   if (!sheet || !existsSync(join(dir, "sheet.png"))) throw new Error(`the face has no sheet: make it with pva_make_face and look at it`);
@@ -180,8 +180,9 @@ async function releaseFace(
   if (form.releases?.some((entry) => entry.id === releaseId) || existsSync(folder)) throw new Error(`the release "${releaseId}" of ${id}'s form "${formId}" is already there: a release is never edited`);
 
   const work = join(formDir, `.${releaseId}.making-${process.pid}`);
+  // Not reachable through a link (#280): the work folder is removed (a link itself, not its target) and made fresh through writePlace; keep writes only inside it.
   rmSync(work, { recursive: true, force: true });
-  mkdirSync(work, { recursive: true });
+  mkdirSync(await writePlace(libraryRoot, found.dir, work), { recursive: true });
   const files: ReleasedForm["files"] = [];
   const keep = (file: string, to: string) => {
     mkdirSync(dirname(join(work, to)), { recursive: true });
@@ -195,7 +196,7 @@ async function releaseFace(
     const faced = keepFace(face, keep);
     const record: ReleasedForm = { ...sourceRecord, face: faced, files, madeAt: new Date().toISOString() };
     writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
-    renameSync(work, folder);
+    renameSync(work, await writePlace(libraryRoot, found.dir, folder));
     let recorded;
     try {
       updateCharacter(libraryRoot, found.owner, id, { form: { id: formId, can: canWithFace(form.can ?? {}, face) } });
@@ -273,7 +274,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
       }
       const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.modelPath);
       if (!guard.allowed) throw new Error(guard.reason ?? `Model path rejected: ${params.modelPath}`);
-      const modelFull = join(dir, params.modelPath);
+      const modelFull = guard.resolved!;
       if (!existsSync(modelFull) || !statSync(modelFull).isFile()) throw new Error(`Model not found: ${params.modelPath}`);
       if (!/\.glb$/i.test(modelFull)) throw new Error(`a model is released from a binary glTF (.glb): ${params.modelPath}`);
       const bytes = readFileSync(modelFull);
@@ -365,8 +366,9 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
 
       // ── Assemble the release beside where it will stand, then put it there ──
       const work = join(formDir, `.${releaseId}.making-${process.pid}`);
+      // Not reachable through a link (#280): the work folder is removed (a link itself, not its target) and made fresh through writePlace; keep writes only inside it.
       rmSync(work, { recursive: true, force: true });
-      mkdirSync(work, { recursive: true });
+      mkdirSync(await writePlace(LIBRARY_ROOT, found.dir, work), { recursive: true });
       const files: ReleasedForm["files"] = [];
       const makers: FormMaker[] = [];
       const keep = (from: string, to: string, content?: Uint8Array): void => {
@@ -439,8 +441,8 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
           });
         }
         if (modelRecord?.imagePath) {
-          const picture = join(dir, modelRecord.imagePath);
           const allowed = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, modelRecord.imagePath);
+          const picture = allowed.resolved ?? join(dir, modelRecord.imagePath);
           if (allowed.allowed && existsSync(picture) && statSync(picture).isFile()) keep(picture, `reference/picture${extname(picture).toLowerCase()}`);
         }
         const previewBase = rigged && rigRecord?.modelPath ? basename(rigRecord.modelPath).replace(/\.[^.]+$/, "") : base;
@@ -470,7 +472,7 @@ export function registerReleaseTools(pi: ExtensionAPI): void {
         };
         writeFileSync(join(work, RELEASED_FORM_FILE), `${JSON.stringify(record, null, 2)}\n`);
 
-        renameSync(work, folder);
+        renameSync(work, await writePlace(LIBRARY_ROOT, found.dir, folder));
         let recorded;
         try {
           const plainCan = { ...(existing?.can ?? {}), actions: clips.map((clip) => clip.name), views: VIEWS };

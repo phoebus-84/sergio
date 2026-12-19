@@ -91,7 +91,7 @@ export async function resolveRig(
     };
   }
 
-  const rigFull = join(dir, asked.rigPath!);
+  const rigFull = guard.resolved!;
   if (!existsSync(rigFull) || !statSync(rigFull).isFile()) throw new Error(`Rig not found: ${asked.rigPath}`);
   if (!/\.glb$/i.test(rigFull)) throw new Error(`Rig must be a binary glTF (.glb): ${asked.rigPath}`);
   return {

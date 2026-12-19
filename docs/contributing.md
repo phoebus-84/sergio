@@ -46,8 +46,10 @@ declares) is one folder; the files that register it are generated
    contracts' `ENV_FILE_KEY_NAMES`, which the gateway reports on) and,
    in a unit, `money.paid(request, perform)` (reserved on the unit's
    ledger before the request leaves, settled after; amounts in the
-   provider's currency, never micros) and `paths.inside(relative)` (a path
-   guarded inside the unit). Throw on failure.
+   provider's currency, never micros), `paths.inside(relative)` (a path
+   guarded inside the unit on its real place: a symbolic link out of it is
+   refused) and `paths.read(relative)` (a file's bytes, read as checked: use
+   it for what you send to a provider). Throw on failure.
 3. Test it in `test/` with the fake services of `@av/integration/testing`
    (`fakeUnitCall(unit, { keys, budget })`); it needs no library and no key.
 4. `npm run integrations:generate`, then `bun install`: the first writes

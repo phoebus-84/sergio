@@ -12,7 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ELEVENLABS_PROFILES, speechSynthesisUsd } from "@av/elevenlabs";
@@ -174,6 +174,24 @@ describe("pva_synthesize_speech with provider elevenlabs", () => {
     expect(result.content[0].text).toMatch(/budget/);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(existsSync(narration("line-1.wav"))).toBe(false);
+  });
+
+  it("refuses before spending when the WAV or its record leads out of the episode through a link (#280)", async () => {
+    budget(10_000_000);
+    const outside = mkdtempSync(join(tmpdir(), "pva-speech-out-"));
+    try {
+      mkdirSync(join(dir, "artifacts", "narration"), { recursive: true });
+      for (const name of ["line-1.wav", "line-1.synthesis.json"]) {
+        symlinkSync(join(outside, name), narration(name));
+        const result = await speak();
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toMatch(/outside|link/i);
+        rmSync(narration(name));
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(journal()).toEqual([]);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   it("releases the reservation when ElevenLabs refuses the request", async () => {

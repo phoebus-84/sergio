@@ -8,7 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerCapabilityTools } from "../src/capability-tools.js";
@@ -130,6 +130,29 @@ describe("pva_generate_image on the ledger", () => {
       : new Response("gone", { status: 404 }));
     await expect(generate()).rejects.toThrow();
     expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+  });
+
+  it("refuses before spending when the image's name, or the MiniMax clip's folder, leads out of the episode through a link (#280)", async () => {
+    budget(100_000_000);
+    const outside = mkdtempSync(join(tmpdir(), "pva-spend-out-"));
+    try {
+      mkdirSync(join(dir, "assets", "images"), { recursive: true });
+      symlinkSync(join(outside, "s1.jpg"), join(dir, "assets", "images", "s1.jpg"));
+      await expect(generate()).rejects.toThrow(/outside|link/i);
+
+      writeFileSync(join(dir, "assets", "images", "first.png"), "a keyframe");
+      symlinkSync(outside, join(dir, "assets", "video"));
+      const tools: Tool[] = [];
+      registerCapabilityTools({ registerTool: (t: Tool) => tools.push(t) } as never);
+      const clip = await tools.find((t) => t.name === "pva_generate_minimax_h3_video")!.execute("call-2", {
+        channel: CHANNEL, series: SERIES, episode: EPISODE, shotId: "shot-1", prompt: "a wolf turns", firstFramePath: "assets/images/first.png", durationSeconds: 5,
+      }, undefined, undefined, {});
+      expect(clip.isError).toBe(true);
+      expect(JSON.stringify(clip.content)).toMatch(/outside|link/i);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(journal()).toEqual([]);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   it("records every call, uncapped, on an episode with no budget", async () => {

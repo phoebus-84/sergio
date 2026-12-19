@@ -22,7 +22,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash, randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import {
   createFalClient,
@@ -36,7 +36,7 @@ import {
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
-import { guardEpisodePath } from "./trust-guards.js";
+import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
 import { paidCall, providerCost } from "./spend.js";
 import { IDENTITY, multiply, nodeMatrix, readGlb, type GltfDocument, type Mat4 } from "./glb.js";
@@ -241,23 +241,28 @@ export function registerModelTools(pi: ExtensionAPI): void {
 
       // The picture: in the episode, or in a channel source.
       let imageFull: string;
+      /** The unit the picture is checked in: what it is read against before it is sent. */
+      let imageUnit: string;
       if (params.imageSource !== undefined) {
         const source = workspaceOf(LIBRARY_ROOT, { channel: params.channel, source: params.imageSource });
         const guard = await guardWorkspacePath(LIBRARY_ROOT, source, params.imagePath);
         if (!guard.allowed) throw new Error(guard.reason ?? `Image path rejected: ${params.imagePath}`);
-        imageFull = join(source.dir, params.imagePath);
+        imageFull = guard.resolved!;
+        imageUnit = source.dir;
       } else {
         const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.imagePath);
         if (!guard.allowed) throw new Error(guard.reason ?? `Image path rejected: ${params.imagePath}`);
-        imageFull = join(dir, params.imagePath);
+        imageFull = guard.resolved!;
+        imageUnit = dir;
       }
       const imageLabel = params.imageSource !== undefined ? `sources/${params.imageSource}/${params.imagePath}` : params.imagePath;
       if (!existsSync(imageFull) || !statSync(imageFull).isFile()) throw new Error(`Image not found: ${imageLabel}`);
       const imageType = IMAGE_TYPES[extname(imageFull).toLowerCase()];
       if (!imageType) throw new Error(`Unsupported image type: ${extname(imageFull) || "no extension"} (png, jpg or webp)`);
 
-      const modelDir = join(dir, "assets", "models");
-      const provenancePath = join(modelDir, `${params.modelId}.provenance.json`);
+      // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
+      const modelDir = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "models"));
+      const provenancePath = await writePlace(LIBRARY_ROOT, dir, join(modelDir, `${params.modelId}.provenance.json`));
       // Before anything is spent: a name already taken is a mistake more often than a retake.
       if (existsSync(provenancePath) && !params.overwrite) {
         throw new Error(`assets/models/${params.modelId} already exists: pick another modelId, or pass overwrite: true`);
@@ -271,7 +276,8 @@ export function registerModelTools(pi: ExtensionAPI): void {
       const config = await resolveConfig();
       if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
 
-      const imageBytes = readFileSync(imageFull);
+      // Sent to the provider: read as checked (#280).
+      const imageBytes = await readCheckedFile(imageUnit, imageFull);
       const imageSha256 = createHash("sha256").update(imageBytes).digest("hex");
       // Picked here when not given, so the provenance always says how to make the same model again.
       const seed = params.seed ?? randomInt(0, 2 ** 31 - 1);
@@ -346,12 +352,12 @@ export function registerModelTools(pi: ExtensionAPI): void {
       const extension = summary.format === "glb" ? ".glb" : summary.format === "fbx" ? ".fbx" : [".glb", ".fbx", ".obj", ".usdz"].includes(named) ? named : ".glb";
       const modelFile = `${params.modelId}${extension}`;
 
-      mkdirSync(modelDir, { recursive: true });
+      mkdirSync(await writePlace(LIBRARY_ROOT, dir, modelDir), { recursive: true });
       // A retake may come back as another kind of file (a quad mesh is an FBX): what the name held before goes.
       for (const entry of readdirSync(modelDir)) {
         if (entry.startsWith(`${params.modelId}.`)) rmSync(join(modelDir, entry), { force: true });
       }
-      writeFileSync(join(modelDir, modelFile), data);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, modelFile)), data);
 
       // The preview render is a convenience: a model without one is still a model.
       let previewFile: string | null = null;
@@ -363,7 +369,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
             const pictureBytes = Buffer.from(await picture.arrayBuffer());
             const pictureType = pictureExtension(pictureBytes) ?? PREVIEW_EXTENSIONS[preview.contentType] ?? (extname(preview.fileName ?? "").toLowerCase() || ".webp");
             previewFile = `${params.modelId}.preview${pictureType}`;
-            writeFileSync(join(modelDir, previewFile), pictureBytes);
+            writeFileSync(await writePlace(LIBRARY_ROOT, dir, join(modelDir, previewFile)), pictureBytes);
           }
         } catch { /* no preview */ }
       }
@@ -395,7 +401,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
         holds: summary,
         completedAt: result.completedAt.toISOString(),
       };
-      writeFileSync(provenancePath, `${JSON.stringify(provenance, null, 2)}\n`);
+      writeFileSync(await writePlace(LIBRARY_ROOT, dir, provenancePath), `${JSON.stringify(provenance, null, 2)}\n`);
 
       return {
         content: [{

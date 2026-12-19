@@ -330,6 +330,7 @@ export async function renderVectorAnimation(options: {
 
   const outputPath = path.resolve(options.outputPath);
   const frameDir = path.join(path.dirname(outputPath), `.vector-frames-${path.basename(outputPath, path.extname(outputPath))}`);
+  // Not reachable through a link (#280): rm removes a link itself, not where it leads, and the folder made here holds only this call's frames.
   await rm(frameDir, { recursive: true, force: true });
   await mkdir(frameDir, { recursive: true });
   await mkdir(path.dirname(outputPath), { recursive: true });

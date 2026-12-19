@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TRIPO_H31, tripoH31ImageTo3d, tripoH31PriceUsd } from "@av/fal-media";
@@ -340,6 +340,22 @@ describe("pva_generate_model", () => {
     await expect(generate()).rejects.toThrow(/FAL_KEY/);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(journal()).toEqual([]);
+  });
+
+  it("refuses before spending when the models folder or the provenance leads out of the episode through a link (#280)", async () => {
+    budget(100_000_000);
+    const outside = mkdtempSync(join(tmpdir(), "pva-model-out-"));
+    try {
+      symlinkSync(outside, join(dir, "assets", "models"));
+      await expect(generate()).rejects.toThrow(/outside|link/i);
+      rmSync(join(dir, "assets", "models"));
+      mkdirSync(join(dir, "assets", "models"));
+      symlinkSync(join(outside, "deer.provenance.json"), models("deer.provenance.json"));
+      await expect(generate()).rejects.toThrow(/outside|link/i);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(journal()).toEqual([]);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   it("replaces a model only when told to", async () => {

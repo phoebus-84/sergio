@@ -76,13 +76,14 @@ export function registerAudioTools(pi: ExtensionAPI): void {
         const ws = workspaceOf(root, params);
         const out = params.outputPath.replace(/\\/g, "/");
         if (!out.startsWith("assets/") || !out.toLowerCase().endsWith(".wav")) throw new Error("outputPath must be a .wav under assets/");
+        const placed: string[] = [];
         for (const [what, rel] of [["inputPath", params.inputPath], ["outputPath", out]] as const) {
           const guard = await guardWorkspacePath(root, ws, rel);
           if (!guard.allowed) throw new Error(`${what}: ${guard.reason ?? "rejected"}`);
+          placed.push(guard.resolved!);
         }
-        const input = join(ws.dir, params.inputPath);
+        const [input, output] = placed as [string, string];
         if (!existsSync(input)) throw new Error(`there is no ${params.inputPath} in ${ws.label}`);
-        const output = join(ws.dir, out);
         if (existsSync(output)) throw new Error(`${out} already exists: name a new file`);
         const made = await cleanVoiceWithComfyUi({
           libraryRoot: root,

@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EXPRESSIONS } from "@av/face";
@@ -90,6 +90,17 @@ describe("pva_face_timeline", () => {
     expect(text).toContain("artifacts/face/line.face.json");
     expect(text).toMatch(/m b p: 2/);
     expect(result.details.path).toBe(join(dir, "artifacts", "face", "line.face.json"));
+  });
+
+  it("does not write the face through a link that leaves the episode, dangling or not (#280)", async () => {
+    take(dir);
+    const outside = mkdtempSync(join(tmpdir(), "pva-face-out-"));
+    try {
+      mkdirSync(join(dir, "artifacts", "face"), { recursive: true });
+      symlinkSync(join(outside, "stolen.json"), join(dir, "artifacts", "face", "line.face.json"));
+      await expect(make()).rejects.toThrow(/outside|link/i);
+      expect(existsSync(join(outside, "stolen.json"))).toBe(false);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   it("moves the mouth with what was said where it differs from what is written", async () => {
