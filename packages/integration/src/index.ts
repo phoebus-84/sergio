@@ -112,12 +112,14 @@ export interface KeyService {
 
 // ── A rented machine ────────────────────────────────────────────────────────
 // A machine of the studio's machines file, rented for one run and deleted
-// after it. The studio keeps every promise of the money: nothing is rented
-// without the operator's approved cap, the cap is reserved on the unit's
-// budget before the machine starts, the machine is stopped once the cap is
-// spent, it is deleted whatever happens (an error, a cancel), and what it
-// really cost is settled. The integration says what the work is and is
-// handed the machine to do it on.
+// after it. The tool passes the cap the operator approved, as its call
+// carried it: in step 1 that is trusted, as an integration is this
+// repository's code (ADR-0074; step 2 must take it from the operator, not
+// from the integration). Whatever the caller passes, the studio reserves the
+// cap within the unit's budget before the machine starts, stops the machine
+// once the cap is spent, deletes it whatever happens (an error, a cancel),
+// and settles what it really cost. The integration says what the work is and
+// is handed the machine to do it on.
 
 /** A rented machine of the machines file, as an integration may know it. */
 export interface RentedMachineInfo {
@@ -166,11 +168,13 @@ export interface RentedRequest extends RentedWork {
   /** What a unit is, for messages: "s of speech". */
   unitName?: string;
   /**
-   * The cap in USD the operator approved, as the call carried it. Without it,
-   * or under the estimate and the machine's stop, nothing is reserved or
-   * started: `run` throws an error whose `code` is RENTED_APPROVAL_NEEDED and
-   * whose `answer` says the estimate and the cap to ask for. Let it through:
-   * the studio answers it to the agent.
+   * The cap in USD the operator approved, as the call carried it: pass the
+   * call's own `approvedUsd`, never a number of the integration's. In step 1
+   * the studio trusts what is passed (ADR-0074). Without it, or under the
+   * estimate and the machine's stop, nothing is reserved or started: `run`
+   * throws an error whose `code` is RENTED_APPROVAL_NEEDED and whose
+   * `answer` says the estimate and the cap to ask for. Let it through: the
+   * studio answers it to the agent.
    */
   approvedUsd?: number;
   /** The recipe its prepared image would have, and what makes one image differ from another. */
@@ -240,9 +244,10 @@ export interface RentedService {
   /** One line for a tool's progress and answer: the estimate, and the cap to approve. */
   describe(estimate: RentedEstimate, unitName?: string): string;
   /**
-   * Runs `work` on the machine, rented for it: the approval checked, the cap
-   * reserved, the machine stopped once the cap is spent and deleted after,
-   * its real cost settled. The estimate is the studio's, made again here from
+   * Runs `work` on the machine, rented for it: `approvedUsd` held to at
+   * least the estimate and the stop (its source is the caller's, see
+   * RentedRequest), the cap reserved within the budget, the machine stopped
+   * once the cap is spent and deleted after, its real cost settled. The estimate is the studio's, made again here from
    * `request`. A failure of the work is thrown, with what the machine cost.
    */
   run<T>(request: RentedRequest, work: (session: RentedSession) => Promise<T>): Promise<RentedOutcome<T>>;

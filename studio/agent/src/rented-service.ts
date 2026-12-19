@@ -4,12 +4,15 @@
 // @av/integration's RentedService over runRented, bound to one call: its
 // library, its unit (an episode pays from its ledger; a unit with no budget
 // of its own, a source, from the library's, as the studio's tools always
-// have) and its signal. What keeps the money honest stays in runRented and
-// is not the caller's to choose: the approval is checked there, the ceiling
-// reserved there, the time limit and the delete are withRentedMachine's, the
-// settlement is the real cost. The estimate a run is held to is made again
-// here from the work as described, never taken from the caller, so a caller
-// cannot buy a longer time limit with a smaller price per hour.
+// have) and its signal. The approved cap is the caller's: the tool passes the
+// approvedUsd its call carried, as the studio's own rented tools do, because
+// in step 1 an integration is this repository's code (ADR-0074: step 2 must
+// take it from what the operator approved, never from the integration). What
+// the caller cannot choose stays in runRented: the ceiling reserved within
+// the unit's budget, the time limit from the studio's own estimate (made
+// again here from the work as described, never taken from the caller, so a
+// smaller price per hour buys no longer limit), the delete, and the
+// settlement at the real cost.
 //
 // The studio's own engines take this service too (qwen-rented.ts), so what an
 // integration is handed is what they run on.

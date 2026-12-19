@@ -79,10 +79,11 @@ harness); it leaves both as they are. Of step 1, this exists:
   `run(request, work)`, where `work` gets the machine's `exec`, its lease,
   its signal, the ledger's name and `ready()`. The studio's side
   (`studio/agent/src/rented-service.ts`) is `runRented` bound to the call's
-  unit and signal: the approval, the ceiling reserved within the budget,
-  the time limit, the delete and the settlement at the real cost stay in
-  the studio's code and are not the caller's to choose, and the estimate a
-  run is held to is made again from the request, never taken from it. A run
+  unit and signal. The approved cap is passed by the tool (see below); the
+  ceiling reserved within the unit's budget, the time limit, the delete and
+  the settlement at the real cost stay in the studio's code whatever the
+  caller passes, and the estimate a run is held to is made again from the
+  request, never taken from it. A run
   that waits for the operator's approved cap is answered by the host as the
   studio's tools answer it. Qwen3-TTS on a rented GPU (`qwen-rented.ts`, the
   rented path of `pva_synthesize_speech`) runs on that service, built by the
@@ -116,6 +117,17 @@ Not done, and said here so that it is not taken for done:
   decide again before code from outside runs: a transport that adds the
   key to requests for the hosts the integration declares, so that the value
   never reaches it.
+- **The approved cap is passed by the tool.** In step 1 an integration's
+  tool hands `rented.run` an `approvedUsd`, as the studio's own rented tools
+  pass the one their call carried, because an integration is this
+  repository's code; the host adds no approval parameter and reads none
+  from the call, so an integration that passes a number of its own rents
+  without the operator's approval. What the studio holds regardless of the
+  caller is the unit's budget (the ceiling never past what it has left),
+  the time limit from its own estimate, the settlement at the real cost and
+  the delete. Step 2 must decide again before code from outside runs: the
+  cap has to come from what the operator approved (the call as the studio
+  received it, or a signed approval), never from the integration's code.
 - **What the interface cannot hold yet**, found reading the tools that would
   move next; the groups that move money and rented machines answer it:
   - a run over several units (`runRented`'s `split` in `rented.ts`): a call
