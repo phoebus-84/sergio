@@ -357,5 +357,6 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
     return { takes, gpu: results.gpu ?? null };
   });
   const { result, ...rented } = outcome;
-  return { takes: result.takes, gpu: result.gpu, rented, estimate };
+  // the estimate the run was held to (made again by the door; the same as the one logged unless a run was measured in between)
+  return { takes: result.takes, gpu: result.gpu, rented, estimate: rented.estimate };
 }
