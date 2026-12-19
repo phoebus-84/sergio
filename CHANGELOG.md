@@ -5,6 +5,37 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.7.0](https://github.com/phoebus-84/sergio/compare/v0.6.0...v0.7.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **gateway:** every refusal has one shape, and what is not in the library answers 404 ([#290](https://github.com/phoebus-84/sergio/issues/290))
+* **gateway:** a person can talk to Sergio through Pi, not only through Claude ([#279](https://github.com/phoebus-84/sergio/issues/279))
+
+### Added
+
+* **agent:** a paid tool can be an integration, handed money, guarded paths and its declared keys (ADR-0074, step 1) ([#282](https://github.com/phoebus-84/sergio/issues/282)) ([cb1fa73](https://github.com/phoebus-84/sergio/commit/cb1fa7346fc6b4c5a83b5c0b7c67bad1e91651ee))
+* **agent:** an integration lives in its own folder and a generator registers it (ADR-0074, step 1) ([#277](https://github.com/phoebus-84/sergio/issues/277)) ([2ccac48](https://github.com/phoebus-84/sergio/commit/2ccac48dae0704c40be0b9a89848965702dfd4dc))
+* **gateway:** a person can talk to Sergio through Codex ([#283](https://github.com/phoebus-84/sergio/issues/283)) ([df56ba8](https://github.com/phoebus-84/sergio/commit/df56ba8dec1efbed4effa37afde2c5c9118cf6ec))
+* **gateway:** a person can talk to Sergio through Pi, not only through Claude ([#279](https://github.com/phoebus-84/sergio/issues/279)) ([4f8d52d](https://github.com/phoebus-84/sergio/commit/4f8d52d00512e1acf1710b325465ea9c612457c2))
+* **gateway:** one read gives any file its length, a poster and its peaks, and a measure can be stopped ([#295](https://github.com/phoebus-84/sergio/issues/295)) ([d7e7943](https://github.com/phoebus-84/sergio/commit/d7e7943651ffc08e44ce9f2267624aebdffd06f2))
+* **gateway:** the operator chooses the agent's model and effort without a restart ([#286](https://github.com/phoebus-84/sergio/issues/286)) ([fc1ca63](https://github.com/phoebus-84/sergio/commit/fc1ca634051fc5af123146fa59df44996a43a245))
+* **integration:** a unit tool is handed a rented machine as a service, and the rented door is split by concern ([#297](https://github.com/phoebus-84/sergio/issues/297)) ([83a0c61](https://github.com/phoebus-84/sergio/commit/83a0c6109bc65a8418a214a21cf449c06667c930))
+
+
+### Fixed
+
+* **agent:** a link inside a unit no longer carries a tool's read or write out of the library ([#288](https://github.com/phoebus-84/sergio/issues/288)) ([d2ba880](https://github.com/phoebus-84/sergio/commit/d2ba88075b3ae51135a171a3120daadf9ce1778b))
+* **gateway:** a manifest write names the state it was made on, and review threads match their contract ([#292](https://github.com/phoebus-84/sergio/issues/292)) ([acfac3e](https://github.com/phoebus-84/sergio/commit/acfac3ef3716fc0c9d463bb724334348d20e6fd3))
+* **gateway:** every refusal has one shape, and what is not in the library answers 404 ([#290](https://github.com/phoebus-84/sergio/issues/290)) ([42ff043](https://github.com/phoebus-84/sergio/commit/42ff04392bd2b60b1fa6dcbf8f1696436d958d6f))
+* **gateway:** the file routes cannot rewrite the engine's records, and a file has one lock and one history ([#284](https://github.com/phoebus-84/sergio/issues/284)) ([1f8a51c](https://github.com/phoebus-84/sergio/commit/1f8a51cc138bbf6cef9b92f2b7ddb375737ead51))
+
+
+### Documentation
+
+* **adr:** propose that an integration describes itself and is handed the studio's services (ADR-0074) ([#275](https://github.com/phoebus-84/sergio/issues/275)) ([0ae57f4](https://github.com/phoebus-84/sergio/commit/0ae57f4c51fb0f25200dc621e74970e4011e7de6))
+
 ## [0.6.0](https://github.com/phoebus-84/sergio/compare/v0.5.0...v0.6.0) (2026-12-16)
 
 
