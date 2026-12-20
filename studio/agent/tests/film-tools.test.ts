@@ -215,6 +215,17 @@ describe("how a film is meant to be made, through the agent's tools (#300)", () 
     expect(status.match(/its own approach/g)).toHaveLength(1);
   });
 
+  it("says in pva_update_unit's description that the approach is merged while every other key is replaced whole", () => {
+    const registered = new Map<string, any>();
+    registerFilmTools({ registerTool: (t: { name: string }) => registered.set(t.name, t) } as never);
+    const update = registered.get("pva_update_unit");
+    const said = `${update.description} ${update.parameters.properties.set.description}`;
+    expect(said).toMatch(/every other key is replaced whole/);
+    expect(said).toMatch(/`approach` is merged part by part/);
+    expect(said).toMatch(/sound field by field/);
+    expect(said).toMatch(/null removes/);
+  });
+
   it("changes the film's sound field by field through pva_update_unit, a field null removing it", async () => {
     expect((await run("pva_update_unit", { film: "dune", set: { approach: { sound: { effects: "code" } } } })).isError).toBeUndefined();
     expect((await run("pva_update_unit", { film: "dune", set: { approach: { sound: { music: null }, picture: { mostly: null } } } })).isError).toBeUndefined();

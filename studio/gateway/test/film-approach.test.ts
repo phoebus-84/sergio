@@ -179,6 +179,22 @@ describe("an approach changed through the manifest's route (#300)", () => {
     expect(mostly.approach.sound).toBeNull();
   });
 
+  it("says to its caller that the approach is merged while every other field is replaced whole", async () => {
+    const app = Fastify();
+    const described = new Map<string, string>();
+    app.addHook("onRoute", (route) => {
+      for (const method of [route.method].flat()) described.set(`${method} ${route.url}`, (route.schema as { description?: string } | undefined)?.description ?? "");
+    });
+    registerFilmRoutes(app, { root: tmpdir() });
+    await app.ready();
+    const put = [...described].find(([route]) => route.startsWith("PUT ") && route.endsWith("/manifest"))?.[1] ?? "";
+    expect(put).toMatch(/every other field is replaced whole/);
+    expect(put).toMatch(/`approach` is merged part by part/);
+    expect(put).toMatch(/sound field by field/);
+    expect(put).toMatch(/null removes/);
+    await app.close();
+  });
+
   it("refuses a change into a bad approach where it is, writes nothing and journals nothing", async () => {
     const g = await gateway();
     await filmWithAScene(g);

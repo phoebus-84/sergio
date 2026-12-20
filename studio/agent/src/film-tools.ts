@@ -202,7 +202,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       })),
       approach: approachParam(
         "Optional, every part of it: how the person means the film to be made, for the most part — where the pictures and the sound come from, " +
-        "and their directing notes. A preference the planning follows, not a rule; a scene may say its own",
+        "and their directing notes. A preference the planning follows, not a rule; a scene may say its own parts, or its own sound fields",
       ),
     }),
     async execute(_id, params) {
@@ -250,7 +250,8 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       style: Type.Optional(Type.String({
         description: "Optional: a style template for this scene alone, by id or title. Omitted, the scene reads the film's style if it has one",
       })),
-      approach: approachParam("Optional: the parts of the film's approach this scene makes otherwise; a part not given is the film's"),
+      approach: approachParam("Optional: the parts of the film's approach this scene makes otherwise. A part not given is the film's; " +
+        "the sound is read field by field, so a scene that gives only its music keeps the film's voice, effects and ambience"),
     }),
     async execute(_id, params) {
       try {
@@ -348,12 +349,14 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     name: "pva_update_unit",
     label: "Update Film Unit",
     description:
-      "Change a film's, a scene's or a shot's manifest (film.yaml, scene.yaml, shot.yaml): `set` gives the fields to set, null removing one; " +
+      "Change a film's, a scene's or a shot's manifest (film.yaml, scene.yaml, shot.yaml): `set` gives the fields to set. " +
+      "`approach` is merged part by part (picture, sound, direction), and inside picture and sound field by field: what is given replaces what it names " +
+      "(`sources` given replaces the sources), null removes it, what is not named stays, and `approach: null` removes it all; every other key is replaced whole, null removing it. " +
       "`order` gives the film's scenes or the scene's shots in the order they are cut. The result must hold under the manifest's contract or " +
       "nothing is written; the file's comments are kept. Then pva_assemble_cut brings the unit's cut in step.",
     parameters: Type.Object({
       ...UNIT_PARAMS,
-      set: Type.Optional(Type.Record(Type.String(), Type.Any(), { description: "Fields of the manifest to set; null removes a field. Not slug, kind or apiVersion" })),
+      set: Type.Optional(Type.Record(Type.String(), Type.Any(), { description: "Fields of the manifest to set: `approach` is merged part by part, and its picture and sound field by field; every other key is replaced whole. null removes a field. Not slug, kind or apiVersion" })),
       order: Type.Optional(Type.Array(Type.String(), { description: "The film's scenes in running order, or the scene's shots in cutting order" })),
     }),
     async execute(_id, params) {

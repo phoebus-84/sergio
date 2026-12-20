@@ -100,7 +100,7 @@ export interface Scene {
   durationTargetSeconds?: number;
   /** The shots in cutting order. Shots on disk it does not name follow, by slug. */
   shots?: Slug[];
-  /** The scene's own parts of the film's approach; a part it does not give is the film's. */
+  /** The scene's own parts of the film's approach; a part it does not give is the film's, and so is a field of the sound it does not give. */
   approach?: Approach;
   createdAt?: string;
   metadata?: Record<string, unknown>;

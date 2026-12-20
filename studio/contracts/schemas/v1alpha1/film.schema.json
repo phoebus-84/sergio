@@ -147,7 +147,7 @@
         "characters": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "uniqueItems": true },
         "durationTargetSeconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 7200 },
         "shots": { "type": "array", "items": { "$ref": "#/$defs/Slug" }, "uniqueItems": true, "description": "The shots in cutting order. Shots on disk it does not name follow, by slug." },
-        "approach": { "$ref": "#/$defs/Approach", "description": "The scene's own parts of the film's approach; a part it does not give is the film's." },
+        "approach": { "$ref": "#/$defs/Approach", "description": "The scene's own parts of the film's approach; a part it does not give is the film's, and so is a field of the sound it does not give." },
         "createdAt": { "type": "string", "format": "date-time" },
         "metadata": { "type": "object", "additionalProperties": true }
       }
