@@ -35,6 +35,8 @@ export type {
   ReviewRecord,
   WaitingReview,
   ReviewsWaiting,
+  ChannelCreated,
+  SeriesCreated,
 } from "@studio/contracts/bindings/ts/library-answers.ts";
 
 // A film's units made through the gateway (#196), a unit's manifest (#193), its change (#194)

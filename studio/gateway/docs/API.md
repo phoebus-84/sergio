@@ -258,7 +258,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 
 | Channel | Types |
 |---|---|
-| `workspace` | `connected`, `file-changed`, `artifact-written` |
+| `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel or a series made through the gateway, #299) |
 | `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"`, `"claude"` or `"codex"`); with Pi, `state-changed`; with Claude, `session-ready` |
@@ -401,6 +401,21 @@ names for one unit; one rule now answers all of them (`unitTitle` in
 | `GET /api/films/:film/tree` | `FilmTree`; `404 no-unit` for a film that is not there |
 | `GET /api/films/:film/reviews/waiting` | `ReviewsWaiting` (#209): `{ waiting, unread }`, every stage of the film, its scenes and its shots in `awaiting_review`, in running order, each with `unit`, `ref`, `level`, `stageId`, `name`, `outputArtifacts`, `request` (the last request for its review: `at`, `origin`, `note`; null when the journal holds none) and `rejection` (the stage's last answer when it is a rejection and no work was completed or take selected for the stage since, so the rejection of the work under review, standing through a request asked again with no new work; null otherwise); `unread`, the units whose stages could not be read, with why; `404 UNIT_NOT_FOUND` for a film that is not there |
 | `GET /api/films/:film/journal` | `FilmJournal` (#228, #189): `{ film, entries, earlier, unread, malformed }`, the journals of the film, its scenes and its shots as one list, newest first by event id, each entry with `unit`, `level`, `event` and `undo` (below); `limit` 1 to 200, 50 by default; `before` a cursor; `earlier` the oldest entry's cursor when there are older ones, `<id>@<unit>#<offset>`: an entry is its unit, its id and its line, newest first by id, then unit, then line, so a unit copied from another (with its ids) loses and repeats nothing across pages; a bare id asks the entries of a lower id; `unread`, each unit whose journal cannot be read, with the system's reason; `malformed`, each unit with lines that are no event, and how many; `400 BAD_REQUEST` for a query it does not take; `404 UNIT_NOT_FOUND` for a film that is not there |
+
+A channel and a series are made with a name and a title, the rest optional
+(#299): `{ slug, title, description?, pipeline?, style? }`, `pipeline` a YAML
+mapping, `style` a template by id or title (looked for before anything is
+made, applied once the unit is). A unit is made once and never over
+anything; nothing is written when it is refused, in the gateway's one error
+(`UnitCreationRefusal`). The same code makes them for the agent's
+`pva_create_channel` and `pva_create_series` (`@studio/episode`). A channel and
+a series keep no journal; their making is said on the event stream,
+`workspace` `unit-created` with `{ kind, channel, series, unit }`.
+
+| Route | Answer |
+|---|---|
+| `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, `folder`) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel |
+| `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel that is not there, or a film; `400` as above (a series' `description` up to 4000); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style refused as above |
 
 ### Films (authenticated)
 
