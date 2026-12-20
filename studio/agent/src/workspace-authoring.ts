@@ -110,10 +110,6 @@ async function writeExclusive(
   }
 }
 
-function markdownDocument(title: string, description: string): string {
-  return `# ${title.trim()}\n\n${description.trim()}\n`;
-}
-
 function jsonDocument(value: Record<string, unknown>): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
