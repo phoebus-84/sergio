@@ -127,6 +127,7 @@ export {
   misplacedPipelines,
   misplacedPipelineWarnings,
   declaredPipeline,
+  pipelineDeclaredIn,
   defaultPipeline,
   pipelineOf,
   DEFAULT_EPISODE_PIPELINE,

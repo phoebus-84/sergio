@@ -97,6 +97,37 @@ function declarations(libraryRoot: string, ref: Ref): { dir: string; key: string
   ];
 }
 
+/**
+ * The pipeline id a pipeline.yaml's text declares under `key`, or null when it
+ * declares none: the one reading of a declaration, for a file on disk
+ * (declaredPipeline) and for a text before it is written (the gateway, #299).
+ * Throws a PipelineDeclarationError, naming `file`, for a text that does not
+ * parse, is not a mapping, or declares what is not a pipeline id.
+ */
+export function pipelineDeclaredIn(raw: string, key: string, file: string): string | null {
+  // An empty or comment-only file declares nothing (js-yaml 5 refuses an empty document).
+  if (!raw.split("\n").some((line) => line.trim() !== "" && !line.trim().startsWith("#"))) return null;
+  let doc: unknown;
+  try {
+    doc = loadYaml(raw);
+  } catch (e) {
+    throw new PipelineDeclarationError("bad-declaration", `${file} does not parse: ${e instanceof Error ? e.message : String(e)}`, file);
+  }
+  if (doc === null || doc === undefined) return null;
+  if (typeof doc !== "object" || Array.isArray(doc)) {
+    throw new PipelineDeclarationError("bad-declaration", `${file} is not a mapping`, file);
+  }
+  const value = (doc as Record<string, unknown>)[key];
+  if (value === undefined || value === null) return null;
+  // A pipeline defined inline under the key is a manifest the loader loads
+  // from the library too: the episode runs it, by its id.
+  const name = typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>).id : value;
+  if (typeof name !== "string" || !PIPELINE_ID.test(name)) {
+    throw new PipelineDeclarationError("bad-name", `${file} declares ${key === "pipeline" ? "pipeline" : `${key}' pipeline`} ${brief(name)}, which is not a pipeline id`, file);
+  }
+  return name;
+}
+
 export function declaredPipeline(
   libraryRoot: string,
   ref: Ref,
@@ -110,27 +141,8 @@ export function declaredPipeline(
     } catch {
       continue;
     }
-    // An empty or comment-only file declares nothing (js-yaml 5 refuses an empty document).
-    if (!raw.split("\n").some((line) => line.trim() !== "" && !line.trim().startsWith("#"))) continue;
-    let doc: unknown;
-    try {
-      doc = loadYaml(raw);
-    } catch (e) {
-      throw new PipelineDeclarationError("bad-declaration", `${file} does not parse: ${e instanceof Error ? e.message : String(e)}`, file);
-    }
-    if (doc === null || doc === undefined) continue;
-    if (typeof doc !== "object" || Array.isArray(doc)) {
-      throw new PipelineDeclarationError("bad-declaration", `${file} is not a mapping`, file);
-    }
-    const value = (doc as Record<string, unknown>)[key];
-    if (value === undefined || value === null) continue;
-    // A pipeline defined inline under the key is a manifest the loader loads
-    // from the library too: the episode runs it, by its id.
-    const name = typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>).id : value;
-    if (typeof name !== "string" || !PIPELINE_ID.test(name)) {
-      throw new PipelineDeclarationError("bad-name", `${file} declares ${key === "pipeline" ? "pipeline" : `${key}' pipeline`} ${brief(name)}, which is not a pipeline id`, file);
-    }
-    return { name, file };
+    const name = pipelineDeclaredIn(raw, key, file);
+    if (name !== null) return { name, file };
   }
   return null;
 }

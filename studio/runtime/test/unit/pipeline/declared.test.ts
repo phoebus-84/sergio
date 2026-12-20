@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { channelPath, episodePath, seriesPath } from "@studio/contracts/src/layout.mjs";
-import { declaredPipeline, defaultPipeline, pipelineOf, PipelineDeclarationError } from "../../../src/pipeline/declared.js";
+import { declaredPipeline, defaultPipeline, pipelineDeclaredIn, pipelineOf, PipelineDeclarationError } from "../../../src/pipeline/declared.js";
 
 /** The pipeline the library declares for an episode (avg-sxk). */
 
@@ -137,5 +137,31 @@ describe("a film's pipelines (ADR-0050)", () => {
   it("refuses a level's declaration that is not a pipeline id, naming the key", () => {
     write(join(root, "tide"), "shots: [a, b]\n");
     expect(() => declaredPipeline(root, shot)).toThrow(/tide\/pipeline.yaml declares shots' pipeline/);
+  });
+});
+
+describe("a declaration read from its text, before it is a file (#299)", () => {
+  it("answers what the file would declare, by the same rule declaredPipeline reads it with", () => {
+    expect(pipelineDeclaredIn("pipeline: series-production\n", "pipeline", "x/pipeline.yaml")).toBe("series-production");
+    expect(pipelineDeclaredIn("pipeline:\n  id: own-cut\n  stages: []\n", "pipeline", "x/pipeline.yaml")).toBe("own-cut");
+    expect(pipelineDeclaredIn("# nothing yet\n", "pipeline", "x/pipeline.yaml")).toBeNull();
+    expect(pipelineDeclaredIn("{}", "pipeline", "x/pipeline.yaml")).toBeNull();
+    for (const [text, code] of [
+      ["pipeline: 123", "bad-name"],
+      ["pipeline: Not An Id", "bad-name"],
+      ["pipeline: [a, b]", "bad-name"],
+      ["pipeline: {stages: []}", "bad-name"],
+      ["- a list", "bad-declaration"],
+      ["a: [", "bad-declaration"],
+    ] as const) {
+      let error: unknown;
+      try {
+        pipelineDeclaredIn(text, "pipeline", "x/pipeline.yaml");
+      } catch (e) {
+        error = e;
+      }
+      expect(error, text).toBeInstanceOf(PipelineDeclarationError);
+      expect((error as PipelineDeclarationError).code, text).toBe(code);
+    }
   });
 });
