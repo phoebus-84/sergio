@@ -20,7 +20,7 @@ import * as path from "node:path";
 import { Document, parseDocument } from "yaml";
 import { DEFAULT_FILM_PIPELINES, defaultPipeline, pipelineOf } from "@studio/runtime";
 import { libraryUrlPath } from "@studio/contracts/src/library-url.mjs";
-import { FILM_FORMATS, validateFilmFormat } from "@studio/contracts/src/film.mjs";
+import { FILM_FORMATS, approachInForce, validateFilmFormat } from "@studio/contracts/src/film.mjs";
 import type { CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRenderStarted, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
@@ -192,7 +192,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
 
   app.get("/api/cut-effects", { schema: { description: "The picture and sound effects a cut can use, with their parameters.", tags: ["films"] } as any }, async () => listEffects());
 
-  app.post("/api/films", { schema: { description: "Create a film. Never overwrites. Answers 201 FilmCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films", { schema: { description: "Create a film. Never overwrites. An optional `approach` says how it is meant to be made (film.schema.json's Approach, #300). Answers 201 FilmCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       // A style is optional (ADR-0054): when one is asked for, the film takes its format unless it names one, and its own copy of the style.
       const { style, ...input } = request.body as Parameters<typeof createFilm>[1] & { style?: string };
@@ -206,7 +206,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }
   });
 
-  app.post("/api/films/:film/scenes", { schema: { description: "Create a scene of a film. Answers 201 SceneCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
+  app.post("/api/films/:film/scenes", { schema: { description: "Create a scene of a film. An optional `approach` gives the scene's own parts of the film's (#300). Answers 201 SceneCreated in film-units.schema.json.", tags: ["films"] } as any }, async (request, reply) => {
     try {
       const { film } = request.params as { film: string };
       const created: SceneCreated = createScene(root, { ...(request.body as Omit<Parameters<typeof createScene>[1], "film">), film });
@@ -307,7 +307,11 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
    */
   const manifestView = (ref: UnitRef): UnitManifestAnswer => {
     const { manifest, problems, hash } = readManifest(root, ref);
-    return { unit: ref, level: levelOf(ref), manifest: manifest as UnitManifest, problems, hash };
+    const level = levelOf(ref);
+    // How the unit is meant to be made, part by part, as the tree gives it (#300): a shot reads its scene's.
+    const film = level === "film" ? manifest : readManifest(root, filmUnit(ref.channel)).manifest;
+    const scene = level === "scene" ? manifest : level === "shot" ? readManifest(root, unitOf(ref.channel, ref.series)).manifest : null;
+    return { unit: ref, level, manifest: manifest as UnitManifest, problems, approach: approachInForce(film, scene), hash };
   };
 
   app.get(`${UNIT}/manifest`, { schema: { description: "A unit's manifest as it is on disk, with what is wrong with it and the state it is in (`hash`, the SHA-256 of its file): UnitManifestAnswer in film-units.schema.json; 404 no-unit for a unit that is not there.", tags: ["films"] } as any }, async (request, reply) => {
@@ -321,7 +325,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
   });
 
   app.put(`${UNIT}/manifest`, {
-    schema: { description: "Change a unit's manifest: UnitManifestChange in film-units.schema.json, { set: { field: value | null }, order?: [slugs], expectedHash? }. Fields and order are written together, only when the result holds; with expectedHash, only when the file is still in the state read, else 409 revision-conflict and nothing written.", tags: ["films"] } as any,
+    schema: { description: "Change a unit's manifest: UnitManifestChange in film-units.schema.json, { set: { field: value | null }, order?: [slugs], expectedHash? }; `approach` is set part by part, a part null removing it (#300). Fields and order are written together, only when the result holds; with expectedHash, only when the file is still in the state read, else 409 revision-conflict and nothing written.", tags: ["films"] } as any,
   }, async (request, reply) => {
     try {
       const ref = unitFrom(request);
