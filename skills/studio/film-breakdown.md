@@ -33,6 +33,32 @@ scene's unit (`<film>/<scene>/_`): **direction**
 The screenplay says what happens. This work decides what is *seen and
 heard*, shot by shot, and makes each of those a unit the studio can produce.
 
+## The approach
+
+A film, and a scene, may say how it is meant to be made for the most part:
+its `approach` — where the pictures come from (`picture.sources`, and
+`picture.mostly`, in a shot's own `source` words), where the voice, music
+and effects come from (`sound`), and the person's directing notes
+(`direction`). A scene's own part is read before the film's, part by part:
+`pva_film { film }` gives the film's on its *Approach* line and, under a
+scene, the parts it says otherwise (*its own approach*). Every stage here
+reads it:
+
+- **It is a preference, not a rule.** Follow it: choose a shot's `source`
+  and `sound` from it unless the shot cannot be made that way, or another
+  way serves the scene clearly better. Nothing refuses a shot that departs
+  from it.
+- **Say every departure.** In the breakdown's record and in the scene's
+  direction, a shot whose source or sound is not what the approach says
+  names why, in a sentence; the person approving sees it there.
+- **The direction is the person's.** Hold the bible, the coverage and the
+  scene's direction to their notes; where you cannot, say so rather than
+  quietly doing otherwise.
+- **A scene that should be made otherwise** gets its own parts, with the
+  person's agreement: `pva_update_unit { film, scene, set: { approach: {
+  sound: { music: "none" } } } }` changes that part alone, and `null`
+  removes a part, so the scene reads the film's again.
+
 ## The bible
 
 One document that every scene and shot is held to, so shot 140 looks like it
@@ -176,7 +202,9 @@ Read `artifacts/screenplay.md`, `artifacts/bible.md` and the footage log
    `pva_footage { film, annotate: { id, scene, shot } }`. Use what was shot
    before generating what was not.
 
-Choosing a source is choosing a cost and a risk. Footage and graphics are
+Start each shot's `source` and `sound` from the approach in force for its
+scene (above): its `picture.mostly` first, its other `sources` where the
+shot needs them. Choosing a source is choosing a cost and a risk. Footage and graphics are
 free and exact. A generated still with a camera move in the cut is cheap and
 reliable. A generated performance is the most expensive thing here and the
 least controllable: spend it on the shots that need it.
@@ -194,7 +222,8 @@ target, and the scenes' to the film's. Check the sum before you finish.
     { "slug": "010-car-park", "number": "1", "sequence": "arrival", "seconds": 35,
       "shots": [
         { "slug": "010-wide", "source": "footage", "seconds": 6, "footage": "a001-c004-0309e0e6" },
-        { "slug": "020-close-mara", "source": "generated", "seconds": 4, "estimatedCostUsd": 0.5 }
+        { "slug": "020-close-mara", "source": "generated", "seconds": 4, "estimatedCostUsd": 0.5,
+          "departs": "The approach is mostly footage; no take of her face reading the clock exists." }
       ] }
   ],
   "totals": { "scenes": 14, "shots": 96, "seconds": 598, "bySource": { "footage": 41, "generated": 38, "graphics": 9, "stock": 8 }, "estimatedCostUsd": 31.5 },
@@ -205,12 +234,14 @@ target, and the scenes' to the film's. Check the sum before you finish.
 `pva_film { film }` must show every scene and shot of the record, in
 order, when you are done. A person approving the breakdown is approving the
 shot list and its estimated cost: both are in this file, and both must be
-true.
+true. A shot whose source departs from the approach carries `departs`: why,
+in a sentence.
 
 ## A scene's direction
 
 On a scene's unit, before its shots are produced. Read `scene.yaml`, the
-scene in the screenplay, the bible, and the shots the breakdown gave it —
+approach in force for the scene (`pva_film { film, scene }`), the scene in
+the screenplay, the bible, and the shots the breakdown gave it —
 then decide the scene, and bring the shot list in line with the decision
 (`pva_create_shot` for a new one, `pva_update_unit { film, scene, order }`
 for the cutting order, `pva_update_unit { film, scene, shot, set }` to
@@ -238,7 +269,12 @@ the camera withholds.
 
 ## Joins
 In from black, 12 frames. Out on a hard cut on the door.
+
+## Departs from the approach
+- `020-close-mara` is generated, where the film is mostly footage: no take of her face reading the clock exists.
 ```
+
+Leave **Departs from the approach** out when nothing does.
 
 The **Sound** section is the brief for the scene's sound stage, and the
 **Joins** section for its cut: write them to be acted on. A line a character

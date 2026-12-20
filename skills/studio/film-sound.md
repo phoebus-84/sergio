@@ -65,6 +65,14 @@ the shots' `dialogue` in their `shot.yaml`, the bible's Voices and Sound,
 and the footage log for what was recorded
 (`pva_footage { film, scene, origin: "recording" }`).
 
+The approach in force for the scene (`pva_film { film, scene }`: the
+scene's own `sound`, else the film's) says where its voice, music and
+effects are meant to come from: `voice` none, synthetic (a preset speaker),
+cloned (a person's voice, with their consent) or recorded; `music` and
+`effects` none, code, generated, stock or own. Follow it for the most part;
+it chooses among the sources below, it does not overrule the consent a
+cloned voice needs, and a departure is said in the record with its reason.
+
 ### Dialogue
 
 For each line, in the order it is spoken:
@@ -151,8 +159,10 @@ decide where music is and — more often the better decision — where it is
 not. A cue has a reason: it carries a transition, holds a feeling across a
 cut, or marks a change.
 
-Where the music comes from. What the person asked for decides; when
-nobody asked for anything, compose it here as code (3), the default. Every
+Where the music comes from. What the person asked for decides — the
+film's approach (`sound.music`: own, stock, code, generated, none) is where
+they said it; when nobody asked for anything, compose it here as code (3),
+the default. Every
 source is legitimate, and each cue keeps where it came from:
 
 1. **What the person supplied**: a composer's cues or stems, brought in

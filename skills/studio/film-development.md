@@ -29,7 +29,12 @@ generated here. What is decided here is what everything after it costs.
 Read, in this order:
 
 1. `film.yaml` — the title, the format, and above all
-   `runtimeTargetSeconds`: the length the film is meant to run.
+   `runtimeTargetSeconds`: the length the film is meant to run. Its
+   `approach`, when the person gave one, is how they mean it to be made
+   for the most part: where the pictures come from (`picture.sources`, the
+   one used most `picture.mostly`), where the voice, the music and the
+   effects come from (`sound`), and their directing notes (`direction`).
+   `pva_film { film }` says it on its *Approach* line.
 2. `sources/` — whatever the person brought: a script, a story, notes, a
    transcript. If they wrote a screenplay, **it is the screenplay**: your
    work is to put it in the form below, not to rewrite it.
@@ -64,7 +69,8 @@ Then say what kind of film this is, because it decides everything below:
 ## Made of
 What the picture is: footage at hand, generated shots, archive, graphics — and
 roughly how much of each. What the sound is: sync, dialogue to record or
-synthesise, narration, music, silence.
+synthesise, narration, music, silence. Start from the film's approach when
+it has one, and say where the treatment departs from it and why.
 
 ## Open questions
 What you had to assume, as questions the person can answer in a word.
@@ -77,6 +83,13 @@ quietly cut.
 Set `logline` and `synopsis` on the film with `pva_update_unit { film, set }`
 once the treatment says them: the board and every later stage read them
 from `film.yaml`.
+
+The approach is a preference, not a rule ("for the most part"): nothing
+refuses a shot for departing from it. When the film had none and the
+treatment settles one, propose it to the person, and set it only when they
+agree: `pva_update_unit { film, set: { approach: { picture: …, sound: …,
+direction: … } } }`. It is set part by part: a part given replaces that
+part, a part `null` removes it, a part not named stays.
 
 ## The screenplay
 
