@@ -25,6 +25,7 @@ import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import { cutStatus, filmUnit, listScenes, listShots, readManifest, sceneUnit, shotUnit, type RenderState } from "@studio/film";
 import { defaultPipeline, pipelineOf } from "@studio/runtime";
 import { materializeSceneSpine, readSceneSpine } from "./scene-spine.js";
+import { listedEntry } from "./listed.js";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import type { JournalEventType } from "@studio/contracts/src/journal.mjs";
 
@@ -61,9 +62,7 @@ async function jsonTitle(file: string): Promise<string | null> {
 }
 
 function isContentDirectory(entry: import("node:fs").Dirent): boolean {
-  return entry.isDirectory()
-    && !entry.name.startsWith(".")
-    && !entry.name.startsWith("_");
+  return listedEntry(entry.name, entry.isDirectory());
 }
 
 export class FileSystemWorkspaceService implements WorkspaceService {
