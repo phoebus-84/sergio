@@ -115,6 +115,14 @@ describe("a film's and a scene's approach (#300)", () => {
     });
     assert.deepEqual(approachInForce({ approach: "all of it" }, { approach: ["x"] }), { picture: null, sound: null, direction: null });
   });
+
+  it("reads a blank direction, written by hand, as not given", () => {
+    const filmDoc = film({ approach: { direction: "Bold." } });
+    for (const blank of ["   ", "\n\t "]) {
+      assert.deepEqual(approachInForce(filmDoc, scene({ approach: { direction: blank } })).direction, { value: "Bold.", from: "film" });
+      assert.equal(approachInForce(film({ approach: { direction: blank } }), null).direction, null);
+    }
+  });
 });
 
 describe("a film's format, alone", () => {

@@ -90,7 +90,8 @@ function partOf(manifest, part) {
   if (approach === null || typeof approach !== "object" || Array.isArray(approach)) return undefined;
   if (!Object.prototype.hasOwnProperty.call(approach, part)) return undefined;
   const value = approach[part];
-  if (part === "direction") return check(schema, schema.$defs.Approach.properties.direction, value).length === 0 ? value : undefined;
+  // A direction that says nothing, blanks written by hand, is not given.
+  if (part === "direction") return check(schema, schema.$defs.Approach.properties.direction, value).length === 0 && value.trim() !== "" ? value : undefined;
   if (check(schema, schema.$defs[PART_DEFS[part]], value).length > 0) return undefined;
   if (Object.keys(value).length === 0) return undefined;
   if (approachProblems({ [part]: value }, "$").length > 0) return undefined;
