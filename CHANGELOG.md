@@ -5,6 +5,18 @@ cut and what its number promises: [contributing](docs/contributing.md#releases).
 From 0.3.1 on, each line is the title of the pull request that made the
 change, and a release is the merge of the release pull request.
 
+## [0.8.0](https://github.com/phoebus-84/sergio/compare/v0.7.0...v0.8.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **film:** `@studio/contracts` is 0.12.0. `approach` is a new required field on the closed answers `FilmTree`, `SceneNode`, `ShotNode` and `UnitManifestAnswer`: a client validating with the 0.11 schemas refuses every tree and manifest answer until it updates.
+
+### Added
+
+* **film:** a film and a scene say how they are meant to be made ([#302](https://github.com/phoebus-84/sergio/issues/302)) ([e962af2](https://github.com/phoebus-84/sergio/commit/e962af2ae9005edb93594100adfb6040141268ec))
+* **gateway:** a channel and a series are made through the gateway ([#306](https://github.com/phoebus-84/sergio/issues/306)) ([a30815c](https://github.com/phoebus-84/sergio/commit/a30815ce3a8273eb00e2f9eb113cf5eb8a26c14b))
+
 ## [0.7.0](https://github.com/phoebus-84/sergio/compare/v0.6.0...v0.7.0) (2026-12-19)
 
 
