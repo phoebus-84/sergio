@@ -67,7 +67,7 @@ export function registerWorkspaceTools(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "pva_create_channel",
     label: "Create Channel",
-    description: "Create a new channel workspace. Made once: refused (name-taken) when a channel, a film or another folder of the library has its name; nothing is written over.",
+    description: "Create a new channel workspace without overwriting existing metadata.",
     parameters: Type.Object({
       slug: Type.String({ description: "Lowercase kebab-case channel slug" }),
       title: Type.String({ description: "Human-readable channel title" }),
@@ -95,7 +95,7 @@ export function registerWorkspaceTools(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "pva_create_series",
     label: "Create Series",
-    description: "Create a series inside an existing channel. Made once: refused (name-taken) when the channel has a series of that name, and (no-channel) when the channel is not there or is a film; nothing is written over.",
+    description: "Create a series inside an existing channel without overwriting existing metadata.",
     parameters: Type.Object({
       channel: Type.String({ description: "Existing channel slug" }),
       slug: Type.String({ description: "Lowercase kebab-case series slug" }),
