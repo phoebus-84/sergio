@@ -419,9 +419,10 @@ channel, a film or a series is what the listing shows: a series can be made
 in any channel `GET /api/channels` lists, and a name it lists is taken by
 what it lists it as. Two clients making the same unit at once get one 201
 and one 409. A refused call keeps nothing it wrote, and removes nothing it
-did not write: when a style cannot be applied to the unit just made, the
-unit's files and the style's copy are taken back, and a folder something
-else wrote into meanwhile stays, named in `details.left`. A channel and a
+did not write: on a refusal after the unit was begun (another writer making
+it, a write the system refused, a style that cannot be applied to it), the
+unit's files and the style's copy are taken back, and whatever something
+else wrote into it meanwhile stays, named in `details.left`. A channel and a
 series keep no journal; their making is said on the event stream,
 `workspace` `unit-created` with `{ kind, channel, series, unit }`.
 

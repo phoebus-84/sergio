@@ -230,8 +230,10 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
       writeFileSync(join(dir, "channel.md"), "---\ntitle: init\n---\n", { flag: "wx" });
     };
     const error = await refusal(createChannel(root, { slug: "tide", title: "Tide" }));
-    expect([error.code, error.details]).toEqual(["name-taken", { takenBy: "channel", unit: "tide" }]);
+    // The folder stays, the other writer's: the refusal says so.
+    expect([error.code, error.details]).toEqual(["name-taken", { takenBy: "channel", unit: "tide", left: ["tide"] }]);
     expect(error.message).not.toContain(root);
+    expect(error.message).toMatch(/tide stayed/);
     expect(snapshot(dir)).toEqual({ "brand/": "", "brand/logo-notes.md": "someone else's\n", "channel.md": "---\ntitle: init\n---\n" });
   });
 
@@ -249,7 +251,29 @@ describe("a making that fails takes back what it wrote, and nothing else (#299)"
     io.beforeFile = (target) => {
       if (++writes === 2) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "write", path: target });
     };
-    expect((await refusal(createSeries(root, "lessons", { slug: "physics", title: "Physics" }))).code).toBe("write-failed");
+    const error = await refusal(createSeries(root, "lessons", { slug: "physics", title: "Physics" }));
+    expect([error.code, error.details?.left]).toEqual(["write-failed", [join("lessons", "series")]]);
+    expect(error.message).not.toMatch(/nothing of it was kept/);
     expect(snapshot(join(root, "lessons"))).toEqual({ "series/": "", "series/chemistry/": "", "series/chemistry/series.json": "{}\n" });
+  });
+
+  it("says what stayed of a unit whose write failed when another writer put things in it, and claims no more", async () => {
+    const root = library();
+    const dir = join(root, "lessons");
+    io.afterFolder = (made) => {
+      if (made !== dir) return;
+      io.afterFolder = null;
+      writeFileSync(join(dir, "notes.md"), "someone else's\n");
+    };
+    let writes = 0;
+    io.beforeFile = (target) => {
+      if (++writes === 2) throw Object.assign(new Error("EIO"), { code: "EIO", syscall: "open", path: target });
+    };
+    const error = await refusal(createChannel(root, { slug: "lessons", title: "Lessons" }));
+    expect([error.code, error.details]).toEqual(["write-failed", { unit: "lessons", left: ["lessons"] }]);
+    expect(error.message).not.toMatch(/nothing of it was kept/);
+    expect(error.message).toMatch(/lessons stayed/);
+    expect(error.message).not.toContain(root);
+    expect(snapshot(dir)).toEqual({ "notes.md": "someone else's\n" });
   });
 });

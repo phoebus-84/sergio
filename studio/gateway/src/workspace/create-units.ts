@@ -117,9 +117,25 @@ function pipelineText(value: unknown): string | undefined {
   return `${value.trim()}\n`;
 }
 
-function refuseTaken(kind: "channel" | "series", holder: NameHolder, unit: string): never {
+function refuseTaken(kind: "channel" | "series", holder: NameHolder, unit: string, left: string[] = []): never {
   const what = holder === "folder" ? "a file or folder of the library" : `a ${holder}`;
-  throw new UnitCreationError(`${unit} is already ${what}: a ${kind} needs a name of its own`, "name-taken", { takenBy: holder, unit });
+  throw new UnitCreationError(
+    `${unit} is already ${what}: a ${kind} needs a name of its own${stayed(left)}`,
+    "name-taken",
+    { takenBy: holder, unit, ...(left.length > 0 ? { left } : {}) },
+  );
+}
+
+/** What a refusal says of a unit taken back: only what is true of it. */
+const stayed = (left: string[]): string =>
+  left.length > 0 ? `. What this call wrote was taken back, but ${left.join(", ")} stayed: something else wrote into it` : "";
+
+/** The same refusal, saying what else stayed. */
+function withLeft(error: unknown, more: string[]): unknown {
+  if (more.length === 0 || !(error instanceof UnitCreationError)) return error;
+  const left = [...((error.details?.left as string[] | undefined) ?? []), ...more].sort();
+  const message = error.message.split(". What this call wrote was taken back")[0]!.replace(/: nothing of it was kept$/, "");
+  return new UnitCreationError(`${message}${stayed(left)}`, error.code, { ...error.details, left });
 }
 
 /** What holds the channel's name, if anything does. */
@@ -245,10 +261,11 @@ async function makeUnit(
       if (!(await written.folder(path.join(dir, folder)))) throw new Taken();
     }
   } catch (error) {
-    await written.undo();
-    if (error instanceof Taken) refuseTaken(kind, holder(), unit);
+    const left = await written.undo();
+    if (error instanceof Taken) refuseTaken(kind, holder(), unit, left);
     const relative = (error as NodeJS.ErrnoException)?.path ? path.relative(root, (error as NodeJS.ErrnoException).path!) : unit;
-    throw new UnitCreationError(`${unit} could not be written (${(error as NodeJS.ErrnoException)?.code ?? "error"} at ${relative}): nothing of it was kept`, "write-failed", { unit });
+    const kept = left.length > 0 ? stayed(left) : ": nothing of it was kept";
+    throw new UnitCreationError(`${unit} could not be written (${(error as NodeJS.ErrnoException)?.code ?? "error"} at ${relative})${kept}`, "write-failed", { unit, ...(left.length > 0 ? { left } : {}) });
   }
   return written;
 }
@@ -268,7 +285,7 @@ async function withoutPlaces<T>(root: string, run: () => Promise<T>): Promise<T>
     const errno = error as NodeJS.ErrnoException;
     if (error instanceof UnitCreationError || typeof errno?.code !== "string" || !errno.syscall) throw error;
     const where = errno.path ? ` at ${path.relative(root, errno.path)}` : "";
-    throw new UnitCreationError(`the unit could not be made (${errno.code}${where}): nothing of it was kept`, "write-failed");
+    throw new UnitCreationError(`the unit could not be made (${errno.code}${where})`, "write-failed");
   }
 }
 
@@ -360,8 +377,7 @@ async function makeSeries(root: string, channel: string, input: UnitInput, befor
   try {
     written = await makeUnit(root, dir, "series", unit, () => seriesHolder(root, channel, name) ?? "folder", files, [...SERIES_KNOWLEDGE, EPISODES_CONTAINER]);
   } catch (error) {
-    await containerWritten.undo();
-    throw error;
+    throw withLeft(error, await containerWritten.undo());
   }
   written.folders.unshift(...containerWritten.folders);
   return made("series", channel, name, title, dir, written, root);

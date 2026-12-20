@@ -345,7 +345,7 @@ export type UnitCreationRefusal = GatewayError & {
     level?: "channel";
     /** The name refused, or the channel that is not there: `channel` or `channel/series`. */
     unit?: string;
-    /** The unit's folders that stayed, by their place in the library, when the call was refused after it made the unit (a style that could not be applied) and something else had written into them. Absent when nothing stayed. */
+    /** What stayed of the unit, by its place in the library, whenever the call took back what it wrote and could not remove the whole of it because something else wrote into it: after another writer made the same unit (`name-taken`), a write the system refused (`write-failed`), or a style that could not be applied. Absent when nothing stayed. */
     left?: string[];
   };
 };
