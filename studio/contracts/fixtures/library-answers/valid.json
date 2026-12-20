@@ -503,12 +503,13 @@
             "kind": "Scene",
             "slug": "010-car-park",
             "title": "Car park",
+            "approach": { "sound": { "music": "none" } },
             "createdAt": "2026-11-11T09:00:14.000Z"
           },
           "manifestProblems": [],
           "approach": {
             "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
-            "sound": null,
+            "sound": { "voice": null, "music": { "value": "none", "from": "scene" }, "effects": null, "ambience": null },
             "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
           },
           "status": {

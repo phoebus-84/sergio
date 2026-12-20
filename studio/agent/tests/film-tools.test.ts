@@ -205,12 +205,13 @@ describe("how a film is meant to be made, through the agent's tools (#300)", () 
 
   it("keeps it, says it in the film's status, and a scene's own part beside the film's", async () => {
     expect((await run("pva_create_film", { slug: "dune", title: "Dune", approach })).isError).toBeUndefined();
-    expect((await run("pva_create_scene", { film: "dune", slug: "010-sand", title: "Sand", approach: { sound: { voice: "synthetic" } } })).isError).toBeUndefined();
+    expect((await run("pva_create_scene", { film: "dune", slug: "010-sand", title: "Sand", approach: { sound: { voice: "synthetic", ambience: "stock" } } })).isError).toBeUndefined();
     await run("pva_create_scene", { film: "dune", slug: "020-wind", title: "Wind" });
     expect(readFileSync(join(root, "dune/film.yaml"), "utf-8")).toContain("mostly: footage");
     const status = (await run("pva_film", { film: "dune" })).text;
     expect(status).toContain("Approach: pictures mostly footage (footage, graphics) · voice recorded, music code · direction: The camera waits.");
-    expect(status).toContain("its own approach: voice synthetic");
+    // The scene says its voice and its ambience: only those are its own; the film's music stays in force beside them.
+    expect(status).toContain("its own approach: voice synthetic, ambience stock");
     expect(status.match(/its own approach/g)).toHaveLength(1);
   });
 

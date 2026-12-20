@@ -5,7 +5,7 @@
  */
 
 import type { GatewayError } from "./gateway-error";
-import type { FilmFormat, PictureApproach, SoundApproach } from "./film";
+import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film";
 
 export type Name = string;
 
@@ -319,15 +319,28 @@ export interface ApproachInForce {
     value: PictureApproach;
     from: ApproachOrigin;
   } | null;
-  sound: {
-    value: SoundApproach;
-    from: ApproachOrigin;
-  } | null;
+  /** The sound field by field; null only when no field is given, by the scene or the film. */
+  sound: SoundInForce | null;
   direction: {
     value: string;
     from: ApproachOrigin;
   } | null;
 }
+
+export interface SoundInForce {
+  voice: {
+    value: VoiceSource;
+    from: ApproachOrigin;
+  } | null;
+  music: SoundSourceInForce;
+  effects: SoundSourceInForce;
+  ambience: SoundSourceInForce;
+}
+
+export type SoundSourceInForce = {
+    value: SoundSource;
+    from: ApproachOrigin;
+  } | null;
 
 export interface ShotNode {
   level: "shot";

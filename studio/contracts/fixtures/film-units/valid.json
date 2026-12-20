@@ -113,7 +113,11 @@
         "createdAt": "2026-12-15T10:00:00.000Z"
       },
       "problems": [],
-      "approach": { "picture": null, "sound": null, "direction": null },
+      "approach": {
+        "picture": null,
+        "sound": { "voice": { "value": "recorded", "from": "film" }, "music": { "value": "code", "from": "scene" }, "effects": null, "ambience": { "value": "stock", "from": "film" } },
+        "direction": null
+      },
       "hash": "3f5b1c0e9a7d2b4f6e8a0c1d3b5f7e9a2c4d6f8b0a1c3e5d7f9b2a4c6e8d0f1a"
     },
     {

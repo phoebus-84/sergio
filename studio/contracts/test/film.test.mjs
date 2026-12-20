@@ -94,19 +94,43 @@ describe("a film's and a scene's approach (#300)", () => {
     assert.deepEqual(validateFilm(film({ approach: { picture: { sources: ["stock"], mostly: "screen" } } })).map((p) => p.code), ["mostly-not-a-source"]);
   });
 
+  const fromFilm = {
+    voice: { value: "recorded", from: "film" }, music: { value: "code", from: "film" }, effects: { value: "stock", from: "film" }, ambience: null,
+  };
+
   it("is read part by part: a scene's own part, else the film's, with where it comes from", () => {
     const filmDoc = film({ approach: whole });
-    const sceneDoc = scene({ approach: { sound: { voice: "synthetic" } } });
+    const sceneDoc = scene({ approach: { picture: { mostly: "graphics" }, direction: "Still." } });
     assert.deepEqual(approachInForce(filmDoc, sceneDoc), {
-      picture: { value: whole.picture, from: "film" },
-      sound: { value: { voice: "synthetic" }, from: "scene" },
-      direction: { value: whole.direction, from: "film" },
+      picture: { value: { mostly: "graphics" }, from: "scene" },
+      sound: fromFilm,
+      direction: { value: "Still.", from: "scene" },
     });
     assert.deepEqual(approachInForce(filmDoc, null), {
-      picture: { value: whole.picture, from: "film" }, sound: { value: whole.sound, from: "film" }, direction: { value: whole.direction, from: "film" },
+      picture: { value: whole.picture, from: "film" }, sound: fromFilm, direction: { value: whole.direction, from: "film" },
     });
     assert.deepEqual(approachInForce(film(), scene()), { picture: null, sound: null, direction: null });
     assert.deepEqual(approachInForce(null, null), { picture: null, sound: null, direction: null });
+  });
+
+  it("reads the sound field by field: voice, music, effects and ambience are separate choices", () => {
+    // A scene that says only its music keeps the film's voice and effects.
+    const filmDoc = film({ approach: whole });
+    assert.deepEqual(approachInForce(filmDoc, scene({ approach: { sound: { music: "none", ambience: "own" } } })).sound, {
+      voice: { value: "recorded", from: "film" },
+      music: { value: "none", from: "scene" },
+      effects: { value: "stock", from: "film" },
+      ambience: { value: "own", from: "scene" },
+    });
+    // A field that does not hold is not given, and the film's is in force; the fields beside it that hold are read.
+    assert.deepEqual(approachInForce(filmDoc, scene({ approach: { sound: { voice: "whispered", effects: "code" } } })).sound, {
+      ...fromFilm, effects: { value: "code", from: "scene" },
+    });
+    // Sound is null only when no field is said anywhere.
+    assert.equal(approachInForce(film({ approach: { sound: {} } }), scene({ approach: { sound: { tempo: "x" } } })).sound, null);
+    assert.deepEqual(approachInForce(film(), scene({ approach: { sound: { voice: "cloned" } } })).sound, {
+      voice: { value: "cloned", from: "scene" }, music: null, effects: null, ambience: null,
+    });
   });
 
   it("skips a part that does not hold, or says nothing, and reads the film's in its place", () => {

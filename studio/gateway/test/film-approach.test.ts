@@ -84,11 +84,16 @@ async function filmWithAScene(g: Awaited<ReturnType<typeof gateway>>) {
   await g.answer("POST /api/films/:film/scenes/:scene/shots", "/api/films/tide/scenes/010-shore/shots", { slug: "010-sky", title: "The sky", source: "generated" }, 201);
 }
 
+const SOUND_FROM_FILM = {
+  voice: { value: "recorded", from: "film" }, music: { value: "code", from: "film" }, effects: { value: "stock", from: "film" }, ambience: null,
+};
 const fromFilm = {
   picture: { value: APPROACH.picture, from: "film" },
-  sound: { value: APPROACH.sound, from: "film" },
+  sound: SOUND_FROM_FILM,
   direction: { value: APPROACH.direction, from: "film" },
 };
+/** The scene says its voice alone: the film's music and effects stay in force beside it. */
+const SOUND_IN_SCENE = { ...SOUND_FROM_FILM, voice: { value: "synthetic", from: "scene" } };
 
 describe("a film's approach, at its birth (#300)", () => {
   it("keeps what the film was made with, and answers it in force from the film", async () => {
@@ -119,11 +124,11 @@ describe("a film's approach, at its birth (#300)", () => {
   });
 });
 
-describe("a scene's approach, read part by part (#300)", () => {
-  it("gives a scene its own part and the film's others, and a shot its scene's, with where each comes from", async () => {
+describe("a scene's approach, read part by part and its sound field by field (#300)", () => {
+  it("gives a scene its own part and sound field and the film's others, and a shot its scene's, with where each comes from", async () => {
     const g = await gateway();
     await filmWithAScene(g);
-    const inScene = { ...fromFilm, sound: { value: { voice: "synthetic" }, from: "scene" } };
+    const inScene = { ...fromFilm, sound: SOUND_IN_SCENE };
     expect((await g.answer("GET /api/films/:film/units/:scene/:shot/manifest", SCENE, undefined, 200)).approach).toEqual(inScene);
     expect((await g.answer("GET /api/films/:film/units/:scene/:shot/manifest", "/api/films/tide/units/010-shore/010-sky/manifest", undefined, 200)).approach).toEqual(inScene);
 
@@ -140,11 +145,11 @@ describe("an approach changed through the manifest's route (#300)", () => {
     await filmWithAScene(g);
     const set = await g.answer("PUT /api/films/:film/units/:scene/:shot/manifest", SCENE, { set: { approach: { direction: "Quiet here." } } }, 200);
     expect(set.manifest.approach).toEqual({ sound: { voice: "synthetic" }, direction: "Quiet here." });
-    expect(set.approach).toEqual({ ...fromFilm, sound: { value: { voice: "synthetic" }, from: "scene" }, direction: { value: "Quiet here.", from: "scene" } });
+    expect(set.approach).toEqual({ ...fromFilm, sound: SOUND_IN_SCENE, direction: { value: "Quiet here.", from: "scene" } });
 
     const removed = await g.answer("PUT /api/films/:film/units/:scene/:shot/manifest", SCENE, { set: { approach: { sound: null } } }, 200);
     expect(removed.manifest.approach).toEqual({ direction: "Quiet here." });
-    expect(removed.approach.sound).toEqual({ value: APPROACH.sound, from: "film" });
+    expect(removed.approach.sound).toEqual(SOUND_FROM_FILM);
 
     const film = await g.answer("PUT /api/films/:film/units/:scene/:shot/manifest", "/api/films/tide/units/_/_/manifest", { set: { approach: null } }, 200);
     expect(film.manifest).not.toHaveProperty("approach");

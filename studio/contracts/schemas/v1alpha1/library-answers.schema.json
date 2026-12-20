@@ -419,7 +419,7 @@
     "ApproachInForce": {
       "type": "object",
       "additionalProperties": false,
-      "description": "How a unit is meant to be made, part by part (#300, ADR-0082): the scene's own part, else the film's, with where it comes from; null for a part neither gives. A part its manifest gives that does not hold its schema is read as not given (`manifestProblems` says where). The unit's `manifest` still holds its own `approach` as its file has it.",
+      "description": "How a unit is meant to be made, part by part (#300, ADR-0082): the scene's own part, else the film's, with where it comes from; null for a part neither gives. The sound is read field by field (SoundInForce). What its manifest gives that does not hold its schema, or says nothing (an empty mapping, a blank direction), is read as not given (`manifestProblems` says where it does not hold). The unit's `manifest` still holds its own `approach` as its file has it.",
       "required": ["picture", "sound", "direction"],
       "properties": {
         "picture": {
@@ -434,15 +434,8 @@
           ]
         },
         "sound": {
-          "oneOf": [
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["value", "from"],
-              "properties": { "value": { "$ref": "film.schema.json#/$defs/SoundApproach" }, "from": { "$ref": "#/$defs/ApproachOrigin" } }
-            },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "$ref": "#/$defs/SoundInForce" }, { "type": "null" }],
+          "description": "The sound field by field; null only when no field is given, by the scene or the film."
         },
         "direction": {
           "oneOf": [
@@ -456,6 +449,40 @@
           ]
         }
       }
+    },
+    "SoundInForce": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The sound a unit is meant to have, field by field (#300, ADR-0082): voice, music, effects and ambience are separate choices, each the scene's own, else the film's, with where it comes from; null for a field neither gives.",
+      "required": ["voice", "music", "effects", "ambience"],
+      "properties": {
+        "voice": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "from"],
+              "properties": { "value": { "$ref": "film.schema.json#/$defs/VoiceSource" }, "from": { "$ref": "#/$defs/ApproachOrigin" } }
+            },
+            { "type": "null" }
+          ]
+        },
+        "music": { "$ref": "#/$defs/SoundSourceInForce" },
+        "effects": { "$ref": "#/$defs/SoundSourceInForce" },
+        "ambience": { "$ref": "#/$defs/SoundSourceInForce" }
+      }
+    },
+    "SoundSourceInForce": {
+      "description": "Where a unit's music, effects or ambience is meant to come from, and the level that says it; null when neither the scene nor the film says.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "from"],
+          "properties": { "value": { "$ref": "film.schema.json#/$defs/SoundSource" }, "from": { "$ref": "#/$defs/ApproachOrigin" } }
+        },
+        { "type": "null" }
+      ]
     },
     "ShotNode": {
       "type": "object",

@@ -32,9 +32,11 @@ export interface FilmSequence {
 
 export type PictureSource = "footage" | "stock" | "generated" | "animation" | "graphics" | "screen";
 export type VoiceSource = "none" | "synthetic" | "cloned" | "recorded";
-export type MusicSource = "none" | "code" | "generated" | "stock" | "own";
-export type EffectsSource = "none" | "code" | "generated" | "stock" | "own";
-export type AmbienceSource = "none" | "code" | "generated" | "stock" | "own";
+/** Where music, effects or ambience come from: the same words for each. */
+export type SoundSource = "none" | "code" | "generated" | "stock" | "own";
+export type MusicSource = SoundSource;
+export type EffectsSource = SoundSource;
+export type AmbienceSource = SoundSource;
 
 /** Where the pictures are meant to come from: `mostly` is one of `sources` when both are given. */
 export interface PictureApproach {
@@ -64,10 +66,19 @@ export interface ApproachPartInForce<T> {
   from: "film" | "scene";
 }
 
-/** How a unit is meant to be made, part by part; null for a part neither its scene nor its film gives. */
+export type SoundField = keyof SoundApproach;
+
+/** The sound in force, field by field: each the scene's, else the film's, with where it comes from; null for a field neither gives. */
+export type SoundInForce = { [F in SoundField]-?: ApproachPartInForce<NonNullable<SoundApproach[F]>> | null };
+
+/**
+ * How a unit is meant to be made, part by part; null for a part neither its
+ * scene nor its film gives. The sound is read field by field, and is null
+ * only when no field is given anywhere.
+ */
 export interface ApproachInForce {
   picture: ApproachPartInForce<PictureApproach> | null;
-  sound: ApproachPartInForce<SoundApproach> | null;
+  sound: SoundInForce | null;
   direction: ApproachPartInForce<string> | null;
 }
 
@@ -164,7 +175,8 @@ export declare const MUSIC_SOURCES: readonly MusicSource[];
 export declare const EFFECTS_SOURCES: readonly EffectsSource[];
 export declare const AMBIENCE_SOURCES: readonly AmbienceSource[];
 export declare const APPROACH_PARTS: readonly ApproachPart[];
-/** A scene's own part, else the film's, part by part; a shot reads its scene's. A part that does not hold is read as not given. */
+export declare const SOUND_FIELDS: readonly SoundField[];
+/** A scene's own part, else the film's, part by part, and the sound field by field; a shot reads its scene's. What does not hold, or says nothing, is read as not given. */
 export declare function approachInForce(film: unknown, scene: unknown): ApproachInForce;
 
 export declare function validateFilm(doc: unknown): ManifestProblem[];

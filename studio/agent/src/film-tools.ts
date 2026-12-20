@@ -19,7 +19,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { join } from "node:path";
 import {
-  AMBIENCE_SOURCES, EFFECTS_SOURCES, FILM_FORMATS, MUSIC_SOURCES, PICTURE_SOURCES, SCENE_SETTINGS, SHOT_ANGLES, SHOT_MOVEMENTS, SHOT_SIZES, SHOT_SOUNDS, SHOT_SOURCES, VOICE_SOURCES,
+  AMBIENCE_SOURCES, EFFECTS_SOURCES, FILM_FORMATS, MUSIC_SOURCES, PICTURE_SOURCES, SCENE_SETTINGS, SHOT_ANGLES, SHOT_MOVEMENTS, SHOT_SIZES, SHOT_SOUNDS, SHOT_SOURCES, SOUND_FIELDS, VOICE_SOURCES,
   formatRuntime, timecode, type ApproachInForce,
 } from "@studio/contracts/src/film.mjs";
 import { CUT_TIMELINE_PATH, TRANSITIONS, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
@@ -65,9 +65,9 @@ function approachWords(approach: ApproachInForce, from?: "film" | "scene"): stri
     const { sources, mostly } = picture.value;
     words.push(mostly ? `pictures mostly ${mostly}${sources ? ` (${sources.join(", ")})` : ""}` : `pictures from ${sources!.join(", ")}`);
   }
-  if (sound && (!from || sound.from === from)) {
-    words.push((["voice", "music", "effects", "ambience"] as const).filter((part) => sound.value[part]).map((part) => `${part} ${sound.value[part]}`).join(", "));
-  }
+  // The sound is said field by field: each the scene's, else the film's.
+  const fields = sound ? SOUND_FIELDS.filter((field) => sound[field] && (!from || sound[field]!.from === from)) : [];
+  if (fields.length > 0) words.push(fields.map((field) => `${field} ${sound![field]!.value}`).join(", "));
   if (direction && (!from || direction.from === from)) words.push(`direction: ${direction.value}`);
   return words;
 }

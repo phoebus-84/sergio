@@ -44,15 +44,19 @@ export interface PictureApproach {
   mostly?: PictureSource;
 }
 
+export type VoiceSource = "none" | "synthetic" | "cloned" | "recorded";
+
+export type SoundSource = "none" | "code" | "generated" | "stock" | "own";
+
 export interface SoundApproach {
   /** No voice; a synthetic voice (a preset speaker); a person's voice cloned with their consent; or recorded by a person. */
-  voice?: "none" | "synthetic" | "cloned" | "recorded";
+  voice?: VoiceSource;
   /** No music; written as code (Strudel); made by a model (a ComfyUI workflow); from a stock or archive collection with a licence; or the person's own. */
-  music?: "none" | "code" | "generated" | "stock" | "own";
+  music?: SoundSource;
   /** No effects; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings. */
-  effects?: "none" | "code" | "generated" | "stock" | "own";
+  effects?: SoundSource;
   /** The place's continuous sound (room tone, air, weather), a track of its own: none; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings. */
-  ambience?: "none" | "code" | "generated" | "stock" | "own";
+  ambience?: SoundSource;
 }
 
 export interface Approach {

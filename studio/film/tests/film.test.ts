@@ -143,10 +143,12 @@ describe("how a film is meant to be made (#300)", () => {
 
   it("is read part by part in the tree: the scene's own part, else the film's, and a shot reads its scene's", () => {
     const tree = filmTree(root, "tide");
-    const film = { picture: { value: approach.picture, from: "film" }, sound: { value: approach.sound, from: "film" }, direction: { value: "Handheld, close; let the silences run.", from: "film" } };
+    const sound = { voice: { value: "recorded", from: "film" }, music: { value: "code", from: "film" }, effects: null, ambience: null };
+    const film = { picture: { value: approach.picture, from: "film" }, sound, direction: { value: "Handheld, close; let the silences run.", from: "film" } };
     expect(tree.approach).toEqual(film);
     const shore = tree.scenes.find((scene) => scene.slug === "010-shore")!;
-    expect(shore.approach).toEqual({ ...film, sound: { value: { voice: "synthetic" }, from: "scene" } });
+    // The scene says its voice alone: the film's music stays in force beside it.
+    expect(shore.approach).toEqual({ ...film, sound: { ...sound, voice: { value: "synthetic", from: "scene" } } });
     expect(shore.shots[0]!.approach).toEqual(shore.approach);
     expect(tree.scenes.find((scene) => scene.slug === "020-lamp")!.approach).toEqual(film);
   });

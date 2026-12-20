@@ -127,8 +127,9 @@ describe("TypeScript bindings", () => {
     assert.ok(content.includes("export type EpisodeDetailAnswer = EpisodeDetail;"));
     assert.ok(content.includes("export type LibraryRefusal = GatewayError & {"));
     assert.ok(content.includes("export type UnitManifest = Record<string, unknown> | null;"));
-    assert.ok(content.includes('import type { FilmFormat, PictureApproach, SoundApproach } from "./film";'));
+    assert.ok(content.includes('import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film";'));
     assert.ok(content.includes("export interface ApproachInForce {"));
+    assert.ok(content.includes("export interface SoundInForce {"));
     assert.ok(readBinding("film").includes("export interface Approach {"));
   });
 

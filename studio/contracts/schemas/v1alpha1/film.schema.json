@@ -65,29 +65,35 @@
         "mostly": { "$ref": "#/$defs/PictureSource" }
       }
     },
+    "VoiceSource": {
+      "type": "string",
+      "enum": ["none", "synthetic", "cloned", "recorded"],
+      "description": "Where a voice comes from: none; synthetic (a preset speaker); a person's voice cloned with their consent; or recorded by a person."
+    },
+    "SoundSource": {
+      "type": "string",
+      "enum": ["none", "code", "generated", "stock", "own"],
+      "description": "Where music, effects or ambience come from: none; written or synthesized as code; made by a model; from a stock or archive collection, with its licence; or the person's own."
+    },
     "SoundApproach": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Where the sound is meant to come from, by kind.",
+      "description": "Where the sound is meant to come from, by kind. Each field is a choice of its own: a scene's field, else the film's.",
       "properties": {
         "voice": {
-          "type": "string",
-          "enum": ["none", "synthetic", "cloned", "recorded"],
+          "$ref": "#/$defs/VoiceSource",
           "description": "No voice; a synthetic voice (a preset speaker); a person's voice cloned with their consent; or recorded by a person."
         },
         "music": {
-          "type": "string",
-          "enum": ["none", "code", "generated", "stock", "own"],
+          "$ref": "#/$defs/SoundSource",
           "description": "No music; written as code (Strudel); made by a model (a ComfyUI workflow); from a stock or archive collection with a licence; or the person's own."
         },
         "effects": {
-          "type": "string",
-          "enum": ["none", "code", "generated", "stock", "own"],
+          "$ref": "#/$defs/SoundSource",
           "description": "No effects; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings."
         },
         "ambience": {
-          "type": "string",
-          "enum": ["none", "code", "generated", "stock", "own"],
+          "$ref": "#/$defs/SoundSource",
           "description": "The place's continuous sound (room tone, air, weather), a track of its own: none; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings."
         }
       }
