@@ -32,8 +32,9 @@ Read, in this order:
    `runtimeTargetSeconds`: the length the film is meant to run. Its
    `approach`, when the person gave one, is how they mean it to be made
    for the most part: where the pictures come from (`picture.sources`, the
-   one used most `picture.mostly`), where the voice, the music and the
-   effects come from (`sound`), and their directing notes (`direction`).
+   one used most `picture.mostly`), where the voice, the music, the
+   effects and the ambience come from (`sound`), and their directing notes
+   (`direction`).
    `pva_film { film }` says it on its *Approach* line.
 2. `sources/` — whatever the person brought: a script, a story, notes, a
    transcript. If they wrote a screenplay, **it is the screenplay**: your
@@ -88,8 +89,9 @@ The approach is a preference, not a rule ("for the most part"): nothing
 refuses a shot for departing from it. When the film had none and the
 treatment settles one, propose it to the person, and set it only when they
 agree: `pva_update_unit { film, set: { approach: { picture: …, sound: …,
-direction: … } } }`. It is set part by part: a part given replaces that
-part, a part `null` removes it, a part not named stays.
+direction: … } } }`. It is set part by part, and inside `picture` and
+`sound` field by field: what is given replaces what it names (`sources`
+given replaces the sources), `null` removes it, what is not named stays.
 
 ## The screenplay
 

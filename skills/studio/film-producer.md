@@ -92,9 +92,11 @@ of date — but it cannot make a shot's media or a scene's sound for you.
    optional — load `style-templates` when one comes up.
    If the person said how the film is to be made — where the pictures come
    from (their footage, archive, generated, animation, graphics, screen
-   recordings; several, and the one used most), where the voice, the music
-   and the effects come from, notes on how to direct it — pass it as
-   `approach`; a scene made otherwise takes its own on `pva_create_scene`.
+   recordings; several, and the one used most), where the voice, the music,
+   the effects and the ambience come from, notes on how to direct it — pass
+   it as `approach`; a scene made otherwise takes its own on
+   `pva_create_scene`, only what it makes otherwise: a part or a sound
+   field it does not give is the film's.
    None of it is required: ask nothing the person did not raise. It is a
    preference the planning follows and says when it departs from, never a
    rule a shot is refused by.

@@ -37,12 +37,13 @@ heard*, shot by shot, and makes each of those a unit the studio can produce.
 
 A film, and a scene, may say how it is meant to be made for the most part:
 its `approach` — where the pictures come from (`picture.sources`, and
-`picture.mostly`, in a shot's own `source` words), where the voice, music
-and effects come from (`sound`), and the person's directing notes
-(`direction`). A scene's own part is read before the film's, part by part:
-`pva_film { film }` gives the film's on its *Approach* line and, under a
-scene, the parts it says otherwise (*its own approach*). Every stage here
-reads it:
+`picture.mostly`, in a shot's own `source` words), where the voice, music,
+effects and ambience come from (`sound`), and the person's directing notes
+(`direction`). A scene's own part is read before the film's, part by part,
+and the sound field by field: a scene that says only its music keeps the
+film's voice, effects and ambience. `pva_film { film }` gives the film's on
+its *Approach* line and, under a scene, what it says otherwise (*its own
+approach*). Every stage here reads it:
 
 - **It is a preference, not a rule.** Follow it: choose a shot's `source`
   and `sound` from it unless the shot cannot be made that way, or another
@@ -56,8 +57,10 @@ reads it:
   quietly doing otherwise.
 - **A scene that should be made otherwise** gets its own parts, with the
   person's agreement: `pva_update_unit { film, scene, set: { approach: {
-  sound: { music: "none" } } } }` changes that part alone, and `null`
-  removes a part, so the scene reads the film's again.
+  sound: { music: "none" } } } }` changes its music alone, and the film's
+  voice, effects and ambience stay in force for it. `null` removes a field
+  or a part (`sound: { music: null }`), so the scene reads the film's
+  again.
 
 ## The bible
 

@@ -1,7 +1,7 @@
 ---
 name: film-sound
 version: "0.2.0"
-description: Make a film's sound — dialogue recorded or synthesised and checked against its lines, ambience and effects recorded, licensed or generated, music spotted against the scenes — and lay it on the cut's tracks at levels that mix
+description: Make a film's sound — dialogue recorded or synthesised and checked against its lines, ambience and effects recorded, licensed or synthesised, music spotted against the scenes — and lay it on the cut's tracks at levels that mix
 inputs:
   - name: film
     type: string
@@ -65,13 +65,30 @@ the shots' `dialogue` in their `shot.yaml`, the bible's Voices and Sound,
 and the footage log for what was recorded
 (`pva_footage { film, scene, origin: "recording" }`).
 
-The approach in force for the scene (`pva_film { film, scene }`: the
-scene's own `sound`, else the film's) says where its voice, music and
-effects are meant to come from: `voice` none, synthetic (a preset speaker),
-cloned (a person's voice, with their consent) or recorded; `music` and
-`effects` none, code, generated, stock or own. Follow it for the most part;
-it chooses among the sources below, it does not overrule the consent a
-cloned voice needs, and a departure is said in the record with its reason.
+The approach in force for the scene (`pva_film { film, scene }`) says
+where its voice, music, effects and ambience are meant to come from, each
+a choice of its own: the scene's field when the scene says it, else the
+film's. `voice` is none, synthetic, cloned or recorded; `music`, `effects`
+and `ambience` are none, code, generated, stock or own. What the studio has
+behind each word today:
+
+| word | what makes it |
+| --- | --- |
+| voice `synthetic` | `pva_synthesize_speech`: a preset speaker of the local Qwen3-TTS worker by default; the operator's ComfyUI speech workflows or ElevenLabs only when the operator asks |
+| voice `cloned` | `pva_synthesize_speech` with an enrolled voice (`clone:<id>`, `pva_voices`) or, on ComfyUI, a reference recording, always with the consent record its owner made |
+| voice `recorded` | the footage log: sync sound, a wild track, ADR (`pva_ingest_footage`; `pva_clean_voice` to clean it) |
+| `code` | music: Strudel (`strudel-music`, `pva_music_render`). Effects and ambience: designed sounds in Strudel (`strudel-sounds`), or `pva_synthesize_sound`'s procedural kinds — wind, sea, rain, fire, steam, birds, thunder, applause, whoosh, shimmer |
+| `generated` | music: the ComfyUI `ace-step-v1-music` workflow (`pva_comfyui_run`), on the operator's server. Effects and ambience: **no model in the studio makes them today**; `pva_synthesize_sound` and `pva_synthesize_nonverbal_audio` are deterministic synthesis, which is `code`, not `generated` |
+| `stock` | the `find-archive-media` skill: Freesound, Commons, the Internet Archive, Openverse audio; music from ccMixter, Jamendo, Openverse. The licence goes with the file |
+| `own` | the person's files, brought in with `pva_ingest_footage` |
+
+Follow it for the most part; it chooses among the sources below, it does
+not overrule the consent a cloned voice needs, and a departure is said in
+the record with its reason. When the approach names a way the studio cannot
+take — effects or ambience `generated`, today, or a music workflow that
+`pva_capability_status` says cannot run — say so to the person before you
+make the sound another way, name the way you take instead, and write that
+departure in the record.
 
 ### Dialogue
 
@@ -109,11 +126,12 @@ For each line, in the order it is spoken:
 ### Ambience
 
 Every scene has one, continuous, from its first frame to its last: it is
-what makes separate shots one place. In this order:
+what makes separate shots one place. The approach's `ambience` says which of
+these it is meant to come from; when it says nothing, in this order:
 
 1. Room tone or a wild track recorded on the day (footage log).
 2. A licensed recording — the `find-archive-media` skill.
-3. `pva_synthesize_sound` — wind, rain, sea, hum, room: procedural, local
+3. `pva_synthesize_sound` — wind, rain, sea, fire, birds: procedural, local
    and free. Honest for a bed; not a substitute for a specific place.
 4. Designed in code — a drone with a slow movement, a room tone in a key, a
    texture that changes with the scene: the `strudel-sounds` skill, rendered
@@ -124,7 +142,8 @@ Make it at least as long as the scene, or loop a seamless piece.
 ### Effects
 
 Only what the picture shows or the story needs: list them from the
-direction, then find each — recorded, licensed, or `pva_synthesize_sound` /
+direction, then find each from where the approach's `effects` says —
+recorded, licensed, or `pva_synthesize_sound` /
 `pva_synthesize_nonverbal_audio` for what those can make. What is designed
 rather than recorded — a riser into a cut, an impact, a whoosh, a tone, an
 interface blip — is written as code (`strudel-sounds`) and rendered with
