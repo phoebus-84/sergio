@@ -8,8 +8,8 @@
 //
 // A style asked for is found before anything is made and applied once the
 // unit is there (ADR-0054). When it cannot be applied, what this call wrote
-// is taken back, and only that: the style's files, then the unit's, each
-// folder only when empty; a folder something else wrote into stays, and the
+// is taken back, and only that: the style's copy of the template and its
+// binding, then the unit's files, each folder only when empty; a folder something else wrote into stays, and the
 // refusal says which (`details.left`). A unit made is said on the event
 // stream, `workspace` `unit-created`. A channel and a series keep no journal
 // (journal/edits.ts), so the making is journaled nowhere.
@@ -17,10 +17,10 @@
 
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { existsSync } from "node:fs";
-import { readdir, rmdir, unlink } from "node:fs/promises";
-import { join } from "node:path";
-import { StyleError, applyStyle, findStyle, type StyleSummary, type StyleTarget } from "@studio/style";
-import { STYLE_DIR } from "@studio/contracts/src/style.mjs";
+import { readFile, readdir, rmdir, unlink } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { StyleError, applyStyle, findStyle, folderFiles, type StyleSummary, type StyleTarget } from "@studio/style";
+import { STYLE_BINDING, STYLE_DIR } from "@studio/contracts/src/style.mjs";
 import type { ChannelCreated, SeriesCreated } from "../contracts/types.js";
 import { refuse, refuseCarried } from "../errors/index.js";
 import { EventBus, createEvent } from "../events/bus.js";
@@ -61,24 +61,32 @@ function chosenStyle(root: string, style: unknown, project: string, level: "chan
 }
 
 /**
- * Take back the style folder this call made in the unit it made: its files,
- * then its folders, deepest first, each only when empty. The unit had no
- * style/ before this call, so what is in it is the style's copy.
+ * Take back what the style's application wrote in the unit this call made,
+ * and nothing else: applyStyle copies the template's files into the unit's
+ * style/ and writes its binding there (STYLE_BINDING), and says no list of
+ * them, so a file is taken back when it is at a template file's place with
+ * the template file's bytes, or is the binding. Then the folders under
+ * style/, deepest first, each only when empty. A file another writer put
+ * there stays, and so does its folder.
  */
-async function undoStyle(dir: string): Promise<void> {
+async function undoStyle(root: string, dir: string, template: string): Promise<string[]> {
   const styleDir = join(dir, STYLE_DIR);
-  if (!existsSync(styleDir)) return;
+  if (!existsSync(styleDir)) return [];
+  for (const file of [...folderFiles(template).filter((f) => f !== STYLE_BINDING), STYLE_BINDING]) {
+    const copy = join(styleDir, file);
+    if (!existsSync(copy)) continue;
+    if (file !== STYLE_BINDING && !(await readFile(copy)).equals(await readFile(join(template, file)))) continue;
+    await unlink(copy);
+  }
   const folders: string[] = [];
   const walk = async (at: string): Promise<void> => {
     folders.push(at);
-    for (const entry of await readdir(at, { withFileTypes: true })) {
-      const full = join(at, entry.name);
-      if (entry.isDirectory()) await walk(full);
-      else await unlink(full);
-    }
+    for (const entry of await readdir(at, { withFileTypes: true })) if (entry.isDirectory()) await walk(join(at, entry.name));
   };
   await walk(styleDir);
-  for (const folder of folders.reverse()) await rmdir(folder).catch(() => undefined);
+  const stayed: string[] = [];
+  for (const folder of folders.reverse()) await rmdir(folder).catch(() => stayed.push(relative(root, folder)));
+  return stayed;
 }
 
 /** A refusal after the unit was made and taken back, with what stayed of it because something else wrote into it. */
@@ -95,8 +103,8 @@ async function styled(root: string, made: MadeUnit, target: StyleTarget, chosen:
     const applied = await applyStyle(root, target, { style: chosen.id });
     return { id: applied.template.id, title: applied.template.title, scaffold: applied.scaffold };
   } catch (error) {
-    await undoStyle(made.dir);
-    throw new TakenBack(error, await made.undo());
+    const styleLeft = await undoStyle(root, made.dir, chosen.path);
+    throw new TakenBack(error, [...styleLeft, ...(await made.undo())].sort());
   }
 }
 

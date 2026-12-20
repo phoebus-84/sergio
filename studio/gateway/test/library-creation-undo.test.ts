@@ -6,10 +6,10 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { validateLibraryAnswer } from "@studio/contracts/src/library-answers.mjs";
 
 const during = vi.hoisted(() => ({ apply: null as null | ((root: string, target: { project: string; series?: string }) => void) }));
@@ -21,11 +21,14 @@ vi.mock("@studio/style", async (importOriginal) => {
     applyStyle: async (...args: Parameters<typeof actual.applyStyle>) => {
       if (!during.apply) return actual.applyStyle(...args);
       const [root, target] = args;
-      // The style's copy, half written, then a refusal.
+      // The template's copy and its binding written, as applyStyle writes them, then a refusal.
       const dir = target.series ? join(root, target.project, "series", target.series, "style") : join(root, target.project, "style");
-      mkdirSync(join(dir, "params"), { recursive: true });
-      writeFileSync(join(dir, "style.yaml"), "kind: Style\n");
-      writeFileSync(join(dir, "params", "palette.json"), "{}\n");
+      const template = actual.findStyle(root, args[2].style!, { project: target.project }).path;
+      for (const file of actual.folderFiles(template)) {
+        mkdirSync(dirname(join(dir, file)), { recursive: true });
+        copyFileSync(join(template, file), join(dir, file));
+      }
+      writeFileSync(join(dir, "style.yaml"), "kind: StyleBinding\n");
       during.apply(root, target);
       throw new actual.StyleError("the style's copy does not hold", "bad-style");
     },
@@ -103,5 +106,17 @@ describe("a style that cannot be applied to a unit just made (#299)", () => {
     const refused = await post("/api/channels/harbour/series", { slug: "tides", title: "Tides", style: "risograph" });
     expect(refused.statusCode).toBe(422);
     expect(snapshot(root)).toEqual(before);
+  });
+
+  it("keeps a file another writer put in the new style/ while the style was applied, and names what stayed", async () => {
+    const { root, post, snapshot } = await gateway();
+    during.apply = (library) => {
+      writeFileSync(join(library, "harbour", "style", "notes.md"), "someone else's\n");
+    };
+    const refused = await post("/api/channels", { slug: "harbour", title: "Harbour", style: "risograph" });
+    expect(refused.statusCode).toBe(422);
+    expect(validateLibraryAnswer("UnitCreationRefusal", refused.json())).toEqual([]);
+    expect(refused.json().details.left).toEqual(["harbour", join("harbour", "style")]);
+    expect(snapshot(join(root, "harbour"))).toEqual({ "style/": "", "style/notes.md": "someone else's\n" });
   });
 });
