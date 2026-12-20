@@ -113,7 +113,10 @@ describe("workspace authoring", () => {
     }
   });
 
-  it("is idempotent and never overwrites metadata", async () => {
+  // A channel and a series are made once, by the implementation the gateway's
+  // routes share (#299, @studio/episode): asked again, they are refused and
+  // nothing is written. They used to be filled in again, file by file.
+  it("refuses a channel or a series made a second time, and never overwrites metadata", async () => {
     const libraryRoot = await root();
     const input = {
       slug: "wordless-comedy",
@@ -121,21 +124,28 @@ describe("workspace authoring", () => {
       description: "Original description.",
     };
     await createChannelWorkspace(input, libraryRoot);
-    const second = await createChannelWorkspace({ ...input, description: "Replacement description." }, libraryRoot);
-    expect(second.createdFiles).toEqual([]);
-    expect(second.existingFiles).toContain("wordless-comedy/channel.json");
+    await expect(createChannelWorkspace({ ...input, description: "Replacement description." }, libraryRoot))
+      .rejects.toMatchObject({ code: "name-taken", details: { takenBy: "channel", unit: "wordless-comedy" } });
     const metadata = JSON.parse(await readFile(join(libraryRoot, "wordless-comedy/channel.json"), "utf-8"));
     expect(metadata.description).toBe("Original description.");
+    await createSeriesWorkspace({ channel: "wordless-comedy", slug: "give-me-time", title: "Give Me Time" }, libraryRoot);
+    await expect(createSeriesWorkspace({ channel: "wordless-comedy", slug: "give-me-time", title: "Again" }, libraryRoot))
+      .rejects.toMatchObject({ code: "name-taken", details: { takenBy: "series" } });
   });
 
-  it("is idempotent for series and episodes too", async () => {
+  it("is idempotent for episodes", async () => {
     const libraryRoot = await root();
-    await seedTree(libraryRoot);
-    const { series, episode } = await seedTree(libraryRoot);
-    expect(series.createdFiles).toEqual([]);
-    expect(episode.createdFiles).toEqual([]);
-    expect(series.existingFiles).toContain(`${SERIES_DIR}/series.json`);
-    expect(episode.existingFiles).toContain(`${EPISODE_DIR}/episode.json`);
+    const { episode: first } = await seedTree(libraryRoot);
+    const again = await createEpisodeWorkspace({
+      channel: "wordless-comedy",
+      series: "give-me-time",
+      slug: "the-run-up",
+      title: "The Run-Up",
+      description: "Pipeline validation pilot.",
+    }, libraryRoot);
+    expect(first.createdFiles).toContain(`${EPISODE_DIR}/episode.json`);
+    expect(again.createdFiles).toEqual([]);
+    expect(again.existingFiles).toContain(`${EPISODE_DIR}/episode.json`);
   });
 
   it("rejects traversal and requires parents", async () => {
@@ -150,7 +160,7 @@ describe("workspace authoring", () => {
       slug: "series",
       title: "Series",
       description: "Missing parent.",
-    }, libraryRoot)).rejects.toThrow(/Channel does not exist/);
+    }, libraryRoot)).rejects.toThrow(/there is no channel missing/);
   });
 
   it("refuses an episode whose series exists only at the pre-migration path", async () => {
