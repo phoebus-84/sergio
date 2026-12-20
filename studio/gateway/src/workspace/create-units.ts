@@ -1,0 +1,376 @@
+// ---------------------------------------------------------------------------
+// A channel and a series, made on disk by the gateway's routes (#299)
+// ---------------------------------------------------------------------------
+// POST /api/channels and POST /api/channels/:channel/series make a unit once
+// and refuse a name taken (ADR-0083); the agent's pva_create_channel and
+// pva_create_series ensure one instead, and keep their own code.
+//
+// What is a channel, a film or a series is what the library's listing shows
+// (listed.ts). A name is the engine's slug (@studio/film's assertSlug), so a
+// unit made here is one every other route takes. A pipeline is read by the
+// runtime's own reading of a declaration before it is written.
+//
+// The unit's folder is made exclusively, and every file and folder in it is
+// made exclusively too: another writer making the same unit at the same time
+// is found, and refused `name-taken`. Creation never removes what it did not
+// write: on a failure, the files this call wrote are removed, then the
+// folders it made, each only when empty. No error leaving here names a
+// place on the machine.
+// ---------------------------------------------------------------------------
+
+import { constants, existsSync, lstatSync } from "node:fs";
+import { mkdir, realpath, rmdir, unlink, writeFile } from "node:fs/promises";
+import * as path from "node:path";
+import {
+  CHANNEL_KNOWLEDGE, EPISODES_CONTAINER, SERIES_CONTAINER, SERIES_KNOWLEDGE, WORKSPACE_DIR,
+  channelPath, seriesContainerPath, seriesPath,
+} from "@studio/contracts/src/layout.mjs";
+import { FilmError, assertSlug } from "@studio/film";
+import { PipelineDeclarationError, pipelineDeclaredIn } from "@studio/runtime";
+import { listedProject, listedSeries } from "./listed.js";
+
+/** Why a unit was not made; `details` says which field, what holds the name, or what is not there. */
+export type UnitCreationCode = "bad-slug" | "bad-input" | "name-taken" | "no-channel" | "outside-library" | "write-failed";
+
+/** What already holds a name asked for: what the listing shows it as, or `folder` for what it does not show. */
+export type NameHolder = "channel" | "series" | "film" | "folder";
+
+export class UnitCreationError extends Error {
+  constructor(message: string, readonly code: UnitCreationCode, readonly details?: Record<string, unknown>) {
+    super(message);
+    this.name = "UnitCreationError";
+  }
+}
+
+export interface UnitInput {
+  slug: unknown;
+  title: unknown;
+  description?: unknown;
+  /** The unit's pipeline.yaml, as text. */
+  pipeline?: unknown;
+}
+
+/** A unit made, and how to take back what this call wrote. */
+export interface MadeUnit {
+  kind: "channel" | "series";
+  channel: string;
+  slug: string;
+  title: string;
+  /** The unit's folder on this machine: never sent to a client. */
+  dir: string;
+  /** What was written, by its place in the library. */
+  createdFiles: string[];
+  /**
+   * Remove what this call wrote, and nothing else: its files, then its
+   * folders when empty. Answers what stayed of the unit's folders, by their
+   * place in the library, because something else wrote into them.
+   */
+  undo(): Promise<string[]>;
+}
+
+/**
+ * Called once every check has passed and before anything is written: a
+ * caller's own check (the gateway looks for the style asked for) refuses by
+ * throwing, and nothing is made.
+ */
+export type BeforeWrite = () => void | Promise<void>;
+
+/** The longest title and description each kind takes. */
+export const UNIT_LIMITS = Object.freeze({
+  channel: Object.freeze({ title: 120, description: 2000 }),
+  series: Object.freeze({ title: 120, description: 4000 }),
+});
+
+function slug(label: string, value: unknown, field: string): string {
+  try {
+    assertSlug(label, value as string);
+  } catch (error) {
+    if (error instanceof FilmError) throw new UnitCreationError(`${label} must be lowercase letters, digits and single hyphens, at most 64 characters`, "bad-slug", { field });
+    throw error;
+  }
+  return value as string;
+}
+
+function text(label: string, field: string, value: unknown, max: number, required: boolean): string {
+  if (value === undefined || value === null) {
+    if (required) throw new UnitCreationError(`${label} must not be empty`, "bad-input", { field });
+    return "";
+  }
+  if (typeof value !== "string") throw new UnitCreationError(`${label} must be text`, "bad-input", { field });
+  const trimmed = value.trim();
+  if (required && !trimmed) throw new UnitCreationError(`${label} must not be empty`, "bad-input", { field });
+  if (trimmed.length > max) throw new UnitCreationError(`${label} is longer than ${max} characters`, "bad-input", { field });
+  return trimmed;
+}
+
+/** The pipeline.yaml to write, read as the runtime will read it: a text that would make every unit under it fail is refused. */
+function pipelineText(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  const refuse = (why: string) => new UnitCreationError(`the pipeline ${why}`, "bad-input", { field: "pipeline" });
+  if (typeof value !== "string") throw refuse("must be the text of a pipeline.yaml");
+  try {
+    pipelineDeclaredIn(value, "pipeline", "pipeline.yaml");
+  } catch (error) {
+    if (error instanceof PipelineDeclarationError) throw refuse(`is not one the runtime reads: ${error.message}`);
+    throw error;
+  }
+  return `${value.trim()}\n`;
+}
+
+function refuseTaken(kind: "channel" | "series", holder: NameHolder, unit: string): never {
+  const what = holder === "folder" ? "a file or folder of the library" : `a ${holder}`;
+  throw new UnitCreationError(`${unit} is already ${what}: a ${kind} needs a name of its own`, "name-taken", { takenBy: holder, unit });
+}
+
+/** What holds the channel's name, if anything does. */
+function projectHolder(root: string, name: string): NameHolder | null {
+  const listed = listedProject(root, name);
+  if (listed) return listed;
+  return pathTaken(channelPath(root, name)) ? "folder" : null;
+}
+
+/** What holds the series' name, if anything does. */
+function seriesHolder(root: string, channel: string, name: string): NameHolder | null {
+  if (listedSeries(root, channel, name)) return "series";
+  return pathTaken(seriesPath(root, channel, name)) ? "folder" : null;
+}
+
+/** Something is at the path: a file, a folder or a link, even one that leads nowhere. */
+function pathTaken(target: string): boolean {
+  try {
+    lstatSync(target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Refuse a folder whose real place is outside the library: a link on its way leads out. */
+async function refuseOutside(root: string, dir: string): Promise<void> {
+  const [realRoot, real] = await Promise.all([realpath(root), realpath(dir)]);
+  const inside = path.relative(realRoot, real);
+  if (inside.startsWith("..") || path.isAbsolute(inside)) {
+    throw new UnitCreationError("a link on the way leads out of the library: nothing was written", "outside-library");
+  }
+}
+
+const json = (value: Record<string, unknown>): string => `${JSON.stringify(value, null, 2)}\n`;
+
+/** A front matter whose values are quoted: a title with a colon, a quote or a line break of its own stays one value. */
+const frontMatter = (fields: Record<string, string>): string =>
+  `---\n${Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join("\n")}\n---\n`;
+
+const readme = (title: string, description: string) => `# ${title}\n\n${description}${description ? "\n" : ""}`;
+
+function workspaceFiles(kind: "channel" | "series", title: string, description: string, now: string): [string, string][] {
+  return [
+    [path.join(WORKSPACE_DIR, "contract.json"), json({ schema: "video-workspace-contracts/workspace-v1", version: "0.1.0", type: kind, createdAt: now, updatedAt: now })],
+    [path.join(WORKSPACE_DIR, "metadata.json"), json({ title, description, createdAt: now, updatedAt: now })],
+  ];
+}
+
+const isErrno = (error: unknown, code: string) => (error as NodeJS.ErrnoException)?.code === code;
+
+/** What this call wrote, in the order it wrote it, and how to take it back. */
+class Written {
+  readonly files: string[] = [];
+  readonly folders: string[] = [];
+
+  constructor(private readonly root: string) {}
+
+  /** Make a folder, exclusively; false when something else made it first. */
+  async folder(dir: string): Promise<boolean> {
+    try {
+      await mkdir(dir);
+    } catch (error) {
+      if (isErrno(error, "EEXIST")) return false;
+      throw error;
+    }
+    this.folders.push(dir);
+    return true;
+  }
+
+  /** Make a file, exclusively; false when something else wrote it first. */
+  async file(target: string, content: string): Promise<boolean> {
+    try {
+      await writeFile(target, content, { encoding: "utf-8", flag: constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY });
+    } catch (error) {
+      if (isErrno(error, "EEXIST")) return false;
+      throw error;
+    }
+    this.files.push(target);
+    return true;
+  }
+
+  /** Remove this call's files, then its folders, deepest first, each only when empty. Answers the folders that stayed. */
+  async undo(): Promise<string[]> {
+    for (const file of [...this.files].reverse()) {
+      await unlink(file).catch((error) => {
+        if (!isErrno(error, "ENOENT")) throw error;
+      });
+    }
+    const stayed: string[] = [];
+    for (const dir of [...this.folders].sort((a, b) => b.length - a.length)) {
+      try {
+        await rmdir(dir);
+      } catch (error) {
+        if (isErrno(error, "ENOENT")) continue;
+        if (isErrno(error, "ENOTEMPTY") || isErrno(error, "EEXIST")) stayed.push(path.relative(this.root, dir));
+        else throw error;
+      }
+    }
+    return stayed.sort();
+  }
+}
+
+/**
+ * Make the unit's folder, exclusively, and what is in it, each exclusively.
+ * When anything of it is there already, another writer is making the same
+ * unit: what this call wrote is taken back and the name is refused.
+ */
+async function makeUnit(
+  root: string, dir: string, kind: "channel" | "series", unit: string, holder: () => NameHolder,
+  files: [string, string][], folders: readonly string[],
+): Promise<Written> {
+  const written = new Written(root);
+  try {
+    if (!(await written.folder(dir))) throw new Taken();
+    for (const [relative, content] of files) {
+      const target = path.join(dir, relative);
+      const parent = path.dirname(target);
+      if (parent !== dir && !written.folders.includes(parent) && !(await written.folder(parent))) throw new Taken();
+      if (!(await written.file(target, content))) throw new Taken();
+    }
+    for (const folder of folders) {
+      if (!(await written.folder(path.join(dir, folder)))) throw new Taken();
+    }
+  } catch (error) {
+    await written.undo();
+    if (error instanceof Taken) refuseTaken(kind, holder(), unit);
+    const relative = (error as NodeJS.ErrnoException)?.path ? path.relative(root, (error as NodeJS.ErrnoException).path!) : unit;
+    throw new UnitCreationError(`${unit} could not be written (${(error as NodeJS.ErrnoException)?.code ?? "error"} at ${relative}): nothing of it was kept`, "write-failed", { unit });
+  }
+  return written;
+}
+
+/** Something else wrote what this call was making. */
+class Taken extends Error {}
+
+/**
+ * A system's error on the way (a folder that cannot be read, a link that
+ * vanished) said without the machine's place: by its code, and the path in
+ * the library. The caller's own check (beforeWrite) refuses as it threw.
+ */
+async function withoutPlaces<T>(root: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    const errno = error as NodeJS.ErrnoException;
+    if (error instanceof UnitCreationError || typeof errno?.code !== "string" || !errno.syscall) throw error;
+    const where = errno.path ? ` at ${path.relative(root, errno.path)}` : "";
+    throw new UnitCreationError(`the unit could not be made (${errno.code}${where}): nothing of it was kept`, "write-failed");
+  }
+}
+
+/** Make a channel: refused when its name is taken by a channel, a film, or anything else at the library's top. */
+export async function createChannel(root: string, input: UnitInput, beforeWrite?: BeforeWrite): Promise<MadeUnit> {
+  return withoutPlaces(root, () => makeChannel(root, input, beforeWrite));
+}
+
+async function makeChannel(root: string, input: UnitInput, beforeWrite?: BeforeWrite): Promise<MadeUnit> {
+  const name = slug("The channel's name", input.slug, "slug");
+  const limits = UNIT_LIMITS.channel;
+  const title = text("The channel's title", "title", input.title, limits.title, true);
+  const description = text("The channel's description", "description", input.description, limits.description, false);
+  const pipeline = pipelineText(input.pipeline);
+
+  const dir = channelPath(root, name);
+  const holder = projectHolder(root, name);
+  if (holder) refuseTaken("channel", holder, name);
+  await refuseOutside(root, path.dirname(dir));
+  await beforeWrite?.();
+
+  const now = new Date().toISOString();
+  const files: [string, string][] = [
+    ["channel.json", json({ version: 1, slug: name, title, description })],
+    ["README.md", readme(title, description)],
+    ...workspaceFiles("channel", title, description, now),
+    ["channel.md", frontMatter({ channelId: name, title, createdAt: now })],
+    ["settings.yaml", `# Channel settings for ${name}\n`],
+    ...(pipeline ? [["pipeline.yaml", pipeline] as [string, string]] : []),
+  ];
+  // The channel's own knowledge folders, and `series/` up front, so an empty
+  // channel still looks like one whose series are in their container.
+  const written = await makeUnit(root, dir, "channel", name, () => projectHolder(root, name) ?? "folder", files, [...CHANNEL_KNOWLEDGE, SERIES_CONTAINER]);
+  return made("channel", name, name, title, dir, written, root);
+}
+
+/** Make a series in what the listing shows as a channel: refused when there is none (or a film), or the name is taken. */
+export async function createSeries(root: string, channel: string, input: UnitInput, beforeWrite?: BeforeWrite): Promise<MadeUnit> {
+  return withoutPlaces(root, () => makeSeries(root, channel, input, beforeWrite));
+}
+
+async function makeSeries(root: string, channel: string, input: UnitInput, beforeWrite?: BeforeWrite): Promise<MadeUnit> {
+  slug("The channel's name", channel, "channel");
+  const name = slug("The series' name", input.slug, "slug");
+  const limits = UNIT_LIMITS.series;
+  const title = text("The series' title", "title", input.title, limits.title, true);
+  const description = text("The series' description", "description", input.description, limits.description, false);
+  const pipeline = pipelineText(input.pipeline);
+
+  const listed = listedProject(root, channel);
+  if (listed !== "channel") {
+    throw new UnitCreationError(
+      listed === "film" ? `${channel} is a film, not a channel: a film's scenes are made as its scenes` : `there is no channel ${channel}`,
+      "no-channel",
+      { level: "channel", unit: channel },
+    );
+  }
+  const unit = `${channel}/${name}`;
+  // `<channel>/series/<name>`: inside the container, not beside the channel's own knowledge folders.
+  const dir = seriesPath(root, channel, name);
+  const holder = seriesHolder(root, channel, name);
+  if (holder) refuseTaken("series", holder, unit);
+  await refuseOutside(root, channelPath(root, channel));
+  const container = seriesContainerPath(root, channel);
+  if (existsSync(container)) await refuseOutside(root, container);
+  await beforeWrite?.();
+
+  // A channel with no `series/` yet gets it; it is the channel's, and is taken back with the series only when empty.
+  const containerWritten = new Written(root);
+  if (!existsSync(container)) await containerWritten.folder(container);
+  try {
+    await refuseOutside(root, container);
+  } catch (error) {
+    await containerWritten.undo();
+    throw error;
+  }
+
+  const now = new Date().toISOString();
+  const files: [string, string][] = [
+    ["series.json", json({ version: 1, channel, slug: name, title, description })],
+    ["README.md", readme(title, description)],
+    ...workspaceFiles("series", title, description, now),
+    ["series.md", frontMatter({ seriesId: name, title, createdAt: now })],
+    ["settings.yaml", `# Series settings for ${name}\n`],
+    ["visual-bible.md", `# Visual Bible for ${title}\n`],
+    ...(pipeline ? [["pipeline.yaml", pipeline] as [string, string]] : []),
+  ];
+  let written: Written;
+  try {
+    written = await makeUnit(root, dir, "series", unit, () => seriesHolder(root, channel, name) ?? "folder", files, [...SERIES_KNOWLEDGE, EPISODES_CONTAINER]);
+  } catch (error) {
+    await containerWritten.undo();
+    throw error;
+  }
+  written.folders.unshift(...containerWritten.folders);
+  return made("series", channel, name, title, dir, written, root);
+}
+
+function made(kind: "channel" | "series", channel: string, slug: string, title: string, dir: string, written: Written, root: string): MadeUnit {
+  return {
+    kind, channel, slug, title, dir,
+    createdFiles: written.files.map((file) => path.relative(root, file)),
+    undo: () => written.undo(),
+  };
+}

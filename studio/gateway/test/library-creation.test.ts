@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import Fastify from "fastify";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,12 +99,18 @@ describe("POST /api/channels (#299)", () => {
     for (const [payload, code, field] of [
       [{ slug: "Harbour Town", title: "Harbour" }, "bad-slug", "slug"],
       [{ slug: "../out", title: "Harbour" }, "bad-slug", "slug"],
+      // The engine's rule, as every other route takes a name: single hyphens, at most 64 characters.
+      [{ slug: "a--b", title: "Harbour" }, "bad-slug", "slug"],
+      [{ slug: "x".repeat(65), title: "Harbour" }, "bad-slug", "slug"],
       [{ title: "Harbour" }, "bad-slug", "slug"],
       [{ slug: "harbour" }, "bad-input", "title"],
       [{ slug: "harbour", title: "   " }, "bad-input", "title"],
       [{ slug: "harbour", title: "x".repeat(121) }, "bad-input", "title"],
       [{ slug: "harbour", title: "Harbour", description: "x".repeat(2001) }, "bad-input", "description"],
       [{ slug: "harbour", title: "Harbour", pipeline: "- a list" }, "bad-input", "pipeline"],
+      // What the runtime would refuse when it reads the file for every episode under the unit.
+      [{ slug: "harbour", title: "Harbour", pipeline: "pipeline: 123" }, "bad-input", "pipeline"],
+      [{ slug: "harbour", title: "Harbour", pipeline: 123 }, "bad-input", "pipeline"],
     ] as const) {
       const refused = await post("/api/channels", payload);
       expect(refused.statusCode, JSON.stringify(payload)).toBe(400);
@@ -204,5 +210,33 @@ describe("POST /api/channels/:channel/series (#299)", () => {
     expect(validateLibraryAnswer("SeriesCreated", styled.json())).toEqual([]);
     expect(styled.json().style).toMatchObject({ id: "risograph" });
     expect(existsSync(join(root, "harbour", "series", "tides", "style"))).toBe(true);
+  });
+});
+
+describe("what the listing shows is what the making reads (#299)", () => {
+  it("makes a series in whatever GET /api/channels lists as a channel, and refuses a name it shows as that", async () => {
+    const { app, root, post } = await gateway();
+    mkdirSync(join(root, "bare"));
+    mkdirSync(join(root, "initch", ".workspace"), { recursive: true });
+    writeFileSync(join(root, "initch", ".workspace", "contract.json"), "{}\n");
+    await post("/api/films", { slug: "tide", title: "Tide" });
+    writeFileSync(join(root, "loose"), "a file, not a folder\n");
+    symlinkSync(join(root, "bare"), join(root, "linked"));
+
+    const listed = new Map<string, string>(
+      ((await app.inject({ method: "GET", url: "/api/channels" })).json() as { slug: string; kind: string }[]).map((c) => [c.slug, c.kind]),
+    );
+    for (const name of ["bare", "initch", "tide", "loose", "linked"]) {
+      const taken = await post("/api/channels", { slug: name, title: "Again" });
+      expect(taken.statusCode, name).toBe(409);
+      refusal(taken.json());
+      // A name the listing shows is taken by what it shows it as; what it does not show, by a folder.
+      expect(taken.json().details, name).toEqual({ takenBy: listed.get(name) ?? "folder", unit: name });
+      const series = await post(`/api/channels/${name}/series`, { slug: "tides", title: "Tides" });
+      expect(series.statusCode, name).toBe(listed.get(name) === "channel" ? 201 : 404);
+    }
+    expect([...listed.keys()].sort()).toEqual(["bare", "initch", "tide"]);
+    const series = (await app.inject({ method: "GET", url: "/api/channels/bare/series" })).json();
+    expect(series).toEqual([expect.objectContaining({ slug: "tides", title: "Tides" })]);
   });
 });
