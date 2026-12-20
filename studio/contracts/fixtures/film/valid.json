@@ -21,7 +21,12 @@
       "kind": "Film",
       "slug": "tide",
       "title": "Tide",
-      "format": { "id": "tide-super8", "width": 1440, "height": 1080, "fps": 24 }
+      "format": { "id": "tide-super8", "width": 1440, "height": 1080, "fps": 24 },
+      "approach": {
+        "picture": { "sources": ["footage", "stock", "graphics"], "mostly": "footage" },
+        "sound": { "voice": "recorded", "music": "code", "effects": "stock", "ambience": "own" },
+        "direction": "Observational: the camera waits, the cuts come late."
+      }
     }
   ],
   "scenes": [
@@ -40,7 +45,8 @@
       "durationTargetSeconds": 45,
       "shots": ["010-wide", "020-close-mara"]
     },
-    { "apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "020-ward", "number": "20A", "title": "Ward" }
+    { "apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "020-ward", "number": "20A", "title": "Ward" },
+    { "apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "030-storm", "title": "The storm", "approach": { "picture": { "mostly": "generated" }, "sound": { "music": "none" } } }
   ],
   "shots": [
     {

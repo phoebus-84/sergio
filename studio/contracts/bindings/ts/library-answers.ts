@@ -5,7 +5,7 @@
  */
 
 import type { GatewayError } from "./gateway-error";
-import type { FilmFormat } from "./film";
+import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film";
 import type { AppliedStyle } from "./film-units";
 
 export type Name = string;
@@ -352,6 +352,36 @@ export type UnitCreationRefusal = GatewayError & {
 
 export type UnitManifest = Record<string, unknown> | null;
 
+export type ApproachOrigin = "film" | "scene";
+
+export interface ApproachInForce {
+  picture: {
+    value: PictureApproach;
+    from: ApproachOrigin;
+  } | null;
+  /** The sound field by field; null only when no field is given, by the scene or the film. */
+  sound: SoundInForce | null;
+  direction: {
+    value: string;
+    from: ApproachOrigin;
+  } | null;
+}
+
+export interface SoundInForce {
+  voice: {
+    value: VoiceSource;
+    from: ApproachOrigin;
+  } | null;
+  music: SoundSourceInForce;
+  effects: SoundSourceInForce;
+  ambience: SoundSourceInForce;
+}
+
+export type SoundSourceInForce = {
+    value: SoundSource;
+    from: ApproachOrigin;
+  } | null;
+
 export interface ShotNode {
   level: "shot";
   ref: UnitRef;
@@ -364,6 +394,7 @@ export interface ShotNode {
   path: string;
   manifest: UnitManifest;
   manifestProblems: ManifestProblem[];
+  approach: ApproachInForce;
   status: CutStatus;
   render: UnitRender | null;
   /** Where /library/ serves the unit's files. */
@@ -384,6 +415,7 @@ export interface SceneNode {
   path: string;
   manifest: UnitManifest;
   manifestProblems: ManifestProblem[];
+  approach: ApproachInForce;
   status: CutStatus;
   render: UnitRender | null;
   url: string;
@@ -442,6 +474,7 @@ export interface FilmTree {
   path: string;
   manifest: UnitManifest;
   manifestProblems: ManifestProblem[];
+  approach: ApproachInForce;
   status: CutStatus;
   render: UnitRender | null;
   url: string;

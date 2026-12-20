@@ -172,11 +172,11 @@
     "UnitManifestChange": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The body of PUT /api/films/:film/units/:scene/:shot/manifest: fields of the manifest to set, a null removing one (never `slug`, `kind` or `apiVersion`); for a film or a scene, the order of what is under it (the film's scenes, the scene's shots), which its own manifest keeps; and the state the change was made on. Both are written in one write, or neither. A body that is not this is 400 `bad-input`, so a state misspelt is not dropped without a word.",
+      "description": "The body of PUT /api/films/:film/units/:scene/:shot/manifest: fields of the manifest to set, a null removing one (never `slug`, `kind` or `apiVersion`); every field is replaced whole but `approach`, which is merged part by part and, inside its `picture` and its `sound`, field by field (#300): a part or field given replaces it (`sources` given replaces the sources), null removes it, one not named stays, a part left with no field goes, and `approach: null` removes them all; for a film or a scene, the order of what is under it (the film's scenes, the scene's shots), which its own manifest keeps; and the state the change was made on. Both are written in one write, or neither. A body that is not this is 400 `bad-input`, so a state misspelt is not dropped without a word.",
       "properties": {
         "set": {
           "type": "object",
-          "description": "Fields to set, by name; null removes one."
+          "description": "Fields to set, by name; null removes one. Each replaces the field whole, but `approach`, merged part by part ({ picture?, sound?, direction? }) and inside picture and sound field by field, null removing a part or a field."
         },
         "order": {
           "type": "array",
@@ -200,6 +200,7 @@
         "level",
         "manifest",
         "problems",
+        "approach",
         "hash"
       ],
       "description": "GET and PUT /api/films/:film/units/:scene/:shot/manifest: the unit's manifest as it is on disk, with what is wrong with it and the state it is in. A unit whose folder is there answers 200 even when its manifest is not: `manifest` null with the problem `missing`, or `yaml` for a file that does not parse. A unit that is not there is 404 `no-unit` (FilmRefusal).",
@@ -224,6 +225,10 @@
             "$ref": "library-answers.schema.json#/$defs/ManifestProblem"
           },
           "description": "What is wrong with the manifest, as src/film.mjs reports it; `missing` (the file is not there) and `yaml` (it does not parse) at `$` beside the schema's own rules. Empty when the manifest holds."
+        },
+        "approach": {
+          "$ref": "library-answers.schema.json#/$defs/ApproachInForce",
+          "description": "How the unit is meant to be made, part by part, with where each part comes from (#300): as the film's tree gives it."
         }
       }
     },

@@ -85,7 +85,9 @@ A unit's `title` in every one of these answers is taken by one rule,
 client shows `unitName`: the title, or the slug when there is none.
 
 A channel or a series made through the gateway (#299, `POST /api/channels`,
-`POST /api/channels/:channel/series`) is answered `ChannelCreated` or
+`POST /api/channels/:channel/series`, contracts 0.13.0, which adds
+`ChannelCreated`, `SeriesCreated`, `UnitCreationRefusal` and the
+`workspace` `unit-created` event) is answered `ChannelCreated` or
 `SeriesCreated`: its name (a series' beside its channel's), its title as
 written, the files written by their place in the library, and the style
 applied or `null`. A route makes a unit once (ADR-0083). Its refusal,
@@ -185,6 +187,18 @@ manifest copied whole, open, with its problems), and
 when it builds the refusal itself. Not every refusal of a film route is one: a request refused before the route runs (a body that does not parse, one too large, no credential) is answered in the gateway's own envelope, `{ error, message, correlationId, details? }`, which has no schema yet (#186). A unit is named by its `ref`; `path` is its
 folder as a full path on the machine the gateway runs on, and
 `createdFiles` and `existingFiles` are paths inside the library.
+
+A film's and a scene's manifest may say how it is meant to be made, for the
+most part: `approach` (film.schema.json's `Approach`, #300, ADR-0082), with
+a `picture` (the sources, in a shot's words but `mixed`, and the one used
+most), a `sound` (where the voice, the music, the effects and the ambience
+come from, each a choice of its own) and `direction` (the person's notes).
+Every answer that holds a unit's manifest (`UnitManifestAnswer`, each node
+of `FilmTree`) also holds the approach in force for it, part by part and its
+sound field by field (`SoundInForce`), with where each comes from
+(`ApproachInForce` in library-answers.schema.json: the scene's own, else the
+film's); `approachInForce(film, scene)` in `src/film.mjs` reads it the same
+way, for the browser and the engine.
 
 ## A level's files through the gateway
 

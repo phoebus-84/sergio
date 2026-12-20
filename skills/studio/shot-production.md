@@ -49,6 +49,16 @@ set holds; and the shots on
 either side of it (`pva_film { film, scene }`) — a shot is judged by how it
 cuts with its neighbours.
 
+`pva_film { film, scene }` also gives the approach the shot is made under:
+the film's (*Approach*) and what the scene says otherwise (*its own
+approach*), the scene's read first, part by part and its sound field by
+field. It is a preference, not a rule: make the shot from the
+sources it names (`picture.mostly` first) and with the sound it names,
+unless the shot cannot be made that way or the scene's direction already
+said why not; hold the take to the person's `direction` notes. When the plan
+departs from it, its **From** line says so and why. Nothing refuses the shot
+for it, so the plan is the one place the departure is said.
+
 `artifacts/shot-plan.md`:
 
 ```markdown
@@ -60,7 +70,8 @@ not afraid.
 
 **Frame.** Close, eye-level, static. 4 s in the cut; make 6 for handles.
 
-**From.** generated — still with motion.
+**From.** generated — still with motion. Departs from the film's approach
+(mostly footage): no take of her face reading the clock exists.
 
 **Holds to.** characters/mara.md (grey parka, hair tied back, the watch on
 her left wrist); locations/car-park.md at night, and the view of its set

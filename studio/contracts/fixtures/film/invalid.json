@@ -17,13 +17,19 @@
     {"name": "a key every object inherits: hasOwnProperty (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "hasOwnProperty": "x"}},
     {"name": "a key every object inherits: valueOf (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "valueOf": "x"}},
     {"name": "a key every object inherits: __proto__ (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "__proto__": "x"}},
-    {"name": "a key every object inherits, in the format (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24, "toString": "x"}}}
+    {"name": "a key every object inherits, in the format (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24, "toString": "x"}}},
+    {"name": "an approach whose picture is mostly a source it does not name (#300)", "code": "mostly-not-a-source", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "approach": {"picture": {"sources": ["stock"], "mostly": "generated"}}}},
+    {"name": "an approach with a part it does not know (#300)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Film", "slug": "a", "title": "A", "format": {"id": "hd-24", "width": 1920, "height": 1080, "fps": 24}, "approach": {"tempo": "slow"}}}
   ],
   "scenes": [
     { "name": "a slug with capitals", "code": "pattern", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "Kitchen", "title": "Kitchen" } },
     { "name": "a shot named twice", "code": "uniqueItems", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "shots": ["a", "a"] } },
     { "name": "an unknown setting", "code": "enum", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "setting": "outside" } },
-    {"name": "a key every object inherits, in a scene (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "kitchen", "title": "Kitchen", "constructor": {}}}
+    {"name": "a key every object inherits, in a scene (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "kitchen", "title": "Kitchen", "constructor": {}}},
+    {"name": "an approach whose pictures are a mix (#300)", "code": "enum", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "approach": {"picture": {"sources": ["mixed"]}}}},
+    {"name": "an approach with a voice the studio does not know (#300)", "code": "enum", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "approach": {"sound": {"voice": "whispered"}}}},
+    {"name": "an approach with an ambience the studio does not know (#300)", "code": "enum", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "approach": {"sound": {"ambience": "field"}}}},
+    {"name": "an approach whose picture is mostly a source it does not name (#300)", "code": "mostly-not-a-source", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "approach": {"picture": {"sources": ["footage"], "mostly": "screen"}}}}
   ],
   "shots": [
     { "name": "no source", "code": "required", "doc": { "apiVersion": "studio.video/v1alpha1", "kind": "Shot", "slug": "010", "title": "Wide" } },

@@ -6,6 +6,7 @@ import { spawnSync, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AMBIENCE_SOURCES, EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
 import { registerFilmTools } from "../src/film-tools.js";
 import { sanitizeSlug } from "../src/trust-guards.js";
 import { workspaceOf } from "../src/workspace-target.js";
@@ -177,4 +178,68 @@ describe("film tools", () => {
       rmSync(camera, { recursive: true, force: true });
     }
   }, 120_000);
+});
+
+describe("how a film is meant to be made, through the agent's tools (#300)", () => {
+  const run = tools();
+  const approach = {
+    picture: { sources: ["footage", "graphics"], mostly: "footage" },
+    sound: { voice: "recorded", music: "code" },
+    direction: "The camera waits.",
+  };
+
+  it("takes an approach on a film's and a scene's creation, in the contracts' words", () => {
+    const registered = new Map<string, any>();
+    registerFilmTools({ registerTool: (t: { name: string }) => registered.set(t.name, t) } as never);
+    for (const name of ["pva_create_film", "pva_create_scene"]) {
+      const shape = registered.get(name).parameters.properties.approach;
+      expect(shape, name).toBeDefined();
+      expect(shape.properties.picture.properties.mostly.enum).toEqual([...PICTURE_SOURCES]);
+      expect(shape.properties.sound.properties.voice.enum).toEqual([...VOICE_SOURCES]);
+      expect(shape.properties.sound.properties.music.enum).toEqual([...MUSIC_SOURCES]);
+      expect(shape.properties.sound.properties.effects.enum).toEqual([...EFFECTS_SOURCES]);
+      expect(shape.properties.sound.properties.ambience.enum).toEqual([...AMBIENCE_SOURCES]);
+      expect(registered.get(name).parameters.required ?? []).not.toContain("approach");
+    }
+  });
+
+  it("keeps it, says it in the film's status, and a scene's own part beside the film's", async () => {
+    expect((await run("pva_create_film", { slug: "dune", title: "Dune", approach })).isError).toBeUndefined();
+    expect((await run("pva_create_scene", { film: "dune", slug: "010-sand", title: "Sand", approach: { sound: { voice: "synthetic", ambience: "stock" } } })).isError).toBeUndefined();
+    await run("pva_create_scene", { film: "dune", slug: "020-wind", title: "Wind" });
+    expect(readFileSync(join(root, "dune/film.yaml"), "utf-8")).toContain("mostly: footage");
+    const status = (await run("pva_film", { film: "dune" })).text;
+    expect(status).toContain("Approach: pictures mostly footage (footage, graphics) · voice recorded, music code · direction: The camera waits.");
+    // The scene says its voice and its ambience: only those are its own; the film's music stays in force beside them.
+    expect(status).toContain("its own approach: voice synthetic, ambience stock");
+    expect(status.match(/its own approach/g)).toHaveLength(1);
+  });
+
+  it("says in pva_update_unit's description that the approach is merged while every other key is replaced whole", () => {
+    const registered = new Map<string, any>();
+    registerFilmTools({ registerTool: (t: { name: string }) => registered.set(t.name, t) } as never);
+    const update = registered.get("pva_update_unit");
+    const said = `${update.description} ${update.parameters.properties.set.description}`;
+    expect(said).toMatch(/every other key is replaced whole/);
+    expect(said).toMatch(/`approach` is merged part by part/);
+    expect(said).toMatch(/sound field by field/);
+    expect(said).toMatch(/null removes/);
+  });
+
+  it("changes the film's sound field by field through pva_update_unit, a field null removing it", async () => {
+    expect((await run("pva_update_unit", { film: "dune", set: { approach: { sound: { effects: "code" } } } })).isError).toBeUndefined();
+    expect((await run("pva_update_unit", { film: "dune", set: { approach: { sound: { music: null }, picture: { mostly: null } } } })).isError).toBeUndefined();
+    const film = readFileSync(join(root, "dune/film.yaml"), "utf-8");
+    expect(film).toContain("voice: recorded");
+    expect(film).toContain("effects: code");
+    expect(film).not.toContain("music:");
+    expect(film).not.toContain("mostly:");
+  });
+
+  it("refuses a bad approach, saying where", async () => {
+    const refused = await run("pva_create_scene", { film: "dune", slug: "030-storm", title: "Storm", approach: { picture: { sources: ["stock"], mostly: "screen" } } });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("mostly-not-a-source at $.approach.picture.mostly");
+    expect(existsSync(join(root, "dune/scenes/030-storm"))).toBe(false);
+  });
 });

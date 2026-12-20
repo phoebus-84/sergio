@@ -61,6 +61,87 @@ export const SHOT_SOURCE_DESCRIPTIONS = Object.freeze({
   mixed: "Several of these, composited in the shot's cut",
 });
 
+// ── How a film is meant to be made (#300, ADR-0082) ─────────────────────────
+
+/** Where a film's or a scene's pictures may come from: a shot's sources, `mixed` aside. */
+export const PICTURE_SOURCES = Object.freeze([...schema.$defs.PictureSource.enum]);
+/** Where its voice comes from. */
+export const VOICE_SOURCES = Object.freeze([...schema.$defs.VoiceSource.enum]);
+/** Where its music, its effects and its ambience come from: the same words for each. */
+const SOUND_SOURCES = Object.freeze([...schema.$defs.SoundSource.enum]);
+/** Where its music comes from. */
+export const MUSIC_SOURCES = SOUND_SOURCES;
+/** Where its sound effects come from. */
+export const EFFECTS_SOURCES = SOUND_SOURCES;
+/** Where its ambience comes from: the place's continuous sound, a track of its own. */
+export const AMBIENCE_SOURCES = SOUND_SOURCES;
+/** The fields of a sound approach, each a choice of its own: a scene's field, else the film's. */
+export const SOUND_FIELDS = Object.freeze(Object.keys(schema.$defs.SoundApproach.properties));
+/** The parts of an approach, each read on its own: a scene's, else the film's. */
+export const APPROACH_PARTS = Object.freeze(Object.keys(schema.$defs.Approach.properties));
+
+/** The problems of an approach beyond its shape: the source used most is one of the sources named. */
+function approachProblems(approach, path) {
+  const picture = approach?.picture;
+  if (!picture || !Array.isArray(picture.sources) || picture.mostly === undefined) return [];
+  if (picture.sources.includes(picture.mostly)) return [];
+  return [{ code: "mostly-not-a-source", path: `${path}.picture.mostly`, message: `"${picture.mostly}" is not one of the sources named: ${picture.sources.join(", ")}` }];
+}
+
+const isMapping = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+
+/** What a manifest's approach gives for a part, or for a field of that part; undefined when it gives nothing there. */
+function given(manifest, part, field) {
+  const approach = manifest?.approach;
+  if (!isMapping(approach) || !hasOwn(approach, part)) return undefined;
+  if (field === undefined) return approach[part];
+  const value = approach[part];
+  return isMapping(value) && hasOwn(value, field) ? value[field] : undefined;
+}
+
+/** A whole part of an approach (picture, direction) that holds and says something; undefined otherwise. */
+function partOf(manifest, part) {
+  const value = given(manifest, part);
+  if (value === undefined) return undefined;
+  // A direction that says nothing, blanks written by hand, is not given.
+  if (part === "direction") return check(schema, schema.$defs.Approach.properties.direction, value).length === 0 && value.trim() !== "" ? value : undefined;
+  if (check(schema, schema.$defs.PictureApproach, value).length > 0) return undefined;
+  if (Object.keys(value).length === 0) return undefined;
+  if (approachProblems({ [part]: value }, "$").length > 0) return undefined;
+  return value;
+}
+
+/** One field of a sound approach that holds; undefined otherwise. */
+function soundFieldOf(manifest, field) {
+  const value = given(manifest, "sound", field);
+  return value !== undefined && check(schema, schema.$defs.SoundApproach.properties[field], value).length === 0 ? value : undefined;
+}
+
+/** The scene's own value, else the film's, with where it comes from; null when neither gives one. */
+function inForce(own, inherited) {
+  if (own !== undefined) return { value: own, from: "scene" };
+  return inherited !== undefined ? { value: inherited, from: "film" } : null;
+}
+
+/**
+ * How a unit is meant to be made, part by part: the scene's own part, else
+ * the film's, with where each comes from; null for a part neither gives. The
+ * sound is read field by field (voice, music, effects, ambience are separate
+ * choices), and is null only when no field is given anywhere. A shot reads
+ * its scene's. What its manifest gives that does not hold (the manifest's
+ * problems say where), or says nothing, is read as not given. Pure: the
+ * browser reads it from the manifests it holds.
+ */
+export function approachInForce(film, scene) {
+  const sound = Object.fromEntries(SOUND_FIELDS.map((field) => [field, inForce(soundFieldOf(scene, field), soundFieldOf(film, field))]));
+  return {
+    picture: inForce(partOf(scene, "picture"), partOf(film, "picture")),
+    sound: Object.values(sound).some((field) => field !== null) ? sound : null,
+    direction: inForce(partOf(scene, "direction"), partOf(film, "direction")),
+  };
+}
+
 const KINDS = Object.freeze({ Film: "film", Scene: "scene", Shot: "shot" });
 
 function validate(def, doc) {
@@ -94,6 +175,8 @@ export function validateFilm(doc) {
     });
   });
 
+  problems.push(...approachProblems(doc.approach, "$.approach"));
+
   const known = filmFormat(doc.format.id);
   if (known) {
     for (const key of ["width", "height", "fps"]) {
@@ -112,7 +195,9 @@ export function validateFilmFormat(doc) {
 
 /** Problems of a parsed scene.yaml; none when it is a Scene. */
 export function validateScene(doc) {
-  return validate("Scene", doc);
+  const problems = validate("Scene", doc);
+  if (problems.length > 0) return problems;
+  return approachProblems(doc.approach, "$.approach");
 }
 
 /** Problems of a parsed shot.yaml; none when it is a Shot. */

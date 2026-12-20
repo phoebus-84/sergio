@@ -90,6 +90,16 @@ of date — but it cannot make a shot's media or a scene's sound for you.
    style", "using 'Tide riso'"), pass it as `style`: the film gets its own
    copy and, unless a format was asked for, the style's format. A style is
    optional — load `style-templates` when one comes up.
+   If the person said how the film is to be made — where the pictures come
+   from (their footage, archive, generated, animation, graphics, screen
+   recordings; several, and the one used most), where the voice, the music,
+   the effects and the ambience come from, notes on how to direct it — pass
+   it as `approach`; a scene made otherwise takes its own on
+   `pva_create_scene`, only what it makes otherwise: a part or a sound
+   field it does not give is the film's.
+   None of it is required: ask nothing the person did not raise. It is a
+   preference the planning follows and says when it departs from, never a
+   rule a shot is refused by.
 2. Put what the person gave you where it belongs before writing anything:
    a script or notes under `sources/`, reference pictures under `references/`,
    footage through `pva_ingest_footage` (the `footage-ingest` skill).
