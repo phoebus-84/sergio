@@ -441,6 +441,10 @@
           "fps": 24
         },
         "createdAt": "2026-11-11T09:00:13.000Z",
+        "approach": {
+          "picture": { "sources": ["footage", "generated"], "mostly": "footage" },
+          "direction": "Keep the camera on Mara; the clocks are never explained."
+        },
         "sequences": [
           {
             "id": "arrival",
@@ -460,6 +464,11 @@
         ]
       },
       "manifestProblems": [],
+      "approach": {
+        "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
+        "sound": null,
+        "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
+      },
       "status": {
         "state": "no-cut",
         "reason": "the-long-shift has no cut yet (artifacts/cut.json)",
@@ -497,6 +506,11 @@
             "createdAt": "2026-11-11T09:00:14.000Z"
           },
           "manifestProblems": [],
+          "approach": {
+            "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
+            "sound": null,
+            "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
+          },
           "status": {
             "cut": {
               "exists": true,
@@ -584,6 +598,11 @@
                 "createdAt": "2026-11-11T09:00:15.000Z"
               },
               "manifestProblems": [],
+              "approach": {
+                "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
+                "sound": null,
+                "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
+              },
               "status": {
                 "cut": {
                   "exists": true,
@@ -644,6 +663,11 @@
                 "createdAt": "2026-11-11T09:00:17.000Z"
               },
               "manifestProblems": [],
+              "approach": {
+                "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
+                "sound": null,
+                "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
+              },
               "status": {
                 "cut": {
                   "exists": true,
@@ -701,6 +725,11 @@
                 "createdAt": "2026-11-11T09:00:19.000Z"
               },
               "manifestProblems": [],
+              "approach": {
+                "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
+                "sound": null,
+                "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
+              },
               "status": {
                 "cut": {
                   "exists": true,
@@ -768,6 +797,11 @@
             ]
           },
           "manifestProblems": [],
+          "approach": {
+            "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
+            "sound": null,
+            "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
+          },
           "status": {
             "state": "no-cut",
             "reason": "the-long-shift/020-ward has no cut yet (artifacts/cut.json)",
@@ -808,6 +842,11 @@
                 "createdAt": "2026-11-11T09:00:21.000Z"
               },
               "manifestProblems": [],
+              "approach": {
+                "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
+                "sound": null,
+                "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
+              },
               "status": {
                 "cut": {
                   "exists": true,
@@ -860,6 +899,11 @@
                   "message": "must be one of extreme-wide, wide, full, medium-wide, medium, medium-close, close, extreme-close, insert"
                 }
               ],
+              "approach": {
+                "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
+                "sound": null,
+                "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
+              },
               "status": {
                 "state": "no-cut",
                 "reason": "the-long-shift/020-ward/020-bed has no cut yet (artifacts/cut.json)",
@@ -901,6 +945,11 @@
                 "createdAt": "2026-11-11T09:00:22.000Z"
               },
               "manifestProblems": [],
+              "approach": {
+                "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
+                "sound": null,
+                "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
+              },
               "status": {
                 "state": "invalid-cut",
                 "reason": "the cut cannot be used: $ artifacts/cut.json is not JSON: Expected property name or '}' in JSON at position 2 (line 1 column 3)",
@@ -956,6 +1005,11 @@
             "createdAt": "2026-11-11T09:00:23.000Z"
           },
           "manifestProblems": [],
+          "approach": {
+            "picture": { "value": { "sources": ["footage", "generated"], "mostly": "footage" }, "from": "film" },
+            "sound": null,
+            "direction": { "value": "Keep the camera on Mara; the clocks are never explained.", "from": "film" }
+          },
           "status": {
             "state": "no-cut",
             "reason": "the-long-shift/030-corridor has no cut yet (artifacts/cut.json)",
@@ -1078,6 +1132,7 @@
           "message": "does not parse: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1:"
         }
       ],
+      "approach": { "picture": null, "sound": null, "direction": null },
       "status": {
         "state": "no-cut",
         "reason": "tide has no cut yet (artifacts/cut.json)",
@@ -1142,6 +1197,7 @@
           "message": "does not parse: Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 1:"
         }
       ],
+      "approach": { "picture": null, "sound": null, "direction": null },
       "status": {
         "state": "no-cut",
         "reason": "tide has no cut yet (artifacts/cut.json)",

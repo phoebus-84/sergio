@@ -5,7 +5,7 @@
  */
 
 import type { GatewayError } from "./gateway-error";
-import type { FilmFormat } from "./film";
+import type { FilmFormat, PictureApproach, SoundApproach } from "./film";
 
 export type Name = string;
 
@@ -312,6 +312,23 @@ export interface UnitRender {
 
 export type UnitManifest = Record<string, unknown> | null;
 
+export type ApproachOrigin = "film" | "scene";
+
+export interface ApproachInForce {
+  picture: {
+    value: PictureApproach;
+    from: ApproachOrigin;
+  } | null;
+  sound: {
+    value: SoundApproach;
+    from: ApproachOrigin;
+  } | null;
+  direction: {
+    value: string;
+    from: ApproachOrigin;
+  } | null;
+}
+
 export interface ShotNode {
   level: "shot";
   ref: UnitRef;
@@ -324,6 +341,7 @@ export interface ShotNode {
   path: string;
   manifest: UnitManifest;
   manifestProblems: ManifestProblem[];
+  approach: ApproachInForce;
   status: CutStatus;
   render: UnitRender | null;
   /** Where /library/ serves the unit's files. */
@@ -344,6 +362,7 @@ export interface SceneNode {
   path: string;
   manifest: UnitManifest;
   manifestProblems: ManifestProblem[];
+  approach: ApproachInForce;
   status: CutStatus;
   render: UnitRender | null;
   url: string;
@@ -402,6 +421,7 @@ export interface FilmTree {
   path: string;
   manifest: UnitManifest;
   manifestProblems: ManifestProblem[];
+  approach: ApproachInForce;
   status: CutStatus;
   render: UnitRender | null;
   url: string;

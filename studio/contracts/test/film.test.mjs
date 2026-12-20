@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   FILM_FORMATS, filmFormat, DEFAULT_FILM_FORMAT, validateFilm, validateScene, validateShot, validateManifest,
   sceneOrder, shotOrder, runningOrder, compareSlugs, timecode, formatRuntime, SHOT_SOURCES, SHOT_SOURCE_DESCRIPTIONS, validateFilmFormat,
+  PICTURE_SOURCES, VOICE_SOURCES, MUSIC_SOURCES, EFFECTS_SOURCES, APPROACH_PARTS, approachInForce,
 } from "../src/film.mjs";
 import { check } from "../src/schema-lite.mjs";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -47,6 +48,72 @@ describe("film manifests", () => {
 
   it("describe every source a shot can have", () => {
     for (const source of SHOT_SOURCES) assert.ok(SHOT_SOURCE_DESCRIPTIONS[source], source);
+  });
+});
+
+describe("a film's and a scene's approach (#300)", () => {
+  const scene = (extra = {}) => ({ apiVersion: "studio.video/v1alpha1", kind: "Scene", slug: "010", title: "Beach", ...extra });
+  const whole = {
+    picture: { sources: ["footage", "generated"], mostly: "footage" },
+    sound: { voice: "recorded", music: "code", effects: "stock" },
+    direction: "Handheld and close; let the silences run.",
+  };
+
+  it("is optional on a film and a scene, and each of its parts is optional", () => {
+    assert.deepEqual(validateFilm(film({ approach: whole })), []);
+    assert.deepEqual(validateScene(scene({ approach: whole })), []);
+    assert.deepEqual(validateScene(scene({ approach: { sound: { music: "none" } } })), []);
+    assert.deepEqual(validateFilm(film({ approach: { picture: { mostly: "animation" } } })), []);
+    assert.deepEqual(validateFilm(film({ approach: { direction: "Slow." } })), []);
+  });
+
+  it("names pictures in the shot's own words, `mixed` aside: a film says which sources, not their mix", () => {
+    assert.deepEqual([...PICTURE_SOURCES], SHOT_SOURCES.filter((source) => source !== "mixed"));
+    assert.deepEqual(validateFilm(film({ approach: { picture: { sources: ["mixed"] } } })).map((p) => [p.code, p.path]), [["enum", "$.approach.picture.sources[0]"]]);
+  });
+
+  it("names the sound by what the studio can make and a person can bring", () => {
+    assert.deepEqual([...VOICE_SOURCES], ["none", "synthetic", "cloned", "recorded"]);
+    assert.deepEqual([...MUSIC_SOURCES], ["none", "code", "generated", "stock", "own"]);
+    assert.deepEqual([...EFFECTS_SOURCES], ["none", "code", "generated", "stock", "own"]);
+    assert.deepEqual([...APPROACH_PARTS], ["picture", "sound", "direction"]);
+  });
+
+  it("refuses a bad value where it is", () => {
+    const codes = (approach) => validateScene(scene({ approach })).map((p) => [p.code, p.path]);
+    assert.deepEqual(codes({ picture: { sources: ["footage", "footage"] } }), [["uniqueItems", "$.approach.picture.sources"]]);
+    assert.deepEqual(codes({ picture: { sources: [] } }), [["minItems", "$.approach.picture.sources"]]);
+    assert.deepEqual(codes({ picture: { sources: ["stock"], mostly: "generated" } }), [["mostly-not-a-source", "$.approach.picture.mostly"]]);
+    assert.deepEqual(codes({ sound: { voice: "whispered" } }), [["enum", "$.approach.sound.voice"]]);
+    assert.deepEqual(codes({ direction: "x".repeat(4001) }), [["maxLength", "$.approach.direction"]]);
+    assert.deepEqual(codes({ tempo: "slow" }), [["additionalProperties", "$.approach.tempo"]]);
+    assert.deepEqual(validateFilm(film({ approach: { picture: { sources: ["stock"], mostly: "screen" } } })).map((p) => p.code), ["mostly-not-a-source"]);
+  });
+
+  it("is read part by part: a scene's own part, else the film's, with where it comes from", () => {
+    const filmDoc = film({ approach: whole });
+    const sceneDoc = scene({ approach: { sound: { voice: "synthetic" } } });
+    assert.deepEqual(approachInForce(filmDoc, sceneDoc), {
+      picture: { value: whole.picture, from: "film" },
+      sound: { value: { voice: "synthetic" }, from: "scene" },
+      direction: { value: whole.direction, from: "film" },
+    });
+    assert.deepEqual(approachInForce(filmDoc, null), {
+      picture: { value: whole.picture, from: "film" }, sound: { value: whole.sound, from: "film" }, direction: { value: whole.direction, from: "film" },
+    });
+    assert.deepEqual(approachInForce(film(), scene()), { picture: null, sound: null, direction: null });
+    assert.deepEqual(approachInForce(null, null), { picture: null, sound: null, direction: null });
+  });
+
+  it("skips a part that does not hold, or says nothing, and reads the film's in its place", () => {
+    const filmDoc = film({ approach: { picture: { mostly: "graphics" }, direction: "Bold." } });
+    const sceneDoc = scene({ approach: { picture: { sources: ["stock"], mostly: "footage" }, sound: {}, direction: 12 } });
+    assert.deepEqual(approachInForce(filmDoc, sceneDoc), {
+      picture: { value: { mostly: "graphics" }, from: "film" },
+      sound: null,
+      direction: { value: "Bold.", from: "film" },
+    });
+    assert.deepEqual(approachInForce({ approach: "all of it" }, { approach: ["x"] }), { picture: null, sound: null, direction: null });
   });
 });
 

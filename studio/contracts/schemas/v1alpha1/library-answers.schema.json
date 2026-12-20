@@ -411,10 +411,56 @@
       "oneOf": [{ "type": "object", "additionalProperties": true }, { "type": "null" }],
       "description": "The unit's film.yaml, scene.yaml or shot.yaml as it is on disk when it parses to a mapping, unchecked: film.schema.json's Film, Scene or Shot when `manifestProblems` is empty, and whatever the file holds otherwise. Null when the file is missing or does not parse."
     },
+    "ApproachOrigin": {
+      "type": "string",
+      "enum": ["film", "scene"],
+      "description": "Where a part of the approach in force comes from: the film's manifest, or the scene's own (a shot reads its scene's)."
+    },
+    "ApproachInForce": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How a unit is meant to be made, part by part (#300, ADR-0082): the scene's own part, else the film's, with where it comes from; null for a part neither gives. A part its manifest gives that does not hold its schema is read as not given (`manifestProblems` says where). The unit's `manifest` still holds its own `approach` as its file has it.",
+      "required": ["picture", "sound", "direction"],
+      "properties": {
+        "picture": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "from"],
+              "properties": { "value": { "$ref": "film.schema.json#/$defs/PictureApproach" }, "from": { "$ref": "#/$defs/ApproachOrigin" } }
+            },
+            { "type": "null" }
+          ]
+        },
+        "sound": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "from"],
+              "properties": { "value": { "$ref": "film.schema.json#/$defs/SoundApproach" }, "from": { "$ref": "#/$defs/ApproachOrigin" } }
+            },
+            { "type": "null" }
+          ]
+        },
+        "direction": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "from"],
+              "properties": { "value": { "type": "string", "minLength": 1, "maxLength": 4000 }, "from": { "$ref": "#/$defs/ApproachOrigin" } }
+            },
+            { "type": "null" }
+          ]
+        }
+      }
+    },
     "ShotNode": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["level", "ref", "key", "slug", "title", "path", "manifest", "manifestProblems", "status", "render", "url", "renderUrl", "posterUrl"],
+      "required": ["level", "ref", "key", "slug", "title", "path", "manifest", "manifestProblems", "approach", "status", "render", "url", "renderUrl", "posterUrl"],
       "properties": {
         "level": { "const": "shot" },
         "ref": { "$ref": "#/$defs/UnitRef" },
@@ -424,6 +470,7 @@
         "path": { "type": "string", "minLength": 1, "description": "The unit's directory, relative to the library." },
         "manifest": { "$ref": "#/$defs/UnitManifest" },
         "manifestProblems": { "type": "array", "items": { "$ref": "#/$defs/ManifestProblem" } },
+        "approach": { "$ref": "#/$defs/ApproachInForce" },
         "status": { "$ref": "#/$defs/CutStatus" },
         "render": { "oneOf": [{ "$ref": "#/$defs/UnitRender" }, { "type": "null" }] },
         "url": { "type": "string", "minLength": 1, "description": "Where /library/ serves the unit's files." },
@@ -434,7 +481,7 @@
     "SceneNode": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["level", "ref", "key", "slug", "title", "path", "manifest", "manifestProblems", "status", "render", "url", "renderUrl", "posterUrl", "sequence", "act", "shots", "missingShots"],
+      "required": ["level", "ref", "key", "slug", "title", "path", "manifest", "manifestProblems", "approach", "status", "render", "url", "renderUrl", "posterUrl", "sequence", "act", "shots", "missingShots"],
       "properties": {
         "level": { "const": "scene" },
         "ref": { "$ref": "#/$defs/UnitRef" },
@@ -444,6 +491,7 @@
         "path": { "type": "string", "minLength": 1 },
         "manifest": { "$ref": "#/$defs/UnitManifest" },
         "manifestProblems": { "type": "array", "items": { "$ref": "#/$defs/ManifestProblem" } },
+        "approach": { "$ref": "#/$defs/ApproachInForce" },
         "status": { "$ref": "#/$defs/CutStatus" },
         "render": { "oneOf": [{ "$ref": "#/$defs/UnitRender" }, { "type": "null" }] },
         "url": { "type": "string", "minLength": 1 },
@@ -563,7 +611,7 @@
       "type": "object",
       "additionalProperties": false,
       "description": "GET /api/films/{film}/tree: the film in running order, every scene and shot with its manifest, its cut and where its renders stand, what to do next and the render in progress. A film that is not in the library is answered 404.",
-      "required": ["level", "ref", "key", "slug", "title", "path", "manifest", "manifestProblems", "status", "render", "url", "renderUrl", "posterUrl", "scenes", "missingScenes", "totals", "next", "rendering"],
+      "required": ["level", "ref", "key", "slug", "title", "path", "manifest", "manifestProblems", "approach", "status", "render", "url", "renderUrl", "posterUrl", "scenes", "missingScenes", "totals", "next", "rendering"],
       "properties": {
         "level": { "const": "film" },
         "ref": { "$ref": "#/$defs/UnitRef" },
@@ -573,6 +621,7 @@
         "path": { "type": "string", "minLength": 1 },
         "manifest": { "$ref": "#/$defs/UnitManifest" },
         "manifestProblems": { "type": "array", "items": { "$ref": "#/$defs/ManifestProblem" } },
+        "approach": { "$ref": "#/$defs/ApproachInForce" },
         "status": { "$ref": "#/$defs/CutStatus" },
         "render": { "oneOf": [{ "$ref": "#/$defs/UnitRender" }, { "type": "null" }] },
         "url": { "type": "string", "minLength": 1 },

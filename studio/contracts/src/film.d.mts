@@ -30,6 +30,45 @@ export interface FilmSequence {
   scenes: string[];
 }
 
+export type PictureSource = "footage" | "stock" | "generated" | "animation" | "graphics" | "screen";
+export type VoiceSource = "none" | "synthetic" | "cloned" | "recorded";
+export type MusicSource = "none" | "code" | "generated" | "stock" | "own";
+export type EffectsSource = "none" | "code" | "generated" | "stock" | "own";
+
+/** Where the pictures are meant to come from: `mostly` is one of `sources` when both are given. */
+export interface PictureApproach {
+  sources?: PictureSource[];
+  mostly?: PictureSource;
+}
+
+export interface SoundApproach {
+  voice?: VoiceSource;
+  music?: MusicSource;
+  effects?: EffectsSource;
+}
+
+/** How a film, or one scene of it, is meant to be made, for the most part (#300, ADR-0082). */
+export interface Approach {
+  picture?: PictureApproach;
+  sound?: SoundApproach;
+  direction?: string;
+}
+
+export type ApproachPart = keyof Approach;
+
+/** A part of an approach in force for a unit, and the level it comes from. */
+export interface ApproachPartInForce<T> {
+  value: T;
+  from: "film" | "scene";
+}
+
+/** How a unit is meant to be made, part by part; null for a part neither its scene nor its film gives. */
+export interface ApproachInForce {
+  picture: ApproachPartInForce<PictureApproach> | null;
+  sound: ApproachPartInForce<SoundApproach> | null;
+  direction: ApproachPartInForce<string> | null;
+}
+
 export interface FilmManifest {
   apiVersion: "studio.video/v1alpha1";
   kind: "Film";
@@ -42,6 +81,7 @@ export interface FilmManifest {
   runtimeTargetSeconds?: number;
   format: FilmFormat;
   sequences?: FilmSequence[];
+  approach?: Approach;
   createdAt?: string;
   metadata?: Record<string, unknown>;
 }
@@ -62,6 +102,7 @@ export interface SceneManifest {
   characters?: string[];
   durationTargetSeconds?: number;
   shots?: string[];
+  approach?: Approach;
   createdAt?: string;
   metadata?: Record<string, unknown>;
 }
@@ -114,6 +155,14 @@ export declare const SHOT_MOVEMENTS: readonly ShotMovement[];
 export declare const SHOT_SOUNDS: readonly ShotSound[];
 export declare const SCENE_SETTINGS: readonly SceneSetting[];
 export declare const SHOT_SOURCE_DESCRIPTIONS: Readonly<Record<ShotSource, string>>;
+
+export declare const PICTURE_SOURCES: readonly PictureSource[];
+export declare const VOICE_SOURCES: readonly VoiceSource[];
+export declare const MUSIC_SOURCES: readonly MusicSource[];
+export declare const EFFECTS_SOURCES: readonly EffectsSource[];
+export declare const APPROACH_PARTS: readonly ApproachPart[];
+/** A scene's own part, else the film's, part by part; a shot reads its scene's. A part that does not hold is read as not given. */
+export declare function approachInForce(film: unknown, scene: unknown): ApproachInForce;
 
 export declare function validateFilm(doc: unknown): ManifestProblem[];
 /** Problems of a film's format, alone; none when it is a FilmFormat as film.schema.json says. */

@@ -61,6 +61,58 @@ export const SHOT_SOURCE_DESCRIPTIONS = Object.freeze({
   mixed: "Several of these, composited in the shot's cut",
 });
 
+// ── How a film is meant to be made (#300, ADR-0082) ─────────────────────────
+
+/** Where a film's or a scene's pictures may come from: a shot's sources, `mixed` aside. */
+export const PICTURE_SOURCES = Object.freeze([...schema.$defs.PictureSource.enum]);
+/** Where its voice comes from. */
+export const VOICE_SOURCES = enumOf("SoundApproach", "voice");
+/** Where its music comes from. */
+export const MUSIC_SOURCES = enumOf("SoundApproach", "music");
+/** Where its sound effects come from. */
+export const EFFECTS_SOURCES = enumOf("SoundApproach", "effects");
+/** The parts of an approach, each read on its own: a scene's, else the film's. */
+export const APPROACH_PARTS = Object.freeze(Object.keys(schema.$defs.Approach.properties));
+
+/** The problems of an approach beyond its shape: the source used most is one of the sources named. */
+function approachProblems(approach, path) {
+  const picture = approach?.picture;
+  if (!picture || !Array.isArray(picture.sources) || picture.mostly === undefined) return [];
+  if (picture.sources.includes(picture.mostly)) return [];
+  return [{ code: "mostly-not-a-source", path: `${path}.picture.mostly`, message: `"${picture.mostly}" is not one of the sources named: ${picture.sources.join(", ")}` }];
+}
+
+const PART_DEFS = Object.freeze({ picture: "PictureApproach", sound: "SoundApproach" });
+
+/** A part of an approach that holds and says something; undefined otherwise. */
+function partOf(manifest, part) {
+  const approach = manifest?.approach;
+  if (approach === null || typeof approach !== "object" || Array.isArray(approach)) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(approach, part)) return undefined;
+  const value = approach[part];
+  if (part === "direction") return check(schema, schema.$defs.Approach.properties.direction, value).length === 0 ? value : undefined;
+  if (check(schema, schema.$defs[PART_DEFS[part]], value).length > 0) return undefined;
+  if (Object.keys(value).length === 0) return undefined;
+  if (approachProblems({ [part]: value }, "$").length > 0) return undefined;
+  return value;
+}
+
+/**
+ * How a unit is meant to be made, part by part: the scene's own part, else
+ * the film's, with where each comes from; null for a part neither gives. A
+ * shot reads its scene's. A part its manifest gives that does not hold (the
+ * manifest's problems say where) is read as not given. Pure: the browser
+ * reads it from the manifests it holds.
+ */
+export function approachInForce(film, scene) {
+  return Object.fromEntries(APPROACH_PARTS.map((part) => {
+    const own = partOf(scene, part);
+    if (own !== undefined) return [part, { value: own, from: "scene" }];
+    const inherited = partOf(film, part);
+    return [part, inherited !== undefined ? { value: inherited, from: "film" } : null];
+  }));
+}
+
 const KINDS = Object.freeze({ Film: "film", Scene: "scene", Shot: "shot" });
 
 function validate(def, doc) {
@@ -94,6 +146,8 @@ export function validateFilm(doc) {
     });
   });
 
+  problems.push(...approachProblems(doc.approach, "$.approach"));
+
   const known = filmFormat(doc.format.id);
   if (known) {
     for (const key of ["width", "height", "fps"]) {
@@ -112,7 +166,9 @@ export function validateFilmFormat(doc) {
 
 /** Problems of a parsed scene.yaml; none when it is a Scene. */
 export function validateScene(doc) {
-  return validate("Scene", doc);
+  const problems = validate("Scene", doc);
+  if (problems.length > 0) return problems;
+  return approachProblems(doc.approach, "$.approach");
 }
 
 /** Problems of a parsed shot.yaml; none when it is a Shot. */

@@ -5,7 +5,7 @@
  */
 
 import type { StyleScaffold } from "./style";
-import type { FilmLevel, UnitRef, ManifestProblem, CutProblem, UnitManifest } from "./library-answers";
+import type { FilmLevel, UnitRef, ManifestProblem, CutProblem, UnitManifest, ApproachInForce } from "./library-answers";
 import type { GatewayError } from "./gateway-error";
 
 export type LibraryFile = string;
@@ -50,7 +50,7 @@ export interface ShotCreated {
 export type UnitManifestHash = string | null;
 
 export interface UnitManifestChange {
-  /** Fields to set, by name; null removes one. */
+  /** Fields to set, by name; null removes one. `approach` is set part by part: { picture?, sound?, direction? }, each null to remove it. */
   set?: Record<string, unknown>;
   /** The film's scenes in running order, or the scene's shots in cutting order. A shot has none: 400 `bad-unit`. */
   order?: string[];
@@ -67,6 +67,8 @@ export interface UnitManifestAnswer {
   manifest: UnitManifest;
   /** What is wrong with the manifest, as src/film.mjs reports it; `missing` (the file is not there) and `yaml` (it does not parse) at `$` beside the schema's own rules. Empty when the manifest holds. */
   problems: ManifestProblem[];
+  /** How the unit is meant to be made, part by part, with where each part comes from (#300): as the film's tree gives it. */
+  approach: ApproachInForce;
 }
 
 export type FilmRefusal = GatewayError & {
