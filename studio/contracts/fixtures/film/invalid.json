@@ -28,6 +28,7 @@
     {"name": "a key every object inherits, in a scene (#199)", "code": "additionalProperties", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "kitchen", "title": "Kitchen", "constructor": {}}},
     {"name": "an approach whose pictures are a mix (#300)", "code": "enum", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "approach": {"picture": {"sources": ["mixed"]}}}},
     {"name": "an approach with a voice the studio does not know (#300)", "code": "enum", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "approach": {"sound": {"voice": "whispered"}}}},
+    {"name": "an approach with an ambience the studio does not know (#300)", "code": "enum", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "approach": {"sound": {"ambience": "field"}}}},
     {"name": "an approach whose picture is mostly a source it does not name (#300)", "code": "mostly-not-a-source", "doc": {"apiVersion": "studio.video/v1alpha1", "kind": "Scene", "slug": "010", "title": "Kitchen", "approach": {"picture": {"sources": ["footage"], "mostly": "screen"}}}}
   ],
   "shots": [

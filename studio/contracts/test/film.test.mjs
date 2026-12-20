@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   FILM_FORMATS, filmFormat, DEFAULT_FILM_FORMAT, validateFilm, validateScene, validateShot, validateManifest,
   sceneOrder, shotOrder, runningOrder, compareSlugs, timecode, formatRuntime, SHOT_SOURCES, SHOT_SOURCE_DESCRIPTIONS, validateFilmFormat,
-  PICTURE_SOURCES, VOICE_SOURCES, MUSIC_SOURCES, EFFECTS_SOURCES, APPROACH_PARTS, approachInForce,
+  PICTURE_SOURCES, VOICE_SOURCES, MUSIC_SOURCES, EFFECTS_SOURCES, AMBIENCE_SOURCES, APPROACH_PARTS, approachInForce,
 } from "../src/film.mjs";
 import { check } from "../src/schema-lite.mjs";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -76,6 +76,10 @@ describe("a film's and a scene's approach (#300)", () => {
     assert.deepEqual([...VOICE_SOURCES], ["none", "synthetic", "cloned", "recorded"]);
     assert.deepEqual([...MUSIC_SOURCES], ["none", "code", "generated", "stock", "own"]);
     assert.deepEqual([...EFFECTS_SOURCES], ["none", "code", "generated", "stock", "own"]);
+    // Ambience is its own track (the film-sound skill), with the same words as music and effects.
+    assert.deepEqual([...AMBIENCE_SOURCES], ["none", "code", "generated", "stock", "own"]);
+    assert.deepEqual(validateScene(scene({ approach: { sound: { ambience: "stock" } } })), []);
+    assert.deepEqual(validateScene(scene({ approach: { sound: { ambience: "field" } } })).map((p) => [p.code, p.path]), [["enum", "$.approach.sound.ambience"]]);
     assert.deepEqual([...APPROACH_PARTS], ["picture", "sound", "direction"]);
   });
 

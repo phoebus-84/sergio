@@ -71,6 +71,8 @@ export const VOICE_SOURCES = enumOf("SoundApproach", "voice");
 export const MUSIC_SOURCES = enumOf("SoundApproach", "music");
 /** Where its sound effects come from. */
 export const EFFECTS_SOURCES = enumOf("SoundApproach", "effects");
+/** Where its ambience comes from: the place's continuous sound, a track of its own. */
+export const AMBIENCE_SOURCES = enumOf("SoundApproach", "ambience");
 /** The parts of an approach, each read on its own: a scene's, else the film's. */
 export const APPROACH_PARTS = Object.freeze(Object.keys(schema.$defs.Approach.properties));
 

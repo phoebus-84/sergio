@@ -84,6 +84,11 @@
           "type": "string",
           "enum": ["none", "code", "generated", "stock", "own"],
           "description": "No effects; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings."
+        },
+        "ambience": {
+          "type": "string",
+          "enum": ["none", "code", "generated", "stock", "own"],
+          "description": "The place's continuous sound (room tone, air, weather), a track of its own: none; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings."
         }
       }
     },

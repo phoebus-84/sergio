@@ -34,6 +34,7 @@ export type PictureSource = "footage" | "stock" | "generated" | "animation" | "g
 export type VoiceSource = "none" | "synthetic" | "cloned" | "recorded";
 export type MusicSource = "none" | "code" | "generated" | "stock" | "own";
 export type EffectsSource = "none" | "code" | "generated" | "stock" | "own";
+export type AmbienceSource = "none" | "code" | "generated" | "stock" | "own";
 
 /** Where the pictures are meant to come from: `mostly` is one of `sources` when both are given. */
 export interface PictureApproach {
@@ -45,6 +46,7 @@ export interface SoundApproach {
   voice?: VoiceSource;
   music?: MusicSource;
   effects?: EffectsSource;
+  ambience?: AmbienceSource;
 }
 
 /** How a film, or one scene of it, is meant to be made, for the most part (#300, ADR-0082). */
@@ -160,6 +162,7 @@ export declare const PICTURE_SOURCES: readonly PictureSource[];
 export declare const VOICE_SOURCES: readonly VoiceSource[];
 export declare const MUSIC_SOURCES: readonly MusicSource[];
 export declare const EFFECTS_SOURCES: readonly EffectsSource[];
+export declare const AMBIENCE_SOURCES: readonly AmbienceSource[];
 export declare const APPROACH_PARTS: readonly ApproachPart[];
 /** A scene's own part, else the film's, part by part; a shot reads its scene's. A part that does not hold is read as not given. */
 export declare function approachInForce(film: unknown, scene: unknown): ApproachInForce;

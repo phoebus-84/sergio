@@ -51,6 +51,8 @@ export interface SoundApproach {
   music?: "none" | "code" | "generated" | "stock" | "own";
   /** No effects; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings. */
   effects?: "none" | "code" | "generated" | "stock" | "own";
+  /** The place's continuous sound (room tone, air, weather), a track of its own: none; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings. */
+  ambience?: "none" | "code" | "generated" | "stock" | "own";
 }
 
 export interface Approach {

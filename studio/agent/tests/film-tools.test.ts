@@ -6,7 +6,7 @@ import { spawnSync, execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
+import { AMBIENCE_SOURCES, EFFECTS_SOURCES, MUSIC_SOURCES, PICTURE_SOURCES, VOICE_SOURCES } from "@studio/contracts/src/film.mjs";
 import { registerFilmTools } from "../src/film-tools.js";
 import { sanitizeSlug } from "../src/trust-guards.js";
 import { workspaceOf } from "../src/workspace-target.js";
@@ -198,6 +198,7 @@ describe("how a film is meant to be made, through the agent's tools (#300)", () 
       expect(shape.properties.sound.properties.voice.enum).toEqual([...VOICE_SOURCES]);
       expect(shape.properties.sound.properties.music.enum).toEqual([...MUSIC_SOURCES]);
       expect(shape.properties.sound.properties.effects.enum).toEqual([...EFFECTS_SOURCES]);
+      expect(shape.properties.sound.properties.ambience.enum).toEqual([...AMBIENCE_SOURCES]);
       expect(registered.get(name).parameters.required ?? []).not.toContain("approach");
     }
   });

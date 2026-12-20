@@ -24,7 +24,7 @@
       "format": { "id": "tide-super8", "width": 1440, "height": 1080, "fps": 24 },
       "approach": {
         "picture": { "sources": ["footage", "stock", "graphics"], "mostly": "footage" },
-        "sound": { "voice": "recorded", "music": "code", "effects": "stock" },
+        "sound": { "voice": "recorded", "music": "code", "effects": "stock", "ambience": "own" },
         "direction": "Observational: the camera waits, the cuts come late."
       }
     }
