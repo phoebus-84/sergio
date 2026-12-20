@@ -8,7 +8,7 @@ import type { EntryId, UnitKey, AgentEntry } from "./agent-session";
 import type { StageState, RenderQuality } from "./library-answers";
 import type { JournalEvent } from "./journal-event";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr;
 
 export type EventId = string;
 
@@ -34,6 +34,16 @@ export interface FileChangedData {
   entry?: "file" | "folder";
   /** The key of the unit the path is in, its deepest (#231); absent outside every unit. */
   unit?: UnitKey;
+}
+
+export interface UnitCreatedData {
+  kind: "channel" | "series";
+  /** The channel made, or the series' channel. */
+  channel: string;
+  /** The series made; null for a channel. */
+  series: string | null;
+  /** What was made, as the library names it: `channel` or `channel/series`. Not an episode's key: a channel and a series have none. */
+  unit: string;
 }
 
 export interface ArtifactWrittenData {
@@ -425,6 +435,15 @@ export interface FileChanged {
   data: FileChangedData;
   /** The path's first three parts, when it has three, kept so for the clients that read it: not a unit's key. data.unit is (#231). */
   episodeSlug?: string;
+}
+
+export interface UnitCreated {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "workspace";
+  "type": "unit-created";
+  timestamp: Timestamp;
+  data: UnitCreatedData;
 }
 
 export interface ArtifactWritten {

@@ -38,7 +38,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `capability-binding.schema.json` | Concrete provider binding records (frozen in pipeline snapshots) |
 | `editorial-artifact.schema.json` | Editorial artifacts (brief, script, tape, etc.) |
 | `asset.schema.json` | Media asset metadata |
-| `library-answers.schema.json` | What the gateway answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree, one definition per route (ADR-0063), and the addresses of its files signed for a media element (`LibrarySignatures`, #221); `validateLibraryAnswer` and `LIBRARY_ROUTES` in `src/library-answers.mjs` |
+| `library-answers.schema.json` | What the gateway answers when a client lists the library (channels and films, series or scenes, episodes or shots, one in detail) or draws a film's tree, one definition per route (ADR-0063), the addresses of its files signed for a media element (`LibrarySignatures`, #221), and a channel or a series made (`ChannelCreated`, `SeriesCreated`, refused as `UnitCreationRefusal`, #299); `validateLibraryAnswer` and `LIBRARY_ROUTES` in `src/library-answers.mjs` |
 | `agent-session.schema.json` | A unit's session with the agent: each entry of the record the gateway keeps in the unit's `journal/agent-session.jsonl` (a person's message, a turn's start and end, what the agent said, a tool called and ended), and the answers and the body of the routes that read it, send a message and stop a turn (ADR-0064); `validateAgentSession`, `AGENT_SESSION_ROUTES` and `PAGE_LIMIT` in `src/agent-session.mjs` |
 | `film-cut.schema.json` | What a client sends to the routes of a film's unit's cut through the gateway: the assemble's body, and the revision a writer names, 0 for no cut or one with none (#250); and what the routes answer: the cut with its hash and status, an assemble's notes, a check's problems, a render started or stopped (#190); `validateFilmCut`, `FILM_CUT_BODIES` and `FILM_CUT_ROUTES` in `src/film-cut.mjs` |
 | `gateway-event.schema.json` | Each kind of message of the gateway's event stream (`GET /events`, `GET /ws`) as a client receives it: the envelope, and the data of each channel and type, one definition per kind (#183); `validateGatewayEvent`, `gatewayEventDefinition` and `GATEWAY_EVENTS` in `src/gateway-events.mjs` |
@@ -83,6 +83,15 @@ A unit's `title` in every one of these answers is taken by one rule,
 (`film.yaml`, `scene.yaml`, `shot.yaml`; `channel.json`, `series.json`,
 `episode.json`) when it is a string with something in it, else `null`. A
 client shows `unitName`: the title, or the slug when there is none.
+
+A channel or a series made through the gateway (#299, `POST /api/channels`,
+`POST /api/channels/:channel/series`) is answered `ChannelCreated` or
+`SeriesCreated`: its name (a series' beside its channel's), its title as
+written, the files written by their place in the library, and the style
+applied or `null`. Its refusal, `UnitCreationRefusal`, says the field refused,
+what holds a name taken (`details.takenBy`) or the channel that is not there.
+The making is said on the event stream as `workspace` `unit-created`
+(`UnitCreated` in `gateway-event.schema.json`).
 
 ## A signed address of a library file
 
