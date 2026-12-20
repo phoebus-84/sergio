@@ -88,8 +88,10 @@ A channel or a series made through the gateway (#299, `POST /api/channels`,
 `POST /api/channels/:channel/series`) is answered `ChannelCreated` or
 `SeriesCreated`: its name (a series' beside its channel's), its title as
 written, the files written by their place in the library, and the style
-applied or `null`. Its refusal, `UnitCreationRefusal`, says the field refused,
-what holds a name taken (`details.takenBy`) or the channel that is not there.
+applied or `null`. A route makes a unit once (ADR-0083). Its refusal,
+`UnitCreationRefusal`, says the field refused, what the listing shows at a
+name taken (`details.takenBy`), the channel that is not there, or what of a
+unit taken back stayed because something else wrote into it (`details.left`).
 The making is said on the event stream as `workspace` `unit-created`
 (`UnitCreated` in `gateway-event.schema.json`).
 

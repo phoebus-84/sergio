@@ -403,19 +403,32 @@ names for one unit; one rule now answers all of them (`unitTitle` in
 | `GET /api/films/:film/journal` | `FilmJournal` (#228, #189): `{ film, entries, earlier, unread, malformed }`, the journals of the film, its scenes and its shots as one list, newest first by event id, each entry with `unit`, `level`, `event` and `undo` (below); `limit` 1 to 200, 50 by default; `before` a cursor; `earlier` the oldest entry's cursor when there are older ones, `<id>@<unit>#<offset>`: an entry is its unit, its id and its line, newest first by id, then unit, then line, so a unit copied from another (with its ids) loses and repeats nothing across pages; a bare id asks the entries of a lower id; `unread`, each unit whose journal cannot be read, with the system's reason; `malformed`, each unit with lines that are no event, and how many; `400 BAD_REQUEST` for a query it does not take; `404 UNIT_NOT_FOUND` for a film that is not there |
 
 A channel and a series are made with a name and a title, the rest optional
-(#299): `{ slug, title, description?, pipeline?, style? }`, `pipeline` a YAML
-mapping, `style` a template by id or title (looked for before anything is
-made, applied once the unit is). A unit is made once and never over
-anything; nothing is written when it is refused, in the gateway's one error
-(`UnitCreationRefusal`). The same code makes them for the agent's
-`pva_create_channel` and `pva_create_series` (`@studio/episode`). A channel and
-a series keep no journal; their making is said on the event stream,
+(#299): `{ slug, title, description?, pipeline?, style? }`. `slug` is the
+engine's name, as every other route takes one (lowercase letters and digits,
+single hyphens, at most 64 characters). `pipeline` is the text of the unit's
+`pipeline.yaml`, read by the runtime's own reading of a declaration before it
+is written: one the runtime would refuse for every episode under the unit
+(`pipeline: 123`) is refused. `style` is a template by id or title, looked for
+before anything is made and applied once the unit is.
+
+A route makes a unit once and never over anything (ADR-0083): a person who
+asks for a new channel never lands on one that is there. (The agent's
+`pva_create_channel` and `pva_create_series` ensure a unit instead, and
+`POST /api/films` still answers 201 for a film that is there.) What is a
+channel, a film or a series is what the listing shows: a series can be made
+in any channel `GET /api/channels` lists, and a name it lists is taken by
+what it lists it as. Two clients making the same unit at once get one 201
+and one 409. A refused call keeps nothing it wrote, and removes nothing it
+did not write: when a style cannot be applied to the unit just made, the
+unit's files and the style's copy are taken back, and a folder something
+else wrote into meanwhile stays, named in `details.left`. A channel and a
+series keep no journal; their making is said on the event stream,
 `workspace` `unit-created` with `{ kind, channel, series, unit }`.
 
 | Route | Answer |
 |---|---|
-| `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, `folder`) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel |
-| `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel that is not there, or a film; `400` as above (a series' `description` up to 4000); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style refused as above |
+| `POST /api/channels` | `201 ChannelCreated`: `{ kind, slug, title, createdFiles, style }`, the files by their place in the library; `400 bad-slug` or `bad-input` with `details.field` (`slug`, `title` up to 120 characters, `description` up to 2000, `pipeline`); `409 name-taken` with `details.takenBy` (`channel`, `film`, or `folder` for what the listing does not show) and `details.unit`; `404 no-style`, `409 ambiguous-style`, `422` for a style that cannot be applied to a channel; `500 write-failed` for a write the system refused |
+| `POST /api/channels/:channel/series` | `201 SeriesCreated`: `{ kind, channel, slug, title, createdFiles, style }`; `404 CHANNEL_NOT_FOUND` (`details.level`, `details.unit`) for a channel the listing does not show, or a film; `400` as above (a series' `description` up to 4000); `409 name-taken` (`takenBy: "series"`, `unit: "channel/series"`); a style refused as above |
 
 ### Films (authenticated)
 
