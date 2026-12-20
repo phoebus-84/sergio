@@ -51,6 +51,63 @@
         "scenes": { "type": "array", "items": { "$ref": "#/$defs/Slug" }, "uniqueItems": true }
       }
     },
+    "PictureSource": {
+      "type": "string",
+      "enum": ["footage", "stock", "generated", "animation", "graphics", "screen"],
+      "description": "Where pictures come from, in a shot's own words (Shot.source) but `mixed`: a film or a scene names the sources it means to use, not their mix."
+    },
+    "PictureApproach": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where the pictures are meant to come from: the sources, and the one used most. `mostly` is one of `sources` when both are given (src/film.mjs checks it).",
+      "properties": {
+        "sources": { "type": "array", "items": { "$ref": "#/$defs/PictureSource" }, "minItems": 1, "uniqueItems": true },
+        "mostly": { "$ref": "#/$defs/PictureSource" }
+      }
+    },
+    "VoiceSource": {
+      "type": "string",
+      "enum": ["none", "synthetic", "cloned", "recorded"],
+      "description": "Where a voice comes from: none; synthetic (a preset speaker); a person's voice cloned with their consent; or recorded by a person."
+    },
+    "SoundSource": {
+      "type": "string",
+      "enum": ["none", "code", "generated", "stock", "own"],
+      "description": "Where music, effects or ambience come from: none; written or synthesized as code; made by a model; from a stock or archive collection, with its licence; or the person's own."
+    },
+    "SoundApproach": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Where the sound is meant to come from, by kind. Each field is a choice of its own: a scene's field, else the film's.",
+      "properties": {
+        "voice": {
+          "$ref": "#/$defs/VoiceSource",
+          "description": "No voice; a synthetic voice (a preset speaker); a person's voice cloned with their consent; or recorded by a person."
+        },
+        "music": {
+          "$ref": "#/$defs/SoundSource",
+          "description": "No music; written as code (Strudel); made by a model (a ComfyUI workflow); from a stock or archive collection with a licence; or the person's own."
+        },
+        "effects": {
+          "$ref": "#/$defs/SoundSource",
+          "description": "No effects; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings."
+        },
+        "ambience": {
+          "$ref": "#/$defs/SoundSource",
+          "description": "The place's continuous sound (room tone, air, weather), a track of its own: none; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings."
+        }
+      }
+    },
+    "Approach": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How a film, or one scene of it, is meant to be made, for the most part (#300, ADR-0082): every part optional, a scene's part read before the film's. A preference, not a rule: a shot's own `source` and `sound` say what it is.",
+      "properties": {
+        "picture": { "$ref": "#/$defs/PictureApproach" },
+        "sound": { "$ref": "#/$defs/SoundApproach" },
+        "direction": { "type": "string", "minLength": 1, "maxLength": 4000, "description": "Directing notes, in the person's own words." }
+      }
+    },
     "Film": {
       "type": "object",
       "additionalProperties": false,
@@ -67,6 +124,7 @@
         "runtimeTargetSeconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 36000 },
         "format": { "$ref": "#/$defs/FilmFormat" },
         "sequences": { "type": "array", "items": { "$ref": "#/$defs/Sequence" } },
+        "approach": { "$ref": "#/$defs/Approach" },
         "createdAt": { "type": "string", "format": "date-time" },
         "metadata": { "type": "object", "additionalProperties": true }
       }
@@ -89,6 +147,7 @@
         "characters": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "uniqueItems": true },
         "durationTargetSeconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 7200 },
         "shots": { "type": "array", "items": { "$ref": "#/$defs/Slug" }, "uniqueItems": true, "description": "The shots in cutting order. Shots on disk it does not name follow, by slug." },
+        "approach": { "$ref": "#/$defs/Approach", "description": "The scene's own parts of the film's approach; a part it does not give is the film's, and so is a field of the sound it does not give." },
         "createdAt": { "type": "string", "format": "date-time" },
         "metadata": { "type": "object", "additionalProperties": true }
       }

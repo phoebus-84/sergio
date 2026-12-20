@@ -37,6 +37,35 @@ export interface Sequence {
   scenes: Slug[];
 }
 
+export type PictureSource = "footage" | "stock" | "generated" | "animation" | "graphics" | "screen";
+
+export interface PictureApproach {
+  sources?: PictureSource[];
+  mostly?: PictureSource;
+}
+
+export type VoiceSource = "none" | "synthetic" | "cloned" | "recorded";
+
+export type SoundSource = "none" | "code" | "generated" | "stock" | "own";
+
+export interface SoundApproach {
+  /** No voice; a synthetic voice (a preset speaker); a person's voice cloned with their consent; or recorded by a person. */
+  voice?: VoiceSource;
+  /** No music; written as code (Strudel); made by a model (a ComfyUI workflow); from a stock or archive collection with a licence; or the person's own. */
+  music?: SoundSource;
+  /** No effects; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings. */
+  effects?: SoundSource;
+  /** The place's continuous sound (room tone, air, weather), a track of its own: none; synthesized by code (procedural sound); made by a model; from a stock or archive collection; or the person's own recordings. */
+  ambience?: SoundSource;
+}
+
+export interface Approach {
+  picture?: PictureApproach;
+  sound?: SoundApproach;
+  /** Directing notes, in the person's own words. */
+  direction?: string;
+}
+
 export interface Film {
   apiVersion: ResourceVersion;
   kind: "Film";
@@ -49,6 +78,7 @@ export interface Film {
   runtimeTargetSeconds?: number;
   format: FilmFormat;
   sequences?: Sequence[];
+  approach?: Approach;
   createdAt?: string;
   metadata?: Record<string, unknown>;
 }
@@ -70,6 +100,8 @@ export interface Scene {
   durationTargetSeconds?: number;
   /** The shots in cutting order. Shots on disk it does not name follow, by slug. */
   shots?: Slug[];
+  /** The scene's own parts of the film's approach; a part it does not give is the film's, and so is a field of the sound it does not give. */
+  approach?: Approach;
   createdAt?: string;
   metadata?: Record<string, unknown>;
 }

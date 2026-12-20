@@ -18,7 +18,10 @@ import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-cod
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { join } from "node:path";
-import { FILM_FORMATS, SCENE_SETTINGS, SHOT_ANGLES, SHOT_MOVEMENTS, SHOT_SIZES, SHOT_SOUNDS, SHOT_SOURCES, formatRuntime, timecode } from "@studio/contracts/src/film.mjs";
+import {
+  AMBIENCE_SOURCES, EFFECTS_SOURCES, FILM_FORMATS, MUSIC_SOURCES, PICTURE_SOURCES, SCENE_SETTINGS, SHOT_ANGLES, SHOT_MOVEMENTS, SHOT_SIZES, SHOT_SOUNDS, SHOT_SOURCES, SOUND_FIELDS, VOICE_SOURCES,
+  formatRuntime, timecode, type ApproachInForce,
+} from "@studio/contracts/src/film.mjs";
 import { CUT_TIMELINE_PATH, TRANSITIONS, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import {
   FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut,
@@ -34,6 +37,40 @@ const UNIT_PARAMS = {
   scene: Type.Optional(Type.String({ description: "A scene's slug: the unit is the scene, or with shot, one of its shots. Omitted: the film itself" })),
   shot: Type.Optional(Type.String({ description: "A shot's slug, with scene" })),
 };
+
+/**
+ * How a film or a scene is meant to be made, for the most part (#300,
+ * ADR-0082): one shape for both creation tools, every part optional, in the
+ * contracts' words.
+ */
+const approachParam = (description: string) => Type.Optional(Type.Object({
+  picture: Type.Optional(Type.Object({
+    sources: Type.Optional(Type.Array(StringEnum([...PICTURE_SOURCES]), { description: "Where the pictures come from, as a shot's source says it" })),
+    mostly: Type.Optional(StringEnum([...PICTURE_SOURCES], { description: "The source used most: one of sources, when both are given" })),
+  })),
+  sound: Type.Optional(Type.Object({
+    voice: Type.Optional(StringEnum([...VOICE_SOURCES], { description: "none; synthetic (a preset speaker); cloned (a person's voice, with consent); recorded by a person" })),
+    music: Type.Optional(StringEnum([...MUSIC_SOURCES], { description: "none; code (Strudel); generated (a ComfyUI workflow); stock (an archive, licensed); own (the person's)" })),
+    effects: Type.Optional(StringEnum([...EFFECTS_SOURCES], { description: "none; code (procedural sound); generated (a model); stock (an archive); own (the person's recordings)" })),
+    ambience: Type.Optional(StringEnum([...AMBIENCE_SOURCES], { description: "The place's continuous sound: none; code (procedural sound); generated (a model); stock (an archive); own (the person's recordings)" })),
+  })),
+  direction: Type.Optional(Type.String({ description: "Directing notes, in the person's own words" })),
+}, { description }));
+
+/** Where a part of an approach in force is said, in a few words. */
+function approachWords(approach: ApproachInForce, from?: "film" | "scene"): string[] {
+  const words: string[] = [];
+  const { picture, sound, direction } = approach;
+  if (picture && (!from || picture.from === from)) {
+    const { sources, mostly } = picture.value;
+    words.push(mostly ? `pictures mostly ${mostly}${sources ? ` (${sources.join(", ")})` : ""}` : `pictures from ${sources!.join(", ")}`);
+  }
+  // The sound is said field by field: each the scene's, else the film's.
+  const fields = sound ? SOUND_FIELDS.filter((field) => sound[field] && (!from || sound[field]!.from === from)) : [];
+  if (fields.length > 0) words.push(fields.map((field) => `${field} ${sound![field]!.value}`).join(", "));
+  if (direction && (!from || direction.from === from)) words.push(`direction: ${direction.value}`);
+  return words;
+}
 
 interface UnitParams {
   film: string;
@@ -77,6 +114,8 @@ function describeTree(tree: FilmTree, focus?: SceneNode): string {
       (tree.manifest?.runtimeTargetSeconds ? ` of ${formatRuntime(tree.manifest.runtimeTargetSeconds)} planned` : ""),
     unitLine(tree, ""),
   ];
+  const approach = approachWords(tree.approach);
+  if (approach.length > 0) lines.push(`Approach: ${approach.join(" · ")}`);
   let sequence: string | null | undefined;
   for (const scene of focus ? [focus] : tree.scenes) {
     if (!focus && scene.sequence !== sequence) {
@@ -85,6 +124,8 @@ function describeTree(tree: FilmTree, focus?: SceneNode): string {
       lines.push(`  ${sequence ? `▸ ${declared?.act ? `${declared.act} · ` : ""}${declared?.title ?? sequence}` : "▸ (in no sequence)"}`);
     }
     lines.push(unitLine(scene, "    "));
+    const own = approachWords(scene.approach, "scene");
+    if (own.length > 0) lines.push(`      its own approach: ${own.join(" · ")}`);
     for (const shot of scene.shots) lines.push(unitLine(shot, "      "));
     for (const missing of scene.missingShots) lines.push(`      ✗ ${missing} — named by scene.yaml, not on disk`);
   }
@@ -159,6 +200,10 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       style: Type.Optional(Type.String({
         description: "Optional: a style template the person asked for, by id or title (pva_styles). Copied into the film's style/; every scene and shot reads it",
       })),
+      approach: approachParam(
+        "Optional, every part of it: how the person means the film to be made, for the most part — where the pictures and the sound come from, " +
+        "and their directing notes. A preference the planning follows, not a rule; a scene may say its own parts, or its own sound fields",
+      ),
     }),
     async execute(_id, params) {
       try {
@@ -205,6 +250,8 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       style: Type.Optional(Type.String({
         description: "Optional: a style template for this scene alone, by id or title. Omitted, the scene reads the film's style if it has one",
       })),
+      approach: approachParam("Optional: the parts of the film's approach this scene makes otherwise. A part not given is the film's; " +
+        "the sound is read field by field, so a scene that gives only its music keeps the film's voice, effects and ambience"),
     }),
     async execute(_id, params) {
       try {
@@ -302,12 +349,14 @@ export function registerFilmTools(pi: ExtensionAPI): void {
     name: "pva_update_unit",
     label: "Update Film Unit",
     description:
-      "Change a film's, a scene's or a shot's manifest (film.yaml, scene.yaml, shot.yaml): `set` gives the fields to set, null removing one; " +
+      "Change a film's, a scene's or a shot's manifest (film.yaml, scene.yaml, shot.yaml): `set` gives the fields to set. " +
+      "`approach` is merged part by part (picture, sound, direction), and inside picture and sound field by field: what is given replaces what it names " +
+      "(`sources` given replaces the sources), null removes it, what is not named stays, and `approach: null` removes it all; every other key is replaced whole, null removing it. " +
       "`order` gives the film's scenes or the scene's shots in the order they are cut. The result must hold under the manifest's contract or " +
       "nothing is written; the file's comments are kept. Then pva_assemble_cut brings the unit's cut in step.",
     parameters: Type.Object({
       ...UNIT_PARAMS,
-      set: Type.Optional(Type.Record(Type.String(), Type.Any(), { description: "Fields of the manifest to set; null removes a field. Not slug, kind or apiVersion" })),
+      set: Type.Optional(Type.Record(Type.String(), Type.Any(), { description: "Fields of the manifest to set: `approach` is merged part by part, and its picture and sound field by field; every other key is replaced whole. null removes a field. Not slug, kind or apiVersion" })),
       order: Type.Optional(Type.Array(Type.String(), { description: "The film's scenes in running order, or the scene's shots in cutting order" })),
     }),
     async execute(_id, params) {

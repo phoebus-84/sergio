@@ -119,7 +119,7 @@ describe("TypeScript bindings", () => {
     assert.ok(content.includes("holds?: Hold[];"));
   });
 
-  it("generates the gateway's answers about the library, a film's format and how a missing unit is refused included (ADR-0063, #200)", () => {
+  it("generates the gateway's answers about the library, a film's format, a unit's approach in force and how a missing unit is refused included (ADR-0063, #200, #300)", () => {
     const content = readBinding("library-answers");
     for (const name of ["ChannelSummary", "SeriesSummary", "EpisodeSummary", "EpisodeDetail", "FilmSummary", "FilmTree", "SceneNode", "ShotNode"]) {
       assert.ok(content.includes(`export interface ${name} {`), name);
@@ -127,7 +127,10 @@ describe("TypeScript bindings", () => {
     assert.ok(content.includes("export type EpisodeDetailAnswer = EpisodeDetail;"));
     assert.ok(content.includes("export type LibraryRefusal = GatewayError & {"));
     assert.ok(content.includes("export type UnitManifest = Record<string, unknown> | null;"));
-    assert.ok(content.includes('import type { FilmFormat } from "./film";'));
+    assert.ok(content.includes('import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film";'));
+    assert.ok(content.includes("export interface ApproachInForce {"));
+    assert.ok(content.includes("export interface SoundInForce {"));
+    assert.ok(readBinding("film").includes("export interface Approach {"));
   });
 
   it("generates the gateway's one HTTP error, which each family's refusal narrows (ADR-0079, #186)", () => {

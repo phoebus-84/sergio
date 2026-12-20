@@ -172,6 +172,18 @@ when it builds the refusal itself. Not every refusal of a film route is one: a r
 folder as a full path on the machine the gateway runs on, and
 `createdFiles` and `existingFiles` are paths inside the library.
 
+A film's and a scene's manifest may say how it is meant to be made, for the
+most part: `approach` (film.schema.json's `Approach`, #300, ADR-0082), with
+a `picture` (the sources, in a shot's words but `mixed`, and the one used
+most), a `sound` (where the voice, the music, the effects and the ambience
+come from, each a choice of its own) and `direction` (the person's notes).
+Every answer that holds a unit's manifest (`UnitManifestAnswer`, each node
+of `FilmTree`) also holds the approach in force for it, part by part and its
+sound field by field (`SoundInForce`), with where each comes from
+(`ApproachInForce` in library-answers.schema.json: the scene's own, else the
+film's); `approachInForce(film, scene)` in `src/film.mjs` reads it the same
+way, for the browser and the engine.
+
 ## A level's files through the gateway
 
 `src/level-files.mjs` (ADR-0063, #191) names the answer of each route of a
