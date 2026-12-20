@@ -1250,6 +1250,8 @@
     {"error": "name-taken", "message": "tide is already a film of this library: a channel needs a name of its own", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e41", "details": {"takenBy": "film", "unit": "tide"}},
     {"error": "bad-input", "message": "The channel's title is longer than 120 characters", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e42", "details": {"field": "title"}},
     {"error": "bad-slug", "message": "The series' slug must be a lowercase kebab-case slug of 1-64 characters", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e43", "details": {"field": "slug"}},
-    {"error": "CHANNEL_NOT_FOUND", "message": "there is no channel nowhere", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e44", "details": {"level": "channel", "unit": "nowhere"}}
+    {"error": "CHANNEL_NOT_FOUND", "message": "there is no channel nowhere", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e44", "details": {"level": "channel", "unit": "nowhere"}},
+    {"error": "bad-style", "message": "the style's copy does not hold. What this call wrote was taken back, but harbour, harbour/series stayed: something else wrote into it", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e45", "details": {"left": ["harbour", "harbour/series"]}},
+    {"error": "bad-input", "message": "the pipeline is not one the runtime reads: pipeline.yaml declares pipeline 123, which is not a pipeline id", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e46", "details": {"field": "pipeline"}}
   ]
 }

@@ -409,8 +409,9 @@
     },
     "MadeName": {
       "type": "string",
-      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$",
-      "description": "The name a channel or a series is made with: lowercase kebab-case, 1 to 64 characters. One name, never `channel/series`."
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "maxLength": 64,
+      "description": "The name a channel or a series is made with, by the engine's rule every route takes a name by: lowercase letters and digits, single hyphens between them, at most 64 characters. One name, never `channel/series`."
     },
     "CreatedFiles": {
       "type": "array",
@@ -421,7 +422,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "slug", "title", "createdFiles", "style"],
-      "description": "POST /api/channels, 201: the channel, made by this call (#299). A channel is made once: a name taken is refused (UnitCreationRefusal), never written over.",
+      "description": "POST /api/channels, 201: the channel, made by this call (#299). A route makes a channel once (ADR-0083): a name taken is refused (UnitCreationRefusal), never written over. The agent's pva_create_channel ensures one instead.",
       "properties": {
         "kind": { "const": "channel" },
         "slug": { "$ref": "#/$defs/MadeName" },
@@ -437,7 +438,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "channel", "slug", "title", "createdFiles", "style"],
-      "description": "POST /api/channels/{channel}/series, 201: the series, made by this call in a channel that is there (#299). Made once, as a channel is.",
+      "description": "POST /api/channels/{channel}/series, 201: the series, made by this call in what the library's listing shows as a channel (#299). Made once, as a channel is.",
       "properties": {
         "kind": { "const": "series" },
         "channel": { "$ref": "#/$defs/MadeName" },
@@ -453,15 +454,16 @@
     "UnitCreationRefusal": {
       "type": "object",
       "allOf": [{ "$ref": "gateway-error.schema.json#/$defs/GatewayError" }],
-      "description": "How POST /api/channels and POST /api/channels/{channel}/series refuse, in the gateway's error (ADR-0079), nothing written: 400 `bad-slug` or `bad-input` for a name, a title, a description or a pipeline it does not take (`details.field`); 404 `CHANNEL_NOT_FOUND` for a series in a channel that is not there, or in a film (`details.level`, `details.unit`); 409 `name-taken` for a name a channel, a series, a film or another folder already has (`details.takenBy`, `details.unit`); 403 `outside-library` when a link on the way leads out of the library. A style asked for is refused as the style routes refuse it (404 `no-style`, 409 `ambiguous-style`, 422 for one that cannot be applied), before anything is made.",
+      "description": "How POST /api/channels and POST /api/channels/{channel}/series refuse, in the gateway's error (ADR-0079): 400 `bad-slug` or `bad-input` for a name, a title, a description or a pipeline it does not take (`details.field`; a pipeline is refused when the runtime would refuse it for every unit under it); 404 `CHANNEL_NOT_FOUND` for a series in what the listing does not show as a channel, or in a film (`details.level`, `details.unit`); 409 `name-taken` for a name the listing shows as a channel, a series or a film, or anything else at its place (`details.takenBy`, `details.unit`), and for a unit another writer was making at the same time; 403 `outside-library` when a link on the way leads out of the library; 500 `write-failed` for a write the system refused. A style asked for is refused as the style routes refuse it (404 `no-style`, 409 `ambiguous-style`, 422 for one that cannot be applied), found before anything is made. Nothing written by the call is kept: what it wrote is taken back, and only that; a folder something else wrote into stays, named in `details.left`.",
       "properties": {
         "details": {
           "type": "object",
           "properties": {
             "field": { "enum": ["slug", "channel", "title", "description", "pipeline"], "description": "With `bad-slug` and `bad-input`: what of the body is refused." },
-            "takenBy": { "enum": ["channel", "series", "film", "folder"], "description": "With `name-taken`: what has the name; `folder` for a folder of the library that is none of them." },
+            "takenBy": { "enum": ["channel", "series", "film", "folder"], "description": "With `name-taken`: what the library's listing shows at the name; `folder` for what it does not show (a file, a link, a reserved folder)." },
             "level": { "const": "channel" },
-            "unit": { "type": "string", "minLength": 1, "description": "The name refused, or the channel that is not there: `channel` or `channel/series`." }
+            "unit": { "type": "string", "minLength": 1, "description": "The name refused, or the channel that is not there: `channel` or `channel/series`." },
+            "left": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "The unit's folders that stayed, by their place in the library, when the call was refused after it made the unit (a style that could not be applied) and something else had written into them. Absent when nothing stayed." }
           }
         }
       }

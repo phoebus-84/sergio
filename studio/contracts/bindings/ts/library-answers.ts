@@ -340,11 +340,13 @@ export type UnitCreationRefusal = GatewayError & {
   details?: {
     /** With `bad-slug` and `bad-input`: what of the body is refused. */
     field?: "slug" | "channel" | "title" | "description" | "pipeline";
-    /** With `name-taken`: what has the name; `folder` for a folder of the library that is none of them. */
+    /** With `name-taken`: what the library's listing shows at the name; `folder` for what it does not show (a file, a link, a reserved folder). */
     takenBy?: "channel" | "series" | "film" | "folder";
     level?: "channel";
     /** The name refused, or the channel that is not there: `channel` or `channel/series`. */
     unit?: string;
+    /** The unit's folders that stayed, by their place in the library, when the call was refused after it made the unit (a style that could not be applied) and something else had written into them. Absent when nothing stayed. */
+    left?: string[];
   };
 };
 

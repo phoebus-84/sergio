@@ -35,5 +35,7 @@
   { "name": "a series made named with its channel", "answer": "SeriesCreated", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/slug", "value": "harbour/tides" }] },
   { "name": "a series said to be a channel", "answer": "SeriesCreated", "base": 0, "code": "const", "patch": [{ "op": "replace", "path": "/kind", "value": "channel" }] },
   { "name": "a name taken by something the library does not know", "answer": "UnitCreationRefusal", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/details/takenBy", "value": "episode" }] },
-  { "name": "a missing channel said at another level", "answer": "UnitCreationRefusal", "base": 4, "code": "const", "patch": [{ "op": "replace", "path": "/details/level", "value": "series" }] }
+  { "name": "a missing channel said at another level", "answer": "UnitCreationRefusal", "base": 4, "code": "const", "patch": [{ "op": "replace", "path": "/details/level", "value": "series" }] },
+  { "name": "a channel made with a name no other route takes", "answer": "ChannelCreated", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/slug", "value": "a--b" }] },
+  { "name": "a refusal that says nothing stayed by an empty list", "answer": "UnitCreationRefusal", "base": 5, "code": "minItems", "patch": [{ "op": "replace", "path": "/details/left", "value": [] }] }
 ]
