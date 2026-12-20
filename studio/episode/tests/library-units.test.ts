@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { load as loadYaml } from "js-yaml";
 import { LibraryUnitError, createChannelWorkspace, createSeriesWorkspace } from "../src/library-units.js";
 
 const roots: string[] = [];
@@ -145,6 +146,21 @@ describe("a series made on disk (#299)", () => {
     const error = await refusal(createSeriesWorkspace(root, { channel: "lessons", slug: "physics", title: "Physics" }));
     expect(error.code).toBe("outside-library");
     expect(readdirSync(outside)).toEqual([]);
+  });
+});
+
+describe("a title written into a unit's front matter (#299)", () => {
+  it("stays the title, whatever it holds: a colon, a quote or a line of its own cannot write another key", async () => {
+    const root = library();
+    const title = 'Notes: "first"\nchannelId: other';
+    await createChannelWorkspace(root, { slug: "lessons", title });
+    await createSeriesWorkspace(root, { channel: "lessons", slug: "physics", title });
+    for (const [file, key] of [[join(root, "lessons", "channel.md"), "channelId"], [join(root, "lessons", "series", "physics", "series.md"), "seriesId"]] as const) {
+      const front = loadYaml(readFileSync(file, "utf-8").split("---")[1]!) as Record<string, unknown>;
+      expect(front.title).toBe(title);
+      expect(front[key]).toBe(key === "channelId" ? "lessons" : "physics");
+      expect(Object.keys(front).sort()).toEqual(["createdAt", key, "title"].sort());
+    }
   });
 });
 

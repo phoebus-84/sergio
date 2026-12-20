@@ -189,6 +189,10 @@ function workspaceFiles(kind: "channel" | "series", title: string, description: 
   ];
 }
 
+/** A front matter whose values are quoted: a title with a colon, a quote or a line break of its own stays one value. */
+const frontMatter = (fields: Record<string, string>): string =>
+  `---\n${Object.entries(fields).map(([key, value]) => `${key}: ${JSON.stringify(value)}`).join("\n")}\n---\n`;
+
 const readme = (title: string, description: string) => `# ${title}\n\n${description}${description ? "\n" : ""}`;
 
 /** Make a channel: refused when its name is taken by a channel, a film or any folder. */
@@ -211,7 +215,7 @@ export async function createChannelWorkspace(root: string, input: CreateChannelI
     ["channel.json", json({ version: 1, slug: input.slug, title, description })],
     ["README.md", readme(title, description)],
     ...workspaceFiles("channel", title, description, now),
-    ["channel.md", `---\nchannelId: ${input.slug}\ntitle: ${title}\ncreatedAt: ${now}\n---\n`],
+    ["channel.md", frontMatter({ channelId: input.slug, title, createdAt: now })],
     ["settings.yaml", `# Channel settings for ${input.slug}\n`],
     ...(pipeline ? [["pipeline.yaml", pipeline] as [string, string]] : []),
   ];
@@ -257,7 +261,7 @@ export async function createSeriesWorkspace(root: string, input: CreateSeriesInp
     ["series.json", json({ version: 1, channel: input.channel, slug: input.slug, title, description })],
     ["README.md", readme(title, description)],
     ...workspaceFiles("series", title, description, now),
-    ["series.md", `---\nseriesId: ${input.slug}\ntitle: ${title}\ncreatedAt: ${now}\n---\n`],
+    ["series.md", frontMatter({ seriesId: input.slug, title, createdAt: now })],
     ["settings.yaml", `# Series settings for ${input.slug}\n`],
     ["visual-bible.md", `# Visual Bible for ${title}\n`],
     ...(pipeline ? [["pipeline.yaml", pipeline] as [string, string]] : []),
