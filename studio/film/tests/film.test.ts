@@ -165,6 +165,29 @@ describe("how a film is meant to be made (#300)", () => {
     expect(readManifest(root, filmUnit("tide")).manifest).not.toHaveProperty("approach");
   });
 
+  it("changes the sound field by field and the picture by its fields: null removes one, a part left with none goes", () => {
+    createFilm(root, { slug: "ebb", title: "Ebb", approach: { picture: { sources: ["footage", "stock"], mostly: "stock" }, sound: { voice: "cloned" } } });
+    const film = filmUnit("ebb");
+    // The film's voice stays when its music is said.
+    changeManifest(root, film, { set: { approach: { sound: { music: "code" } } } });
+    expect(approachOn(film)).toEqual({ picture: { sources: ["footage", "stock"], mostly: "stock" }, sound: { voice: "cloned", music: "code" } });
+    changeManifest(root, film, { set: { approach: { sound: { voice: null, ambience: "stock" } } } });
+    expect(approachOn(film)).toMatchObject({ sound: { music: "code", ambience: "stock" } });
+    expect((approachOn(film) as { sound: object }).sound).not.toHaveProperty("voice");
+    changeManifest(root, film, { set: { approach: { sound: { music: null, ambience: null } } } });
+    expect(approachOn(film)).not.toHaveProperty("sound");
+    // `mostly: null` removes the source used most; `sources` given replaces the sources.
+    changeManifest(root, film, { set: { approach: { picture: { mostly: null } } } });
+    expect(approachOn(film)).toEqual({ picture: { sources: ["footage", "stock"] } });
+    changeManifest(root, film, { set: { approach: { picture: { sources: ["generated"] } } } });
+    expect(approachOn(film)).toEqual({ picture: { sources: ["generated"] } });
+    changeManifest(root, film, { set: { approach: { picture: { mostly: "generated" } } } });
+    expect(approachOn(film)).toEqual({ picture: { sources: ["generated"], mostly: "generated" } });
+    changeManifest(root, film, { set: { approach: { picture: { sources: null, mostly: null } } } });
+    expect(readManifest(root, film).manifest).not.toHaveProperty("approach");
+    expect(fileOf("ebb/film.yaml")).not.toContain("approach");
+  });
+
   it("refuses a change into a bad approach, where it is, and writes nothing", () => {
     const scene = sceneUnit("tide", "010-shore");
     changeManifest(root, scene, { set: { approach: { direction: "Quiet." } } });

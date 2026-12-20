@@ -50,7 +50,7 @@ export interface ShotCreated {
 export type UnitManifestHash = string | null;
 
 export interface UnitManifestChange {
-  /** Fields to set, by name; null removes one. `approach` is set part by part: { picture?, sound?, direction? }, each null to remove it. */
+  /** Fields to set, by name; null removes one. Each replaces the field whole, but `approach`, merged part by part ({ picture?, sound?, direction? }) and inside picture and sound field by field, null removing a part or a field. */
   set?: Record<string, unknown>;
   /** The film's scenes in running order, or the scene's shots in cutting order. A shot has none: 400 `bad-unit`. */
   order?: string[];

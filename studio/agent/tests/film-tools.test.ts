@@ -215,6 +215,16 @@ describe("how a film is meant to be made, through the agent's tools (#300)", () 
     expect(status.match(/its own approach/g)).toHaveLength(1);
   });
 
+  it("changes the film's sound field by field through pva_update_unit, a field null removing it", async () => {
+    expect((await run("pva_update_unit", { film: "dune", set: { approach: { sound: { effects: "code" } } } })).isError).toBeUndefined();
+    expect((await run("pva_update_unit", { film: "dune", set: { approach: { sound: { music: null }, picture: { mostly: null } } } })).isError).toBeUndefined();
+    const film = readFileSync(join(root, "dune/film.yaml"), "utf-8");
+    expect(film).toContain("voice: recorded");
+    expect(film).toContain("effects: code");
+    expect(film).not.toContain("music:");
+    expect(film).not.toContain("mostly:");
+  });
+
   it("refuses a bad approach, saying where", async () => {
     const refused = await run("pva_create_scene", { film: "dune", slug: "030-storm", title: "Storm", approach: { picture: { sources: ["stock"], mostly: "screen" } } });
     expect(refused.isError).toBe(true);

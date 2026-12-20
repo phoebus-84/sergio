@@ -88,27 +88,51 @@ const clean = <T extends object>(value: T): T => Object.fromEntries(Object.entri
 const isMapping = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+/** The parts of an approach whose fields are each a choice of their own: changed field by field. */
+const PARTS_BY_FIELD = new Set(["picture", "sound"]);
+
+/** A part's fields as written: a field null (or undefined) left out, and nothing when no field is left. */
+function writtenFields(value: Record<string, unknown>): Record<string, unknown> | undefined {
+  const fields = Object.entries(value).filter(([, field]) => field !== undefined && field !== null);
+  return fields.length > 0 ? Object.fromEntries(fields) : undefined;
+}
+
 /**
- * An approach as it is written (#300): its direction trimmed, a part that
- * says nothing (an empty mapping, a blank direction) left out, and no block
- * at all when no part is left. Anything that is not a mapping is given back
- * as it is, for the manifest's contract to refuse where it is.
+ * An approach as it is written (#300): its direction trimmed, a field of
+ * the picture or the sound that is null left out, a part that says nothing
+ * (an empty mapping, a blank direction) left out, and no block at all when
+ * no part is left. Anything that is not a mapping is given back as it is,
+ * for the manifest's contract to refuse where it is.
  */
 function writtenApproach(approach: unknown): unknown {
   if (!isMapping(approach)) return approach;
   const parts = Object.entries(approach).flatMap(([part, value]): [string, unknown][] => {
     if (value === undefined || value === null) return [];
     if (typeof value === "string") return value.trim() ? [[part, value.trim()]] : [];
-    if (isMapping(value) && Object.keys(value).length === 0) return [];
+    if (isMapping(value)) {
+      const fields = PARTS_BY_FIELD.has(part) ? writtenFields(value) : Object.keys(value).length > 0 ? value : undefined;
+      return fields ? [[part, fields]] : [];
+    }
     return [[part, value]];
   });
   return parts.length > 0 ? Object.fromEntries(parts) : undefined;
 }
 
-/** An approach changed part by part: a part given replaces that part, a part null removes it, a part not named stays. */
+/**
+ * An approach changed (#300): part by part, and inside the picture and the
+ * sound field by field. A part or a field given replaces it (`sources` given
+ * replaces the sources), null removes it, one not named stays; a part left
+ * with no field goes, and so does a block left with no part.
+ */
 function changedApproach(current: unknown, change: unknown): unknown {
   if (!isMapping(change)) return change;
-  return writtenApproach({ ...(isMapping(current) ? current : {}), ...change });
+  const merged: Record<string, unknown> = { ...(isMapping(current) ? current : {}) };
+  for (const [part, value] of Object.entries(change)) {
+    merged[part] = PARTS_BY_FIELD.has(part) && isMapping(value) && isMapping(merged[part])
+      ? { ...(merged[part] as Record<string, unknown>), ...value }
+      : value;
+  }
+  return writtenApproach(merged);
 }
 
 function refuseBadManifest(level: "film" | "scene" | "shot", manifest: unknown): void {
@@ -388,8 +412,10 @@ export function setOrder(root: string, ref: UnitRef, order: string[], options: M
 
 /**
  * What a change of a manifest asks: fields to set (null removes one) and the
- * order of what is under the unit. `approach` is set part by part: a part
- * given replaces that part, a part null removes it, a part not named stays.
+ * order of what is under the unit. Every field is replaced whole, but
+ * `approach`, which is merged part by part, and inside its picture and its
+ * sound field by field: what is given replaces what it names, null removes
+ * it, what is not named stays (`approach: null` removes the block).
  */
 export interface ManifestChange {
   set?: Record<string, unknown>;
@@ -430,7 +456,7 @@ export function changeManifest<T extends FilmManifest | SceneManifest | ShotMani
   return updateManifest<T>(root, ref, (manifest) => {
     let next = { ...manifest } as Record<string, unknown>;
     for (const [key, value] of Object.entries(set ?? {})) {
-      // The approach is set part by part (#300); null still removes it whole.
+      // The approach is merged part by part, and its picture and sound field by field (#300); null still removes it whole.
       const written = key === "approach" && value !== null ? changedApproach(next[key], value) : value;
       if (written === null || written === undefined) delete next[key];
       else next[key] = written;

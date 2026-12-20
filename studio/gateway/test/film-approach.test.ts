@@ -165,6 +165,20 @@ describe("an approach changed through the manifest's route (#300)", () => {
     ]);
   });
 
+  it("changes the sound field by field and the picture by its fields, a field null removing it", async () => {
+    const g = await gateway();
+    await g.answer("POST /api/films", "/api/films", { slug: "tide", title: "Tide", format: FORMAT, approach: { picture: APPROACH.picture, sound: { voice: "cloned" } } }, 201);
+    const FILM = "/api/films/tide/units/_/_/manifest";
+    const music = await g.answer("PUT /api/films/:film/units/:scene/:shot/manifest", FILM, { set: { approach: { sound: { music: "code" } } } }, 200);
+    expect(music.manifest.approach.sound).toEqual({ voice: "cloned", music: "code" });
+    expect(music.approach.sound).toEqual({ voice: { value: "cloned", from: "film" }, music: { value: "code", from: "film" }, effects: null, ambience: null });
+    const voice = await g.answer("PUT /api/films/:film/units/:scene/:shot/manifest", FILM, { set: { approach: { sound: { voice: null } } } }, 200);
+    expect(voice.manifest.approach.sound).toEqual({ music: "code" });
+    const mostly = await g.answer("PUT /api/films/:film/units/:scene/:shot/manifest", FILM, { set: { approach: { picture: { mostly: null }, sound: { music: null } } } }, 200);
+    expect(mostly.manifest.approach).toEqual({ picture: { sources: APPROACH.picture.sources } });
+    expect(mostly.approach.sound).toBeNull();
+  });
+
   it("refuses a change into a bad approach where it is, writes nothing and journals nothing", async () => {
     const g = await gateway();
     await filmWithAScene(g);

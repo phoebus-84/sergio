@@ -172,11 +172,11 @@
     "UnitManifestChange": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The body of PUT /api/films/:film/units/:scene/:shot/manifest: fields of the manifest to set, a null removing one (never `slug`, `kind` or `apiVersion`); `approach` is set part by part (#300): a part given replaces that part, a part null removes it, a part not named stays, and `approach: null` removes them all; for a film or a scene, the order of what is under it (the film's scenes, the scene's shots), which its own manifest keeps; and the state the change was made on. Both are written in one write, or neither. A body that is not this is 400 `bad-input`, so a state misspelt is not dropped without a word.",
+      "description": "The body of PUT /api/films/:film/units/:scene/:shot/manifest: fields of the manifest to set, a null removing one (never `slug`, `kind` or `apiVersion`); every field is replaced whole but `approach`, which is merged part by part and, inside its `picture` and its `sound`, field by field (#300): a part or field given replaces it (`sources` given replaces the sources), null removes it, one not named stays, a part left with no field goes, and `approach: null` removes them all; for a film or a scene, the order of what is under it (the film's scenes, the scene's shots), which its own manifest keeps; and the state the change was made on. Both are written in one write, or neither. A body that is not this is 400 `bad-input`, so a state misspelt is not dropped without a word.",
       "properties": {
         "set": {
           "type": "object",
-          "description": "Fields to set, by name; null removes one. `approach` is set part by part: { picture?, sound?, direction? }, each null to remove it."
+          "description": "Fields to set, by name; null removes one. Each replaces the field whole, but `approach`, merged part by part ({ picture?, sound?, direction? }) and inside picture and sound field by field, null removing a part or a field."
         },
         "order": {
           "type": "array",
