@@ -1287,11 +1287,28 @@
     },
     { "expires": 1767225600, "signed": [] }
   ],
+  "ChannelCreated": [
+    {"kind": "channel", "slug": "harbour", "title": "Harbour", "createdFiles": ["harbour/channel.json", "harbour/README.md", "harbour/.workspace/contract.json", "harbour/.workspace/metadata.json", "harbour/channel.md", "harbour/settings.yaml"], "style": null},
+    {"kind": "channel", "slug": "harbour-notes", "title": "Harbour notes", "createdFiles": ["harbour-notes/channel.json", "harbour-notes/README.md", "harbour-notes/.workspace/contract.json", "harbour-notes/.workspace/metadata.json", "harbour-notes/channel.md", "harbour-notes/settings.yaml", "harbour-notes/pipeline.yaml"], "style": {"id": "quiet-documentary", "title": "Quiet documentary", "scaffold": {"filmFormat": "hd-24", "shotSource": "footage"}}}
+  ],
+  "SeriesCreated": [
+    {"kind": "series", "channel": "harbour", "slug": "tides", "title": "Tides", "createdFiles": ["harbour/series/tides/series.json", "harbour/series/tides/README.md", "harbour/series/tides/.workspace/contract.json", "harbour/series/tides/.workspace/metadata.json", "harbour/series/tides/series.md", "harbour/series/tides/settings.yaml", "harbour/series/tides/visual-bible.md"], "style": null},
+    {"kind": "series", "channel": "harbour", "slug": "nets", "title": "Nets", "createdFiles": ["harbour/series/nets/series.json"], "style": {"id": "quiet-documentary", "title": "Quiet documentary", "scaffold": {"filmFormat": "hd-24", "shotSource": "footage"}}}
+  ],
   "LibraryRefusal": [
     {"error": "CHANNEL_NOT_FOUND", "message": "Channel not found: nowhere", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e31", "details": {"level": "channel", "unit": "nowhere"}},
     {"error": "SERIES_NOT_FOUND", "message": "There is no series nowhere in the channel kitchen.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e32", "details": {"level": "series", "unit": "kitchen/nowhere"}},
     {"error": "SCENE_NOT_FOUND", "message": "There is no scene 099-nowhere in the film tide.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e33", "details": {"level": "scene", "unit": "tide/099-nowhere"}},
     {"error": "SHOT_NOT_FOUND", "message": "There is no shot 090-gone in the scene tide/010-shore.", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e34", "details": {"level": "shot", "unit": "tide/010-shore/090-gone"}},
     {"error": "BAD_REQUEST", "message": "A film's shot is inside a scene: tide/_/010-wave names none", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e35", "details": {"reason": "SHOT_OUTSIDE_SCENE"}}
+  ],
+  "UnitCreationRefusal": [
+    {"error": "name-taken", "message": "harbour is already a channel of this library: a channel needs a name of its own", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e40", "details": {"takenBy": "channel", "unit": "harbour"}},
+    {"error": "name-taken", "message": "tide is already a film of this library: a channel needs a name of its own", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e41", "details": {"takenBy": "film", "unit": "tide"}},
+    {"error": "bad-input", "message": "The channel's title is longer than 120 characters", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e42", "details": {"field": "title"}},
+    {"error": "bad-slug", "message": "The series' slug must be a lowercase kebab-case slug of 1-64 characters", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e43", "details": {"field": "slug"}},
+    {"error": "CHANNEL_NOT_FOUND", "message": "there is no channel nowhere", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e44", "details": {"level": "channel", "unit": "nowhere"}},
+    {"error": "bad-style", "message": "the style's copy does not hold. What this call wrote was taken back, but harbour, harbour/series stayed: something else wrote into it", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e45", "details": {"left": ["harbour", "harbour/series"]}},
+    {"error": "bad-input", "message": "the pipeline is not one the runtime reads: pipeline.yaml declares pipeline 123, which is not a pipeline id", "correlationId": "6f0c8a2e-1d1b-4c55-9d2f-5b9e1c0a7e46", "details": {"field": "pipeline"}}
   ]
 }

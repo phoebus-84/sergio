@@ -33,5 +33,15 @@
   { "name": "a signed address that gives the token away", "answer": "LibrarySignatures", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/signed/0/url", "value": "/library/tide/output/first%20cut.mp4?token=abc" }] },
   { "name": "a signed address without its time", "answer": "LibrarySignatures", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/expires" }] },
   { "name": "a not-found code of no level", "answer": "LibraryRefusal", "base": 2, "code": "anyOf", "patch": [{ "op": "replace", "path": "/error", "value": "UNIT_NOT_FOUND" }] },
-  { "name": "a refusal with the problems beside the code", "answer": "LibraryRefusal", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/problems", "value": [] }] }
+  { "name": "a refusal with the problems beside the code", "answer": "LibraryRefusal", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/problems", "value": [] }] },
+  { "name": "a channel made with no title", "answer": "ChannelCreated", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/title" }] },
+  { "name": "a channel made with the machine's path to it", "answer": "ChannelCreated", "base": 0, "code": "additionalProperties", "patch": [{ "op": "add", "path": "/path", "value": "/srv/library/harbour" }] },
+  { "name": "a channel made that says nothing of a style", "answer": "ChannelCreated", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/style" }] },
+  { "name": "a series made that does not say its channel", "answer": "SeriesCreated", "base": 0, "code": "required", "patch": [{ "op": "remove", "path": "/channel" }] },
+  { "name": "a series made named with its channel", "answer": "SeriesCreated", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/slug", "value": "harbour/tides" }] },
+  { "name": "a series said to be a channel", "answer": "SeriesCreated", "base": 0, "code": "const", "patch": [{ "op": "replace", "path": "/kind", "value": "channel" }] },
+  { "name": "a name taken by something the library does not know", "answer": "UnitCreationRefusal", "base": 0, "code": "enum", "patch": [{ "op": "replace", "path": "/details/takenBy", "value": "episode" }] },
+  { "name": "a missing channel said at another level", "answer": "UnitCreationRefusal", "base": 4, "code": "const", "patch": [{ "op": "replace", "path": "/details/level", "value": "series" }] },
+  { "name": "a channel made with a name no other route takes", "answer": "ChannelCreated", "base": 0, "code": "pattern", "patch": [{ "op": "replace", "path": "/slug", "value": "a--b" }] },
+  { "name": "a refusal that says nothing stayed by an empty list", "answer": "UnitCreationRefusal", "base": 5, "code": "minItems", "patch": [{ "op": "replace", "path": "/details/left", "value": [] }] }
 ]

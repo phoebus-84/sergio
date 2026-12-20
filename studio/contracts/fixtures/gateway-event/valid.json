@@ -21,6 +21,34 @@
       }
     }
   ],
+  "UnitCreated": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800090-90-k3x9qa",
+      "channel": "workspace",
+      "type": "unit-created",
+      "timestamp": "2026-12-10T10:01:30.000Z",
+      "data": {
+        "kind": "channel",
+        "channel": "harbour",
+        "series": null,
+        "unit": "harbour"
+      }
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800091-91-k3x9qa",
+      "channel": "workspace",
+      "type": "unit-created",
+      "timestamp": "2026-12-10T10:01:31.000Z",
+      "data": {
+        "kind": "series",
+        "channel": "harbour",
+        "series": "tides",
+        "unit": "harbour/tides"
+      }
+    }
+  ],
   "FileChanged": [
     {
       "schema": "gateway-event/v1alpha1",

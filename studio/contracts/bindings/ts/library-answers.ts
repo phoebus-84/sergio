@@ -6,6 +6,7 @@
 
 import type { GatewayError } from "./gateway-error";
 import type { FilmFormat, PictureApproach, VoiceSource, SoundSource } from "./film";
+import type { AppliedStyle } from "./film-units";
 
 export type Name = string;
 
@@ -309,6 +310,45 @@ export interface UnitRender {
   /** A still of it, relative to the library; null when none was made. */
   poster: string | null;
 }
+
+export type MadeName = string;
+
+export type CreatedFiles = string[];
+
+export interface ChannelCreated {
+  kind: "channel";
+  slug: MadeName;
+  /** As written in its channel.json: the title asked, trimmed. */
+  title: string;
+  createdFiles: CreatedFiles;
+  /** The style applied to the channel, when one was asked for; null otherwise. Its series read it unless they have their own. */
+  style: AppliedStyle | null;
+}
+
+export interface SeriesCreated {
+  kind: "series";
+  channel: MadeName;
+  slug: MadeName;
+  /** As written in its series.json: the title asked, trimmed. */
+  title: string;
+  createdFiles: CreatedFiles;
+  /** The style applied to the series, when one was asked for; null otherwise. Its episodes read it. */
+  style: AppliedStyle | null;
+}
+
+export type UnitCreationRefusal = GatewayError & {
+  details?: {
+    /** With `bad-slug` and `bad-input`: what of the body is refused. */
+    field?: "slug" | "channel" | "title" | "description" | "pipeline";
+    /** With `name-taken`: what the library's listing shows at the name; `folder` for what it does not show (a file, a link, a reserved folder). */
+    takenBy?: "channel" | "series" | "film" | "folder";
+    level?: "channel";
+    /** The name refused, or the channel that is not there: `channel` or `channel/series`. */
+    unit?: string;
+    /** What stayed of the unit, by its place in the library, whenever the call took back what it wrote and could not remove the whole of it because something else wrote into it: after another writer made the same unit (`name-taken`), a write the system refused (`write-failed`), or a style that could not be applied. Absent when nothing stayed. */
+    left?: string[];
+  };
+};
 
 export type UnitManifest = Record<string, unknown> | null;
 

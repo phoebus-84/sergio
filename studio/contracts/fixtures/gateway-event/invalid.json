@@ -45,5 +45,7 @@
   {"name":"a count of tokens below nothing","definition":"AgentTurnEnded","base":2,"code":"minimum","patch":[{"op":"replace","path":"/data/tokens/turn/output","value":-1}]},
   {"name":"the session's tokens left out","definition":"AgentTurnEnded","base":2,"code":"required","patch":[{"op":"remove","path":"/data/tokens/session"}]},
   {"name":"a Codex turn's end that says a cost in dollars, as if Codex said one","definition":"AgentTurnEnded","base":2,"code":"required","patch":[{"op":"remove","path":"/data/costKnown"},{"op":"replace","path":"/data/costUsd","value":3},{"op":"add","path":"/data/turnCostUsd","value":1}]},
-  {"name":"a stopped Codex turn that says its cost is known","definition":"AgentTurnCancelled","base":2,"code":"const","patch":[{"op":"replace","path":"/data/costKnown","value":true}]}
+  {"name":"a stopped Codex turn that says its cost is known","definition":"AgentTurnCancelled","base":2,"code":"const","patch":[{"op":"replace","path":"/data/costKnown","value":true}]},
+  {"name":"a series made that does not say which","definition":"UnitCreated","base":1,"code":"oneOf","patch":[{"op":"replace","path":"/data/series","value":""}]},
+  {"name":"an episode said made on the library's stream","definition":"UnitCreated","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/kind","value":"episode"}]}
 ]

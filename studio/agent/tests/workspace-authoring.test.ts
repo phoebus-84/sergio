@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -126,6 +126,30 @@ describe("workspace authoring", () => {
     expect(second.existingFiles).toContain("wordless-comedy/channel.json");
     const metadata = JSON.parse(await readFile(join(libraryRoot, "wordless-comedy/channel.json"), "utf-8"));
     expect(metadata.description).toBe("Original description.");
+  });
+
+  // The tools ensure a unit (ADR-0083): asked again for one that is there, they
+  // succeed and write nothing. The gateway's routes refuse instead (#299).
+  it("answers a second making of a channel and of a series as a success, and writes nothing", async () => {
+    const libraryRoot = await root();
+    await seedTree(libraryRoot);
+    const snapshot = async (dir = libraryRoot): Promise<Record<string, string>> => {
+      const out: Record<string, string> = {};
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) Object.assign(out, { [`${full}/`]: "" }, await snapshot(full));
+        else out[full] = `${(await stat(full)).mtimeMs} ${await readFile(full, "utf-8")}`;
+      }
+      return out;
+    };
+    const before = await snapshot();
+    const channel = await createChannelWorkspace({ slug: "wordless-comedy", title: "Another", description: "Another." }, libraryRoot);
+    const series = await createSeriesWorkspace({ channel: "wordless-comedy", slug: "give-me-time", title: "Another", description: "Another." }, libraryRoot);
+    expect(channel).toMatchObject({ kind: "channel", createdFiles: [] });
+    expect(series).toMatchObject({ kind: "series", createdFiles: [] });
+    expect(channel.existingFiles).toContain("wordless-comedy/channel.json");
+    expect(series.existingFiles).toContain(`${SERIES_DIR}/series.json`);
+    expect(await snapshot()).toEqual(before);
   });
 
   it("is idempotent for series and episodes too", async () => {

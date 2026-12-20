@@ -18,8 +18,10 @@ test("each route that lists the library or draws a film names the answer it give
     "GET /api/films/:film/tree",
     "GET /api/films/:film/reviews/waiting",
     "POST /api/library/signatures",
+    "POST /api/channels",
+    "POST /api/channels/:channel/series",
   ]);
-  assert.deepEqual([...Object.values(LIBRARY_ROUTES), "LibraryRefusal"], [...LIBRARY_ANSWERS]);
+  assert.deepEqual([...Object.values(LIBRARY_ROUTES), "LibraryRefusal", "UnitCreationRefusal"], [...LIBRARY_ANSWERS]);
   const schema = read("../schemas/v1alpha1/library-answers.schema.json");
   for (const answer of LIBRARY_ANSWERS) assert.ok(schema.$defs[answer], `${answer} is a definition of the schema`);
 });
@@ -38,6 +40,22 @@ test("an episode that is not there is refused 404, not answered null (#200)", ()
   assert.notDeepEqual(validateLibraryAnswer("LibraryRefusal", { ...valid.LibraryRefusal[0], error: "NOT_FOUND" }), []);
   assert.notDeepEqual(validateLibraryAnswer("FilmTree", null), []);
   assert.notDeepEqual(validateLibraryAnswer("ChannelList", null), []);
+});
+
+test("a channel or a series made says what was written, inside the library, and the style it took (#299)", () => {
+  for (const answer of ["ChannelCreated", "SeriesCreated"]) {
+    for (const made of valid[answer]) {
+      assert.deepEqual(validateLibraryAnswer(answer, made), []);
+      for (const file of made.createdFiles) assert.doesNotMatch(file, /^\//, `${answer}: ${file} is inside the library`);
+    }
+    assert.deepEqual(validateLibraryAnswer(answer, { ...valid[answer][0], style: valid[answer][1].style }), []);
+    assert.notDeepEqual(validateLibraryAnswer(answer, { ...valid[answer][0], style: { id: "x" } }), []);
+  }
+  // A series' name is its own; its channel is beside it.
+  assert.deepEqual(validateLibraryAnswer("SeriesCreated", { ...valid.SeriesCreated[0], slug: "harbour/tides" }).map((p) => p.path), ["$.slug"]);
+  // Its refusal is the gateway's error, and nothing beside it.
+  for (const refusal of valid.UnitCreationRefusal) assert.deepEqual(validateLibraryAnswer("UnitCreationRefusal", refusal), []);
+  assert.ok(validateLibraryAnswer("UnitCreationRefusal", { ...valid.UnitCreationRefusal[0], path: "/srv" }).some((p) => p.code === "additionalProperties"));
 });
 
 test("a render another process is taking the film's lease for says null of all it does not know, never of some, and nothing else does (#201)", () => {

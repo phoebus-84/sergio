@@ -16,6 +16,9 @@
           "$ref": "#/$defs/ArtifactWritten"
         },
         {
+          "$ref": "#/$defs/UnitCreated"
+        },
+        {
           "$ref": "#/$defs/StageStarted"
         },
         {
@@ -207,6 +210,48 @@
         "unit": {
           "$ref": "agent-session.schema.json#/$defs/UnitKey",
           "description": "The key of the unit the path is in, its deepest (#231); absent outside every unit."
+        }
+      }
+    },
+    "UnitCreatedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "channel",
+        "series",
+        "unit"
+      ],
+      "description": "A channel or a series was made through the gateway (POST /api/channels, POST /api/channels/{channel}/series, #299): a client listing the library reads it again.",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "channel",
+            "series"
+          ]
+        },
+        "channel": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The channel made, or the series' channel."
+        },
+        "series": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The series made; null for a channel."
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What was made, as the library names it: `channel` or `channel/series`. Not an episode's key: a channel and a series have none."
         }
       }
     },
@@ -1601,6 +1646,42 @@
           "type": "string",
           "minLength": 1,
           "description": "The path's first three parts, when it has three, kept so for the clients that read it: not a unit's key. data.unit is (#231)."
+        }
+      }
+    },
+    "UnitCreated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data"
+      ],
+      "description": "`workspace` `unit-created`: a channel or a series was made through the gateway. A film made is not said here: its folder's file-changed events are.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "workspace"
+        },
+        "type": {
+          "type": "string",
+          "const": "unit-created"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/UnitCreatedData"
         }
       }
     },

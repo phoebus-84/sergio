@@ -21,6 +21,7 @@ import { registerAssetRoutes } from "./routes/assets.js";
 import { registerBudgetRoutes } from "./routes/budget.js";
 import { registerFilmRoutes } from "./routes/films.js";
 import { registerStyleRoutes } from "./routes/styles.js";
+import { registerLibraryCreationRoutes } from "./routes/library-units.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { registerAgentRunRoutes } from "./routes/agent-run.js";
@@ -433,6 +434,8 @@ export async function createGateway(
 
   // Films: the tree, the footage, the cuts and their renders (ADR-0050).
   registerFilmRoutes(app, { root: libraryRoot, bus: events.bus });
+  // A channel and a series made with a name and a title, as the agent makes them (#299).
+  registerLibraryCreationRoutes(app, { root: libraryRoot, bus: events.bus });
   // Style templates, a level's style and its parameters (ADR-0054).
   registerStyleRoutes(app, { root: libraryRoot, operatorKey, bus: events.bus });
 
