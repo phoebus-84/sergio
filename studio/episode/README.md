@@ -26,6 +26,7 @@ adapters both call this package, so a tool and a stage never disagree.
 | `speech-align.ts` | `mapToText`, `snapToSilences`, `measureSilences`, `measureEnergy`: a provider's words made into a take's words, and the take's energy (ADR-0038) |
 | `take-align.ts` | `alignTake`: a take's WordTiming by forced alignment, local or ElevenLabs, written beside it and named in `takes.json` |
 | `version-compare.ts` | `compareVersions`: two renders, or a render and a golden reference, decoded with ffmpeg at the same instants, into `reviews/compare/<old>--<new>/` |
+| `library-units.ts` | `createChannelWorkspace`, `createSeriesWorkspace` (#299): a channel or a series made on disk with a name and a title, once, never over anything (`name-taken` with what holds the name; `no-channel` for a series in a channel that is not there or in a film); one implementation for the agent's `pva_create_channel` and `pva_create_series` and the gateway's `POST /api/channels` and `POST /api/channels/:channel/series` |
 
 `@studio/episode/testing` exports `specEpisode`, `editSpec` and `sha256`: a
 complete poetry-short episode on disk, from `@studio/series`'s golden fixture,
