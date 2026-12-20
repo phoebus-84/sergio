@@ -23,7 +23,7 @@ import {
 } from "@studio/contracts/src/layout.mjs";
 import {
   DEFAULT_FILM_FORMAT, FILM_API_VERSION, filmFormat, validateManifest,
-  type FilmFormat, type FilmManifest, type SceneManifest, type ShotManifest, type ShotSource,
+  type Approach, type FilmFormat, type FilmManifest, type SceneManifest, type ShotManifest, type ShotSource,
 } from "@studio/contracts/src/film.mjs";
 import { FilmError, assertSlug, filmUnit, levelOf, manifestHash, manifestName, readManifest, sceneUnit, shotUnit, unitDir, unitLabel, type UnitRef } from "./units.js";
 
@@ -85,6 +85,32 @@ function scaffoldUnit(root: string, dir: string, level: CreateResult["level"], t
 
 const clean = <T extends object>(value: T): T => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined && !(Array.isArray(v) && v.length === 0))) as T;
 
+const isMapping = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * An approach as it is written (#300): its direction trimmed, a part that
+ * says nothing (an empty mapping, a blank direction) left out, and no block
+ * at all when no part is left. Anything that is not a mapping is given back
+ * as it is, for the manifest's contract to refuse where it is.
+ */
+function writtenApproach(approach: unknown): unknown {
+  if (!isMapping(approach)) return approach;
+  const parts = Object.entries(approach).flatMap(([part, value]): [string, unknown][] => {
+    if (value === undefined || value === null) return [];
+    if (typeof value === "string") return value.trim() ? [[part, value.trim()]] : [];
+    if (isMapping(value) && Object.keys(value).length === 0) return [];
+    return [[part, value]];
+  });
+  return parts.length > 0 ? Object.fromEntries(parts) : undefined;
+}
+
+/** An approach changed part by part: a part given replaces that part, a part null removes it, a part not named stays. */
+function changedApproach(current: unknown, change: unknown): unknown {
+  if (!isMapping(change)) return change;
+  return writtenApproach({ ...(isMapping(current) ? current : {}), ...change });
+}
+
 function refuseBadManifest(level: "film" | "scene" | "shot", manifest: unknown): void {
   const problems = validateManifest(level, manifest);
   if (problems.length > 0) {
@@ -102,6 +128,8 @@ export interface CreateFilmInput {
   runtimeTargetSeconds?: number;
   /** A catalog format id (default hd-24), or the film's own format. */
   format?: string | FilmFormat;
+  /** How the film is meant to be made, for the most part (#300): every part optional. */
+  approach?: Approach;
 }
 
 export function createFilm(root: string, input: CreateFilmInput): CreateResult<"film"> {
@@ -125,6 +153,7 @@ export function createFilm(root: string, input: CreateFilmInput): CreateResult<"
     runtimeTargetSeconds: input.runtimeTargetSeconds,
     format: structuredClone(chosen) as FilmFormat,
     sequences: [],
+    approach: writtenApproach(input.approach) as Approach | undefined,
     createdAt: new Date().toISOString(),
   });
   refuseBadManifest("film", manifest);
@@ -167,6 +196,8 @@ export interface CreateSceneInput {
   sequence?: string;
   sequenceTitle?: string;
   act?: string;
+  /** The scene's own parts of how the film is meant to be made (#300); a part it does not give is the film's. */
+  approach?: Approach;
 }
 
 export function createScene(root: string, input: CreateSceneInput): CreateResult<"scene"> {
@@ -188,6 +219,7 @@ export function createScene(root: string, input: CreateSceneInput): CreateResult
     characters: input.characters,
     durationTargetSeconds: input.durationTargetSeconds,
     shots: [],
+    approach: writtenApproach(input.approach) as Approach | undefined,
     createdAt: new Date().toISOString(),
   });
   refuseBadManifest("scene", manifest);
@@ -354,7 +386,11 @@ export function setOrder(root: string, ref: UnitRef, order: string[], options: M
   changeManifest(root, ref, { order }, options);
 }
 
-/** What a change of a manifest asks: fields to set (null removes one) and the order of what is under the unit. */
+/**
+ * What a change of a manifest asks: fields to set (null removes one) and the
+ * order of what is under the unit. `approach` is set part by part: a part
+ * given replaces that part, a part null removes it, a part not named stays.
+ */
 export interface ManifestChange {
   set?: Record<string, unknown>;
   order?: string[];
@@ -394,8 +430,10 @@ export function changeManifest<T extends FilmManifest | SceneManifest | ShotMani
   return updateManifest<T>(root, ref, (manifest) => {
     let next = { ...manifest } as Record<string, unknown>;
     for (const [key, value] of Object.entries(set ?? {})) {
-      if (value === null) delete next[key];
-      else next[key] = value;
+      // The approach is set part by part (#300); null still removes it whole.
+      const written = key === "approach" && value !== null ? changedApproach(next[key], value) : value;
+      if (written === null || written === undefined) delete next[key];
+      else next[key] = written;
     }
     if (order) next = level === "scene" ? { ...next, shots: order } : ordered(next as unknown as FilmManifest, order) as unknown as Record<string, unknown>;
     return next as unknown as T;

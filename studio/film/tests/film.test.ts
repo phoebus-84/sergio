@@ -99,6 +99,80 @@ describe("making a film", () => {
   });
 });
 
+describe("how a film is meant to be made (#300)", () => {
+  let root: string;
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), "film-approach-"));
+  });
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+  const approach = {
+    picture: { sources: ["footage" as const, "generated" as const], mostly: "footage" as const },
+    sound: { voice: "recorded" as const, music: "code" as const },
+    direction: "  Handheld, close; let the silences run.  ",
+  };
+  const fileOf = (path: string) => readFileSync(join(root, path), "utf-8");
+  const approachOn = (ref: Parameters<typeof readManifest>[1]) => (readManifest(root, ref).manifest as { approach?: unknown } | null)?.approach;
+
+  it("is kept on a film and a scene made with it, and absent from one made without", () => {
+    createFilm(root, { slug: "tide", title: "Tide", approach });
+    createScene(root, { film: "tide", slug: "010-shore", title: "Shore", approach: { sound: { voice: "synthetic" } } });
+    createScene(root, { film: "tide", slug: "020-lamp", title: "Lamp" });
+    createShot(root, { film: "tide", scene: "010-shore", slug: "010-sky", title: "Sky", source: "stock" });
+    expect(approachOn(filmUnit("tide"))).toEqual({ ...approach, direction: "Handheld, close; let the silences run." });
+    expect(approachOn(sceneUnit("tide", "010-shore"))).toEqual({ sound: { voice: "synthetic" } });
+    expect(readManifest(root, sceneUnit("tide", "020-lamp")).manifest).not.toHaveProperty("approach");
+    createFilm(root, { slug: "plain", title: "Plain", approach: { direction: "  " } });
+    expect(fileOf("plain/film.yaml")).not.toContain("approach");
+  });
+
+  it("refuses a bad approach at creation, where it is, and writes nothing", () => {
+    let refused: unknown;
+    try {
+      createFilm(root, { slug: "bad", title: "Bad", approach: { picture: { sources: ["stock"], mostly: "generated" } } });
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(FilmError);
+    expect((refused as FilmError).code).toBe("bad-manifest");
+    expect((refused as FilmError & { problems: { path: string }[] }).problems.map((p) => p.path)).toEqual(["$.approach.picture.mostly"]);
+    expect(existsSync(join(root, "bad"))).toBe(false);
+    expect(() => createScene(root, { film: "tide", slug: "030-bad", title: "Bad", approach: { sound: { voice: "whispered" } } as never })).toThrow(/approach\.sound\.voice/);
+    expect(existsSync(join(root, "tide", "scenes", "030-bad"))).toBe(false);
+  });
+
+  it("is read part by part in the tree: the scene's own part, else the film's, and a shot reads its scene's", () => {
+    const tree = filmTree(root, "tide");
+    const film = { picture: { value: approach.picture, from: "film" }, sound: { value: approach.sound, from: "film" }, direction: { value: "Handheld, close; let the silences run.", from: "film" } };
+    expect(tree.approach).toEqual(film);
+    const shore = tree.scenes.find((scene) => scene.slug === "010-shore")!;
+    expect(shore.approach).toEqual({ ...film, sound: { value: { voice: "synthetic" }, from: "scene" } });
+    expect(shore.shots[0]!.approach).toEqual(shore.approach);
+    expect(tree.scenes.find((scene) => scene.slug === "020-lamp")!.approach).toEqual(film);
+  });
+
+  it("is changed part by part: a part given replaces that part, null removes it, the rest stays", () => {
+    const scene = sceneUnit("tide", "010-shore");
+    changeManifest(root, scene, { set: { approach: { picture: { mostly: "animation" } } } });
+    expect(approachOn(scene)).toEqual({ picture: { mostly: "animation" }, sound: { voice: "synthetic" } });
+    changeManifest(root, scene, { set: { approach: { sound: null } } });
+    expect(approachOn(scene)).toEqual({ picture: { mostly: "animation" } });
+    changeManifest(root, scene, { set: { approach: { picture: null } } });
+    expect(readManifest(root, scene).manifest).not.toHaveProperty("approach");
+    changeManifest(root, filmUnit("tide"), { set: { approach: null } });
+    expect(readManifest(root, filmUnit("tide")).manifest).not.toHaveProperty("approach");
+  });
+
+  it("refuses a change into a bad approach, where it is, and writes nothing", () => {
+    const scene = sceneUnit("tide", "010-shore");
+    changeManifest(root, scene, { set: { approach: { direction: "Quiet." } } });
+    const before = fileOf("tide/scenes/010-shore/scene.yaml");
+    expect(() => changeManifest(root, scene, { set: { approach: { picture: { sources: ["mixed"] } } } })).toThrow(/approach\.picture\.sources\[0\]/);
+    expect(() => changeManifest(root, scene, { set: { approach: "mostly footage" } })).toThrow(FilmError);
+    expect(fileOf("tide/scenes/010-shore/scene.yaml")).toBe(before);
+  });
+});
+
 describe("editing a cut", () => {
   let root: string;
   const scene = sceneUnit("tide", "010");
