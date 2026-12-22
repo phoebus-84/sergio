@@ -94,6 +94,14 @@ describe("profile capabilities", () => {
     }
   });
 
+  it("Nano Banana Pro takes a seed: any integer, as fal's schema gives it no bounds", () => {
+    const nano = getProfile("fal-ai/nano-banana-pro@v1")!;
+    expect(nano.capabilities.supportsSeed).toBe(true);
+    expect(validateParameters(nano, { prompt: "p", seed: -7 }).errors).toEqual([]);
+    expect(validateParameters(nano, { prompt: "p", seed: 1.5 }).errors).toHaveLength(1);
+    expect(validateParameters(nano, { prompt: "p" }).params).not.toHaveProperty("seed");
+  });
+
   it("pricing metadata is present", () => {
     expect(fluxDevV1.pricing.unit).toBe("inference");
     expect(fluxDevV1.pricing.estimatedUnitCost).toBe(0.025);

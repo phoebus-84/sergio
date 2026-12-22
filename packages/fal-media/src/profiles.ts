@@ -538,8 +538,8 @@ export const fluxFillV1: EndpointProfile = defineProfile({
   pricing: {
     rule: { per: "request", amount: 0.006 },
     currency: "USD",
-    source: { readOn: null, from: "the profile as first written; https://fal.ai/models/fal-ai/flux/fill/llms.txt answers 404" },
-    unverified: "This model was not found at fal on 2026-12-22, and nobody has read its price there: fal may charge another, or not answer",
+    source: { readOn: null, from: "the profile as first written; the model's page at fal, its llms.txt and its schema answer 404" },
+    unverified: "This model was not found at fal on 2026-12-22, and nobody has read its price there: the endpoint looks retired",
   },
 });
 
@@ -637,12 +637,20 @@ const nanoBananaPro: EndpointProfile = defineProfile({
       max: 4,
       description: "Number of images to generate.",
     },
+    {
+      // fal's schema gives it no bounds:
+      // https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=fal-ai/nano-banana-pro (2026-12-22)
+      name: "seed",
+      type: "integer",
+      required: false,
+      description: "The seed for the random number generator.",
+    },
   ],
   capabilities: {
     // Declared with the aspect ratios this endpoint actually accepts, which
     // are ratio strings rather than the named sizes FLUX uses.
     supportedAspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4"],
-    supportsSeed: false,
+    supportsSeed: true,
     supportsReferenceImages: false,
     maxReferenceImages: 0,
     supportsNegativePrompt: false,

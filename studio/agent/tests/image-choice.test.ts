@@ -126,6 +126,13 @@ describe("a person chooses with what", () => {
     ]);
   });
 
+  it("Nano Banana Pro takes a seed, and a request without one is what it was, byte for byte", async () => {
+    await draw({ model: "fal-ai/nano-banana-pro" });
+    await draw({ model: "fal-ai/nano-banana-pro", seed: 3 });
+    const before = '{"prompt":"a lighthouse at dusk","aspect_ratio":"16:9","resolution":"2K","output_format":"png","num_images":1}';
+    expect(sent.map((s) => JSON.stringify(s.body))).toEqual([before, before.replace("}", ',"seed":3}')]);
+  });
+
   it("the provider of one call wins over the series', and takes that provider's model", async () => {
     await draw({ provider: "openai-codex", model: "gpt-another" });
     expect(sent[0]!.url).toContain("chatgpt.com");
@@ -152,7 +159,7 @@ describe("a person chooses with what", () => {
     [{ provider: "comfyui" }, /made with pva_comfyui_run/],
     [{ model: "gpt-6.1-sol" }, /not a fal model id/],
     [{ model: "fal-ai/../queue" }, /not a fal model id/],
-    [{ model: "fal-ai/nano-banana-pro", seed: 3 }, /takes no seed/],
+    [{ model: "fal-ai/nano-banana", seed: 3 }, /seed cannot be promised/],
     [{ model: "someone/elses-model", seed: 3 }, /seed cannot be promised/],
     [{ model: "someone/elses-model", aspectRatio: "1:1" }, /aspectRatio cannot be promised/],
     [{ model: "minimax/h3/image-to-video" }, /does not draw a picture from a prompt/],
@@ -239,7 +246,7 @@ describe("a picture says what made it", () => {
     mkdirSync(join(dir, "assets", "images"), { recursive: true });
     writeFileSync(join(dir, "assets", "images", "hero.png"), PNG);
     for (const [first, seeded] of [
-      [{}, true], [{ aspectRatio: "3:4", seed: 9, outputWidth: 64, outputHeight: 96 }, true], [{ model: "fal-ai/nano-banana-pro", aspectRatio: "9:16" }, false],
+      [{}, true], [{ aspectRatio: "3:4", seed: 9, outputWidth: 64, outputHeight: 96 }, true], [{ model: "fal-ai/nano-banana-pro", aspectRatio: "9:16" }, true],
       [{ model: "fal-ai/nano-banana" }, false], [{ model: "someone/elses-model" }, false], [{ provider: "openai-codex", referenceImagePaths: ["assets/images/hero.png"] }, false],
     ] as [Record<string, unknown>, boolean][]) {
       sent = [];

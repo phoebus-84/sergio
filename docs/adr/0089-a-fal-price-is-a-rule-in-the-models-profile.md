@@ -69,8 +69,10 @@ no tool reserved it. FLUX 3 Max's was $0.2125 and is $0.85.
   more. Whether its megapixel is a million pixels is not said either; that is
   the reading that charges more. So 16:9 (1024×576) is held at $0.025 and 1:1
   (1024×1024) at two megapixels, $0.05, which may be twice what fal takes.
-- **FLUX fill** was not found at fal on 2026-12-22: its page answers 404. Its
-  $0.006 is the number it had, with no day, and says so.
+- **FLUX fill** was not found at fal on 2026-12-22: its page, its `llms.txt`
+  and its schema all answer 404, so the endpoint looks retired. Its $0.006 is
+  the number it had, with no day, and says so. Removing the profile is another
+  change.
 
 No tool asks for 4K, for Nano Banana Pro's web search, for Meshy's preset clip
 or for H3's reference to video: their rules are written all the same. Whether
@@ -84,7 +86,7 @@ counted by the picture.
 | Endpoint | Page |
 |---|---|
 | `fal-ai/flux/dev` | agrees |
-| `fal-ai/flux/fill` | page missing (404) |
+| `fal-ai/flux/fill` | page missing (404), as are its schema and `llms.txt` |
 | `fal-ai/nano-banana-pro` | agrees |
 | `blackforestlabs/flux-3-max/text-to-video`, `…/image-to-video` | agrees (list price; the live price decides) |
 | `minimax/h3/text-to-video`, `…/image-to-video` | agrees |
@@ -105,7 +107,9 @@ counted by the picture.
   the page's rule, which no reservation uses, and the estimate goes on
   answering "not known".
 - **New models.** None is added. A model with no profile has no price.
-- **How a request is built and sent**, and how a reservation is settled.
+- **How a request is built and sent**, and how a reservation is settled. One
+  thing read on the same day is corrected beside the prices: Nano Banana Pro
+  takes a seed, which its profile did not say, so the image tool refused one.
 
 ## Alternatives considered
 
