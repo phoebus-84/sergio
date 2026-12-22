@@ -45,6 +45,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `gateway-info.schema.json` | What the gateway is (`GET /`: its API's version, the release of Sergio and the contracts it runs with, the libraries it serves, its agent) and how its parts are (`GET /health`) (#185); which providers' keys the engine reads and whether each is set (`GET /api/keys`), and whether a provider accepts its key (`POST /api/keys/:provider/check`) (#238); `validateGatewayInfo` and `GATEWAY_INFO_ROUTES` in `src/gateway-info.mjs`. The keys' names, providers and purposes are one list, `PROVIDER_KEYS` in `src/provider-keys.mjs`, which the agent's readers use too |
 | `film-units.schema.json` | What the gateway answers when a client makes a film, a scene or a shot (#196) or reads and changes a unit's manifest (#193), and how the film routes refuse; `validateFilmUnits` and `FILM_UNIT_ROUTES` in `src/film-units.mjs` |
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
+| `media-meaning.schema.json` | What the tools that search a film's footage and held media by meaning answer in `details`, and how they refuse (ADR-0087); `validateMeaningAnswer` and `MEANING_TOOLS` in `src/media-meaning.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
 
@@ -256,6 +257,16 @@ has it. The status route has no Fastify response schema: one would strip
 what it does not declare. The journal's
 records of the same facts are `execution-event.schema.json` and
 `gate-review.schema.json`.
+
+## A film's media found by what they show
+
+`src/media-meaning.mjs` (ADR-0087, contracts 0.14.0) names the answer of each
+tool that searches by meaning (`MEANING_TOOLS`: `MediaIndexRefreshed`,
+`MediaFound`, `MediaPicked`) and how they refuse (`MeaningRefusal`: a `code`
+and a sentence). `validateMeaningAnswer(definition, doc)` holds a tool's
+`details` to one of `MEANING_DEFINITIONS`; the agent's tests hold the tools to
+them. They are answers, not records: no `apiVersion` or `kind`. Every path is
+relative to the film.
 
 ## Series templates
 

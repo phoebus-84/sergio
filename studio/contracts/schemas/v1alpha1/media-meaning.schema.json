@@ -1,0 +1,496 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/media-meaning.schema.json",
+  "title": "A film's media found by what they show",
+  "description": "What the tools that search a film's footage and held media by meaning answer in `details` (ADR-0087). Like the gateway's answers, these carry no `apiVersion` or `kind`: they are versioned by the contracts version. Paths are relative to the film's folder unless they say otherwise; `film` is a film's slug, or a channel's for the media it holds.",
+  "$defs": {
+    "MediaId": {
+      "type": "string",
+      "pattern": "^(footage|held):.+$",
+      "description": "An item of a film's index: `footage:` and a clip's id in the footage log, or `held:` and the place of a held file's record, relative to the film."
+    },
+    "Instant": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Seconds from the start of a video."
+    },
+    "MediaPlace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "kind",
+        "title",
+        "workspace",
+        "path",
+        "recordPath",
+        "durationSeconds",
+        "sheet",
+        "preview",
+        "origin",
+        "provider",
+        "scene",
+        "shot",
+        "licence",
+        "allowed",
+        "refusal",
+        "alsoAt"
+      ],
+      "description": "A file of the film, footage or held with a record, and what is said of it now.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MediaId"
+        },
+        "source": {
+          "enum": [
+            "footage",
+            "held"
+          ],
+          "description": "`footage`: the film's footage log. `held`: fetched from an archive or derived from what was, with its record beside it."
+        },
+        "kind": {
+          "enum": [
+            "video",
+            "image"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "description": "The name footage had where it came from; the title a held item's record gives."
+        },
+        "workspace": {
+          "type": "string",
+          "description": "The unit or source that holds the file, relative to the film; empty for the film itself."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/]",
+          "description": "The file, relative to `workspace`."
+        },
+        "recordPath": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^/]"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A held file's record, relative to the film: what pva_reuse_local_media takes. Null for footage."
+        },
+        "durationSeconds": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sheet": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^/]"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A clip's contact sheet, relative to the film. Null when it has none."
+        },
+        "preview": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[^/]"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A still to look at, relative to the film, when there is no sheet: the picture itself, or a frame of the video. Null when there is a sheet, or nothing."
+        },
+        "origin": {
+          "enum": [
+            "camera",
+            "recording",
+            "stock",
+            "generated",
+            "other"
+          ],
+          "description": "Footage's origin as its log says it; held media are stock."
+        },
+        "provider": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The archive a held file is from. Null for footage."
+        },
+        "scene": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The scene footage was shot for, or whose folder holds the file."
+        },
+        "shot": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "licence": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A held file's licence by its id; for footage, what the log says, in its own words. Null when nothing is said."
+        },
+        "allowed": {
+          "type": "boolean",
+          "description": "Whether the film's licence policy admits it. Footage of the film's own with no licence said is admitted; a licence that cannot be told is not."
+        },
+        "refusal": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the policy does not admit it; null when it does."
+        },
+        "alsoAt": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MediaId"
+          },
+          "description": "Other places of the film that hold the same bytes: a file is answered once."
+        }
+      }
+    },
+    "MediaHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "media",
+        "at",
+        "score",
+        "picture",
+        "words"
+      ],
+      "description": "One answer: a file once, with its best instant.",
+      "properties": {
+        "media": {
+          "$ref": "#/$defs/MediaPlace"
+        },
+        "at": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Instant"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The instant of a video that matches best; null for a still."
+        },
+        "score": {
+          "type": "number",
+          "description": "What the answers are ordered by. By description, the cosine, or with words blended in a number from 0 to 1; by likeness, the nearness less what repeats those before it. It orders one answer and means nothing beside another's."
+        },
+        "picture": {
+          "type": "number",
+          "minimum": -1.001,
+          "maximum": 1.001,
+          "description": "The cosine between the instant's picture and what was asked. Between words and a picture it is low even for a good match: compare it within one answer only."
+        },
+        "words": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How much of the description the file's own words say; null when they were not asked for."
+        }
+      }
+    },
+    "MediaFound": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "film",
+        "model",
+        "searched",
+        "notIndexed",
+        "hits"
+      ],
+      "description": "pva_find_by_meaning and pva_find_similar_media: the files, best first.",
+      "properties": {
+        "film": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The project asked."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model the index was built with."
+        },
+        "searched": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many files the filters let through: what the hits were chosen among."
+        },
+        "notIndexed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pictures and clips of the footage log that the index does not have as they are now: refresh it to find them."
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MediaHit"
+          }
+        }
+      }
+    },
+    "MediaPick": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "media",
+        "apart"
+      ],
+      "description": "One of the most different.",
+      "properties": {
+        "media": {
+          "$ref": "#/$defs/MediaPlace"
+        },
+        "apart": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": -0.001,
+              "maximum": 2.001
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How far it is from the nearest one picked before it: 0 for the same picture. Null for the first."
+        }
+      }
+    },
+    "MediaPicked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "film",
+        "model",
+        "notIndexed",
+        "picks"
+      ],
+      "description": "pva_pick_different_media: of the files given, the most unlike each other, in the order they were picked.",
+      "properties": {
+        "film": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "notIndexed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The ids given that the index does not have, left out."
+        },
+        "picks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MediaPick"
+          }
+        }
+      }
+    },
+    "MediaIndexProblem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "message"
+      ],
+      "description": "A file that could not be read, and is not in the index.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/MediaId"
+        },
+        "title": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "MediaIndexRefreshed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "film",
+        "model",
+        "items",
+        "moments",
+        "embedded",
+        "pictures",
+        "kept",
+        "copied",
+        "removed",
+        "problems",
+        "rebuilt",
+        "seconds"
+      ],
+      "description": "pva_index_media_meaning: what the index holds now and what was done to bring it there.",
+      "properties": {
+        "film": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model and its weights."
+        },
+        "items": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Files in the index now."
+        },
+        "moments": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pictures they are found by: one of a still, several of a clip."
+        },
+        "embedded": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Files read by the model this time."
+        },
+        "pictures": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pictures the model read this time."
+        },
+        "kept": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Files that had not changed: they cost nothing."
+        },
+        "copied": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Files whose bytes were in the index already under another place: they cost nothing."
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Files that are no longer there, taken out."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MediaIndexProblem"
+          }
+        },
+        "rebuilt": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why the whole index was made again (another model, a file not whole); null when it was not."
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "MeaningRefusal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "description": "How any of these tools refuses.",
+      "properties": {
+        "code": {
+          "enum": [
+            "model-missing",
+            "runtime-missing",
+            "not-indexed",
+            "other-model",
+            "damaged",
+            "busy",
+            "cancelled",
+            "bad-input",
+            "failed"
+          ],
+          "description": "`model-missing`: the model is not installed on this machine, `message` says how. `not-indexed`: the film has no index, or not that file. `other-model`, `damaged`: the index has to be made again. `cancelled`: what an index refresh had done is kept."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A sentence for the person."
+        }
+      }
+    }
+  }
+}

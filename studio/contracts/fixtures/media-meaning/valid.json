@@ -1,0 +1,160 @@
+{
+  "MediaIndexRefreshed": [
+    {
+      "film": "a-film",
+      "model": "siglip2-base-patch16-224@0a1b2c3d4e5f",
+      "items": 12,
+      "moments": 97,
+      "embedded": 2,
+      "pictures": 24,
+      "kept": 9,
+      "copied": 1,
+      "removed": 3,
+      "problems": [
+        {
+          "id": "footage:lost-11112222",
+          "title": "lost.mov",
+          "message": "the file is not there"
+        }
+      ],
+      "rebuilt": null,
+      "seconds": 6.2
+    }
+  ],
+  "MediaFound": [
+    {
+      "film": "a-film",
+      "model": "siglip2-base-patch16-224@0a1b2c3d4e5f",
+      "searched": 12,
+      "notIndexed": 1,
+      "hits": [
+        {
+          "media": {
+            "id": "footage:walk-home-0a1b2c3d",
+            "source": "footage",
+            "kind": "video",
+            "title": "walk home.mov",
+            "workspace": "",
+            "path": "footage/media/walk-home-0a1b2c3d.mov",
+            "recordPath": null,
+            "durationSeconds": 42.5,
+            "sheet": "footage/sheets/walk-home-0a1b2c3d.jpg",
+            "preview": null,
+            "origin": "camera",
+            "provider": null,
+            "scene": "the-street",
+            "shot": null,
+            "licence": null,
+            "allowed": true,
+            "refusal": null,
+            "alsoAt": []
+          },
+          "at": 12.396,
+          "score": 0.8412,
+          "picture": 0.2711,
+          "words": 0.5
+        },
+        {
+          "media": {
+            "id": "held:scenes/the-street/shots/010/assets/images/rain.source.json",
+            "source": "held",
+            "kind": "image",
+            "title": "Rain on a street",
+            "workspace": "scenes/the-street/shots/010",
+            "path": "assets/images/rain.jpg",
+            "recordPath": "scenes/the-street/shots/010/assets/images/rain.source.json",
+            "durationSeconds": null,
+            "sheet": null,
+            "preview": "scenes/the-street/shots/010/assets/images/rain.jpg",
+            "origin": "stock",
+            "provider": "commons",
+            "scene": "the-street",
+            "shot": "010",
+            "licence": "CC-BY-NC-4.0",
+            "allowed": false,
+            "refusal": "CC-BY-NC-4.0 is not allowed (allowed: CC0)",
+            "alsoAt": [
+              "held:assets/images/rain.source.json"
+            ]
+          },
+          "at": null,
+          "score": 0.31,
+          "picture": 0.1204,
+          "words": 0
+        }
+      ]
+    },
+    {
+      "film": "a-film",
+      "model": "siglip2-base-patch16-224@0a1b2c3d4e5f",
+      "searched": 0,
+      "notIndexed": 0,
+      "hits": []
+    }
+  ],
+  "MediaPicked": [
+    {
+      "film": "a-film",
+      "model": "siglip2-base-patch16-224@0a1b2c3d4e5f",
+      "notIndexed": [
+        "footage:gone-33334444"
+      ],
+      "picks": [
+        {
+          "media": {
+            "id": "footage:walk-home-0a1b2c3d",
+            "source": "footage",
+            "kind": "video",
+            "title": "walk home.mov",
+            "workspace": "",
+            "path": "footage/media/walk-home-0a1b2c3d.mov",
+            "recordPath": null,
+            "durationSeconds": 42.5,
+            "sheet": "footage/sheets/walk-home-0a1b2c3d.jpg",
+            "preview": null,
+            "origin": "camera",
+            "provider": null,
+            "scene": "the-street",
+            "shot": null,
+            "licence": null,
+            "allowed": true,
+            "refusal": null,
+            "alsoAt": []
+          },
+          "apart": null
+        },
+        {
+          "media": {
+            "id": "held:scenes/the-street/shots/010/assets/images/rain.source.json",
+            "source": "held",
+            "kind": "image",
+            "title": "Rain on a street",
+            "workspace": "scenes/the-street/shots/010",
+            "path": "assets/images/rain.jpg",
+            "recordPath": "scenes/the-street/shots/010/assets/images/rain.source.json",
+            "durationSeconds": null,
+            "sheet": null,
+            "preview": "scenes/the-street/shots/010/assets/images/rain.jpg",
+            "origin": "stock",
+            "provider": "commons",
+            "scene": "the-street",
+            "shot": "010",
+            "licence": "CC-BY-NC-4.0",
+            "allowed": false,
+            "refusal": "CC-BY-NC-4.0 is not allowed (allowed: CC0)",
+            "alsoAt": [
+              "held:assets/images/rain.source.json"
+            ]
+          },
+          "apart": 0.41
+        }
+      ]
+    }
+  ],
+  "MeaningRefusal": [
+    {
+      "code": "model-missing",
+      "message": "Searching by meaning needs a model that is not installed on this machine: run sergio meaning install."
+    }
+  ]
+}
