@@ -12,7 +12,7 @@ afterEach(() => rmSync(ws, { recursive: true, force: true }));
 const put = (name: string, text: string) => writeFileSync(join(ws, "assets", "images", name), text);
 const record = (over: object = {}) => ({
   apiVersion: "studio.video/v1alpha1", kind: "ImageProvenance", tool: "pva_generate_image", provider: "fal", model: "fal-ai/flux/dev",
-  prompt: "a lighthouse", references: [], request: {}, cost: { basis: "estimate", amount: 0.005, currency: "USD", profile: "p" },
+  prompt: "a lighthouse", references: [], request: {}, again: { provider: "fal", model: "fal-ai/flux/dev", prompt: "a lighthouse" }, cost: { basis: "estimate", amount: 0.005, currency: "USD", profile: "p" },
   output: { path: "assets/images/s1.jpg", sha256: createHash("sha256").update("a picture").digest("hex") }, completedAt: "2026-01-02T03:04:05.000Z", ...over,
 });
 
