@@ -99,6 +99,8 @@ export interface FilePlace {
    */
   store: StorePlace[];
 }
+/** Whether a path of the library is in a unit's journal folder (`<unit>/journal/…`), or is that folder. */
+export declare function inUnitJournal(root: string, absolute: string): boolean;
 /**
  * Where a path of a level really is, and its one key (#251); null when it
  * leads out of the level. Two spellings of one file, or a link to it, have

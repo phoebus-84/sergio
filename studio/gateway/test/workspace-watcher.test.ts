@@ -68,7 +68,7 @@ describe("the library's watcher", () => {
     const script = "lessons/series/physics/episodes/tides/artifacts/script.md";
     writeFileSync(join(root, script), "one");
     await heard(script, "written");
-    expect((await writeText(level, join(root, script), Buffer.from("two"), { root })).outcome).toBe("written");
+    expect((await writeText(join(root, script), Buffer.from("two"), { history: { root, levelDir: level, unit: null, origin: "agent" } })).outcome).toBe("written");
     await expect.poll(() => events.some((e) => e.type === "file-changed" && e.data.path === native(script)), { timeout: 5_000, interval: 20 }).toBe(true);
     // The temporary file is made before the rename: had it been said, it would be said first.
     const inLevel = events.filter((e) => e.type === "file-changed" && String(e.data.path).startsWith(native("lessons/series/physics/episodes/tides/artifacts/")));

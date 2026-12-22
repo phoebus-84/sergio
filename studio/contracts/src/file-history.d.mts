@@ -1,0 +1,142 @@
+// A file changed as history keeps it: kept, changed, journaled, in one call (ADR-0084).
+// Kept alongside file-history.mjs so TypeScript consumers get the same contract.
+
+import type { CutChangedData, FileChangedData, ManifestChangedData, Origin } from "../bindings/ts/journal-event.ts";
+import type { RevisionMeta } from "../bindings/ts/level-files.ts";
+import type { EpisodeRef, JournalActor } from "./journal.mjs";
+import type { RecordHit } from "./file-place.mjs";
+
+/** Whose history a change goes into, and who asked for it. */
+export interface FileHistory {
+  /** The library's root. */
+  root: string;
+  /** The unit whose journal says the change; null for a level that is none (a channel's, a series' own files), whose change is kept and not journaled. */
+  unit: EpisodeRef | null;
+  /** The folder the paths are in; the unit's own by default. */
+  levelDir?: string;
+  /** Whose credential asked: a person's is `human`. */
+  origin: Origin;
+  /** Who writes the line when a person did not ask (its `actor`): `gateway` by default, `pi` from the agent's process. */
+  writer?: JournalActor;
+  /** Told of a line that could not be written: the change stands. */
+  warn?: (message: string) => void;
+}
+
+/** The state a change is made against: a revision, or several any of which will do; `"*"`, whatever is there but something; null, nothing there. None: no guard. */
+export type Expected = string | readonly string[] | null;
+
+/** Why a change is refused over a file that moved on: it is at `currentRevision`, or is gone (null). */
+export interface Stale {
+  message: string;
+  currentRevision: string | null;
+}
+
+export type FileRefusal =
+  /** The unit named is not in the library. */
+  | { outcome: "no-unit"; path: string }
+  /** The path is a record only the engine writes. */
+  | { outcome: "record"; path: string; hit: RecordHit }
+  /** The path leads out of the level through a link. */
+  | { outcome: "outside"; path: string }
+  /** The path names a folder, or goes through a file. */
+  | { outcome: "not-a-file"; path: string }
+  /** The file is not at the state expected. */
+  | { outcome: "stale"; path: string; stale: Stale };
+
+export interface FileToWrite {
+  /** Where, in the level's folder (or absolute, inside it). */
+  path: string;
+  /** The path as a caller named it, said in a refusal; `path` by default. */
+  named?: string;
+  /** The bytes; or `temporary`, not both. */
+  content?: Buffer;
+  /** The bytes, already on disk: a file of the caller's, moved into place (renamed, or copied from another file system and removed). Left where it is when the write is refused. */
+  temporary?: string;
+  expected?: Expected;
+  /** Make the file, refused (`exists`) when something is at its path. */
+  create?: boolean;
+  /** The largest `content` written, in bytes; none by default. */
+  limit?: number;
+  /** What the line calls it: `created` with `create`, else `written`, by default. */
+  change?: "created" | "written" | "uploaded";
+}
+
+export interface WrittenFile {
+  /** As it was named. */
+  path: string;
+  /** Its path in the level, as it is on disk: what the journal says. */
+  key: string;
+  revision: string;
+  /** What it replaced, as kept; null when nothing was there. */
+  previous: RevisionMeta | null;
+  size: number;
+  mtime: Date;
+}
+
+export type FilesWritten =
+  | { outcome: "written"; files: WrittenFile[] }
+  | { outcome: "exists"; path: string }
+  | { outcome: "too-large"; path: string; size: number; limit: number }
+  | FileRefusal;
+
+/**
+ * Write files of a unit as one change each, every one decided before any is
+ * written: what each replaces is kept, it is put in place whole, and the
+ * unit's journal says it.
+ */
+export declare function writeFiles(history: FileHistory, files: readonly FileToWrite[]): Promise<FilesWritten>;
+
+export type FileRestored<R = never> =
+  | { outcome: "restored"; path: string; key: string; previous: RevisionMeta | null }
+  /** No such kept content of the file. */
+  | { outcome: "unknown"; path: string }
+  | { outcome: "refused"; path: string; refusal: R }
+  | FileRefusal;
+
+/** Put a kept content back over the file, keeping what it replaces. */
+export declare function restoreFile<R = never>(history: FileHistory, change: {
+  path: string;
+  named?: string;
+  /** The kept content's id. */
+  id: string;
+  expected?: Expected;
+  /** Asked under the lock with where the kept content is; what it answers stops the restore, unless null. */
+  allow?: (at: { kept: string; real: string }) => R | null | Promise<R | null>;
+}): Promise<FileRestored<R>>;
+
+export type FileDeleted<R = never> =
+  | { outcome: "deleted"; path: string; previous: RevisionMeta | null }
+  | { outcome: "missing"; path: string }
+  /** A folder that holds something, and `recursive` was not asked. */
+  | { outcome: "not-empty"; path: string; entries: number }
+  /** The level's own folder. */
+  | { outcome: "root"; path: string }
+  | { outcome: "refused"; path: string; refusal: R }
+  | FileRefusal;
+
+/** Delete a file, keeping its content; or a folder, whose content is not kept. */
+export declare function deleteFile<R = never>(history: FileHistory, change: {
+  path: string;
+  named?: string;
+  /** A folder that is not empty goes with everything in it. */
+  recursive?: boolean;
+  /** Asked before anything is done, with where the path really leads; what it answers stops the delete, unless null. */
+  allow?: (at: { real: string }) => R | null | Promise<R | null>;
+}): Promise<FileDeleted<R>>;
+
+/** Append one line about a change made through the gateway or a tool to the unit's journal: after the change, never instead of it. Never throws. */
+export declare function journalChange(
+  root: string,
+  ref: EpisodeRef,
+  line:
+    | { type: "cut-changed"; data: CutChangedData }
+    | { type: "file-changed"; data: FileChangedData }
+    | { type: "manifest-changed"; data: ManifestChangedData },
+  options?: Pick<FileHistory, "writer" | "warn">,
+): Promise<boolean>;
+
+/** The id of an earlier content that was kept, to restore it by; null when none was, or it was too large to keep. */
+export declare function keptId(meta: RevisionMeta | null | undefined): string | null;
+
+/** The revision of some bytes: the first 16 hex digits of their SHA-256. */
+export declare function revisionOf(bytes: Buffer | string): string;

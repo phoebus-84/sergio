@@ -258,6 +258,19 @@ function levelsHolding(root, names, folds) {
   return depths;
 }
 
+/** Whether a path of the library is in a unit's journal folder (`<unit>/journal/…`), or is that folder. */
+export function inUnitJournal(root, absolute) {
+  const names = path.relative(root, absolute).split(path.sep);
+  if (!names[0] || names[0] === "..") return false;
+  const depth = levelsHolding(root, names, false).at(-1);
+  let film = false;
+  try {
+    film = projectKind(root, names[0]) === "film";
+  } catch { /* a project that cannot be read holds no unit */ }
+  // A film's every level is a unit; a channel's and a series' own folder is none.
+  return (film || depth === 5) && names[depth] === "journal";
+}
+
 /**
  * Where a path of a level really is, and its one key (#251); null when it
  * leads out of the level. Two spellings of one file, or a link to it, have
