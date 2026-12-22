@@ -175,6 +175,8 @@ describe("on disk", () => {
   it("refuses an unpriced call against a limit, and records one without", async () => {
     const capped = await reserve(0, { priced: false });
     assert.equal(capped.code, "BUDGET_UNPRICED");
+    const why = await reserve(0, { priced: false, unpricedBecause: "it is paid by the token" });
+    assert.match(why.reason, /^No price is known for .+ \(it is paid by the token\), so it cannot be checked/);
     const uncapped = await reserve(0, { priced: false, envelope: null });
     assert.equal(uncapped.ok, true);
     assert.equal((await journal())[0].data.priced, false);

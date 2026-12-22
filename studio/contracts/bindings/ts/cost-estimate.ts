@@ -18,6 +18,8 @@ export interface EstimatedCall {
   profile: string;
   /** null: nobody knows it. */
   amount: Amount | null;
+  /** Why the amount is not known; or, of a known one, what about it is not certain, as a sentence to show with it. */
+  note?: string;
 }
 
 export interface RefusedPart {
