@@ -30,7 +30,7 @@
 //                   approval and its signed withdrawal, append-only (runtime
 //                   references.ts, layout.mjs seriesReferencePath).
 //   revisions       `<level>/.revisions/…`: the store of a file's earlier
-//                   contents (routes/revisions.ts), any file or folder in it.
+//                   contents (file-revisions.mjs), any file or folder in it.
 //   reference-snapshot
 //                   `<episode>/reviews/references/<id>/…`: a proposed
 //                   reference's frozen spec, timeline and proposal, made once
@@ -40,7 +40,7 @@
 //                   `<episode>/output/<render>.mp4` and its `.report.json`
 //                   when a reference of the series that is not withdrawn
 //                   names them: hash-checked as the snapshot is. Decided by
-//                   reading the series' references (file-place.ts), not by
+//                   reading the series' references (file-place.mjs), not by
 //                   name alone: a render no reference names is the episode's.
 //
 // A path is matched by its last names (the store by any one of them), as the
@@ -49,24 +49,21 @@
 // ---------------------------------------------------------------------------
 
 import { basename } from "node:path";
-import { AGENT_SESSION_PATH } from "@studio/contracts/src/layout.mjs";
-import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
-import { SHEET_REVIEW_PATH } from "@studio/contracts/src/sheet-reviews.mjs";
-import { REFERENCE_SNAPSHOT_DIR } from "@studio/contracts/src/series-references.mjs";
+import { AGENT_SESSION_PATH } from "./layout.mjs";
+import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
+import { SHEET_REVIEW_PATH } from "./sheet-reviews.mjs";
+import { REFERENCE_SNAPSHOT_DIR } from "./series-references.mjs";
 
-/** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions";
-
-/** The folder of a level's earlier contents (routes/revisions.ts). */
+/** The folder of a level's earlier contents (file-revisions.mjs). */
 export const REVISIONS_DIR = ".revisions";
 
-const names = (relative: string): string[] => relative.split(/[\\/]/).filter(Boolean);
+const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 
 /** `reviews/references`: a reference's snapshot is anything below it, the folder of one included. */
 const SNAPSHOT = names(REFERENCE_SNAPSHOT_DIR);
 
 /** Each record by its last names; `*` is any one name, `*.json` any name so ending. */
-const BY_TAIL: ReadonlyArray<{ record: EngineRecord; tail: readonly string[] }> = [
+const BY_TAIL = [
   { record: "journal", tail: names(JOURNAL_RELATIVE_PATH) },
   { record: "agent-session", tail: names(AGENT_SESSION_PATH) },
   { record: "sheet-review", tail: names(SHEET_REVIEW_PATH) },
@@ -74,9 +71,9 @@ const BY_TAIL: ReadonlyArray<{ record: EngineRecord; tail: readonly string[] }> 
 ];
 
 /** The case a name is compared in: folded where the file system folds it. */
-export const foldName = (name: string, folds: boolean): string => (folds ? name.normalize("NFC").toLowerCase() : name);
+export const foldName = (name, folds) => (folds ? name.normalize("NFC").toLowerCase() : name);
 
-function matches(pattern: string, name: string): boolean {
+function matches(pattern, name) {
   if (pattern === "*") return true;
   if (pattern.startsWith("*")) return name.length > pattern.length - 1 && name.endsWith(pattern.slice(1));
   return pattern === name;
@@ -88,7 +85,7 @@ function matches(pattern: string, name: string): boolean {
  * folds case compares them, so `Journal/Events.jsonl` is the journal there and
  * another file where case is kept.
  */
-export function engineRecordAt(parts: readonly string[], folds = false): EngineRecord | null {
+export function engineRecordAt(parts, folds = false) {
   return engineRecordIn(parts, folds)?.record ?? null;
 }
 
@@ -99,7 +96,7 @@ export function engineRecordAt(parts: readonly string[], folds = false): EngineR
  * takes the record with its owner, unchanged, as a unit renamed or deleted
  * always has (ADR-0073: the cut and its record travel with their unit).
  */
-export function engineRecordIn(parts: readonly string[], folds = false): { record: EngineRecord; owner: number } | null {
+export function engineRecordIn(parts, folds = false) {
   const at = parts.map((part) => foldName(part, folds));
   const store = at.indexOf(REVISIONS_DIR);
   if (store >= 0) return { record: "revisions", owner: store };
@@ -109,12 +106,12 @@ export function engineRecordIn(parts: readonly string[], folds = false): { recor
   for (const { record, tail } of BY_TAIL) {
     if (at.length < tail.length) continue;
     const end = at.slice(at.length - tail.length);
-    if (tail.every((pattern, i) => matches(pattern, end[i]!))) return { record, owner: at.length - tail.length };
+    if (tail.every((pattern, i) => matches(pattern, end[i]))) return { record, owner: at.length - tail.length };
   }
   return null;
 }
 
 /** Whether `dir/name` is a unit's record of its session with the agent. */
-export function isAgentSessionRecord(dir: string, name: string): boolean {
+export function isAgentSessionRecord(dir, name) {
   return engineRecordAt([basename(dir), name]) === "agent-session";
 }

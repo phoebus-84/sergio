@@ -17,8 +17,8 @@ import { validateLevelFiles } from "@studio/contracts/src/level-files.mjs";
 import { loadConfig } from "../src/config/index.js";
 import { resolveToken } from "../src/auth/index.js";
 import { createGateway, type GatewayInstance } from "../src/server.js";
-import { engineRecordAt } from "../src/workspace/engine-records.js";
-import { probeCaseFolding, type CaseProbeFs } from "../src/workspace/file-place.js";
+import { engineRecordAt } from "@studio/contracts/src/engine-records.mjs";
+import { probeCaseFolding, type CaseProbeFs } from "@studio/contracts/src/file-place.mjs";
 import { isSessionRecord } from "../src/agent/session-record.js";
 
 const REF = { channel: "acme", series: "s1", episode: "ep-01" };

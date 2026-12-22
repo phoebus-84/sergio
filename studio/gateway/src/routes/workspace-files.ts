@@ -25,12 +25,12 @@ import {
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
-import { entryLockIn, placeIn, realPathOf, recordTouched, type FilePlace, type RecordHit } from "../workspace/file-place.js";
-import { withFileLocks } from "../workspace/file-locks.js";
+import { entryLockIn, placeIn, realPathOf, recordTouched, type FilePlace, type RecordHit } from "@studio/contracts/src/file-place.mjs";
+import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
-import { temporaryFor } from "../lib/write-temporary.js";
+import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { journalEdit, originOf, unitOfLevel, type FileChangedData } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
@@ -41,7 +41,7 @@ import {
   revisionFile,
   restoreRevision,
   type RevisionMeta,
-} from "./revisions.js";
+} from "@studio/contracts/src/file-revisions.mjs";
 import type {
   FileCreated, FileDeleted, FileEntry, FileMoved, FilesUploaded, FileWritten, LevelListing, RevisionList, RevisionRestored,
 } from "@studio/contracts/bindings/ts/level-files.ts";
@@ -348,7 +348,7 @@ export function refuseOutside(reply: FastifyReply, relative: string): FastifyRep
 /**
  * A change of a record only the engine writes, refused (#264): the unit's
  * journal, its session with the agent, a signed review or reference, the
- * store of earlier contents (workspace/engine-records.ts). Nothing changed.
+ * store of earlier contents (contracts engine-records.mjs). Nothing changed.
  */
 export function refuseRecord(reply: FastifyReply, hit: RecordHit): FastifyReply {
   const error = new GatewayError({

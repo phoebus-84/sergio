@@ -12,7 +12,13 @@ Language-neutral contracts shared by every Sergio module.
 
 ## Does not own
 
-Filesystem mutation, pipeline execution, creative skills, provider calls, rendering, or UI behavior.
+Pipeline execution, creative skills, provider calls, rendering, or UI behavior.
+Nor filesystem mutation, but for the records that several processes write and
+must write alike, which this package is where both the gateway and the agent
+can reach: the journal (`src/journal.mjs`), the spend ledger
+(`src/budget.mjs`), and a unit's files with their earlier contents
+(`src/file-place.mjs`, `src/file-locks.mjs`, `src/file-revisions.mjs`;
+ADR-0084).
 
 ## Schema families
 

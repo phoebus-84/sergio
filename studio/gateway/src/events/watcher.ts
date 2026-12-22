@@ -18,7 +18,7 @@ import * as path from "node:path";
 import type { EventBus } from "./bus.js";
 import { createEvent } from "./bus.js";
 import { isSessionRecord } from "../agent/session-record.js";
-import { isWriteTemporary } from "../lib/write-temporary.js";
+import { isWriteTemporary } from "@studio/contracts/src/write-temporary.mjs";
 import { unitKey } from "@studio/film";
 import { unitContaining } from "./production-watch.js";
 

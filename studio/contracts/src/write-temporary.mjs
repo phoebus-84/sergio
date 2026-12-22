@@ -15,11 +15,11 @@ let made = 0;
 const PATTERN = /^\..+\.\d+\.\d+\.sergio-write$/;
 
 /** A fresh temporary path beside `target`: `.<name>.<pid>.<n>.sergio-write`. */
-export function temporaryFor(target: string): string {
+export function temporaryFor(target) {
   return path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${(made += 1)}.sergio-write`);
 }
 
 /** Whether a path (or a name) is one temporaryFor makes. */
-export function isWriteTemporary(file: string): boolean {
+export function isWriteTemporary(file) {
   return PATTERN.test(path.basename(file));
 }

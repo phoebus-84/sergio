@@ -11,20 +11,20 @@
 
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CONTAINERS, EPISODES_CONTAINER, projectKind } from "@studio/contracts/src/layout.mjs";
-import { temporaryFor } from "../lib/write-temporary.js";
-import { engineRecordAt, engineRecordIn, foldName, type EngineRecord } from "./engine-records.js";
+import { CONTAINERS, EPISODES_CONTAINER, projectKind } from "./layout.mjs";
+import { temporaryFor } from "./write-temporary.mjs";
+import { engineRecordAt, engineRecordIn, foldName } from "./engine-records.mjs";
 
 /**
  * A path with every symbolic link in it resolved, whether or not it is there
  * yet: the real path of its nearest folder that is, and the rest as written.
  * A link to nothing is followed to where it points.
  */
-export async function realPathOf(target: string, depth = 0): Promise<string> {
+export async function realPathOf(target, depth = 0) {
   try {
     return await fs.realpath(target);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = error.code;
     if (code !== "ENOENT" || depth > 32) return target; // a loop, or a path through a file: the write answers it
     const link = await fs.readlink(target).catch(() => null);
     const parent = path.dirname(target);
@@ -36,29 +36,21 @@ export async function realPathOf(target: string, depth = 0): Promise<string> {
 }
 
 /** A path's entry itself: its folders' links resolved, its last name as written (a link stays the link). */
-export async function entryPathOf(target: string): Promise<string> {
+export async function entryPathOf(target) {
   const parent = path.dirname(target);
   return parent === target ? target : path.join(await realPathOf(parent), path.basename(target));
 }
 
 // ── Case ────────────────────────────────────────────────────────────────────
 
-/** What the probe of a folder looks at: the file system, or a test's stand-in for one. */
-export interface CaseProbeFs {
-  readdir(dir: string): Promise<string[]>;
-  lstat(file: string): Promise<{ ino: number; dev: number }>;
-  writeFile(file: string, data: string, options: { flag: "wx" }): Promise<void>;
-  rm(file: string, options: { force: true }): Promise<void>;
-}
-
 /**
  * A name with its ASCII letters in the other case, the rest as it is: a
  * letter whose other case is not one letter (`ß`, `SS`) would make a name
  * the disk cannot be asked about.
  */
-const swapCase = (name: string): string =>
+const swapCase = (name) =>
   name.replace(/[A-Za-z]/g, (c) => (c >= "a" ? c.toUpperCase() : c.toLowerCase()));
-const hasLetter = (name: string): boolean => /[A-Za-z]/.test(name);
+const hasLetter = (name) => /[A-Za-z]/.test(name);
 
 /**
  * Whether the file system that holds `dir` folds case there: whether a name
@@ -69,8 +61,8 @@ const hasLetter = (name: string): boolean => /[A-Za-z]/.test(name);
  * file made for it beside the others, named as a save's temporary file is so
  * the watcher does not say it, and removed. Null when nothing could tell.
  */
-export async function probeCaseFolding(dir: string, look: CaseProbeFs = fs as unknown as CaseProbeFs): Promise<boolean | null> {
-  const same = async (a: string, b: string): Promise<boolean> => {
+export async function probeCaseFolding(dir, look = fs) {
+  const same = async (a, b) => {
     const [x, y] = await Promise.all([look.lstat(a), look.lstat(b).catch(() => null)]);
     return y !== null && x.ino === y.ino && x.dev === y.dev;
   };
@@ -93,10 +85,10 @@ export async function probeCaseFolding(dir: string, look: CaseProbeFs = fs as un
   }
 }
 
-const folding = new Map<string, boolean>();
+const folding = new Map();
 
 /** Whether the file system folds case in a level's folder, probed once per folder (a folder that cannot tell: no). */
-export async function foldsCaseAt(dir: string): Promise<boolean> {
+export async function foldsCaseAt(dir) {
   const known = folding.get(dir);
   if (known !== undefined) return known;
   const answer = await probeCaseFolding(dir);
@@ -105,24 +97,18 @@ export async function foldsCaseAt(dir: string): Promise<boolean> {
 }
 
 /** A whole path as a file system compares it: case folded where it folds case. */
-export const foldPath = (file: string, folds: boolean): string => foldName(file, folds);
+export const foldPath = (file, folds) => foldName(file, folds);
 
 // ── The engine's records ────────────────────────────────────────────────────
 
-/** A level's folder as the routes decide about it: where it really is, and whether its file system folds case. */
-export interface RealLevel {
-  dir: string;
-  folds: boolean;
-}
-
 /** A level's folder, where it really is, and whether its file system folds case. */
-export async function realLevelOf(levelDir: string): Promise<RealLevel> {
+export async function realLevelOf(levelDir) {
   const dir = await realPathOf(path.resolve(levelDir));
   return { dir, folds: await foldsCaseAt(dir) };
 }
 
 /** The names of `file` below the level, compared as the file system does; null when it is not in the level. */
-export function namesIn(level: RealLevel, file: string): string[] | null {
+export function namesIn(level, file) {
   const base = foldPath(level.dir, level.folds);
   const at = foldPath(file, level.folds);
   if (at === base) return [];
@@ -130,13 +116,7 @@ export function namesIn(level: RealLevel, file: string): string[] | null {
   return at.slice(base.length + 1).split(path.sep);
 }
 
-/** A record a change would touch: which, and its path in the level as the request names it (or as it is, for one inside a folder). */
-export interface RecordHit {
-  record: EngineRecord;
-  path: string;
-}
-
-async function recordAtPath(level: RealLevel, target: string, entryOnly = false): Promise<EngineRecord | null> {
+async function recordAtPath(level, target, entryOnly = false) {
   const places = entryOnly ? [await entryPathOf(target)] : [await entryPathOf(target), await realPathOf(target)];
   for (const where of new Set(places)) {
     const names = namesIn(level, where);
@@ -155,23 +135,23 @@ async function recordAtPath(level: RealLevel, target: string, entryOnly = false)
  * the series, four names above the file. A descriptor that cannot be read
  * names nothing.
  */
-export async function namedByReference(file: string, folds: boolean): Promise<boolean> {
+export async function namedByReference(file, folds) {
   const parts = file.split(path.sep);
   const n = parts.length;
-  const fold = (name: string) => foldName(name, folds);
-  if (n < 6 || fold(parts[n - 2]!) !== "output" || fold(parts[n - 4]!) !== fold(EPISODES_CONTAINER)) return false;
-  const name = fold(parts[n - 1]!);
+  const fold = (name) => foldName(name, folds);
+  if (n < 6 || fold(parts[n - 2]) !== "output" || fold(parts[n - 4]) !== fold(EPISODES_CONTAINER)) return false;
+  const name = fold(parts[n - 1]);
   if (!name.endsWith(".mp4") && !name.endsWith(".report.json")) return false;
-  const episode = fold(parts[n - 3]!);
+  const episode = fold(parts[n - 3]);
   const relative = fold(`output/${parts[n - 1]}`);
   const templates = path.join(parts.slice(0, n - 4).join(path.sep), "templates");
-  for (const template of await fs.readdir(templates).catch(() => [] as string[])) {
+  for (const template of await fs.readdir(templates).catch(() => [])) {
     const dir = path.join(templates, template, "references");
-    const entries = await fs.readdir(dir).catch(() => [] as string[]);
+    const entries = await fs.readdir(dir).catch(() => []);
     for (const entry of entries) {
       if (!entry.endsWith(".json") || entry.endsWith(".withdrawal.json")) continue;
       if (entries.includes(entry.replace(/\.json$/, ".withdrawal.json"))) continue;
-      let reference: { episodeRef?: { episode?: unknown }; render?: { path?: unknown }; report?: { path?: unknown } };
+      let reference;
       try {
         reference = JSON.parse(await fs.readFile(path.join(dir, entry), "utf-8"));
       } catch {
@@ -185,9 +165,9 @@ export async function namedByReference(file: string, folds: boolean): Promise<bo
 }
 
 /** The files and folders under `dir`, by their names below it; links are not followed. */
-async function treeUnder(dir: string): Promise<string[][]> {
-  const found: string[][] = [];
-  const walk = async (at: string, names: string[]): Promise<void> => {
+async function treeUnder(dir) {
+  const found = [];
+  const walk = async (at, names) => {
     let entries;
     try {
       entries = await fs.readdir(at, { withFileTypes: true });
@@ -214,11 +194,11 @@ async function treeUnder(dir: string): Promise<string[][]> {
  * file under it there. Null when none would.
  */
 export async function recordTouched(
-  levelDir: string,
-  target: string,
-  named: string,
-  options: { tree?: boolean; to?: { target: string; named: string } } = {},
-): Promise<RecordHit | null> {
+  levelDir,
+  target,
+  named,
+  options = {},
+) {
   const level = await realLevelOf(levelDir);
   // A link deleted or moved is the link, never what it leads to: judged by
   // its own place, and nothing under it is taken.
@@ -254,30 +234,7 @@ export async function recordTouched(
 
 // ── One key per file (#251) ─────────────────────────────────────────────────
 
-/** Where earlier contents of a file are kept: a level's folder, and the file's path in it. */
-export interface StorePlace {
-  levelDir: string;
-  key: string;
-}
-
-/** A file as every route that changes it names it. */
-export interface FilePlace {
-  /** Where the path really leads: every link in it resolved. */
-  real: string;
-  /** Its path in the level, forward-slashed, as it is on disk: what the journal and the answers say. */
-  key: string;
-  /** The one key of the file, for its lock: the real path, case folded where the file system folds it. */
-  lock: string;
-  /**
-   * Where its earlier contents are, newest place first: the store of the
-   * level that holds the file, where new ones are kept, then the stores of
-   * the levels around it, where a write through their routes kept them
-   * before (read, never written again).
-   */
-  store: StorePlace[];
-}
-
-const posixOf = (parts: readonly string[]): string => parts.join("/");
+const posixOf = (parts) => parts.join("/");
 
 /**
  * The folders of the levels that hold `real`, outermost first, as names
@@ -285,14 +242,14 @@ const posixOf = (parts: readonly string[]): string => parts.join("/");
  * scene's), its episode's (or shot's). By the layout (layout.mjs): a level is
  * a folder of the library, not a route.
  */
-function levelsHolding(root: string, names: readonly string[], folds: boolean): number[] {
+function levelsHolding(root, names, folds) {
   const [project, container, series, episodes] = names;
   if (!project) return [];
-  let kind: "film" | "channel" = "channel";
+  let kind = "channel";
   try {
-    kind = projectKind(root, project) as "film" | "channel";
+    kind = projectKind(root, project);
   } catch { /* a project that cannot be read is a channel, as the layout says */ }
-  const [outer, inner] = CONTAINERS[kind] as readonly [string, string];
+  const [outer, inner] = CONTAINERS[kind];
   const depths = [1];
   if (names.length > 3 && series && container === foldName(outer, folds)) {
     depths.push(3);
@@ -307,7 +264,7 @@ function levelsHolding(root: string, names: readonly string[], folds: boolean): 
  * one lock and one store of earlier contents: the store of the level that
  * holds the file, whichever level's route names it.
  */
-export async function placeIn(root: string, levelDir: string, target: string, options: { folds?: boolean } = {}): Promise<FilePlace | null> {
+export async function placeIn(root, levelDir, target, options = {}) {
   const found = await realLevelOf(levelDir);
   const level = options.folds === undefined ? found : { ...found, folds: options.folds };
   const real = await realPathOf(target);
@@ -317,7 +274,7 @@ export async function placeIn(root: string, levelDir: string, target: string, op
   const key = posixOf(asOnDisk);
   const lock = foldPath(real, level.folds);
 
-  const own: StorePlace = { levelDir: level.dir, key };
+  const own = { levelDir: level.dir, key };
   const library = { dir: await realPathOf(path.resolve(root)), folds: level.folds };
   const inLibrary = namesIn(library, real);
   if (inLibrary === null || inLibrary.length === 0) return { real, key, lock, store: [own] };
@@ -339,7 +296,7 @@ export async function placeIn(root: string, levelDir: string, target: string, op
  * resolved, its own name as it is, case folded where the file system folds
  * it. The key of a file that is no link is its FilePlace.lock.
  */
-export async function entryLockIn(levelDir: string, target: string): Promise<string> {
+export async function entryLockIn(levelDir, target) {
   const level = await realLevelOf(levelDir);
   return foldPath(await entryPathOf(target), level.folds);
 }

@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { TEXT_READ_LIMIT, registerChannelFileRoutes, registerEditorRoutes, registerSeriesFileRoutes } from "../src/routes/editor.js";
 import { FILE_BODY_LIMIT, registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
-import { MAX_SNAPSHOT_BYTES } from "../src/routes/revisions.js";
+import { MAX_SNAPSHOT_BYTES } from "@studio/contracts/src/file-revisions.mjs";
 import { TEXT_LIMIT } from "../src/lib/text-limit.js";
 
 const LIMIT = 1024;

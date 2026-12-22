@@ -18,7 +18,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import type { AgentModel, AgentModels, ChoiceTakesHold, RunChoice } from "@studio/contracts/bindings/ts/gateway-info.ts";
 import type { AgentBackend } from "./agent-sessions.js";
-import { temporaryFor } from "../lib/write-temporary.js";
+import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import { validateGatewayInfo } from "@studio/contracts/src/gateway-info.mjs";
 
 export type { AgentModel, AgentModels, ChoiceTakesHold, RunChoice };
