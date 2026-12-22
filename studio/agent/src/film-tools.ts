@@ -30,6 +30,7 @@ import {
   type CutOp, type CutStatus, type FilmTree, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { resolveConfig } from "./config.js";
+import { runActor } from "./run-context.js";
 import { styleAfterCreate, styleFilmFormat } from "./style-tools.js";
 
 const UNIT_PARAMS = {
@@ -649,7 +650,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           let last = "";
           const render = await renderUnit(library, ref, {
             quality: (params.quality as "final" | "preview" | undefined) ?? "final",
-            actor: "pi",
+            actor: runActor(),
             ...(range ? { range } : {}),
             ...(params.cascade === false ? { cascade: false } : {}),
             ...(params.force ? { force: true } : {}),

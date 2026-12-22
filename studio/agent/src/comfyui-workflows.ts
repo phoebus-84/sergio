@@ -51,6 +51,7 @@ import { runComfyUiBatchRented, rentedSummaryLine } from "./comfyui-rented.js";
 import { chooseExecutor } from "./executors.js";
 import { studioMachines } from "./machines.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
+import { runActor } from "./run-context.js";
 
 export const COMFYUI_WORKFLOW_PROVIDER = "comfyui";
 /** Under the library's .render/: the operator's workflows. */
@@ -440,7 +441,7 @@ export async function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, o
   // The GPU's time, in the unit's journal: what a run cost when money is $0.
   if (r.ws.kind === "episode") {
     await appendJournalEvent(r.ws.dir, {
-      type: "artifact-written", actor: "pi",
+      type: "artifact-written", actor: runActor(),
       episode: { channel: r.ws.channel, series: r.ws.series, episode: r.ws.episode },
       data: {
         provider: COMFYUI_WORKFLOW_PROVIDER, workflow: entry.name, paths: written.map((f) => f.path), promptId: run.promptId,
