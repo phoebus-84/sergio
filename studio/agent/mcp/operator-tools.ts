@@ -25,6 +25,8 @@ export interface AllowedTool {
   kind: ToolKind;
   /** It writes nothing and spends nothing: it is answered at once. */
   readOnly?: true;
+  /** It works on a series' episode, by its series' rules or its timeline, and never on a film's unit, whose cut has tools of its own. */
+  episodeOnly?: true;
   /** Why a person may run it. */
   why: string;
 }
@@ -43,10 +45,14 @@ export interface AllowedTool {
  * (pva_run_job, pva_compose_videos), since a run is one unit's; and
  * pva_location_sets, which reads but also cancels a paid job.
  *
- * A tool goes in only once its code was read for two things: that it builds
- * no shell command from a parameter, and that no path or name a parameter
- * gives leads out of the unit. The ones that fail are UNSAFE_TOOLS, below. Two
- * read outside the unit because that is what they are for:
+ * A tool goes in only once its `execute` was read, down to the processes it
+ * starts and the files it opens: it builds no shell command from a parameter;
+ * no path or name a parameter gives leads out of where it must stay; and it
+ * does not hold this process while it works, since it runs in the gateway's.
+ * (A version asked, or a length measured, of a program that answers in
+ * moments is not work.) What fails is in LEFT_OUT, below.
+ *
+ * Two read outside the unit because that is what they are for:
  * pva_ingest_footage takes files by their full path on this machine, as
  * `POST /api/films/:film/footage` does, and pva_reuse_local_media a record of
  * the same channel, held inside it.
@@ -55,9 +61,8 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   // Pictures
   pva_generate_image: { kind: "image", why: "makes a picture of the unit" },
   pva_generate_images: { kind: "image", why: "makes several pictures of the unit at once" },
-  pva_render_graphics: { kind: "image", why: "draws a title card, an overlay or a lower third" },
   pva_cut_frame: { kind: "image", why: "writes one frame of the unit's cut as a picture" },
-  pva_layout_sheet: { kind: "image", why: "renders the stills and the grid of the episode's layout sheet" },
+  pva_layout_sheet: { kind: "image", episodeOnly: true, why: "renders the stills and the grid of the episode's layout sheet" },
   pva_location_views: { kind: "image", why: "renders views, or a plate, of a location's set" },
 
   // Video
@@ -66,9 +71,9 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_generate_wan_video: { kind: "video", why: "animates a picture of the unit" },
   pva_generate_avatar_speech: { kind: "video", why: "makes a person in a picture say a sound file" },
   pva_render_vector_animation: { kind: "video", why: "renders a drawn animation" },
-  pva_compose_video: { kind: "video", why: "renders the episode's edit timeline" },
-  pva_compose_multitrack_video: { kind: "video", why: "composes a clip with its sound cues" },
-  pva_extend_episode: { kind: "video", why: "makes a long version of a finished render" },
+  pva_compose_video: { kind: "video", episodeOnly: true, why: "renders the episode's edit timeline" },
+  pva_compose_multitrack_video: { kind: "video", episodeOnly: true, why: "composes a clip with its sound cues" },
+  pva_extend_episode: { kind: "video", episodeOnly: true, why: "makes a long version of a finished render" },
   pva_render_cut: { kind: "video", why: "renders the unit's cut" },
   pva_rig_shot: { kind: "video", why: "films a rigged character" },
   pva_stage_shot: { kind: "video", why: "films characters on a set" },
@@ -80,7 +85,6 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
 
   // Sound and music
   pva_synthesize_nonverbal_audio: { kind: "sound", why: "makes a character's speechless cue" },
-  pva_synthesize_sound: { kind: "sound", why: "makes an effect, an ambience or a bed" },
   pva_music_render: { kind: "music", why: "renders a piece of music to a sound file" },
   pva_music_check: { kind: "music", readOnly: true, why: "says what is wrong with a piece before it is rendered" },
 
@@ -91,8 +95,6 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_retarget_clip: { kind: "model3d", why: "carries a motion to a rig" },
   pva_generate_motion: { kind: "model3d", why: "makes a motion for a rig" },
   pva_make_face: { kind: "model3d", why: "gives a rig a face that speaks" },
-  pva_release_model: { kind: "model3d", why: "stands a model and releases it as a character's form" },
-  pva_blender_create_scene: { kind: "model3d", why: "builds a Blender scene from a script" },
   pva_blender_render: { kind: "video", why: "renders a Blender scene, a still or a clip" },
   pva_location_set: { kind: "model3d", why: "starts a location's set from pictures" },
   pva_location_splat: { kind: "model3d", why: "makes the splat of a location's set" },
@@ -100,7 +102,6 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
 
   // Files made from files
   pva_edit_audio: { kind: "edit", why: "cuts, layers and mixes sound" },
-  pva_stitch_video_clips: { kind: "edit", why: "joins clips" },
 
   // Free material: found, brought in with its licence, logged
   pva_search_media: { kind: "read", readOnly: true, why: "what an archive has, for pva_fetch_media" },
@@ -115,6 +116,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_create_source: { kind: "research", why: "starts a source of the channel, to gather material in" },
   pva_ingest_footage: { kind: "research", why: "brings files of this machine into the film's footage" },
   pva_footage: { kind: "research", why: "searches the film's footage log, and notes a clip" },
+  pva_inspect_media: { kind: "research", why: "looks at a file of the unit or the film, and writes its contact sheet" },
 
   // What a panel reads to offer choices
   pva_voices: { kind: "read", readOnly: true, why: "the voices speech can use" },
@@ -129,14 +131,18 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
 });
 
 /**
- * Tools that would belong in the list and are left out until they are fixed,
- * each with why. Fixing one is moving its line up.
+ * Tools that would belong in the list and are left out until they change,
+ * each with why. The agent has them all the same.
  */
-export const UNSAFE_TOOLS: Readonly<Record<string, string>> = Object.freeze({
+export const LEFT_OUT: Readonly<Record<string, string>> = Object.freeze({
   pva_probe_media: "builds a shell command from `assetPath`, and does not hold that path inside the unit (issue #309)",
-  pva_inspect_media: "`path` can leave the film: it is held to the film's folder by the start of its text, so `project:../<film>-two/x` reads another film's file, and a link is not followed",
-  pva_render_terminal: "`tapePath` and `sceneId` are joined to the unit's folder unchecked, so either can leave it; and a tape types its commands into a real shell",
+  pva_render_terminal: "`tapeContent` is commands typed into a real terminal, and `tapePath` and `sceneId` are joined to the unit's folder unchecked, so either can leave it; it also blocks the gateway while it works",
   pva_register_take: "`take` is checked only after a temporary copy of the audio was written at a path made from it, which can be outside the unit",
+  pva_release_model: "`character` may name another channel's character (`<owner>/<id>`), and the release is written into it",
+  pva_blender_create_scene: "runs a script of the unit with no sandbox, in a process whose environment holds the gateway's credentials",
+  pva_stitch_video_clips: "blocks the gateway while it works: FFmpeg is waited for with no bound, and no route answers and no stop arrives until it ends",
+  pva_render_graphics: "blocks the gateway while it works: FFmpeg is waited for with no bound",
+  pva_synthesize_sound: "blocks the gateway while it works: the sound is computed in one go, 14 s for three minutes of `shimmer`",
 });
 
 export interface OperatorTool {
@@ -147,6 +153,8 @@ export interface OperatorTool {
   parameters: Record<string, unknown>;
   kind: ToolKind;
   readOnly: boolean;
+  /** It works on a series' episode and never on a film's unit. */
+  episodeOnly: boolean;
 }
 
 /** The unit a run is for, by its three positions (`_` for a film's level itself), and whether it is a film's. */
@@ -185,33 +193,61 @@ function unitNames(unit: RunUnit): Record<string, string | undefined> {
   };
 }
 
+/** The names a unit goes by: none of them is a parameter's below the top, unless the tool's schema names it there. */
+const UNIT_NAMES = new Set(["channel", "series", "episode", "project", "film", "scene", "shot"]);
+
+interface Stray {
+  path: string;
+  name: string;
+}
+
 /**
  * What `value` holds that the tool's schema does not name, at every depth of
- * its objects and lists: a schema that is not closed lets it through, and a
- * tool may write what it is given (a clip's note, whole, into the log).
+ * its objects, its lists and its unions: a schema that is not closed lets it
+ * through, and a tool may work with what it is given (it spreads a list's item
+ * over the unit, and works in another). What the schema leaves open on purpose
+ * (a recipe, a workflow's inputs) is the tool's to read, but a unit's name in
+ * it is said all the same.
  */
-function unknownParams(schema: unknown, value: unknown, path: string, tool: string): ParamProblem[] {
-  if (!schema || typeof schema !== "object" || !value || typeof value !== "object") return [];
-  const { properties, additionalProperties, patternProperties, items } = schema as Record<string, unknown>;
-  if (Array.isArray(value)) return items ? value.flatMap((item, index) => unknownParams(items, item, `${path}[${index}]`, tool)) : [];
-  if (!properties || additionalProperties || patternProperties) return [];
-  return Object.entries(value).flatMap(([name, item]) => has(properties, name)
-    ? unknownParams((properties as Record<string, unknown>)[name], item, `${path}.${name}`, tool)
-    : [{ path: `${path}.${name}`, message: `is not a parameter of ${tool}` }]);
+function strays(schema: unknown, value: unknown, path: string): Stray[] {
+  if (!value || typeof value !== "object") return [];
+  const node = (schema && typeof schema === "object" ? schema : {}) as Record<string, unknown>;
+  const branches = (node.anyOf ?? node.oneOf) as unknown[] | undefined;
+  if (branches) {
+    // The branches it holds under; one that names all it has is the one meant.
+    const found = branches.filter((branch) => Value.Check(branch as never, value)).map((branch) => strays(branch, value, path));
+    return found.length === 0 ? strays({}, value, path) : found.reduce((least, each) => (each.length < least.length ? each : least));
+  }
+  if (Array.isArray(value)) return value.flatMap((item, index) => strays(node.items, item, `${path}[${index}]`));
+  const parts = [node, ...((node.allOf as Record<string, unknown>[] | undefined) ?? [])];
+  const named: Record<string, unknown> = Object.assign({}, ...parts.map((part) => part.properties ?? {}));
+  const rest = parts.map((part) => part.additionalProperties ?? Object.values((part.patternProperties ?? {}) as object)[0]).find((open) => open !== undefined && open !== false);
+  const open = rest !== undefined || !parts.some((part) => part.properties);
+  return Object.entries(value).flatMap(([name, item]) => {
+    const at = `${path}.${name}`;
+    if (has(named, name)) return strays(named[name], item, at);
+    return !open || UNIT_NAMES.has(name) ? [{ path: at, name }] : strays(rest === true ? {} : rest, item, at);
+  });
 }
 
 /**
  * What the tool is called with, from what a person sent: the parameters that
- * name the unit are filled from `unit`, and refused when they name another;
- * the rest is held to the tool's schema, and a parameter the tool does not
- * have is refused rather than dropped, since a tool may spend.
+ * name the unit are filled from `unit`, and refused when they name another,
+ * at the top or below it; the rest is held to the tool's schema, and a
+ * parameter the tool does not have, at any depth, is refused rather than
+ * dropped, since a tool may spend.
  */
-export function prepareParams(tool: Pick<OperatorTool, "name" | "parameters">, unit: RunUnit, sent: Record<string, unknown>): PreparedParams {
+export function prepareParams(tool: Pick<OperatorTool, "name" | "parameters"> & { episodeOnly?: boolean }, unit: RunUnit, sent: Record<string, unknown>): PreparedParams {
   const properties = (tool.parameters.properties ?? {}) as Record<string, unknown>;
   const key = `${unit.channel}/${unit.series}/${unit.episode}`;
   const names = unitNames(unit);
+  // Settings are read from a series or a scene: a film's own are the film's, asked with no series.
+  if (has(properties, "series") && !has(properties, "episode") && unit.series === SELF) names.series = undefined;
   const refused = (reason: "unit" | "params", problems: ParamProblem[]): PreparedParams => ({ ok: false, reason, problems });
 
+  if (tool.episodeOnly && unit.film) {
+    return refused("unit", [{ path: "$.channel", message: `${tool.name} works on a series' episode, and ${key} is a film's: a film's picture is its cut` }]);
+  }
   if (has(properties, "film")) {
     if (!unit.film) return refused("unit", [{ path: "$.film", message: `${tool.name} works in a film, and ${key} is not one's` }]);
     for (const [name, expected] of [["scene", names.scene], ["shot", names.shot]] as const) {
@@ -234,7 +270,10 @@ export function prepareParams(tool: Pick<OperatorTool, "name" | "parameters">, u
   }
   if (others.length > 0) return refused("unit", others);
 
-  const problems = unknownParams({ ...tool.parameters, properties }, params, "$", tool.name);
+  const found = strays({ ...tool.parameters, properties }, params, "$");
+  const elsewhere = found.filter(({ name }) => UNIT_NAMES.has(name));
+  if (elsewhere.length > 0) return refused("unit", elsewhere.map(({ path }) => ({ path, message: `names a unit below the top: the run is of ${key}, which the address names` })));
+  const problems: ParamProblem[] = found.map(({ path }) => ({ path, message: `is not a parameter of ${tool.name}` }));
   for (const error of Value.Errors(tool.parameters as never, params)) {
     const missing = (error.params as { requiredProperties?: string[] } | undefined)?.requiredProperties;
     const path = `$${error.instancePath.replace(/\/(\d+)(?=\/|$)/g, "[$1]").replace(/\//g, ".")}`;
@@ -266,12 +305,36 @@ export interface OperatorRunOptions {
   onUpdate(update: { text: string | null; details?: unknown }): void;
 }
 
+/** What a tool answered, and whether it failed; `stopped` when it failed because its signal told it to stop. */
+export type OperatorResult = HostedToolResult & { isError: boolean; stopped: boolean };
+
+/** The codes the studio's packages give a stop, and Node's own. */
+const STOP_CODES = new Set(["cancelled", "aborted", "interrupted", "ABORT_ERR"]);
+/** The words they say it in, for the tools that keep only an error's words. */
+const STOP_WORDS = /\b(cancell?ed|aborted|interrupted|stopped)\b/i;
+
+/**
+ * Whether a failure is the stop that was asked: the signal's own error, one
+ * with a stop's name or code, or an answer that says so. A tool that broke
+ * for another reason after a stop was asked failed, and is not this.
+ */
+function saysStopped(result: HostedToolResult & { isError: boolean; thrown?: unknown }, signal: AbortSignal): boolean {
+  if (!result.isError || !signal.aborted) return false;
+  for (let error = result.thrown, depth = 0; error && typeof error === "object" && depth < 5; error = (error as { cause?: unknown }).cause, depth++) {
+    const { name, code } = error as { name?: unknown; code?: unknown };
+    if (error === signal.reason || name === "AbortError" || (typeof code === "string" && STOP_CODES.has(code))) return true;
+  }
+  const code = (result.details as { code?: unknown } | null | undefined)?.code;
+  if (typeof code === "string") return STOP_CODES.has(code);
+  return (result.content ?? []).some((part) => part.type === "text" && typeof part.text === "string" && STOP_WORDS.test(part.text));
+}
+
 export interface OperatorTools {
   /** The tools a person may run that this engine registers, in the list's order. */
   list(): OperatorTool[];
   get(name: string): OperatorTool | null;
   /** Call the tool's `execute`. Never rejects: a tool that threw answers `isError`, its words in `content`. */
-  run(name: string, params: Record<string, unknown>, options: OperatorRunOptions): Promise<HostedToolResult & { isError: boolean }>;
+  run(name: string, params: Record<string, unknown>, options: OperatorRunOptions): Promise<OperatorResult>;
   /** Stop what the tools keep in this process (a rented machine is stopped and settled) and put the environment back. Idempotent. */
   close(): Promise<void>;
 }
@@ -321,7 +384,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
   }
 
   const tools = new Map<string, OperatorTool>();
-  for (const [name, { kind, readOnly }] of Object.entries(OPERATOR_TOOLS)) {
+  for (const [name, { kind, readOnly, episodeOnly }] of Object.entries(OPERATOR_TOOLS)) {
     const tool = host.tools.get(name);
     if (!tool) continue;
     tools.set(name, {
@@ -332,6 +395,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
       parameters: JSON.parse(JSON.stringify(tool.parameters)) as Record<string, unknown>,
       kind,
       readOnly: readOnly === true,
+      episodeOnly: episodeOnly === true,
     });
   }
 
@@ -341,7 +405,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
     get: (name) => tools.get(name) ?? null,
     async run(name, params, { signal, context, onUpdate }) {
       if (!tools.has(name)) throw new Error(`${name} is not a tool a person runs`);
-      return runHostedTool(host, name, params, {
+      const result = await runHostedTool(host, name, params, {
         signal,
         context,
         toolCallId: context.correlationId,
@@ -350,6 +414,8 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
           onUpdate({ text: updateText(update), ...(details !== undefined ? { details } : {}) });
         },
       });
+      const { thrown: _thrown, ...answer } = result;
+      return { ...answer, stopped: saysStopped(result, signal) };
     },
     close: () => (closed ??= (async () => {
       try {

@@ -10,6 +10,8 @@ export interface OperatorTool {
   parameters: Record<string, unknown>;
   kind: ToolKind;
   readOnly: boolean;
+  /** It works on a series' episode and never on a film's unit. */
+  episodeOnly: boolean;
 }
 
 /** The unit a run is for, by its three positions (`_` for a film's level itself), and whether it is a film's. */
@@ -25,7 +27,7 @@ export type PreparedParams =
   | { ok: false; reason: "unit" | "params"; problems: { path: string; message: string }[] };
 
 /** What the tool is called with, from what a person sent and the unit of the address, or why it is refused. */
-export declare function prepareParams(tool: Pick<OperatorTool, "name" | "parameters">, unit: RunUnit, sent: Record<string, unknown>): PreparedParams;
+export declare function prepareParams(tool: Pick<OperatorTool, "name" | "parameters"> & { episodeOnly?: boolean }, unit: RunUnit, sent: Record<string, unknown>): PreparedParams;
 
 export interface OperatorRunOptions {
   signal: AbortSignal;
@@ -36,8 +38,8 @@ export interface OperatorRunOptions {
 export interface OperatorTools {
   list(): OperatorTool[];
   get(name: string): OperatorTool | null;
-  /** Never rejects for the tool: one that threw answers `isError`, its words in `content`. */
-  run(name: string, params: Record<string, unknown>, options: OperatorRunOptions): Promise<{ content?: { type: string; [key: string]: unknown }[]; details?: unknown; isError: boolean }>;
+  /** Never rejects for the tool: one that threw answers `isError`, its words in `content`; `stopped` when it failed because its signal told it to stop. */
+  run(name: string, params: Record<string, unknown>, options: OperatorRunOptions): Promise<{ content?: { type: string; [key: string]: unknown }[]; details?: unknown; isError: boolean; stopped: boolean }>;
   close(): Promise<void>;
 }
 

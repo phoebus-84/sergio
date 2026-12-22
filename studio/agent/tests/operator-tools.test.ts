@@ -6,12 +6,16 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { reserveSpend } from "@studio/contracts/src/budget.mjs";
+import { createFilm } from "@studio/film";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import * as door from "../mcp/operator.mjs";
 import { createToolHost, runHostedTool, type HostedTool } from "../mcp/host.js";
-import { OPERATOR_TOOLS, UNSAFE_TOOLS, openOperatorTools, prepareParams, type OperatorTool, type OperatorTools, type RunUnit } from "../mcp/operator-tools.js";
+import { OPERATOR_TOOLS, LEFT_OUT, openOperatorTools, prepareParams, type OperatorTool, type OperatorTools, type RunUnit } from "../mcp/operator-tools.js";
 import { runActor, runContext, withRunContext } from "../src/run-context.js";
+import { NONVERBAL_EMOTIONS } from "../src/nonverbal-audio.js";
+import { settleLeftover } from "../src/rented-ledger.js";
 import { includedCall, paidCall } from "../src/spend.js";
 
 // The door's types are written by hand: each is what the module gives, or this does not compile.
@@ -20,7 +24,10 @@ const _prepare: typeof door.prepareParams = prepareParams;
 
 const EPISODE: RunUnit = { channel: "kitchen", series: "basics", episode: "ep-one", film: false };
 const SHOT: RunUnit = { channel: "tide", series: "010-shore", episode: "010-sky", film: true };
+const SCENE: RunUnit = { channel: "tide", series: "010-shore", episode: "_", film: true };
 const FILM: RunUnit = { channel: "tide", series: "_", episode: "_", film: true };
+
+const EMOTION = NONVERBAL_EMOTIONS[0];
 
 let library: string;
 let tools: OperatorTools;
@@ -59,14 +66,19 @@ describe("the list of a person's tools", () => {
   it("holds the research tools, those that only read said so", () => {
     const research = Object.entries(OPERATOR_TOOLS).filter(([, t]) => t.kind === "research").map(([name]) => name);
     expect(research).toEqual([
-      "pva_fetch_media", "pva_reuse_local_media", "pva_derive_media", "pva_mapillary", "pva_poly_haven", "pva_create_source", "pva_ingest_footage", "pva_footage",
+      "pva_fetch_media", "pva_reuse_local_media", "pva_derive_media", "pva_mapillary", "pva_poly_haven", "pva_create_source", "pva_ingest_footage", "pva_footage", "pva_inspect_media",
     ]);
     for (const name of ["pva_search_media", "pva_search_local_media", "pva_check_provenance", "pva_sources"]) expect(tool(name)).toMatchObject({ kind: "read", readOnly: true });
   });
 
-  it("leaves out, with why, a tool whose shell command or path a parameter could take over", () => {
-    expect(Object.keys(UNSAFE_TOOLS)).toEqual(["pva_probe_media", "pva_inspect_media", "pva_render_terminal", "pva_register_take"]);
-    for (const name of Object.keys(UNSAFE_TOOLS)) expect([name, tools.get(name), name in OPERATOR_TOOLS]).toEqual([name, null, false]);
+  it("leaves out, with why, a tool that a parameter could turn on another place, that runs commands or code, or that blocks the gateway", () => {
+    expect(Object.keys(LEFT_OUT).sort()).toEqual([
+      "pva_blender_create_scene", "pva_probe_media", "pva_register_take", "pva_release_model", "pva_render_graphics", "pva_render_terminal", "pva_stitch_video_clips", "pva_synthesize_sound",
+    ]);
+    for (const [name, why] of Object.entries(LEFT_OUT)) {
+      expect([name, tools.get(name), name in OPERATOR_TOOLS]).toEqual([name, null, false]);
+      expect(why.length, name).toBeGreaterThan(20);
+    }
   });
 
   it("is open on one library of a process at a time, and puts the environment back", async () => {
@@ -77,8 +89,8 @@ describe("the list of a person's tools", () => {
 
 describe("what a tool is called with", () => {
   it("names the unit of the address in the words each tool has for it", () => {
-    expect(prepareParams(tool("pva_synthesize_sound"), EPISODE, { soundId: "surf", kind: "wind", durationSeconds: 2 }))
-      .toEqual({ ok: true, params: { channel: "kitchen", series: "basics", episode: "ep-one", soundId: "surf", kind: "wind", durationSeconds: 2 } });
+    expect(prepareParams(tool("pva_synthesize_nonverbal_audio"), EPISODE, { cueId: "surf", emotion: EMOTION, durationSeconds: 2 }))
+      .toEqual({ ok: true, params: { channel: "kitchen", series: "basics", episode: "ep-one", cueId: "surf", emotion: EMOTION, durationSeconds: 2 } });
     expect(prepareParams(tool("pva_music"), FILM, {})).toEqual({ ok: true, params: { channel: "tide", series: "_", episode: "_" } });
     expect(prepareParams(tool("pva_render_cut"), SHOT, { quality: "preview" })).toEqual({ ok: true, params: { film: "tide", scene: "010-shore", shot: "010-sky", quality: "preview" } });
     expect(prepareParams(tool("pva_render_cut"), FILM, { scene: "_" })).toEqual({ ok: true, params: { film: "tide" } });
@@ -100,6 +112,43 @@ describe("what a tool is called with", () => {
     expect(prepareParams(tool("pva_retarget_clip"), EPISODE, { rigPath: "r.glb", sourcePath: "s.glb", name: "walk", map: { Hips: "hips" } })).toMatchObject({ ok: true });
   });
 
+  it("refuses another unit named below the top, in what the schema names, in a union and in what it leaves open", () => {
+    expect(prepareParams(tool("pva_generate_images"), EPISODE, { images: [{ sceneId: "s1", prompt: "a", episode: "ep-two" }] }))
+      .toEqual({ ok: false, reason: "unit", problems: [{ path: "$.images[0].episode", message: "names a unit below the top: the run is of kitchen/basics/ep-one, which the address names" }] });
+    expect(prepareParams(tool("pva_comfyui_run"), EPISODE, { workflow: "w", batch: [{ name: "a", inputs: { channel: "garden" } }] })).toMatchObject({ reason: "unit", problems: [{ path: "$.batch[0].inputs.channel" }] });
+    expect(prepareParams(tool("pva_edit_audio"), EPISODE, { recipe: { tracks: [{ episode: "ep-two" }] } })).toMatchObject({ reason: "unit", problems: [{ path: "$.recipe.tracks[0].episode" }] });
+    const union = { name: "fx", parameters: { type: "object", properties: { m: { anyOf: [{ type: "string" }, { type: "object", required: ["path"], properties: { path: { type: "string" } } }] } } } };
+    expect(prepareParams(union, EPISODE, { m: { path: "a" } })).toMatchObject({ ok: true });
+    expect(prepareParams(union, EPISODE, { m: { path: "a", extra: 1 } })).toMatchObject({ reason: "params", problems: [{ path: "$.m.extra" }] });
+    expect(prepareParams(union, EPISODE, { m: { path: "a", series: "x" } })).toMatchObject({ reason: "unit", problems: [{ path: "$.m.series" }] });
+    // What the schema itself names there is the tool's: the scene a clip was shot for.
+    expect(prepareParams(tool("pva_footage"), FILM, { annotate: { id: "c", scene: "010-shore" } })).toMatchObject({ ok: true });
+    // And a recipe's own `source` is no channel source.
+    expect(prepareParams(tool("pva_edit_audio"), EPISODE, { recipe: { tracks: [{ clips: [{ source: { take: "t" } }] }] } })).toMatchObject({ ok: true });
+  });
+
+  it("runs on a film's levels what works there, its settings the film's or the scene's, and refuses an episode's tool plainly", () => {
+    for (const unit of [FILM, SCENE, SHOT]) {
+      const prepared = prepareParams(tool("pva_search_media"), unit, { query: "tide" });
+      expect(prepared).toEqual({ ok: true, params: { channel: "tide", query: "tide", ...(unit === FILM ? {} : { series: "010-shore" }) } });
+      for (const name of ["pva_compose_video", "pva_layout_sheet", "pva_compose_multitrack_video", "pva_extend_episode"]) {
+        expect(prepareParams(tool(name), unit, {}), name).toMatchObject({ ok: false, reason: "unit", problems: [{ message: expect.stringContaining("series' episode") }] });
+      }
+    }
+    expect(prepareParams(tool("pva_capability_status"), FILM, {})).toEqual({ ok: true, params: { channel: "tide" } });
+    expect(prepareParams(tool("pva_fetch_media"), FILM, { provider: "met", id: "1", name: "a" })).toMatchObject({ ok: true, params: { series: "_", episode: "_" } });
+  });
+
+  it("runs a real archive tool on the film itself", async () => {
+    createFilm(library, { slug: "tide", title: "Tide" });
+    for (const [name, sent] of [["pva_search_media", { query: "tide", providers: [] }], ["pva_check_provenance", {}], ["pva_search_local_media", { query: "" }], ["pva_sources", {}]] as const) {
+      const prepared = prepareParams(tool(name), FILM, sent);
+      if (!prepared.ok) throw new Error(JSON.stringify(prepared));
+      const result = await tools.run(name, prepared.params, { signal: new AbortController().signal, context: { origin: "human", actor: "human", correlationId: "run_1" }, onUpdate: () => {} });
+      expect([name, result.isError, result.content], name).toEqual([name, false, expect.anything()]);
+    }
+  });
+
   it("gives a research tool the part of the unit it names", () => {
     expect(prepareParams(tool("pva_search_local_media"), EPISODE, { query: "" })).toEqual({ ok: true, params: { channel: "kitchen", query: "" } });
     expect(prepareParams(tool("pva_ingest_footage"), SHOT, { files: ["/a.mov"] })).toEqual({ ok: true, params: { film: "tide", scene: "010-shore", shot: "010-sky", files: ["/a.mov"] } });
@@ -107,7 +156,7 @@ describe("what a tool is called with", () => {
   });
 
   it("refuses an integration's tool another unit as it does the studio's own", () => {
-    expect(prepareParams(tool("pva_render_graphics"), EPISODE, { contentKind: "title", text: "a", source: "poem" })).toMatchObject({ ok: false, reason: "unit" });
+    expect(prepareParams(tool("pva_generate_wan_video"), EPISODE, { name: "a", prompt: "b", imagePath: "c.png", episode: "ep-two" })).toMatchObject({ ok: false, reason: "unit" });
   });
 });
 
@@ -148,6 +197,20 @@ describe("who runs a tool", () => {
       expect(perform).toHaveBeenCalledOnce();
       return parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")).map((line) => line.actor);
     };
+    // A leftover machine settled in a person's run is theirs to have settled, as its reservation is.
+    const settled = async (context?: typeof person) => {
+      const dir = join(library, "kitchen", "series", "basics", "episodes", context ? "left-by-a-person" : "left-by-the-agent");
+      mkdirSync(dir, { recursive: true });
+      const episode = { channel: "kitchen", series: "basics", episode: context ? "left-by-a-person" : "left-by-the-agent" };
+      const reserved = await reserveSpend(dir, { episode, capability: "machine.rent", provider: "fake", profile: "m", purpose: "p", estimate: { currency: "USD", micros: 5_000 }, priced: true, envelope: null });
+      if (!reserved.ok) throw new Error("not reserved");
+      const spend = { ledger: relative(library, dir), episode, reserveId: reserved.reserveId, unit: "u" };
+      const lease = { id: "l1", type: "t", pricePerHour: 1, meta: { spend } } as unknown as Parameters<typeof settleLeftover>[1];
+      const work = () => settleLeftover(library, lease, { cost: 0.004, seconds: 10 } as Parameters<typeof settleLeftover>[2]);
+      expect(await (context ? withRunContext(context, work) : work())).toMatchObject({ settled: true });
+      return parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")).find((line) => line.type === "spend-settled")!.actor;
+    };
+    expect([await settled(person), await settled()]).toEqual(["human", "pi"]);
     expect(new Set(await spent("by-a-person", person))).toEqual(new Set(["human"]));
     expect(new Set(await spent("by-the-agent"))).toEqual(new Set(["pi"]));
   });

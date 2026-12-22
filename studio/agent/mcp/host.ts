@@ -147,6 +147,7 @@ export function createToolHost(options: HostOptions): ToolHost {
 
 /**
  * Run a hosted tool and fold a thrown error into an error result, as Pi does.
+ * `thrown` is that error itself, for a host that tells one from another.
  * `context` says who runs it (ADR-0085); without one it is the agent, as before.
  */
 export async function runHostedTool(
@@ -154,7 +155,7 @@ export async function runHostedTool(
   name: string,
   params: unknown,
   options: { signal?: AbortSignal; onUpdate?: (update: unknown) => void; toolCallId?: string; context?: RunContext } = {},
-): Promise<HostedToolResult & { isError: boolean }> {
+): Promise<HostedToolResult & { isError: boolean; thrown?: unknown }> {
   const tool = host.tools.get(name);
   if (!tool) {
     return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
@@ -173,6 +174,7 @@ export async function runHostedTool(
     return {
       content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
       isError: true,
+      thrown: err,
     };
   }
 }
