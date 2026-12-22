@@ -118,6 +118,8 @@ export type FileDeleted<R = never> =
 export declare function deleteFile<R = never>(history: FileHistory, change: {
   path: string;
   named?: string;
+  /** The revision read: only the file at it is deleted. */
+  expected?: string;
   /** A folder that is not empty goes with everything in it. */
   recursive?: boolean;
   /** Asked before anything is done, with where the path really leads; what it answers stops the delete, unless null. */

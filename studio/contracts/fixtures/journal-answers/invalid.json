@@ -13,5 +13,6 @@
   {"name": "a unit of a level there is not", "definition": "FilmJournalEntry", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/level", "value": "act"}]},
   {"name": "an undo that is a route of its own", "definition": "Undo", "base": 0, "code": "oneOf", "patch": [{"op": "replace", "path": "/kind", "value": "undo"}]},
   {"name": "an undo of a take with no guard", "definition": "Undo", "base": 1, "code": "oneOf", "patch": [{"op": "remove", "path": "/body/expected"}]},
+  {"name": "an undo that deletes a file with no guard", "definition": "Undo", "base": 2, "code": "oneOf", "patch": [{"op": "replace", "path": "/path", "value": "/api/channels/lighthouse/series/010-shore/episodes/020-close/files?path=assets%2Fsky.png"}]},
   {"name": "a refusal of a code the route does not give", "definition": "JournalRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/error", "value": "NOT_FOUND"}]}
 ]

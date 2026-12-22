@@ -60,6 +60,13 @@ export interface RestoreFile {
   };
 }
 
+export interface DeleteFile {
+  kind: "delete";
+  method: "DELETE";
+  path: string;
+  body: null;
+}
+
 export interface SelectTake {
   kind: "select";
   method: "POST";
@@ -70,7 +77,7 @@ export interface SelectTake {
   };
 }
 
-export type Undo = RestoreFile | SelectTake;
+export type Undo = RestoreFile | SelectTake | DeleteFile;
 
 export interface FilmJournalEntry {
   unit: UnitKey;

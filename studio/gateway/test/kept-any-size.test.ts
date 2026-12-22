@@ -146,3 +146,45 @@ describe("an upload over a file keeps what it replaces (ADR-0084)", () => {
     expect(entry.undo).toBeNull();
   });
 });
+
+describe("a delete undone can be done again (ADR-0084)", () => {
+  it("offers to take the file away, guarded by its revision, and back again, as often as asked", async () => {
+    const { app, film, newest, ask } = await gateway();
+    await writeFile(join(film, "a & b.md"), "text\n");
+    const revision = hash(Buffer.from("text\n"));
+    await app.inject({ method: "DELETE", url: `${FILM}/files?path=${encodeURIComponent("a & b.md")}` });
+    for (let round = 0; round < 2; round += 1) {
+      await ask((await newest()).undo);
+      expect(await readFile(join(film, "a & b.md"), "utf-8")).toBe("text\n");
+      const back = await newest();
+      expect(back.event.data).toMatchObject({ change: "restored", previous: null, fromNothing: true, revision });
+      expect(back.undo).toEqual({ kind: "delete", method: "DELETE", path: `${FILM}/files?path=a%20%26%20b.md&expectedRevision=${revision}`, body: null });
+      await ask(back.undo);
+      expect(existsSync(join(film, "a & b.md"))).toBe(false);
+    }
+  });
+
+  it("refuses to take away a file changed since, and leaves it", async () => {
+    const { app, film, newest, ask } = await gateway();
+    await writeFile(join(film, "notes.md"), "text\n");
+    await app.inject({ method: "DELETE", url: `${FILM}/files?path=notes.md` });
+    await ask((await newest()).undo);
+    const { undo } = await newest();
+    await writeFile(join(film, "notes.md"), "newer work\n");
+    const refused = await ask(undo, 409);
+    expect(refused.json()).toMatchObject({ error: "CONFLICT", details: { path: "notes.md", currentRevision: hash(Buffer.from("newer work\n")) } });
+    expect(await readFile(join(film, "notes.md"), "utf-8")).toBe("newer work\n");
+  });
+
+  it("refuses a guard that names no revision, and a folder in the file's place", async () => {
+    const { app, film } = await gateway();
+    await writeFile(join(film, "notes.md"), "text\n");
+    for (const guard of ["", "abc", "0123456789abcdef&expectedRevision=0123456789abcdef"]) {
+      expect((await app.inject({ method: "DELETE", url: `${FILM}/files?path=notes.md&expectedRevision=${guard}` })).statusCode, guard).toBe(400);
+    }
+    await mkdir(join(film, "empty"));
+    expect((await app.inject({ method: "DELETE", url: `${FILM}/files?path=empty&expectedRevision=0123456789abcdef` })).statusCode).toBe(409);
+    expect((await app.inject({ method: "DELETE", url: `${FILM}/files?path=gone.md&expectedRevision=0123456789abcdef` })).statusCode).toBe(409);
+    expect(existsSync(join(film, "notes.md")) && existsSync(join(film, "empty"))).toBe(true);
+  });
+});

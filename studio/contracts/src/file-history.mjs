@@ -293,10 +293,12 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
 /**
  * Delete a file, its content kept so that a delete is recoverable; or a
  * folder, whose content is not, and which must be empty unless `recursive`.
+ * With `expected`, only the file at that revision: a file changed since, one
+ * gone, and a folder or a link in its place are refused.
  * `allow` is asked before the lock, with where the path really leads, and
  * stops the delete with what it answers, unless null.
  */
-export async function deleteFile(history, { path: asked, named = asked, recursive = false, allow }) {
+export async function deleteFile(history, { path: asked, named = asked, expected, recursive = false, allow }) {
   const levelDir = levelOf(history);
   if (!levelDir) return { outcome: "no-unit", path: named };
   const target = path.resolve(levelDir, asked);
@@ -313,6 +315,13 @@ export async function deleteFile(history, { path: asked, named = asked, recursiv
   // removed is the link); a folder's holds every file under it, so a folder
   // deleted whole waits for a change of one of its files (#251).
   return withFileLocks([place.lock, await entryLockIn(levelDir, target)], async () => {
+    if (expected !== undefined) {
+      const there = await fs.lstat(target).catch(() => null);
+      const stale = there && !there.isFile()
+        ? { message: `What is at this path is not the file read at ${expected}`, currentRevision: null }
+        : await staleAgainst(place.real, expected);
+      if (stale) return { outcome: "stale", path: named, stale };
+    }
     // A path that is itself a link: the link is removed, never what it names.
     if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
       await fs.rm(target);

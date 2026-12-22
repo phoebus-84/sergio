@@ -737,19 +737,24 @@ export function registerWorkspaceFileRoutes(
   app.delete(`${prefix}/files`, {
     preHandler: unitThere,
     schema: {
-      description: `Delete a file or directory at the ${level} level.`,
+      description: `Delete a file or directory at the ${level} level. With expectedRevision, only the file at that revision: refused with 409 when it moved on.`,
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
-    const query = request.query as { path?: string; recursive?: string };
+    const query = request.query as { path?: string; recursive?: string; expectedRevision?: unknown };
     if (!query?.path) return fail(reply, 400, "BAD_REQUEST", "path is required");
+    // A guard that guards nothing is refused, never a delete with none.
+    const expected = query.expectedRevision;
+    if (expected !== undefined && (typeof expected !== "string" || !/^[0-9a-f]{16}$/.test(expected))) {
+      return fail(reply, 400, "BAD_REQUEST", "expectedRevision is a file's revision: 16 hexadecimal digits");
+    }
 
     const levelDir = dirFor(request);
     const target = resolveInside(levelDir, query.path);
     if (!target) return fail(reply, 403, "FORBIDDEN", "Path escapes the workspace");
     const relative = query.path;
     const result = await deleteFile(historyOf(root, levelDir, unitFor(request), request), {
-      path: target, named: relative, recursive: query.recursive === "true",
+      path: target, named: relative, expected, recursive: query.recursive === "true",
       // What a held cut stands on is a person's (ADR-0073): the file, or any under the folder.
       allow: async ({ real }) => refusedToAgent(root, request, [
         ...(await changesOfTree(target, null)), ...(real !== target ? await changesOfTree(real, null) : []),
@@ -762,7 +767,7 @@ export function registerWorkspaceFileRoutes(
       case "missing": return fail(reply, 404, "NOT_FOUND", `No such path: ${relative}`);
       case "not-empty":
         return fail(reply, 409, "CONFLICT", `Directory is not empty (${result.entries} entries). Pass recursive=true to delete it and everything inside.`);
-      default: return refuseChange(reply, result);
+      default: return refuseChange(reply, result, expected);
     }
   });
 }

@@ -250,9 +250,42 @@
               "expectedRevision": "0123456789abcdef"
             }
           }
+        },
+        {
+          "unit": "lighthouse/010-shore/020-close",
+          "level": "shot",
+          "event": {
+            "apiVersion": "studio.video/v1alpha1",
+            "kind": "JournalEvent",
+            "id": "evt_01KCAW2Q000000000000000001",
+            "episodeRef": {
+              "channel": "lighthouse",
+              "series": "010-shore",
+              "episode": "020-close"
+            },
+            "at": "2026-12-15T10:00:00.000Z",
+            "actor": "human",
+            "type": "file-changed",
+            "data": {
+              "change": "restored",
+              "path": "assets/sky.png",
+              "kind": "file",
+              "revision": "0123456789abcdef",
+              "previous": null,
+              "fromNothing": true,
+              "restored": "2026-12-15T09-59-00-000Z__0123456789abcdef",
+              "origin": "human"
+            }
+          },
+          "undo": {
+            "kind": "delete",
+            "method": "DELETE",
+            "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/files?path=assets%2Fsky.png&expectedRevision=0123456789abcdef",
+            "body": null
+          }
         }
       ],
-      "earlier": "evt_01KCAW2Q000000000000000002@lighthouse/010-shore/020-close#412",
+      "earlier": "evt_01KCAW2Q000000000000000001@lighthouse/010-shore/020-close#206",
       "unread": [
         {
           "unit": "lighthouse/020-cliff/_",
@@ -360,6 +393,12 @@
         "attempt": 1,
         "expected": 2
       }
+    },
+    {
+      "kind": "delete",
+      "method": "DELETE",
+      "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/files?path=assets%2Fsky.png&expectedRevision=0123456789abcdef",
+      "body": null
     }
   ]
 }
