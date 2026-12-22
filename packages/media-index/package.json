@@ -1,0 +1,37 @@
+{
+  "name": "@av/media-index",
+  "version": "0.1.0",
+  "description": "Pictures and moments of video found by what they show: an index of vectors on disk that answers by description, like this one, and the most different of a list, and a multilingual picture and text model (SigLIP 2) run on the CPU through ONNX Runtime, installed only on request",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/**"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "typescript": "^5.3.3",
+    "vitest": "^1.2.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "Apache-2.0",
+  "private": true,
+  "dependencies": {
+    "@huggingface/tokenizers": "0.3.0",
+    "onnxruntime-node": "1.23.2"
+  }
+}

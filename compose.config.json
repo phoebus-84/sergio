@@ -183,6 +183,19 @@
       "requires": {},
       "docs": "docs/packages/integration.md"
     },
+    "media-index": {
+      "path": "packages/media-index",
+      "kind": "node",
+      "standalone": true,
+      "summary": "Pictures and moments of video found by what they show: an index of vectors on disk that answers by description, like this one, and the most different of a list, and a multilingual picture and text model run on the CPU. Optional at run time: the model is installed only on request, and without it media are found by their words.",
+      "capabilities": [],
+      "requires": {
+        "system": [
+          "ffmpeg"
+        ]
+      },
+      "docs": "docs/packages/media-index.md"
+    },
     "media-measure": {
       "path": "packages/media-measure",
       "kind": "node",
@@ -372,6 +385,7 @@
         "remotion-composer",
         "machines",
         "integration",
+        "media-index",
         "media-measure",
         "jobs",
         "face",
@@ -417,6 +431,7 @@
         "remotion-composer",
         "machines",
         "integration",
+        "media-index",
         "media-measure",
         "jobs",
         "face",
@@ -459,6 +474,7 @@
         "remotion-composer",
         "machines",
         "integration",
+        "media-index",
         "media-measure",
         "jobs",
         "face",
@@ -488,7 +504,7 @@
     },
     "blender": {
       "summary": "Local 3D production with the agent and browser; no cloud image or MLX voice requirement.",
-      "components": ["blender", "video-composer", "remotion-composer", "machines", "integration", "media-measure", "jobs", "face", "render-worker", "strudel", "contracts", "series", "episode", "film", "cast", "style", "runtime", "pipelines", "agent", "adapters", "gateway", "web"],
+      "components": ["blender", "video-composer", "remotion-composer", "machines", "integration", "media-index", "media-measure", "jobs", "face", "render-worker", "strudel", "contracts", "series", "episode", "film", "cast", "style", "runtime", "pipelines", "agent", "adapters", "gateway", "web"],
       "skills": ["shared", "studio"],
       "defaultProviders": {
         "video.compose": "remotion-composer"

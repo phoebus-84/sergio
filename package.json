@@ -33,6 +33,7 @@
     "packages/video-composer",
     "packages/remotion-composer",
     "packages/machines",
+    "packages/media-index",
     "packages/media-measure",
     "packages/jobs",
     "packages/render-worker",
