@@ -102,8 +102,10 @@ describe("the estimate is what the tool reserves", () => {
     await tools.get(tool)!.execute("c", { ...REF, ...params }, undefined, undefined, ctx).catch(() => undefined);
     const lines = reserved();
     expect(lines.length).toBeGreaterThan(0);
-    expect(found.calls.map((c: any) => ({ capability: c.capability, provider: c.provider, profile: c.profile, estimate: c.amount })))
-      .toEqual(lines.map(({ capability, provider, profile, estimate: e }) => ({ capability, provider, profile, estimate: e })));
+    // A batch reserves its pictures at the same time: their order on the ledger is not promised.
+    const byProfile = (a: { profile: string }, b: { profile: string }) => (a.profile < b.profile ? -1 : a.profile > b.profile ? 1 : 0);
+    expect(found.calls.map((c: any) => ({ capability: c.capability, provider: c.provider, profile: c.profile, estimate: c.amount })).sort(byProfile))
+      .toEqual(lines.map(({ capability, provider, profile, estimate: e }) => ({ capability, provider, profile, estimate: e })).sort(byProfile));
     expect(found.amount).toEqual({ currency: "USD", micros: lines.reduce((n, l) => n + l.estimate.micros, 0) });
   });
 
