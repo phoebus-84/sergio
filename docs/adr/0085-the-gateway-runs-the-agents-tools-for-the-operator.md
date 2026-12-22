@@ -55,7 +55,10 @@ the constant `pi`.
   spends, and an extra one used by a tool that stores or spreads what it is given. A unit's
   name below the top is refused too, even where a schema is open, unless the schema names it
   there: `pva_generate_images` spreads each image over the unit, and would have drawn in, and
-  charged, another. A tool made for a series' episode is refused on a film's unit in a
+  charged, another. It is let through in the open places a tool hands on as data, which the
+  allowlist names with why (`opaque`), so that a workflow with an input called `scene` can be
+  run: `pva_comfyui_run`'s inputs, `pva_edit_audio`'s recipe, `pva_synthesize_speech`'s voice
+  settings and `pva_retarget_clip`'s bones. A tool made for a series' episode is refused on a film's unit in a
   sentence; settings asked of a series are, on the film itself, the film's.
 - **A run is followed as a render is**: `202`, events on the stream, a `DELETE` that aborts
   the signal, state in memory. A restart forgets runs, and the oldest ended ones go past 200.

@@ -1282,6 +1282,9 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   unit. The rest is held to the tool's schema, and a parameter it does not
   have, or another unit named below the top, at any depth, is refused, not
   dropped.
+  Any name may be in what a tool hands on as data: `pva_comfyui_run`'s
+  `inputs` (each `batch` run's too), `pva_edit_audio`'s `recipe`,
+  `pva_synthesize_speech`'s `voiceSettings`, `pva_retarget_clip`'s `map`.
 - **A run**: `{ id, unit, tool, kind, readOnly, origin, params, state,
   startedAt, endedAt, cancelRequestedAt, updates, updatesDropped, cut,
   result, error }`. `params` as sent; `updates` what the tool said so far (the latest

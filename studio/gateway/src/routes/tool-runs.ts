@@ -80,7 +80,7 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
   }, async (_request, reply) => {
     const tools = await toolsFor(reply);
     if (!tools) return reply;
-    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly: _episodeOnly, ...tool }) => tool) };
+    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly: _episodeOnly, opaque: _opaque, ...tool }) => tool) };
     return answer;
   });
 

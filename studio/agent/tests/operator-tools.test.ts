@@ -145,11 +145,39 @@ describe("what a tool is called with", () => {
     expect(prepareParams(tool("pva_retarget_clip"), EPISODE, { rigPath: "r.glb", sourcePath: "s.glb", name: "walk", map: { Hips: "hips" } })).toMatchObject({ ok: true });
   });
 
+  it("lets a unit's name through in what a tool takes as opaque data, and nowhere else", () => {
+    const comfy = tool("pva_comfyui_run");
+    const inputs = { scene: "a wide shot of the sea", shot: 3, project: "tide", episode: "one", channel: 2 };
+    expect(prepareParams(comfy, EPISODE, { workflow: "w", name: "a", inputs })).toMatchObject({ ok: true, params: { inputs } });
+    expect(prepareParams(comfy, EPISODE, { workflow: "w", batch: [{ name: "a", inputs }, { name: "b", inputs }] })).toMatchObject({ ok: true, params: { batch: [{ inputs }, { inputs }] } });
+    expect(prepareParams(tool("pva_edit_audio"), EPISODE, { recipe: { tracks: [{ id: "scene", scene: "s1" }] } })).toMatchObject({ ok: true });
+    expect(prepareParams(tool("pva_retarget_clip"), EPISODE, { rigPath: "r.glb", sourcePath: "s.glb", name: "walk", map: { shot: "hips" } })).toMatchObject({ ok: true });
+    expect(prepareParams(tool("pva_synthesize_speech"), EPISODE, { sceneId: "s1", text: "a", voiceSettings: { scene: 0.4 } })).toMatchObject({ ok: true });
+    // Beside the inputs, a run of the batch is the tool's own to read.
+    expect(prepareParams(comfy, EPISODE, { workflow: "w", batch: [{ name: "a", episode: "ep-two", inputs }] })).toMatchObject({ reason: "unit", problems: [{ path: "$.batch[0].episode" }] });
+    expect(prepareParams(comfy, EPISODE, { workflow: "w", name: "a", inputs, episode: "ep-two" })).toMatchObject({ reason: "unit", problems: [{ path: "$.episode" }] });
+    // What is let through is still held to the schema.
+    expect(prepareParams(comfy, EPISODE, { workflow: "w", name: "a", inputs: { scene: { path: "a" } } })).toMatchObject({ reason: "params" });
+  });
+
+  it("says of every place a listed tool's schema leaves open that it is opaque data", () => {
+    const openPlaces = (schema: unknown, path: string): string[] => {
+      const node = (schema ?? {}) as Record<string, any>;
+      if (node.anyOf ?? node.oneOf) return (node.anyOf ?? node.oneOf).flatMap((branch: unknown) => openPlaces(branch, path));
+      if (node.type === "array") return openPlaces(node.items, `${path}[]`);
+      if (node.properties) return Object.entries(node.properties).flatMap(([name, each]) => openPlaces(each, `${path}.${name}`));
+      return node.type === "object" || !(node.type || "const" in node || node.enum) ? [path] : [];
+    };
+    for (const t of tools.list()) expect([t.name, [...t.opaque].sort()]).toEqual([t.name, openPlaces(t.parameters, "$").sort()]);
+  });
+
   it("refuses another unit named below the top, in what the schema names, in a union and in what it leaves open", () => {
     expect(prepareParams(tool("pva_generate_images"), EPISODE, { images: [{ sceneId: "s1", prompt: "a", episode: "ep-two" }] }))
       .toEqual({ ok: false, reason: "unit", problems: [{ path: "$.images[0].episode", message: "names a unit below the top: the run is of kitchen/basics/ep-one, which the address names" }] });
-    expect(prepareParams(tool("pva_comfyui_run"), EPISODE, { workflow: "w", batch: [{ name: "a", inputs: { channel: "garden" } }] })).toMatchObject({ reason: "unit", problems: [{ path: "$.batch[0].inputs.channel" }] });
-    expect(prepareParams(tool("pva_edit_audio"), EPISODE, { recipe: { tracks: [{ episode: "ep-two" }] } })).toMatchObject({ reason: "unit", problems: [{ path: "$.recipe.tracks[0].episode" }] });
+    // Open, and not said to be opaque: the tool may read it as its unit.
+    const open = { name: "fx", parameters: { type: "object", properties: { more: {}, map: { type: "object", additionalProperties: true } } } };
+    expect(prepareParams(open, EPISODE, { more: { deep: [{ episode: "ep-two" }] } })).toMatchObject({ reason: "unit", problems: [{ path: "$.more.deep[0].episode" }] });
+    expect(prepareParams(open, EPISODE, { map: { channel: "garden" } })).toMatchObject({ reason: "unit", problems: [{ path: "$.map.channel" }] });
     const union = { name: "fx", parameters: { type: "object", properties: { m: { anyOf: [{ type: "string" }, { type: "object", required: ["path"], properties: { path: { type: "string" } } }] } } } };
     expect(prepareParams(union, EPISODE, { m: { path: "a" } })).toMatchObject({ ok: true });
     expect(prepareParams(union, EPISODE, { m: { path: "a", extra: 1 } })).toMatchObject({ reason: "params", problems: [{ path: "$.m.extra" }] });

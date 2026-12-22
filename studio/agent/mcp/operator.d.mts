@@ -12,6 +12,8 @@ export interface OperatorTool {
   readOnly: boolean;
   /** It works on a series' episode and never on a film's unit. */
   episodeOnly: boolean;
+  /** The places its schema leaves open (`$.batch[].inputs`) that it hands on as data: any name may be there. */
+  opaque: readonly string[];
 }
 
 /** The unit a run is for, by its three positions (`_` for a film's level itself), and whether it is a film's. */
@@ -27,7 +29,7 @@ export type PreparedParams =
   | { ok: false; reason: "unit" | "params"; problems: { path: string; message: string }[] };
 
 /** What the tool is called with, from what a person sent and the unit of the address, or why it is refused. */
-export declare function prepareParams(tool: Pick<OperatorTool, "name" | "parameters"> & { episodeOnly?: boolean }, unit: RunUnit, sent: Record<string, unknown>): PreparedParams;
+export declare function prepareParams(tool: Pick<OperatorTool, "name" | "parameters"> & { episodeOnly?: boolean; opaque?: readonly string[] }, unit: RunUnit, sent: Record<string, unknown>): PreparedParams;
 
 export interface OperatorRunOptions {
   signal: AbortSignal;

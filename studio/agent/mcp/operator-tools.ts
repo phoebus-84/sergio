@@ -27,9 +27,18 @@ export interface AllowedTool {
   readOnly?: true;
   /** It works on a series' episode, by its series' rules or its timeline, and never on a film's unit, whose cut has tools of its own. */
   episodeOnly?: true;
+  /**
+   * The places its schema leaves open (`$.batch[].inputs`) whose content the
+   * tool hands on as data and never reads, or spreads, as its unit: a name
+   * there is anyone's, `scene` included. Read in its `execute`, with why.
+   */
+  opaque?: Readonly<Record<string, string>>;
   /** Why a person may run it. */
   why: string;
 }
+
+/** Each is looked up among the inputs the workflow declares: one it does not is refused, one that is a file is read inside the unit. */
+const WORKFLOW_INPUTS = Object.freeze({ "$.inputs": "the workflow's inputs, by the names it gives them", "$.batch[].inputs": "the workflow's inputs, of each run" });
 
 /**
  * Every tool a person may run through the gateway. In it: a tool that makes
@@ -77,10 +86,10 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_render_cut: { kind: "video", why: "renders the unit's cut" },
   pva_rig_shot: { kind: "video", why: "films a rigged character" },
   pva_stage_shot: { kind: "video", why: "films characters on a set" },
-  pva_comfyui_run: { kind: "video", why: "runs a ComfyUI workflow: a picture, a clip, speech or music" },
+  pva_comfyui_run: { kind: "video", why: "runs a ComfyUI workflow: a picture, a clip, speech or music", opaque: WORKFLOW_INPUTS },
 
   // Voice
-  pva_synthesize_speech: { kind: "voice", why: "speaks a text" },
+  pva_synthesize_speech: { kind: "voice", why: "speaks a text", opaque: { "$.voiceSettings": "sent to ElevenLabs as the voice's settings" } },
   pva_clean_voice: { kind: "voice", why: "separates a voice from what is behind it" },
 
   // Sound and music
@@ -92,7 +101,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_generate_model: { kind: "model3d", why: "makes a 3D model from a picture" },
   pva_rig_model: { kind: "model3d", why: "gives a model a skeleton" },
   pva_rig_sheet: { kind: "model3d", why: "renders a rig in known poses" },
-  pva_retarget_clip: { kind: "model3d", why: "carries a motion to a rig" },
+  pva_retarget_clip: { kind: "model3d", why: "carries a motion to a rig", opaque: { "$.map": "names of bones, looked up in the clip and the rig" } },
   pva_generate_motion: { kind: "model3d", why: "makes a motion for a rig" },
   pva_make_face: { kind: "model3d", why: "gives a rig a face that speaks" },
   pva_blender_render: { kind: "video", why: "renders a Blender scene, a still or a clip" },
@@ -101,7 +110,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_location_mesh: { kind: "model3d", why: "makes the mesh of a location's set" },
 
   // Files made from files
-  pva_edit_audio: { kind: "edit", why: "cuts, layers and mixes sound" },
+  pva_edit_audio: { kind: "edit", why: "cuts, layers and mixes sound", opaque: { "$.recipe": "the edit's own document: the folder it works in is found from the unit before it is read" } },
 
   // Free material: found, brought in with its licence, logged
   pva_search_media: { kind: "read", readOnly: true, why: "what an archive has, for pva_fetch_media" },
@@ -155,6 +164,8 @@ export interface OperatorTool {
   readOnly: boolean;
   /** It works on a series' episode and never on a film's unit. */
   episodeOnly: boolean;
+  /** The places its schema leaves open that it hands on as data: any name may be there. */
+  opaque: readonly string[];
 }
 
 /** The unit a run is for, by its three positions (`_` for a film's level itself), and whether it is a film's. */
@@ -205,28 +216,28 @@ interface Stray {
  * What `value` holds that the tool's schema does not name, at every depth of
  * its objects, its lists and its unions: a schema that is not closed lets it
  * through, and a tool may work with what it is given (it spreads a list's item
- * over the unit, and works in another). What the schema leaves open on purpose
- * (a recipe, a workflow's inputs) is the tool's to read, but a unit's name in
- * it is said all the same.
+ * over the unit, and works in another). A unit's name is said even where the
+ * schema is open, except in the places `opaque` lists, which the tool hands on
+ * as data (a recipe, a workflow's inputs).
  */
-function strays(schema: unknown, value: unknown, path: string): Stray[] {
-  if (!value || typeof value !== "object") return [];
+function strays(schema: unknown, value: unknown, path: string, opaque: readonly string[]): Stray[] {
+  if (!value || typeof value !== "object" || opaque.includes(path.replace(/\[\d+\]/g, "[]"))) return [];
   const node = (schema && typeof schema === "object" ? schema : {}) as Record<string, unknown>;
   const branches = (node.anyOf ?? node.oneOf) as unknown[] | undefined;
   if (branches) {
     // The branches it holds under; one that names all it has is the one meant.
-    const found = branches.filter((branch) => Value.Check(branch as never, value)).map((branch) => strays(branch, value, path));
-    return found.length === 0 ? strays({}, value, path) : found.reduce((least, each) => (each.length < least.length ? each : least));
+    const found = branches.filter((branch) => Value.Check(branch as never, value)).map((branch) => strays(branch, value, path, opaque));
+    return found.length === 0 ? strays({}, value, path, opaque) : found.reduce((least, each) => (each.length < least.length ? each : least));
   }
-  if (Array.isArray(value)) return value.flatMap((item, index) => strays(node.items, item, `${path}[${index}]`));
+  if (Array.isArray(value)) return value.flatMap((item, index) => strays(node.items, item, `${path}[${index}]`, opaque));
   const parts = [node, ...((node.allOf as Record<string, unknown>[] | undefined) ?? [])];
   const named: Record<string, unknown> = Object.assign({}, ...parts.map((part) => part.properties ?? {}));
   const rest = parts.map((part) => part.additionalProperties ?? Object.values((part.patternProperties ?? {}) as object)[0]).find((open) => open !== undefined && open !== false);
   const open = rest !== undefined || !parts.some((part) => part.properties);
   return Object.entries(value).flatMap(([name, item]) => {
     const at = `${path}.${name}`;
-    if (has(named, name)) return strays(named[name], item, at);
-    return !open || UNIT_NAMES.has(name) ? [{ path: at, name }] : strays(rest === true ? {} : rest, item, at);
+    if (has(named, name)) return strays(named[name], item, at, opaque);
+    return !open || UNIT_NAMES.has(name) ? [{ path: at, name }] : strays(rest === true ? {} : rest, item, at, opaque);
   });
 }
 
@@ -237,7 +248,7 @@ function strays(schema: unknown, value: unknown, path: string): Stray[] {
  * parameter the tool does not have, at any depth, is refused rather than
  * dropped, since a tool may spend.
  */
-export function prepareParams(tool: Pick<OperatorTool, "name" | "parameters"> & { episodeOnly?: boolean }, unit: RunUnit, sent: Record<string, unknown>): PreparedParams {
+export function prepareParams(tool: Pick<OperatorTool, "name" | "parameters"> & { episodeOnly?: boolean; opaque?: readonly string[] }, unit: RunUnit, sent: Record<string, unknown>): PreparedParams {
   const properties = (tool.parameters.properties ?? {}) as Record<string, unknown>;
   const key = `${unit.channel}/${unit.series}/${unit.episode}`;
   const names = unitNames(unit);
@@ -270,7 +281,7 @@ export function prepareParams(tool: Pick<OperatorTool, "name" | "parameters"> & 
   }
   if (others.length > 0) return refused("unit", others);
 
-  const found = strays({ ...tool.parameters, properties }, params, "$");
+  const found = strays({ ...tool.parameters, properties }, params, "$", tool.opaque ?? []);
   const elsewhere = found.filter(({ name }) => UNIT_NAMES.has(name));
   if (elsewhere.length > 0) return refused("unit", elsewhere.map(({ path }) => ({ path, message: `names a unit below the top: the run is of ${key}, which the address names` })));
   const problems: ParamProblem[] = found.map(({ path }) => ({ path, message: `is not a parameter of ${tool.name}` }));
@@ -384,7 +395,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
   }
 
   const tools = new Map<string, OperatorTool>();
-  for (const [name, { kind, readOnly, episodeOnly }] of Object.entries(OPERATOR_TOOLS)) {
+  for (const [name, { kind, readOnly, episodeOnly, opaque }] of Object.entries(OPERATOR_TOOLS)) {
     const tool = host.tools.get(name);
     if (!tool) continue;
     tools.set(name, {
@@ -396,6 +407,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
       kind,
       readOnly: readOnly === true,
       episodeOnly: episodeOnly === true,
+      opaque: Object.keys(opaque ?? {}),
     });
   }
 
