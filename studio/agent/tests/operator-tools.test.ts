@@ -5,11 +5,11 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { reserveSpend } from "@studio/contracts/src/budget.mjs";
-import { createFilm } from "@studio/film";
+import { createFilm, createScene, createShot, editCut, unitOf } from "@studio/film";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import * as door from "../mcp/operator.mjs";
 import { createToolHost, runHostedTool, type HostedTool } from "../mcp/host.js";
@@ -116,6 +116,50 @@ describe("a stop of what has several parts", () => {
       expect(text).not.toContain("could not be made");
     } finally {
       rmSync(camera, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it.skipIf(!hasFfmpeg)("ends a render stopped as it probes what its cut reads as stopped, and one that breaks for another reason as failed", async () => {
+    createFilm(library, { slug: "neap", title: "Neap" });
+    createScene(library, { film: "neap", slug: "010-pier", title: "Pier" });
+    const bin = mkdtempSync(join(tmpdir(), "pva-operator-bin-"));
+    const path = process.env.PATH;
+    try {
+      const media = join(library, "neap/footage/media");
+      mkdirSync(media, { recursive: true });
+      execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=1", join(media, "good.mp4")]);
+      writeFileSync(join(media, "bad.mp4"), "no picture at all");
+      const shot = (slug: string, file: string) => {
+        createShot(library, { film: "neap", scene: "010-pier", slug, title: slug, source: "footage", durationSeconds: 1 });
+        editCut(library, unitOf("neap", "010-pier", slug), [{ op: "add-clip", track: "v1", clip: { id: "a", source: { project: `footage/media/${file}` }, duration: 24 } }]);
+      };
+      shot("010-good", "good.mp4");
+      shot("020-bad", "bad.mp4");
+      const render = (slug: string, signal: AbortSignal) => tools.run("pva_render_cut", { film: "neap", scene: "010-pier", shot: slug }, {
+        signal, context: { origin: "human", actor: "human", correlationId: "run_1" }, onUpdate: () => {},
+      });
+
+      // Asked before the probe starts.
+      expect(await render("010-good", AbortSignal.abort())).toMatchObject({ isError: true, stopped: true, details: { code: "PROCESS_CANCELLED" } });
+
+      // Asked while it runs: an ffprobe that says it started, and never ends.
+      const started = join(bin, "started");
+      writeFileSync(join(bin, "ffprobe"), `#!/bin/sh\n: > '${started}'\nexec sleep 60\n`, { mode: 0o755 });
+      process.env.PATH = `${bin}:${path}`;
+      const controller = new AbortController();
+      const watch = setInterval(() => { if (existsSync(started)) controller.abort(); }, 2);
+      const midway = await render("010-good", controller.signal).finally(() => clearInterval(watch));
+      process.env.PATH = path;
+      expect(midway).toMatchObject({ isError: true, stopped: true, details: { code: "PROCESS_CANCELLED" } });
+
+      // A file that is no picture is that, and nothing of a stop.
+      expect(await render("020-bad", new AbortController().signal)).toMatchObject({ isError: true, stopped: false, details: { code: "invalid-cut" } });
+      // After a stop was asked too: what the cut reads is not there, whatever was asked.
+      rmSync(join(media, "good.mp4"));
+      expect(await render("010-good", AbortSignal.abort())).toMatchObject({ isError: true, stopped: false });
+    } finally {
+      process.env.PATH = path;
+      rmSync(bin, { recursive: true, force: true });
     }
   }, 60_000);
 });

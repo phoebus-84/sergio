@@ -327,7 +327,7 @@ export interface OperatorRunOptions {
 export type OperatorResult = HostedToolResult & { isError: boolean; stopped: boolean };
 
 /** The codes the studio's packages give a stop, and Node's own. */
-const STOP_CODES = new Set(["cancelled", "aborted", "interrupted", "ABORT_ERR"]);
+const STOP_CODES = new Set(["cancelled", "PROCESS_CANCELLED", "aborted", "interrupted", "ABORT_ERR"]);
 /** The words they say it in, for the tools that keep only an error's words. */
 const STOP_WORDS = /\b(cancell?ed|aborted|interrupted|stopped)\b/i;
 

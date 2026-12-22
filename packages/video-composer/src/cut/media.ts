@@ -12,6 +12,7 @@ import * as path from "node:path";
 import { runProcess } from "../process-runner.js";
 import { fileIdentity } from "./identity.js";
 import type { MediaInfo } from "./types.js";
+import { ProcessCancelledError } from "../types.js";
 
 const STILL_CODECS = new Set([
   "png", "mjpeg", "jpeg", "jpegls", "jpeg2000", "jpegxl", "bmp", "gif", "webp", "tiff", "targa", "ppm", "pgm", "pam", "qoi", "avif", "heif",
@@ -51,6 +52,8 @@ export async function probeFile(file: string, tools: Tools = {}): Promise<MediaI
   const result = await runProcess(tools.ffprobePath ?? "ffprobe", [
     "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file,
   ], tools.signal ? { signal: tools.signal } : {});
+  // Ended by the stop, it said nothing of the file: the same error as a stop asked before it started.
+  if (result.exitCode !== 0 && result.cancelled) throw new ProcessCancelledError("aborted");
   if (result.exitCode !== 0) throw new MediaError(`${file} is not media FFmpeg can read: ${result.stderr.trim().split("\n").pop() ?? ""}`, "unreadable-media", file);
   let raw: { streams?: Record<string, unknown>[]; format?: Record<string, unknown> };
   try {
