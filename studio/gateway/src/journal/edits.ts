@@ -18,7 +18,7 @@
 import type { FastifyBaseLogger, FastifyRequest } from "fastify";
 import { appendJournalEvent, type JournalEventType } from "@studio/contracts/src/journal.mjs";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
-import type { CutChangedData, FileChangedData, ManifestChangedData, Origin } from "@studio/contracts/bindings/ts/journal-event.ts";
+import type { CutChangedData, FileChangedData, ManifestChangedData, Origin, ToolRunData } from "@studio/contracts/bindings/ts/journal-event.ts";
 import { join, relative, sep } from "node:path";
 import { unitFolder, type UnitRef } from "../agent/session-record.js";
 import { unitContaining } from "../events/production-watch.js";
@@ -60,7 +60,9 @@ export function unitOfLevel(root: string, level: FileLevel, params: { channel: s
 type EditLine =
   | { type: "cut-changed"; data: CutChangedData }
   | { type: "file-changed"; data: FileChangedData }
-  | { type: "manifest-changed"; data: ManifestChangedData };
+  | { type: "manifest-changed"; data: ManifestChangedData }
+  /** Not an edit: a tool the operator ran, once it ended (ADR-0085). */
+  | { type: "tool-run"; data: ToolRunData };
 
 /**
  * Append one line about an edit to the unit's journal. Resolves whether it

@@ -91,7 +91,12 @@ pi -e /path/to/sergio/studio/agent
 ### Tools the agent can call
 
 Every tool the studio registers, by group. A tool's own description is the
-authority on its parameters.
+authority on its parameters. Those that make or transform a media file in a
+unit, and the read-only ones that offer their choices, the operator can run
+too, without the agent, through the gateway (`POST …/tool-runs`,
+[ADR-0085](adr/0085-the-gateway-runs-the-agents-tools-for-the-operator.md)):
+the list is `OPERATOR_TOOLS` in `studio/agent/mcp/operator-tools.ts`, and
+`studio/gateway/docs/API.md` says how.
 
 - **Health:** `pva_version`, `pva_diagnostics`, `pva_config`, `pva_health`,
   `pva_rpc_health`, `pva_capability_status`.

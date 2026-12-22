@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, amended by [ADR-0058](0058-sergio-works-in-a-studio-folder): a plugin or a studio folder starts the server, not the repository's `.mcp.json`. Implemented:
+Accepted, amended by [ADR-0058](0058-sergio-works-in-a-studio-folder): a plugin or a studio folder starts the server, not the repository's `.mcp.json`; and by [ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator): the gateway is one more host of the tools, for the operator. Implemented:
 - `studio/agent/mcp/`: a Pi-shaped host and an MCP stdio server around the
   unchanged extension;
 - `studio/agent/claude/`: Claude Code's hooks and status line;

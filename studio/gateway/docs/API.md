@@ -259,7 +259,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | Channel | Types |
 |---|---|
 | `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel or a series made through the gateway, #299) |
-| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `tool-run.started`, `tool-run.progress`, `tool-run.completed`, `tool-run.failed` (a tool the operator runs, ADR-0085); `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"`, `"claude"` or `"codex"`); with Pi, `state-changed`; with Claude, `session-ready` |
 | `adapter` | `pi-stderr` (a line Pi or Codex wrote on stderr, or what the gateway says of them there: a dialog of an extension's it refused, an extension's notice or error, a request of Codex's that asks a person something (an approval, an elicitation) it refused, Codex's warnings and errors, a line over its 16 MiB bound it did not read) |
@@ -1245,6 +1245,69 @@ generated again.
 A unit's session page (below) names the same `choice`, `defaultModel` and
 `takesHold` in its `agent`, and its live `session.runs` what that session
 runs.
+
+### A tool the operator runs (authenticated)
+
+From a client the operator does what the agent does, by the same tools: the
+gateway calls, in its own process, the `execute` the agent calls (ADR-0085).
+Every answer, the body and the refusal have a schema in `@studio/contracts`,
+`tool-runs.schema.json`, held with `validateToolRuns`. `{unit}` is
+`/api/channels/:channel/series/:series/episodes/:episode`: an episode, or a
+film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/tools` | — | `200 RunnableTools`: `{ tools: [{ name, label, description, parameters, kind, readOnly }] }` |
+| `POST {unit}/tool-runs` (operator only) | `ToolRunRequest`: `{ tool, params? }` | `202 ToolRun`, started; `200 ToolRun`, ended, for a `readOnly` tool |
+| `GET {unit}/tool-runs` | — | `200 ToolRuns`: `{ runs }`, latest first |
+| `GET {unit}/tool-runs/:run` | — | `200 ToolRun` |
+| `DELETE {unit}/tool-runs/:run` (operator only) | — | `202 ToolRun`, asked to stop |
+
+- **Which tools.** Those that make or transform a media file in one unit, and
+  the read-only ones that offer their choices (voices, workflows, what is
+  ready, styles, the budget…): one list, with why each is in it, in
+  `studio/agent/mcp/operator-tools.ts`. `kind` is `image`, `video`, `voice`,
+  `music`, `sound`, `model3d`, `edit` or `read`; `parameters` is the tool's own
+  JSON Schema. The first request that needs the tools loads them, which takes
+  some seconds.
+- **The unit is the address's.** The parameters that name it (`channel`,
+  `series`, `episode`; `film`, `scene`, `shot`; `project`) are filled from it:
+  a form leaves them out, and `source` with them. Sent, they must name the
+  same unit. A film's tool is run on a film's unit, and one that works on the
+  film itself (a location's set) at `<film>/_/_`. The rest is held to the
+  tool's schema, and a parameter it does not have is refused, not dropped.
+- **A run**: `{ id, unit, tool, kind, readOnly, origin, params, state,
+  startedAt, endedAt, cancelRequestedAt, updates, updatesDropped, result,
+  error }`. `params` as sent; `updates` what the tool said so far (the latest
+  500); `result` its `content` and `details` as it gave them; `error` why it
+  did not complete. A path of the library in what a tool says is from the
+  library's top.
+- **Its end.** `completed`, `failed` or `cancelled`. A `DELETE` tells the tool
+  by its signal, and the run is `running` until the tool has stopped: it is
+  `cancelled` when it stopped with no result, `completed` when it gave its
+  result all the same.
+- **On the event stream**, channel `pipeline`: `tool-run.started`,
+  `tool-run.progress` (at most four a second), then `tool-run.completed` or
+  `tool-run.failed` (`state` `failed` or `cancelled`). None carries the
+  parameters or the result: read the run.
+- **In the journal.** Each run that ends, a read-only one's too, appends one
+  `tool-run` line to its unit's journal: `tool`, `origin`, `outcome`,
+  `correlationId` (the run's id), `params` as sent, `error` when it did not
+  complete. It has no `undo`. What the tool spends is on the unit's ledger with
+  the actor `human`.
+- **In memory.** The gateway holds the runs, and the latest 200 that ended; a
+  restart forgets them.
+- **Refused** (`ToolRunRefusal`): `403 OPERATOR_REQUIRED` with the gateway's
+  token, which the agent holds; `404 UNIT_NOT_FOUND`; `400 BAD_REQUEST`;
+  `404 TOOL_NOT_RUNNABLE` for a tool `GET /api/tools` does not list;
+  `400 UNIT_MISMATCH` and `400 BAD_PARAMS`, with `details.problems`;
+  `409 TOOL_RUNNING` while the same tool runs on the unit, `details.run` its
+  id, `retryable`; `404 RUN_NOT_FOUND`; `409 RUN_ENDED` for a stop;
+  `503 TOOLS_UNAVAILABLE` when the tools could not be loaded (the log says
+  why); `503 GATEWAY_NOT_READY` while the gateway stops.
+
+What is not checked: whether the agent works on the same unit, a claim, a
+lease or a stage. The tools check none when the agent calls them.
 
 ## Error Responses
 
