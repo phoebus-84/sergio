@@ -514,6 +514,15 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
       expect((await run("pva_find_by_meaning", { ...asking, episode: "earlier", description: "verde", limit: 1 })).details.hits[0].media.workspace).toBe(`${EPISODES}/earlier`);
     });
 
+    it("does not take for its own what an episode whose name starts as its own holds", async () => {
+      cpSync(join(root, "sample", EPISODES, "earlier"), join(root, "sample", EPISODES, "today-again"), { recursive: true });
+      rmSync(join(root, "sample", EPISODES, "earlier"), { recursive: true });
+      const run = toolsWith(() => new FakeEmbedder());
+      expect((await run("pva_index_media_meaning", asking)).details).toMatchObject({ items: 3, inUnit: 1 });
+      const { hits } = (await run("pva_find_by_meaning", { ...asking, description: "red" })).details;
+      expect(hits.map(({ media }: any) => [media.title, media.inUnit]).sort()).toEqual([["The leaf", false], ["The rose", false], ["The sky", true]]);
+    });
+
     it("admits for an episode what its series admits, not what its channel does", async () => {
       const run = toolsWith(() => new FakeEmbedder());
       await run("pva_index_media_meaning", asking);
