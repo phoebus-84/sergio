@@ -1285,6 +1285,15 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   Any name may be in what a tool hands on as data: `pva_comfyui_run`'s
   `inputs` (each `batch` run's too), `pva_edit_audio`'s `recipe`,
   `pva_synthesize_speech`'s `voiceSettings`, `pva_retarget_clip`'s `map`.
+- **What it would cost, first.** `pva_estimate_cost` (`{ tool, params? }`)
+  only reads, and answers at once with a `CostEstimate` in
+  `result.details`. Its `params` are the other tool's, held as that tool's
+  run would be: the unit is filled in from the address, and another unit or a
+  parameter that tool does not have is refused (`$.params.episode`). What is
+  missing is let through, and a value the tool would not take is the answer
+  `would-be-refused`. `tool` is one `GET /api/tools` lists; any other is
+  `400 BAD_PARAMS` at `$.tool`. It reserves nothing: the unit's journal gets
+  the run's own `tool-run` line and no other.
 - **A run**: `{ id, unit, tool, kind, readOnly, origin, params, state,
   startedAt, endedAt, cancelRequestedAt, updates, updatesDropped, cut,
   result, error }`. `params` as sent; `updates` what the tool said so far (the latest

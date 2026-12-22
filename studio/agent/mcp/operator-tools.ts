@@ -33,6 +33,8 @@ export interface AllowedTool {
    * there is anyone's, `scene` included. Read in its `execute`, with why.
    */
   opaque?: Readonly<Record<string, string>>;
+  /** It is asked about another call: its `tool` names a tool of this list, and its `params` are that tool's, for the same unit. */
+  asksOfAnother?: true;
   /** Why a person may run it. */
   why: string;
 }
@@ -140,6 +142,8 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_capability_status: { kind: "read", readOnly: true, why: "which of the tools can work on this machine" },
   pva_blender_probe: { kind: "read", readOnly: true, why: "whether Blender can be used" },
   pva_styles: { kind: "read", readOnly: true, why: "the style templates there are" },
+  // Of a tool a person runs, and of no other: a price of what they cannot run is no use, and nothing here says how that tool is held to the unit.
+  pva_estimate_cost: { kind: "read", readOnly: true, asksOfAnother: true, why: "what a call would cost, before it is made: it reads settings, and a sound's length, and reserves nothing" },
   pva_budget_status: { kind: "read", readOnly: true, why: "what is left to spend, before a paid tool" },
   pva_music: { kind: "read", readOnly: true, why: "the pieces of music and their renders" },
   pva_stock_clips: { kind: "read", readOnly: true, why: "the motions a new rig can carry" },
@@ -173,6 +177,8 @@ export interface OperatorTool {
   episodeOnly: boolean;
   /** The places its schema leaves open that it hands on as data: any name may be there. */
   opaque: readonly string[];
+  /** Its `tool` and `params` are another tool's call, held as that call would be. */
+  asksOfAnother: boolean;
 }
 
 /** The unit a run is for, by its three positions (`_` for a film's level itself), and whether it is a film's. */
@@ -248,14 +254,38 @@ function strays(schema: unknown, value: unknown, path: string, opaque: readonly 
   });
 }
 
+/** A tool as far as its parameters are held by it. */
+export type HeldTool = Pick<OperatorTool, "name" | "parameters"> & Partial<Pick<OperatorTool, "episodeOnly" | "opaque" | "asksOfAnother">>;
+
 /**
  * What the tool is called with, from what a person sent: the parameters that
  * name the unit are filled from `unit`, and refused when they name another,
  * at the top or below it; the rest is held to the tool's schema, and a
  * parameter the tool does not have, at any depth, is refused rather than
  * dropped, since a tool may spend.
+ *
+ * A tool that asks of another's call (`asksOfAnother`) has that call held the
+ * same way, so that what is asked about is what would be run: the unit filled
+ * in and no other named, no parameter the other tool does not have. `toolOf`
+ * finds the other tool among those a person runs. What is missing there, or
+ * has a value it would not take, is the answer's to say.
  */
-export function prepareParams(tool: Pick<OperatorTool, "name" | "parameters"> & { episodeOnly?: boolean; opaque?: readonly string[] }, unit: RunUnit, sent: Record<string, unknown>): PreparedParams {
+export function prepareParams(tool: HeldTool, unit: RunUnit, sent: Record<string, unknown>, toolOf: (name: string) => HeldTool | null = () => null): PreparedParams {
+  const own = held(tool, unit, sent, { values: true });
+  if (!own.ok || !tool.asksOfAnother) return own;
+  const { params } = own;
+
+  const other = toolOf(params.tool as string);
+  if (!other || other.asksOfAnother) {
+    return { ok: false, reason: "params", problems: [{ path: "$.tool", message: `names no tool ${tool.name} is asked about here: it is one of those a person runs, which GET /api/tools lists` }] };
+  }
+  const asked = held(other, unit, (params.params ?? {}) as Record<string, unknown>, { values: false });
+  if (!asked.ok) return { ...asked, problems: asked.problems.map(({ path, message }) => ({ path: `$.params${path.slice(1)}`, message })) };
+  return { ok: true, params: { ...params, params: asked.params } };
+}
+
+/** The parameters with the unit's names filled in, refused where they name another unit or what the tool does not have; and, with `values`, where they lack or have what its schema does not take. */
+function held(tool: HeldTool, unit: RunUnit, sent: Record<string, unknown>, { values }: { values: boolean }): PreparedParams {
   const properties = (tool.parameters.properties ?? {}) as Record<string, unknown>;
   const key = `${unit.channel}/${unit.series}/${unit.episode}`;
   const names = unitNames(unit);
@@ -288,11 +318,11 @@ export function prepareParams(tool: Pick<OperatorTool, "name" | "parameters"> & 
   }
   if (others.length > 0) return refused("unit", others);
 
-  const found = strays({ ...tool.parameters, properties }, params, "$", tool.opaque ?? []);
+  const found = strays({ ...tool.parameters, properties }, params, "$", [...(tool.opaque ?? []), ...(tool.asksOfAnother ? ["$.params"] : [])]);
   const elsewhere = found.filter(({ name }) => UNIT_NAMES.has(name));
   if (elsewhere.length > 0) return refused("unit", elsewhere.map(({ path }) => ({ path, message: `names a unit below the top: the run is of ${key}, which the address names` })));
   const problems: ParamProblem[] = found.map(({ path }) => ({ path, message: `is not a parameter of ${tool.name}` }));
-  for (const error of Value.Errors(tool.parameters as never, params)) {
+  for (const error of values ? Value.Errors(tool.parameters as never, params) : []) {
     const missing = (error.params as { requiredProperties?: string[] } | undefined)?.requiredProperties;
     const path = `$${error.instancePath.replace(/\/(\d+)(?=\/|$)/g, "[$1]").replace(/\//g, ".")}`;
     if (missing) problems.push(...missing.map((name) => ({ path: `${path}.${name}`, message: "is required" })));
@@ -402,7 +432,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
   }
 
   const tools = new Map<string, OperatorTool>();
-  for (const [name, { kind, readOnly, episodeOnly, opaque }] of Object.entries(OPERATOR_TOOLS)) {
+  for (const [name, { kind, readOnly, episodeOnly, opaque, asksOfAnother }] of Object.entries(OPERATOR_TOOLS)) {
     const tool = host.tools.get(name);
     if (!tool) continue;
     tools.set(name, {
@@ -415,6 +445,7 @@ export async function openOperatorTools(options: OperatorToolsOptions): Promise<
       readOnly: readOnly === true,
       episodeOnly: episodeOnly === true,
       opaque: Object.keys(opaque ?? {}),
+      asksOfAnother: asksOfAnother === true,
     });
   }
 

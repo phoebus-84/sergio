@@ -62,6 +62,13 @@ the constant `pi`.
   run: `pva_comfyui_run`'s inputs, `pva_edit_audio`'s recipe, `pva_synthesize_speech`'s voice
   settings and `pva_retarget_clip`'s bones. A tool made for a series' episode is refused on a film's unit in a
   sentence; settings asked of a series are, on the film itself, the film's.
+- **A cost is asked of a call as it would be run.** `pva_estimate_cost` (ADR-0086) takes
+  another tool's name and parameters. It reads the unit's settings and may measure a sound of
+  it, so those parameters are not let through as data: they are held by the other tool, the
+  unit filled in and no other named. What is missing or has a wrong value is left to the
+  answer, since a price is asked before the prompt is written. Asked of a tool that is not on
+  the list, it is refused: a person cannot make that call, and only the list says how a tool
+  is held to its unit.
 - **A run is followed as a render is**: `202`, events on the stream, a `DELETE` that aborts
   the signal, state in memory. A restart forgets runs, and the oldest ended ones go past 200.
   A run is held up to a size, and says in `cut` what was shortened or left out.

@@ -80,7 +80,7 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
   }, async (_request, reply) => {
     const tools = await toolsFor(reply);
     if (!tools) return reply;
-    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly: _episodeOnly, opaque: _opaque, ...tool }) => tool) };
+    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly: _episodeOnly, opaque: _opaque, asksOfAnother: _asksOfAnother, ...tool }) => tool) };
     return answer;
   });
 
@@ -103,7 +103,7 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
     if (!tool) return refuse(reply, 404, "TOOL_NOT_RUNNABLE", `${name} is not a tool a person runs through the gateway: GET /api/tools lists them.`);
 
     const { prepareParams } = await import("@studio/agent/mcp/operator.mjs");
-    const prepared = prepareParams(tool, { ...ref, film: projectKind(root, ref.channel) === "film" }, sent);
+    const prepared = prepareParams(tool, { ...ref, film: projectKind(root, ref.channel) === "film" }, sent, (other) => tools.get(other));
     if (!prepared.ok) {
       const said = prepared.problems.map((problem) => `${problem.path} ${problem.message}`).join("; ");
       return prepared.reason === "unit"

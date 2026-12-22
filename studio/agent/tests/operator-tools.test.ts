@@ -212,7 +212,7 @@ describe("what a tool is called with", () => {
       if (node.properties) return Object.entries(node.properties).flatMap(([name, each]) => openPlaces(each, `${path}.${name}`));
       return node.type === "object" || !(node.type || "const" in node || node.enum) ? [path] : [];
     };
-    for (const t of tools.list()) expect([t.name, [...t.opaque].sort()]).toEqual([t.name, openPlaces(t.parameters, "$").sort()]);
+    for (const t of tools.list()) expect([t.name, [...t.opaque, ...(t.asksOfAnother ? ["$.params"] : [])].sort()]).toEqual([t.name, openPlaces(t.parameters, "$").sort()]);
   });
 
   it("refuses another unit named below the top, in what the schema names, in a union and in what it leaves open", () => {
