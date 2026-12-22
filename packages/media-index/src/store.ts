@@ -14,6 +14,10 @@
 // live ones are copied into the next generation, the same way.
 //
 // The vectors are never read whole: a question reads the slots it needs.
+//
+// A row's line carries the CRC-32 of its text, and a row that of each of its
+// vectors: bytes that changed since they were written are damage, never
+// another item's picture. It costs about a microsecond a vector read.
 // ---------------------------------------------------------------------------
 
 import { randomUUID } from "node:crypto";
@@ -22,9 +26,10 @@ import { open, type FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { crc32 } from "node:zlib";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
 
-const FORMAT = 1;
+const FORMAT = 2;
 const HEAD = "index.json";
 const LOCK = "writer.lock";
 const FLOAT = 4;
@@ -53,6 +58,8 @@ export interface Row {
   at: (number | null)[];
   /** Where its vectors start. */
   slot: number;
+  /** The CRC-32 of each vector's bytes. */
+  sums: number[];
 }
 
 export interface Change {
@@ -64,6 +71,7 @@ export interface Change {
 
 const rowsFile = (dir: string, generation: number): string => join(dir, `rows.${generation}.jsonl`);
 const vectorsFile = (dir: string, generation: number): string => join(dir, `vectors.${generation}.f32`);
+const damaged = (): MediaIndexError => new MediaIndexError("the index on disk is not whole: build it again", "damaged");
 const isMissing = (error: unknown): boolean => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
 function readHead(dir: string): Head | null {
@@ -87,15 +95,15 @@ function readHead(dir: string): Head | null {
 }
 
 function readRows(dir: string, head: Head): Map<string, Row> {
-  const damaged = (): MediaIndexError => new MediaIndexError("the index on disk is not whole: build it again", "damaged");
   const bytes = readFileSync(rowsFile(dir, head.generation));
   if (bytes.length < head.rowsBytes || statSync(vectorsFile(dir, head.generation)).size < head.slots * head.dimension * FLOAT) throw damaged();
   const rows = new Map<string, Row>();
   for (const line of bytes.toString("utf-8", 0, head.rowsBytes).split("\n")) {
     if (!line) continue;
     let change: Row | { drop: string };
+    if (line.slice(0, 9) !== `${sumOf(line.slice(9))} `) throw damaged();
     try {
-      change = JSON.parse(line) as Row | { drop: string };
+      change = JSON.parse(line.slice(9)) as Row | { drop: string };
     } catch {
       throw damaged();
     }
@@ -103,7 +111,8 @@ function readRows(dir: string, head: Head): Map<string, Row> {
       rows.delete(change.drop);
       continue;
     }
-    if (!Array.isArray(change.at) || change.slot + change.at.length > head.slots) throw damaged();
+    if (!Array.isArray(change.at) || !Array.isArray(change.sums) || change.sums.length !== change.at.length ||
+      !Number.isSafeInteger(change.slot) || change.slot < 0 || change.slot + change.at.length > head.slots) throw damaged();
     rows.set(change.id, change);
   }
   return rows;
@@ -137,9 +146,15 @@ function writeAt(file: string, offset: number, chunks: Iterable<Uint8Array>): nu
 }
 
 const bytesOf = (vector: Float32Array): Uint8Array => new Uint8Array(vector.buffer, vector.byteOffset, vector.byteLength);
-const lineOf = (change: Row | { drop: string }): string => `${JSON.stringify(change)}\n`;
+const sumOf = (text: string): string => crc32(text).toString(16).padStart(8, "0");
+const lineOf = (change: Row | { drop: string }): string => {
+  const text = JSON.stringify(change);
+  return `${sumOf(text)} ${text}\n`;
+};
 
 export class Store {
+  private summed: { of: ReadonlyMap<string, Row>; by: Map<number, number> } | undefined;
+
   private constructor(readonly dir: string, private head: Head, private held: Map<string, Row>) {}
 
   /** The index of this model in `dir`, empty when there is none. */
@@ -157,14 +172,14 @@ export class Store {
         return new Store(dir, head, readRows(dir, head));
       } catch (error) {
         if (!isMissing(error)) throw error;
-        if (attempt >= 3) throw new MediaIndexError("the index on disk is not whole: build it again", "damaged");
+        if (attempt >= 3) throw damaged();
       }
     }
   }
 
   /** Delete an index and nothing else that may be in its folder. */
   static async remove(dir: string): Promise<void> {
-    if (!existsSync(dir)) return;
+    if (!statSync(dir, { throwIfNoEntry: false })) return;
     await locked(dir, async () => {
       rmSync(join(dir, HEAD), { force: true });
       sweep(dir, null);
@@ -201,7 +216,7 @@ export class Store {
         lines.push(lineOf(next));
       }
       for (const { vectors: own, ...item } of change.put ?? []) {
-        const row: Row = { ...item, slot: slots };
+        const row: Row = { ...item, slot: slots, sums: own.map((vector) => crc32(bytesOf(vector))) };
         rows.set(item.id, row);
         lines.push(lineOf(row));
         vectors.push(...own);
@@ -266,6 +281,7 @@ export class Store {
   async scan(slots: readonly number[], visit: (block: Float32Array, positions: readonly number[], from: number) => void, signal?: AbortSignal): Promise<void> {
     if (slots.length === 0) return;
     const { dimension } = this;
+    const sums = this.sums();
     let file: FileHandle;
     try {
       file = await open(vectorsFile(this.dir, this.head.generation), "r");
@@ -285,8 +301,12 @@ export class Store {
         const bytes = new Uint8Array(buffer.buffer, 0, length);
         for (let done = 0; done < length;) {
           const { bytesRead } = await file.read(bytes, done, length - done, start * dimension * FLOAT + done);
-          if (bytesRead === 0) throw new MediaIndexError("the index on disk is not whole: build it again", "damaged");
+          if (bytesRead === 0) throw damaged();
           done += bytesRead;
+        }
+        for (let k = from; k < to; k++) {
+          const at = (slots[k]! - start) * dimension * FLOAT;
+          if (crc32(bytes.subarray(at, at + dimension * FLOAT)) !== sums.get(slots[k]!)) throw damaged();
         }
         visit(buffer, slots.slice(from, to).map((slot) => (slot - start) * dimension), from);
         from = to;
@@ -294,6 +314,16 @@ export class Store {
     } finally {
       await file.close();
     }
+  }
+
+  /** Each living slot's sum. */
+  private sums(): Map<number, number> {
+    if (this.summed?.of !== this.held) {
+      const by = new Map<number, number>();
+      for (const row of this.held.values()) row.sums.forEach((sum, k) => by.set(row.slot + k, sum));
+      this.summed = { of: this.held, by };
+    }
+    return this.summed.by;
   }
 
   /** Copies of the vectors of `slots`, in the order asked. */

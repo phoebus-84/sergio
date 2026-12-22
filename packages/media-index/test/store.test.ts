@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, readFileSync, readdirSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, copyFileSync, openSync, readFileSync, readdirSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MediaIndex } from "../src/media-index.js";
@@ -140,5 +140,37 @@ describe("an index that cannot be trusted", () => {
     await damaged((dir) => truncateSync(join(dir, "vectors.1.f32"), 20));
     await damaged((dir) => truncateSync(join(dir, "rows.1.jsonl"), 20));
     await damaged((dir) => writeFileSync(join(dir, "index.json"), "{"));
+  });
+
+  it("never answers from bytes that changed under it", async () => {
+    const three = async (): Promise<string> => {
+      const dir = scratch();
+      await indexOf([still("a", v(1, 0, 0)), still("b", v(0, 1, 0)), { id: "clip", stamp: "c", moments: [{ at: 1, vector: v(0, 0, 1) }, { at: 2, vector: v(0, 1, 1) }] }], dir);
+      return dir;
+    };
+    const rows = async (harm: (text: string) => string): Promise<void> => {
+      const dir = await three();
+      const file = join(dir, "rows.1.jsonl");
+      const text = readFileSync(file, "utf-8");
+      expect(harm(text)).not.toBe(text);
+      expect(harm(text)).toHaveLength(text.length);
+      writeFileSync(file, harm(text));
+      expect(() => open(dir)).toThrow(expect.objectContaining({ code: "damaged" }));
+    };
+    await rows((text) => text.replace('"slot":0', '"slot":1'));
+    await rows((text) => text.replace('"at":[1,2]', '"at":[1,9]'));
+    const vectors = async (offset: number, value: number): Promise<void> => {
+      const dir = await three();
+      const file = openSync(join(dir, "vectors.1.f32"), "r+");
+      writeSync(file, new Uint8Array(Float32Array.of(value).buffer), 0, 4, offset);
+      closeSync(file);
+      const index = open(dir);
+      for (const asked of [() => index.byDescription("sea"), () => index.like("clip"), () => index.mostDifferent(["a", "b", "clip"], 2)]) {
+        await expect(asked()).rejects.toMatchObject({ code: "damaged" });
+      }
+    };
+    await vectors(0, Number.NaN);
+    await vectors(4, 0.25);
+    await vectors(12, Number.POSITIVE_INFINITY);
   });
 });
