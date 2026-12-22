@@ -40,6 +40,9 @@ export const READ_ONLY_TOOLS = [
   "pva_sources",
   "pva_check_provenance",
   "pva_probe_media",
+  "pva_find_by_meaning",
+  "pva_find_similar_media",
+  "pva_pick_different_media",
   "pva_voices",
   "pva_comfyui_workflows",
   // Writes a draft in <library>/.reports and posts nothing.

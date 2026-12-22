@@ -11,6 +11,8 @@
 //   sergio mcp             the studio's tools over MCP on stdio
 //   sergio machines …      the operator's rented machines: leases, leftovers,
 //                          prepared images (cli/machines.ts)
+//   sergio meaning …       the model media are found by meaning with: install
+//                          it, try it on a folder (cli/meaning.ts)
 //   sergio gateway <cfg>   the gateway, from a configuration file
 //   sergio hook <name>     a Claude Code hook: session-start, inbox
 //   sergio statusline      Claude Code's status line, from the server's status
@@ -36,6 +38,8 @@ const USAGE = `Usage:
   sergio mcp             serve the studio's tools over MCP on stdio
   sergio machines        list, stop and settle rented machines; build and delete
                          prepared images (sergio machines help says how)
+  sergio meaning         install the model that finds a film's media by what they
+                         show, and measure it (sergio meaning help says how)
   sergio gateway <config.json>
                          run the gateway (what the browser studio and other
                          clients talk to) from a configuration file that names
@@ -84,6 +88,13 @@ async function machines(args) {
   // written out before leaving: a provider's connection left open must not keep the command waiting
   await Promise.all([process.stdout, process.stderr].map((s) => new Promise((done) => s.write("", done))));
   process.exit(code);
+}
+
+/** `sergio meaning …`: about this machine's model, whatever the studio folder. Paths are from where it was typed. */
+async function meaning(args) {
+  await typescript();
+  const command = await import(pathToFileURL(join(AGENT, "cli", "meaning.ts")).href);
+  process.exitCode = await command.meaningCommand(args);
 }
 
 /**
@@ -217,6 +228,9 @@ switch (command) {
     break;
   case "machines":
     await machines(rest);
+    break;
+  case "meaning":
+    await meaning(rest);
     break;
   case "gateway":
     await gateway(rest);

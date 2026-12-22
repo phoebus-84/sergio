@@ -30,6 +30,7 @@ import { registerMusicTools } from "../src/music-tools.js";
 import { registerComfyUiWorkflowTools } from "../src/comfyui-workflows.js";
 import { registerLongExtendTools } from "../src/long-extend-tools.js";
 import { registerFilmTools } from "../src/film-tools.js";
+import { registerMeaningTools } from "../src/meaning-tools.js";
 import { registerCharacterTools } from "../src/character-tools.js";
 import { registerStyleTools } from "../src/style-tools.js";
 import { registerModelTools } from "../src/model-tools.js";
@@ -348,6 +349,7 @@ export default function (pi: ExtensionAPI): void {
   // --- Register film tools (ADR-0050) -----------------------------------
 
   registerFilmTools(studio);
+  registerMeaningTools(studio);
   registerCharacterTools(studio);
   registerStyleTools(studio);
   registerModelTools(studio);

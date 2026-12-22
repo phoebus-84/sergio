@@ -132,6 +132,10 @@ authority on its parameters.
   `pva_inspect_media`, `pva_assemble_cut`, `pva_edit_cut`, `pva_check_cut`,
   `pva_cut_frame`, `pva_cut_effects`, `pva_render_cut`. See
   [Making a film](#making-a-film).
+- **Media by meaning:** `pva_index_media_meaning`, `pva_find_by_meaning`,
+  `pva_find_similar_media`, `pva_pick_different_media`. They need a model
+  installed once with `sergio meaning install`. See
+  [Finding media by what they show](#finding-media-by-what-they-show).
 - **Characters:** `pva_characters`, `pva_create_character`,
   `pva_update_character`, `pva_cast`, `pva_make_face`, `pva_face_timeline`. See
   [Characters and casts](#characters-and-casts).
@@ -151,6 +155,32 @@ stand-ins a person hears as what they name, not recordings.
 A tool whose capability is not ready will fail rather than silently degrade.
 `bun run doctor` tells you which are ready; `pva_capability_status` tells the
 agent the same thing from inside a session.
+
+### Finding media by what they show
+
+A film's footage, and the pictures and videos it holds from archives, can be
+found by a description of what is in the picture, tagged or not, in Italian,
+English or another language
+([ADR-0087](adr/0087-a-films-media-are-found-by-what-they-show.md)). It runs on
+this machine: nothing is sent anywhere and nothing is paid.
+
+1. Install the model, once: `sergio meaning install` (about 700 MB, in
+   `~/.cache/sergio/models/`; `SERGIO_MODELS_DIR` for another place;
+   `--small` for about 400 MB, less exact). `sergio meaning` says whether it is
+   there.
+2. Try it on pictures of yours: `sergio meaning measure <folder>
+   --queries=<file>`, with a description a line in the file, prints the five
+   best pictures for each and the times taken.
+3. In a session, `pva_index_media_meaning` reads a film's media (about a fifth
+   of a second a picture on a CPU, a dozen pictures or more for a clip), and
+   again after more came in: only what is new or changed is read. The index is
+   in the film's `.cache/media-index/` and can be deleted at any time.
+4. `pva_find_by_meaning` answers a description with the nearest files, each
+   once, with the second of a clip that matches best;
+   `pva_find_similar_media` starts from one of them;
+   `pva_pick_different_media` keeps the most varied of a list.
+
+Without the model these four say so, and the searches by words work as ever.
 
 ### Your other machines
 
@@ -853,7 +883,9 @@ do by hand at any point:
   sound, stock and music into the film's `footage/`, each named by its
   content with a proxy a browser plays, a contact sheet, the instants its
   picture cuts and its loudness. `link: true` leaves large originals where
-  they are. `pva_footage` searches and annotates the log.
+  they are. `pva_footage` searches the log by its words and
+  annotates it; [by what a clip shows](#finding-media-by-what-they-show),
+  `pva_find_by_meaning`.
 - **Made material:** a shot's takes go under its `assets/`, made with the
   same image, video, Blender, graphics, terminal, voice and sound tools as
   an episode's, addressed to the shot.

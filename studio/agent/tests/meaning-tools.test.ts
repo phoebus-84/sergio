@@ -1,0 +1,335 @@
+// A film's media found by what they show (ADR-0087), through the tools, on a
+// scratch library. The embedder is a fake whose space is a picture's mean
+// colour and whose words are colours' names, and that counts what it reads.
+
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createArchive, licenceFromName, type ArchiveItem, type Provider } from "@av/archive-media";
+import { MediaIndexError, type Embedder } from "@av/media-index";
+import { MEANING_TOOLS, validateMeaningAnswer } from "@studio/contracts/src/media-meaning.mjs";
+import { fetchIntoWorkspace, reuseLocalMedia } from "@studio/episode";
+import { annotateFootage, createFilm, ingestFootage, readFootage } from "@studio/film";
+import { clipInstants, footageAllowed } from "../src/media-meaning.js";
+import { MODEL_MISSING, registerMeaningTools } from "../src/meaning-tools.js";
+
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
+
+const COLOURS: Record<string, number[]> = { red: [1, 0, 0], rosso: [1, 0, 0], green: [0, 1, 0], verde: [0, 1, 0], blue: [0, 0, 1], blu: [0, 0, 1], yellow: [1, 1, 0] };
+
+class FakeEmbedder implements Embedder {
+  read: string[] = [];
+  /** Called before each batch of pictures. */
+  before: () => void = () => undefined;
+  constructor(readonly model = "colours@1", readonly dimension = 3) {}
+  async pictures(files: readonly string[], options: { signal?: AbortSignal } = {}): Promise<Float32Array[]> {
+    this.before();
+    if (options.signal?.aborted) throw new MediaIndexError("cancelled", "cancelled");
+    this.read.push(...files);
+    return files.map((file) => {
+      const rgb = spawnSync("ffmpeg", ["-loglevel", "error", "-i", file, "-frames:v", "1", "-vf", "scale=1:1,format=rgb24", "-f", "rawvideo", "pipe:1"]).stdout;
+      if (rgb.length !== 3) throw new MediaIndexError(`${file} is not a picture FFmpeg can read`, "unreadable-picture");
+      return Float32Array.from({ length: this.dimension }, (_, k) => (rgb[k] ?? 0) + 1);
+    });
+  }
+  async text(texts: readonly string[]): Promise<Float32Array[]> {
+    return texts.map((text) => {
+      const out = new Float32Array(this.dimension);
+      for (const word of text.toLowerCase().split(/\s+/)) (COLOURS[word] ?? []).forEach((n, k) => { out[k]! += n; });
+      return out.some((n) => n > 0) ? out : out.fill(1);
+    });
+  }
+}
+
+function toolsWith(embedder?: () => Embedder) {
+  const registered = new Map<string, any>();
+  registerMeaningTools({ registerTool: (t: { name: string }) => registered.set(t.name, t) } as never, embedder ? { embedder } : {});
+  const run = async (name: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (u: any) => void) => {
+    const result = await registered.get(name)!.execute("call", params, signal, onUpdate);
+    // Whatever a tool answers is what its schema says.
+    const definition = result.isError ? "MeaningRefusal" : MEANING_TOOLS[name as keyof typeof MEANING_TOOLS];
+    expect(validateMeaningAnswer(definition, JSON.parse(JSON.stringify(result.details))), name).toEqual([]);
+    return { ...result, text: result.content[0].text as string };
+  };
+  return Object.assign(run, { registered });
+}
+
+let scratch: string;
+let template: string;
+let root: string;
+const previous = { library: process.env.AVG_LIBRARY_ROOT, models: process.env.SERGIO_MODELS_DIR };
+const film = (...parts: string[]) => join(root, "tide", ...parts);
+const colour = (file: string, name: string, size = "1600x900") => execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=${name}:s=${size}`, "-frames:v", "1", file]);
+
+/** A film with a clip that goes red, green, blue; a still; and three archive pictures, one of a licence the film does not take. */
+beforeAll(async () => {
+  scratch = mkdtempSync(join(tmpdir(), "meaning-tools-"));
+  template = join(scratch, "template");
+  if (!hasFfmpeg) return;
+  createFilm(template, { slug: "tide", title: "Tide" } as never);
+  const clip = join(scratch, "DSC 0001.mp4");
+  execFileSync("ffmpeg", ["-loglevel", "error", "-y", ...["red", "lime", "blue"].flatMap((c) => ["-f", "lavfi", "-i", `color=${c}:s=320x180:r=10:d=6`]),
+    "-filter_complex", "concat=n=3:v=1:a=0", "-pix_fmt", "yuv420p", clip]);
+  colour(join(scratch, "wall.png"), "yellow", "320x180");
+  await ingestFootage(template, "tide", clip, { scene: "010-shore" });
+  await ingestFootage(template, "tide", join(scratch, "wall.png"), { origin: "stock", tags: ["texture"] });
+  const items: Record<string, [string, string]> = { sky: ["blue", "CC0"], leaf: ["lime", "CC BY 4.0"], rose: ["red", "CC BY-NC 4.0"] };
+  const item = (id: string): ArchiveItem => ({
+    provider: "museum", id, mediaType: "image", title: `The ${id}`, landingUrl: `https://museum.example/${id}`, fileUrl: `https://files.example/${id}.png`,
+    width: 1600, height: 900, licence: licenceFromName(items[id]![1])!, attribution: `«The ${id}»`, raw: { id },
+  });
+  const provider: Provider = { id: "museum", label: "A Museum", mediaTypes: ["image"], search: async () => [], item: async (id) => item(id) };
+  const fake = (async (url: string) => new Response(new Uint8Array(readFileSync(join(scratch, url.split("/").pop()!))), { headers: { "content-type": "image/png" } })) as unknown as typeof fetch;
+  const archive = createArchive({ userAgent: "test", registry: [provider], fetch: fake, sleep: async () => undefined, minIntervalMs: 0 });
+  mkdirSync(join(template, "tide", "scenes", "010-shore", "shots", "010-sky"), { recursive: true });
+  for (const [id, [name]] of Object.entries(items)) {
+    colour(join(scratch, `${id}.png`), name);
+    await fetchIntoWorkspace(id === "sky" ? join(template, "tide", "scenes", "010-shore", "shots", "010-sky") : join(template, "tide"), {
+      archive, provider: "museum", id, name: id, policy: { allow: ["CC0", "CC-BY", "CC-BY-NC"] },
+    });
+  }
+}, 60_000);
+beforeEach(() => {
+  root = mkdtempSync(join(scratch, "library-"));
+  if (hasFfmpeg) cpSync(template, root, { recursive: true });
+  process.env.AVG_LIBRARY_ROOT = root;
+});
+afterAll(() => {
+  rmSync(scratch, { recursive: true, force: true });
+  for (const [name, value] of [["AVG_LIBRARY_ROOT", previous.library], ["SERGIO_MODELS_DIR", previous.models]] as const) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+});
+
+const titles = (result: any): string[] => result.details.hits.map((hit: any) => hit.media.title);
+const CLIP = () => `footage:${readFootage(root, "tide").find(({ kind }) => kind === "video")!.id}`;
+const SKY = "held:scenes/010-shore/shots/010-sky/assets/images/sky.source.json";
+
+describe("without the model", () => {
+  it("each tool answers what is missing, how to install it and what works without it", async () => {
+    process.env.SERGIO_MODELS_DIR = join(scratch, "no-models");
+    const run = toolsWith();
+    for (const [name, params] of [
+      ["pva_index_media_meaning", {}], ["pva_find_by_meaning", { description: "rain" }], ["pva_find_similar_media", { id: "footage:x" }], ["pva_pick_different_media", { ids: ["footage:x"], keep: 1 }],
+    ] as const) {
+      const result = await run(name, { film: "tide", ...params });
+      expect(result.isError).toBe(true);
+      expect(result.details).toEqual({ code: "model-missing", message: MODEL_MISSING });
+    }
+    expect(MODEL_MISSING).toMatch(/not installed.*`sergio meaning install`.*pva_footage/);
+  });
+});
+
+describe("what is said of an input", () => {
+  it("every parameter of every tool has a description: a panel is drawn from them", () => {
+    const { registered } = toolsWith(() => new FakeEmbedder());
+    expect([...registered.keys()]).toEqual(Object.keys(MEANING_TOOLS));
+    for (const [name, tool] of registered) {
+      for (const [key, schema] of Object.entries<any>(tool.parameters.properties)) expect(schema.description, `${name}.${key}`).toBeTruthy();
+    }
+  });
+});
+
+describe("the instants a clip is indexed by", () => {
+  it("are the contact sheet's up to a minute, then closer together than its tiles would be", () => {
+    expect(clipInstants(24)).toEqual([1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23]);
+    expect(clipInstants(60)).toHaveLength(12);
+    expect(clipInstants(61)).toHaveLength(24);
+    expect(clipInstants(600)).toHaveLength(120);
+    expect(clipInstants(36_000)).toHaveLength(240);
+    expect(clipInstants(1.2)).toEqual([0.2, 0.6, 1]);
+    expect(clipInstants(0.1)).toEqual([0.05]);
+  });
+
+  it("and the middle of each stretch between two cuts that they miss", () => {
+    const at = clipInstants(24, [{ start: 0, end: 5.2 }, { start: 5.2, end: 6 }, { start: 6, end: 24 }]);
+    expect(at).toHaveLength(13);
+    expect(at).toContain(5.6);
+  });
+});
+
+describe("the film's licence policy on footage", () => {
+  const policy = { allow: ["CC0", "CC-BY"] };
+  it("admits the film's own, a licence it can read and takes, and nothing it cannot tell", () => {
+    expect(footageAllowed({ origin: "camera" }, policy).ok).toBe(true);
+    expect(footageAllowed({ origin: "stock", licence: "CC BY 4.0" }, policy).ok).toBe(true);
+    expect(footageAllowed({ origin: "stock", licence: "https://creativecommons.org/licenses/by-nc/4.0/" }, policy)).toMatchObject({ ok: false, reason: expect.stringContaining("CC-BY-NC-4.0") });
+    expect(footageAllowed({ origin: "camera", licence: "ask the author" }, policy).ok).toBe(false);
+    expect(footageAllowed({ origin: "stock" }, policy).ok).toBe(false);
+  });
+});
+
+describe.skipIf(!hasFfmpeg)("a film's index", () => {
+  it("finds each file once, a clip with its best instant, by a description in two languages", async () => {
+    const run = toolsWith(() => new FakeEmbedder());
+    const made = await run("pva_index_media_meaning", { film: "tide" });
+    expect(made.text).toContain("5 files indexed by 16 pictures (5 read now, 0 unchanged)");
+    expect(existsSync(film(".cache", "media-index", "index.json"))).toBe(true);
+
+    for (const word of ["green", "verde"]) {
+      const found = await run("pva_find_by_meaning", { film: "tide", description: word, wordsWeight: 0 });
+      expect(titles(found).slice(0, 2).sort()).toEqual(["DSC 0001.mp4", "The leaf"]);
+      expect(titles(found)).toHaveLength(5);
+      const hit = found.details.hits.find((h: any) => h.media.kind === "video");
+      expect(hit.at).toBeGreaterThan(6);
+      expect(hit.at).toBeLessThan(12);
+      expect(hit.media).toMatchObject({ id: CLIP(), source: "footage", workspace: "", scene: "010-shore", origin: "camera", allowed: true, preview: null });
+      for (const place of [hit.media.path, hit.media.sheet]) expect(existsSync(film(place))).toBe(true);
+    }
+    const sky = (await run("pva_find_by_meaning", { film: "tide", description: "blu", kind: "image", limit: 1 })).details.hits[0];
+    expect(sky).toMatchObject({ at: null, media: { id: SKY, workspace: "scenes/010-shore/shots/010-sky", path: "assets/images/sky.png", scene: "010-shore", shot: "010-sky", provider: "museum", licence: "CC0-1.0" } });
+    expect(existsSync(film(sky.media.preview))).toBe(true);
+  });
+
+  it("holds to every filter", async () => {
+    const run = toolsWith(() => new FakeEmbedder());
+    await run("pva_index_media_meaning", { film: "tide" });
+    const with_ = async (filters: object) => titles(await run("pva_find_by_meaning", { film: "tide", description: "red", ...filters })).sort();
+    expect(await with_({ scope: "footage" })).toEqual(["DSC 0001.mp4", "wall.png"]);
+    expect(await with_({ scope: "held" })).toEqual(["The leaf", "The rose", "The sky"]);
+    expect(await with_({ kind: "video" })).toEqual(["DSC 0001.mp4"]);
+    expect(await with_({ origin: "camera" })).toEqual(["DSC 0001.mp4"]);
+    expect(await with_({ origin: "stock", scope: "footage" })).toEqual(["wall.png"]);
+    expect(await with_({ scene: "010-shore" })).toEqual(["DSC 0001.mp4", "The sky"]);
+    expect(await with_({ without: [CLIP(), SKY] })).toEqual(["The leaf", "The rose", "wall.png"]);
+    expect(await with_({ limit: 1, wordsWeight: 0, scope: "held" })).toEqual(["The rose"]);
+    // The film's own policy, not this tool's: the default takes no NC, and a stock clip with no licence cannot be told.
+    expect(await with_({ onlyAllowed: true })).toEqual(["DSC 0001.mp4", "The leaf", "The sky"]);
+    writeFileSync(film("settings.yaml"), "archiveMedia:\n  licences: [CC-BY-NC]\n");
+    expect(await with_({ onlyAllowed: true, scope: "held" })).toEqual(["The rose"]);
+    const none = await run("pva_find_by_meaning", { film: "tide", description: "red", scene: "nowhere" });
+    expect([none.isError, none.details.hits, none.details.searched]).toEqual([undefined, [], 0]);
+  });
+
+  it("reads again only what changed, and says what it did", async () => {
+    const embedder = new FakeEmbedder();
+    const run = toolsWith(() => embedder);
+    await run("pva_index_media_meaning", { film: "tide" });
+    expect(embedder.read).toHaveLength(16);
+    embedder.read = [];
+    const again = await run("pva_index_media_meaning", { film: "tide" });
+    expect(embedder.read).toEqual([]);
+    expect(again.details).toMatchObject({ embedded: 0, pictures: 0, kept: 5, copied: 0, removed: 0 });
+
+    // The same bytes in another shot cost nothing, and are answered once, their other place said.
+    mkdirSync(film("scenes", "020-wood"), { recursive: true });
+    await reuseLocalMedia(film(), SKY.slice("held:".length), "scenes/020-wood", "above", {});
+    expect((await run("pva_index_media_meaning", { film: "tide" })).details).toMatchObject({ embedded: 0, copied: 1, items: 6 });
+    expect(embedder.read).toEqual([]);
+    const blue = await run("pva_find_by_meaning", { film: "tide", description: "blue", scope: "held", limit: 1 });
+    expect([blue.details.hits[0].media.id, ...blue.details.hits[0].media.alsoAt].sort()).toEqual([SKY, "held:scenes/020-wood/assets/images/above.source.json"]);
+    expect(titles(await run("pva_find_by_meaning", { film: "tide", description: "blue", scope: "held", without: [SKY] }))).not.toContain("The sky");
+
+    // A file gone from the film, and a new one.
+    for (const name of ["rose.png", "rose.source.json"]) rmSync(film("assets", "images", name));
+    expect(titles(await run("pva_find_by_meaning", { film: "tide", description: "red" }))).not.toContain("The rose");
+    colour(join(scratch, "new.png"), "white", "64x64");
+    await ingestFootage(root, "tide", join(scratch, "new.png"));
+    const behind = await run("pva_find_by_meaning", { film: "tide", description: "red" });
+    expect(behind.details.notIndexed).toBe(1);
+    expect(behind.text).toContain("pva_index_media_meaning brings it up to date");
+    expect((await run("pva_index_media_meaning", { film: "tide" })).details).toMatchObject({ embedded: 1, removed: 1, items: 6 });
+    expect(embedder.read).toHaveLength(1);
+  }, 30_000);
+
+  it("counts an annotation at once, by the weight given", async () => {
+    const embedder = new FakeEmbedder();
+    const run = toolsWith(() => embedder);
+    await run("pva_index_media_meaning", { film: "tide" });
+    const wall = readFootage(root, "tide").find(({ kind }) => kind === "image")!;
+    annotateFootage(root, "tide", wall.id, { notes: "nonna in cucina" });
+    embedder.read = [];
+    const found = await run("pva_find_by_meaning", { film: "tide", description: "nonna", wordsWeight: 1 });
+    expect(found.details.hits[0]).toMatchObject({ words: 1, media: { title: "wall.png" } });
+    expect((await run("pva_find_by_meaning", { film: "tide", description: "nonna", wordsWeight: 0 })).details.hits[0].words).toBeNull();
+    expect((await run("pva_index_media_meaning", { film: "tide" })).details).toMatchObject({ embedded: 0, kept: 5 });
+    expect(embedder.read).toEqual([]);
+  });
+
+  it("can be stopped, keeps what was done and goes on from there", async () => {
+    const embedder = new FakeEmbedder();
+    const run = toolsWith(() => embedder);
+    const stop = new AbortController();
+    let batches = 0;
+    // The stills are the first batch; the clip's frames follow.
+    embedder.before = () => { if (++batches === 2) stop.abort(); };
+    const seen: any[] = [];
+    const stopped = await run("pva_index_media_meaning", { film: "tide" }, stop.signal, (update) => seen.push(update.details));
+    expect(stopped.details).toMatchObject({ code: "cancelled", message: expect.stringContaining("is kept") });
+    expect(seen.map(({ done, total }) => [done, total])).toEqual([[0, 5], [4, 5]]);
+    embedder.read = [];
+    expect((await run("pva_index_media_meaning", { film: "tide" })).details).toMatchObject({ kept: 4, embedded: 1, pictures: 12 });
+    expect((await run("pva_index_media_meaning", { film: "tide" }, AbortSignal.abort())).details.code).toBe("cancelled");
+    expect(readdirSync(tmpdir()).filter((name) => name.startsWith("sergio-meaning-"))).toEqual([]);
+  });
+
+  it("refuses to compare two models, and builds the index again when refreshed", async () => {
+    await toolsWith(() => new FakeEmbedder())("pva_index_media_meaning", { film: "tide" });
+    const run = toolsWith(() => new FakeEmbedder("colours@2", 4));
+    const refused = await run("pva_find_by_meaning", { film: "tide", description: "red" });
+    expect(refused.details).toMatchObject({ code: "other-model", message: expect.stringMatching(/colours@1.*not colours@2.*pva_index_media_meaning/) });
+    const rebuilt = await run("pva_index_media_meaning", { film: "tide" });
+    expect(rebuilt.details).toMatchObject({ embedded: 5, kept: 0, model: "colours@2", rebuilt: expect.stringContaining("colours@1") });
+    expect((await run("pva_find_by_meaning", { film: "tide", description: "red" })).isError).toBeUndefined();
+  });
+
+  it("names a file it cannot read, and indexes the others", async () => {
+    writeFileSync(film(readFootage(root, "tide").find(({ kind }) => kind === "image")!.path), "no longer a picture");
+    const clip = readFootage(root, "tide").find(({ kind }) => kind === "video")!;
+    for (const path of [clip.path, clip.proxy!]) rmSync(film(path));
+    const made = await toolsWith(() => new FakeEmbedder())("pva_index_media_meaning", { film: "tide" });
+    expect(made.isError).toBeUndefined();
+    expect(made.details.items).toBe(3);
+    expect(made.details.problems.map(({ title }: any) => title).sort()).toEqual(["DSC 0001.mp4", "wall.png"]);
+    expect(JSON.stringify(made.details)).not.toContain(root);
+  });
+
+  it("answers files like one, and the most different of a list", async () => {
+    const run = toolsWith(() => new FakeEmbedder());
+    await run("pva_index_media_meaning", { film: "tide" });
+    const like = await run("pva_find_similar_media", { film: "tide", id: CLIP(), at: 16, diversity: 0, limit: 1 });
+    expect(titles(like)).toEqual(["The sky"]);
+    expect(like.details.searched).toBe(4);
+    const id = (name: string) => `held:assets/images/${name}.source.json`;
+    const picked = await run("pva_pick_different_media", { film: "tide", ids: [CLIP(), id("leaf"), id("rose"), SKY, "footage:nobody"], keep: 3 });
+    expect(picked.details.picks.map(({ media }: any) => media.title).sort()).toEqual(["The leaf", "The rose", "The sky"]);
+    expect(picked.details.notIndexed).toEqual(["footage:nobody"]);
+    expect((await run("pva_find_similar_media", { film: "tide", id: "footage:nobody" })).details.code).toBe("not-indexed");
+  });
+
+  it("makes a still to look at for a video with no contact sheet", async () => {
+    const catalog = film("footage", "catalog.json");
+    const log = JSON.parse(readFileSync(catalog, "utf-8"));
+    for (const clip of log.clips) delete clip.sheet;
+    writeFileSync(catalog, JSON.stringify(log));
+    const run = toolsWith(() => new FakeEmbedder());
+    await run("pva_index_media_meaning", { film: "tide" });
+    const { media } = (await run("pva_find_by_meaning", { film: "tide", description: "red", kind: "video" })).details.hits[0];
+    expect(media.sheet).toBeNull();
+    expect(existsSync(film(media.preview))).toBe(true);
+  });
+
+  it("says when there is no index, no film, no slug, or a cache that leads elsewhere", async () => {
+    const run = toolsWith(() => new FakeEmbedder());
+    expect((await run("pva_find_by_meaning", { film: "tide", description: "red" })).details).toMatchObject({ code: "not-indexed", message: expect.stringContaining("pva_index_media_meaning") });
+    expect((await run("pva_index_media_meaning", { film: "nowhere" })).details).toEqual({ code: "failed", message: "there is no film or channel nowhere" });
+    expect(existsSync(join(root, "nowhere"))).toBe(false);
+    expect((await run("pva_index_media_meaning", { film: "../tide" })).details.message).toContain("is not a slug");
+    const outside = mkdtempSync(join(scratch, "outside-"));
+    symlinkSync(outside, film(".cache"));
+    expect((await run("pva_index_media_meaning", { film: "tide" })).details.message).toContain("is a link");
+    expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it("indexes a channel by the media it holds", async () => {
+    mkdirSync(join(root, "sample", "series", "one", "episodes", "two"), { recursive: true });
+    cpSync(film("assets"), join(root, "sample", "series", "one", "episodes", "two", "assets"), { recursive: true });
+    cpSync(film("artifacts"), join(root, "sample", "series", "one", "episodes", "two", "artifacts"), { recursive: true });
+    const run = toolsWith(() => new FakeEmbedder());
+    expect((await run("pva_index_media_meaning", { film: "sample" })).details.items).toBe(2);
+    expect((await run("pva_find_by_meaning", { film: "sample", description: "verde", limit: 1 })).details.hits[0].media).toMatchObject({ title: "The leaf", workspace: "series/one/episodes/two", scene: null });
+  });
+});

@@ -133,7 +133,7 @@ describe("extensions/index.ts — tool registration", () => {
     // The tools written here, by hand; an integration's come from its description (ADR-0074).
     const integrationTools = INTEGRATIONS.flatMap((integration) => integration.tools.map((tool) => tool.name));
     expect(integrationTools).toContain("pva_render_graphics");
-    expect(mockPi.tools.length).toBe(117 + integrationTools.length);
+    expect(mockPi.tools.length).toBe(121 + integrationTools.length);
     const names = mockPi.tools.map((t) => t.name).sort();
     expect(names).toEqual([...integrationTools, ...[
       "pva_align_take",
@@ -183,6 +183,8 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_face_timeline",
       "pva_fetch_media",
       "pva_film",
+      "pva_find_by_meaning",
+      "pva_find_similar_media",
       "pva_footage",
       "pva_gather_context",
       "pva_generate_avatar_speech",
@@ -193,6 +195,7 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_generate_model",
       "pva_generate_motion",
       "pva_health",
+      "pva_index_media_meaning",
       "pva_ingest_footage",
       "pva_init_spec",
       "pva_inspect_media",
@@ -210,6 +213,7 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_music",
       "pva_music_check",
       "pva_music_render",
+      "pva_pick_different_media",
       "pva_plan_rerun",
       "pva_poly_haven",
       "pva_probe_media",
