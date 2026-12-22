@@ -12,8 +12,8 @@ Supersedes nothing.
 
 A budget is held to the price in the model's profile, and two of those prices
 were wrong. FLUX dev was $0.005 a picture and Nano Banana Pro $0.003; fal's
-public catalogue, read on 2026-12-22, charges $0.025 a megapixel and $0.15 a
-picture. A $1 budget let 200 and 333 pictures through, for about $5 and $50.
+pages, read on 2026-12-22, charge $0.025 a megapixel and $0.15 a picture. A
+$1 budget let 200 and 333 pictures through, for about $5 and $50.
 
 Behind the numbers was their shape. A profile held one number per call, while
 fal charges by rule: by the megapixel, by the second at a resolution, by the
@@ -28,7 +28,7 @@ had its own table and arithmetic, and nothing said when a price was read.
 | `per` | What it says |
 |---|---|
 | `request` | An amount, or one for each value of a parameter; extras, each added when the parameters it names have the values it names; optionally times the outputs asked for |
-| `second` | An amount, or one for each value of a parameter, times the seconds a parameter asks for or the caller measures (the length of an audio); optionally multiplied over a length |
+| `second` | An amount, or one for each value of a parameter, times the seconds a parameter asks for or the caller measures (the length of an audio); optionally multiplied over a length, and with an amount for each item of a list past the free ones |
 | `megapixel` | An amount for each megapixel of the size a parameter names, rounded up |
 | `token` | Not known before the call; optionally an amount to reserve for it |
 
@@ -44,6 +44,13 @@ default from the profile's schema. The reservation, the estimate, the tools'
 messages and the client's count all go through it. A picture is priced from the
 request that is sent.
 
+**A rule is checked when the profile is defined.** An amount that is not a
+finite number above zero, an unknown kind, an empty table, a size without
+pixels, or a price with no day that is not marked as never read
+(`readOn: null`, with `unverified` saying so) is refused, naming the profile
+and the field. `priceOf` never answers zero: every fal call is paid, so a rule
+it cannot use is a price that is not known.
+
 **A price that is not known is refused under a budget**, as before, and the
 refusal now says why. Without a budget the call is recorded as unpriced.
 
@@ -54,25 +61,48 @@ no tool reserved it. FLUX 3 Max's was $0.2125 and is $0.85.
 
 ### What is not verified
 
-- **FLUX dev's megapixels.** The pixels behind fal's names for a size, and
-  whether fal rounds megapixels up, could not be read when this was written.
-  The sizes are data marked unverified, a megapixel is a million pixels, and a
-  part of one counts as a whole one. So 16:9 (1024×576) is held at $0.025 and
-  1:1 (1024×1024) at two megapixels, $0.05, which may be twice what fal takes.
-  A reservation too high holds a picture back; one too low spends money.
-- **FLUX fill** has no row in the catalogue. Its $0.006 is the number it had,
-  with no day, and says that nobody has read it at fal.
-- **Nano Banana Pro's web search** ($0.015 more) is in the rule, under a
-  parameter name nobody has checked. The profile's schema does not take it, so
-  no request can ask for it. No tool asks for 4K, or for Meshy's preset clip,
-  either: their rules are written all the same.
+- **FLUX dev's sizes.** That fal rounds up is its own rule: "Images are billed
+  by rounding up to the nearest megapixel"
+  (https://fal.ai/models/fal-ai/flux/dev). The pixels behind its names for a
+  size are neither on its pages nor in its OpenAPI schema. They are data
+  marked unverified, and the estimate says so: if fal's are more, it charges
+  more. Whether its megapixel is a million pixels is not said either; that is
+  the reading that charges more. So 16:9 (1024×576) is held at $0.025 and 1:1
+  (1024×1024) at two megapixels, $0.05, which may be twice what fal takes.
+- **FLUX fill** was not found at fal on 2026-12-22: its page answers 404. Its
+  $0.006 is the number it had, with no day, and says so.
+
+No tool asks for 4K, for Nano Banana Pro's web search, for Meshy's preset clip
+or for H3's reference to video: their rules are written all the same. Whether
+web search's $0.015 is by the picture or by the request is not said; it is
+counted by the picture.
+
+### Each profile against its page
+
+`https://fal.ai/models/<endpoint>/llms.txt`, read on 2026-12-22:
+
+| Endpoint | Page |
+|---|---|
+| `fal-ai/flux/dev` | agrees |
+| `fal-ai/flux/fill` | page missing (404) |
+| `fal-ai/nano-banana-pro` | agrees |
+| `blackforestlabs/flux-3-max/text-to-video`, `…/image-to-video` | agrees (list price; the live price decides) |
+| `minimax/h3/text-to-video`, `…/image-to-video` | agrees |
+| `minimax/h3/reference-to-video` | differed: the first 5 reference images are free and each other one is $0.08. Now in its rule |
+| `minimax/h3-max-turbo/image-to-video` | agrees |
+| `minimax/h3-max/lip-sync/image-to-video` | agrees |
+| `fal-ai/wan/v2.2-a14b/image-to-video/turbo` | agrees |
+| `tripo3d/h3.1/image-to-3d` | agrees |
+| `hyper3d/rigging` | agrees |
+| `meshy/rigging` | agrees |
+| `fal-ai/hunyuan-motion` | agrees |
 
 ### What stays outside
 
 - **Live prices.** FLUX 3 Max is reserved at the price fal gives the account
-  when the clip is made. The catalogue says $0.17 a second at 720p, and the
+  when the clip is made. The page says $0.17 a second at 720p, and the
   account has been charged $0.0425: the live price decides. The profile holds
-  the catalogue's rule, which no reservation uses, and the estimate goes on
+  the page's rule, which no reservation uses, and the estimate goes on
   answering "not known".
 - **New models.** None is added. A model with no profile has no price.
 - **How a request is built and sent**, and how a reservation is settled.
@@ -91,7 +121,7 @@ no tool reserved it. FLUX 3 Max's was $0.2125 and is $0.85.
 - A budget set before this change lets fewer pictures through: a $1 budget
   draws 40 FLUX dev pictures at 16:9 and 6 of Nano Banana Pro. What was already
   settled on a ledger is not rewritten.
-- For every model whose code agreed with the catalogue no amount moved; a test
+- For every model whose code agreed with fal's page no amount moved; a test
   keeps the old arithmetic and compares the two over every combination its tool
   accepts.
 - A new model's price is an entry and a test. A test also fails on a rule that
