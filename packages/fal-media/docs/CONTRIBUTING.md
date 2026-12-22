@@ -105,7 +105,7 @@ export const myNewProfile: EndpointProfile = defineProfile({
 
 The `schemaFingerprint` is computed automatically from the parameter schema, and `pricing.estimatedUnitCost` from the rule.
 
-A price is written with the day it was read. If you could not read it, set `readOn: null` and say so in `unverified`: whoever is told the price is told that. Add the model's prices to `test/pricing.test.ts`, which also checks that the rule names parameters the endpoint has and has a price for each value they take.
+A price is written with the day it was read. If you could not read it, set `readOn: null` and say so in `unverified`: whoever is told the price is told that. `defineProfile` refuses a price with no day that does not say so, and a rule that could price a call at nothing. Add the model's prices to `test/pricing.test.ts`, which also checks that the rule names parameters the endpoint has and has a price for each value they take.
 
 ### Step 2: Register the profile
 

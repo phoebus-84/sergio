@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 import { countedPrice, priceOf, requirePrice } from "../src/pricing.js";
 import {
-  fluxDevV1, fluxFillV1, flux3MaxTextToVideo, getProfile, h3MaxLipSyncPriceUsd, hunyuanMotion, hyper3dRigging, listProfiles, meshyRigging,
+  defineProfile, fluxDevV1, fluxFillV1, flux3MaxTextToVideo, getProfile, h3MaxLipSyncPriceUsd, hunyuanMotion, hyper3dRigging, listProfiles, meshyRigging,
   meshyRigPriceUsd, tripoH31ImageTo3d, tripoH31PriceUsd, wan22TurboImageToVideo,
 } from "../src/profiles.js";
 import type { PriceDeclaration, PriceRule } from "../src/types.js";
@@ -32,6 +32,7 @@ describe("what the code charged before, where the catalogue agrees with it", () 
   const oldH3 = (perSecond: number, seconds: number) => Math.round(perSecond * seconds * 1000) / 1000;
 
   it.each([
+    // Reference to video costs the same up to five reference images; the rest of its price is below.
     ["minimax/h3/text-to-video@v1", H3], ["minimax/h3/image-to-video@v1", H3], ["minimax/h3/reference-to-video@v1", H3],
     ["minimax/h3-max-turbo/image-to-video@v1", TURBO],
   ])("%s: per second by resolution, 4 to 15 s", (id, table) => {
@@ -85,7 +86,7 @@ describe("the two pictures that were wrong", () => {
     expect(Object.keys(sizes)).toEqual(fluxDevV1.parameterSchema.find((f) => f.name === "image_size")!.enumValues);
     for (const [image_size, price] of Object.entries(sizes)) expect(usd(fluxDevV1, { image_size }), image_size).toBe(price);
     expect(usd(fluxDevV1, { image_size: "square_hd", num_images: 4 })).toBe(0.2);
-    expect(priceOf(fluxDevV1, { image_size: "square_hd" })).toMatchObject({ note: expect.stringMatching(/1024×1024 is counted as 2 megapixels, rounded up\. .*not verified/) });
+    expect(priceOf(fluxDevV1, { image_size: "square_hd" })).toMatchObject({ note: expect.stringMatching(/1024×1024 is counted as 2 megapixels, rounded up as fal bills them\. The pixels behind fal's names for a size are not on its pages/) });
     expect(priceOf(fluxDevV1, { image_size: "landscape_16_9" })).toMatchObject({ note: expect.stringMatching(/1024×576 is counted as 1 megapixel, rounded up/) });
   });
 
@@ -95,6 +96,65 @@ describe("the two pictures that were wrong", () => {
     expect(usd(nano, { resolution: "2K", num_images: 3 })).toBe(0.45);
     expect(usd(nano, { resolution: "2K", enable_web_search: true })).toBe(0.165);
     expect(priceOf(nano, { resolution: "2K" })).not.toHaveProperty("note");
+  });
+});
+
+describe("H3 reference to video", () => {
+  const price = (images: number, more = {}) => usd(profileOf("minimax/h3/reference-to-video@v1"), { resolution: "768P", duration: 5, reference_image_urls: Array(images).fill("https://a.example/i.png"), ...more });
+
+  it("adds $0.08 for each reference image past the fifth, whatever the length", () => {
+    expect([0, 1, 5, 6, 9].map((n) => price(n))).toEqual([0.3, 0.3, 0.3, 0.38, 0.62]);
+    expect(price(6, { duration: 10 })).toBe(0.68);
+    expect(priceOf(profileOf("minimax/h3/reference-to-video@v1"), { reference_image_urls: "one" }).known).toBe(false);
+  });
+});
+
+describe("a rule is checked when the profile is defined", () => {
+  const source = { readOn: "2026-12-22", from: "this test" };
+  const define = (pricing: unknown) => defineProfile({
+    profileId: "a/model@v1", endpointId: "a/model", operation: "text-to-image", contractVersion: "v1", parameterSchema: [], capabilities: fluxDevV1.capabilities,
+    pricing: pricing as PriceDeclaration,
+  });
+  const megapixel = (pixels: unknown) => ({ per: "megapixel", amount: 1, size: { parameter: "size", pixels } });
+  const bad: [string, unknown, RegExp][] = [
+    ["an amount of zero", { per: "request", amount: 0 }, /rule\.amount/],
+    ["no amount", { per: "request" }, /rule\.amount/],
+    ["an amount that is not finite", { per: "second", amount: Number.POSITIVE_INFINITY, seconds: { parameter: "duration" } }, /rule\.amount/],
+    ["a negative amount in a table", { per: "request", amount: { parameter: "size", amounts: { big: 1, small: -1 } } }, /rule\.amount\.amounts\.small/],
+    ["an empty table", { per: "request", amount: { parameter: "size", amounts: {} } }, /rule\.amount\.amounts/],
+    ["a table that names no parameter", { per: "request", amount: { amounts: { big: 1 } } }, /rule\.amount\.parameter/],
+    ["an extra of nothing", { per: "request", amount: 1, extras: [{ when: { quad: true }, add: 0 }] }, /rule\.extras\.0\.add/],
+    ["an extra for no parameter", { per: "request", amount: 1, extras: [{ when: {}, add: 1 }] }, /rule\.extras\.0\.when/],
+    ["no seconds", { per: "second", amount: 1 }, /rule\.seconds/],
+    ["a multiplier of zero", { per: "second", amount: 1, seconds: { parameter: "duration" }, longer: { overSeconds: 15, multiplier: 0 } }, /rule\.longer\.multiplier/],
+    ["an empty table of sizes", megapixel({}), /rule\.size\.pixels/],
+    ["a size of no pixels", megapixel({ square: [0, 0] }), /rule\.size\.pixels\.square/],
+    ["a size of one side", megapixel({ square: [512] }), /rule\.size\.pixels\.square/],
+    ["a reserve of zero", { per: "token", reserve: 0 }, /rule\.reserve/],
+    ["an unknown kind", { per: "minute", amount: 1 }, /rule\.per/],
+    ["no rule", undefined, /rule/],
+  ];
+
+  it.each(bad)("refuses %s, naming the profile and the field; and priceOf, handed it, says not known", (_what, rule, field) => {
+    const pricing = { rule, currency: "USD", source };
+    expect(() => define(pricing)).toThrow(FalValidationError);
+    expect(() => define(pricing)).toThrow(/^a\/model@v1: pricing\./);
+    expect(() => define(pricing)).toThrow(field);
+    expect(priceOf({ profileId: "a/model@v1", parameterSchema: [], pricing: pricing as PriceDeclaration }, { size: "square", duration: 5 })).toMatchObject({ known: false, reason: expect.stringMatching(field) });
+  });
+
+  it("refuses a price with no date, unless it is marked as never read and says what is not verified", () => {
+    const rule = { per: "request", amount: 1 };
+    for (const wrong of [undefined, { from: "x" }, { readOn: "yesterday", from: "x" }, { readOn: "2026-02-31", from: "x" }]) {
+      expect(() => define({ rule, currency: "USD", source: wrong }), JSON.stringify(wrong)).toThrow(/^a\/model@v1: pricing\.source\.readOn/);
+    }
+    expect(() => define({ rule, currency: "USD", source: { readOn: null, from: "x" } })).toThrow(/pricing\.unverified/);
+    expect(() => define({ rule, currency: "USD", source: { readOn: "2026-12-22" } })).toThrow(/pricing\.source\.from/);
+    expect(define({ rule, currency: "USD", source: { readOn: null, from: "x" }, unverified: "Nobody has read it" }).pricing.estimatedUnitCost).toBe(1);
+  });
+
+  it("an amount too small to count is not known, never nothing", () => {
+    expect(priceOf(withRule({ per: "request", amount: 1e-9 }))).toMatchObject({ known: false });
   });
 });
 
@@ -125,12 +185,12 @@ describe("every profile's price", () => {
       if (pricing.source.readOn === null) expect(pricing.unverified, profileId).toBeTruthy();
       else expect(pricing.source.readOn, profileId).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     }
-    expect(fluxFillV1.pricing).toMatchObject({ estimatedUnitCost: 0.006, source: { readOn: null }, unverified: expect.stringMatching(/catalogue has none/) });
-    expect(priceOf(fluxFillV1)).toMatchObject({ known: true, amount: 0.006, note: expect.stringMatching(/Nobody has read this price at fal/) });
+    expect(fluxFillV1.pricing).toMatchObject({ estimatedUnitCost: 0.006, source: { readOn: null }, unverified: expect.stringMatching(/was not found at fal on 2026-12-22/) });
+    expect(priceOf(fluxFillV1)).toMatchObject({ known: true, amount: 0.006, note: expect.stringMatching(/was not found at fal on 2026-12-22/) });
   });
 
   it("turns on parameters the endpoint has, and prices every value they can take", () => {
-    // Nano Banana's web search is in the catalogue's price and not in the schema: no request can ask for it yet.
+    // Nano Banana's web search is in fal's price and not in the profile's schema: no request can ask for it yet.
     const notAsked = ["fal-ai/nano-banana-pro@v1 enable_web_search"];
     for (const profile of listProfiles()) {
       const { rule } = profile.pricing;
@@ -142,6 +202,7 @@ describe("every profile's price", () => {
         ...tables.map(([name]) => name),
         ...(rule.per === "request" ? (rule.extras ?? []).flatMap((e) => Object.keys(e.when)) : []),
         ...(rule.per === "second" && "parameter" in rule.seconds ? [rule.seconds.parameter] : []),
+        ...(rule.per === "second" && rule.beyond ? [rule.beyond.parameter] : []),
         ...("times" in rule && rule.times ? [rule.times] : []),
       ];
       const schema = profile.parameterSchema.map((f) => f.name);

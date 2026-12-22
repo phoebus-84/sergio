@@ -216,6 +216,8 @@ export type PriceRule =
       readonly seconds: { readonly parameter: string } | { readonly measured: string; readonly least: number };
       /** An output longer than `overSeconds` costs `multiplier` times as much, all of it. */
       readonly longer?: { readonly overSeconds: number; readonly multiplier: number };
+      /** What is added, whatever the length, for each item of a list parameter past the first `free` ones. */
+      readonly beyond?: { readonly parameter: string; readonly free: number; readonly add: number };
     }
   /** An amount for each megapixel (a million pixels) of output, rounded up to a whole one. */
   | {
@@ -232,7 +234,7 @@ export type PriceRule =
 export interface PriceDeclaration {
   readonly rule: PriceRule;
   readonly currency: string;
-  /** `readOn`: the day (YYYY-MM-DD) the price was read there; null when nobody has read it. */
+  /** `readOn`: the day (YYYY-MM-DD) the price was read there; null marks one nobody has read, and `unverified` then says so. */
   readonly source: { readonly readOn: string | null; readonly from: string };
   /** What of the rule nobody has verified, as a sentence: whoever is told the price is told this. */
   readonly unverified?: string;

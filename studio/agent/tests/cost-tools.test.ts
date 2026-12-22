@@ -129,14 +129,14 @@ describe("what is not certain about a price is said with it", () => {
   it("FLUX dev: the megapixels, rounded up, of a size nobody has verified; Nano Banana Pro: nothing to say", async () => {
     const square = await estimate("pva_generate_image", { ...REF, aspectRatio: "1:1" });
     expect(square.details).toMatchObject({ answer: "priced", amount: { micros: 50_000 }, calls: [{ note: expect.stringMatching(/1024×1024 is counted as 2 megapixels, rounded up/) }] });
-    expect(square.content[0]!.text).toMatch(/2 megapixels, rounded up\. .* are not verified: this is meant to err upward/);
+    expect(square.content[0]!.text).toMatch(/2 megapixels, rounded up as fal bills them\. The pixels behind fal's names for a size are not on its pages/);
     const nano = await estimate("pva_generate_image", { ...REF, model: "fal-ai/nano-banana-pro" });
     expect(nano.details).toMatchObject({ amount: { micros: 150_000 } });
     expect(nano.details.calls[0]).not.toHaveProperty("note");
   });
 
   it("FLUX fill: a number nobody has read at fal", () => {
-    expect(costOf([falCall("image.edit", fluxFillV1, {})])).toMatchObject({ answer: "priced", amount: { micros: 6_000 }, calls: [{ note: expect.stringMatching(/Nobody has read this price at fal/) }] });
+    expect(costOf([falCall("image.edit", fluxFillV1, {})])).toMatchObject({ answer: "priced", amount: { micros: 6_000 }, calls: [{ note: expect.stringMatching(/was not found at fal on 2026-12-22/) }] });
   });
 });
 

@@ -29,7 +29,7 @@ interface Tool {
 describe("falEstimate", () => {
   it("prices a model from its profile, by endpoint or profile id", () => {
     expect(falEstimate("fal-ai/flux/dev")).toEqual({
-      estimate: { currency: "USD", micros: 25_000 }, priced: true, profile: "fal-ai/flux/dev@v1", note: expect.stringMatching(/not verified/),
+      estimate: { currency: "USD", micros: 25_000 }, priced: true, profile: "fal-ai/flux/dev@v1", note: expect.stringMatching(/are not on its pages/),
     });
     expect(falEstimate("minimax/h3/image-to-video@v1").estimate.micros).toBe(650_000);
     expect(falEstimate("fal-ai/wan/v2.2-a14b/image-to-video/turbo")).toMatchObject({ priced: true, estimate: { micros: 100_000 }, profile: "wan/v2.2-a14b/image-to-video/turbo@v1" });
