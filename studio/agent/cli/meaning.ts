@@ -1,7 +1,10 @@
 // ---------------------------------------------------------------------------
 // sergio meaning — the model media are found by meaning with (ADR-0087)
 // ---------------------------------------------------------------------------
-// A person's to install: the tools never fetch it, they say it is missing.
+// A person's to install, with the runtime it runs on: the tools never fetch
+// them, they say they are missing. The revision and the hashes it got are
+// printed as `packages/media-index/model-pins.json` holds them, to be
+// committed there once they have been tried.
 //
 //   sergio meaning [status]                      whether it is installed, which
 //   sergio meaning install [--small] [--revision=<commit>] [--again]
@@ -13,15 +16,19 @@
 // ---------------------------------------------------------------------------
 
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { MODEL_NAME, MODEL_REPOSITORY, installModel, installedModel, measureFinder, modelDir, siglipEmbedder, type Embedder, type InstallOptions } from "@av/media-index";
+import {
+  MODEL_NAME, MODEL_REPOSITORY, installModel, installRuntime, installedModel, loadRuntime, measureFinder, modelDir, modelPins, runtimeDir, runtimeInstalled, siglipEmbedder,
+  type Embedder, type InstallOptions, type InstalledModel, type ModelPins, type RuntimePins,
+} from "@av/media-index";
 
 export const USAGE = `Usage:
   sergio meaning [status]                      whether the model is installed, and which it is
   sergio meaning install [--small] [--revision=<commit>] [--again]
-                                               download it (about 700 MB; about 400 with --small, less exact),
-                                               check it and put it in place; --again replaces the one there
+                                               download it (about 700 MB; about 400 with --small, less exact)
+                                               and what runs it (about 100 MB), check them and put them in
+                                               place; --again replaces the model there
   sergio meaning measure <folder> --queries=<file> [--query=<text>]... [--top=<n>]
                                                the best pictures of a folder for each description (a line of
                                                the file each; # starts a comment), with the times taken
@@ -35,12 +42,19 @@ export interface MeaningIo {
   /** Tests: another host, another embedder. */
   fetch?: InstallOptions["fetch"];
   embedder?: () => Embedder;
+  pins?: { model: ModelPins; runtime: RuntimePins };
 }
+
+/** What to commit in model-pins.json for this model to be the only one installed. */
+const pinsOf = (model: InstalledModel): string => JSON.stringify({
+  revision: model.revision, files: Object.fromEntries(Object.values(model.files).map(({ path, sha256 }) => [path, { sha256 }])),
+}, null, 2);
 
 const megabytes = (bytes: number): string => `${Math.round(bytes / 1e6)} MB`;
 
 export async function meaningCommand(args: string[], given: Partial<MeaningIo> = {}): Promise<number> {
   const io: MeaningIo = { out: (text) => void process.stdout.write(text), err: (text) => void process.stderr.write(text), dir: modelDir(), ...given };
+  const runtime = runtimeDir(dirname(io.dir), io.pins?.runtime);
   const usage = (message: string): number => {
     io.err(`sergio meaning: ${message}\n\n${USAGE}`);
     return 2;
@@ -65,37 +79,47 @@ export async function meaningCommand(args: string[], given: Partial<MeaningIo> =
   try {
     if (command === "status" && rest.length === 0) {
       const model = installedModel(io.dir);
-      if (values.json) io.out(`${JSON.stringify({ installed: model !== null, dir: io.dir, model }, null, 2)}\n`);
+      const runs = runtimeInstalled(runtime);
+      if (values.json) io.out(`${JSON.stringify({ installed: model !== null && runs, dir: io.dir, runtime: runs ? runtime : null, model }, null, 2)}\n`);
       else if (model) {
         io.out(`${model.id}, installed ${model.installedAt} in ${io.dir}\n` +
-          `${model.repository} at ${model.revision}, licence ${model.licence ?? "not said by the host"}, ${megabytes(Object.values(model.files).reduce((sum, file) => sum + file.bytes, 0))}\n`);
+          `${model.repository} at ${model.revision}, licence ${model.licence}, ${megabytes(Object.values(model.files).reduce((sum, file) => sum + file.bytes, 0))}\n` +
+          (runs ? "" : `ONNX Runtime, which runs it, is not installed in ${runtime}: sergio meaning install\n`));
       } else io.out(`${MODEL_NAME} is not installed in ${io.dir}: sergio meaning install\n`);
       return 0;
     }
     if (command === "install" && rest.length === 0) {
       const known = installedModel(io.dir);
-      if (known && !values.again) {
+      if (known && !values.again && runtimeInstalled(runtime)) {
         if (values.json) io.out(`${JSON.stringify(known, null, 2)}\n`);
         else io.out(`${known.id} is installed already in ${io.dir} (--again replaces it)\n`);
         return 0;
       }
-      io.err(`Downloading ${MODEL_NAME} from ${MODEL_REPOSITORY}…\n`);
       const stop = new AbortController();
       const onStop = (): void => stop.abort();
       process.once("SIGINT", onStop);
-      let told = -1;
+      let told = "";
+      const say = (done: number, total: number | null, file: string): void => {
+        const line = total ? `  ${Math.floor((done / total) * 10) * 10}% of ${megabytes(total)} (${file})\n` : "";
+        if (line && line !== told) io.err(line);
+        told = line || told;
+      };
+      const from = { signal: stop.signal, ...(io.fetch ? { fetch: io.fetch } : {}) };
       try {
+        if (!runtimeInstalled(runtime)) {
+          io.err("Downloading ONNX Runtime from the npm registry…\n");
+          await installRuntime(runtime, { ...from, onProgress: say, ...(io.pins ? { pins: io.pins.runtime } : {}) });
+        }
+        // Before the hundreds of megabytes: a system it does not run on is said now.
+        loadRuntime(runtime);
+        if (!known || values.again) io.err(`Downloading ${MODEL_NAME} from ${MODEL_REPOSITORY}…\n`);
         const model = await installModel({
-          dir: io.dir, signal: stop.signal, ...(values.small ? { size: "small" as const } : {}), ...(values.again ? { again: true } : {}),
-          ...(values.revision ? { revision: values.revision } : {}), ...(io.fetch ? { fetch: io.fetch } : {}),
-          onProgress: (done, total, file) => {
-            const tenth = Math.floor((done / total) * 10);
-            if (tenth > told) io.err(`  ${tenth * 10}% of ${megabytes(total)} (${file})\n`);
-            told = Math.max(told, tenth);
-          },
+          ...from, dir: io.dir, onProgress: say, ...(io.pins ? { pins: io.pins.model } : {}), ...(values.small ? { size: "small" as const } : {}), ...(values.again ? { again: true } : {}),
+          ...(values.revision ? { revision: values.revision } : {}),
         });
         if (values.json) io.out(`${JSON.stringify(model, null, 2)}\n`);
-        else io.out(`Installed ${model.id} in ${io.dir}\n${model.repository} at ${model.revision}, licence ${model.licence ?? "not said by the host"}\nTry it: sergio meaning measure <folder of pictures> --query="a boat at dusk"\n`);
+        else io.out(`Installed ${model.id} in ${io.dir}\n${model.repository} at ${model.revision}, licence ${model.licence}\nTry it: sergio meaning measure <folder of pictures> --query="a boat at dusk"\n` +
+          ((io.pins?.model ?? modelPins()).revision ? "" : `\nNo revision is pinned yet. For packages/media-index/model-pins.json, once it has been tried:\n${pinsOf(model)}\n`));
         return 0;
       } finally {
         process.off("SIGINT", onStop);

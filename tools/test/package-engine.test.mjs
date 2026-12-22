@@ -13,7 +13,6 @@ import {
   claudeBinary,
   currentTarget,
   engineManifest,
-  foreignOnnxRuntimes,
   foreignPackages,
   packageName,
   pathForCheck,
@@ -83,17 +82,6 @@ test("packages built for another system are found; linked workspaces are left al
   assert.deepEqual(relative(LINUX), ["@native/tool-darwin-arm64", "@native/tool-linux-x64-musl", "plain/node_modules/deep-win"]);
   assert.deepEqual(relative(MAC), ["@native/tool-linux-x64-gnu", "@native/tool-linux-x64-musl", "plain/node_modules/deep-win"]);
   assert.deepEqual(foreignPackages(join(scratch, "nowhere"), LINUX), []);
-});
-
-test("ONNX Runtime's builds for other systems are found, its own system's kept", () => {
-  const modules = join(scratch, "onnx", "node_modules");
-  for (const system of ["darwin/arm64", "darwin/x64", "linux/arm64", "linux/x64", "win32/arm64", "win32/x64"]) {
-    mkdirSync(join(modules, "onnxruntime-node", "bin", "napi-v6", ...system.split("/")), { recursive: true });
-  }
-  const left = (target) => foreignOnnxRuntimes(modules, target).map((dir) => dir.split(/[\\/]/).slice(-2).join("/"));
-  assert.deepEqual(left(LINUX), ["darwin/arm64", "darwin/x64", "linux/arm64", "win32/arm64", "win32/x64"]);
-  assert.deepEqual(left(MAC), ["darwin/x64", "linux/arm64", "linux/x64", "win32/arm64", "win32/x64"]);
-  assert.deepEqual(foreignOnnxRuntimes(join(scratch, "nowhere"), LINUX), []);
 });
 
 test("a workspace in node_modules is the workspace, and anything else is said", () => {

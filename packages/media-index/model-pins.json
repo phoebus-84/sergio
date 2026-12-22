@@ -1,0 +1,5 @@
+{
+  "$comment": "The model's revision and the SHA-256 of each file, as `sergio meaning install` prints them. Empty until someone has run and measured one; once `revision` is filled, nothing else is installed.",
+  "revision": null,
+  "files": {}
+}

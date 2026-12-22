@@ -26,7 +26,7 @@ const WORDS_WEIGHT = 0.25;
 
 export const MODEL_MISSING =
   `Searching by meaning needs a picture and text model that is not installed on this machine (${MODEL_NAME}). ` +
-  "To install it, once, run `sergio meaning install` in a terminal (about 700 MB; nothing leaves this machine when it searches). " +
+  "To install it, once, run `sergio meaning install` in a terminal (about 800 MB; nothing leaves this machine when it searches). " +
   "The search by words works without it: pva_footage and pva_search_local_media.";
 
 /** The unit asked from, by the names every unit has: a film, or an episode of a series. */

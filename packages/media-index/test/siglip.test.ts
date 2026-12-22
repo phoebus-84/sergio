@@ -1,18 +1,49 @@
-// The real embedder and the real runtime on a model of a few hundred bytes,
-// made for these tests: the picture half answers a picture's mean colour, the
-// text half the sum of the colours its words name.
+// The real embedder on a model of a few hundred bytes, made for these tests:
+// the picture half answers a picture's mean colour, the text half the sum of
+// the colours its words name. The runtime is a stand-in that answers as that
+// model does; with SERGIO_ONNXRUNTIME naming an installed one (what `sergio
+// meaning install` leaves in the models' folder), the same tests run on it too.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { MODEL_REPOSITORY, installModel } from "../src/install.js";
+import { MODEL_REPOSITORY, installModel, modelPins, type ModelPins } from "../src/install.js";
 import { measureFinder } from "../src/measure.js";
+import { loadRuntime, type Ort } from "../src/runtime.js";
 import { installedModel, modelDir, siglipEmbedder } from "../src/siglip.js";
 import { scratch } from "./fake.js";
 
 const VISION = "CAk6vAEKMwoMcGl4ZWxfdmFsdWVzCgJ3MRICdDIiClJlZHVjZU1lYW4qDwoIa2VlcGRpbXMYAKABAgodCgJ0MhINcG9vbGVyX291dHB1dCIISWRlbnRpdHkSAWcqGggCEAdCAncxShACAAAAAAAAAAMAAAAAAAAAWicKDHBpeGVsX3ZhbHVlcxIXChUIARIRCgMSAWIKAggDCgIICAoCCAhiHgoNcG9vbGVyX291dHB1dBINCgsIARIHCgMSAWIKAEIECgAQFA==";
 const TEXT = "CAk6nQIKGwoCdzEKCWlucHV0X2lkcxICdDIiBkdhdGhlcgooCgJ0MgoCdzMSAnQ0IglSZWR1Y2VTdW0qDwoIa2VlcGRpbXMYAKABAgodCgJ0NBINcG9vbGVyX291dHB1dCIISWRlbnRpdHkSAWcqYAgHCAMQAUICdzFKVAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgL8AAIC/AACAvwAAAEAAAADAAAAAwAAAAEAAAADAAAAAwAAAAMAAAABAAAAAwAAAAMAAAADAAAAAQCoSCAEQB0ICdzNKCAEAAAAAAAAAWhwKCWlucHV0X2lkcxIPCg0IBxIJCgMSAWIKAggEYh4KDXBvb2xlcl9vdXRwdXQSDQoLCAESBwoDEgFiCgBCBAoAEBQ=";
+
+/** What the two graphs above compute. */
+const standIn = (): Ort => ({
+  Tensor: class { constructor(readonly type: string, readonly data: Float32Array | BigInt64Array, readonly dims: readonly number[]) {} },
+  InferenceSession: {
+    create: async (file) => {
+      const vision = file.endsWith("vision_model.onnx");
+      return {
+        inputNames: [vision ? "pixel_values" : "input_ids"],
+        release: async () => undefined,
+        run: async (feeds) => {
+          const { data, dims } = Object.values(feeds)[0] as { data: Float32Array | BigInt64Array; dims: number[] };
+          const words = [[0, 0, 0], [0, 0, 0], [-1, -1, -1], [2, -2, -2], [2, -2, -2], [-2, 2, -2], [-2, -2, 2]];
+          const out = new Float32Array(dims[0]! * 3);
+          const each = data.length / dims[0]!;
+          for (let k = 0; k < data.length; k++) {
+            const row = Math.floor(k / each) * 3;
+            if (vision) out[row + Math.floor((k % each) / (each / 3))]! += Number(data[k]) / (each / 3);
+            else words[Number(data[k])]!.forEach((n, i) => { out[row + i]! += n; });
+          }
+          return { pooler_output: { data: out } };
+        },
+      };
+    },
+  },
+});
+const installed = process.env.SERGIO_ONNXRUNTIME;
+const RUNTIMES: [string, () => Ort][] = [["a stand-in", standIn], ...(installed ? [["ONNX Runtime", () => loadRuntime(installed)] as [string, () => Ort]] : [])];
 
 /** A tokenizer of the kind the model has: pairs merged from single letters, here into the four colours' names. */
 function tokenizer(): string {
@@ -40,13 +71,13 @@ const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).dig
 const COMMIT = "a".repeat(40);
 
 /** The model's host, in memory. `sent` changes what it sends for a file, not what it says of it. */
-function host(sent: Record<string, Buffer> = {}): typeof fetch & { asked: string[] } {
+function host(sent: Record<string, Buffer> = {}, tags = ["onnx", "license:apache-2.0"]): typeof fetch & { asked: string[] } {
   const asked: string[] = [];
   const entry = (path: string) => ({ type: "file", path, size: FILES[path]!.length, lfs: { oid: sha256(FILES[path]!), size: FILES[path]!.length } });
   const answer = (async (input: string | URL | Request) => {
     const path = new URL(String(input)).pathname;
     asked.push(path);
-    if (path === `/api/models/${MODEL_REPOSITORY}/revision/main`) return Response.json({ sha: COMMIT, tags: ["onnx", "license:apache-2.0"] });
+    if ([`main`, COMMIT].some((name) => path === `/api/models/${MODEL_REPOSITORY}/revision/${name}`)) return Response.json({ sha: COMMIT, tags });
     if (path === `/api/models/${MODEL_REPOSITORY}/tree/${COMMIT}`) return Response.json([entry("tokenizer.json")]);
     if (path === `/api/models/${MODEL_REPOSITORY}/tree/${COMMIT}/onnx`) return Response.json(Object.keys(FILES).filter((name) => name.startsWith("onnx/")).map(entry));
     const file = path.split(`/resolve/${COMMIT}/`)[1];
@@ -56,10 +87,12 @@ function host(sent: Record<string, Buffer> = {}): typeof fetch & { asked: string
   return Object.assign(answer, { asked });
 }
 
+const NONE = { revision: null, files: {} };
+
 /** The tiny model where an installed one is: its vectors are of 3 numbers, its pictures 8 px, its texts 4 tokens. */
 async function tinyModel(): Promise<string> {
   const dir = join(scratch(), "model");
-  await installModel({ dir, fetch: host() });
+  await installModel({ dir, pins: NONE, fetch: host() });
   const file = join(dir, "model.json");
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf-8")) as object, dimension: 3, side: 8, tokens: 4 }));
   return dir;
@@ -73,16 +106,28 @@ function pictures(): string {
   return dir;
 }
 
-describe("the model on this machine", () => {
-  it("is missing until it is installed, and says so", () => {
+it("the repository's pins are a whole choice, or none", () => {
+  const { revision, files } = modelPins();
+  if (revision === null) expect(files).toEqual({});
+  else {
+    expect(revision).toMatch(/^[0-9a-f]{40}$/);
+    for (const { sha256: hash } of Object.values(files)) expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(Object.keys(files)).toEqual(expect.arrayContaining(Object.keys(FILES)));
+  }
+});
+
+describe.each(RUNTIMES)("the model on this machine, on %s", (_, runtime) => {
+  it("is missing until it and its runtime are installed, and says so", async () => {
     const dir = join(scratch(), "none");
     expect(installedModel(dir)).toBeNull();
     expect(() => siglipEmbedder({ dir })).toThrow(expect.objectContaining({ code: "model-missing" }));
+    const alone = await tinyModel();
+    expect(() => siglipEmbedder({ dir: alone })).toThrow(expect.objectContaining({ code: "model-missing", message: expect.stringContaining("ONNX Runtime") }));
     expect(modelDir({ SERGIO_MODELS_DIR: "/models" })).toBe(join("/models", "siglip2-base-patch16-224"));
   });
 
   it("reads pictures of any shape and words of two languages into one space", async () => {
-    const embedder = siglipEmbedder({ dir: await tinyModel(), batch: 2 });
+    const embedder = siglipEmbedder({ runtime, dir: await tinyModel(), batch: 2 });
     const folder = pictures();
     const [red, green, blue] = await embedder.pictures(["red.jpg", "green.png", "blue.png"].map((name) => join(folder, name)));
     [[1, -1, -1], [-1, 1, -1], [-1, -1, 1]].forEach((colour, k) => {
@@ -100,7 +145,7 @@ describe("the model on this machine", () => {
   });
 
   it("names a picture it cannot read, and stops when told", async () => {
-    const embedder = siglipEmbedder({ dir: await tinyModel() });
+    const embedder = siglipEmbedder({ runtime, dir: await tinyModel() });
     const folder = scratch();
     writeFileSync(join(folder, "note.jpg"), "not a picture");
     await expect(embedder.pictures([join(folder, "note.jpg")])).rejects.toMatchObject({ code: "unreadable-picture" });
@@ -109,7 +154,7 @@ describe("the model on this machine", () => {
   });
 
   it("is measured on a folder and a list of descriptions", async () => {
-    const embedder = siglipEmbedder({ dir: await tinyModel() });
+    const embedder = siglipEmbedder({ runtime, dir: await tinyModel() });
     const folder = pictures();
     writeFileSync(join(folder, "broken.png"), "no");
     const measured = await measureFinder(embedder, folder, ["rosso", "blu"], { top: 2 });
@@ -124,28 +169,28 @@ describe("installing it", () => {
   it("writes down what it is, and asks nothing again once it is there", async () => {
     const dir = join(scratch(), "model");
     const seen: number[] = [];
-    const model = await installModel({ dir, fetch: host(), onProgress: (done, total) => { seen.push(done / total); } });
+    const model = await installModel({ dir, pins: NONE, fetch: host(), onProgress: (done, total) => { seen.push(done / total); } });
     expect(model).toMatchObject({ revision: COMMIT, licence: "apache-2.0", dimension: 768 });
     expect(model.id).toMatch(/^siglip2-base-patch16-224@[0-9a-f]{12}$/);
     expect(seen.at(-1)).toBe(1);
     expect(installedModel(dir)).toEqual(model);
     const silent = host();
-    expect(await installModel({ dir, fetch: silent })).toEqual(model);
+    expect(await installModel({ dir, pins: NONE, fetch: silent })).toEqual(model);
     expect(silent.asked).toEqual([]);
   });
 
   it("installs nothing when a file is not the one described", async () => {
     const parent = scratch();
     for (const wrong of [Buffer.from("short"), Buffer.alloc(FILES["tokenizer.json"]!.length, 1), Buffer.alloc(FILES["tokenizer.json"]!.length + 1)]) {
-      await expect(installModel({ dir: join(parent, "model"), fetch: host({ "tokenizer.json": wrong }) })).rejects.toMatchObject({ code: "install-failed" });
+      await expect(installModel({ pins: NONE, dir: join(parent, "model"), fetch: host({ "tokenizer.json": wrong }) })).rejects.toMatchObject({ code: "install-failed" });
       expect(readdirSync(parent)).toEqual([]);
     }
   });
 
   it("keeps the one installed when a new one fails, and is not whole with a file cut short", async () => {
     const dir = join(scratch(), "model");
-    const model = await installModel({ dir, fetch: host() });
-    await expect(installModel({ dir, again: true, fetch: host({ "tokenizer.json": Buffer.from("x") }) })).rejects.toThrow();
+    const model = await installModel({ dir, pins: NONE, fetch: host() });
+    await expect(installModel({ dir, pins: NONE, again: true, fetch: host({ "tokenizer.json": Buffer.from("x") }) })).rejects.toThrow();
     expect(installedModel(dir)).toEqual(model);
     writeFileSync(join(dir, "tokenizer.json"), "x");
     expect(installedModel(dir)).toBeNull();
@@ -155,7 +200,39 @@ describe("installing it", () => {
   it("says the host could not be reached, and stops when told", async () => {
     const dir = join(scratch(), "model");
     const down = (async () => { throw new TypeError("fetch failed", { cause: new Error("connect refused") }); }) as unknown as typeof fetch;
-    await expect(installModel({ dir, fetch: down })).rejects.toThrow("huggingface.co could not be reached: connect refused");
-    await expect(installModel({ dir, fetch: host(), signal: AbortSignal.abort() })).rejects.toMatchObject({ code: "cancelled" });
+    await expect(installModel({ dir, pins: NONE, fetch: down })).rejects.toThrow("huggingface.co could not be reached: connect refused");
+    await expect(installModel({ dir, pins: NONE, fetch: host(), signal: AbortSignal.abort() })).rejects.toMatchObject({ code: "cancelled" });
+  });
+
+  it("refuses a model whose licence is not the one it was chosen for, or is not said", async () => {
+    const parent = scratch();
+    for (const [tags, says] of [[["license:cc-by-nc-4.0"], "cc-by-nc-4.0"], [["onnx"], "nothing"]] as const) {
+      const other = host({}, [...tags]);
+      await expect(installModel({ dir: join(parent, "model"), pins: NONE, fetch: other })).rejects.toMatchObject({
+        code: "install-failed", message: expect.stringMatching(new RegExp(`licence is ${says}, .*apache-2\\.0: nothing was installed`)),
+      });
+      expect(other.asked).toHaveLength(1);
+      expect(readdirSync(parent)).toEqual([]);
+    }
+  });
+
+  it("holds the host to the repository's revision and hashes once there are some", async () => {
+    const parent = scratch();
+    const dir = join(parent, "model");
+    const files = Object.fromEntries(Object.entries(FILES).map(([path, bytes]) => [path, { sha256: sha256(bytes) }]));
+    const refused = async (pins: ModelPins, says: string, more: object = {}) => {
+      const asked = host();
+      await expect(installModel({ dir, pins, fetch: asked, ...more })).rejects.toMatchObject({ code: "install-failed", message: expect.stringContaining(says) });
+      expect(asked.asked.some((path) => path.includes("/resolve/"))).toBe(false);
+      expect(readdirSync(parent)).toEqual([]);
+    };
+    await refused({ revision: COMMIT, files: { ...files, "tokenizer.json": { sha256: "0".repeat(64) } } }, "tokenizer.json is not the file the repository names");
+    await refused({ revision: COMMIT, files: { "tokenizer.json": files["tokenizer.json"]! } }, "names no hash for onnx/vision_model.onnx");
+    await refused({ revision: "b".repeat(40), files }, "names revision bbbb", { revision: "main" });
+    // The revision asked is the one pinned, not whatever the host's main is.
+    const asked = host();
+    await expect(installModel({ dir, pins: { revision: "b".repeat(40), files }, fetch: asked })).rejects.toThrow("404");
+    expect(asked.asked[0]).toContain(`/revision/${"b".repeat(40)}`);
+    expect(await installModel({ dir, pins: { revision: COMMIT, files }, revision: "main", fetch: host() })).toMatchObject({ revision: COMMIT, files: { text: { path: "onnx/text_model_quantized.onnx" } } });
   });
 });

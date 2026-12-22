@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // The embedder the index is used with. It reads a folder `install.ts` filled
 // (the weights, the tokenizer, model.json saying what they are) and nothing
-// else: no provider, no key, no network. The picture and the text halves are
+// else but the runtime beside it: no provider, no key, no network. The picture and the text halves are
 // loaded apart, each at its first use, and let go when they have been idle.
 // ---------------------------------------------------------------------------
 
@@ -11,10 +11,10 @@ import { execFile } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import type { InferenceSession, Tensor as OrtTensor } from "onnxruntime-node";
+import { dirname, join } from "node:path";
 import type { Embedder, EmbedOptions } from "./embedder.js";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
+import { loadRuntime, runtimeDir, runtimeInstalled, type Ort, type OrtSession, type OrtTensor } from "./runtime.js";
 
 export const MODEL_NAME = "siglip2-base-patch16-224";
 export const MODEL_FILE = "model.json";
@@ -27,13 +27,13 @@ export interface InstalledModel {
   id: string;
   repository: string;
   revision: string;
-  licence: string | null;
+  licence: string;
   dimension: number;
   /** The side of the square a picture is brought to, px. */
   side: number;
   /** How many tokens a text is padded or cut to. */
   tokens: number;
-  files: Record<"vision" | "text" | "tokenizer", { name: string; bytes: number; sha256: string }>;
+  files: Record<"vision" | "text" | "tokenizer", { name: string; path: string; bytes: number; sha256: string }>;
   installedAt: string;
 }
 
@@ -58,6 +58,8 @@ export function installedModel(dir: string = modelDir()): InstalledModel | null 
 
 export interface SiglipOptions {
   dir?: string;
+  /** The runtime, for a caller that has one. Default: the one installed beside the model. */
+  runtime?: () => Ort;
   ffmpegPath?: string;
   /** Pictures given to the model together. Default 4. */
   batch?: number;
@@ -84,17 +86,6 @@ function pixels(file: string, side: number, ffmpegPath: string, signal?: AbortSi
       } else done(stdout);
     });
   });
-}
-
-async function runtime(): Promise<typeof import("onnxruntime-node")> {
-  try {
-    const loaded = await import("onnxruntime-node");
-    return (loaded as unknown as { default?: typeof loaded }).default ?? loaded;
-  } catch (error) {
-    throw new MediaIndexError(
-      `ONNX Runtime does not load on this machine (${process.platform} ${process.arch}): ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}`,
-      "runtime-missing");
-  }
 }
 
 /** Something loaded at its first use, shared by those who ask meanwhile, and let go after a while of nobody using it. */
@@ -140,15 +131,17 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
   const dir = options.dir ?? modelDir();
   const model = installedModel(dir);
   if (!model) throw new MediaIndexError(`the picture and text model (${MODEL_NAME}) is not installed on this machine`, "model-missing");
+  const beside = runtimeDir(dirname(dir));
+  if (!options.runtime && !runtimeInstalled(beside)) throw new MediaIndexError("ONNX Runtime, which runs the picture and text model, is not installed on this machine", "model-missing");
   const batch = Math.max(1, options.batch ?? 4);
   const idleMs = options.idleMs ?? 5 * 60_000;
   const ffmpegPath = options.ffmpegPath ?? process.env.FFMPEG_PATH ?? "ffmpeg";
 
-  const session = async (half: "vision" | "text"): Promise<{ ort: typeof import("onnxruntime-node"); session: InferenceSession }> => {
-    const ort = await runtime();
+  const session = async (half: "vision" | "text"): Promise<{ ort: Ort; session: OrtSession }> => {
+    const ort = (options.runtime ?? (() => loadRuntime(beside)))();
     return { ort, session: await ort.InferenceSession.create(join(dir, model.files[half].name), { executionProviders: ["cpu"], logSeverityLevel: 3 }) };
   };
-  const free = async ({ session: open }: { session: InferenceSession }): Promise<void> => open.release();
+  const free = async ({ session: open }: { session: OrtSession }): Promise<void> => open.release();
   const vision = new Kept(() => session("vision"), free, idleMs);
   const text = new Kept(async () => {
     const { Tokenizer } = await import("@huggingface/tokenizers");
@@ -162,7 +155,7 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
     if (!pooled || pooled.data.length !== count * model.dimension) {
       throw new MediaIndexError(`the model's file does not answer one vector of ${model.dimension} numbers each (it answers ${Object.keys(results).join(", ")})`, "bad-input");
     }
-    const data = pooled.data as Float32Array;
+    const data = pooled.data as unknown as Float32Array;
     return Array.from({ length: count }, (_, k) => data.slice(k * model.dimension, (k + 1) * model.dimension));
   };
 
@@ -207,7 +200,7 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
           [...ids.slice(0, model.tokens - 1), end].forEach((id, i) => { input[k * model.tokens + i] = BigInt(id); });
         });
         const shape = [texts.length, model.tokens];
-        const feeds: Record<string, OrtTensor> = { input_ids: new ort.Tensor("int64", input, shape) };
+        const feeds: Record<string, unknown> = { input_ids: new ort.Tensor("int64", input, shape) };
         // The model reads its padding too: it was trained with no mask.
         if (open.inputNames.includes("attention_mask")) feeds.attention_mask = new ort.Tensor("int64", new BigInt64Array(input.length).fill(1n), shape);
         return rows(await open.run(feeds), texts.length);

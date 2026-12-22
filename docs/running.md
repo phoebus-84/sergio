@@ -165,9 +165,9 @@ English or another language
 ([ADR-0087](adr/0087-a-films-media-are-found-by-what-they-show.md)). It runs on
 this machine: nothing is sent anywhere and nothing is paid.
 
-1. Install the model, once: `sergio meaning install` (about 700 MB, in
-   `~/.cache/sergio/models/`; `SERGIO_MODELS_DIR` for another place;
-   `--small` for about 400 MB, less exact). `sergio meaning` says whether it is
+1. Install the model, once: `sergio meaning install` (about 800 MB with
+   what runs it, in `~/.cache/sergio/models/`; `SERGIO_MODELS_DIR` for another place;
+   `--small` for about 500 MB, less exact). `sergio meaning` says whether it is
    there.
 2. Try it on pictures of yours: `sergio meaning measure <folder>
    --queries=<file>`, with a description a line in the file, prints the five
