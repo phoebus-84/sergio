@@ -153,6 +153,25 @@ export function foreignPackages(nodeModules, target) {
 }
 
 /**
+ * The builds of ONNX Runtime for other systems: it ships all of them in one
+ * package (`onnxruntime-node/bin/napi-v<n>/<platform>/<arch>`), some 250 MB of
+ * which a system uses a seventh, and no manifest says so.
+ */
+export function foreignOnnxRuntimes(nodeModules, target) {
+  const folders = (dir) => {
+    try {
+      return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(dir, entry.name));
+    } catch {
+      return [];
+    }
+  };
+  const own = join(target.platform, target.arch);
+  return folders(join(nodeModules, "onnxruntime-node", "bin"))
+    .flatMap(folders).flatMap(folders)
+    .filter((dir) => !dir.endsWith(own)).sort();
+}
+
+/**
  * Each workspace as `app/node_modules` reaches it. A package manager links a
  * workspace into node_modules under its name, and the code counts on the link:
  * a module imported as `@studio/agent/…` finds the engine's root from its own
@@ -379,14 +398,14 @@ function stage({ out, ref, target, withoutLinks }) {
 
   const workspaces = expandWorkspaces(app, readJson(join(app, "package.json"))?.workspaces ?? []);
   const foreign = [join(app, "node_modules"), ...workspaces.map((workspace) => join(app, workspace, "node_modules"))]
-    .flatMap((modules) => foreignPackages(modules, target));
+    .flatMap((modules) => [...foreignPackages(modules, target), ...foreignOnnxRuntimes(modules, target)]);
   let freed = 0;
   for (const path of foreign) {
     freed += megabytes(path);
     rmSync(path, { recursive: true, force: true });
   }
   if (foreign.length > 0) {
-    say(`Left out ${foreign.length} package(s) built for another system (${freed} MB): ${foreign.map((path) => relative(join(app, "node_modules"), path).replaceAll("\\", "/")).join(", ")}`);
+    say(`Left out ${foreign.length} package(s) and runtime(s) built for another system (${freed} MB): ${foreign.map((path) => relative(join(app, "node_modules"), path).replaceAll("\\", "/")).join(", ")}`);
   }
 
   assertWorkspacesLinked(app, "after the install");
