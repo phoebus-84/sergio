@@ -574,13 +574,17 @@ export class SpendRefused extends Error {
  *   spent nothing and the reservation is released.
  * - `call.refused()` when the provider answered with a refusal (an error
  *   status): it did no work, so the reservation is released.
+ * - `call.cancelled()` when the caller gave up while it waited: nothing came
+ *   back, so the reservation is released, and the release says that it was
+ *   cancelled, not refused. The provider may still finish the work and bill
+ *   it: a tool that says this also tells the person so.
  * - `call.keepOpen()` when the work may still be running and billing (a
  *   rented machine that could not be shown deleted): a throw then writes
  *   nothing, and the reservation stays open, counted against the budget,
  *   until whoever stops the work settles it with its real cost
  *   (`settleSpend` with `call.reserveId`).
  *
- * A throw after `sending()` and without `refused()` — a dropped connection,
+ * A throw after `sending()` and without `refused()` or `cancelled()` — a dropped connection,
  * a failed download of a finished result — settles at the estimate: the
  * provider may well have done, and billed, the work.
  *
@@ -605,6 +609,7 @@ export async function withSpend(episodeDir, reservation, perform, { onLedgerErro
     reserveId: reserved.reserveId,
     sending: () => { phase = "sent"; },
     refused: () => { phase = "refused"; },
+    cancelled: () => { phase = "cancelled"; },
     keepOpen: () => { phase = "open"; },
   };
 
@@ -619,7 +624,9 @@ export async function withSpend(episodeDir, reservation, perform, { onLedgerErro
     } else {
       report(await releaseSpend(episodeDir, {
         ...base,
-        reason: phase === "refused" ? `the provider refused the call: ${message}` : `failed before the call was sent: ${message}`,
+        reason: phase === "refused" ? `the provider refused the call: ${message}`
+          : phase === "cancelled" ? `cancelled while waiting for the provider: ${message}`
+          : `failed before the call was sent: ${message}`,
       }));
     }
     throw e;
