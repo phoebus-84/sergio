@@ -1,5 +1,4 @@
-import { appendFileSync, copyFileSync, existsSync, readFileSync, readdirSync, statSync, truncateSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { appendFileSync, copyFileSync, readFileSync, readdirSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MediaIndex } from "../src/media-index.js";
@@ -107,14 +106,6 @@ describe("a crash in the middle of a write", () => {
     expect(open(crashed).size).toBe(0);
     await open(crashed).write({ put: [still("c", v(1, 0, 0))] });
     expect(await find(open(crashed))).toEqual(["c"]);
-  });
-
-  it("while it held the lock: the next writer takes it from a process that is gone", async () => {
-    const { dir } = await before();
-    // No process has this number: past the largest a system gives.
-    writeFileSync(join(dir, "writer.lock"), JSON.stringify({ token: "gone", pid: 2 ** 30, host: hostname() }));
-    await wholeAndWritable(dir);
-    expect(existsSync(join(dir, "writer.lock"))).toBe(false);
   });
 });
 

@@ -17,7 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -319,65 +319,94 @@ function sweep(dir: string, keep: number | null): void {
 }
 
 // ── One writer at a time ────────────────────────────────────────────────────
+//
+// The lock is a folder with one file in it, named by its holder's token. Both
+// are made beside and renamed into place in one step, so a lock is never
+// there without saying whose it is, and a folder with something in it is not
+// renamed over: one writer wins. Giving it back, or taking away one left
+// behind, removes *that token's* file and then the folder, which goes only
+// when it is empty: whoever comes second, or late, removes nothing of another
+// writer's. (A folder, not a hard link: disks formatted for cameras have none.)
 
 /** Another process's write takes milliseconds, a compaction seconds. */
 const WAIT_MS = 30_000;
 /** No write takes this long: an older lock was left behind, whatever process has its number now. */
 const STALE_MS = 10 * 60_000;
 
-interface Holder { token: string; pid: number; host: string }
+interface Holder { pid: number; host: string }
 
-function holderOf(file: string): Holder | null {
+/** The token of who holds the lock; null for nobody (no folder, or one emptied by a writer that died there). */
+function holding(lock: string): string | null {
   try {
-    const holder = JSON.parse(readFileSync(file, "utf-8")) as Holder;
-    return typeof holder.token === "string" ? holder : null;
-  } catch {
-    return null;
+    return readdirSync(lock).find((name) => name.endsWith(".json"))?.slice(0, -".json".length) ?? null;
+  } catch (error) {
+    if (isMissing(error)) return null;
+    throw error;
   }
 }
 
-/** Whether the lock was left by a process that is gone. */
-function abandoned(file: string): boolean {
-  const holder = holderOf(file);
-  if (holder && holder.host === hostname()) {
+function letGo(lock: string, token: string | null): void {
+  if (token !== null) {
     try {
-      process.kill(holder.pid, 0);
+      unlinkSync(join(lock, `${token}.json`));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+      if (!isMissing(error)) throw error;
     }
   }
   try {
-    return Date.now() - statSync(file).mtimeMs > STALE_MS;
-  } catch {
+    rmdirSync(lock);
+  } catch { /* gone, or another writer's already */ }
+}
+
+/** Whether the lock was left by a process that is gone. */
+function abandoned(lock: string, token: string): boolean {
+  const file = join(lock, `${token}.json`);
+  try {
+    if (Date.now() - statSync(file).mtimeMs > STALE_MS) return true;
+    const holder = JSON.parse(readFileSync(file, "utf-8")) as Holder;
+    if (holder.host !== hostname()) return false;
+    process.kill(holder.pid, 0);
     return false;
+  } catch (error) {
+    // No such process; or given back while we looked, which the next try finds.
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
   }
 }
 
 async function locked<T>(dir: string, work: (stillHeld: () => void) => Promise<T>): Promise<T> {
-  const file = join(dir, LOCK);
+  const lock = join(dir, LOCK);
   const token = randomUUID();
   const until = Date.now() + WAIT_MS;
-  for (;;) {
-    try {
-      writeFileSync(file, JSON.stringify({ token, pid: process.pid, host: hostname() } satisfies Holder), { flag: "wx" });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-    if (abandoned(file)) {
-      // Whoever removes it, one of the waiting writers wins the next `wx`.
-      rmSync(file, { force: true });
-      continue;
-    }
-    if (Date.now() > until) throw new MediaIndexError("another process is writing the index and did not finish: try again", "busy");
-    await delay(20);
-  }
-  const mine = (): boolean => holderOf(file)?.token === token;
+  const beside = `${lock}.${token}`;
+  mkdirSync(beside);
   try {
+    writeFileSync(join(beside, `${token}.json`), JSON.stringify({ pid: process.pid, host: hostname() } satisfies Holder));
+    for (;;) {
+      try {
+        renameSync(beside, lock);
+        break;
+      } catch (error) {
+        // How a system says that a folder with something in it is there; Windows says it of an empty one too.
+        if (!["ENOTEMPTY", "EEXIST", "EPERM", "EACCES", "EBUSY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      }
+      const holder = holding(lock);
+      if (holder === null || abandoned(lock, holder)) letGo(lock, holder);
+      if (Date.now() > until) throw new MediaIndexError("another process is writing the index and did not finish: try again", "busy");
+      await delay(holder === null ? 1 : 20);
+    }
+  } catch (error) {
+    rmSync(beside, { recursive: true, force: true });
+    throw error;
+  }
+  try {
+    // What a writer killed before it had the lock left beside it.
+    for (const name of readdirSync(dir)) {
+      if (name.startsWith(`${LOCK}.`) && Date.now() - (statSync(join(dir, name), { throwIfNoEntry: false })?.mtimeMs ?? Infinity) > STALE_MS) rmSync(join(dir, name), { recursive: true, force: true });
+    }
     return await work(() => {
-      if (!mine()) throw new MediaIndexError("the index was not written: another process took its place. Try again", "busy");
+      if (holding(lock) !== token) throw new MediaIndexError("the index was not written: another process took its place. Try again", "busy");
     });
   } finally {
-    if (mine()) rmSync(file, { force: true });
+    letGo(lock, token);
   }
 }
