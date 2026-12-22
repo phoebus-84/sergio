@@ -94,6 +94,17 @@ commands become available through the agent.
 - `pva_generate_images` — Several images in **one** call, drawn concurrently (four take about as long as
   one). Use it whenever more than one image is due: Claude Code runs the tool calls of one message one
   after another, so four `pva_generate_image` calls side by side take four times as long.
+  Each picture can name its own `provider`, `model`, `aspectRatio` and `seed`; leave them out unless
+  the person or the look asks for one, and the series' choice holds. Beside each picture is
+  `assets/images/<sceneId>.provenance.json`: the prompt as sent, the model, the settings, the seed, the
+  references, the cost. **To correct a picture**, read that record and send its `again`
+  as it is, with the unit, the same `sceneId` and only what is wrong changed in the `prompt`. The other
+  fields say what happened and may hold what the tool refuses for that model: do not send them. `again`
+  holds the seed, where the model takes one, which keeps the composition near: drop it for another
+  take. The person may have
+  corrected the prompt themselves and generated again: the record is what is true now, not what you sent.
+- `pva_estimate_cost` — What a call of another tool would reserve on the ledger, before making it
+  (`tool`, `params`). It spends nothing. Say the figure when you ask the person to approve a paid call.
 - `pva_generate_wan_video` — Animate one episode image with Wan 2.2 A14B turbo on fal ($0.10/clip at 720p,
   $0.05 at 480p; on the spend ledger). `loop: true` ends on the same image: a closed loop. Prefer it to
   `pva_generate_minimax_h3_video` (~$0.48/clip) for loops and small moving details; keep H3 for

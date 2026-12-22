@@ -30,14 +30,13 @@ import {
   createFalClient, FalHttpError, FalValidationError, HUNYUAN_MOTION, hunyuanMotion,
   HYPER3D_CLIP_CATEGORIES, HYPER3D_CLIPS_ENDPOINT, readStockClips, type Hyper3dClipCategory, type StockClip,
 } from "@av/fal-media";
-import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { FACINGS, type Facing } from "./glb.js";
 import { retargetClip, type RetargetReport } from "./retarget.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_SHEET_TOOL } from "./rig-sheet-tools.js";
-import { paidCall, providerCost } from "./spend.js";
+import { paidCall, pricedInUsd, providerCost, type PaidPrice } from "./spend.js";
 import { guardEpisodePath, writePlace, writePlaceSync } from "./trust-guards.js";
 
 export const RETARGET_TOOL = "pva_retarget_clip";
@@ -164,6 +163,16 @@ export function describeCarried(carried: Carried, shown: { clip: string; rig: st
   ];
 }
 
+/** Refuses a name a clip cannot have: read by the tools and by pva_estimate_cost. */
+export function checkClipName(name: string): void {
+  if (!CLIP_NAME.test(name)) throw new Error("name must contain only letters, numbers, underscores and hyphens (max 48)");
+}
+
+/** The call and its price: one, whatever the motion. */
+export function motionPrice(): PaidPrice {
+  return pricedInUsd({ capability: "motion.generate", provider: "fal", model: hunyuanMotion.profileId }, HUNYUAN_MOTION.priceUsd);
+}
+
 export function registerMotionTools(pi: ExtensionAPI): void {
   const LIBRARY_ROOT = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
   const identity = {
@@ -183,7 +192,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
     return full;
   };
   const freshClip = (rigFull: string, name: string, overwrite: boolean | undefined): void => {
-    if (!CLIP_NAME.test(name)) throw new Error("name must contain only letters, numbers, underscores and hyphens (max 48)");
+    checkClipName(name);
     if (existsSync(clipPathOf(rigFull, name)) && !overwrite) throw new Error(`the rig already has a clip named ${name}: pick another name, or pass overwrite: true`);
   };
 
@@ -306,8 +315,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
         result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            capability: "motion.generate", provider: "fal", model: hunyuanMotion.profileId, purpose: `motion ${params.name}`,
-            estimate: { estimate: { currency: "USD", micros: toMicros(HUNYUAN_MOTION.priceUsd) }, priced: true, profile: hunyuanMotion.profileId },
+            ...motionPrice(), purpose: `motion ${params.name}`,
           },
           async (spend) => {
             try {

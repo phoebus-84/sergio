@@ -35,6 +35,7 @@ export default defineIntegration({
       description: "Render graphics content: title cards, lower thirds, diagrams, overlays.",
       unit: true,
       parameters,
+      price: () => null,
       async execute(params: Static<typeof parameters>, call: UnitToolCall) {
         try {
           // For MVP, generate simple PNG via ffmpeg drawtext

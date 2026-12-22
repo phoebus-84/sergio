@@ -121,6 +121,14 @@ Rules that hold whatever the source:
   (the plan), who is in it (the character entries, verbatim), where (the
   location entry), and the look (the bible). The same words every time is
   what makes shot 140 match shot 3.
+- **A still says what made it.** `assets/images/<sceneId>.provenance.json`
+  holds the prompt as sent, the model, the settings, the references and the
+  cost. To correct a still, send the record's `again` under the same
+  `sceneId`, with only what is wrong changed in its prompt; the record then
+  describes the new one. A still with no record is older, or came from
+  elsewhere.
+- **Ask before a paid take.** `pva_estimate_cost` says what a call would
+  reserve, for any tool and its parameters, and spends nothing.
 - **Continuity comes from references.** When a model takes reference
   images, give it the character sheet and the previous shot's last frame
   (`pva_cut_frame` on that shot's cut writes one).

@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import { Type, type Static } from "typebox";
 import { createFalClient, getProfile, FalHttpError, FalValidationError, WAN_22_TURBO_PRICES_USD } from "@av/fal-media";
-import { defineIntegration, type UnitToolCall } from "@av/integration";
+import { defineIntegration, type PriceRequest, type UnitToolCall } from "@av/integration";
 
 export const WAN_PROFILE_ID = "wan/v2.2-a14b/image-to-video/turbo@v1";
 export const WAN_RESOLUTIONS = ["480p", "580p", "720p"] as const;
@@ -118,6 +118,17 @@ const parameters = Type.Object({
 
 export type WanParams = Static<typeof parameters>;
 
+/** The call and its price: a clip's, set by the resolution. What a person is told, and what is reserved. Throws on what the tool refuses. */
+export function wanPrice(params: Partial<WanParams>): PriceRequest {
+  if (params.name !== undefined && !SAFE_NAME.test(params.name)) {
+    throw new Error("name must contain only letters, numbers, underscores and hyphens (max 64)");
+  }
+  if (params.loop && params.endImagePath && params.endImagePath !== params.imagePath) {
+    throw new Error("loop: true ends on imagePath; do not also name a different endImagePath");
+  }
+  return { capability: "video.generate", provider: "fal", model: WAN_PROFILE_ID, estimate: { amount: wanClipPriceUsd(params.resolution ?? "720p"), currency: "USD" } };
+}
+
 export default defineIntegration({
   id: "wan",
   version: "0.1.0",
@@ -133,14 +144,10 @@ export default defineIntegration({
         "Saves assets/video/wan/<name>.mp4 and <name>.provenance.json in the episode. Check pva_budget_status first.",
       unit: "budgeted",
       parameters,
+      price: wanPrice,
       async execute(params: WanParams, call: UnitToolCall) {
         const { signal, onUpdate, services } = call;
-        if (!SAFE_NAME.test(params.name)) {
-          throw new Error("name must contain only letters, numbers, underscores and hyphens (max 64)");
-        }
-        if (params.loop && params.endImagePath && params.endImagePath !== params.imagePath) {
-          throw new Error("loop: true ends on imagePath; do not also name a different endImagePath");
-        }
+        const price = wanPrice(params);
 
         // Read through the unit's guard, once: what is sent is the file checked (#280).
         const readImage = async (relativePath: string): Promise<Frame> => {
@@ -192,7 +199,7 @@ export default defineIntegration({
           .digest("hex")
           .slice(0, 20);
 
-        const priceUsd = wanClipPriceUsd(resolution);
+        const priceUsd = price.estimate.amount;
         onUpdate?.({
           content: [{ type: "text" as const, text: `Submitting ${params.name} to Wan 2.2 turbo (${resolution}, $${priceUsd})…` }],
           details: { name: params.name, profileId: profile.profileId },
@@ -213,11 +220,8 @@ export default defineIntegration({
           // On the unit's ledger, reserved at this resolution's price and settled at what fal reports.
           result = await services.money.paid(
             {
-              capability: "video.generate",
-              provider: "fal",
-              model: profile.profileId,
+              ...price,
               purpose: `clip ${params.name}`,
-              estimate: { amount: priceUsd, currency: "USD" },
             },
             async (spend) => {
               spend.sending();
