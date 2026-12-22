@@ -271,6 +271,14 @@ its own JSON Schema, are copied whole and open. The same version adds the
 `tool-run.failed` events and the journal's `tool-run` line, written when a run
 ends, with the parameters as they were sent.
 
+## A path held inside a folder
+
+`src/path-guard.mjs` (#280) is the studio's one guard of a path a tool is
+given: `guardPath(root, path)` refuses it by its text and by where it really
+leads, links followed, and answers the place to read or write. The agent's
+tools hold a unit's paths by it (`studio/agent/src/trust-guards.ts`), and
+`@studio/film` a film's.
+
 ## Series templates
 
 `src/series-templates.mjs` exports:

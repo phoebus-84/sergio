@@ -15,6 +15,7 @@ import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, st
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
+import { PATH_LINK_ESCAPE, guardPath, realPathOf } from "@studio/contracts/src/path-guard.mjs";
 import { writeAtomically } from "./authoring.js";
 import { serialize } from "./cut-store.js";
 import { FilmError, existingUnitDir, libraryRelative, type UnitRef } from "./units.js";
@@ -254,6 +255,33 @@ export interface Inspection {
 }
 
 /**
+ * Where a path of `folder` is, links followed, by the studio's one guard; a
+ * refusal when it leads out. `linked` may answer for a link the film made
+ * itself: the place it leads to, or null.
+ */
+async function placeIn(folder: string, relative: string, asked: string, what: string, linked?: (relative: string) => Promise<string | null>): Promise<string> {
+  const guard = await guardPath(folder, relative, what);
+  if (guard.allowed && guard.resolved) return guard.resolved;
+  const known = guard.code === PATH_LINK_ESCAPE ? await linked?.(relative) : null;
+  if (known) return known;
+  throw new FilmError(`${asked} is outside ${what}`, "bad-input");
+}
+
+/**
+ * The original a link of the footage leads to, when the log says the file at
+ * that place was linked rather than copied (`link`, for originals too large
+ * to keep twice) and the file there is still the one it logged, by its hash:
+ * a person had it brought in. Null for any other link.
+ */
+async function loggedLink(root: string, film: string, relative: string): Promise<string | null> {
+  const clip = readFootage(root, film).find((logged) => logged.linked && logged.path === relative && logged.path.startsWith(`${FOOTAGE_DIR}/media/`));
+  if (!clip) return null;
+  const original = await realPathOf(join(filmDir(root, film), relative));
+  if (!existsSync(original) || !statSync(original).isFile() || statSync(original).size !== clip.bytes) return null;
+  return `sha256:${await hashFile(original)}` === clip.hash ? join(filmDir(root, film), relative) : null;
+}
+
+/**
  * Look at a media file of a unit before using it: what it is, a contact sheet
  * of it under artifacts/inspect/, where it cuts, how loud it is.
  */
@@ -261,14 +289,15 @@ export async function inspectMedia(
   root: string, ref: UnitRef, path: string, options: { sheet?: boolean; segments?: boolean; columns?: number; rows?: number } = {},
 ): Promise<Inspection> {
   const dir = existingUnitDir(root, ref);
-  const file = path.startsWith("project:") ? join(filmDir(root, ref.channel), path.slice("project:".length)) : join(dir, path);
-  if (!file.startsWith(filmDir(root, ref.channel))) throw new FilmError(`${path} is outside the film`, "bad-input");
+  const file = path.startsWith("project:")
+    ? await placeIn(filmDir(root, ref.channel), path.slice("project:".length), path, "the film", (relative) => loggedLink(root, ref.channel, relative))
+    : await placeIn(dir, path, path, "the unit");
   const media = await probeFile(file);
   const inspection: Inspection = { file: libraryRelative(root, file), media: { ...media, file: libraryRelative(root, file) }, sheet: null, sheetInstants: [], segments: null, loudness: null };
   if (media.kind === "video") {
     if (options.sheet !== false) {
       const name = `${slugOf(basename(file, extname(file)))}.sheet.jpg`;
-      const sheet = await contactSheet(file, join(dir, "artifacts", "inspect", name), {
+      const sheet = await contactSheet(file, await placeIn(dir, join("artifacts", "inspect", name), `artifacts/inspect/${name}`, "the unit"), {
         ...(media.duration ? { duration: media.duration } : {}),
         ...(options.columns ? { columns: options.columns } : {}),
         ...(options.rows ? { rows: options.rows } : {}),
