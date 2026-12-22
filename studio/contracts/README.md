@@ -269,7 +269,8 @@ route through which a person runs one of the agent's tools on a unit
 its own JSON Schema, are copied whole and open. The same version adds the
 `tool-run.started`, `tool-run.progress`, `tool-run.completed` and
 `tool-run.failed` events and the journal's `tool-run` line, written when a run
-ends, with the parameters as they were sent.
+ends, with the parameters as they were sent. It also holds the first release
+of `image-provenance.schema.json` and `cost-estimate.schema.json` (ADR-0086).
 
 ## A path held inside a folder
 
