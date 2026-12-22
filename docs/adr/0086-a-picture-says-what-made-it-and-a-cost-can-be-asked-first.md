@@ -43,7 +43,8 @@ may retouch their own picture.
 picture.** Without them the request is the one it was. What a provider cannot
 honour is refused with a sentence before anything is spent, never dropped. For
 a fal model the studio has no profile of, a shape or a seed is refused too:
-nothing here can say it would be heard. Pictures through ComfyUI stay with
+nothing here can say it would be heard. A model whose profile says that it
+makes something else, a clip or a rig, is refused as a picture's. Pictures through ComfyUI stay with
 `pva_comfyui_run`, whose workflows have inputs of their own.
 
 **`pva_estimate_cost` answers what a call would reserve**, for a tool's name

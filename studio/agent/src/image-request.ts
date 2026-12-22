@@ -78,6 +78,15 @@ export function chooseImageProvider(configured: ImageProvider, choice: Pick<Imag
   return { kind, model: model ?? (configured.kind === "codex" ? configured.model : DEFAULT_CODEX_MODEL) };
 }
 
+/** A model the studio knows to make something else, or to need a picture to change, is not sent a picture's request, nor reserved at its own price. */
+function drawsPictures(model: string): void {
+  const id = model.toLowerCase();
+  const profile = listProfiles().find((p) => p.endpointId.toLowerCase() === id || p.profileId.toLowerCase() === id);
+  if (profile && profile.operation !== "text-to-image") {
+    throw new Error(`${model} does not draw a picture from a prompt: its kind is ${profile.operation}. Name a text-to-image model, as ${DEFAULT_FAL_MODEL}`);
+  }
+}
+
 /** What the studio knows of how a fal model is asked for a shape and a seed; undefined: it does not know. */
 function falTakes(model: string): { shape?: "image_size" | "aspect_ratio"; seed?: boolean } {
   const profile = listProfiles().find((p) => p.endpointId === model && p.operation === "text-to-image");
@@ -95,6 +104,7 @@ function falTakes(model: string): { shape?: "image_size" | "aspect_ratio"; seed?
 const isNanoBanana = (model: string) => model.includes("nano-banana");
 
 function planFal(model: string, choice: ImageChoice): ImagePlan {
+  drawsPictures(model);
   if (choice.referenceImagePaths?.length) throw new Error(`referenceImagePaths requires provider "${CODEX_PROVIDER}" (image.provider: openai-codex): a fal model here draws from the prompt alone`);
   const takes = falTakes(model);
   if (choice.aspectRatio !== undefined) {

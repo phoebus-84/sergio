@@ -144,6 +144,8 @@ describe("a person chooses with what", () => {
     [{ model: "fal-ai/nano-banana-pro", seed: 3 }, /takes no seed/],
     [{ model: "someone/elses-model", seed: 3 }, /seed cannot be promised/],
     [{ model: "someone/elses-model", aspectRatio: "1:1" }, /aspectRatio cannot be promised/],
+    [{ model: "minimax/h3/image-to-video" }, /does not draw a picture from a prompt/],
+    [{ model: "fal-ai/flux/fill" }, /does not draw a picture from a prompt/],
     [{ aspectRatio: "7:5" }, /is not offered/],
     [{ referenceImagePaths: ["assets/images/x.png"] }, /referenceImagePaths requires provider "openai-codex"/],
   ])("%j is refused with a sentence, before anything is sent, reserved or written", async (choice, why) => {
