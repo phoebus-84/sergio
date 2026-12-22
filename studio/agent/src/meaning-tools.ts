@@ -35,6 +35,7 @@ const UNIT_PARAMS = {
   series: Type.Optional(Type.String({ description: "The episode's series, with episode. In a film leave both out, or name the scene" })),
   episode: Type.Optional(Type.String({ description: "The episode, with series; in a film, the shot, or _ for the scene itself" })),
 };
+const CLOSED = { additionalProperties: false };
 type UnitParams = { channel: string; series?: string; episode?: string };
 /** `channel` and `series` and `episode`, checked as every tool checks a unit's names. */
 function unitOf(root: string, { channel, series, episode }: UnitParams): MediaUnit {
@@ -125,14 +126,29 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
     return { model, root: libraryRoot, unit, policy: archiveSettings(libraryRoot, unit.channel, unit.series).policy };
   };
 
-  pi.registerTool({
+  // A name a tool does not take is refused: dropped, a caller would read an answer to another question.
+  const register: ExtensionAPI["registerTool"] = (tool) => {
+    const taken = Object.keys((tool.parameters as unknown as { properties: object }).properties);
+    pi.registerTool({
+      ...tool,
+      async execute(...call) {
+        const unknown = Object.keys(call[1] as object).filter((name) => !taken.includes(name));
+        if (unknown.length > 0) {
+          return fail(new MediaIndexError(`${tool.name} takes no ${unknown.map((name) => `"${name}"`).join(", ")}: it takes ${taken.join(", ")}`, "bad-input")) as never;
+        }
+        return tool.execute(...call);
+      },
+    });
+  };
+
+  register({
     name: "pva_index_media_meaning",
     label: "Index Media by Meaning",
     description:
       "Build or refresh the index of what a film's or a channel's media show, so that they can be found by description (pva_find_by_meaning): the pictures and " +
       "videos it holds from archives, in any of its episodes or shots, and a film's footage. One index serves every episode of the channel. A clip is indexed by several instants. A file whose size or time changed is hashed, and read again only when its bytes are others; it can be stopped and run again to go on. " +
       "Run it after bringing material in. Local, $0: about a fifth of a second a picture on a CPU, a dozen pictures or more for a clip. Needs the model `sergio meaning install` puts on this machine.",
-    parameters: Type.Object({ ...UNIT_PARAMS }),
+    parameters: Type.Object({ ...UNIT_PARAMS }, CLOSED),
     async execute(_id, params, signal, onUpdate) {
       try {
         const { model, root, unit, policy } = await setting(params);
@@ -153,7 +169,7 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
     },
   });
 
-  pi.registerTool({
+  register({
     name: "pva_find_by_meaning",
     label: "Find Media by Meaning",
     description:
@@ -165,7 +181,7 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
       description: Type.String({ minLength: 1, maxLength: 500, description: "What the picture shows, as one would describe it to a person: who or what, doing what, where, the light, the framing" }),
       ...FILTER_PARAMS,
       wordsWeight: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: `How much a file's own words (name, tags, notes, title) count beside its picture: 0 the picture alone, 1 the words alone. Default ${WORDS_WEIGHT}` })),
-    }),
+    }, CLOSED),
     async execute(_id, params, signal) {
       try {
         const { model, root, unit, policy } = await setting(params);
@@ -179,7 +195,7 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
     },
   });
 
-  pi.registerTool({
+  register({
     name: "pva_find_similar_media",
     label: "Find Similar Media",
     description:
@@ -191,7 +207,7 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
       at: Type.Optional(Type.Number({ minimum: 0, description: "For a clip, the instant to start from, seconds. Without it, the clip as a whole" })),
       diversity: Type.Optional(Type.Number({ minimum: 0, maximum: 1, description: "How different from each other the answers must be: 0 simply the nearest, copies and all; 1 as unlike each other as can be. Default 0.5" })),
       ...FILTER_PARAMS,
-    }),
+    }, CLOSED),
     async execute(_id, params, signal) {
       try {
         const { model, root, unit, policy } = await setting(params);
@@ -205,7 +221,7 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
     },
   });
 
-  pi.registerTool({
+  register({
     name: "pva_pick_different_media",
     label: "Pick Different Media",
     description:
@@ -214,7 +230,7 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
       ...UNIT_PARAMS,
       ids: Type.Array(Type.String(), { minItems: 1, maxItems: 500, description: "The files to choose among: their ids, as pva_find_by_meaning gives them" }),
       keep: Type.Integer({ minimum: 1, maximum: 50, description: "How many to keep" }),
-    }),
+    }, CLOSED),
     async execute(_id, params, signal) {
       try {
         const { model, root, unit, policy } = await setting(params);

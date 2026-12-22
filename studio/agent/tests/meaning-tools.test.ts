@@ -468,6 +468,20 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
     });
   });
 
+  it("refuses a name a tool does not take, dropping none", async () => {
+    const run = toolsWith(() => new FakeEmbedder());
+    await run("pva_index_media_meaning", { channel: "tide" });
+    for (const [name, params] of [
+      ["pva_index_media_meaning", { channel: "tide", film: "tide" }], ["pva_find_by_meaning", { channel: "tide", description: "red", shot: "010-sky" }],
+      ["pva_find_similar_media", { channel: "tide", id: SKY, licence: "CC0" }], ["pva_pick_different_media", { channel: "tide", ids: [SKY], keep: 1, scope: "held" }],
+    ] as const) {
+      const extra = Object.keys(params).at(-1)!;
+      const refused = await run(name, params);
+      expect(refused.details).toMatchObject({ code: "bad-input", message: expect.stringContaining(`${name} takes no "${extra}"`) });
+      expect(run.registered.get(name).parameters.additionalProperties).toBe(false);
+    }
+  });
+
   describe("from an episode of a series", () => {
     const EPISODES = "series/one/episodes";
     const asking = { channel: "sample", series: "one", episode: "today" };
@@ -498,6 +512,17 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
       const own = (await run("pva_find_by_meaning", { ...asking, description: "verde", limit: 1 })).details.hits[0].media;
       expect(own).toMatchObject({ workspace: `${EPISODES}/today`, inUnit: true, alsoAt: [`held:${EPISODES}/earlier/assets/images/leaf.source.json`] });
       expect((await run("pva_find_by_meaning", { ...asking, episode: "earlier", description: "verde", limit: 1 })).details.hits[0].media.workspace).toBe(`${EPISODES}/earlier`);
+    });
+
+    it("admits for an episode what its series admits, not what its channel does", async () => {
+      const run = toolsWith(() => new FakeEmbedder());
+      await run("pva_index_media_meaning", asking);
+      writeFileSync(join(root, "sample", "settings.yaml"), "archiveMedia:\n  licences: [CC0, CC-BY]\n");
+      writeFileSync(join(root, "sample", "series", "one", "settings.yaml"), "archiveMedia:\n  licences: [CC0]\n");
+      const leaf = async (unit: object) => (await run("pva_find_by_meaning", { ...unit, description: "verde", limit: 1 })).details.hits[0].media;
+      expect(await leaf({ ...asking, episode: "earlier" })).toMatchObject({ title: "The leaf", licence: "CC-BY-4.0", allowed: false, inUnit: true });
+      expect(await leaf({ channel: "sample" })).toMatchObject({ title: "The leaf", allowed: true });
+      expect(titles(await run("pva_find_by_meaning", { ...asking, episode: "earlier", description: "verde", onlyAllowed: true }))).toEqual(["The sky"]);
     });
 
     it("holds it to its series' licences over the channel's", async () => {
