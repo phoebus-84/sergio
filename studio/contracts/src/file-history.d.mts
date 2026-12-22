@@ -57,8 +57,8 @@ export interface FileToWrite {
   create?: boolean;
   /** The largest `content` written, in bytes; none by default. */
   limit?: number;
-  /** What the line calls it: `created` with `create`, else `written`, by default. */
-  change?: "created" | "written" | "uploaded";
+  /** What the line calls it, unless it is made with `create` (`created`); `written` by default. */
+  change?: "written" | "uploaded";
 }
 
 export interface WrittenFile {

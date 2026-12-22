@@ -141,13 +141,14 @@ async function presentAt(target) {
 }
 
 /**
- * Whether a file can be written at `real`: nothing is there but a file, and
- * the nearest of its folders that is there is a folder (not a file the path
- * goes through). What `putAt` refuses, asked before anything is written.
+ * Whether a file can be written at `real`: nothing is there but a regular
+ * file, whose content can be kept, and the nearest of its folders that is
+ * there is a folder (not a file the path goes through). What `putAt`
+ * refuses, asked before anything is written.
  */
 async function writableAt(real) {
   const there = await fs.lstat(real).catch(() => null);
-  if (there) return !there.isDirectory();
+  if (there) return there.isFile();
   for (let dir = path.dirname(real); ; dir = path.dirname(dir)) {
     const stat = await fs.stat(dir).catch(() => null);
     if (stat) return stat.isDirectory();
@@ -198,6 +199,9 @@ async function bringTo(given, to) {
 /** The history's level: its folder, the unit's own when none is named; null when the unit is not in the library. */
 const levelOf = (history) => history.levelDir ?? (history.unit ? unitDir(history.root, history.unit) : null);
 
+/** What the line says of what was there: the id it is kept under, or that nothing was. */
+const replaced = (previous) => (previous ? { previous: previous.id } : { previous: null, fromNothing: true });
+
 // ── The changes ─────────────────────────────────────────────────────────────
 
 /**
@@ -239,7 +243,10 @@ export async function writeFiles(history, files) {
     for (const { file, named, place, revision } of asked) {
       const previous = await recordRevision(place.store, place.real, "edit");
       if (!(await putAt(place.real, file))) return { outcome: "not-a-file", path: named };
-      await say(history, { change: file.change ?? (file.create ? "created" : "written"), path: place.key, kind: "file", revision, previous: previous?.id ?? null });
+      await say(history, {
+        ...(file.create ? { change: "created", previous: null } : { change: file.change ?? "written", ...replaced(previous) }),
+        path: place.key, kind: "file", revision,
+      });
       const stat = await fs.stat(place.real);
       written.push({ path: named, key: place.key, revision, previous, size: stat.size, mtime: stat.mtime });
     }
@@ -278,7 +285,7 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
     const revision = await revisionOfFile(kept.file);
     const previous = await recordRevision(place.store, place.real, "restore");
     if (!(await putAt(place.real, { kept: kept.file }))) return { outcome: "not-a-file", path: named };
-    await say(history, { change: "restored", path: place.key, kind: "file", revision, previous: previous?.id ?? null, restored: id });
+    await say(history, { change: "restored", path: place.key, kind: "file", revision, ...replaced(previous), restored: id });
     return { outcome: "restored", path: named, key: place.key, previous };
   });
 }

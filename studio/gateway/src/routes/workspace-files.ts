@@ -24,12 +24,11 @@ import {
 import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
-import { entryLockIn, placeIn, realPathOf, recordTouched, type FilePlace, type RecordHit } from "@studio/contracts/src/file-place.mjs";
+import { entryLockIn, placeIn, realPathOf, recordTouched, type RecordHit } from "@studio/contracts/src/file-place.mjs";
 import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
-import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
 import { historyOf, journalEdit, originOf, unitOfLevel, type FileChangedData } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
@@ -158,31 +157,6 @@ export function refuseStale(reply: FastifyReply, relative: string, expected: str
   return reply.status(error.statusCode).send(error.toJSON());
 }
 
-/**
- * Write a file through a temporary one beside it, making its folders; false
- * when the path cannot be a file's: it names a folder, or one of its folders
- * is a file (#242). A reader never sees half a text, and a write that fails
- * leaves the file as it was (#211). The file keeps the mode of the one it
- * replaces (a script stays executable); a new one takes the default. A rename
- * makes a new file: another hard link to the old one keeps the old text.
- */
-async function writeFileAt(target: string, content: Buffer): Promise<boolean> {
-  const temporary = temporaryFor(target);
-  try {
-    const mode = await fs.stat(target).then((stat) => (stat.isFile() ? stat.mode & 0o7777 : null), () => null);
-    await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.writeFile(temporary, content);
-    if (mode !== null) await fs.chmod(temporary, mode);
-    await fs.rename(temporary, target);
-    return true;
-  } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => undefined);
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "EISDIR" || code === "ENOTDIR" || code === "EEXIST") return false;
-    throw error;
-  }
-}
-
 /** A path where it really is: the real file, and its path in the level. */
 export interface RealTarget {
   real: string;
@@ -200,21 +174,6 @@ export async function realTargetIn(levelDir: string, target: string): Promise<Re
   const real = await realPathOf(target);
   if (real !== realLevel && !real.startsWith(realLevel + path.sep)) return null;
   return { real, key: storeKey(realLevel, real) };
-}
-
-/**
- * Whether a file can be written at `real`: nothing is there but a file, and
- * the nearest of its folders that is there is a folder (not a file the path
- * goes through). What writeFileAt refuses, asked before anything is written.
- */
-async function writableAt(real: string): Promise<boolean> {
-  const there = await fs.lstat(real).catch(() => null);
-  if (there) return !there.isDirectory();
-  for (let dir = path.dirname(real); ; dir = path.dirname(dir)) {
-    const stat = await fs.stat(dir).catch(() => null);
-    if (stat) return stat.isDirectory();
-    if (path.dirname(dir) === dir) return false;
-  }
 }
 
 /** What a write of a file's text did. */
@@ -552,7 +511,6 @@ export function registerWorkspaceFileRoutes(
 
     const levelDir = dirFor(request);
     const unit = unitFor(request);
-    const written: Array<{ path: string; size: number }> = [];
 
     // A `dir` field may precede the files to place them in a subdirectory.
     // Every file is read before any is written, so that one refused (a
@@ -579,34 +537,16 @@ export function registerWorkspaceFileRoutes(
     }
     const refusal = refusedToAgent(root, request, files.map(({ rel, abs, buffer }) => ({ absolute: abs, after: buffer, named: rel })));
     if (refusal) return refuseToAgent(reply, refusal);
-    // Each file where it really is, under its lock, as a write is (#251):
-    // taken once the body is read, all at once, and none through a link
-    // out of the level (#211).
-    const places: FilePlace[] = [];
-    for (const { rel, abs } of files) {
-      const place = await placeIn(root, levelDir, abs);
-      if (!place) return refuseOutside(reply, rel);
-      places.push(place);
-    }
-    // Every file decided before any is written: one that cannot be leaves
-    // none of the others written, nor journaled.
-    const notWritten = await withFileLocks(places.map((place) => place.lock), async () => {
-      for (const [i, { rel }] of files.entries()) {
-        if (!(await writableAt(places[i]!.real))) return rel;
-      }
-      for (const [i, { rel, abs, buffer }] of files.entries()) {
-        if (!(await writeFileAt(places[i]!.real, buffer))) return rel;
-        written.push({ path: rel, size: buffer.length });
-        // What an upload replaces is not kept: nothing to restore.
-        await journalFile(request, unit, { change: "uploaded", path: storeKey(levelDir, abs), kind: "file", previous: null });
-      }
-      return null;
-    });
-    if (notWritten !== null) return notAFile(reply, notWritten);
-
-    if (!written.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
-    noteCutWrites(root, request, written.map((file) => resolveInside(levelDir, file.path)).filter((abs): abs is string => abs !== null), request.log);
-    const answer: FilesUploaded = { level, uploaded: written };
+    if (!files.length) return fail(reply, 400, "BAD_REQUEST", "No files in the request");
+    // One step: every file decided before any is written, under all their
+    // locks (#251), each keeping what it replaces (ADR-0084).
+    const result = await writeFiles(historyOf(root, levelDir, unit, request), files.map(({ rel, abs, buffer }) => ({
+      path: abs, named: rel, content: buffer, change: "uploaded",
+    })));
+    if (result.outcome === "exists" || result.outcome === "too-large") return notAFile(reply, result.path);
+    if (result.outcome !== "written") return refuseChange(reply, result);
+    noteCutWrites(root, request, files.map(({ abs }) => abs), request.log);
+    const answer: FilesUploaded = { level, uploaded: result.files.map(({ path: file, size }) => ({ path: file, size })) };
     return reply.status(201).send(answer);
   });
 

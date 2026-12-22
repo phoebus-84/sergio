@@ -124,3 +124,25 @@ describe("a file of any size keeps its earlier content (ADR-0084)", () => {
     expect(await revisionOf("clip.mp4")).toBe(current);
   });
 });
+
+describe("an upload over a file keeps what it replaces (ADR-0084)", () => {
+  it("offers the undo of a write, of media as of text", async () => {
+    const { film, large, revisionOf, newest, ask, upload } = await gateway();
+    const before = await large("still.png", "a");
+    await upload({ "still.png": "PNG two" });
+    const entry = await newest();
+    expect(entry.event.data).toMatchObject({ change: "uploaded", path: "still.png", revision: hash(Buffer.from("PNG two")), previous: expect.any(String) });
+    await ask(entry.undo);
+    expect(await revisionOf("still.png")).toBe(before);
+    await ask((await newest()).undo);
+    expect(await readFile(join(film, "still.png"), "utf-8")).toBe("PNG two");
+  });
+
+  it("offers none for a file that was not there, and says that nothing was", async () => {
+    const { newest, upload } = await gateway();
+    await upload({ "still.png": "PNG" });
+    const entry = await newest();
+    expect(entry.event.data).toMatchObject({ change: "uploaded", previous: null, fromNothing: true });
+    expect(entry.undo).toBeNull();
+  });
+});

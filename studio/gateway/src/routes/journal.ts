@@ -79,7 +79,7 @@ export function undoOf(ref: UnitRef, event: JournalEvent): Undo | null {
   const data = event.data as Record<string, unknown>;
   if (event.type === "file-changed") {
     if (typeof data.previous !== "string" || typeof data.path !== "string") return null;
-    if (!["written", "restored", "deleted"].includes(String(data.change))) return null;
+    if (!["written", "uploaded", "restored", "deleted"].includes(String(data.change))) return null;
     // Offered only with a guard that holds: what the entry left, so that work
     // made since is refused, never overwritten.
     if (data.change !== "deleted" && typeof data.revision !== "string") return null;
