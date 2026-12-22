@@ -1,4 +1,4 @@
-# ADR-0087: A film's media are found by what they show, with a model on the person's machine
+# ADR-0087: Media are found by what they show, for an episode as for a film, with a model on the person's machine
 
 ## Status
 
@@ -30,9 +30,18 @@ finds nothing in two hundred clips that hold it.
   2.1 GHz Xeon, read from disk at each question with some 20 MB of memory. A
   graph index would add a dependency and a way to be wrong for no time saved
   at this size.
-- **A film's index is in its `.cache/media-index/`**, made by
-  `pva_index_media_meaning`: ignored by the project's repository, in no
-  listing, on no other machine, and lost at no cost but the time to make it.
+- **Asked from a unit, by the names every unit has** (`channel`, `series`,
+  `episode`): an episode of a series, a film (its slug alone), a scene or a
+  shot. An episode is answered with what it holds and what the rest of its
+  channel holds, held to its series' licences over the channel's, as when it
+  fetches. `inUnit` says which files it has already; the others are brought in
+  with `pva_reuse_local_media`. Of a file's copies, the asking unit's own is
+  the one answered.
+- **One index a project, the channel or the film**, in its
+  `.cache/media-index/`, made by `pva_index_media_meaning`. An index for each
+  episode would read the channel's media again for each. It is ignored by the
+  project's repository, in no listing, on no other machine, and lost at no
+  cost but the time to make it.
   It holds what each file showed. What is said of a file (tags, scene,
   licence) is read from the log and the records at each question, so an
   annotation counts at once.
@@ -96,6 +105,12 @@ clips of a dozen frames are some eight minutes, once.
 
 ## Left open
 
+- **An episode has no footage log.** `footage/` and its catalog exist only for
+  films, so what was shot for an episode, and anything in its folders without
+  a record (a picture it generated, a file a person copied in), is not indexed
+  and not found: only its media held with a record are. An episode lacks the
+  tool that brings footage in, and with it the contact sheet, the cuts, the
+  tags and notes an answer would show, and an origin other than stock.
 - **The revision is not pinned in the code**, as the voice's is: nobody has
   yet run one to pin. After the first real measure, `installModel`'s default
   becomes that commit and its hashes.
