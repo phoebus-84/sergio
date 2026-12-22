@@ -68,7 +68,7 @@ export interface MediaFound {
   model: string;
   /** How many files the filters let through: what the hits were chosen among. */
   searched: number;
-  /** Pictures and clips of the footage log that the index does not have as they are now: refresh it to find them. */
+  /** Files there that the index does not have as they are now, new in the footage log or changed since they were read: refresh it to find them. */
   notIndexed: number;
   hits: MediaHit[];
 }
@@ -105,17 +105,19 @@ export interface MediaIndexRefreshed {
   model: string;
   /** Files in the index now. */
   items: number;
+  /** How many of them are in the asking unit's own folder: an episode finds these and the others its channel holds. */
+  inUnit: number;
   /** Pictures they are found by: one of a still, several of a clip. */
   moments: number;
   /** Files read by the model this time. */
   embedded: number;
   /** Pictures the model read this time. */
   pictures: number;
-  /** Files that had not changed: they cost nothing. */
+  /** Files that had not changed: none was read by the model. */
   kept: number;
   /** Files whose bytes were in the index already under another place: they cost nothing. */
   copied: number;
-  /** Files that are no longer there, taken out. */
+  /** Files that are no longer there, or can no longer be read, taken out. */
   removed: number;
   problems: MediaIndexProblem[];
   /** Why the whole index was made again (another model, a file not whole); null when it was not. */

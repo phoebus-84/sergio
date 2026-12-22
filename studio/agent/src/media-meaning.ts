@@ -11,14 +11,15 @@
 //
 // The index is what a file showed when it was read. What is said of a file
 // (its tags, scene, origin, licence) is read from the catalog and the records
-// at each question, so an annotation counts at once, and a file that left is
-// not answered.
+// at each question, so an annotation counts at once. A file that left, or whose
+// size or time is not what it was when it was read, is not answered: a refresh
+// hashes it then, and reads it again if its bytes are others.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { licenceAllowed, licenceFromName, licenceFromUrl, unknownLicence, type LicencePolicy } from "@av/archive-media";
 import { MediaIndex, MediaIndexError, type Embedder, type Filter, type IndexedItem, type NewItem } from "@av/media-index";
 import { extractStill, probeFile } from "@av/video-composer";
@@ -27,6 +28,7 @@ import type { MediaFound, MediaIndexRefreshed, MediaPicked, MediaPlace } from "@
 import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, channelPath, episodePath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { findLocalMedia } from "@studio/episode";
 import { readFootage, type FootageClip, type FootageOrigin } from "@studio/film";
+import { writePlaceSync } from "./trust-guards.js";
 
 /** Relative to the project, beside the gateway's measures (ADR-0081). */
 export const MEANING_DIR = join(".cache", "media-index");
@@ -86,11 +88,24 @@ export function clipInstants(duration: number, segments: readonly { start: numbe
 
 // ── What a project has ──────────────────────────────────────────────────────
 
+/** A file as it was when it was read: what tells, without reading it, that it changed since. */
+interface Seen {
+  size: number;
+  mtimeMs: number;
+}
+
+/** What the index keeps of a file, beside its vectors. */
+interface Meta extends Seen {
+  hash: string;
+}
+
 interface Source {
   id: string;
-  /** Absolute; the one read, a proxy when there is one. */
+  /** Absolute; the one read, a proxy when there is one of these bytes. */
   file: string;
+  /** Of the file's bytes, which a clip written over after it was logged no longer has as its log says. */
   hash: string;
+  seen: Seen;
   kind: "video" | "image";
   words: string;
   duration: number | null;
@@ -119,16 +134,64 @@ export function footageAllowed(clip: Pick<FootageClip, "licence" | "origin">, po
 const refusalOf = (allowed: { ok: true } | { ok: false; reason: string }): { allowed: boolean; refusal: string | null } =>
   allowed.ok ? { allowed: true, refusal: null } : { allowed: false, refusal: allowed.reason };
 
-function footageSource(dir: string, clip: FootageClip, policy: LicencePolicy): Source | null {
-  if (clip.kind !== "video" && clip.kind !== "image") return null;
-  const proxy = clip.proxy ? join(dir, clip.proxy) : null;
+/** The place of a project's file, by where it resolves: the guard every writer of the studio asks (#280). */
+const inside = (root: string, dir: string, path: string): string => writePlaceSync(root, dir, join(dir, path));
+
+function insideOrNull(root: string, dir: string, path: string | undefined): string | null {
+  if (!path) return null;
+  try {
+    const place = inside(root, dir, path);
+    return existsSync(place) ? place : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where a clip's file is. Inside the film, by where it resolves; a clip the
+ * log says is linked is a link in the film's own folder, and leads to where
+ * the log let it (`link: true` when it was brought in).
+ */
+function clipFile(root: string, dir: string, clip: FootageClip): string {
+  try {
+    if (clip.linked === true) return join(inside(root, dir, dirname(clip.path)), basename(clip.path));
+    return inside(root, dir, clip.path);
+  } catch {
+    throw new Error("its place in the log is outside the film: it is not read");
+  }
+}
+
+function seenNow(file: string): Seen {
+  const now = statSync(file, { throwIfNoEntry: false });
+  if (!now?.isFile()) throw new Error("the file is not there");
+  return { size: now.size, mtimeMs: now.mtimeMs };
+}
+
+const sameAs = (a: Seen, b: Seen | undefined): boolean => a.size === b?.size && a.mtimeMs === b.mtimeMs;
+
+async function hashOf(file: string, signal?: AbortSignal): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file, signal ? { signal } : {})) hash.update(chunk as Buffer);
+  return `sha256:${hash.digest("hex")}`;
+}
+
+/**
+ * A clip of the log as a source, its file being `hash` now. One written over
+ * since it was logged is not what its proxy, sheet, length and cuts are of:
+ * none of them is used or shown.
+ */
+function footageSource(root: string, dir: string, clip: FootageClip, original: string, hash: string, seen: Seen, policy: LicencePolicy): Source {
+  const kind = clip.kind as "video" | "image";
+  const asLogged = hash === clip.hash;
+  const sheet = asLogged && insideOrNull(root, dir, clip.sheet) ? clip.sheet! : null;
+  const duration = asLogged ? clip.durationSeconds : null;
   return {
-    id: footageId(clip), file: proxy && existsSync(proxy) ? proxy : join(dir, clip.path), hash: clip.hash, kind: clip.kind,
+    id: footageId(clip), file: (asLogged ? insideOrNull(root, dir, clip.proxy) : null) ?? original, hash, seen, kind,
     words: [clip.originalName, clip.notes, ...clip.tags, clip.scene ?? "", clip.shot ?? ""].filter(Boolean).join(" "),
-    duration: clip.durationSeconds, segments: clip.segments ?? [], still: clip.kind === "video" && !clip.sheet,
+    duration, segments: asLogged ? clip.segments ?? [] : [], still: kind === "video" && !sheet,
     place: {
-      id: footageId(clip), source: "footage", kind: clip.kind, title: clip.originalName, workspace: "", path: clip.path, recordPath: null,
-      durationSeconds: clip.durationSeconds, sheet: clip.sheet ?? null, origin: clip.origin, provider: null, scene: clip.scene ?? null, shot: clip.shot ?? null,
+      id: footageId(clip), source: "footage", kind, title: clip.originalName, workspace: "", path: clip.path, recordPath: null,
+      durationSeconds: duration, sheet, origin: clip.origin, provider: null, scene: clip.scene ?? null, shot: clip.shot ?? null,
       licence: clip.licence ?? null, ...refusalOf(footageAllowed(clip, policy)),
     },
   };
@@ -141,14 +204,15 @@ function sceneOf(workspace: string): { scene: string | null; shot: string | null
   return { scene, shot: shots === SHOTS_CONTAINER && shot ? shot : null };
 }
 
-function heldSource(dir: string, recordPath: string, record: MediaProvenance, film: boolean, policy: LicencePolicy): Source | null {
+function heldSource(root: string, dir: string, recordPath: string, record: MediaProvenance, film: boolean, policy: LicencePolicy): Source | null {
   const kind = record.file.mime.startsWith("video/") ? "video" : record.file.mime.startsWith("image/") ? "image" : null;
   if (!kind) return null;
   // <workspace>/assets/<kind>/<name>.source.json
   const workspace = recordPath.split("/").slice(0, -3).join("/");
   const duration = record.file.durationSeconds ?? null;
+  const file = inside(root, dir, join(workspace, record.file.path));
   return {
-    id: heldId(recordPath), file: join(dir, workspace, record.file.path), hash: record.file.hash, kind,
+    id: heldId(recordPath), file, hash: record.file.hash, seen: seenNow(file), kind,
     words: `${record.item.title} ${record.item.creator ?? ""} ${record.attribution}`, duration, segments: [], still: kind === "video",
     place: {
       id: heldId(recordPath), source: "held", kind, title: record.item.title, workspace, path: record.file.path, recordPath,
@@ -158,14 +222,42 @@ function heldSource(dir: string, recordPath: string, record: MediaProvenance, fi
   };
 }
 
-/** Everything of the project that can be indexed, its held media verified as pva_search_local_media verifies them. */
-function sourcesOf(root: string, project: string, policy: LicencePolicy): Source[] {
+interface Problem { id: string; title: string; message: string }
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const hasPicture = (clip: FootageClip): boolean => clip.kind === "video" || clip.kind === "image";
+
+/**
+ * Everything of the project that can be indexed, and what of the log cannot.
+ * A clip is hashed only when its size or time is not what it was when it was
+ * last read, or, the first time, what it was when it was brought in. Held
+ * media are verified as pva_search_local_media verifies them.
+ */
+async function sourcesOf(root: string, project: string, policy: LicencePolicy, index: MediaIndex<Meta>, signal?: AbortSignal): Promise<{ sources: Source[]; refused: Problem[] }> {
   const dir = projectDir(root, project);
   const film = projectKind(root, project) === "film";
-  return [
-    ...(film ? readFootage(root, project).map((clip) => footageSource(dir, clip, policy)) : []),
-    ...findLocalMedia(dir, "", Number.POSITIVE_INFINITY).map(({ recordPath, record }) => heldSource(dir, recordPath, record, film, policy)),
-  ].filter((source): source is Source => source !== null);
+  const sources: Source[] = [];
+  const refused: Problem[] = [];
+  for (const clip of film ? readFootage(root, project).filter(hasPicture) : []) {
+    if (signal?.aborted) throw new MediaIndexError("cancelled", "cancelled");
+    try {
+      const original = clipFile(root, dir, clip);
+      const seen = seenNow(original);
+      const known = index.get(footageId(clip))?.meta;
+      const hash = known && sameAs(seen, known) ? known.hash
+        : !known && seen.size === clip.bytes && seen.mtimeMs <= Date.parse(clip.ingestedAt) ? clip.hash
+          : await hashOf(original, signal);
+      sources.push(footageSource(root, dir, clip, original, hash, seen, policy));
+    } catch (error) {
+      if (signal?.aborted) throw new MediaIndexError("cancelled", "cancelled");
+      refused.push({ id: footageId(clip), title: clip.originalName, message: messageOf(error) });
+    }
+  }
+  for (const { recordPath, record } of findLocalMedia(dir, "", Number.POSITIVE_INFINITY)) {
+    const source = heldSource(root, dir, recordPath, record, film, policy);
+    if (source) sources.push(source);
+  }
+  return { sources, refused };
 }
 
 function projectDir(root: string, project: string): string {
@@ -183,25 +275,22 @@ function placeOfUnit(root: string, { channel, series, episode }: MediaUnit): { k
   return { key: `${channel}/${series}/${episode}`, within: relative(project, dir).replaceAll("\\", "/") };
 }
 
-/** The index's folder. One that a link leads out of the project keeps nothing (ADR-0081). */
+/**
+ * The index's folder, and that of its stills: every place it writes, by where
+ * it resolves. One a link leads out of the project keeps nothing (ADR-0081).
+ */
 function indexDir(root: string, project: string): string {
   const dir = projectDir(root, project);
-  for (const part of [join(dir, ".cache"), join(dir, MEANING_DIR)]) {
-    let link = false;
-    try {
-      link = lstatSync(part).isSymbolicLink();
-    } catch { /* not there yet */ }
-    if (link) throw new Error(`${project}/${part.slice(dir.length + 1)} is a link: the index is kept only in a folder of the project`);
-  }
-  return join(dir, MEANING_DIR);
+  inside(root, dir, join(MEANING_DIR, STILLS));
+  return inside(root, dir, MEANING_DIR);
 }
 
 // ── Building it ─────────────────────────────────────────────────────────────
 
-interface Meta { hash: string }
-
 const stampOf = (source: Source, instants: readonly number[] | null): string =>
   instants ? `${source.hash}|${SAMPLING}|${createHash("sha256").update(instants.join(",")).digest("hex").slice(0, 12)}` : source.hash;
+
+const metaOf = ({ hash, seen }: Source): Meta => ({ hash, ...seen });
 
 const stillOf = (dir: string, hash: string): string => join(dir, STILLS, `${hash.replace(/^sha256:/, "")}.jpg`);
 
@@ -223,10 +312,9 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
     if (signal?.aborted) throw new MediaIndexError("cancelled", "cancelled");
   };
   const project = unit.channel;
-  const { key } = placeOfUnit(root, unit);
+  const { key, within } = placeOfUnit(root, unit);
   const dir = indexDir(root, project);
   stop();
-  const sources = sourcesOf(root, project, options.policy);
   let rebuilt: string | null = null;
   let index: MediaIndex<Meta>;
   try {
@@ -238,15 +326,15 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
     index = MediaIndex.open<Meta>(dir, embedder);
   }
 
-  const problems: MediaIndexRefreshed["problems"] = [];
+  const { sources, refused: problems } = await sourcesOf(root, project, options.policy, index, signal);
   const problem = (source: Source, error: unknown): void => {
     stop();
     // A machine that cannot embed at all is no fault of the file.
     if (error instanceof MediaIndexError && error.code !== "unreadable-picture") throw error;
-    problems.push({ id: source.id, title: source.place.title, message: (error instanceof Error ? error.message : String(error)).replaceAll(`${projectDir(root, project)}/`, "") });
+    problems.push({ id: source.id, title: source.place.title, message: messageOf(error).replaceAll(`${projectDir(root, project)}/`, "") });
   };
   const byStamp = new Map([...index.items()].map((item) => [item.stamp, item.id]));
-  const update: { id: string; words: string }[] = [];
+  const update: { id: string; words: string; meta: Meta }[] = [];
   const wanted: { source: Source; instants: number[] | null; stamp: string }[] = [];
   let kept = 0;
   for (const source of sources) {
@@ -265,7 +353,7 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
     const known = index.get(source.id);
     if (known?.stamp === stamp) {
       kept++;
-      if (known.words !== source.words) update.push({ id: source.id, words: source.words });
+      if (known.words !== source.words || !sameAs(source.seen, known.meta)) update.push({ id: source.id, words: source.words, meta: metaOf(source) });
     } else wanted.push({ source, instants, stamp });
   }
 
@@ -274,10 +362,10 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
   const fresh: typeof wanted = [];
   for (const entry of wanted) {
     const copy = byStamp.get(entry.stamp);
-    if (copy) copies.push({ id: entry.source.id, stamp: entry.stamp, words: entry.source.words, meta: { hash: entry.source.hash }, moments: await index.momentsOf(copy) });
+    if (copy) copies.push({ id: entry.source.id, stamp: entry.stamp, words: entry.source.words, meta: metaOf(entry.source), moments: await index.momentsOf(copy) });
     else fresh.push(entry);
   }
-  const here = new Set(sources.map(({ id }) => id));
+  const here = new Set([...sources, ...problems].map(({ id }) => id));
   const gone = [...index.items()].map(({ id }) => id).filter((id) => !here.has(id));
   await index.write({ put: copies, update, remove: gone });
 
@@ -292,7 +380,7 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
     return vectors;
   };
   const itemOf = ({ source, stamp }: (typeof fresh)[number], moments: NewItem["moments"]): NewItem<Meta> =>
-    ({ id: source.id, stamp, words: source.words, meta: { hash: source.hash }, moments });
+    ({ id: source.id, stamp, words: source.words, meta: metaOf(source), moments });
   // One embedding for the copies of one file met in this refresh.
   const first = new Map<string, string>();
   const repeats: typeof fresh = [];
@@ -349,11 +437,11 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
         const vectors = await embed(made.map(({ file }) => file));
         made.forEach(({ at }, k) => moments.push({ at, vector: vectors[k]! }));
       }
-      if (moments.length === 0) throw new Error(existsSync(source.file) ? "no frame of it could be read" : "the file is not there");
+      if (moments.length === 0) throw new Error("no frame of it could be read");
       if (source.still) {
         const shown = moments.find(({ at }) => at === middle) ?? moments[0]!;
-        const target = stillOf(dir, source.hash);
-        mkdirSync(join(dir, STILLS), { recursive: true });
+        const target = inside(root, projectDir(root, project), join(MEANING_DIR, STILLS, basename(stillOf(dir, source.hash))));
+        mkdirSync(dirname(target), { recursive: true });
         const partial = `${target}.${process.pid}.part.jpg`;
         await extractStill(source.file, shown.at, partial, { width: FRAME_WIDTH });
         renameSync(partial, target);
@@ -378,9 +466,10 @@ export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Em
   const unreadable = problems.map(({ id }) => id).filter((id) => index.get(id));
   if (unreadable.length > 0) await index.write({ remove: unreadable });
 
+  const own = sources.filter(({ id, place }) => isWithin(place.workspace, within) && index.get(id)).length;
   return {
-    project, unit: key, model: embedder.model, items: index.size, moments: index.moments, embedded, pictures, kept,
-    copied: copies.length + repeated.length, removed: gone.length, problems, rebuilt, seconds: seconds((performance.now() - started) / 1000),
+    project, unit: key, model: embedder.model, items: index.size, inUnit: own, moments: index.moments, embedded, pictures, kept,
+    copied: copies.length + repeated.length, removed: gone.length + unreadable.length, problems, rebuilt, seconds: seconds((performance.now() - started) / 1000),
   };
 }
 
@@ -398,7 +487,7 @@ interface Asked {
   /** The asking unit's key, and its folder relative to the project. */
   key: string | null;
   within: string;
-  /** Files of the footage log the index does not have as they are now. */
+  /** Files there now that the index does not have as they are. */
   behind: number;
 }
 
@@ -412,22 +501,24 @@ function ask(root: string, unit: MediaUnit, embedder: Embedder, policy: LicenceP
   const film = projectKind(root, project) === "film";
   const now = new Map<string, Source>();
   let behind = 0;
-  if (film) {
-    for (const clip of readFootage(root, project)) {
-      const source = footageSource(base, clip, policy);
-      if (!source) continue;
-      if (index.get(source.id)?.meta.hash === source.hash) now.set(source.id, source);
+  for (const clip of film ? readFootage(root, project).filter(hasPicture) : []) {
+    try {
+      const original = clipFile(root, base, clip);
+      const seen = seenNow(original);
+      const known = index.get(footageId(clip))?.meta;
+      if (known && sameAs(seen, known)) now.set(footageId(clip), footageSource(root, base, clip, original, known.hash, seen, policy));
       else behind++;
-    }
+    } catch { /* not there, or not the film's: it is not answered, and a refresh says it */ }
   }
   for (const item of index.items()) {
     if (!item.id.startsWith("held:")) continue;
     const recordPath = item.id.slice("held:".length);
     try {
-      const record = JSON.parse(readFileSync(join(base, recordPath), "utf-8")) as MediaProvenance;
-      const source = record.file.hash === item.meta.hash ? heldSource(base, recordPath, record, film, policy) : null;
-      if (source && existsSync(source.file)) now.set(item.id, source);
-    } catch { /* its record is gone or broken: it is not answered */ }
+      const record = JSON.parse(readFileSync(inside(root, base, recordPath), "utf-8")) as MediaProvenance;
+      const source = heldSource(root, base, recordPath, record, film, policy);
+      if (source?.hash === item.meta.hash && sameAs(source.seen, item.meta)) now.set(item.id, source);
+      else behind++;
+    } catch { /* it or its record is gone or broken: it is not answered */ }
   }
   return { index, dir, now, ...place, behind };
 }

@@ -3,7 +3,7 @@
 // colour and whose words are colours' names, and that counts what it reads.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -320,8 +320,152 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
     expect((await run("pva_index_media_meaning", { channel: "../tide" })).details.message).toContain("is not a slug");
     const outside = mkdtempSync(join(scratch, "outside-"));
     symlinkSync(outside, film(".cache"));
-    expect((await run("pva_index_media_meaning", { channel: "tide" })).details.message).toContain("is a link");
+    expect((await run("pva_index_media_meaning", { channel: "tide" })).details.message).toContain("through a symbolic link");
     expect(readdirSync(outside)).toEqual([]);
+  });
+
+  describe("when the files are no longer what was logged", () => {
+    const clipOf = (kind: "video" | "image") => readFootage(root, "tide").find((clip) => clip.kind === kind)!;
+    const footage = async (run: ReturnType<typeof toolsWith>, description = "red") => (await run("pva_find_by_meaning", { channel: "tide", description, scope: "footage", wordsWeight: 0 })).details;
+
+    it("reads a still that was written over again, and does not answer it before", async () => {
+      const embedder = new FakeEmbedder();
+      const run = toolsWith(() => embedder);
+      await run("pva_index_media_meaning", { channel: "tide" });
+      colour(film(clipOf("image").path), "blue", "320x180");
+      const before = await footage(run, "blue");
+      expect(before.hits.map((hit: any) => hit.media.title)).toEqual(["DSC 0001.mp4"]);
+      expect(before.notIndexed).toBe(1);
+      embedder.read = [];
+      expect((await run("pva_index_media_meaning", { channel: "tide" })).details).toMatchObject({ embedded: 1, kept: 4, removed: 0, problems: [] });
+      expect(embedder.read).toHaveLength(1);
+      expect(await footage(run, "blue")).toMatchObject({ notIndexed: 0, hits: [{ media: { title: "wall.png" } }, {}] });
+      embedder.read = [];
+      expect((await run("pva_index_media_meaning", { channel: "tide" })).details).toMatchObject({ embedded: 0, kept: 5 });
+      expect(embedder.read).toEqual([]);
+    });
+
+    it("reads a clip that was written over from the file and not from its old proxy, and shows no old sheet", async () => {
+      const run = toolsWith(() => new FakeEmbedder());
+      await run("pva_index_media_meaning", { channel: "tide" });
+      execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=yellow:s=320x180:r=10:d=3", "-pix_fmt", "yuv420p", film(clipOf("video").path)]);
+      expect((await run("pva_index_media_meaning", { channel: "tide" })).details).toMatchObject({ embedded: 1, pictures: 6 });
+      const hit = (await footage(run, "yellow")).hits.find((h: any) => h.media.kind === "video");
+      expect(hit.picture).toBeGreaterThan(0.95);
+      expect(hit.at).toBeLessThan(3);
+      expect(hit.media.sheet).toBeNull();
+      expect(existsSync(film(hit.media.preview))).toBe(true);
+    });
+
+    it("never answers a file that is not there, and takes it out", async () => {
+      const run = toolsWith(() => new FakeEmbedder());
+      await run("pva_index_media_meaning", { channel: "tide" });
+      const [wall, clip] = [clipOf("image"), clipOf("video")];
+      rmSync(film(wall.path));
+      // Its proxy is still there: the film cannot use the clip all the same.
+      rmSync(film(clip.path));
+      rmSync(film("assets", "images", "rose.png"));
+      const found = await run("pva_find_by_meaning", { channel: "tide", description: "red" });
+      expect(titles(found).sort()).toEqual(["The leaf", "The sky"]);
+      expect((await run("pva_find_similar_media", { channel: "tide", id: `footage:${wall.id}` })).details.code).toBe("not-indexed");
+      const done = (await run("pva_index_media_meaning", { channel: "tide" })).details;
+      expect(done).toMatchObject({ items: 2, removed: 3, embedded: 0 });
+      expect(done.problems.map(({ title, message }: any) => [title, message]).sort()).toEqual([["DSC 0001.mp4", "the file is not there"], ["wall.png", "the file is not there"]]);
+    });
+
+    it("hashes a file only touched once, and embeds nothing", async () => {
+      const embedder = new FakeEmbedder();
+      const run = toolsWith(() => embedder);
+      await run("pva_index_media_meaning", { channel: "tide" });
+      const wall = film(clipOf("image").path);
+      utimesSync(wall, new Date(), new Date(Date.now() + 60_000));
+      embedder.read = [];
+      expect((await run("pva_index_media_meaning", { channel: "tide" })).details).toMatchObject({ embedded: 0, kept: 5 });
+      expect(embedder.read).toEqual([]);
+      expect((await footage(run)).notIndexed).toBe(0);
+      // Not hashed again: bytes changed under the same size and time are not seen, which shows that none are read.
+      const { atime, mtime, size } = statSync(wall);
+      writeFileSync(wall, Buffer.alloc(size, 1));
+      utimesSync(wall, atime, mtime);
+      expect((await run("pva_index_media_meaning", { channel: "tide" })).details).toMatchObject({ embedded: 0, kept: 5, problems: [] });
+    });
+
+    it("trusts the log for a file as it was brought in, and reads one changed before it was ever indexed", async () => {
+      colour(film(clipOf("image").path), "blue", "320x180");
+      utimesSync(film(clipOf("image").path), new Date(), new Date(Date.now() + 60_000));
+      const run = toolsWith(() => new FakeEmbedder());
+      await run("pva_index_media_meaning", { channel: "tide" });
+      expect((await footage(run, "blue")).hits[0].media.title).toBe("wall.png");
+    });
+  });
+
+  describe("what leads out of the film", () => {
+    const outside = () => {
+      const dir = mkdtempSync(join(scratch, "outside-"));
+      colour(join(dir, "secret.png"), "red", "64x64");
+      return dir;
+    };
+    const relog = (change: (clip: any) => void) => {
+      const log = JSON.parse(readFileSync(film("footage", "catalog.json"), "utf-8"));
+      log.clips.filter((clip: any) => clip.kind === "image").forEach(change);
+      writeFileSync(film("footage", "catalog.json"), JSON.stringify(log));
+    };
+
+    it("is not written to, wherever in the index's folder the link is", async () => {
+      const run = toolsWith(() => new FakeEmbedder());
+      const log = JSON.parse(readFileSync(film("footage", "catalog.json"), "utf-8"));
+      for (const clip of log.clips) delete clip.sheet;
+      writeFileSync(film("footage", "catalog.json"), JSON.stringify(log));
+      for (const at of [[".cache"], [".cache", "media-index"], [".cache", "media-index", "stills"]]) {
+        rmSync(film(".cache"), { recursive: true, force: true });
+        mkdirSync(film(...at.slice(0, -1)), { recursive: true });
+        const dir = outside();
+        symlinkSync(dir, film(...at));
+        const refused = await run("pva_index_media_meaning", { channel: "tide" });
+        expect(refused.details, at.join("/")).toMatchObject({ code: "failed", message: expect.stringContaining("through a symbolic link") });
+        expect(readdirSync(dir), at.join("/")).toEqual(["secret.png"]);
+      }
+    });
+
+    it("is not read: a path of the log that climbs out, or a link the log does not say", async () => {
+      const run = toolsWith(() => new FakeEmbedder());
+      const dir = outside();
+      cpSync(join(dir, "secret.png"), join(root, "secret.png"));
+      const wall = readFootage(root, "tide").find(({ kind }) => kind === "image")!;
+      for (const harm of [
+        () => relog((clip) => { clip.path = "../secret.png"; }),
+        () => relog((clip) => { clip.path = "footage/media/linked.png"; }),
+      ]) {
+        rmSync(film("footage", "media", "linked.png"), { force: true });
+        symlinkSync(join(dir, "secret.png"), film("footage", "media", "linked.png"));
+        harm();
+        const embedder = new FakeEmbedder();
+        const made = await toolsWith(() => embedder)("pva_index_media_meaning", { channel: "tide" });
+        expect(made.details.items).toBe(4);
+        expect(made.details.problems).toEqual([{ id: `footage:${wall.id}`, title: "wall.png", message: "its place in the log is outside the film: it is not read" }]);
+        expect(embedder.read.filter((file) => /secret|linked/.test(file))).toEqual([]);
+        expect(titles(await run("pva_find_by_meaning", { channel: "tide", description: "red" }))).not.toContain("wall.png");
+      }
+    });
+
+    it("is not answered when the log is changed after the index was made", async () => {
+      const run = toolsWith(() => new FakeEmbedder());
+      await run("pva_index_media_meaning", { channel: "tide" });
+      const wall = readFootage(root, "tide").find(({ kind }) => kind === "image")!;
+      cpSync(film(wall.path), join(root, "wall.png"), { preserveTimestamps: true });
+      relog((clip) => { clip.path = "../wall.png"; });
+      expect(titles(await run("pva_find_by_meaning", { channel: "tide", description: "red" }))).not.toContain("wall.png");
+    });
+
+    it("is read when the log says the footage is linked, and gone with its disk", async () => {
+      const run = toolsWith(() => new FakeEmbedder());
+      const dir = outside();
+      await ingestFootage(root, "tide", join(dir, "secret.png"), { link: true });
+      expect((await run("pva_index_media_meaning", { channel: "tide" })).details).toMatchObject({ items: 6, problems: [] });
+      expect(titles(await run("pva_find_by_meaning", { channel: "tide", description: "red" }))).toContain("secret.png");
+      rmSync(join(dir, "secret.png"));
+      expect(titles(await run("pva_find_by_meaning", { channel: "tide", description: "red" }))).not.toContain("secret.png");
+    });
   });
 
   describe("from an episode of a series", () => {
@@ -339,7 +483,7 @@ describe.skipIf(!hasFfmpeg)("a film's index", () => {
     it("finds by description what the episode and its channel hold, and says which it has already", async () => {
       const run = toolsWith(() => new FakeEmbedder());
       const made = await run("pva_index_media_meaning", asking);
-      expect(made.details).toMatchObject({ project: "sample", unit: "sample/one/today", items: 3, embedded: 3 });
+      expect(made.details).toMatchObject({ project: "sample", unit: "sample/one/today", items: 3, inUnit: 1, embedded: 3 });
       expect(existsSync(join(root, "sample", ".cache", "media-index", "index.json"))).toBe(true);
 
       const verde = await run("pva_find_by_meaning", { ...asking, description: "verde" });

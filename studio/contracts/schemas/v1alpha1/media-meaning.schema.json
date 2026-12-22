@@ -299,7 +299,7 @@
         "notIndexed": {
           "type": "integer",
           "minimum": 0,
-          "description": "Pictures and clips of the footage log that the index does not have as they are now: refresh it to find them."
+          "description": "Files there that the index does not have as they are now, new in the footage log or changed since they were read: refresh it to find them."
         },
         "hits": {
           "type": "array",
@@ -413,6 +413,7 @@
         "unit",
         "model",
         "items",
+        "inUnit",
         "moments",
         "embedded",
         "pictures",
@@ -451,6 +452,11 @@
           "minimum": 0,
           "description": "Files in the index now."
         },
+        "inUnit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of them are in the asking unit's own folder: an episode finds these and the others its channel holds."
+        },
         "moments": {
           "type": "integer",
           "minimum": 0,
@@ -469,7 +475,7 @@
         "kept": {
           "type": "integer",
           "minimum": 0,
-          "description": "Files that had not changed: they cost nothing."
+          "description": "Files that had not changed: none was read by the model."
         },
         "copied": {
           "type": "integer",
@@ -479,7 +485,7 @@
         "removed": {
           "type": "integer",
           "minimum": 0,
-          "description": "Files that are no longer there, taken out."
+          "description": "Files that are no longer there, or can no longer be read, taken out."
         },
         "problems": {
           "type": "array",

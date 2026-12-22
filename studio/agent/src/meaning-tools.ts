@@ -98,7 +98,7 @@ const placeLines = (project: string, media: MediaPlace): string[] => {
 };
 
 function foundText(found: MediaFound, what: string): string {
-  const behind = found.notIndexed > 0 ? [`⚠️ ${found.notIndexed} of the footage log ${found.notIndexed === 1 ? "is" : "are"} not in the index as it is now: pva_index_media_meaning brings it up to date`] : [];
+  const behind = found.notIndexed > 0 ? [`⚠️ ${found.notIndexed} of the files ${found.notIndexed === 1 ? "is" : "are"} new or changed and not in the index as now: pva_index_media_meaning brings it up to date`] : [];
   if (found.hits.length === 0) return [`Nothing to answer ${what}: the filters leave no file.`, ...behind].join("\n");
   return [
     `${found.hits.length} of ${found.searched} files ${what}, best first. The scores order this answer only; look before using one.`,
@@ -130,7 +130,7 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
     label: "Index Media by Meaning",
     description:
       "Build or refresh the index of what a film's or a channel's media show, so that they can be found by description (pva_find_by_meaning): the pictures and " +
-      "videos it holds from archives, in any of its episodes or shots, and a film's footage. One index serves every episode of the channel. A clip is indexed by several instants. Only what is new or changed is read; it can be stopped and run again to go on. " +
+      "videos it holds from archives, in any of its episodes or shots, and a film's footage. One index serves every episode of the channel. A clip is indexed by several instants. A file whose size or time changed is hashed, and read again only when its bytes are others; it can be stopped and run again to go on. " +
       "Run it after bringing material in. Local, $0: about a fifth of a second a picture on a CPU, a dozen pictures or more for a clip. Needs the model `sergio meaning install` puts on this machine.",
     parameters: Type.Object({ ...UNIT_PARAMS }),
     async execute(_id, params, signal, onUpdate) {
@@ -141,7 +141,7 @@ export function registerMeaningTools(pi: ExtensionAPI, options: { embedder?: () 
           onProgress: ({ done: count, total, title }) => onUpdate?.({ content: [{ type: "text" as const, text: `${count} of ${total}: ${title}` }], details: { done: count, total, title } }),
         });
         const text = [
-          `✅ ${done.project}: ${done.items} files indexed by ${done.moments} pictures (${done.embedded} read now, ${done.kept} unchanged` +
+          `✅ ${done.project}: ${done.items} files${done.unit && done.inUnit < done.items ? `, ${done.inUnit} of them ${done.unit}'s own,` : ""} indexed by ${done.moments} pictures (${done.embedded} read now, ${done.kept} unchanged` +
             `${done.copied ? `, ${done.copied} copies of one indexed` : ""}${done.removed ? `, ${done.removed} gone` : ""}), ${done.seconds} s`,
           ...(done.rebuilt ? [`The index was made again from the files: ${done.rebuilt}`] : []),
           ...done.problems.map(({ title, message }) => `⚠️ ${title}: ${message}`),
