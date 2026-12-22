@@ -68,9 +68,10 @@ const howMany = (value: number): number => {
   return value;
 };
 
-/** How many of the nearest "like this one" chooses among: enough for each answer to have others to differ from. */
-const POOL_PER_ANSWER = 10;
-const POOL_AT_LEAST = 100;
+/** Two pictures this near (a cosine) are one picture twice: "like this one" answers the second only when nothing else is left. */
+const NEAR_COPY = 0.98;
+/** "Like this one" keeps up to this much of vectors in memory; more are read again for each answer. */
+const KEPT_BYTES = 64 * 1024 * 1024;
 
 export class MediaIndex<Meta = unknown> {
   private constructor(private readonly store: Store, private readonly embedder: Embedder) {}
@@ -163,8 +164,10 @@ export class MediaIndex<Meta = unknown> {
    * Items near one of the index that are not near-duplicates of each other
    * (maximal marginal relevance): each is the one with the most of
    * (1 - diversity) × its nearness to the seed less diversity × its nearness
-   * to the closest already chosen. At 0, simply the nearest. The seed is not
-   * among them. `at` takes the seed's moment nearest to that instant; without
+   * to the closest already chosen, a near-copy of one chosen (a cosine of
+   * NEAR_COPY) coming only after all that are not. At 0, simply the nearest,
+   * copies and all. Every item admitted is weighed, so the answer does not
+   * depend on how many copies there are. The seed is not among them. `at` takes the seed's moment nearest to that instant; without
    * it, the direction all its moments have together.
    */
   async like(id: string, options: Filter<Meta> & { at?: number; limit?: number; diversity?: number; signal?: AbortSignal } = {}): Promise<Hit<Meta>[]> {
@@ -177,21 +180,32 @@ export class MediaIndex<Meta = unknown> {
       const away = seed.at.map((at) => Math.abs((at ?? 0) - options.at!));
       vector = own[away.indexOf(Math.min(...away))]!;
     }
-    const near = (await this.best(this.admitted(options).filter((row) => row.id !== id), vector, options.signal))
-      .sort((a, b) => b.picture - a.picture).slice(0, Math.max(limit * POOL_PER_ANSWER, POOL_AT_LEAST));
-    const vectors = await this.store.vectors(near.map(({ slot }) => slot), options.signal);
+    const near = await this.best(this.admitted(options).filter((row) => row.id !== id), vector, options.signal);
+    if (diversity === 0) return this.hits(near.map((b) => ({ ...b, score: b.picture, words: null })), limit);
+    const slots = near.map(({ slot }) => slot);
+    const kept = slots.length * this.dimension * 4 <= KEPT_BYTES ? await this.store.vectors(slots, options.signal) : null;
     const closest = near.map(() => -Infinity);
     const left = new Set(near.keys());
     const chosen: (Best & { score: number; words: null })[] = [];
     while (chosen.length < limit && left.size > 0) {
-      let next = -1, most = -Infinity;
+      throwIfAborted(options.signal);
+      let next = -1, most = -Infinity, copy = true;
       for (const k of left) {
         const score = (1 - diversity) * near[k]!.picture - (chosen.length === 0 ? 0 : diversity * closest[k]!);
-        if (score > most) [next, most] = [k, score];
+        const again = closest[k]! >= NEAR_COPY;
+        if (next < 0 || (copy && !again) || (copy === again && score > most)) [next, most, copy] = [k, score, again];
       }
       left.delete(next);
       chosen.push({ ...near[next]!, score: most, words: null });
-      for (const k of left) closest[k] = Math.max(closest[k]!, dot(vectors[k]!, 0, vectors[next]!));
+      if (chosen.length === limit) break;
+      if (kept) {
+        for (const k of left) closest[k] = Math.max(closest[k]!, dot(kept[k]!, 0, kept[next]!));
+      } else {
+        const [last] = await this.store.vectors([slots[next]!], options.signal);
+        await this.store.scan(slots, (block, positions, from) => {
+          positions.forEach((position, k) => { closest[from + k] = Math.max(closest[from + k]!, dot(block, position, last!)); });
+        }, options.signal);
+      }
     }
     return chosen.map((hit) => this.hit(hit));
   }

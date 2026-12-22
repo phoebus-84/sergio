@@ -104,6 +104,20 @@ describe("like this one", () => {
     expect([...chosen.slice(1)].sort()).toEqual(["left", "up"]);
   });
 
+  it("does not depend on how many copies there are", async () => {
+    // 150 near-copies of the seed, and three others far behind them.
+    const many = await indexOf([
+      still("seed", v(1, 0, 0)), ...Array.from({ length: 150 }, (_, k) => still(`copy${k}`, v(1, 0.0001 * k, 0))),
+      still("left", v(1, -1.5, 0)), still("up", v(1, 0, 1.6)), still("away", v(0.3, 1, -1)),
+    ]);
+    for (const diversity of [0.1, 0.5, 0.9]) {
+      const chosen = ids(await many.like("seed", { limit: 5, diversity }));
+      expect(chosen).toHaveLength(5);
+      expect(chosen.filter((id) => !id.startsWith("copy")).sort(), `diversity ${diversity}`).toEqual(["away", "left", "up"]);
+    }
+    expect(ids(await many.like("seed", { limit: 5, diversity: 0 })).every((id) => id.startsWith("copy"))).toBe(true);
+  });
+
   it("starts from the moment asked of a clip", async () => {
     const index = await indexOf([
       { id: "clip", stamp: "c", moments: [{ at: 1, vector: v(1, 0, 0) }, { at: 9, vector: v(0, 0, 1) }] }, still("bay", v(1, 0.1, 0)), still("face", v(0, 0.1, 1)),
