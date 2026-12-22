@@ -3,11 +3,16 @@
 // ---------------------------------------------------------------------------
 // A person who chooses a picture's model in the application, or a clip's
 // length, wants the price before the spending. This tool is given a tool's
-// name and its parameters and answers one of three things:
+// name and its parameters and answers one of four things:
 //
-//   priced     what the ledger would reserve: an amount, a currency, a basis
-//   nothing    no call of it is paid
-//   not known  with the reason
+//   priced            what the ledger would reserve: an amount, a currency, a basis
+//   nothing           no call of it is paid
+//   not known         with the reason
+//   would be refused  with the tool's own sentence
+//
+// What the tool refuses from its parameters alone is refused here by the same
+// functions (checkPicture, checkSpeech, checkRig…). What it finds later is
+// not looked at: a file that is missing, a key, room in the budget.
 //
 // It reserves nothing, writes nothing and calls no provider. It holds no price
 // of its own: every amount comes from the function the paid tool itself hands
@@ -27,50 +32,38 @@ import { join } from "node:path";
 import { H3_MAX_LIP_SYNC, type H3MaxLipSyncResolution, type TripoTexture } from "@av/fal-media";
 import type { Integration, PriceRequest } from "@av/integration";
 import { findMachine, isRented, LOCAL } from "@av/machines";
-import { formatMoney, type Money } from "@studio/contracts/src/budget.mjs";
-import { AVATAR_SPEECH_TOOL, avatarAudioProblem, avatarPrice, measure } from "./avatar-tools.js";
-import { h3Price, SPEECH_PROVIDERS } from "./capability-tools.js";
+import { formatMoney } from "@studio/contracts/src/budget.mjs";
+import type { CostEstimate, EstimatedCall, RefusedPart } from "@studio/contracts/src/cost-estimate.mjs";
+import { AVATAR_SPEECH_TOOL, avatarAudioProblem, avatarPrice, checkAvatar, measure } from "./avatar-tools.js";
+import { checkRentedSpeech, checkSpeech, checkSpeechPlace, h3Price, SPEECH_PROVIDERS, speechMachine, type SpeechAsk } from "./capability-tools.js";
 import { COMFYUI_PROVIDER } from "./comfyui-speech.js";
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechPrice } from "./elevenlabs-speech.js";
 import { chooseExecutor } from "./executors.js";
-import { planImage, type ImageChoice } from "./image-request.js";
+import { checkBatch, checkPicture, type PictureAsk } from "./image-request.js";
 import { integrationPrice } from "./integration-host.js";
 import { studioMachines } from "./machines.js";
-import { MODEL_TOOL, modelPrice } from "./model-tools.js";
-import { MOTION_TOOL, motionPrice } from "./motion-tools.js";
+import { checkModel, MODEL_TOOL, modelPrice } from "./model-tools.js";
+import { checkClipName, MOTION_TOOL, motionPrice } from "./motion-tools.js";
 import { QWEN_RENTED_PROVIDER } from "./qwen-rented.js";
-import { RIG_TOOL, rigPrice, type RigEngine } from "./rig-tools.js";
+import { checkRig, RIG_TOOL, rigPrice, type RigAsk } from "./rig-tools.js";
 import { includedProfile, type PricedCall } from "./spend.js";
 import { guardEpisodePath } from "./trust-guards.js";
 import { episodeOf, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
 
 export const ESTIMATE_COST_TOOL = "pva_estimate_cost";
 
-/** One paid call the tool would make, as its reservation would read. */
-export interface EstimatedCall {
-  capability: string;
-  provider: string;
-  model: string;
-  /** Where the price comes from, as the ledger names it. */
-  profile: string;
-  /** null: nobody knows it. */
-  amount: Money | null;
-}
-
-export type CostEstimate =
-  /** `basis` is the ledger's word: an estimate, settled at what the provider reports when it reports. */
-  | { answer: "priced"; amount: Money; basis: "estimate"; calls: EstimatedCall[] }
-  | { answer: "nothing"; reason: string; calls: EstimatedCall[] }
-  | { answer: "not-known"; reason: string; calls: EstimatedCall[] };
+/** The answer without the tool's name, which estimateCost adds. */
+type Unnamed<T> = T extends unknown ? Omit<T, "tool"> : never;
+type Found = Unnamed<CostEstimate>;
 
 type Params = Record<string, unknown>;
-type Pricer = (params: any, libraryRoot: string) => CostEstimate | Promise<CostEstimate>;
+type Pricer = (params: any, libraryRoot: string) => Found | Promise<Found>;
 
-const nothing = (reason: string): CostEstimate => ({ answer: "nothing", reason, calls: [] });
-const notKnown = (reason: string, calls: EstimatedCall[] = []): CostEstimate => ({ answer: "not-known", reason, calls });
+const nothing = (reason: string): Found => ({ answer: "nothing", reason, calls: [] });
+const notKnown = (reason: string, calls: EstimatedCall[] = []): Found => ({ answer: "not-known", reason, calls });
 
 /** What these calls would reserve together: each is its own reservation, as the tool makes them. */
-export function costOf(calls: readonly PricedCall[]): CostEstimate {
+export function costOf(calls: readonly PricedCall[]): Found {
   const seen = calls.map(({ capability, provider, model, estimate }): EstimatedCall => ({
     capability, provider, model,
     ...(estimate === "included" ? { profile: includedProfile(model), amount: { currency: "USD", micros: 0 } }
@@ -87,6 +80,8 @@ export function costOf(calls: readonly PricedCall[]): CostEstimate {
   return { answer: "priced", amount: { currency, micros: paid.reduce((sum, m) => sum + m.micros, 0) }, basis: "estimate", calls: seen };
 }
 
+const sentence = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 const HERE = "it runs on this machine and calls no paid service";
 const rentedReason = (machine: string, how = "call the tool without approvedUsd: it starts nothing and answers with its own estimate and the cap to approve") =>
   `it would run on ${machine}, a rented machine paid by the hour: ${how}`;
@@ -101,28 +96,29 @@ const unlessRented = (...jobs: string[]): Pricer => (p, root) => {
   return nothing(named === undefined || named === LOCAL ? HERE : `it runs on ${named}, the operator's own machine, and calls no paid service`);
 };
 
-/** A paid call is an episode's, or a film's level's: a source is refused here in the words the tool refuses it. */
-const payer = (root: string, p: WorkspaceParams, what: string): void => {
-  if (p.source !== undefined) episodeOf(workspaceOf(root, p), what);
-};
-
-const needs = (p: Params, name: string, why: string): void => {
-  if (p[name] === undefined) throw new Error(`${name} is needed: ${why}`);
-};
-
 /** Tools with a price, or with one for some of what they can be asked. */
 export const PRICED_TOOLS: Readonly<Record<string, Pricer>> = {
-  pva_generate_image: (p: WorkspaceParams & ImageChoice, root) => costOf([planImage(root, p, p).call]),
-  pva_generate_images: ({ images, ...unit }: WorkspaceParams & { images?: ImageChoice[] }, root) => {
-    if (!images?.length) throw new Error("images is needed: each picture has its own price");
-    return costOf(images.map((image) => planImage(root, unit, image).call));
+  pva_generate_image: (p: WorkspaceParams & PictureAsk, root) => costOf([checkPicture(root, p, p).plan.call]),
+  // As the tool draws a batch: a repeated sceneId refuses it whole, and one picture refused leaves the others.
+  pva_generate_images: ({ images, ...unit }: WorkspaceParams & { images?: PictureAsk[] }, root) => {
+    if (!images?.length) return notKnown("each picture has its own price: say images");
+    checkBatch(images);
+    const calls: PricedCall[] = [];
+    const refused: RefusedPart[] = [];
+    images.forEach((image, index) => {
+      try {
+        calls.push(checkPicture(root, unit, image).plan.call);
+      } catch (e) {
+        refused.push({ index, ...(image.sceneId ? { sceneId: image.sceneId } : {}), reason: sentence(e) });
+      }
+    });
+    if (calls.length === 0) return { answer: "would-be-refused", reason: `every picture of it: ${refused.map((r) => r.reason).join("; ")}`, calls: [], refused };
+    return { ...costOf(calls), ...(refused.length > 0 ? { refused } : {}) };
   },
-  pva_generate_minimax_h3_video: (p: { model?: string; resolution?: string; durationSeconds: number }) => {
-    needs(p as unknown as Params, "durationSeconds", "the clip is priced by the second");
-    return costOf([h3Price(p).call]);
-  },
-  [AVATAR_SPEECH_TOOL]: async (p: { channel: string; series: string; episode: string; audioPath?: string; resolution?: H3MaxLipSyncResolution }, root) => {
-    if (p.audioPath === undefined) return notKnown("it is priced by the second of the audio the person says: name audioPath");
+  pva_generate_minimax_h3_video: (p: Parameters<typeof h3Price>[0]) => costOf([h3Price(p).call]),
+  [AVATAR_SPEECH_TOOL]: async (p: WorkspaceParams & { shotId?: string; audioPath?: string; likenessConsentPath?: string; resolution?: H3MaxLipSyncResolution }, root) => {
+    checkAvatar(p);
+    if (p.series === undefined || p.episode === undefined || p.audioPath === undefined) return notKnown("it is priced by the second of the audio the person says: name the episode and audioPath");
     const audio = await guardEpisodePath(root, p.channel, p.series, p.episode, p.audioPath);
     if (!audio.allowed) throw new Error(audio.reason ?? `Audio path rejected: ${p.audioPath}`);
     if (!existsSync(audio.resolved!)) return notKnown(`it is priced by the second of the audio the person says, and there is no ${p.audioPath} yet`);
@@ -132,17 +128,34 @@ export const PRICED_TOOLS: Readonly<Record<string, Pricer>> = {
     if (problem) throw new Error(`${p.audioPath}: ${problem}`);
     return costOf([avatarPrice(p.resolution ?? H3_MAX_LIP_SYNC.defaultResolution, durationSeconds)]);
   },
-  [MODEL_TOOL]: (p: { texture?: TripoTexture; detailedGeometry?: boolean; quad?: boolean }) => costOf([modelPrice(p)]),
-  [RIG_TOOL]: (p: { engine?: RigEngine }) => costOf([rigPrice(p.engine)]),
-  [MOTION_TOOL]: () => costOf([motionPrice()]),
-  pva_synthesize_speech: (p: WorkspaceParams & { provider?: string; text?: string; model?: string; machine?: string }, root) => {
+  [MODEL_TOOL]: (p: { modelId?: string; texture?: TripoTexture; faceLimit?: number; detailedGeometry?: boolean; quad?: boolean }) => {
+    checkModel(p);
+    return costOf([modelPrice(p)]);
+  },
+  [RIG_TOOL]: (p: RigAsk) => {
+    checkRig(p);
+    return costOf([rigPrice(p.engine)]);
+  },
+  [MOTION_TOOL]: (p: { name?: string }) => {
+    if (p.name !== undefined) checkClipName(p.name);
+    return costOf([motionPrice()]);
+  },
+  pva_synthesize_speech: (p: SpeechAsk & Partial<WorkspaceParams> & { provider?: string; model?: string }, root) => {
     const provider = p.provider ?? SPEECH_PROVIDERS[0];
-    if (provider === ELEVENLABS_PROVIDER) {
-      payer(root, p, "speech with ElevenLabs");
-      needs(p as unknown as Params, "text", "it is priced by the character");
-      return costOf([elevenLabsSpeechPrice(p.text!, p.model)]);
+    checkSpeechPlace(p, provider);
+    if (provider === QWEN_RENTED_PROVIDER || (provider === COMFYUI_PROVIDER && p.machine !== undefined)) {
+      if (p.channel === undefined) return notKnown("where it is spoken is the channel's or series' setting: name the unit");
+      const machine = speechMachine(root, { channel: p.channel, ...(p.series !== undefined ? { series: p.series } : {}) }, p.machine, provider);
+      if (machine && isRented(machine)) {
+        checkRentedSpeech(p);
+        return notKnown(rentedReason(machine.name));
+      }
     }
-    if (provider === QWEN_RENTED_PROVIDER) return unlessRented("speech")(p, root);
+    checkSpeech(p, provider === QWEN_RENTED_PROVIDER ? SPEECH_PROVIDERS[0] : provider);
+    if (provider === ELEVENLABS_PROVIDER) {
+      if (p.source !== undefined) episodeOf(workspaceOf(root, p as WorkspaceParams), "speech with ElevenLabs");
+      return p.text === undefined ? notKnown("it is priced by the character: say the text") : costOf([elevenLabsSpeechPrice(p.text, p.model)]);
+    }
     return nothing(provider === COMFYUI_PROVIDER ? "it runs on the operator's own ComfyUI server" : "it runs on this machine, in the local voice worker");
   },
   pva_align_take: (p: { provider?: string }) => p.provider === ELEVENLABS_PROVIDER
@@ -206,19 +219,16 @@ export function noteDefinitions(pi: ExtensionAPI, definitions: Map<string, ToolD
 }
 
 /**
- * The parameters as the tool would take them: its defaults filled in, and a
- * name it has not or a value it refuses said here. What is missing is let
- * through: a price can be asked before the prompt is written, and a pricer
- * says itself what it cannot do without.
+ * The parameters as the tool would take them, with the default of an input it
+ * requires. A name it has not is a question nobody can answer; a value its
+ * schema does not take is a refusal. What is missing is let through: a price
+ * can be asked before the prompt is written.
  */
 function checkedParams(tool: ToolDefinition, params: Params): Params {
-  const schema = (tool.parameters ?? {}) as { properties?: Record<string, { default?: unknown }> };
-  const properties = schema.properties ?? {};
-  const unknown = Object.keys(params).filter((name) => !(name in properties));
-  if (unknown.length > 0) throw new Error(`${tool.name} has no input ${unknown.join(", ")}`);
+  const schema = (tool.parameters ?? {}) as { properties?: Record<string, { default?: unknown }>; required?: string[] };
   const errors = [...Value.Errors(schema as never, params)].filter((e) => e.keyword !== "required");
-  if (errors.length > 0) throw new Error(`${tool.name} would refuse this: ${errors.map((e) => `${e.instancePath.slice(1).replaceAll("/", ".") || "params"} ${e.message}`).join("; ")}`);
-  const defaults = Object.entries(properties).filter(([, p]) => p.default !== undefined).map(([name, p]) => [name, p.default]);
+  if (errors.length > 0) throw new Error(errors.map((e) => `${e.instancePath.slice(1).replaceAll("/", ".") || "params"} ${e.message}`).join("; "));
+  const defaults = (schema.required ?? []).filter((name) => schema.properties?.[name]?.default !== undefined).map((name) => [name, schema.properties![name]!.default]);
   return { ...Object.fromEntries(defaults), ...params };
 }
 
@@ -228,11 +238,24 @@ export interface EstimateDeps {
   libraryRoot: string;
 }
 
-/** What calling `name` with `params` would reserve. Throws on a tool that is not there, or parameters it would refuse. */
+/** What calling `name` with `params` would reserve. Throws only on a tool, or an input, that is not there. */
 export async function estimateCost(name: string, params: Params, deps: EstimateDeps): Promise<CostEstimate> {
   const definition = deps.definitions.get(name);
   if (!definition) throw new Error(`there is no tool "${name}"`);
-  const asked = checkedParams(definition, params);
+  const known = (definition.parameters as { properties?: object } | undefined)?.properties ?? {};
+  const unknown = Object.keys(params).filter((input) => !Object.hasOwn(known, input));
+  if (unknown.length > 0) throw new Error(`${name} has no input ${unknown.join(", ")}`);
+  let found: Found;
+  try {
+    found = await priceOf(name, checkedParams(definition, params), deps);
+  } catch (e) {
+    found = { answer: "would-be-refused", reason: sentence(e), calls: [] };
+  }
+  return { tool: name, ...found } as CostEstimate;
+}
+
+/** The price of a call; throws the tool's own sentence when it would refuse it. */
+async function priceOf(name: string, asked: Params, deps: EstimateDeps): Promise<Found> {
   if (Object.hasOwn(PRICED_TOOLS, name)) return PRICED_TOOLS[name]!(asked, deps.libraryRoot);
   if (Object.hasOwn(UNKNOWN_COST_TOOLS, name)) return notKnown(UNKNOWN_COST_TOOLS[name]!);
   if (FREE_TOOLS.includes(name)) return nothing(HERE);
@@ -243,13 +266,16 @@ export async function estimateCost(name: string, params: Params, deps: EstimateD
 }
 
 /** The answer in one or a few lines. */
-export function describeEstimate(name: string, found: CostEstimate): string {
-  if (found.answer === "nothing") return `${name}: nothing. ${found.reason[0]!.toUpperCase()}${found.reason.slice(1)}.`;
-  const calls = found.calls.length > 1
-    ? found.calls.map((c, i) => `\n  ${i + 1}. ${c.model}: ${c.amount ? formatMoney(c.amount.micros, c.amount.currency) : "not known"}`).join("") : "";
-  if (found.answer === "not-known") return `${name}: not known. ${found.reason[0]!.toUpperCase()}${found.reason.slice(1)}.${calls}`;
-  const profiles = [...new Set(found.calls.map((c) => c.profile))].join(", ");
-  return `${name}: ${formatMoney(found.amount.micros, found.amount.currency)}, an estimate from the price the studio keeps for ${profiles}. It is what the ledger would reserve; nothing was reserved or spent.${calls}`;
+export function describeEstimate(found: CostEstimate): string {
+  const { tool, calls } = found;
+  const refused = (found.refused ?? []).map((r) => `\n  ${r.sceneId ?? `the picture at ${r.index}`} would be refused: ${r.reason}`).join("");
+  const listed = calls.length > 1 ? calls.map((c, i) => `\n  ${i + 1}. ${c.model}: ${c.amount ? formatMoney(c.amount.micros, c.amount.currency) : "not known"}`).join("") : "";
+  if (found.answer !== "priced") {
+    const what = { nothing: "nothing", "not-known": "not known", "would-be-refused": "would be refused, and nothing reserved" }[found.answer];
+    return `${tool}: ${what}: ${found.reason}${listed}${refused}`;
+  }
+  const profiles = [...new Set(calls.map((c) => c.profile))].join(", ");
+  return `${tool}: ${formatMoney(found.amount.micros, found.amount.currency)}, an estimate from the price the studio keeps for ${profiles}. It is what the ledger would reserve; nothing was reserved or spent.${listed}${refused}`;
 }
 
 export function registerCostTools(pi: ExtensionAPI, definitions: ReadonlyMap<string, ToolDefinition>, integrations: readonly Integration[]): void {
@@ -258,8 +284,8 @@ export function registerCostTools(pi: ExtensionAPI, definitions: ReadonlyMap<str
     label: "Estimate Cost",
     description:
       "Ask what a call of another tool would cost, before making it: what the unit's spend ledger would reserve for it (amount, currency, basis), " +
-      "nothing (it is local, or the operator's subscription covers it), or not known, with the reason. The price is the one the tool itself reserves with. " +
-      "It reads only: nothing is reserved, spent or sent to a provider. It does not say whether the budget has room: pva_budget_status does.",
+      "nothing (it is local, or the operator's subscription covers it), not known, with the reason, or that the call would be refused, in the tool's own sentence. The price is the one the tool itself reserves with. " +
+      "It reads only: nothing is reserved, spent or sent to a provider. It looks at the parameters, not at whether the files and keys are there or the budget has room: pva_budget_status says that.",
     parameters: Type.Object({
       tool: Type.String({ description: "The tool that would be called, e.g. pva_generate_image" }),
       params: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
@@ -269,7 +295,7 @@ export function registerCostTools(pi: ExtensionAPI, definitions: ReadonlyMap<str
     async execute(_toolCallId, params) {
       const libraryRoot = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
       const found = await estimateCost(params.tool, (params.params ?? {}) as Params, { definitions, integrations, libraryRoot });
-      return { content: [{ type: "text" as const, text: describeEstimate(params.tool, found) }], details: { tool: params.tool, ...found } };
+      return { content: [{ type: "text" as const, text: describeEstimate(found) }], details: found };
     },
   });
 }

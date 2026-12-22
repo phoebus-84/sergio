@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { validateCostEstimate } from "@studio/contracts/src/cost-estimate.mjs";
 import createExtension from "../extensions/index.js";
 import { FREE_TOOLS, PRICED_TOOLS, UNKNOWN_COST_TOOLS } from "../src/cost-tools.js";
 import { INTEGRATIONS } from "../src/integrations.generated.js";
@@ -96,6 +97,7 @@ describe("the estimate is what the tool reserves", () => {
   it.each(PAID)("%s (%s)", async (_what, tool, params) => {
     const found = (await estimate(tool, { ...REF, ...params })).details;
     expect(found).toMatchObject({ tool, answer: "priced", basis: "estimate" });
+    expect(validateCostEstimate(found)).toEqual([]);
     expect(fetched).not.toHaveBeenCalled();
     expect(events()).toEqual([]);
 
@@ -146,23 +148,80 @@ describe("nothing, and not known", () => {
     expect((await estimate("pva_blender_render", { ...REF, machine: "cloud" })).details).toMatchObject({ answer: "not-known", reason: expect.stringMatching(/cloud, a rented machine paid by the hour/) });
     expect((await estimate("pva_blender_render", { ...REF, machine: "desk" })).details).toMatchObject({ answer: "nothing" });
     expect((await estimate("pva_synthesize_speech", { ...REF, provider: "qwen" })).details).toMatchObject({ answer: "nothing" });
+    expect((await estimate("pva_synthesize_speech", { ...REF, provider: "qwen", machine: "desk" })).details).toMatchObject({ answer: "would-be-refused", reason: expect.stringMatching(/desk is a fixed workstation/) });
     writeFileSync(join(root, ".render", "executors.json"), JSON.stringify({ executors: { speech: "cloud" } }));
     expect((await estimate("pva_synthesize_speech", { ...REF, provider: "qwen" })).details).toMatchObject({ answer: "not-known" });
   });
 
-  it("says what the tool would refuse: an unknown tool, an unknown input, a value out of range, a choice the provider cannot honour, a source that cannot pay", async () => {
-    mkdirSync(join(root, REF.channel, "sources", "desk"), { recursive: true });
+  it("an unknown tool, or an input the tool has not, is a question it cannot answer", async () => {
     await expect(estimate("pva_nothing_of_the_kind")).rejects.toThrow(/there is no tool/);
     await expect(estimate("pva_generate_wan_video", { ...REF, resolutions: "480p" })).rejects.toThrow(/has no input resolutions/);
-    await expect(estimate("pva_generate_minimax_h3_video", { ...REF, durationSeconds: 60 })).rejects.toThrow(/durationSeconds must be <= 15/);
-    await expect(estimate("pva_generate_image", { ...REF, provider: "openai-codex", seed: 1 })).rejects.toThrow(/takes no seed/);
-    await expect(estimate("pva_generate_image", { channel: REF.channel, source: "desk" })).rejects.toThrow(/a source has no budget/);
-    await expect(estimate("pva_synthesize_speech", { channel: REF.channel, source: "desk", provider: "elevenlabs", text: "x" })).rejects.toThrow(/a source has no budget/);
+  });
+
+  it("a value the tool's schema does not take would be refused", async () => {
+    expect((await estimate("pva_generate_minimax_h3_video", { ...REF, durationSeconds: 60 })).details)
+      .toEqual({ tool: "pva_generate_minimax_h3_video", answer: "would-be-refused", reason: expect.stringMatching(/durationSeconds must be <= 15/), calls: [] });
+  });
+
+  const IMAGE = { ...REF, sceneId: "s1", prompt: "p" };
+  const RIG = { ...REF, rigId: "r", modelPath: "assets/models/body.glb" };
+  const LINE = { ...REF, sceneId: "s1", text: "hello" };
+  it.each([
+    ["pva_generate_image", { ...IMAGE, outputWidth: 640 }],
+    ["pva_generate_image", { ...IMAGE, sceneId: "../s1" }],
+    ["pva_generate_image", { ...IMAGE, provider: "openai-codex", seed: 1 }],
+    ["pva_generate_image", { ...IMAGE, provider: "openai-codex", aspectRatio: "1:1" }],
+    ["pva_generate_image", { ...IMAGE, model: "minimax/h3/image-to-video" }],
+    ["pva_generate_image", { channel: REF.channel, source: "desk", sceneId: "s1", prompt: "p" }],
+    ["pva_generate_image", { channel: REF.channel, sceneId: "s1", prompt: "p" }],
+    ["pva_generate_images", { ...REF, images: [{ sceneId: "a", prompt: "p" }, { sceneId: "A", prompt: "p" }] }],
+    ["pva_generate_minimax_h3_video", { ...REF, shotId: "a", prompt: "p", firstFramePath: "assets/face.png", durationSeconds: 5, resolution: "1080P" }],
+    ["pva_generate_minimax_h3_video", { ...REF, shotId: "a b", prompt: "p", firstFramePath: "assets/face.png", durationSeconds: 5 }],
+    ["pva_generate_wan_video", { ...REF, name: "a", prompt: "p", imagePath: "assets/face.png", loop: true, endImagePath: "assets/other.png" }],
+    ["pva_generate_avatar_speech", { ...REF, shotId: "a b", imagePath: "assets/face.png", audioPath: "assets/line.wav", likenessConsentPath: "consent.json" }],
+    ["pva_generate_model", { ...REF, modelId: "a b", imagePath: "assets/face.png" }],
+    ["pva_rig_model", { ...RIG, engine: "meshy", skinning: "core" }],
+    ["pva_rig_model", { ...RIG, fingers: true }],
+    ["pva_generate_motion", { ...REF, rigPath: "assets/models/body.glb", name: "a b", prompt: "A person waves" }],
+    ["pva_synthesize_speech", { ...LINE, provider: "elevenlabs" }],
+    ["pva_synthesize_speech", { ...LINE, provider: "elevenlabs", voiceId: "v", language: "italian" }],
+    ["pva_synthesize_speech", { ...LINE, voiceId: "v" }],
+    ["pva_synthesize_speech", { ...LINE, voice: "clone:nobody" }],
+    ["pva_synthesize_speech", { channel: REF.channel, source: "desk", sceneId: "s1", text: "x", provider: "elevenlabs", voiceId: "v" }],
+  ] as [string, Record<string, unknown>][])("%s %j would be refused, in the tool's own sentence", async (tool, params) => {
+    mkdirSync(join(root, REF.channel, "sources", "desk"), { recursive: true });
+    const found = await estimate(tool, params);
+    expect(found.details).toMatchObject({ tool, answer: "would-be-refused", calls: [] });
+    expect(validateCostEstimate(found.details)).toEqual([]);
+    const said = await tools.get(tool)!.execute("c", params, undefined, undefined, ctx).then((r) => r.content[0]!.text, (e: Error) => e.message);
+    expect(said.replace(/^❌ (Failed: )?/, "")).toBe(found.details.reason);
+    expect(found.content[0]!.text).toContain(found.details.reason);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(events()).toEqual([]);
+  });
+
+  it("a batch with a picture it would refuse is priced for the others, as the tool draws them", async () => {
+    const params = { ...REF, images: [{ sceneId: "a", prompt: "p" }, { sceneId: "b", prompt: "p", provider: "openai-codex", seed: 1 }] };
+    const found = await estimate("pva_generate_images", params);
+    expect(found.details).toMatchObject({ answer: "priced", amount: { micros: 5_000 }, refused: [{ index: 1, sceneId: "b", reason: expect.stringMatching(/takes no seed/) }] });
+    expect(found.details.calls).toHaveLength(1);
+    expect(found.content[0]!.text).toMatch(/b would be refused: openai-codex takes no seed/);
+    expect(validateCostEstimate(found.details)).toEqual([]);
+    await tools.get("pva_generate_images")!.execute("c", params, undefined, undefined, ctx).catch(() => undefined);
+    expect(reserved()).toHaveLength(1);
+  });
+
+  it("a batch of which every picture would be refused would be refused", async () => {
+    const found = await estimate("pva_generate_images", { ...REF, images: [{ sceneId: "b", prompt: "p", provider: "openai-codex", seed: 1 }] });
+    expect(found.details).toMatchObject({ answer: "would-be-refused", refused: [{ index: 0, sceneId: "b" }] });
   });
 
   it("writes nothing", async () => {
     const before = readdirSync(dir, { recursive: true });
-    for (const tool of tools.keys()) await estimate(tool, tool.startsWith("pva_generate_image") ? { ...REF, ...(tool.endsWith("s") ? { images: [{}] } : {}) } : {}).catch(() => undefined);
+    for (const tool of tools.keys()) {
+      const found = await estimate(tool, tool.startsWith("pva_generate_image") ? { ...REF, ...(tool.endsWith("s") ? { images: [{}] } : {}) } : {});
+      expect(validateCostEstimate(found.details), tool).toEqual([]);
+    }
     expect(readdirSync(dir, { recursive: true })).toEqual(before);
     expect(fetched).not.toHaveBeenCalled();
   });

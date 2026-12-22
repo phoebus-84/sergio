@@ -204,6 +204,14 @@ export function weightWarning(summary: ModelSummary): string | null {
     "make it again with faceLimit (a figure rigs well at 10,000–50,000 faces) — a new paid call — or reduce it in Blender";
 }
 
+/** Refuses what can be refused from the parameters alone: read by the tool and by pva_estimate_cost. */
+export function checkModel(p: { modelId?: string; texture?: TripoTexture; faceLimit?: number }): void {
+  if (p.modelId !== undefined && !SAFE_NAME.test(p.modelId)) throw new Error("modelId must contain only letters, numbers, underscores and hyphens (max 64)");
+  if (p.texture !== undefined && !MODEL_TEXTURES.includes(p.texture)) throw new Error(`texture is one of ${MODEL_TEXTURES.join(", ")}`);
+  const { min, max } = TRIPO_H31.faceLimit;
+  if (p.faceLimit !== undefined && (p.faceLimit < min || p.faceLimit > max)) throw new Error(`faceLimit is ${min}–${max}`);
+}
+
 /** The call and its price: what is asked of the model sets it. */
 export function modelPrice(asked: { texture?: TripoTexture; detailedGeometry?: boolean; quad?: boolean }): PaidPrice {
   const { texture = TRIPO_H31.defaultTexture, detailedGeometry, quad } = asked;
@@ -241,7 +249,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace an existing model of this modelId" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      if (!SAFE_NAME.test(params.modelId)) throw new Error("modelId must contain only letters, numbers, underscores and hyphens (max 64)");
+      checkModel(params);
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
 
       // The picture: in the episode, or in a channel source.
@@ -274,9 +282,6 @@ export function registerModelTools(pi: ExtensionAPI): void {
       }
 
       const texture: TripoTexture = params.texture ?? TRIPO_H31.defaultTexture;
-      if (!MODEL_TEXTURES.includes(texture)) throw new Error(`texture is one of ${MODEL_TEXTURES.join(", ")}`);
-      const { min, max } = TRIPO_H31.faceLimit;
-      if (params.faceLimit !== undefined && (params.faceLimit < min || params.faceLimit > max)) throw new Error(`faceLimit is ${min}–${max}`);
 
       const config = await resolveConfig();
       if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");

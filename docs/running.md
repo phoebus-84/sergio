@@ -1905,8 +1905,8 @@ ChatGPT plan, not money, so it reserves nothing.
 
 **Ask the price first.** `pva_estimate_cost` takes a tool's name and the
 parameters you would give it, and answers what the ledger would reserve, that
-it costs nothing (it runs here, or your plan covers it), or that the cost is
-not known and why. The amount comes from the same place as the tool's own
+it costs nothing (it runs here, or your plan covers it), that the cost is not
+known and why, or that the tool would refuse the call and why. The amount comes from the same place as the tool's own
 reservation, and asking reserves nothing, spends nothing and calls no provider:
 
 ```bash

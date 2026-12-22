@@ -12,7 +12,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
-import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machines } from "@av/machines";
+import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines } from "@av/machines";
 import { basename, dirname, extname, join, relative as relativePath } from "node:path";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
@@ -45,12 +45,13 @@ import { COMFYUI_PROVIDER, comfyUiSpeechStatus, comfyUiSpeechTerms, comfyUiVoice
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechTerms, synthesizeWithElevenLabs } from "./elevenlabs-speech.js";
 import { QWEN_RENTED_PROVIDER, QWEN_SIZES, runQwenBatchRented, type QwenLine } from "./qwen-rented.js";
 import { chooseExecutor } from "./executors.js";
+import { studioMachines } from "./machines.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 import { rentedService } from "./rented-service.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
 import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import { CODEX_PROVIDER } from "./image-provider.js";
-import { IMAGE_ASPECTS, IMAGE_PROVIDERS, planImage, type ImageChoice, type ImagePlan } from "./image-request.js";
+import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, type ImageChoice, type ImagePlan } from "./image-request.js";
 import { pictureSize } from "./location-tools.js";
 import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -171,9 +172,9 @@ function asDataUrl(filePath: string, bytes: Buffer): string {
 
 /**
  * One picture from fal, as planned (image-request.ts). `signal` stops the
- * waiting. A call given up while fal worked releases its reservation; one
- * given up while the finished picture came down does not, because fal had
- * made it by then.
+ * waiting, not fal: a call given up after it was sent keeps its price on the
+ * ledger, or a budget could be drawn past by cancelling. Only one given up
+ * before it was sent releases its reservation.
  */
 async function generateImage(
   prompt: string,
@@ -358,6 +359,83 @@ async function synthesizeWithClone(voiceId: string, text: string, language: stri
   return out;
 }
 
+/** What pva_synthesize_speech is asked, as far as it can be refused from the parameters alone: read by the tool and by pva_estimate_cost. */
+export interface SpeechAsk extends Sampling { sceneId?: string; text?: string; voice?: string; speed?: number; instruct?: string; lines?: unknown[]; modelSize?: string; machine?: string; voiceId?: string; [input: string]: unknown }
+
+const CLONE_VOICE = /^clone:([0-9a-f-]{36})$/i;
+
+/** Refuses a provider there is not, and what only a rented machine or a workstation takes. */
+export function checkSpeechPlace(p: SpeechAsk, provider: string): void {
+  if (!(SPEECH_PROVIDERS as readonly string[]).includes(provider)) throw new Error(`unsupported speech provider: ${provider}`);
+  if (p.lines !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`lines is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
+  if (p.modelSize !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`modelSize is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
+  if (p.machine !== undefined && provider !== QWEN_RENTED_PROVIDER && provider !== COMFYUI_PROVIDER) {
+    throw new Error(`machine is for provider "${QWEN_RENTED_PROVIDER}" (a rented machine) or "${COMFYUI_PROVIDER}" (a fixed workstation's ComfyUI); this call speaks with ${provider}`);
+  }
+}
+
+/**
+ * The machine a line is spoken on, when the call or a setting names one: a
+ * rented one for Qwen, a fixed workstation for ComfyUI, undefined for here.
+ * Refuses one that is not there, and one of the other kind.
+ */
+export function speechMachine(libraryRoot: string, unit: { channel: string; series?: string }, asked: string | undefined, provider: string): Machine | undefined {
+  const choice = provider === QWEN_RENTED_PROVIDER
+    ? chooseExecutor(libraryRoot, "speech", asked, { channel: unit.channel, ...(unit.series !== undefined ? { series: unit.series } : {}) })
+    : { executor: asked, from: "call" as const };
+  const named = choice.executor && choice.executor !== LOCAL_MACHINE ? findMachine(studioMachines(libraryRoot), choice.executor) : undefined;
+  if (choice.executor && choice.executor !== LOCAL_MACHINE && !named) {
+    throw new Error(`there is no machine "${choice.executor}"${choice.from === "call" ? "" : ` (the ${choice.from}'s executors.speech)`} in the library's machines file`);
+  }
+  if (provider === COMFYUI_PROVIDER && named?.provision) {
+    throw new Error(`${named.name} is rented: speak on it with provider "${QWEN_RENTED_PROVIDER}" (every line in one batched machine run)`);
+  }
+  if (provider === QWEN_RENTED_PROVIDER && named && !named.provision) {
+    throw new Error(`${named.name} is a fixed workstation: provider "${QWEN_RENTED_PROVIDER}" speaks on a rented machine; for its ComfyUI use provider "${COMFYUI_PROVIDER}" with machine "${named.name}"`);
+  }
+  return named;
+}
+
+/** Refuses what Qwen on a rented machine does not take. */
+export function checkRentedSpeech(p: SpeechAsk): void {
+  const notHere = (["voiceId", "model", "languageCode", "voiceSettings", "cleanReference", "referenceStart", "referenceDuration", "voiceDesign", "saveVoiceAs", "temperature", "repetitionPenalty"] as const).filter((k) => p[k] !== undefined);
+  if (notHere.length > 0) throw new Error(`${notHere.join(", ")} ${notHere.length > 1 ? "are" : "is"} not taken by Qwen on a rented machine (voice or a reference, language, instruct and seed are)`);
+  if (p.speed !== undefined && p.speed !== 1) throw new Error("speed must be 1.0: Qwen does not change speed");
+  if (p.lines && (p.sceneId !== undefined || p.text !== undefined || p.voice !== undefined || p.referenceAudioPath !== undefined)) {
+    throw new Error("with lines, each line carries its own sceneId, text and voice: drop the top-level ones");
+  }
+}
+
+/** Refuses what the provider of one line spoken here, on ComfyUI or by ElevenLabs does not take. */
+export function checkSpeech(p: SpeechAsk, provider: string): void {
+  if (p.lines) throw new Error("lines needs a rented machine (machine, or the unit's executors.speech); on this machine speak one line per call");
+  if (p.sceneId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(p.sceneId)) {
+    throw new Error("sceneId must contain only letters, numbers, underscores, and hyphens");
+  }
+  const comfyUiOnly = (["referenceAudioPath", "voiceConsentPath", "referenceText", "cleanReference", "referenceStart", "referenceDuration", "saveVoiceAs", "voiceDesign"] as const).filter((k) => p[k] !== undefined);
+  if (provider !== COMFYUI_PROVIDER && comfyUiOnly.length > 0) {
+    throw new Error(`${comfyUiOnly.join(", ")} ${comfyUiOnly.length > 1 ? "are" : "is"} for provider "${COMFYUI_PROVIDER}", and this call speaks with ${provider}: add provider: "${COMFYUI_PROVIDER}" to use the ComfyUI server, or drop ${comfyUiOnly.length > 1 ? "them" : "it"}`);
+  }
+  const elevenLabsOnly = (["voiceId", "model", "languageCode", "voiceSettings"] as const).filter((k) => p[k] !== undefined);
+  if (provider !== ELEVENLABS_PROVIDER && elevenLabsOnly.length > 0) {
+    throw new Error(`${elevenLabsOnly.join(", ")} ${elevenLabsOnly.length > 1 ? "are" : "is"} for provider "${ELEVENLABS_PROVIDER}", and this call speaks with ${provider}: add provider: "${ELEVENLABS_PROVIDER}" to use ElevenLabs (paid), or drop ${elevenLabsOnly.length > 1 ? "them" : "it"}`);
+  }
+  if (provider === ELEVENLABS_PROVIDER) {
+    const qwenOnly = (["voice", "temperature", "repetitionPenalty", "language", "speed", "instruct"] as const).filter((k) => p[k] !== undefined);
+    if (qwenOnly.length > 0) throw new Error(`${qwenOnly.join(", ")} ${qwenOnly.length > 1 ? "are" : "is"} for the local worker; ElevenLabs takes voiceId, model, languageCode, seed and voiceSettings (direction goes in the text as [tags])`);
+    if (!p.voiceId) throw new Error(`provider "${ELEVENLABS_PROVIDER}" needs voiceId: the ElevenLabs voice that speaks`);
+    return;
+  }
+  if (provider === COMFYUI_PROVIDER && p.speed !== undefined && p.speed !== 1) throw new Error("speed must be 1.0: Qwen does not change speed");
+  samplingOf(p);
+  if (provider === COMFYUI_PROVIDER) return;
+  const voice = p.voice ?? "default";
+  if (voice.startsWith("clone:")) {
+    if (!CLONE_VOICE.test(voice)) throw new Error(`"${voice}" is not clone:<voice id>; list the enrolled voices with pva_voices`);
+    if (p.instruct) throw new Error("a clone voice takes no instruct: its manner is the reference's");
+  }
+}
+
 // ── Narration ──────────────────────────────────────────────────────────────
 
 export function canonicalNarrationPath(episodeDir: string): string | null {
@@ -388,8 +466,11 @@ export function canonicalNarrationPath(episodeDir: string): string | null {
 
 // ── Tools ───────────────────────────────────────────────────────────────────
 
-/** A MiniMax H3 clip's call and price: the model's per second at the resolution, by the seconds asked. */
-export function h3Price(params: { model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {
+/** A MiniMax H3 clip's call and price: the model's per second at the resolution, by the seconds asked. Throws on what the tool refuses. */
+export function h3Price(params: { shotId?: string; model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {
+  if (params.shotId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(params.shotId)) {
+    throw new Error("shotId must contain only letters, numbers, underscores, and hyphens");
+  }
   const turbo = params.model === "h3-max-turbo";
   const profile = getProfile(turbo ? "minimax/h3-max-turbo/image-to-video@v1" : "minimax/h3/image-to-video@v1");
   if (!profile) throw new Error("MiniMax H3 image-to-video profile is not installed");
@@ -629,16 +710,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     signal: AbortSignal | undefined,
     ctx: { modelRegistry: { getApiKeyForProvider(provider: string): Promise<string | undefined> } },
   ): Promise<{ text: string; details: Record<string, unknown> }> {
-    if (!params.sceneId.match(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)) {
-      throw new Error("sceneId must contain only letters, numbers, underscores, and hyphens");
-    }
-    if ((params.outputWidth === undefined) !== (params.outputHeight === undefined)) {
-      throw new Error("outputWidth and outputHeight must be supplied together");
-    }
-    const workspace = where(params);
-    const dir = workspace.dir;
     // Who draws, with what and at what price: refused here when it cannot be drawn as asked, before anything is written or spent.
-    const plan = planImage(LIBRARY_ROOT, params, params);
+    const { workspace, plan } = checkPicture(LIBRARY_ROOT, params, params);
+    const dir = workspace.dir;
     const imgDir = join(dir, "assets", "images");
     mkdirSync(await writePlace(LIBRARY_ROOT, dir, imgDir), { recursive: true });
     // The record beside the picture has one name, whatever comes back: placed now, so a link out of the workspace is refused for free.
@@ -852,18 +926,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       const { images, ...workspace } = params;
-      // Two sceneIds that differ only by case name one file where the
-      // filesystem ignores case (Windows, macOS): both would be drawn and
-      // paid for, and one silently lost. They are refused like a repeat.
-      const ids = images.map((image) => image.sceneId.toLowerCase());
-      const repeated = ids.findIndex((id, index) => ids.indexOf(id) !== index);
-      if (repeated !== -1) {
-        const first = images[ids.indexOf(ids[repeated]!)]!.sceneId;
-        const again = images[repeated]!.sceneId;
-        throw new Error(first === again
-          ? `sceneId ${again} appears twice; each image needs its own`
-          : `sceneIds ${first} and ${again} name the same file on a case-insensitive filesystem; each image needs its own`);
-      }
+      checkBatch(images);
       let done = 0;
       const settled = await Promise.allSettled(images.map(async (image) => {
         try {
@@ -925,10 +988,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       try {
-        if (!params.shotId.match(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)) {
-          throw new Error("shotId must contain only letters, numbers, underscores, and hyphens");
-        }
-
+        const { call, profile, resolution, priceUsd } = h3Price(params);
         const dir = episodeDir(params.channel, params.series, params.episode);
         const framePaths: string[] = [params.firstFramePath];
         if (params.lastFramePath) framePaths.push(params.lastFramePath);
@@ -950,7 +1010,6 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
         const config = await resolveConfig();
         if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
-        const { call, profile, resolution, priceUsd } = h3Price(params);
 
         // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
         const videoDir = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "video"));
@@ -1212,32 +1271,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, signal, onUpdate, _ctx) {
       try {
         let provider = params.provider ?? SPEECH_PROVIDERS[0];
-        if (!SPEECH_PROVIDERS.includes(provider)) throw new Error(`unsupported speech provider: ${provider}`);
-        if (params.lines !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`lines is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
-        if (params.modelSize !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`modelSize is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
-        if (params.machine !== undefined && provider !== QWEN_RENTED_PROVIDER && provider !== COMFYUI_PROVIDER) {
-          throw new Error(`machine is for provider "${QWEN_RENTED_PROVIDER}" (a rented machine) or "${COMFYUI_PROVIDER}" (a fixed workstation's ComfyUI); this call speaks with ${provider}`);
-        }
+        checkSpeechPlace(params, provider);
         if (provider === QWEN_RENTED_PROVIDER || (provider === COMFYUI_PROVIDER && params.machine !== undefined)) {
           const ws = where(params);
-          const choice = provider === QWEN_RENTED_PROVIDER
-            ? chooseExecutor(LIBRARY_ROOT, "speech", params.machine, ws.kind === "episode" ? { channel: ws.channel, series: ws.series } : { channel: ws.channel })
-            : { executor: params.machine, from: "call" as const };
-          const { studioMachines } = await import("./machines.js");
-          const named = choice.executor && choice.executor !== LOCAL_MACHINE ? findMachine(studioMachines(LIBRARY_ROOT), choice.executor) : undefined;
-          if (choice.executor && choice.executor !== LOCAL_MACHINE && !named) {
-            throw new Error(`there is no machine "${choice.executor}"${choice.from === "call" ? "" : ` (the ${choice.from}'s executors.speech)`} in the library's machines file`);
-          }
-          if (provider === COMFYUI_PROVIDER && named?.provision) {
-            throw new Error(`${named.name} is rented: speak on it with provider "${QWEN_RENTED_PROVIDER}" (every line in one batched machine run)`);
-          }
+          const named = speechMachine(LIBRARY_ROOT, ws, params.machine, provider);
           if (provider === QWEN_RENTED_PROVIDER && named?.provision) {
-            const notHere = (["voiceId", "model", "languageCode", "voiceSettings", "cleanReference", "referenceStart", "referenceDuration", "voiceDesign", "saveVoiceAs", "temperature", "repetitionPenalty"] as const).filter((k) => params[k] !== undefined);
-            if (notHere.length > 0) throw new Error(`${notHere.join(", ")} ${notHere.length > 1 ? "are" : "is"} not taken by Qwen on a rented machine (voice or a reference, language, instruct and seed are)`);
-            if (params.speed !== undefined && params.speed !== 1) throw new Error("speed must be 1.0: Qwen does not change speed");
-            if (params.lines && (params.sceneId !== undefined || params.text !== undefined || params.voice !== undefined || params.referenceAudioPath !== undefined)) {
-              throw new Error("with lines, each line carries its own sceneId, text and voice: drop the top-level ones");
-            }
+            checkRentedSpeech(params);
             if (!params.lines && (params.sceneId === undefined || params.text === undefined)) throw new Error("sceneId and text (or lines, for many)");
             const lines: QwenLine[] = (params.lines ?? [{
               sceneId: params.sceneId!, text: params.text!,
@@ -1275,27 +1314,14 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             return { content: [{ type: "text" as const, text }], details: { takes: made.takes, rented: made.rented, estimate: made.estimate } };
           }
           if (provider === QWEN_RENTED_PROVIDER) {
-            if (named) throw new Error(`${named.name} is a fixed workstation: provider "${QWEN_RENTED_PROVIDER}" speaks on a rented machine; for its ComfyUI use provider "${COMFYUI_PROVIDER}" with machine "${named.name}"`);
-            if (params.lines) throw new Error("lines needs a rented machine (machine, or the unit's executors.speech); on this machine speak one line per call");
             provider = "qwen-local";
           }
         }
+        checkSpeech(params, provider);
         if (params.sceneId === undefined || params.text === undefined) throw new Error("sceneId and text are required");
-        if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(params.sceneId)) {
-          throw new Error("sceneId must contain only letters, numbers, underscores, and hyphens");
-        }
         // Where it goes first: a wrong episode or source fails before the synthesis, not after.
         const dir = where(params).dir;
-        const comfyUiOnly = (["referenceAudioPath", "voiceConsentPath", "referenceText", "cleanReference", "referenceStart", "referenceDuration", "saveVoiceAs", "voiceDesign"] as const).filter((k) => params[k] !== undefined);
-        if (provider !== COMFYUI_PROVIDER && comfyUiOnly.length > 0) {
-          throw new Error(`${comfyUiOnly.join(", ")} ${comfyUiOnly.length > 1 ? "are" : "is"} for provider "${COMFYUI_PROVIDER}", and this call speaks with ${provider}: add provider: "${COMFYUI_PROVIDER}" to use the ComfyUI server, or drop ${comfyUiOnly.length > 1 ? "them" : "it"}`);
-        }
-        const elevenLabsOnly = (["voiceId", "model", "languageCode", "voiceSettings"] as const).filter((k) => params[k] !== undefined);
-        if (provider !== ELEVENLABS_PROVIDER && elevenLabsOnly.length > 0) {
-          throw new Error(`${elevenLabsOnly.join(", ")} ${elevenLabsOnly.length > 1 ? "are" : "is"} for provider "${ELEVENLABS_PROVIDER}", and this call speaks with ${provider}: add provider: "${ELEVENLABS_PROVIDER}" to use ElevenLabs (paid), or drop ${elevenLabsOnly.length > 1 ? "them" : "it"}`);
-        }
         if (provider === COMFYUI_PROVIDER) {
-          if (params.speed !== undefined && params.speed !== 1) throw new Error("speed must be 1.0: Qwen does not change speed");
           const sampling = samplingOf(params);
           let reference: { absolutePath: string; relativePath: string } | undefined;
           if (params.referenceAudioPath !== undefined) {
@@ -1341,9 +1367,6 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           };
         }
         if (provider === ELEVENLABS_PROVIDER) {
-          const qwenOnly = (["voice", "temperature", "repetitionPenalty", "language", "speed", "instruct"] as const).filter((k) => params[k] !== undefined);
-          if (qwenOnly.length > 0) throw new Error(`${qwenOnly.join(", ")} ${qwenOnly.length > 1 ? "are" : "is"} for the local worker; ElevenLabs takes voiceId, model, languageCode, seed and voiceSettings (direction goes in the text as [tags])`);
-          if (!params.voiceId) throw new Error(`provider "${ELEVENLABS_PROVIDER}" needs voiceId: the ElevenLabs voice that speaks`);
           const apiKey = process.env[ELEVENLABS_KEY_NAME];
           if (!apiKey) throw new Error("ELEVENLABS_API_KEY is not set");
           const made = await synthesizeWithElevenLabs({
@@ -1351,7 +1374,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             target: { libraryRoot: LIBRARY_ROOT, ...episodeOf(where(params), "speech with ElevenLabs") },
             sceneId: params.sceneId,
             text: params.text,
-            voiceId: params.voiceId,
+            voiceId: params.voiceId!,
             apiKey,
             ...(params.model ? { model: params.model } : {}),
             ...(params.languageCode ? { languageCode: params.languageCode } : {}),
@@ -1373,10 +1396,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const receiptPath = join(narrationDir, `${params.sceneId}.synthesis.json`);
         const { copyFileSync } = await import("node:fs");
         const sampling = samplingOf(params);
-        const clone = /^clone:([0-9a-f-]{36})$/i.exec(voice);
-        if (voice.startsWith("clone:") && !clone) throw new Error(`"${voice}" is not clone:<voice id>; list the enrolled voices with pva_voices`);
+        const clone = CLONE_VOICE.exec(voice);
         if (clone) {
-          if (params.instruct) throw new Error("a clone voice takes no instruct: its manner is the reference's");
           const c = await synthesizeWithClone(clone[1]!, params.text, params.language, params.seed, sampling, signal);
           mkdirSync(await writePlace(LIBRARY_ROOT, dir, narrationDir), { recursive: true });
           copyFileSync(c.wav_path, await writePlace(LIBRARY_ROOT, dir, destPath));

@@ -102,6 +102,35 @@ const MAX_WAIT_MS = 900_000;
 const MODEL_TYPES: Readonly<Record<string, string>> = { ".glb": "model/gltf-binary", ".fbx": "application/octet-stream" };
 const IMAGE_TYPES: Readonly<Record<string, string>> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
+/** What can be refused from a rig's parameters alone. */
+export interface RigAsk {
+  rigId?: string; engine?: RigEngine; skeleton?: string; skeletonDescription?: string; skinning?: string;
+  imagePath?: string; fingers?: boolean; heightMeters?: number; clips?: string[]; inPlace?: boolean;
+}
+
+/** Refuses it: read by the tool and by pva_estimate_cost. */
+export function checkRig(p: RigAsk): void {
+  if (p.rigId !== undefined && !SAFE_NAME.test(p.rigId)) throw new Error("rigId must contain only letters, numbers, underscores and hyphens (max 64)");
+  const engine: RigEngine = p.engine ?? "hyper3d";
+  const terms = RIG_ENGINE_TERMS[engine];
+  if (!terms) throw new Error(`engine is one of ${RIG_ENGINES.join(", ")}`);
+  // What each engine does not take is refused here, not after a paid 422.
+  if (p.skeleton !== undefined && !terms.skeletons.includes(p.skeleton)) {
+    throw new Error(`${terms.label} has no skeleton "${p.skeleton}": it has ${terms.skeletons.join(", ")}`);
+  }
+  if (engine === "hyper3d") {
+    if (p.fingers !== undefined || p.heightMeters !== undefined) throw new Error("fingers and heightMeters are for engine meshy");
+    if (p.inPlace !== undefined && !p.clips?.length) throw new Error("inPlace is for clips: name some");
+    if (new Set(p.clips ?? []).size !== (p.clips ?? []).length) throw new Error("clips: the same clip is named twice");
+    if (p.skeleton === "custom" && !p.skeletonDescription?.trim()) throw new Error("skeleton custom needs skeletonDescription: the body's anatomy and limbs in words");
+    if (p.skeleton !== "custom" && p.skeletonDescription !== undefined) throw new Error("skeletonDescription is only for skeleton custom");
+  } else if (p.skeletonDescription !== undefined || p.skinning !== undefined || p.imagePath !== undefined) {
+    throw new Error("skeletonDescription, skinning and imagePath are for engine hyper3d");
+  } else if (p.clips !== undefined || p.inPlace !== undefined) {
+    throw new Error("clips are hyper3d's stock clips: meshy adds a walk and a run to every rig, and nothing by name");
+  }
+}
+
 export interface RigRequest {
   engine: RigEngine;
   modelUrl: string;
@@ -188,10 +217,9 @@ export function registerRigTools(pi: ExtensionAPI): void {
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace an existing rig of this rigId" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      if (!SAFE_NAME.test(params.rigId)) throw new Error("rigId must contain only letters, numbers, underscores and hyphens (max 64)");
+      checkRig(params);
       const engine: RigEngine = params.engine ?? "hyper3d";
       const terms = RIG_ENGINE_TERMS[engine];
-      if (!terms) throw new Error(`engine is one of ${RIG_ENGINES.join(", ")}`);
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
 
       const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.modelPath);
@@ -213,22 +241,6 @@ export function registerRigTools(pi: ExtensionAPI): void {
       const provenancePath = await writePlace(LIBRARY_ROOT, dir, join(modelDir, `${params.rigId}.provenance.json`));
       if (existsSync(provenancePath) && !params.overwrite) {
         throw new Error(`assets/models/${params.rigId} already exists: pick another rigId, or pass overwrite: true`);
-      }
-
-      // What each engine does not take is refused here, not after a paid 422.
-      if (params.skeleton !== undefined && !terms.skeletons.includes(params.skeleton)) {
-        throw new Error(`${terms.label} has no skeleton "${params.skeleton}": it has ${terms.skeletons.join(", ")}`);
-      }
-      if (engine === "hyper3d") {
-        if (params.fingers !== undefined || params.heightMeters !== undefined) throw new Error("fingers and heightMeters are for engine meshy");
-        if (params.inPlace !== undefined && !params.clips?.length) throw new Error("inPlace is for clips: name some");
-        if (new Set(params.clips ?? []).size !== (params.clips ?? []).length) throw new Error("clips: the same clip is named twice");
-        if (params.skeleton === "custom" && !params.skeletonDescription?.trim()) throw new Error("skeleton custom needs skeletonDescription: the body's anatomy and limbs in words");
-        if (params.skeleton !== "custom" && params.skeletonDescription !== undefined) throw new Error("skeletonDescription is only for skeleton custom");
-      } else if (params.skeletonDescription !== undefined || params.skinning !== undefined || params.imagePath !== undefined) {
-        throw new Error("skeletonDescription, skinning and imagePath are for engine hyper3d");
-      } else if (params.clips !== undefined || params.inPlace !== undefined) {
-        throw new Error("clips are hyper3d's stock clips: meshy adds a walk and a run to every rig, and nothing by name");
       }
 
       const faces: Facing = params.faces ?? "+z";

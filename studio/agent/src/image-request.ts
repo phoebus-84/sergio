@@ -18,7 +18,7 @@
 // ---------------------------------------------------------------------------
 
 import { listProfiles } from "@av/fal-media";
-import { type WorkspaceParams } from "./workspace-target.js";
+import { workspaceOf, type Workspace, type WorkspaceParams } from "./workspace-target.js";
 import { CODEX_PROVIDER, DEFAULT_CODEX_MODEL, DEFAULT_FAL_MODEL, resolveImageProvider, type ImageProvider } from "./image-provider.js";
 import { falEstimate, type PaidPrice, type PricedCall } from "./spend.js";
 
@@ -37,6 +37,13 @@ const FAL_IMAGE_SIZES = {
 export type ImageAspect = keyof typeof FAL_IMAGE_SIZES;
 export const IMAGE_ASPECTS = Object.keys(FAL_IMAGE_SIZES) as ImageAspect[];
 export const DEFAULT_IMAGE_ASPECT: ImageAspect = "16:9";
+
+/** One picture as a tool is asked for it. */
+export interface PictureAsk extends ImageChoice {
+  sceneId?: string;
+  outputWidth?: number;
+  outputHeight?: number;
+}
 
 /** What a call may choose for one picture; all of it optional. */
 export interface ImageChoice {
@@ -141,7 +148,7 @@ function planCodex(model: string, choice: ImageChoice): ImagePlan {
 }
 
 /** The plan of one picture for the unit the parameters name; throws, saying why, when it cannot be drawn as asked. */
-export function planImage(libraryRoot: string, unit: WorkspaceParams, choice: ImageChoice): ImagePlan {
+function planImage(libraryRoot: string, unit: WorkspaceParams, choice: ImageChoice): ImagePlan {
   if (typeof unit.channel !== "string" || !unit.channel) throw new Error("channel is needed: its pipeline.yaml says who draws");
   const { kind, model } = chooseImageProvider(resolveImageProvider(libraryRoot, unit.channel, unit.series), choice);
   if (kind === "codex") return planCodex(model, choice);
@@ -150,4 +157,37 @@ export function planImage(libraryRoot: string, unit: WorkspaceParams, choice: Im
     throw new Error(`image generation with fal is paid, and a source has no budget: pass provider "${CODEX_PROVIDER}" (or set image.provider: openai-codex in the channel's pipeline.yaml), fetch an archive picture (pva_fetch_media), or generate it in an episode`);
   }
   return planFal(model, choice);
+}
+
+/**
+ * One picture's call, checked: the unit it is for and its plan. Everything
+ * that can be refused from the parameters is refused here, for the tools that
+ * draw and for pva_estimate_cost alike. What needs a file read (a reference
+ * that is not there) is found when it is drawn.
+ */
+export function checkPicture(libraryRoot: string, unit: WorkspaceParams, ask: PictureAsk): { workspace: Workspace; plan: ImagePlan } {
+  if (ask.sceneId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(ask.sceneId)) {
+    throw new Error("sceneId must contain only letters, numbers, underscores, and hyphens");
+  }
+  if ((ask.outputWidth === undefined) !== (ask.outputHeight === undefined)) {
+    throw new Error("outputWidth and outputHeight must be supplied together");
+  }
+  const workspace = workspaceOf(libraryRoot, unit);
+  return { workspace, plan: planImage(libraryRoot, unit, ask) };
+}
+
+/**
+ * Two sceneIds that differ only by case name one file where the filesystem
+ * ignores case (Windows, macOS): both would be drawn and paid for, and one
+ * silently lost. They are refused like a repeat, and the batch with them.
+ */
+export function checkBatch(images: readonly PictureAsk[]): void {
+  const seen = new Map<string, string>();
+  for (const { sceneId } of images) {
+    if (sceneId === undefined) continue;
+    const first = seen.get(sceneId.toLowerCase());
+    if (first === sceneId) throw new Error(`sceneId ${sceneId} appears twice; each image needs its own`);
+    if (first !== undefined) throw new Error(`sceneIds ${first} and ${sceneId} name the same file on a case-insensitive filesystem; each image needs its own`);
+    seen.set(sceneId.toLowerCase(), sceneId);
+  }
 }

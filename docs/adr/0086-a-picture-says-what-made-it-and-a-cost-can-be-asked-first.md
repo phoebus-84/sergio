@@ -59,12 +59,20 @@ makes something else, a clip or a rig, is refused as a picture's. Pictures throu
 `pva_comfyui_run`, whose workflows have inputs of their own.
 
 **`pva_estimate_cost` answers what a call would reserve**, for a tool's name
-and its parameters: an amount, nothing, or not known with the reason. It
-reserves nothing, writes nothing and calls no provider. It has no price of its
+and its parameters: an amount, nothing, not known with the reason, or that the
+call would be refused, in the tool's own sentence. The answer is the contract
+`CostEstimate`. It reserves nothing, writes nothing and calls no provider. It has no price of its
 own. A paid tool takes the call it hands to the ledger from a function of its
 parameters, and the estimate calls the same function; an integration's tool
 gives it as `price`. A test runs each priced tool and compares its reservation
 with the estimate.
+
+What a tool refuses from its parameters alone is one function too, read by
+both, so the estimate never prices a call the tool would turn down. A batch is
+answered as the tool draws it: a repeated `sceneId` refuses it whole, and a
+picture that cannot be drawn as asked is named while the others are priced.
+What a tool finds later (a missing file, a key, no room in the budget) the
+estimate does not look at.
 
 Every tool written here is in one of three tables (priced, not known, free),
 and a test fails on one that is in none. A tool nobody has classed is answered

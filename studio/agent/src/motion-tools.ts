@@ -163,6 +163,11 @@ export function describeCarried(carried: Carried, shown: { clip: string; rig: st
   ];
 }
 
+/** Refuses a name a clip cannot have: read by the tools and by pva_estimate_cost. */
+export function checkClipName(name: string): void {
+  if (!CLIP_NAME.test(name)) throw new Error("name must contain only letters, numbers, underscores and hyphens (max 48)");
+}
+
 /** The call and its price: one, whatever the motion. */
 export function motionPrice(): PaidPrice {
   return pricedInUsd({ capability: "motion.generate", provider: "fal", model: hunyuanMotion.profileId }, HUNYUAN_MOTION.priceUsd);
@@ -187,7 +192,7 @@ export function registerMotionTools(pi: ExtensionAPI): void {
     return full;
   };
   const freshClip = (rigFull: string, name: string, overwrite: boolean | undefined): void => {
-    if (!CLIP_NAME.test(name)) throw new Error("name must contain only letters, numbers, underscores and hyphens (max 48)");
+    checkClipName(name);
     if (existsSync(clipPathOf(rigFull, name)) && !overwrite) throw new Error(`the rig already has a clip named ${name}: pick another name, or pass overwrite: true`);
   };
 

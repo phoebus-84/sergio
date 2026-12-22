@@ -118,8 +118,14 @@ const parameters = Type.Object({
 
 export type WanParams = Static<typeof parameters>;
 
-/** The call and its price: a clip's, set by the resolution. What a person is told, and what is reserved. */
-export function wanPrice(params: Pick<WanParams, "resolution">): PriceRequest {
+/** The call and its price: a clip's, set by the resolution. What a person is told, and what is reserved. Throws on what the tool refuses. */
+export function wanPrice(params: Partial<WanParams>): PriceRequest {
+  if (params.name !== undefined && !SAFE_NAME.test(params.name)) {
+    throw new Error("name must contain only letters, numbers, underscores and hyphens (max 64)");
+  }
+  if (params.loop && params.endImagePath && params.endImagePath !== params.imagePath) {
+    throw new Error("loop: true ends on imagePath; do not also name a different endImagePath");
+  }
   return { capability: "video.generate", provider: "fal", model: WAN_PROFILE_ID, estimate: { amount: wanClipPriceUsd(params.resolution ?? "720p"), currency: "USD" } };
 }
 
@@ -141,12 +147,7 @@ export default defineIntegration({
       price: wanPrice,
       async execute(params: WanParams, call: UnitToolCall) {
         const { signal, onUpdate, services } = call;
-        if (!SAFE_NAME.test(params.name)) {
-          throw new Error("name must contain only letters, numbers, underscores and hyphens (max 64)");
-        }
-        if (params.loop && params.endImagePath && params.endImagePath !== params.imagePath) {
-          throw new Error("loop: true ends on imagePath; do not also name a different endImagePath");
-        }
+        const price = wanPrice(params);
 
         // Read through the unit's guard, once: what is sent is the file checked (#280).
         const readImage = async (relativePath: string): Promise<Frame> => {
@@ -198,7 +199,6 @@ export default defineIntegration({
           .digest("hex")
           .slice(0, 20);
 
-        const price = wanPrice(params);
         const priceUsd = price.estimate.amount;
         onUpdate?.({
           content: [{ type: "text" as const, text: `Submitting ${params.name} to Wan 2.2 turbo (${resolution}, $${priceUsd})…` }],

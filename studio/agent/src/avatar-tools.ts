@@ -77,6 +77,15 @@ export function avatarPrice(resolution: H3MaxLipSyncResolution, audioSeconds: nu
   return pricedInUsd({ capability: "video.generate", provider: "fal", model: AVATAR_PROFILE.profileId }, h3MaxLipSyncPriceUsd(resolution, audioSeconds));
 }
 
+const NO_CONSENT = "pva_generate_avatar_speech needs likenessConsentPath: a consent record the operator wrote for this photograph. Without one, stop and ask the operator";
+
+/** Refuses what can be refused from the parameters alone: read by the tool and by pva_estimate_cost. */
+export function checkAvatar(p: { shotId?: string; likenessConsentPath?: string; resolution?: H3MaxLipSyncResolution }): void {
+  if (p.shotId !== undefined && !SAFE_NAME.test(p.shotId)) throw new Error("shotId must contain only letters, numbers, underscores and hyphens (max 64)");
+  if (p.likenessConsentPath !== undefined && !p.likenessConsentPath.trim()) throw new Error(NO_CONSENT);
+  if (p.resolution !== undefined && !AVATAR_RESOLUTIONS.includes(p.resolution)) throw new Error(`lip-sync does not offer ${String(p.resolution)}: ${AVATAR_RESOLUTIONS.join(", ")}`);
+}
+
 export interface AvatarRequest {
   imageUrl: string;
   audioUrl: string;
@@ -217,9 +226,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace an existing clip of this shotId" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      if (!SAFE_NAME.test(params.shotId)) {
-        throw new Error("shotId must contain only letters, numbers, underscores and hyphens (max 64)");
-      }
+      checkAvatar(params);
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
 
       // The photo: in the episode, or in a channel source.
@@ -239,8 +246,8 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         imageUnit = dir;
       }
       // The consent record is read from where the photograph is: beside the looks it allows.
-      if (typeof params.likenessConsentPath !== "string" || !params.likenessConsentPath.trim()) {
-        throw new Error("pva_generate_avatar_speech needs likenessConsentPath: a consent record the operator wrote for this photograph. Without one, stop and ask the operator");
+      if (typeof params.likenessConsentPath !== "string") {
+        throw new Error(NO_CONSENT);
       }
       let consentFull: string;
       if (params.imageSource !== undefined) {
@@ -278,7 +285,6 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
       }
 
       const resolution: H3MaxLipSyncResolution = params.resolution ?? defaultResolution;
-      if (!AVATAR_RESOLUTIONS.includes(resolution)) throw new Error(`lip-sync does not offer ${String(resolution)}: ${AVATAR_RESOLUTIONS.join(", ")}`);
 
       // Measured here, before any request: the audio's length is the video's, and the price's.
       const audioSeconds = (await measure(audioFull)).durationSeconds;
