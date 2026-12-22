@@ -30,7 +30,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
 import { FILE_BODY_LIMIT, TEXT_LIMIT } from "../lib/text-limit.js";
-import { historyOf, journalEdit, originOf, unitOfLevel, type FileChangedData } from "../journal/edits.js";
+import { historyOf, journalEdit, originOf, stepOf, unitOfLevel, type FileChangedData } from "../journal/edits.js";
 import { noteCutWrites } from "../journal/cut-writes.js";
 import { changesOfTree, refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
 import { listRevisions, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
@@ -403,7 +403,7 @@ export function registerWorkspaceFileRoutes(
     unitOfLevel(root, level, req.params as { channel: string; series?: string; episode?: string });
   /** Say a change in the unit's journal, once it is made; nothing for a level that is no unit. */
   const journalFile = async (req: FastifyRequest, unit: ReturnType<typeof unitFor>, data: Omit<FileChangedData, "origin">) => {
-    if (unit) await journalEdit(root, unit, { type: "file-changed", data: { ...data, origin: originOf(req) } }, req.log);
+    if (unit) await journalEdit(root, unit, { type: "file-changed", data: { ...data, origin: originOf(req) } }, req.log, stepOf(req));
   };
 
   // ── List ──────────────────────────────────────────────────────────────

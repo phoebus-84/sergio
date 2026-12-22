@@ -85,7 +85,7 @@ export interface FilmJournalEntry {
   unit: UnitKey;
   level: UnitLevel;
   event: JournalEvent;
-  /** Null when the engine keeps nothing to put back: a cut (the one before is overwritten), a manifest, a stage's run, a file made, moved or not kept. */
+  /** What puts back what this entry changed. A step is every entry whose event has one `correlationId`, and is undone as one by asking the `undo` of each, newest first, all under one new `X-Correlation-Id`: the entries that makes are one step too, undone the same way (redo). Each is guarded by itself and they are not atomic: one refused (409) leaves the others as they are, and a step can go on in the page before (`earlier`). Null when the engine keeps nothing to put back: a cut (the one before is overwritten), a manifest, a stage's run, a file made, moved or not kept. */
   undo: Undo | null;
 }
 

@@ -68,7 +68,7 @@ export interface JournalEvent {
   actor: Actor;
   "type": EventType;
   data: EventData;
-  /** Optional correlation ID linking causally related events. */
+  /** The step the event is part of: the events that share one were made as one step, and are undone as one (ADR-0084, journal-answers.schema.json). On the `file-changed` lines of the gateway, the `X-Correlation-Id` of the request that asked, or the one made for it. */
   correlationId?: string;
   /** Optional causation ID — the event that directly caused this one. */
   causationId?: string;

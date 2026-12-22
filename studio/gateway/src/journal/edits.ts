@@ -19,6 +19,7 @@ import type { FastifyBaseLogger, FastifyRequest } from "fastify";
 import { journalChange, type FileHistory } from "@studio/contracts/src/file-history.mjs";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import type { CutChangedData, FileChangedData, ManifestChangedData, Origin } from "@studio/contracts/bindings/ts/journal-event.ts";
+import { correlationFor } from "../errors/index.js";
 import { unitFolder, type UnitRef } from "../agent/session-record.js";
 
 export type { CutChangedData, FileChangedData, ManifestChangedData, Origin };
@@ -63,11 +64,24 @@ type EditLine = Parameters<typeof journalChange>[2];
  * Resolves whether it was written; never throws, and the caller answers as
  * it would have either way.
  */
-export function journalEdit(root: string, ref: UnitRef, line: EditLine, log?: Pick<FastifyBaseLogger, "warn">): Promise<boolean> {
-  return journalChange(root, ref, line, { warn: (message) => log?.warn(message) });
+export function journalEdit(root: string, ref: UnitRef, line: EditLine, log?: Pick<FastifyBaseLogger, "warn">, correlationId?: string): Promise<boolean> {
+  return journalChange(root, ref, line, { warn: (message) => log?.warn(message), correlationId });
+}
+
+/** The longest id a line carries: a journal is kept for ever, and a header can be any length. */
+const STEP_ID_LIMIT = 128;
+
+/**
+ * The step a request's lines are part of (ADR-0084): its correlation id, so
+ * that the files of one upload, and the requests a client asks under one
+ * `X-Correlation-Id`, are one. None when the id sent is too long to keep.
+ */
+export function stepOf(request: FastifyRequest): string | undefined {
+  const id = correlationFor(request);
+  return id.length <= STEP_ID_LIMIT ? id : undefined;
 }
 
 /** The history a file route changes a level's files in: the unit the level is, if any, and whose credential asked. */
-export function historyOf(root: string, levelDir: string, unit: UnitRef | null, request: Pick<FastifyRequest, "principal"> & { log?: Pick<FastifyBaseLogger, "warn"> }): FileHistory {
-  return { root, levelDir, unit, origin: originOf(request), warn: (message) => request.log?.warn(message) };
+export function historyOf(root: string, levelDir: string, unit: UnitRef | null, request: FastifyRequest): FileHistory {
+  return { root, levelDir, unit, origin: originOf(request), correlationId: stepOf(request), warn: (message) => request.log.warn(message) };
 }

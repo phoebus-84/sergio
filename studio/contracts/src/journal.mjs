@@ -174,7 +174,7 @@ export const JOURNAL_RELATIVE_PATH = path.join("journal", "events.jsonl");
 /** The envelope every schema in this package stamps on a top-level document. */
 const API_VERSION = "studio.video/v1alpha1";
 
-export function buildJournalEvent({ type, actor, episode, stageId, data, at }) {
+export function buildJournalEvent({ type, actor, episode, stageId, data, at, correlationId }) {
   if (!JOURNAL_EVENTS.includes(type)) {
     throw new Error(`Unknown journal event type: ${type}`);
   }
@@ -186,6 +186,10 @@ export function buildJournalEvent({ type, actor, episode, stageId, data, at }) {
   }
   if (data !== undefined && (typeof data !== "object" || data === null || Array.isArray(data))) {
     throw new Error("A journal event's data must be an object");
+  }
+
+  if (correlationId !== undefined && (typeof correlationId !== "string" || !correlationId)) {
+    throw new Error("A journal event's correlationId must be a string that says something");
   }
 
   // stageId used to sit at the top level, which additionalProperties: false
@@ -221,6 +225,7 @@ export function buildJournalEvent({ type, actor, episode, stageId, data, at }) {
     actor,
     type,
     data: payload,
+    ...(correlationId === undefined ? {} : { correlationId }),
   };
 }
 

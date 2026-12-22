@@ -18,6 +18,8 @@ export interface FileHistory {
   origin: Origin;
   /** Who writes the line when a person did not ask (its `actor`): `gateway` by default, `pi` from the agent's process. */
   writer?: JournalActor;
+  /** The step the change is part of: the lines that share it are one step, undone as one (ADR-0084). */
+  correlationId?: string;
   /** How long to wait for a file another process is changing, in milliseconds; longer than a lock left by a crash lasts, by default. */
   waitMs?: number;
   /** Told of a line that could not be written: the change stands. */
@@ -138,7 +140,7 @@ export declare function journalChange(
     | { type: "cut-changed"; data: CutChangedData }
     | { type: "file-changed"; data: FileChangedData }
     | { type: "manifest-changed"; data: ManifestChangedData },
-  options?: Pick<FileHistory, "writer" | "warn">,
+  options?: Pick<FileHistory, "writer" | "warn" | "correlationId">,
 ): Promise<boolean>;
 
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */

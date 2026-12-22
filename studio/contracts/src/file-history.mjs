@@ -58,7 +58,7 @@ function unitDir(root, ref) {
  * throws: a line that cannot be appended leaves the change as it was made,
  * and `warn` is told which was lost.
  */
-export async function journalChange(root, ref, line, { writer = "gateway", warn } = {}) {
+export async function journalChange(root, ref, line, { writer = "gateway", warn, correlationId } = {}) {
   const dir = unitDir(root, ref);
   // A unit's journal folder changed through the file routes says nothing of
   // itself: a line about it would be written into the journal it replaced,
@@ -77,6 +77,7 @@ export async function journalChange(root, ref, line, { writer = "gateway", warn 
       actor: line.data.origin === "human" ? "human" : writer,
       episode: { channel: ref.channel, series: ref.series, episode: ref.episode },
       data: { ...line.data },
+      correlationId,
     });
     if (!written) warn?.(`the ${what} could not be appended to its journal: the change stands, and the journal does not say it`);
     return written !== null;
