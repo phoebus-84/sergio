@@ -111,8 +111,8 @@ best, nearest first.
 
 - It needs the film's index: `pva_index_media_meaning { channel: film }` after a batch
   is in. It is local and free, about a fifth of a second a picture, a dozen or
-  more for a clip: say so before hundreds of clips. Only what is new is read
-  the next time.
+  more for a clip: say so before hundreds of clips. Only what is new or
+  changed is read the next time: refresh after a clip was replaced or removed.
 - It always answers something: the nearest is not always a match. **Open the
   sheet** at that second before you propose the clip.
 - `pva_find_similar_media { channel: film, id, at }` gives alternatives to a clip;

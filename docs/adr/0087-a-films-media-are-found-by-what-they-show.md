@@ -24,9 +24,16 @@ finds nothing in two hundred clips that hold it.
   near-copies; the most different of a list), and an `Embedder` interface.
   Rows and vectors are appended, then one small file that counts them is
   replaced: a crash leaves the index as it was. It holds the model's name,
-  which holds its weights' hash, and refuses another.
+  which holds its weights' hash, and refuses another. Each row and each
+  vector has a CRC-32, checked when it is read: changed bytes are said to be
+  damage, and the index is made again. It costs some 40 ms in 50 000 vectors.
+- **"Like this one" weighs every file**, not the nearest few, so what it
+  answers does not depend on how many copies there are, and a near-copy of one
+  answered (a cosine of 0.98, not yet tried on the real model) comes only when
+  nothing else is left. Twenty answers take 0.4 s among 5 000 clips and 4 s
+  among 50 000 stills.
 - **Exact search, no approximate index.** 50 000 vectors of 768 numbers (over
-  4 000 clips at a dozen each) are answered in about 140 ms on 4 cores of a
+  4 000 clips at a dozen each) are answered in about 180 ms on 4 cores of a
   2.1 GHz Xeon, read from disk at each question with some 20 MB of memory. A
   graph index would add a dependency and a way to be wrong for no time saved
   at this size.
@@ -45,6 +52,16 @@ finds nothing in two hundred clips that hold it.
   It holds what each file showed. What is said of a file (tags, scene,
   licence) is read from the log and the records at each question, so an
   annotation counts at once.
+- **A file is known by its size and time, then by its bytes.** The index keeps
+  what they were when a file was read. A question does not answer a file that
+  is not there or whose size or time is another; a refresh hashes that one and
+  reads it again if its bytes changed, from the file itself, since its proxy,
+  sheet and cuts are of the old ones. Bytes changed under the same size and
+  time are not seen: seeing them would cost a hash of all footage each time.
+- **Read and written by where a path resolves**, by the guard the studio's
+  writers ask: a log entry that leads out of the film is not read (footage the
+  log says is linked excepted), and a link out of the project under `.cache`
+  keeps nothing.
 - **A clip is indexed by its contact sheet's instants up to a minute**, so
   that an answer's second is a tile the reader can look at; a longer clip by a
   multiple of them, five seconds apart at most, up to 240 (20 minutes; longer
@@ -60,26 +77,37 @@ finds nothing in two hundred clips that hold it.
   whether it is admitted and why not; `onlyAllowed` leaves the others out.
 - **The runtime is ONNX Runtime's Node binding**, `onnxruntime-node` 1.23.2:
   MIT, prebuilt for the five systems the engine is packaged for, no Python.
-  1.23.2 and not a later one because the later packages looked at (1.31.1)
-  carry no build for a Mac with an Intel processor. It is a dependency, since
-  a packaged engine has no `npm` to add it with; it carries every system's
-  build (250 MB), so `tools/package-engine.mjs` leaves out the others: 32 MB
-  stay on Linux x64, 60 on Windows x64, 35 to 39 on a Mac. Its install script,
-  which fetches GPU libraries, does not run under Bun and is not needed.
+  1.23.2 and not a later one because the later package looked at (1.31.1)
+  carries no build for a Mac with an Intel processor.
+- **It is no dependency: `sergio meaning install` fetches it**, from the npm
+  registry, beside the model, and it is loaded at its first use. Its package
+  holds the builds of six systems: as a dependency it added 247 MB to
+  everyone's `bun install` and 32 to 60 MB to each engine package. The version
+  and the registry's SHA-512 are in `packages/media-index/runtime-pins.json`,
+  held to as the lockfile holds a dependency, and changed there by hand: no
+  tool that updates dependencies sees them. Only this system's build is
+  unpacked (32 MB on Linux x64, after a download of 97), and none of its
+  install scripts runs. **Who never uses this pays 1.3 MB**, unpacked,
+  in an install as in an engine package (measured in one built for Linux x64,
+  which starts and lists its tools without the runtime): the package, a
+  tokenizer in JavaScript and the tools.
 - **The model is SigLIP 2, ViT-B/16 at 224 px** (`siglip2-base-patch16-224`,
   768 numbers), as exported to ONNX by `onnx-community`. Its authors
   ([arXiv 2502.14786](https://arxiv.org/abs/2502.14786)) train it on many
   languages and measure retrieval on Crossmodal-3600, whose 36 languages
   include Italian; the weights are published as Apache-2.0, commercial use
-  included (read second-hand, see below: the installer writes down and prints
-  the licence the host states). The picture half is kept whole (float32, 372 MB), the text half in 8 bits
+  included (read second-hand, see below). The picture half is kept whole (float32, 372 MB), the text half in 8 bits
   (about 280 MB of 1.1 GB), with a tokenizer of some 35 MB: about 700 MB.
   Others looked at: the original CLIP reads English only; Jina CLIP v2 reads
   many languages and its weights are CC BY-NC, not for commercial use.
-- **Installed by a person, never fetched silently**: `sergio meaning install`.
-  It checks each file against the size and SHA-256 the host gives for a fixed
-  revision and writes them down, in `~/.cache/sergio/models/` or
-  `SERGIO_MODELS_DIR`: outside the engine's folder, which an update replaces.
+- **Installed by a person, never fetched silently**: `sergio meaning install`,
+  in `~/.cache/sergio/models/` or `SERGIO_MODELS_DIR`: outside the engine's
+  folder, which an update replaces. It refuses a model whose licence, as the
+  host tags it, is not `apache-2.0`, or is not said. It holds each file to the
+  revision and the SHA-256 of `packages/media-index/model-pins.json` once that
+  file has some. It is empty today: until then the hashes are the host's own
+  and prove only that the files arrived whole, and the command prints the
+  revision and the hashes it got as that file holds them.
   Until then the engine works as before, the tools say what is missing and how
   to install it, and `doctor` shows it.
 - **`sergio meaning measure <folder> --queries=<file>`** answers whether it
@@ -111,9 +139,9 @@ clips of a dozen frames are some eight minutes, once.
   and not found: only its media held with a record are. An episode lacks the
   tool that brings footage in, and with it the contact sheet, the cuts, the
   tags and notes an answer would show, and an origin other than stock.
-- **The revision is not pinned in the code**, as the voice's is: nobody has
-  yet run one to pin. After the first real measure, `installModel`'s default
-  becomes that commit and its hashes.
+- **The model's revision and hashes are not chosen**: nobody has yet run one.
+  After the first real measure, what the installer printed is committed in
+  `model-pins.json`.
 - **An archive search's candidates are not indexed.** Ordering
   `pva_search_media`'s answers by their previews needs those previews fetched,
   and not every provider declares a list of hosts (`downloadHosts`) for a guarded
@@ -121,8 +149,8 @@ clips of a dozen frames are some eight minutes, once.
   It is a cache of its own, apart from any film's index.
 - **Held media are verified by reading them** (`findLocalMedia`), so a refresh
   reads every held file once even when none is embedded. A question checks
-  that a held file and its record are there, not its bytes again;
+  that a held file is there with the size and time it had, not its bytes;
   `pva_reuse_local_media` verifies them before copying.
 - **Files are answered from this machine's index only.** Nothing refreshes it
-  on its own: an answer says how many of the footage log it does not have.
+  on its own: an answer says how many files there it does not have as they are.
 - Sound, faces, speech and films used as references are not indexed.
