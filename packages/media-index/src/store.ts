@@ -21,10 +21,10 @@
 // ---------------------------------------------------------------------------
 
 import { randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { crc32 } from "node:zlib";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
@@ -130,7 +130,10 @@ function syncFolder(dir: string): void {
 }
 
 function writeAt(file: string, offset: number, chunks: Iterable<Uint8Array>): number {
-  const descriptor = openSync(file, existsSync(file) ? "r+" : "w+");
+  const there = lstatSync(file, { throwIfNoEntry: false });
+  // Not through a link: what it leads to is not the index's.
+  if (there && !there.isFile()) throw new MediaIndexError(`${basename(file)} of the index is not a file of its own: build it again`, "damaged");
+  const descriptor = openSync(file, there ? "r+" : "wx+");
   try {
     let at = offset;
     for (const chunk of chunks) {

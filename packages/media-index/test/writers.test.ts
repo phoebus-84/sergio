@@ -125,3 +125,19 @@ describe("the lock", () => {
     expect(open(dir).size).toBe(1);
   });
 });
+
+describe("a link where a file of the index should be", () => {
+  it("is not written through", async () => {
+    for (const name of ["rows.1.jsonl", "vectors.1.f32"]) {
+      const dir = scratch();
+      const outside = join(scratch(), "outside");
+      writeFileSync(outside, "");
+      symlinkSync(outside, join(dir, name));
+      await expect(open(dir).write({ put: [still("a", v(1, 0, 0))] })).rejects.toMatchObject({ code: "damaged" });
+      expect(readFileSync(outside, "utf-8")).toBe("");
+      await MediaIndex.remove(dir);
+      await open(dir).write({ put: [still("a", v(1, 0, 0))] });
+      expect(open(dir).size).toBe(1);
+    }
+  });
+});
