@@ -271,16 +271,6 @@ describe("on disk", () => {
       assert.deepEqual(await kinds(), ["spend-reserved", "spend-released"]);
     });
 
-    it("releases a call the caller cancelled while it waited, and says it was cancelled", async () => {
-      await assert.rejects(withSpend(dir, reservation(), async (call) => {
-        call.sending();
-        call.cancelled();
-        throw new Error("stopped waiting");
-      }));
-      assert.deepEqual(await kinds(), ["spend-reserved", "spend-released"]);
-      assert.match((await journal())[1].data.reason, /^cancelled while waiting for the provider: stopped waiting/);
-    });
-
     it("settles at the estimate when it failed after the request left", async () => {
       await assert.rejects(withSpend(dir, reservation(), async (call) => {
         call.sending();

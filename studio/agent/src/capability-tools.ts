@@ -189,8 +189,8 @@ async function generateImage(
   // it at the estimate unless the provider answers with a refusal below.
   spend.sending();
   let result: { images: Array<{ url: string; content_type?: string }>; seed?: number };
-  const made = () => new Error("cancelled while the finished picture was coming down: nothing was written, and its price stays on the ledger, because fal had made it");
-  let answered = false;
+  let refused = false;
+  const cancelled = (cause: unknown) => new Error("cancelled: stopped waiting for fal and kept no picture. The request had been sent, so fal may have made the picture and billed it: its estimated price stays on the ledger", { cause });
   try {
     const res = await fetch(`https://fal.run/${plan.model}`, {
       method: "POST",
@@ -205,17 +205,16 @@ async function generateImage(
     if (!res.ok) {
       // A 4xx is fal declining the request — nothing generated, nothing billed.
       // A 5xx or 429 says nothing about whether work was done, so it settles.
-      if (res.status >= 400 && res.status < 500 && res.status !== 429) spend.refused();
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+        refused = true;
+        spend.refused();
+      }
       const err = await res.json().catch(() => ({})) as any;
       throw new Error(`fal.ai error: ${res.status} ${err?.detail ?? res.statusText}`);
     }
-    answered = true;
     result = await res.json() as typeof result;
   } catch (e) {
-    if (!signal?.aborted) throw e;
-    if (answered) throw made();
-    spend.cancelled();
-    throw new Error("cancelled: stopped waiting for fal, released the reservation and wrote nothing. fal may still finish the picture and bill it: its dashboard says", { cause: e });
+    throw signal?.aborted && !refused ? cancelled(e) : e;
   }
   if (!result.images?.[0]) throw new Error("fal.ai returned no images");
 
@@ -226,8 +225,7 @@ async function generateImage(
     const seed = result.seed ?? plan.seed;
     return { data, ...(seed !== undefined ? { seed } : {}) };
   } catch (e) {
-    if (!signal?.aborted) throw e;
-    throw made();
+    throw signal?.aborted ? cancelled(e) : e;
   }
 }
 

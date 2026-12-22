@@ -58,11 +58,11 @@ Every tool written here is in one of three tables (priced, not known, free),
 and a test fails on one that is in none. A tool nobody has classed is answered
 "not known", never "nothing".
 
-**A cancelled call stops waiting.** `withSpend` gains an ending for it,
-`cancelled()`: the reservation is released and the ledger says it was
-cancelled. A picture given up while fal draws it uses it. One given up while
-the finished picture comes down is settled at its price, because fal had made
-it. Local speech stops waiting too, and has nothing to release.
+**A cancelled call stops waiting, and what was sent stays on the ledger.** A
+picture given up before its request left releases its reservation. One given up
+after is settled at its estimate, as a clip is: fal may make and bill it all
+the same, and the message says so. Local speech stops waiting too, and has
+nothing to settle.
 
 ## Alternatives considered
 
@@ -70,10 +70,9 @@ it. Local speech stops waiting too, and has nothing to release.
   stop just before the spend, and one that forgets spends.
 - **A table of prices beside the estimate.** It is right until a tool's price
   changes and the table does not.
-- **Settling a cancelled picture at its estimate**, as a clip is today. It
-  never undercounts. It also leaves a person paying, on their own ledger, for
-  every picture they stopped, whether or not fal billed it. The message says
-  that fal may still bill it.
+- **Releasing a picture cancelled in flight.** It was built so at first. A
+  budget for one picture then let any number be sent and cancelled, and one
+  more be drawn.
 - **Dropping an input a provider cannot honour, with a warning.** The person
   chose it; a picture made without it is not the one they asked for, and it
   was paid for.
@@ -84,7 +83,7 @@ it. Local speech stops waiting too, and has nothing to release.
   record, and show the price before the button is pressed.
 - A paid tool's price is one exported function. Adding a paid tool means
   naming it in the table, and adding any tool means classing it.
-- A budget can undercount a cancelled picture that fal finished and billed.
+- A budget can overcount: a cancelled picture that fal did not bill is on it.
 - An estimate is only as good as the price in the model's profile, which is
   also what the budget is held to.
 - Making a scene's picture again with a provider of another format leaves two
@@ -104,4 +103,3 @@ it. Local speech stops waiting too, and has nothing to release.
   call refused under a budget; and an output of any kind placed by its type.
 - What FLUX 3 Max and World Labs would cost is "not known": the first is asked
   of fal, the second is worked out from the set.
-- A clip cancelled while fal works is still settled at its estimate.

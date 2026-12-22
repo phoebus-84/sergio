@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { readBudget } from "@studio/contracts/src/budget.mjs";
 import { registerArchiveTools } from "../src/archive-tools.js";
 import { registerCapabilityTools } from "../src/capability-tools.js";
 
@@ -248,20 +249,43 @@ describe("stopping", () => {
     }));
   };
 
-  it("a call given up while fal works stops waiting, releases its reservation and says so", async () => {
+  it("a call given up after it was sent stops waiting, keeps its price on the ledger, and says fal may have billed it", async () => {
     const stop = new AbortController();
     hang("https://fal.run/", () => queueMicrotask(() => stop.abort()));
-    await expect(draw({}, stop.signal)).rejects.toThrow(/cancelled: stopped waiting for fal, released the reservation and wrote nothing/);
-    const events = journal();
-    expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
-    expect((events[1]!.data as { reason: string }).reason).toMatch(/^cancelled while waiting for the provider/);
+    await expect(draw({}, stop.signal)).rejects.toThrow(/cancelled: stopped waiting for fal.*may have made the picture and billed it.*stays on the ledger/s);
+    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+    expect(journal()[1]!.data).toMatchObject({ basis: "estimate", cost: { micros: 5_000 } });
     expect(readdirSync(join(dir, "assets", "images"))).toEqual([]);
   });
 
-  it("one given up while the finished picture comes down keeps its price: fal had made it", async () => {
+  it("pictures cancelled in flight cannot be used to draw past the budget", async () => {
+    const N = 3;
+    writeFileSync(join(root, REF.channel, "settings.yaml"), `budget:\n  currency: USD\n  limitMicros: ${N * 5_000}\n`);
+    const drawing = globalThis.fetch;
+    for (let i = 0; i < N; i++) {
+      const stop = new AbortController();
+      hang("https://fal.run/", () => queueMicrotask(() => stop.abort()));
+      await expect(draw({ sceneId: `s${i}` }, stop.signal)).rejects.toThrow(/cancelled/);
+      vi.stubGlobal("fetch", drawing);
+    }
+    expect(await readBudget(dir)).toMatchObject({ spentMicros: N * 5_000, open: [] });
+    await expect(draw({ sceneId: "more" })).rejects.toThrow(/budget/);
+    expect(sent).toEqual([]);
+  });
+
+  it.each([[503, "spend-settled", /may have made the picture and billed it/], [429, "spend-settled", /may have made the picture and billed it/], [422, "spend-released", /fal\.ai error: 422/]])(
+    "given up while the body of a %i is read, it ends %s", async (status, ending, says) => {
+      const stop = new AbortController();
+      const body = () => new ReadableStream({ pull(c) { stop.abort(); c.error(new DOMException("aborted", "AbortError")); } });
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(body(), { status })));
+      await expect(draw({}, stop.signal)).rejects.toThrow(says);
+      expect(journal().map((e) => e.type)).toEqual(["spend-reserved", ending]);
+    });
+
+  it("one given up while the finished picture comes down keeps its price too", async () => {
     const stop = new AbortController();
     hang("https://cdn.example/", () => queueMicrotask(() => stop.abort()));
-    await expect(draw({}, stop.signal)).rejects.toThrow(/its price stays on the ledger, because fal had made it/);
+    await expect(draw({}, stop.signal)).rejects.toThrow(/its estimated price stays on the ledger/);
     expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
   });
 

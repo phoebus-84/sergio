@@ -164,8 +164,8 @@ To correct a picture, change that prompt and generate again with the same
 its own.
 
 A picture's generation, or a line of local speech, stops when the call is
-cancelled. A fal picture cancelled while fal is still drawing releases its
-reservation; fal may still finish and bill it, which only fal's dashboard shows.
+cancelled. A fal picture cancelled after its request was sent keeps its
+estimated price on the ledger, because fal may make and bill it all the same.
 
 `pva_synthesize_sound` makes a series' sounds at $0, locally: wind, sea, rain,
 fire, steam, birds, thunder, applause, a whoosh, a shimmer, and a music bed (a
