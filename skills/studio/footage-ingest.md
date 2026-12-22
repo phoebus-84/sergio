@@ -100,7 +100,28 @@ writes a denser sheet under the film's `artifacts/inspect/`.
 `pva_footage { film, query, kind, origin, scene }` — every word of the
 query must be in the clip's name, tags, notes, scene or shot. This is how a
 shot finds its takes, so the words you logged are the words that will be
-searched.
+searched. Use it for a name, a tag, a take's quality, a scene.
+
+**By what the picture shows**, tagged or not:
+`pva_find_by_meaning { film, description, scope: "footage" }` — "a lone figure
+walking home in the rain", in the person's own language. Use it when the words
+find nothing, when nobody logged the material yet, or when what is wanted is a
+look and not a name. It answers each clip once with the second that matches
+best, nearest first.
+
+- It needs the film's index: `pva_index_media_meaning { film }` after a batch
+  is in. It is local and free, about a fifth of a second a picture, a dozen or
+  more for a clip: say so before hundreds of clips. Only what is new is read
+  the next time.
+- It always answers something: the nearest is not always a match. **Open the
+  sheet** at that second before you propose the clip.
+- `pva_find_similar_media { film, id, at }` gives alternatives to a clip;
+  `pva_pick_different_media { film, ids, keep }` a varied few out of many takes.
+- If it says the model is not installed, tell the person the command it names
+  and go on by words. Do not install it yourself.
+
+It does not replace the log: it finds what is seen, not who it is, which take
+is the good one, or what is said.
 
 ## What to hand back
 

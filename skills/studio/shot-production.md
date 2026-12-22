@@ -98,8 +98,8 @@ that can be right first.
 
 | `source` | how | cost |
 | --- | --- | --- |
-| `footage` | `pva_footage { film, scene, query }` finds what was shot for it. The take stays in `footage/`; the cut names it as `project:footage/media/<file>`. | free |
-| `stock` | The `find-archive-media` skill: `pva_search_local_media` (already licensed in this film?), then `pva_search_media` / `pva_fetch_media`. The licence and its evidence come with the file. | free |
+| `footage` | `pva_footage { film, scene, query }` finds what was shot for it by the log's words; `pva_find_by_meaning { film, description }`, with the shot's description, finds by what the picture shows. The take stays in `footage/`; the cut names it as `project:footage/media/<file>`. | free |
+| `stock` | The `find-archive-media` skill: `pva_search_local_media` or `pva_find_by_meaning` with `scope: "held"` (already licensed in this film?), then `pva_search_media` / `pva_fetch_media`. The licence and its evidence come with the file. | free |
 | `generated` | A still: `pva_generate_image`, or `pva_generate_images` for several candidates in one call. Motion: `pva_generate_wan_video` from a still (cheap; small movement, loops), `pva_generate_minimax_h3_video` (performance, dialogue, references), `pva_generate_flux3_max_video`. Load the prompting skill of the model you use. | paid |
 | `animation` | The `blender-scene` skill (`pva_blender_create_scene`, `pva_blender_render`) or `pva_render_vector_animation`. Characters staged in a place: `pva_stage_shot`, in a `.blend` or in a location's 3D set (`locationSet`). A character with a face says its lines there: an act `says` the take, `feels` and `looks` as the scene's direction gives them; its sound comes back as `<shot>.speech.wav` (the `character-forms` skill). | free |
 | `graphics` | `pva_render_graphics`: titles, lower thirds, diagrams, motion graphics. | free |

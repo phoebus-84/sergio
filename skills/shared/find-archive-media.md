@@ -107,6 +107,11 @@ lightning, a recorded thunderstorm.
      bytes, record and the complete verified evidence chain. The destination's
      policy and quality are checked again; another series' permission is not
      inherited. Deduplication verifies bytes, licence and evidence.
+     It searches the words of titles and credits. To find a held picture or
+     video by what it shows, `pva_find_by_meaning { film, description, scope:
+     "held", onlyAllowed: true }` (`film` is the channel's or the film's slug;
+     its index is made with `pva_index_media_meaning`); its `recordPath` is
+     what `pva_reuse_local_media` takes.
    - **Trim and vertical conversion** are `pva_derive_media`: it writes a new
      recorded asset and never alters the original. Start at `0` is valid.
      Cropping/trimming ND media is refused even if downloading it was allowed.

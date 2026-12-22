@@ -158,6 +158,10 @@ not an episode of a series — is a **film**, made with the film tools:
 - `pva_update_unit` — a unit's manifest, and the order of what is under it.
 - `pva_ingest_footage`, `pva_footage`, `pva_inspect_media` — real footage, location
   sound, stock and music brought in, logged and looked at.
+- `pva_find_by_meaning` — the film's footage and held media by what they show, from a
+  description, when words in the log would not find it; `pva_find_similar_media` and
+  `pva_pick_different_media` from what it answers. `pva_index_media_meaning` first, and
+  after new material. Local, free, optional: if its model is missing, search by words.
 - `pva_assemble_cut`, `pva_edit_cut`, `pva_check_cut`, `pva_cut_frame`,
   `pva_cut_effects`, `pva_render_cut` — a unit's cut made, edited, checked, looked at
   and rendered; a render cascades to whatever under it is out of date.
