@@ -91,6 +91,15 @@ A unit's `title` in every one of these answers is taken by one rule,
 `episode.json`) when it is a string with something in it, else `null`. A
 client shows `unitName`: the title, or the slug when there is none.
 
+A file's history has one contract and one writer (ADR-0084, contracts
+0.14.0): `src/file-history.mjs` keeps what a change of a unit's file
+replaces, makes the change and writes its `file-changed` line, under a lock
+that holds across processes, for the gateway and for whoever else changes a
+unit's files. 0.14.0 adds, on a `file-changed` event, `fromNothing` and the
+`correlationId` of the step it is part of; the `DeleteFile` undo; and `undo`
+to `UnitJournal`, required as the engine always answers it. A client that
+reads `undo` meets a third `kind`, `delete`, whose request has no body.
+
 A channel or a series made through the gateway (#299, `POST /api/channels`,
 `POST /api/channels/:channel/series`, contracts 0.13.0, which adds
 `ChannelCreated`, `SeriesCreated`, `UnitCreationRefusal` and the

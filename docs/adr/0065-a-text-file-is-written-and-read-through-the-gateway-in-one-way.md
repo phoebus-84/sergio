@@ -5,7 +5,10 @@
 Proposed; accepted when the change that implements it (#211, #234, #230) is merged.
 Builds on [ADR-0013](0013-the-browser-connects-through-an-agent-gateway.md) and
 [ADR-0063](0063-the-answers-a-client-of-the-gateway-reads-are-schemas.md). Decides no
-more than what the code now does.
+more than what the code now does. Amended by
+[ADR-0084](0084-what-replaces-a-file-keeps-what-it-replaced.md): what a change
+replaces is kept whatever its size, and a restore is written through a temporary file;
+the limit is that of a text.
 
 ## Context
 
