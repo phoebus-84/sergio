@@ -103,11 +103,11 @@ describe("the list", () => {
       expect(status).toBe(200);
       // In the list's order; pva_claim_stage is registered and not listed, the rest of the allowlist is not registered here.
       expect(body.tools.map((tool: { name: string }) => tool.name)).toEqual([
-        "pva_generate_image", "pva_render_cut", "pva_synthesize_sound", "pva_location_mesh", "pva_edit_audio", "pva_voices",
+        "pva_generate_image", "pva_generate_images", "pva_render_cut", "pva_synthesize_nonverbal_audio", "pva_location_mesh", "pva_edit_audio", "pva_voices",
       ]);
-      expect(body.tools[1]).toEqual({
+      expect(body.tools[2]).toEqual({
         name: "pva_render_cut", label: "Fake render", description: "Waits.", kind: "video", readOnly: false,
-        parameters: { type: "object", required: ["film"], properties: { film: { type: "string" }, scene: { type: "string" }, shot: { type: "string" }, deaf: { type: "boolean" } } },
+        parameters: { type: "object", required: ["film"], properties: { film: { type: "string" }, scene: { type: "string" }, shot: { type: "string" }, deaf: { type: "boolean" }, breaks: { type: "boolean" }, says: { type: "boolean" } } },
       });
       expect(body.tools.at(-1)).toMatchObject({ kind: "read", readOnly: true });
     }
@@ -116,9 +116,9 @@ describe("the list", () => {
 
 describe("a run", () => {
   it("answers 202 at once, calls the tool with the unit of the address, and says its events in order", async () => {
-    const started = await run(EPISODE, "pva_synthesize_sound", { soundId: "surf" });
+    const started = await run(EPISODE, "pva_synthesize_nonverbal_audio", { soundId: "surf" });
     expect(started.status).toBe(202);
-    expect(started.body).toMatchObject({ unit: "kitchen/basics/ep-one", tool: "pva_synthesize_sound", kind: "sound", origin: "human", params: { soundId: "surf" } });
+    expect(started.body).toMatchObject({ unit: "kitchen/basics/ep-one", tool: "pva_synthesize_nonverbal_audio", kind: "sound", origin: "human", params: { soundId: "surf" } });
     const id = started.body.id as string;
     const done = await ended(EPISODE, id);
     expect(done).toMatchObject({ state: "completed", error: null, cancelRequestedAt: null, updatesDropped: 0, params: { soundId: "surf" } });
@@ -172,7 +172,7 @@ describe("what is refused, and starts nothing", () => {
   });
 
   it("a tool that is registered and not on the list, one that is on the list and not registered, one there is not", async () => {
-    for (const tool of ["pva_claim_stage", "pva_music_render", "pva_nothing"]) {
+    for (const tool of ["pva_claim_stage", "pva_probe_media", "pva_render_terminal", "pva_music_render", "pva_nothing"]) {
       expect(await run(EPISODE, tool)).toMatchObject({ status: 404, body: { error: "TOOL_NOT_RUNNABLE" } });
     }
     nothingStarted();
@@ -186,9 +186,9 @@ describe("what is refused, and starts nothing", () => {
 
   it("parameters that name another unit, a source, or a tool that does not work there", async () => {
     const cases: [string, string, Record<string, unknown>, string][] = [
-      [EPISODE, "pva_synthesize_sound", { soundId: "a", episode: "ep-two" }, "$.episode"],
-      [EPISODE, "pva_synthesize_sound", { soundId: "a", source: "poem" }, "$.source"],
-      [EPISODE, "pva_synthesize_sound", { soundId: "a", film: "tide" }, "$.film"],
+      [EPISODE, "pva_synthesize_nonverbal_audio", { soundId: "a", episode: "ep-two" }, "$.episode"],
+      [EPISODE, "pva_synthesize_nonverbal_audio", { soundId: "a", source: "poem" }, "$.source"],
+      [EPISODE, "pva_synthesize_nonverbal_audio", { soundId: "a", film: "tide" }, "$.film"],
       [SHOT, "pva_render_cut", { shot: "020-other" }, "$.shot"],
       [SCENE, "pva_render_cut", { shot: "010-sky" }, "$.shot"],
       [EPISODE, "pva_render_cut", {}, "$.film"],
@@ -201,8 +201,15 @@ describe("what is refused, and starts nothing", () => {
     nothingStarted();
   });
 
+  it("another unit named inside a list, which the tool would have worked in", async () => {
+    const { status, body } = await run(EPISODE, "pva_generate_images", { images: [{ sceneId: "s1", episode: "ep-other" }] });
+    expect([status, body.error, body.details.problems[0].path]).toEqual([400, "UNIT_MISMATCH", "$.images[0].episode"]);
+    expect(existsSync(join(library, "kitchen", "series", "basics", "episodes", "ep-other"))).toBe(false);
+    nothingStarted();
+  });
+
   it("parameters the tool's schema does not take, and one it does not have", async () => {
-    const { status, body } = await run(EPISODE, "pva_synthesize_sound", { durationSeconds: 0, soundID: "surf" });
+    const { status, body } = await run(EPISODE, "pva_synthesize_nonverbal_audio", { durationSeconds: 0, soundID: "surf" });
     expect([status, body.error]).toEqual([400, "BAD_PARAMS"]);
     expect(body.details.problems.map((p: { path: string }) => p.path).sort()).toEqual(["$.durationSeconds", "$.soundID", "$.soundId"]);
     nothingStarted();
@@ -219,7 +226,7 @@ describe("one at a time, and stopping", () => {
 
     for (const [unit, id] of [[SHOT, first.body.id], [SCENE, elsewhere.body.id]] as const) {
       expect(await ask("DELETE", `${unit}/tool-runs/${id}`)).toMatchObject({ status: 202, body: { id, cancelRequestedAt: expect.any(String) } });
-      expect(await ended(unit, id)).toMatchObject({ state: "cancelled", error: "the render was stopped" });
+      expect(await ended(unit, id)).toMatchObject({ state: "cancelled", error: expect.stringMatching(/abort/) });
       expect(mine(id).at(-1)).toMatchObject({ type: "tool-run.failed", data: { state: "cancelled" } });
       expect(await ask("DELETE", `${unit}/tool-runs/${id}`)).toMatchObject({ status: 409, body: { error: "RUN_ENDED" } });
     }
@@ -231,13 +238,51 @@ describe("one at a time, and stopping", () => {
   });
 });
 
+describe("a stop that was asked, and what became of the run", () => {
+  it("is `failed`, saying a stop was asked, when the tool broke for another reason; `cancelled` when it answers that it stopped", async () => {
+    for (const [params, state, error] of [[{ breaks: true }, "failed", "the disk is full"], [{ says: true }, "cancelled", "❌ cancelled: nothing was kept"]] as const) {
+      const { body } = await run(SHOT, "pva_render_cut", params);
+      await ask("DELETE", `${SHOT}/tool-runs/${body.id}`);
+      const done = await ended(SHOT, body.id);
+      expect(done).toMatchObject({ state, error, cancelRequestedAt: expect.any(String) });
+      expect(mine(body.id).at(-1)!.data).toMatchObject({ state, cancelRequestedAt: done.cancelRequestedAt });
+      expect(lineOf(body.id, "tide", "scenes", "010-shore", "shots", "010-sky")[0]!.data).toMatchObject({ outcome: state, cancelRequestedAt: done.cancelRequestedAt });
+    }
+    const unasked = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio")).body.id);
+    expect(mine(unasked.id).at(-1)!.data.cancelRequestedAt).toBeNull();
+    expect(lineOf(unasked.id, ...EP)[0]!.data).not.toHaveProperty("cancelRequestedAt");
+  });
+});
+
 describe("what is kept", () => {
+  it("answers two panels asking the same choices at once, and lets no number of them push out a run", async () => {
+    const kept = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio")).body.id);
+    const answers = await Promise.all(Array.from({ length: 230 }, () => run(EPISODE, "pva_voices")));
+    expect(new Set(answers.map(({ status, body }) => `${status} ${body.state}`))).toEqual(new Set(["200 completed"]));
+    expect((await ask("GET", `${EPISODE}/tool-runs/${kept.id}`)).status).toBe(200);
+    const { body } = await ask("GET", `${EPISODE}/tool-runs`);
+    expect(body.runs.filter((r: ToolRun) => r.readOnly).length).toBeLessThanOrEqual(20);
+  }, 30_000);
+
+  it("a run's words and record up to a size, and says what was cut", async () => {
+    const done = await ended(EPISODE, (await run(EPISODE, "pva_synthesize_nonverbal_audio", { soundId: "a", big: true })).body.id);
+    expect(done.cut).toEqual(["updates", "content", "details"]);
+    expect(JSON.stringify(done).length).toBeLessThan(2_600_000);
+    expect(done.updatesDropped).toBeGreaterThan(0);
+    expect(done.updates.length + done.updatesDropped).toBe(600);
+    expect(done.result!.details).toBeNull();
+    expect(done.result!.content.map((part) => part.type)).toEqual(["text"]);
+    expect(JSON.stringify(mine(done.id)).length).toBeLessThan(100_000);
+    const small = await ended(EPISODE, (await run(EPISODE, "pva_synthesize_nonverbal_audio", { soundId: "a" })).body.id);
+    expect(small.cut).toEqual([]);
+  });
+
   it("one line in the unit's journal when a run ends, with what was sent", async () => {
     const params = { soundId: "tide", durationSeconds: 2 };
-    const done = await ended(EPISODE, (await run(EPISODE, "pva_synthesize_sound", params)).body.id);
+    const done = await ended(EPISODE, (await run(EPISODE, "pva_synthesize_nonverbal_audio", params)).body.id);
     expect(lineOf(done.id, ...EP)).toEqual([expect.objectContaining({
       actor: "human", episodeRef: { channel: "kitchen", series: "basics", episode: "ep-one" },
-      data: { tool: "pva_synthesize_sound", origin: "human", outcome: "completed", correlationId: done.id, params },
+      data: { tool: "pva_synthesize_nonverbal_audio", origin: "human", outcome: "completed", correlationId: done.id, params },
     })]);
     const failed = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio")).body.id);
     expect(lineOf(failed.id, ...EP).map((line) => line.data)).toEqual([

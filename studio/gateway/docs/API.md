@@ -1267,7 +1267,7 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   research ones (an archive's file fetched, a source started, footage brought
   in and noted…), and the read-only ones that offer their choices (voices,
   workflows, what is ready, styles, the budget…): one list, with why each is
-  in it, and why four that would belong are not, in
+  in it, and why some that would belong are not yet (`LEFT_OUT`), in
   `studio/agent/mcp/operator-tools.ts`. `kind` is `image`, `video`, `voice`,
   `music`, `sound`, `model3d`, `edit`, `research` or `read`; `parameters` is the tool's own
   JSON Schema. The first request that needs the tools loads them, which takes
@@ -1276,36 +1276,43 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   `series`, `episode`; `film`, `scene`, `shot`; `project`) are filled from it:
   a form leaves them out, and `source` with them. Sent, they must name the
   same unit. A film's tool is run on a film's unit, and one that works on the
-  film itself (a location's set) at `<film>/_/_`. The rest is held to the
-  tool's schema, and a parameter it does not have, at any depth, is refused,
-  not dropped.
+  film itself (a location's set) at `<film>/_/_`; one made for a series'
+  episode (`pva_compose_video`, `pva_layout_sheet`,
+  `pva_compose_multitrack_video`, `pva_extend_episode`) is refused on a film's
+  unit. The rest is held to the tool's schema, and a parameter it does not
+  have, or another unit named below the top, at any depth, is refused, not
+  dropped.
 - **A run**: `{ id, unit, tool, kind, readOnly, origin, params, state,
-  startedAt, endedAt, cancelRequestedAt, updates, updatesDropped, result,
-  error }`. `params` as sent; `updates` what the tool said so far (the latest
+  startedAt, endedAt, cancelRequestedAt, updates, updatesDropped, cut,
+  result, error }`. `params` as sent; `updates` what the tool said so far (the latest
   500); `result` its `content` and `details` as it gave them; `error` why it
   did not complete. A path of the library in what a tool says is from the
-  library's top.
+  library's top. `cut` names what was too large to keep whole: `updates`,
+  `content` (a mebibyte), `details` (a mebibyte, then null).
 - **Its end.** `completed`, `failed` or `cancelled`. A `DELETE` tells the tool
   by its signal, and the run is `running` until the tool has stopped: it is
-  `cancelled` when it stopped with no result, `completed` when it gave its
-  result all the same.
+  `cancelled` when it ended because of that, `completed` when it gave its
+  result all the same, `failed` when it broke for another reason.
+  `cancelRequestedAt` says a stop had been asked, whatever came of it.
 - **On the event stream**, channel `pipeline`: `tool-run.started`,
   `tool-run.progress` (at most four a second), then `tool-run.completed` or
-  `tool-run.failed` (`state` `failed` or `cancelled`). None carries the
+  `tool-run.failed` (`state` `failed` or `cancelled`, and
+  `cancelRequestedAt`). None carries the
   parameters or the result: read the run.
 - **In the journal.** Each run that ends, a read-only one's too, appends one
   `tool-run` line to its unit's journal: `tool`, `origin`, `outcome`,
   `correlationId` (the run's id), `params` as sent, `error` when it did not
-  complete. It has no `undo`. What the tool spends is on the unit's ledger with
+  complete, `cancelRequestedAt` when a stop had been asked. It has no `undo`. What the tool spends is on the unit's ledger with
   the actor `human`.
-- **In memory.** The gateway holds the runs, and the latest 200 that ended; a
-  restart forgets them.
+- **In memory.** The gateway holds the runs, the latest 200 that ended and,
+  apart, the latest 20 of read-only tools; a restart forgets them.
 - **Refused** (`ToolRunRefusal`): `403 OPERATOR_REQUIRED` with the gateway's
   token, which the agent holds; `404 UNIT_NOT_FOUND`; `400 BAD_REQUEST`;
   `404 TOOL_NOT_RUNNABLE` for a tool `GET /api/tools` does not list;
   `400 UNIT_MISMATCH` and `400 BAD_PARAMS`, with `details.problems`;
   `409 TOOL_RUNNING` while the same tool runs on the unit, `details.run` its
-  id, `retryable`; `404 RUN_NOT_FOUND`; `409 RUN_ENDED` for a stop;
+  id, `retryable` (never for a read-only tool, which may run several times at
+  once); `404 RUN_NOT_FOUND`; `409 RUN_ENDED` for a stop;
   `503 TOOLS_UNAVAILABLE` when the tools could not be loaded (the log says
   why); `503 GATEWAY_NOT_READY` while the gateway stops.
 

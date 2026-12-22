@@ -72,10 +72,12 @@ export interface ToolRun {
   endedAt: string | null;
   /** When it was first asked to stop, whatever came of it; null when it was not. */
   cancelRequestedAt: string | null;
-  /** What it said so far, oldest first, the latest 500. */
+  /** What it said so far, oldest first: the latest 500, and no more than half a mebibyte of them. */
   updates: ToolRunUpdate[];
   /** How many older ones are no longer kept. */
   updatesDropped: number;
+  /** What was too large to keep whole: `updates` (an update shortened, or older ones let go for their size), `content` (the result's text cut short, or a part of it left out), `details` (the result's details left out, null). Empty when nothing was. What the tool wrote is whole on disk. */
+  cut: ("updates" | "content" | "details")[];
   /** What it answered, once it ended, a failure's words included; null while it runs. */
   result: ToolRunResult | null;
   /** Why it did not complete; null while it runs and when it did. */

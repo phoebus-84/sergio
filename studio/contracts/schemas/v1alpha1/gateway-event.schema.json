@@ -974,7 +974,8 @@
         "startedAt",
         "endedAt",
         "state",
-        "error"
+        "error",
+        "cancelRequestedAt"
       ],
       "description": "The run ended with no result.",
       "properties": {
@@ -1004,12 +1005,24 @@
             "failed",
             "cancelled"
           ],
-          "description": "`cancelled` when it was asked to stop, and stopped."
+          "description": "`cancelled` when it was asked to stop and ended because of that; `failed` for any other reason, a stop asked or not."
         },
         "error": {
           "type": "string",
           "minLength": 1,
           "description": "Why."
+        },
+        "cancelRequestedAt": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it was asked to stop; null when it was not."
         }
       }
     },

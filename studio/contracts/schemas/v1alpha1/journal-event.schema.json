@@ -131,9 +131,10 @@
       "properties": {
         "tool": { "type": "string", "minLength": 1, "description": "The tool's name, as the agent calls it." },
         "origin": { "$ref": "#/$defs/Origin" },
-        "outcome": { "enum": ["completed", "failed", "cancelled"], "description": "`completed`: it gave its result; `failed`: it refused or broke; `cancelled`: it was asked to stop, and stopped." },
+        "outcome": { "enum": ["completed", "failed", "cancelled"], "description": "`completed`: it gave its result; `failed`: it refused or broke; `cancelled`: it was asked to stop, and ended because of that." },
         "correlationId": { "type": "string", "minLength": 1, "description": "The run's id." },
         "params": { "type": "object", "description": "The parameters as they were sent: the prompt a person typed." },
+        "cancelRequestedAt": { "type": "string", "format": "date-time", "description": "When it was asked to stop, whatever came of it; absent when it was not." },
         "error": { "type": "string", "minLength": 1, "description": "Why it did not complete; absent when it did." }
       },
       "if": { "properties": { "outcome": { "const": "completed" } }, "required": ["outcome"] },

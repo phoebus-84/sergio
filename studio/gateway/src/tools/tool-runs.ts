@@ -8,7 +8,8 @@
 // operator runs none pays nothing for them.
 //
 // The runs live here, in memory, as a film's renders do: a restart forgets
-// them, and past MAX_ENDED ended ones the oldest go. What stays is what the
+// them, and past MAX_ENDED ended ones the oldest go; each is held up to a size
+// (MAX_SIZE), and says what was cut. What stays is what the
 // tool wrote, and one line in the unit's journal when a run ends, with what
 // was sent. A run that ends while the gateway stops is waited for, a while.
 // ---------------------------------------------------------------------------
@@ -26,6 +27,10 @@ import { journalEdit } from "../journal/edits.js";
 export const MAX_UPDATES = 500;
 /** Ended runs the gateway keeps, of every unit together: the latest. */
 export const MAX_ENDED = 200;
+/** Ended runs of read-only tools it keeps, apart from the others: a panel asks for its choices each time it opens. */
+export const MAX_ENDED_READS = 20;
+/** What one run keeps, in characters: an update's words, its details, all its updates, and each half of its result. */
+export const MAX_SIZE = { updateText: 4 * 1024, updateDetails: 16 * 1024, updates: 512 * 1024, content: 1024 * 1024, details: 1024 * 1024, error: 4 * 1024 } as const;
 /** At most four progress events a second for one run: each subscriber redraws on every one. */
 const PROGRESS_EVERY_MS = 250;
 /** How long a stop waits for runs asked to stop. */
@@ -44,6 +49,9 @@ interface Held {
   ref: UnitRef;
   run: ToolRun;
   controller: AbortController;
+  /** The size of each update kept, in the order of `run.updates`, and their sum. */
+  sizes: number[];
+  size: number;
   /** Resolved once the run ended, its journal line written and its event said. */
   ended: Promise<void>;
 }
@@ -56,6 +64,32 @@ function asJson(value: unknown): unknown {
   } catch {
     return null;
   }
+}
+
+const sizeOf = (value: unknown): number => (value === undefined ? 0 : JSON.stringify(value).length);
+const shortened = (text: string, most: number): string => `${text.slice(0, most)}… (cut: ${text.length} characters)`;
+
+/** Say of a run that something of it was too large to keep, in the order the contract names them. */
+function markCut(run: ToolRun, what: ToolRun["cut"][number]): void {
+  if (!run.cut.includes(what)) run.cut = (["updates", "content", "details"] as const).filter((each) => each === what || run.cut.includes(each));
+}
+
+/** A result up to its size: its text cut short, a part that is not text left out whole, details too large left out. */
+function boundedResult(run: ToolRun, result: ToolRunResult): ToolRunResult {
+  let left: number = MAX_SIZE.content;
+  const content: ToolRunResult["content"] = [];
+  for (const part of result.content as { type: string; text?: unknown }[]) {
+    const size = sizeOf(part);
+    if (size <= left) content.push(part);
+    else {
+      markCut(run, "content");
+      if (part.type === "text" && typeof part.text === "string" && left > 0) content.push({ ...part, text: shortened(part.text, left) } as { type: string });
+    }
+    left = Math.max(0, left - size);
+  }
+  if (sizeOf(result.details) <= MAX_SIZE.details) return { content, details: result.details };
+  markCut(run, "details");
+  return { content, details: null };
 }
 
 const wordsOf = (content: readonly { type: string; [key: string]: unknown }[]): string =>
@@ -97,7 +131,7 @@ export class ToolRuns {
     return run && run.unit === unitKeyOf(ref) ? run : null;
   }
 
-  /** The run of this tool in progress on the unit, if there is one. */
+  /** The run of this tool in progress on the unit, if there is one. Not asked of a read-only tool, which may run as often as it is asked. */
   running(ref: UnitRef, tool: string): ToolRun | null {
     return this.of(ref).find((run) => run.tool === tool && run.state === "running") ?? null;
   }
@@ -122,10 +156,11 @@ export class ToolRuns {
       cancelRequestedAt: null,
       updates: [],
       updatesDropped: 0,
+      cut: [],
       result: null,
       error: null,
     };
-    const held: Held = { ref, run, controller: new AbortController(), ended: Promise.resolve() };
+    const held: Held = { ref, run, controller: new AbortController(), sizes: [], size: 0, ended: Promise.resolve() };
     this.runs.set(run.id, held);
     this.say("tool-run.started", run, { kind: run.kind, readOnly: run.readOnly, origin, startedAt: run.startedAt });
     held.ended = this.perform(tools, held, params);
@@ -162,12 +197,14 @@ export class ToolRuns {
     await tools?.close();
   }
 
-  private async perform(tools: OperatorTools, { ref, run, controller }: Held, params: Record<string, unknown>): Promise<void> {
+  private async perform(tools: OperatorTools, held: Held, params: Record<string, unknown>): Promise<void> {
     const { root, log } = this.options;
+    const { ref, run, controller } = held;
     const said = <T>(value: T): T => withoutLibraryPlace(value, root);
     let lastSaid = 0;
     let result: ToolRunResult;
     let failed: boolean;
+    let stopped = false;
     try {
       const answer = await tools.run(run.tool, params, {
         signal: controller.signal,
@@ -176,10 +213,20 @@ export class ToolRuns {
           // A tool that goes on talking after it ended says nothing of the run any more.
           if (run.state !== "running") return;
           const now = Date.now();
-          const words = { text: said(update.text), ...(update.details !== undefined ? { details: said(asJson(update.details)) } : {}) };
+          const text = said(update.text);
+          const details = update.details !== undefined ? said(asJson(update.details)) : undefined;
+          const words = {
+            text: text !== null && text.length > MAX_SIZE.updateText ? shortened(text, MAX_SIZE.updateText) : text,
+            ...(details !== undefined && sizeOf(details) <= MAX_SIZE.updateDetails ? { details } : {}),
+          };
+          if (words.text !== text || (details !== undefined && !("details" in words))) markCut(run, "updates");
           run.updates.push({ at: new Date(now).toISOString(), ...words });
-          if (run.updates.length > MAX_UPDATES) {
+          held.sizes.push(sizeOf(words));
+          held.size += held.sizes.at(-1)!;
+          while (run.updates.length > MAX_UPDATES || held.size > MAX_SIZE.updates) {
+            if (held.size > MAX_SIZE.updates) markCut(run, "updates");
             run.updates.shift();
+            held.size -= held.sizes.shift()!;
             run.updatesDropped += 1;
           }
           if (now - lastSaid >= PROGRESS_EVERY_MS) {
@@ -191,6 +238,7 @@ export class ToolRuns {
       const content = asJson(answer.content ?? []);
       result = said({ content: Array.isArray(content) ? content : [], details: asJson(answer.details) } as ToolRunResult);
       failed = answer.isError;
+      stopped = answer.stopped;
     } catch (error) {
       const words = { type: "text", text: error instanceof Error ? error.message : String(error) };
       result = said<ToolRunResult>({ content: [words], details: null });
@@ -198,29 +246,33 @@ export class ToolRuns {
     }
 
     run.endedAt = new Date().toISOString();
-    run.result = result;
+    run.result = boundedResult(run, result);
     // `cancelled` is what became of the run, not what was asked: a tool that
-    // gave its result all the same completed, and its files are there.
-    const outcome = !failed ? "completed" as const : run.cancelRequestedAt !== null ? "cancelled" as const : "failed" as const;
+    // gave its result all the same completed, and its files are there; one
+    // that broke for another reason failed, and says a stop had been asked.
+    const outcome = !failed ? "completed" as const : stopped ? "cancelled" as const : "failed" as const;
     run.state = outcome;
     if (failed) {
-      run.error = wordsOf(result.content) || (outcome === "cancelled" ? "stopped" : "the tool failed and did not say why");
+      const words = wordsOf(result.content) || (outcome === "cancelled" ? "stopped" : "the tool failed and did not say why");
+      run.error = words.length > MAX_SIZE.error ? shortened(words, MAX_SIZE.error) : words;
       if (outcome === "failed") log.warn(`${run.tool} on ${run.unit} (${run.id}) failed: ${run.error}`);
     }
     this.forgetOldest();
 
     await journalEdit(root, ref, {
       type: "tool-run",
-      data: { tool: run.tool, origin: run.origin, outcome, correlationId: run.id, params: run.params, ...(run.error !== null ? { error: run.error } : {}) },
+      data: { tool: run.tool, origin: run.origin, outcome, correlationId: run.id, params: run.params, ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(run.error !== null ? { error: run.error } : {}) },
     }, log);
     const end = { origin: run.origin, startedAt: run.startedAt, endedAt: run.endedAt };
     if (outcome === "completed") this.say("tool-run.completed", run, end);
-    else this.say("tool-run.failed", run, { ...end, state: outcome, error: run.error });
+    else this.say("tool-run.failed", run, { ...end, state: outcome, error: run.error, cancelRequestedAt: run.cancelRequestedAt });
   }
 
   private forgetOldest(): void {
-    const ended = [...this.runs.values()].filter((held) => held.run.state !== "running");
-    for (const held of ended.slice(0, Math.max(0, ended.length - MAX_ENDED))) this.runs.delete(held.run.id);
+    for (const [readOnly, most] of [[false, MAX_ENDED], [true, MAX_ENDED_READS]] as const) {
+      const ended = [...this.runs.values()].filter(({ run }) => run.state !== "running" && run.readOnly === readOnly);
+      for (const held of ended.slice(0, Math.max(0, ended.length - most))) this.runs.delete(held.run.id);
+    }
   }
 
   private say(type: string, run: ToolRun, data: Record<string, unknown>): void {

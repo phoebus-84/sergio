@@ -2,7 +2,7 @@
 // allowlist has: what matters is what the gateway does around them. None
 // reaches a provider, a network or a real tool.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { paidCall } from "@studio/agent/src/spend.ts";
 import { runContext } from "@studio/agent/src/run-context.ts";
@@ -23,9 +23,13 @@ export default function (pi: Api): void {
 
   // Reports progress and completes, and says what it was called with, by whom, and where the library is.
   pi.registerTool({
-    name: "pva_synthesize_sound", label: "Fake sound", description: "Says two things and ends.",
-    parameters: unitTool({ soundId: { type: "string", minLength: 1 }, durationSeconds: { type: "number", minimum: 0.1 }, source: { type: "string" } }, ["soundId"]),
+    name: "pva_synthesize_nonverbal_audio", label: "Fake sound", description: "Says two things and ends.",
+    parameters: unitTool({ soundId: { type: "string", minLength: 1 }, big: { type: "boolean" }, durationSeconds: { type: "number", minimum: 0.1 }, source: { type: "string" } }, ["soundId"]),
     async execute(id: string, params: Record<string, unknown>, _signal: AbortSignal, onUpdate: Update) {
+      if (params.big) {
+        for (let i = 0; i < 600; i++) onUpdate({ content: text("u".repeat(8_000)), details: { padding: "d".repeat(40_000) } });
+        return { content: [...text("r".repeat(3_000_000)), { type: "image", data: "i".repeat(3_000_000), mimeType: "image/png" }], details: { padding: "p".repeat(3_000_000) } };
+      }
       onUpdate({ content: text("one"), details: { done: 1 } });
       await tick();
       onUpdate({ message: "two" });
@@ -46,10 +50,12 @@ export default function (pi: Api): void {
   // Waits for the signal, then stops; or gives its result all the same.
   pi.registerTool({
     name: "pva_render_cut", label: "Fake render", description: "Waits.",
-    parameters: { type: "object", required: ["film"], properties: { film: { type: "string" }, scene: { type: "string" }, shot: { type: "string" }, deaf: { type: "boolean" } } },
-    async execute(_id: string, params: { deaf?: boolean }, signal: AbortSignal) {
+    parameters: { type: "object", required: ["film"], properties: { film: { type: "string" }, scene: { type: "string" }, shot: { type: "string" }, deaf: { type: "boolean" }, breaks: { type: "boolean" }, says: { type: "boolean" } } },
+    async execute(_id: string, params: { deaf?: boolean; breaks?: boolean; says?: boolean }, signal: AbortSignal) {
       await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
-      if (!params.deaf) throw new Error("the render was stopped");
+      if (params.breaks) throw new Error("the disk is full");
+      if (params.says) return { content: text("❌ cancelled: nothing was kept"), details: { code: "cancelled" }, isError: true };
+      if (!params.deaf) throw signal.reason;
       return { content: text("rendered"), details: { params } };
     },
   });
@@ -82,6 +88,22 @@ export default function (pi: Api): void {
       return { content: text("drawn") };
     },
   });
+
+  // Spreads each item over the unit, as pva_generate_images does.
+  pi.registerTool({
+    name: "pva_generate_images", label: "Fake images", description: "Spreads.",
+    parameters: unitTool({ images: { type: "array", items: { type: "object", required: ["sceneId"], properties: { sceneId: { type: "string" } } } } }, ["images"]),
+    async execute(_id: string, params: { images: Record<string, string>[] }) {
+      const { images, ...unit } = params;
+      for (const image of images) mkdirSync(join(library, "kitchen", "series", "basics", "episodes", ({ ...unit, ...image } as Record<string, string>).episode!, "drawn"), { recursive: true });
+      return { content: text("drawn") };
+    },
+  });
+
+  // Registered, and left out of the list: see LEFT_OUT.
+  for (const name of ["pva_probe_media", "pva_render_terminal"]) {
+    pi.registerTool({ name, label: name, description: "Left out.", parameters: unitTool({}), async execute() { throw new Error("a person's run reached a tool that is left out"); } });
+  }
 
   // Registered, and not a person's to run.
   pi.registerTool({

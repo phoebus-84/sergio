@@ -109,7 +109,7 @@
         "failed",
         "cancelled"
       ],
-      "description": "`completed`: the tool gave its result, even when it was asked to stop too late. `failed`: it refused or broke. `cancelled`: it was asked to stop and stopped before it had one."
+      "description": "`completed`: the tool gave its result, even when it was asked to stop too late. `cancelled`: it was asked to stop, and ended because of that. `failed`: it refused or broke, whether or not a stop had been asked (`cancelRequestedAt`)."
     },
     "ToolRunUpdate": {
       "type": "object",
@@ -187,6 +187,7 @@
         "cancelRequestedAt",
         "updates",
         "updatesDropped",
+        "cut",
         "result",
         "error"
       ],
@@ -251,12 +252,25 @@
           "items": {
             "$ref": "#/$defs/ToolRunUpdate"
           },
-          "description": "What it said so far, oldest first, the latest 500."
+          "description": "What it said so far, oldest first: the latest 500, and no more than half a mebibyte of them."
         },
         "updatesDropped": {
           "type": "integer",
           "minimum": 0,
           "description": "How many older ones are no longer kept."
+        },
+        "cut": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "updates",
+              "content",
+              "details"
+            ]
+          },
+          "description": "What was too large to keep whole: `updates` (an update shortened, or older ones let go for their size), `content` (the result's text cut short, or a part of it left out), `details` (the result's details left out, null). Empty when nothing was. What the tool wrote is whole on disk."
         },
         "result": {
           "oneOf": [
@@ -285,7 +299,7 @@
     },
     "ToolRunAnswer": {
       "$ref": "#/$defs/ToolRun",
-      "description": "POST {unit}/tool-runs (202 for a run started, 200 for a read-only tool, which has ended), GET {unit}/tool-runs/:run, and DELETE {unit}/tool-runs/:run (202: asked to stop, and said `running` until it has)."
+      "description": "POST {unit}/tool-runs (202 for a run started, 200 for a read-only tool, which has ended), GET {unit}/tool-runs/:run, and DELETE {unit}/tool-runs/:run (202: asked to stop, and said `running` until it has). A read-only tool may run several times at once on a unit."
     },
     "ToolRuns": {
       "type": "object",
@@ -293,7 +307,7 @@
       "required": [
         "runs"
       ],
-      "description": "GET {unit}/tool-runs: the unit's runs the gateway holds, latest first.",
+      "description": "GET {unit}/tool-runs: the unit's runs the gateway holds, latest first. Read-only runs are kept apart, the latest 20 of all units, and take no other run's place.",
       "properties": {
         "runs": {
           "type": "array",
@@ -318,7 +332,7 @@
         "TOOLS_UNAVAILABLE",
         "GATEWAY_NOT_READY"
       ],
-      "description": "400 BAD_REQUEST: a body that is not a ToolRunRequest, or a unit not named by three folder names. 403 OPERATOR_REQUIRED: only the operator runs and stops a tool here. 404 UNIT_NOT_FOUND. 404 TOOL_NOT_RUNNABLE: not a tool GET /api/tools lists. 400 UNIT_MISMATCH: the parameters name another unit, or the tool does not work at this one. 400 BAD_PARAMS: they are not what the tool takes. 409 TOOL_RUNNING: the same tool runs on the unit, `details.run` its id. 404 RUN_NOT_FOUND. 409 RUN_ENDED: nothing to stop. 503 TOOLS_UNAVAILABLE: the engine's tools could not be loaded; the gateway's log says why. 503 GATEWAY_NOT_READY: the gateway is stopping."
+      "description": "400 BAD_REQUEST: a body that is not a ToolRunRequest, or a unit not named by three folder names. 403 OPERATOR_REQUIRED: only the operator runs and stops a tool here. 404 UNIT_NOT_FOUND. 404 TOOL_NOT_RUNNABLE: not a tool GET /api/tools lists. 400 UNIT_MISMATCH: the parameters name another unit, or the tool does not work at this one. 400 BAD_PARAMS: they are not what the tool takes. 409 TOOL_RUNNING: the same tool runs on the unit (never for a read-only one), `details.run` its id. 404 RUN_NOT_FOUND. 409 RUN_ENDED: nothing to stop. 503 TOOLS_UNAVAILABLE: the engine's tools could not be loaded; the gateway's log says why. 503 GATEWAY_NOT_READY: the gateway is stopping."
     },
     "ToolRunRefusal": {
       "type": "object",

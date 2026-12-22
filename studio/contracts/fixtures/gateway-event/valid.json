@@ -622,7 +622,8 @@
         "startedAt": "2026-12-15T10:00:00.000Z",
         "endedAt": "2026-12-15T10:00:03.000Z",
         "state": "failed",
-        "error": "no such sound"
+        "error": "no such sound",
+        "cancelRequestedAt": null
       },
       "episodeSlug": "lighthouse/010-shore/020-close"
     },
@@ -640,7 +641,8 @@
         "startedAt": "2026-12-15T10:00:00.000Z",
         "endedAt": "2026-12-15T10:00:03.000Z",
         "state": "cancelled",
-        "error": "stopped"
+        "error": "stopped",
+        "cancelRequestedAt": "2026-12-15T10:00:02.000Z"
       },
       "episodeSlug": "lighthouse/010-shore/020-close"
     }

@@ -61,12 +61,14 @@ export interface ToolRunData {
   /** The tool's name, as the agent calls it. */
   tool: string;
   origin: Origin;
-  /** `completed`: it gave its result; `failed`: it refused or broke; `cancelled`: it was asked to stop, and stopped. */
+  /** `completed`: it gave its result; `failed`: it refused or broke; `cancelled`: it was asked to stop, and ended because of that. */
   outcome: "completed" | "failed" | "cancelled";
   /** The run's id. */
   correlationId: string;
   /** The parameters as they were sent: the prompt a person typed. */
   params: Record<string, unknown>;
+  /** When it was asked to stop, whatever came of it; absent when it was not. */
+  cancelRequestedAt?: string;
   /** Why it did not complete; absent when it did. */
   error?: string;
 }

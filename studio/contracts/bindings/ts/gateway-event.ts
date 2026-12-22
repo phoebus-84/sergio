@@ -256,10 +256,12 @@ export interface ToolRunFailedData {
   origin: Origin;
   startedAt: string;
   endedAt: string;
-  /** `cancelled` when it was asked to stop, and stopped. */
+  /** `cancelled` when it was asked to stop and ended because of that; `failed` for any other reason, a stop asked or not. */
   state: "failed" | "cancelled";
   /** Why. */
   error: string;
+  /** When it was asked to stop; null when it was not. */
+  cancelRequestedAt: string | null;
 }
 
 export interface StyleRenewedData {

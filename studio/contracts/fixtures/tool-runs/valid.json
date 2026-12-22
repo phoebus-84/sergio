@@ -62,6 +62,7 @@
         }
       ],
       "updatesDropped": 0,
+      "cut": [],
       "result": null,
       "error": null
     },
@@ -96,6 +97,9 @@
         }
       ],
       "updatesDropped": 0,
+      "cut": [
+        "details"
+      ],
       "result": {
         "content": [
           {
@@ -140,6 +144,7 @@
         }
       ],
       "updatesDropped": 0,
+      "cut": [],
       "result": {
         "content": [
           {
@@ -186,6 +191,7 @@
             }
           ],
           "updatesDropped": 0,
+          "cut": [],
           "result": {
             "content": [
               {
@@ -230,6 +236,7 @@
             }
           ],
           "updatesDropped": 0,
+          "cut": [],
           "result": null,
           "error": null
         }

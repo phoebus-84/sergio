@@ -80,12 +80,12 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
   }, async (_request, reply) => {
     const tools = await toolsFor(reply);
     if (!tools) return reply;
-    const answer: RunnableTools = { tools: tools.list() };
+    const answer: RunnableTools = { tools: tools.list().map(({ episodeOnly: _episodeOnly, ...tool }) => tool) };
     return answer;
   });
 
   app.post<{ Params: UnitParams; Body: unknown }>(RUNS, {
-    schema: { description: "Run a tool on the unit, operator only: { tool, params? } (ToolRunRequest in tool-runs.schema.json). Answers 202 with the run at once, its progress and its end on the event stream (tool-run.*) and at …/tool-runs/:run; a read-only tool is answered 200 once it has ended. 409 TOOL_RUNNING while the same tool runs on the unit.", tags: ["tools"] } as never,
+    schema: { description: "Run a tool on the unit, operator only: { tool, params? } (ToolRunRequest in tool-runs.schema.json). Answers 202 with the run at once, its progress and its end on the event stream (tool-run.*) and at …/tool-runs/:run; a read-only tool is answered 200 once it has ended. 409 TOOL_RUNNING while the same tool, unless read-only, runs on the unit.", tags: ["tools"] } as never,
   }, async (request, reply) => {
     if (request.principal !== "operator") {
       return refuse(reply, 403, "OPERATOR_REQUIRED", "Only the operator runs a tool here: send the operator key, not the gateway's token. The agent calls its tools itself.");
@@ -112,7 +112,7 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
     }
 
     // Asked and started with nothing awaited between, so that two requests cannot both pass.
-    const current = runs.running(ref, name);
+    const current = tool.readOnly ? null : runs.running(ref, name);
     if (current) {
       return refuse(reply, 409, "TOOL_RUNNING", `${name} is running on ${unitKeyOf(ref)}: wait for it, or stop it.`, { run: current.id }, { retryable: true });
     }
@@ -144,7 +144,7 @@ export function registerToolRunRoutes(app: FastifyInstance, { root, runs }: Tool
   });
 
   app.delete<{ Params: UnitParams & { run: string } }>(`${RUNS}/:run`, {
-    schema: { description: "Ask a tool run to stop, operator only: 202 with the run, `running` until its tool has stopped. It ends `cancelled` only if it stopped before its result. 409 RUN_ENDED when it had ended.", tags: ["tools"] } as never,
+    schema: { description: "Ask a tool run to stop, operator only: 202 with the run, `running` until its tool has stopped. It ends `cancelled` only if it ended because of that. 409 RUN_ENDED when it had ended.", tags: ["tools"] } as never,
   }, async (request, reply) => {
     if (request.principal !== "operator") {
       return refuse(reply, 403, "OPERATOR_REQUIRED", "Only the operator stops a tool here: send the operator key, not the gateway's token.");
