@@ -1263,11 +1263,13 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
 | `GET {unit}/tool-runs/:run` | — | `200 ToolRun` |
 | `DELETE {unit}/tool-runs/:run` (operator only) | — | `202 ToolRun`, asked to stop |
 
-- **Which tools.** Those that make or transform a media file in one unit, and
-  the read-only ones that offer their choices (voices, workflows, what is
-  ready, styles, the budget…): one list, with why each is in it, in
+- **Which tools.** Those that make or transform a media file in one unit, the
+  research ones (an archive's file fetched, a source started, footage brought
+  in and noted…), and the read-only ones that offer their choices (voices,
+  workflows, what is ready, styles, the budget…): one list, with why each is
+  in it, and why four that would belong are not, in
   `studio/agent/mcp/operator-tools.ts`. `kind` is `image`, `video`, `voice`,
-  `music`, `sound`, `model3d`, `edit` or `read`; `parameters` is the tool's own
+  `music`, `sound`, `model3d`, `edit`, `research` or `read`; `parameters` is the tool's own
   JSON Schema. The first request that needs the tools loads them, which takes
   some seconds.
 - **The unit is the address's.** The parameters that name it (`channel`,
@@ -1275,7 +1277,8 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   a form leaves them out, and `source` with them. Sent, they must name the
   same unit. A film's tool is run on a film's unit, and one that works on the
   film itself (a location's set) at `<film>/_/_`. The rest is held to the
-  tool's schema, and a parameter it does not have is refused, not dropped.
+  tool's schema, and a parameter it does not have, at any depth, is refused,
+  not dropped.
 - **A run**: `{ id, unit, tool, kind, readOnly, origin, params, state,
   startedAt, endedAt, cancelRequestedAt, updates, updatesDropped, result,
   error }`. `params` as sent; `updates` what the tool said so far (the latest

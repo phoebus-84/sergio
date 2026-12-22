@@ -8,7 +8,7 @@ import type { UnitKey } from "./agent-session";
 import type { Origin } from "./journal-event";
 import type { GatewayError } from "./gateway-error";
 
-export type ToolKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "edit" | "read";
+export type ToolKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "edit" | "research" | "read";
 
 export type ToolName = string;
 

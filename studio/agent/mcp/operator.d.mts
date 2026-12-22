@@ -1,6 +1,6 @@
 // What ./operator-tools.ts gives the gateway (ADR-0085), typed by hand: see operator.mjs.
 
-export type ToolKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "edit" | "read";
+export type ToolKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "edit" | "research" | "read";
 
 export interface OperatorTool {
   name: string;

@@ -19,7 +19,7 @@ import { createModelRegistry } from "./credentials.js";
 import { createToolHost, runHostedTool, updateText, type HostedToolResult, type ModelRegistryLike, type NoticeLevel } from "./host.js";
 import type { RunContext } from "../src/run-context.js";
 
-export type ToolKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "edit" | "read";
+export type ToolKind = "image" | "video" | "voice" | "music" | "sound" | "model3d" | "edit" | "research" | "read";
 
 export interface AllowedTool {
   kind: ToolKind;
@@ -31,16 +31,25 @@ export interface AllowedTool {
 
 /**
  * Every tool a person may run through the gateway. In it: a tool that makes
- * or transforms a media file in one unit, and the read-only ones a panel
- * needs to offer the choices of those.
+ * or transforms a media file in one unit, the research ones (they find free
+ * material, bring it in with its licence, and keep the footage log), and the
+ * read-only ones a panel needs to offer the choices of those.
  *
  * Not in it, on purpose: pipeline, claim, approval, snapshot and journal
- * tools, unit and character making, cuts, footage and styles (the gateway has
- * routes for what a person does there); skills, configuration, health and
- * issue reports; what writes data and no media (specs, timelines, manifests,
- * takes' alignment, a face's timeline); what works on several units at once
+ * tools, unit and character making, cuts and styles (the gateway has routes
+ * for what a person does there); skills, configuration, health and issue
+ * reports; what writes data and no media (specs, timelines, manifests, takes'
+ * alignment, a face's timeline); what works on several units at once
  * (pva_run_job, pva_compose_videos), since a run is one unit's; and
  * pva_location_sets, which reads but also cancels a paid job.
+ *
+ * A tool goes in only once its code was read for two things: that it builds
+ * no shell command from a parameter, and that no path or name a parameter
+ * gives leads out of the unit. The ones that fail are UNSAFE_TOOLS, below. Two
+ * read outside the unit because that is what they are for:
+ * pva_ingest_footage takes files by their full path on this machine, as
+ * `POST /api/films/:film/footage` does, and pva_reuse_local_media a record of
+ * the same channel, held inside it.
  */
 export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.freeze({
   // Pictures
@@ -49,7 +58,6 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_render_graphics: { kind: "image", why: "draws a title card, an overlay or a lower third" },
   pva_cut_frame: { kind: "image", why: "writes one frame of the unit's cut as a picture" },
   pva_layout_sheet: { kind: "image", why: "renders the stills and the grid of the episode's layout sheet" },
-  pva_inspect_media: { kind: "image", why: "writes a contact sheet of a file of the unit" },
   pva_location_views: { kind: "image", why: "renders views, or a plate, of a location's set" },
 
   // Video
@@ -58,20 +66,17 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_generate_wan_video: { kind: "video", why: "animates a picture of the unit" },
   pva_generate_avatar_speech: { kind: "video", why: "makes a person in a picture say a sound file" },
   pva_render_vector_animation: { kind: "video", why: "renders a drawn animation" },
-  pva_render_terminal: { kind: "video", why: "records a terminal session" },
   pva_compose_video: { kind: "video", why: "renders the episode's edit timeline" },
   pva_compose_multitrack_video: { kind: "video", why: "composes a clip with its sound cues" },
   pva_extend_episode: { kind: "video", why: "makes a long version of a finished render" },
   pva_render_cut: { kind: "video", why: "renders the unit's cut" },
   pva_rig_shot: { kind: "video", why: "films a rigged character" },
   pva_stage_shot: { kind: "video", why: "films characters on a set" },
-  pva_mapillary: { kind: "video", why: "finds street imagery and makes a photograph or a move of it" },
   pva_comfyui_run: { kind: "video", why: "runs a ComfyUI workflow: a picture, a clip, speech or music" },
 
   // Voice
   pva_synthesize_speech: { kind: "voice", why: "speaks a text" },
   pva_clean_voice: { kind: "voice", why: "separates a voice from what is behind it" },
-  pva_register_take: { kind: "voice", why: "copies a sound file into the unit's narration takes" },
 
   // Sound and music
   pva_synthesize_nonverbal_audio: { kind: "sound", why: "makes a character's speechless cue" },
@@ -89,7 +94,6 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_release_model: { kind: "model3d", why: "stands a model and releases it as a character's form" },
   pva_blender_create_scene: { kind: "model3d", why: "builds a Blender scene from a script" },
   pva_blender_render: { kind: "video", why: "renders a Blender scene, a still or a clip" },
-  pva_poly_haven: { kind: "model3d", why: "finds and brings in a free model, texture or light" },
   pva_location_set: { kind: "model3d", why: "starts a location's set from pictures" },
   pva_location_splat: { kind: "model3d", why: "makes the splat of a location's set" },
   pva_location_mesh: { kind: "model3d", why: "makes the mesh of a location's set" },
@@ -97,9 +101,20 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   // Files made from files
   pva_edit_audio: { kind: "edit", why: "cuts, layers and mixes sound" },
   pva_stitch_video_clips: { kind: "edit", why: "joins clips" },
-  pva_derive_media: { kind: "edit", why: "trims or converts a clip or a sound" },
-  pva_fetch_media: { kind: "edit", why: "brings an archive's picture, clip or sound into the unit" },
-  pva_reuse_local_media: { kind: "edit", why: "brings a file the channel has already into the unit" },
+
+  // Free material: found, brought in with its licence, logged
+  pva_search_media: { kind: "read", readOnly: true, why: "what an archive has, for pva_fetch_media" },
+  pva_fetch_media: { kind: "research", why: "brings an archive's file into the unit, with its licence" },
+  pva_search_local_media: { kind: "read", readOnly: true, why: "what the channel has, for pva_reuse_local_media" },
+  pva_reuse_local_media: { kind: "research", why: "brings a file the channel has already into the unit" },
+  pva_derive_media: { kind: "research", why: "trims or converts a fetched file, its licence kept" },
+  pva_check_provenance: { kind: "read", readOnly: true, why: "whether every fetched file is still the one its record names" },
+  pva_mapillary: { kind: "research", why: "finds street imagery and makes a photograph or a move of it" },
+  pva_poly_haven: { kind: "research", why: "finds and brings in a free model, texture or light" },
+  pva_sources: { kind: "read", readOnly: true, why: "the channel's sources" },
+  pva_create_source: { kind: "research", why: "starts a source of the channel, to gather material in" },
+  pva_ingest_footage: { kind: "research", why: "brings files of this machine into the film's footage" },
+  pva_footage: { kind: "research", why: "searches the film's footage log, and notes a clip" },
 
   // What a panel reads to offer choices
   pva_voices: { kind: "read", readOnly: true, why: "the voices speech can use" },
@@ -110,10 +125,18 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_budget_status: { kind: "read", readOnly: true, why: "what is left to spend, before a paid tool" },
   pva_music: { kind: "read", readOnly: true, why: "the pieces of music and their renders" },
   pva_stock_clips: { kind: "read", readOnly: true, why: "the motions a new rig can carry" },
-  pva_search_media: { kind: "read", readOnly: true, why: "what an archive has, for pva_fetch_media" },
-  pva_search_local_media: { kind: "read", readOnly: true, why: "what the channel has, for pva_reuse_local_media" },
-  pva_probe_media: { kind: "read", readOnly: true, why: "a file's size, length and streams, before a tool takes it" },
   pva_analyze_audio: { kind: "read", readOnly: true, why: "a sound's loudness and silences, before an edit" },
+});
+
+/**
+ * Tools that would belong in the list and are left out until they are fixed,
+ * each with why. Fixing one is moving its line up.
+ */
+export const UNSAFE_TOOLS: Readonly<Record<string, string>> = Object.freeze({
+  pva_probe_media: "builds a shell command from `assetPath`, and does not hold that path inside the unit (issue #309)",
+  pva_inspect_media: "`path` can leave the film: it is held to the film's folder by the start of its text, so `project:../<film>-two/x` reads another film's file, and a link is not followed",
+  pva_render_terminal: "`tapePath` and `sceneId` are joined to the unit's folder unchecked, so either can leave it; and a tape types its commands into a real shell",
+  pva_register_take: "`take` is checked only after a temporary copy of the audio was written at a path made from it, which can be outside the unit",
 });
 
 export interface OperatorTool {
@@ -163,6 +186,21 @@ function unitNames(unit: RunUnit): Record<string, string | undefined> {
 }
 
 /**
+ * What `value` holds that the tool's schema does not name, at every depth of
+ * its objects and lists: a schema that is not closed lets it through, and a
+ * tool may write what it is given (a clip's note, whole, into the log).
+ */
+function unknownParams(schema: unknown, value: unknown, path: string, tool: string): ParamProblem[] {
+  if (!schema || typeof schema !== "object" || !value || typeof value !== "object") return [];
+  const { properties, additionalProperties, patternProperties, items } = schema as Record<string, unknown>;
+  if (Array.isArray(value)) return items ? value.flatMap((item, index) => unknownParams(items, item, `${path}[${index}]`, tool)) : [];
+  if (!properties || additionalProperties || patternProperties) return [];
+  return Object.entries(value).flatMap(([name, item]) => has(properties, name)
+    ? unknownParams((properties as Record<string, unknown>)[name], item, `${path}.${name}`, tool)
+    : [{ path: `${path}.${name}`, message: `is not a parameter of ${tool}` }]);
+}
+
+/**
  * What the tool is called with, from what a person sent: the parameters that
  * name the unit are filled from `unit`, and refused when they name another;
  * the rest is held to the tool's schema, and a parameter the tool does not
@@ -196,9 +234,7 @@ export function prepareParams(tool: Pick<OperatorTool, "name" | "parameters">, u
   }
   if (others.length > 0) return refused("unit", others);
 
-  const problems: ParamProblem[] = Object.keys(params)
-    .filter((name) => !has(properties, name))
-    .map((name) => ({ path: `$.${name}`, message: `is not a parameter of ${tool.name}` }));
+  const problems = unknownParams({ ...tool.parameters, properties }, params, "$", tool.name);
   for (const error of Value.Errors(tool.parameters as never, params)) {
     const missing = (error.params as { requiredProperties?: string[] } | undefined)?.requiredProperties;
     const path = `$${error.instancePath.replace(/\/(\d+)(?=\/|$)/g, "[$1]").replace(/\//g, ".")}`;

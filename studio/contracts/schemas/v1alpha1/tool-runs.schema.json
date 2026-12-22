@@ -14,9 +14,10 @@
         "sound",
         "model3d",
         "edit",
+        "research",
         "read"
       ],
-      "description": "What a tool is for: what it makes, `edit` for a file made from files, `read` for one that only offers choices."
+      "description": "What a tool is for: what it makes, `edit` for a file made from files, `research` for finding free material, bringing it in and logging it, `read` for one that only offers choices."
     },
     "ToolName": {
       "type": "string",

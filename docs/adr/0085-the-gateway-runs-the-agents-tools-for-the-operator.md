@@ -32,17 +32,25 @@ the constant `pi`.
   `session_shutdown` is, when the gateway stops, since that is what stops and settles a
   machine a tool rented. A turn of an agent that a tool asks for is logged and not started.
 - **One allowlist**, `OPERATOR_TOOLS` in `studio/agent/mcp/operator-tools.ts`, a reason beside
-  each name: the tools that make or transform a media file in one unit, and the read-only ones
-  a panel needs to offer their choices. A tool that is not on it is neither listed nor run, so
+  each name: the tools that make or transform a media file in one unit, the research ones that
+  find free material, bring it in and log it, and the read-only ones a panel needs to offer
+  their choices. A tool that is not on it is neither listed nor run, so
   a new tool is a person's only once someone writes it there. A name this engine does not
   register is left out.
+- **A tool is read before it is listed**, for a shell command built from a parameter and for a
+  path or a name that can leave the unit. A tool with either is left out, with why, in
+  `UNSAFE_TOOLS` beside the list, until it is fixed: today `pva_probe_media`,
+  `pva_inspect_media`, `pva_render_terminal` and `pva_register_take`. The agent still has them.
+  `pva_ingest_footage` is listed though its files are anywhere on the machine: bringing them in
+  is what it does, and the footage route already takes them so.
 - **Only the operator runs and stops** (`403 OPERATOR_REQUIRED`). The agent has its own way to
   its tools, and a run is a person's to answer for. Either credential reads.
 - **The unit is the address's.** One route, `{unit}/tool-runs`, under
   `/api/channels/:channel/series/:series/episodes/:episode`, which already names an episode and
   a film's unit. The gateway fills the parameters that name the unit and refuses others; it
   holds the rest to the tool's schema before anything starts, and refuses a parameter the tool
-  does not have, because a misspelt one would be dropped by a tool that spends.
+  does not have, at any depth: a misspelt one would be dropped by a tool that spends, and an
+  extra one written by a tool that stores what it is given.
 - **A run is followed as a render is**: `202`, events on the stream, a `DELETE` that aborts
   the signal, state in memory. A restart forgets runs, and the oldest ended ones go past 200.
   A read-only tool is answered when it has ended, `200`: a panel asks it for choices and has

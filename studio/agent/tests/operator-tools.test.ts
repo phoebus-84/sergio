@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
 import * as door from "../mcp/operator.mjs";
 import { createToolHost, runHostedTool, type HostedTool } from "../mcp/host.js";
-import { OPERATOR_TOOLS, openOperatorTools, prepareParams, type OperatorTool, type OperatorTools, type RunUnit } from "../mcp/operator-tools.js";
+import { OPERATOR_TOOLS, UNSAFE_TOOLS, openOperatorTools, prepareParams, type OperatorTool, type OperatorTools, type RunUnit } from "../mcp/operator-tools.js";
 import { runActor, runContext, withRunContext } from "../src/run-context.js";
 import { includedCall, paidCall } from "../src/spend.js";
 
@@ -56,6 +56,19 @@ describe("the list of a person's tools", () => {
     ]) expect(tools.get(name), name).toBeNull();
   });
 
+  it("holds the research tools, those that only read said so", () => {
+    const research = Object.entries(OPERATOR_TOOLS).filter(([, t]) => t.kind === "research").map(([name]) => name);
+    expect(research).toEqual([
+      "pva_fetch_media", "pva_reuse_local_media", "pva_derive_media", "pva_mapillary", "pva_poly_haven", "pva_create_source", "pva_ingest_footage", "pva_footage",
+    ]);
+    for (const name of ["pva_search_media", "pva_search_local_media", "pva_check_provenance", "pva_sources"]) expect(tool(name)).toMatchObject({ kind: "read", readOnly: true });
+  });
+
+  it("leaves out, with why, a tool whose shell command or path a parameter could take over", () => {
+    expect(Object.keys(UNSAFE_TOOLS)).toEqual(["pva_probe_media", "pva_inspect_media", "pva_render_terminal", "pva_register_take"]);
+    for (const name of Object.keys(UNSAFE_TOOLS)) expect([name, tools.get(name), name in OPERATOR_TOOLS]).toEqual([name, null, false]);
+  });
+
   it("is open on one library of a process at a time, and puts the environment back", async () => {
     await expect(openOperatorTools({ cwd: "/elsewhere" })).rejects.toThrow(/another library/);
     expect(process.env.AVG_LIBRARY_ROOT).toBe(library);
@@ -77,6 +90,20 @@ describe("what a tool is called with", () => {
     expect(prepareParams(tool("pva_generate_images"), EPISODE, { images: [{ sceneId: "s1" }] }))
       .toEqual({ ok: false, reason: "params", problems: [{ path: "$.images[0].prompt", message: "is required" }] });
     expect(prepareParams(tool("pva_render_cut"), SHOT, { quality: "best" })).toMatchObject({ ok: false, reason: "params" });
+  });
+
+  it("refuses what a schema does not name inside an object or a list, which a tool would write as it is", () => {
+    expect(prepareParams(tool("pva_footage"), FILM, { annotate: { id: "c1", notes: "dusk", path: "../../elsewhere" } }))
+      .toEqual({ ok: false, reason: "params", problems: [{ path: "$.annotate.path", message: "is not a parameter of pva_footage" }] });
+    expect(prepareParams(tool("pva_generate_images"), EPISODE, { images: [{ sceneId: "s1", prompt: "a", provder: "x" }] })).toMatchObject({ problems: [{ path: "$.images[0].provder" }] });
+    expect(prepareParams(tool("pva_edit_audio"), EPISODE, { recipe: { anything: 1 } })).toMatchObject({ ok: true });
+    expect(prepareParams(tool("pva_retarget_clip"), EPISODE, { rigPath: "r.glb", sourcePath: "s.glb", name: "walk", map: { Hips: "hips" } })).toMatchObject({ ok: true });
+  });
+
+  it("gives a research tool the part of the unit it names", () => {
+    expect(prepareParams(tool("pva_search_local_media"), EPISODE, { query: "" })).toEqual({ ok: true, params: { channel: "kitchen", query: "" } });
+    expect(prepareParams(tool("pva_ingest_footage"), SHOT, { files: ["/a.mov"] })).toEqual({ ok: true, params: { film: "tide", scene: "010-shore", shot: "010-sky", files: ["/a.mov"] } });
+    expect(prepareParams(tool("pva_create_source"), EPISODE, { name: "poem", title: "Poem", channel: "garden" })).toMatchObject({ ok: false, reason: "unit" });
   });
 
   it("refuses an integration's tool another unit as it does the studio's own", () => {
