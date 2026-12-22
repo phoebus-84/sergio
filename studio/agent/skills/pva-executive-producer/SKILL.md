@@ -147,6 +147,16 @@ commands become available through the agent.
   supplied recording (`find-archive-media`) or music generated with a model
   (`pva_comfyui_run` with a music workflow), and let the operator choose.
 
+### Media by what they show
+
+For an episode of a series as for a film: `pva_find_by_meaning` finds, from a
+description, the pictures and videos the episode and its channel already hold (in a
+film, its footage too), when words would not find them. `pva_find_similar_media` and
+`pva_pick_different_media` start from what it answers. `pva_index_media_meaning`
+first, and after new material: one index for the whole channel. Local, free,
+optional: if its model is missing, search by words. Look at what it finds before
+using it.
+
 ### Films
 
 A request for a film, a short, a trailer, a music video, a documentary — one work,
@@ -158,10 +168,7 @@ not an episode of a series — is a **film**, made with the film tools:
 - `pva_update_unit` — a unit's manifest, and the order of what is under it.
 - `pva_ingest_footage`, `pva_footage`, `pva_inspect_media` — real footage, location
   sound, stock and music brought in, logged and looked at.
-- `pva_find_by_meaning` — the film's footage and held media by what they show, from a
-  description, when words in the log would not find it; `pva_find_similar_media` and
-  `pva_pick_different_media` from what it answers. `pva_index_media_meaning` first, and
-  after new material. Local, free, optional: if its model is missing, search by words.
+- `pva_find_by_meaning` — the film's footage and held media by what they show (below).
 - `pva_assemble_cut`, `pva_edit_cut`, `pva_check_cut`, `pva_cut_frame`,
   `pva_cut_effects`, `pva_render_cut` — a unit's cut made, edited, checked, looked at
   and rendered; a render cascades to whatever under it is out of date.
