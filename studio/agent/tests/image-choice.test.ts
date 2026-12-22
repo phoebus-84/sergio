@@ -1,0 +1,286 @@
+// ---------------------------------------------------------------------------
+// A picture says what made it, and a person chooses with what (ADR-0086)
+// ---------------------------------------------------------------------------
+// pva_generate_image(s) with fal and the ChatGPT plan both faked at fetch:
+// what is sent with no new input is pinned, each input is followed into the
+// provider's request, what a provider cannot honour is refused before
+// anything is spent, and the record beside each picture is read back.
+// ---------------------------------------------------------------------------
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
+import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
+import { registerArchiveTools } from "../src/archive-tools.js";
+import { registerCapabilityTools } from "../src/capability-tools.js";
+
+const REF = { channel: "sample", series: "stories", episode: "one" };
+const TOKEN = (() => {
+  const encode = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  return `${encode({ alg: "none" })}.${encode({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" } })}.sig`;
+})();
+/** A 1×1 PNG: a picture whose size can be read. */
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+
+interface Tool { name: string; parameters: { properties: Record<string, { description?: string }> }; execute: (...args: unknown[]) => Promise<{ content: { text: string }[]; details: Record<string, any>; isError?: boolean }> }
+
+let root: string;
+let dir: string;
+let tools: Map<string, Tool>;
+let sent: { url: string; body: Record<string, any> }[];
+let falAnswer: Record<string, unknown>;
+const saved: Record<string, string | undefined> = {};
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "pva-choice-"));
+  dir = join(root, REF.channel, "series", REF.series, "episodes", REF.episode);
+  mkdirSync(join(dir, "journal"), { recursive: true });
+  for (const name of ["AVG_LIBRARY_ROOT", "FAL_KEY"]) saved[name] = process.env[name];
+  process.env.AVG_LIBRARY_ROOT = root;
+  process.env.FAL_KEY = "a-key-for-tests";
+  sent = [];
+  falAnswer = { images: [{ url: "https://cdn.example/out.jpg" }], seed: 7 };
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: string }) => {
+    if (url.startsWith("https://fal.run/")) {
+      sent.push({ url, body: JSON.parse(init!.body!) });
+      return new Response(JSON.stringify(falAnswer));
+    }
+    if (url.includes("chatgpt.com")) {
+      sent.push({ url, body: JSON.parse(init!.body!) });
+      const events = [
+        { type: "response.created", response: { id: "resp_1" } },
+        { type: "response.output_item.done", item: { type: "image_generation_call", result: PNG.toString("base64"), revised_prompt: "A tall lighthouse, at dusk" } },
+      ];
+      return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+    }
+    if (url.startsWith("https://cdn.example/")) return new Response(PNG);
+    throw new Error(`unexpected fetch ${url}`);
+  }));
+  tools = new Map();
+  const pi = { registerTool: (t: Tool) => tools.set(t.name, t) } as never;
+  registerCapabilityTools(pi);
+  registerArchiveTools(pi);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  rmSync(root, { recursive: true, force: true });
+});
+
+const ctx = { modelRegistry: { getApiKeyForProvider: async () => TOKEN } };
+const draw = (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
+  tools.get("pva_generate_image")!.execute("c", { ...REF, sceneId: "s1", prompt: "a lighthouse at dusk", ...params }, signal, undefined, ctx);
+const record = (name = "s1") => JSON.parse(readFileSync(join(dir, "assets", "images", `${name}.provenance.json`), "utf-8"));
+const journal = () => existsSync(join(dir, JOURNAL_RELATIVE_PATH)) ? parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")) : [];
+const configure = (provider: string) => writeFileSync(join(root, REF.channel, "pipeline.yaml"), `image:\n  provider: ${provider}\n`);
+
+describe("with no new input, a picture is asked for as it always was", () => {
+  it("fal: FLUX dev, 16:9, 28 steps, and nothing else", async () => {
+    await draw();
+    expect(sent).toEqual([{ url: "https://fal.run/fal-ai/flux/dev", body: { prompt: "a lighthouse at dusk", image_size: "landscape_16_9", num_inference_steps: 28 } }]);
+  });
+
+  it("fal: the configured model, schnell at 4 steps, Nano Banana by its own names, and a model nobody knows as before", async () => {
+    configure("fal-ai/flux/schnell"); await draw();
+    configure("fal-ai/nano-banana-pro"); await draw();
+    configure("someone/elses-model"); await draw();
+    expect(sent.map((s) => s.body)).toEqual([
+      { prompt: "a lighthouse at dusk", image_size: "landscape_16_9", num_inference_steps: 4 },
+      { prompt: "a lighthouse at dusk", aspect_ratio: "16:9", resolution: "2K", output_format: "png", num_images: 1 },
+      { prompt: "a lighthouse at dusk", image_size: "landscape_16_9", num_inference_steps: 28 },
+    ]);
+  });
+
+  it("the ChatGPT plan: the default model, a PNG, no size", async () => {
+    configure("openai-codex");
+    await draw();
+    expect(sent[0]!.body.model).toBe("gpt-6.1-sol");
+    expect(sent[0]!.body.tools).toEqual([{ type: "image_generation", output_format: "png" }]);
+  });
+});
+
+describe("a person chooses with what", () => {
+  it("each choice reaches fal's request", async () => {
+    await draw({ model: "fal-ai/flux/schnell", aspectRatio: "9:16", seed: 41 });
+    await draw({ model: "fal-ai/nano-banana-pro", aspectRatio: "1:1" });
+    expect(sent).toEqual([
+      { url: "https://fal.run/fal-ai/flux/schnell", body: { prompt: "a lighthouse at dusk", image_size: "portrait_16_9", num_inference_steps: 4, seed: 41 } },
+      { url: "https://fal.run/fal-ai/nano-banana-pro", body: { prompt: "a lighthouse at dusk", aspect_ratio: "1:1", resolution: "2K", output_format: "png", num_images: 1 } },
+    ]);
+  });
+
+  it("the provider of one call wins over the series', and takes that provider's model", async () => {
+    await draw({ provider: "openai-codex", model: "gpt-another" });
+    expect(sent[0]!.url).toContain("chatgpt.com");
+    expect(sent[0]!.body.model).toBe("gpt-another");
+    configure("openai-codex");
+    await draw({ provider: "fal" });
+    expect(sent[1]!.url).toBe("https://fal.run/fal-ai/flux/dev");
+  });
+
+  it("each picture of a batch has its own", async () => {
+    const out = await tools.get("pva_generate_images")!.execute("c", { ...REF, images: [
+      { sceneId: "a", prompt: "one", seed: 1 }, { sceneId: "b", prompt: "two", provider: "openai-codex" }, { sceneId: "c", prompt: "three", provider: "openai-codex", seed: 1 },
+    ] }, undefined, undefined, ctx);
+    expect(out.content[0]!.text).toMatch(/^2\/3 images generated/);
+    expect(out.content[0]!.text).toMatch(/c: ❌ Failed: openai-codex takes no seed/);
+    expect(record("a")).toMatchObject({ tool: "pva_generate_images", provider: "fal", prompt: "one" });
+    expect(record("b")).toMatchObject({ tool: "pva_generate_images", provider: "openai-codex", prompt: "two" });
+  });
+
+  it.each([
+    [{ provider: "openai-codex", aspectRatio: "1:1" }, /openai-codex takes no aspectRatio/],
+    [{ provider: "openai-codex", seed: 3 }, /openai-codex takes no seed/],
+    [{ provider: "openai-codex", model: "fal-ai/flux/dev" }, /for a fal model pass provider "fal"/],
+    [{ provider: "comfyui" }, /made with pva_comfyui_run/],
+    [{ model: "gpt-6.1-sol" }, /not a fal model id/],
+    [{ model: "fal-ai/../queue" }, /not a fal model id/],
+    [{ model: "fal-ai/nano-banana-pro", seed: 3 }, /takes no seed/],
+    [{ model: "someone/elses-model", seed: 3 }, /seed cannot be promised/],
+    [{ model: "someone/elses-model", aspectRatio: "1:1" }, /aspectRatio cannot be promised/],
+    [{ aspectRatio: "7:5" }, /is not offered/],
+    [{ referenceImagePaths: ["assets/images/x.png"] }, /referenceImagePaths requires provider "openai-codex"/],
+  ])("%j is refused with a sentence, before anything is sent, reserved or written", async (choice, why) => {
+    await expect(draw(choice)).rejects.toThrow(why);
+    expect(sent).toEqual([]);
+    expect(journal()).toEqual([]);
+    expect(existsSync(join(dir, "assets"))).toBe(false);
+  });
+
+  it("says what each input does: a panel is drawn from the schema", () => {
+    const { properties } = tools.get("pva_generate_image")!.parameters;
+    for (const name of ["sceneId", "prompt", "provider", "model", "aspectRatio", "seed", "outputWidth", "outputHeight", "referenceImagePaths"]) {
+      expect(properties[name]?.description, name).toBeTruthy();
+    }
+  });
+});
+
+describe("a picture says what made it", () => {
+  it("fal: the prompt, the model, the settings, the seed fal gave, and the price the ledger settled", async () => {
+    const out = await draw({ aspectRatio: "4:3" });
+    const made = record();
+    expect(validateImageProvenance(made)).toEqual([]);
+    expect(made).toEqual({
+      apiVersion: "studio.video/v1alpha1", kind: "ImageProvenance", tool: "pva_generate_image",
+      provider: "fal", model: "fal-ai/flux/dev", prompt: "a lighthouse at dusk", aspectRatio: "4:3", seed: 7, references: [],
+      request: { image_size: "landscape_4_3", num_inference_steps: 28 },
+      cost: { basis: "estimate", amount: 0.005, currency: "USD", profile: "fal-ai/flux/dev@v1" },
+      output: { path: "assets/images/s1.jpg", sha256: sha(PNG) }, size: { width: 1, height: 1 },
+      completedAt: expect.any(String),
+    });
+    expect(journal().at(-1)!.data).toMatchObject({ basis: "estimate", cost: { currency: "USD", micros: 5_000 } });
+    expect(out.details.provenancePath).toMatch(/s1\.provenance\.json$/);
+  });
+
+  it("the seed sent when fal gives none back, none when nobody said one, and no amount for a model with no price", async () => {
+    falAnswer = { images: [{ url: "https://cdn.example/out.jpg" }] };
+    await draw({ seed: 5 });
+    expect(record().seed).toBe(5);
+    configure("someone/elses-model");
+    await draw();
+    expect(record()).not.toHaveProperty("seed");
+    expect(record().cost).toEqual({ basis: "unpriced", profile: "someone/elses-model" });
+  });
+
+  it("the ChatGPT plan: the revised prompt, the references by hash, and a subscription's cost", async () => {
+    mkdirSync(join(dir, "assets", "images"), { recursive: true });
+    writeFileSync(join(dir, "assets", "images", "hero.png"), PNG);
+    await draw({ provider: "openai-codex", referenceImagePaths: ["assets/images/hero.png"] });
+    const made = record();
+    expect(validateImageProvenance(made)).toEqual([]);
+    expect(made).toMatchObject({
+      provider: "openai-codex", model: "gpt-6.1-sol", prompt: "a lighthouse at dusk", revisedPrompt: "A tall lighthouse, at dusk", providerRequestId: "resp_1",
+      references: [{ path: "assets/images/hero.png", sha256: sha(PNG) }],
+      cost: { basis: "subscription", amount: 0, currency: "USD", profile: "gpt-6.1-sol (subscription)" },
+      output: { path: "assets/images/s1.png" },
+    });
+    expect(made).not.toHaveProperty("aspectRatio");
+    expect(made).not.toHaveProperty("seed");
+  });
+
+  it("a picture scaled to a size is described with the one it was made from", async () => {
+    await draw({ provider: "openai-codex", outputWidth: 64, outputHeight: 96 });
+    const made = record();
+    expect(made.size).toEqual({ width: 64, height: 96 });
+    expect(made.source).toEqual({ path: "assets/images/source/s1.png", sha256: sha(PNG) });
+    expect(made.output.sha256).toBe(sha(readFileSync(join(dir, "assets", "images", "s1.png"))));
+  });
+
+  it("asked again with a corrected prompt, the record is the new picture's; by another provider, the picture left behind is named", async () => {
+    await draw();
+    await draw({ prompt: "a lighthouse at dawn" });
+    expect(record().prompt).toBe("a lighthouse at dawn");
+    const out = await draw({ provider: "openai-codex" });
+    expect(record().output.path).toBe("assets/images/s1.png");
+    expect(out.content[0]!.text).toMatch(/also in assets\/images: s1\.jpg/);
+  });
+
+  it("pva_check_provenance holds each picture to its record, and lets one with none be", async () => {
+    const check = () => tools.get("pva_check_provenance")!.execute("c", REF);
+    await draw();
+    writeFileSync(join(dir, "assets", "images", "old.png"), PNG);
+    const fine = await check();
+    expect(fine.isError).toBeFalsy();
+    expect(fine.details).toMatchObject({ ok: true, files: 0, pictures: 1 });
+    writeFileSync(join(dir, "assets", "images", "s1.jpg"), "retouched");
+    const changed = await check();
+    expect(changed.isError).toBe(true);
+    expect(changed.content[0]!.text).toMatch(/changed since it was generated/);
+  });
+});
+
+describe("stopping", () => {
+  /** A fetch that waits until its signal aborts, for addresses that match; the rest as before. */
+  const hang = (match: string, reached: () => void) => {
+    const before = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (!url.startsWith(match)) return before(url, init);
+      reached();
+      return new Promise((_resolve, reject) => {
+        if (!init?.signal) return; // Without the signal it would wait for ever, and the test would time out.
+        init.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      });
+    }));
+  };
+
+  it("a call given up while fal works stops waiting, releases its reservation and says so", async () => {
+    const stop = new AbortController();
+    hang("https://fal.run/", () => queueMicrotask(() => stop.abort()));
+    await expect(draw({}, stop.signal)).rejects.toThrow(/cancelled: stopped waiting for fal, released the reservation and wrote nothing/);
+    const events = journal();
+    expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+    expect((events[1]!.data as { reason: string }).reason).toMatch(/^cancelled while waiting for the provider/);
+    expect(readdirSync(join(dir, "assets", "images"))).toEqual([]);
+  });
+
+  it("one given up while the finished picture comes down keeps its price: fal had made it", async () => {
+    const stop = new AbortController();
+    hang("https://cdn.example/", () => queueMicrotask(() => stop.abort()));
+    await expect(draw({}, stop.signal)).rejects.toThrow(/its price stays on the ledger, because fal had made it/);
+    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
+  });
+
+  it("one cancelled before it began sends nothing", async () => {
+    await expect(draw({}, AbortSignal.abort())).rejects.toThrow(/cancelled before anything was sent/);
+    expect(sent).toEqual([]);
+    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-released"]);
+  });
+
+  it.each([["a preset voice", {}], ["a clone", { voice: "clone:01234567-89ab-cdef-0123-456789abcdef" }]])("local speech with %s stops waiting for the worker, and writes nothing", async (_what, voice) => {
+    const stop = new AbortController();
+    hang("http://127.0.0.1", () => queueMicrotask(() => stop.abort()));
+    process.env.AVG_TTS_WORKER_URL = "http://127.0.0.1:1";
+    try {
+      const out = await tools.get("pva_synthesize_speech")!.execute("c", { ...REF, sceneId: "s1", text: "Once upon a time", ...voice }, stop.signal);
+      expect(out.isError).toBe(true);
+      expect(out.content[0]!.text).toMatch(/cancelled: stopped waiting for the voice worker and wrote nothing/);
+      expect(existsSync(join(dir, "artifacts"))).toBe(false);
+      expect(journal()).toEqual([]);
+    } finally { delete process.env.AVG_TTS_WORKER_URL; }
+  });
+});

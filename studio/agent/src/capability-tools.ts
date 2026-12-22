@@ -49,11 +49,10 @@ import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 import { rentedService } from "./rented-service.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
 import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
-import {
-  CODEX_PROVIDER,
-  DEFAULT_FAL_MODEL,
-  resolveImageProvider,
-} from "./image-provider.js";
+import { CODEX_PROVIDER } from "./image-provider.js";
+import { IMAGE_ASPECTS, IMAGE_PROVIDERS, planImage, type ImageChoice, type ImagePlan } from "./image-request.js";
+import { pictureSize } from "./location-tools.js";
+import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { ELEVENLABS_KEY_NAME } from "@studio/contracts/src/provider-keys.mjs";
 import { renderProgressBar } from "./render-progress.js";
@@ -89,8 +88,6 @@ import {
 
 // ── Inline fal client (avoids dynamic import complexity in Pi) ──────────────
 
-const DEFAULT_MODEL = DEFAULT_FAL_MODEL;
-
 /** Most images pva_generate_images draws in one call. */
 export const MAX_IMAGE_BATCH = 8;
 
@@ -125,7 +122,7 @@ async function generateImageViaCodex(
   registry: { getApiKeyForProvider(provider: string): Promise<string | undefined> },
   referenceImages: CodexReferenceImage[] = [],
   signal?: AbortSignal,
-): Promise<{ data: Buffer; model: string; provider: string; revisedPrompt?: string; extension: string }> {
+): Promise<{ data: Buffer; model: string; provider: string; revisedPrompt?: string; requestId?: string; extension: string }> {
   const token = await registry.getApiKeyForProvider(CODEX_PROVIDER);
   if (!token) {
     throw new Error(
@@ -148,6 +145,7 @@ async function generateImageViaCodex(
     model: image.model,
     provider: image.provider,
     ...(image.revisedPrompt ? { revisedPrompt: image.revisedPrompt } : {}),
+    ...(image.requestId ? { requestId: image.requestId } : {}),
     extension: "png",
   };
 }
@@ -171,63 +169,76 @@ function asDataUrl(filePath: string, bytes: Buffer): string {
   return `data:${mimeType};base64,${bytes.toString("base64")}`;
 }
 
+/**
+ * One picture from fal, as planned (image-request.ts). `signal` stops the
+ * waiting. A call given up while fal worked releases its reservation; one
+ * given up while the finished picture came down does not, because fal had
+ * made it by then.
+ */
 async function generateImage(
   prompt: string,
-  model?: string,
-  spend?: SpendCall,
-): Promise<{ imageUrl: string; data: Buffer; seed: number; model: string }> {
+  plan: Extract<ImagePlan, { provider: "fal" }>,
+  spend: SpendCall,
+  signal?: AbortSignal,
+): Promise<{ data: Buffer; seed?: number }> {
   const apiKey = (await resolveConfig()).falKeyRef;
   if (!apiKey) throw new Error("FAL_KEY env var not set");
-
-  const modelName = model || DEFAULT_MODEL;
-  const isNanoBanana = modelName.includes("nano-banana");
-
-  const body: any = {
-    prompt,
-    ...(isNanoBanana
-      ? {
-          aspect_ratio: "16:9",
-          resolution: "2K",
-          output_format: "png",
-          num_images: 1,
-        }
-      : {
-          image_size: "landscape_16_9",
-          num_inference_steps: modelName.includes("schnell") ? 4 : 28,
-        }
-    ),
-  };
+  if (signal?.aborted) throw new Error("cancelled before anything was sent to fal: nothing was made or spent");
 
   // From here a failure may have been billed (avg-91o): the ledger settles
   // it at the estimate unless the provider answers with a refusal below.
-  spend?.sending();
-  const res = await fetch(`https://fal.run/${modelName}`, {
-    method: "POST",
-    headers: {
-      "Authorization": `Key ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  spend.sending();
+  let result: { images: Array<{ url: string; content_type?: string }>; seed?: number };
+  const made = () => new Error("cancelled while the finished picture was coming down: nothing was written, and its price stays on the ledger, because fal had made it");
+  let answered = false;
+  try {
+    const res = await fetch(`https://fal.run/${plan.model}`, {
+      method: "POST",
+      headers: {
+        "Authorization": `Key ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ prompt, ...plan.request }),
+      ...(signal ? { signal } : {}),
+    });
 
-  if (!res.ok) {
-    // A 4xx is fal declining the request — nothing generated, nothing billed.
-    // A 5xx or 429 says nothing about whether work was done, so it settles.
-    if (res.status >= 400 && res.status < 500 && res.status !== 429) spend?.refused();
-    const err = await res.json().catch(() => ({})) as any;
-    throw new Error(`fal.ai error: ${res.status} ${err?.detail ?? res.statusText}`);
+    if (!res.ok) {
+      // A 4xx is fal declining the request — nothing generated, nothing billed.
+      // A 5xx or 429 says nothing about whether work was done, so it settles.
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) spend.refused();
+      const err = await res.json().catch(() => ({})) as any;
+      throw new Error(`fal.ai error: ${res.status} ${err?.detail ?? res.statusText}`);
+    }
+    answered = true;
+    result = await res.json() as typeof result;
+  } catch (e) {
+    if (!signal?.aborted) throw e;
+    if (answered) throw made();
+    spend.cancelled();
+    throw new Error("cancelled: stopped waiting for fal, released the reservation and wrote nothing. fal may still finish the picture and bill it: its dashboard says", { cause: e });
   }
-
-  const result = await res.json() as { images: Array<{ url: string; content_type?: string }>; seed?: number };
   if (!result.images?.[0]) throw new Error("fal.ai returned no images");
 
-  const imgUrl = result.images[0].url!;
-  const imgRes = await fetch(imgUrl);
-  if (!imgRes.ok) throw new Error(`Failed to download image: ${imgRes.status}`);
-
-  const data = Buffer.from(await imgRes.arrayBuffer());
-  return { imageUrl: imgUrl, data, seed: result.seed ?? 0, model: modelName };
+  try {
+    const imgRes = await fetch(result.images[0].url, signal ? { signal } : {});
+    if (!imgRes.ok) throw new Error(`Failed to download image: ${imgRes.status}`);
+    const data = Buffer.from(await imgRes.arrayBuffer());
+    const seed = result.seed ?? plan.seed;
+    return { data, ...(seed !== undefined ? { seed } : {}) };
+  } catch (e) {
+    if (!signal?.aborted) throw e;
+    throw made();
+  }
 }
+
+/** A price as a picture's record keeps it: what the ledger settles, as neither provider reports one for a picture. */
+function pictureCost(call: PricedCall): ImageProvenance["cost"] {
+  if (call.estimate === "included") return { basis: "subscription", amount: 0, currency: "USD", profile: includedProfile(call.model) };
+  const { estimate, priced, profile } = call.estimate;
+  return priced ? { basis: "estimate", amount: estimate.micros / 1_000_000, currency: estimate.currency, profile } : { basis: "unpriced", profile };
+}
+
+const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 // ── TTS synthesis ──────────────────────────────────────────────────────────
 
@@ -274,6 +285,16 @@ const samplingBody = (s: Sampling) => ({
   ...(s.repetitionPenalty !== undefined ? { repetition_penalty: s.repetitionPenalty } : {}),
 });
 
+/** Waits on the voice worker until it answers or the call is cancelled, and then says so. */
+async function untilCancelled<T>(signal: AbortSignal | undefined, wait: () => Promise<T>): Promise<T> {
+  try {
+    return await wait();
+  } catch (e) {
+    if (!signal?.aborted) throw e;
+    throw new Error("cancelled: stopped waiting for the voice worker and wrote nothing. It is local and free, so nothing was reserved; the worker may still finish the line it was on", { cause: e });
+  }
+}
+
 async function synthesizeSpeech(
   text: string, voice: string, speed: number, instruct?: string, language?: string, sampling: Sampling = {}, seed?: number, signal?: AbortSignal,
 ): Promise<{ audioPath: string; durationSec: number; result: WorkerSynthesis }> {
@@ -285,19 +306,10 @@ async function synthesizeSpeech(
 
   const res = await untilCancelled(signal, () => fetch(`${ttsUrl}/synthesize`, {
     method: "POST",
-/** Waits on the voice worker until it answers or the call is cancelled, and then says so. */
-async function untilCancelled<T>(signal: AbortSignal | undefined, wait: () => Promise<T>): Promise<T> {
-  try {
-    return await wait();
-  } catch (e) {
-    if (!signal?.aborted) throw e;
-    throw new Error("cancelled: stopped waiting for the voice worker and wrote nothing. It is local and free, so nothing was reserved; the worker may still finish the line it was on", { cause: e });
-  }
-}
-
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(reqBody),
-  });
+    ...(signal ? { signal } : {}),
+  }));
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({})) as any;
@@ -378,6 +390,21 @@ export function canonicalNarrationPath(episodeDir: string): string | null {
 
 // ── Tools ───────────────────────────────────────────────────────────────────
 
+/** A MiniMax H3 clip's call and price: the model's per second at the resolution, by the seconds asked. */
+export function h3Price(params: { model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {
+  const turbo = params.model === "h3-max-turbo";
+  const profile = getProfile(turbo ? "minimax/h3-max-turbo/image-to-video@v1" : "minimax/h3/image-to-video@v1");
+  if (!profile) throw new Error("MiniMax H3 image-to-video profile is not installed");
+  const resolution = params.resolution ?? (turbo ? "768P" : "2K");
+  const perSecond = ((turbo ? H3_MAX_TURBO_PRICES_PER_SECOND_USD : H3_PRICES_PER_SECOND_USD) as Record<string, number>)[resolution];
+  if (perSecond === undefined) throw new Error(`${turbo ? "h3-max-turbo" : "h3"} does not offer ${resolution}`);
+  const priceUsd = Math.round(perSecond * params.durationSeconds * 1000) / 1000;
+  return { call: pricedInUsd({ capability: "video.generate", provider: "fal", model: profile.profileId }, priceUsd), profile, resolution, priceUsd };
+}
+
+/** A path of the unit as a record names it: from the unit's folder, with /. */
+const unitPath = (dir: string, full: string): string => relativePath(dir, full).replaceAll("\\", "/");
+
 export function registerCapabilityTools(pi: ExtensionAPI): void {
   const LIBRARY_ROOT = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
 
@@ -402,21 +429,6 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
       specPath: Type.Optional(Type.String({ default: "artifacts/vector-animation.json", description: "Animation spec path relative to the episode" })),
-/** A MiniMax H3 clip's call and price: the model's per second at the resolution, by the seconds asked. */
-export function h3Price(params: { model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {
-  const turbo = params.model === "h3-max-turbo";
-  const profile = getProfile(turbo ? "minimax/h3-max-turbo/image-to-video@v1" : "minimax/h3/image-to-video@v1");
-  if (!profile) throw new Error("MiniMax H3 image-to-video profile is not installed");
-  const resolution = params.resolution ?? (turbo ? "768P" : "2K");
-  const perSecond = ((turbo ? H3_MAX_TURBO_PRICES_PER_SECOND_USD : H3_PRICES_PER_SECOND_USD) as Record<string, number>)[resolution];
-  if (perSecond === undefined) throw new Error(`${turbo ? "h3-max-turbo" : "h3"} does not offer ${resolution}`);
-  const priceUsd = Math.round(perSecond * params.durationSeconds * 1000) / 1000;
-  return { call: pricedInUsd({ capability: "video.generate", provider: "fal", model: profile.profileId }, priceUsd), profile, resolution, priceUsd };
-}
-
-/** A path of the unit as a record names it: from the unit's folder, with /. */
-const unitPath = (dir: string, full: string): string => relativePath(dir, full).replaceAll("\\", "/");
-
       outputName: Type.Optional(Type.String({ default: "visuals.mp4", description: "Output filename under assets/animation" })),
       renderScale: Type.Optional(Type.Number({ default: 1, minimum: 0.1, maximum: 1, description: "Preview scale; use 1 for delivery" })),
       keepFrames: Type.Optional(Type.Boolean({ default: false })),
@@ -579,21 +591,32 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
 
   const IMAGE_PARAMS = {
     sceneId: Type.String({ description: "Scene ID (e.g. s1, s2)" }),
-    prompt: Type.String({ description: "Image generation prompt" }),
-    outputWidth: Type.Optional(Type.Integer({ minimum: 64, maximum: 4096, description: "Optional normalized output width" })),
-    outputHeight: Type.Optional(Type.Integer({ minimum: 64, maximum: 4096, description: "Optional normalized output height" })),
+    prompt: Type.String({ description: "What the picture shows, sent to the model as written" }),
+    provider: Type.Optional(StringEnum([...IMAGE_PROVIDERS], {
+      description: "Who draws this picture: \"fal\", any image model in the cloud through fal.ai, paid per picture; or \"openai-codex\", through the operator's ChatGPT plan, nothing per picture. " +
+        "Omitted: what the series' or channel's pipeline.yaml says (image.provider), else fal",
+    })),
+    model: Type.Optional(Type.String({
+      description: "The model that draws. With fal, a fal model id such as fal-ai/flux/dev; with openai-codex, the ChatGPT model that directs the drawing. " +
+        "Omitted: the one pipeline.yaml names for that provider, else the provider's default",
+    })),
+    aspectRatio: Type.Optional(StringEnum(IMAGE_ASPECTS, {
+      description: "The picture's shape, width to height. With fal only, 16:9 when omitted, and only for a model the studio knows how to ask (FLUX dev and schnell, Nano Banana). openai-codex chooses the shape itself: say it in the prompt",
+    })),
+    seed: Type.Optional(Type.Integer({ minimum: 0, description: "The same seed, model, settings and prompt draw the same picture again; another seed is another take. With fal only, for a model that takes one (FLUX dev and schnell). Omitted: the provider picks it" })),
+    outputWidth: Type.Optional(Type.Integer({ minimum: 64, maximum: 4096, description: "Scale and crop the finished picture to this width in pixels, with outputHeight. The picture as drawn is kept in assets/images/source/" })),
+    outputHeight: Type.Optional(Type.Integer({ minimum: 64, maximum: 4096, description: "Scale and crop the finished picture to this height in pixels, with outputWidth" })),
     referenceImagePaths: Type.Optional(Type.Array(Type.String(), {
       maxItems: 5,
-      description: "Existing episode-relative images used as continuity references (Codex provider only)",
+      description: "Existing images, by their path in the episode or source, that the picture is drawn from: a character, a place, the previous shot, or the picture to change. With openai-codex only",
     })),
   };
 
-  interface ImageRequest extends WorkspaceParams {
+  interface ImageRequest extends WorkspaceParams, ImageChoice {
     sceneId: string;
     prompt: string;
     outputWidth?: number;
     outputHeight?: number;
-    referenceImagePaths?: string[];
   }
 
   /**
@@ -603,6 +626,7 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
    * can run at once.
    */
   async function generateOneImage(
+    tool: string,
     params: ImageRequest,
     signal: AbortSignal | undefined,
     ctx: { modelRegistry: { getApiKeyForProvider(provider: string): Promise<string | undefined> } },
@@ -615,71 +639,64 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
     }
     const workspace = where(params);
     const dir = workspace.dir;
-    const libraryRoot = process.env["AVG_LIBRARY_ROOT"] || join(process.cwd(), "library");
-    const provider = resolveImageProvider(libraryRoot, params.channel, params.series);
-    // A source has no budget: a paid provider is refused before anything is written.
-    if (provider.kind === "fal" && workspace.kind === "source") {
-      throw new Error(`image generation with fal is paid, and a source has no budget: set image.provider: openai-codex in the channel's pipeline.yaml, fetch an archive picture (pva_fetch_media), or generate it in an episode`);
-    }
+    // Who draws, with what and at what price: refused here when it cannot be drawn as asked, before anything is written or spent.
+    const plan = planImage(LIBRARY_ROOT, params, params);
     const imgDir = join(dir, "assets", "images");
     mkdirSync(await writePlace(LIBRARY_ROOT, dir, imgDir), { recursive: true });
+    // The record beside the picture has one name, whatever comes back: placed now, so a link out of the workspace is refused for free.
+    const recordPath = await writePlace(LIBRARY_ROOT, dir, join(imgDir, `${params.sceneId}${IMAGE_PROVENANCE_SUFFIX}`));
     // fal's picture is a JPEG, so its name is known now: one linked out of the workspace is refused before the spend.
-    if (provider.kind === "fal") {
+    if (plan.provider === "fal") {
       await writePlace(LIBRARY_ROOT, dir, join(imgDir, `${params.sceneId}.jpg`));
       if (params.outputWidth !== undefined) await writePlace(LIBRARY_ROOT, dir, join(imgDir, "source", `${params.sceneId}.jpg`));
     }
     const referenceImages: CodexReferenceImage[] = [];
+    const references: ImageProvenance["references"] = [];
     for (const relativePath of params.referenceImagePaths ?? []) {
       const guard = await guardWorkspacePath(LIBRARY_ROOT, where(params), relativePath,
       );
       if (!guard.allowed) throw new Error(guard.reason ?? "Reference image path rejected");
       const fullPath = guard.resolved!;
       if (!existsSync(fullPath)) throw new Error(`Reference image not found: ${relativePath}`);
-      referenceImages.push({
-        // Sent to the image model: read as checked (#280).
-        data: await readCheckedFile(dir, fullPath),
-        mimeType: imageMimeType(fullPath),
-      });
-    }
-    if (provider.kind === "fal" && referenceImages.length > 0) {
-      throw new Error("referenceImagePaths requires image.provider: openai-codex");
+      const mimeType = imageMimeType(fullPath);
+      // Sent to the image model: read as checked (#280).
+      const data = await readCheckedFile(dir, fullPath);
+      referenceImages.push({ data, mimeType });
+      references.push({ path: unitPath(dir, fullPath), sha256: sha256(data) });
     }
 
     // The two providers return different encodings, so the extension comes
     // from the result rather than being assumed — the previous code wrote
     // every image as .jpg whatever the bytes actually were.
-    const result =
-      provider.kind === "codex"
-        ? await (async () => {
-            const draw = () => generateImageViaCodex(params.prompt, provider.model, ctx.modelRegistry, referenceImages, signal);
+    const purpose = `image ${params.sceneId}`;
+    const { provider, model } = plan;
+    const result: { data: Buffer; extension: string; provider: string; model: string; seed?: number; revisedPrompt?: string; requestId?: string } =
+      plan.provider === "fal"
+        // Through the episode's spend ledger (avg-91o): reserved
+        // before the request, settled after, refused over budget.
+        ? {
+            ...await paidCall(
+              { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation with fal") },
+              { ...plan.call, purpose },
+              async (spend) => ({ value: await generateImage(params.prompt, plan, spend, signal) }),
+            ),
+            model, provider, extension: "jpg",
+          }
+        : await (async () => {
+            const draw = () => generateImageViaCodex(params.prompt, model, ctx.modelRegistry, referenceImages, signal);
             // The operator's plan covers it: on the episode's ledger at no
             // cost, held to no budget (spend.ts). A source has no ledger.
             if (workspace.kind !== "episode") return draw();
             return includedCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation") },
-              { capability: "image.generate", provider: CODEX_PROVIDER, model: provider.model, purpose: `image ${params.sceneId}` },
+              { capability: plan.call.capability, provider, model, purpose },
               draw,
             );
-          })()
-        : await (async () => {
-            // Through the episode's spend ledger (avg-91o): reserved
-            // before the request, settled after, refused over budget.
-            const fal = await paidCall(
-              { libraryRoot: LIBRARY_ROOT, ...episodeOf(where(params), "image generation with fal") },
-              { capability: "image.generate", provider: "fal", model: provider.model, purpose: `image ${params.sceneId}` },
-              async (spend) => ({ value: await generateImage(params.prompt, provider.model, spend) }),
-            );
-            return {
-              data: fal.data,
-              model: fal.model,
-              provider: "fal",
-              seed: fal.seed,
-              extension: "jpg",
-            } as const;
           })();
 
     const fileName = `${params.sceneId}.${result.extension}`;
     const outPath = await writePlace(LIBRARY_ROOT, dir, join(imgDir, fileName));
+    let source: ImageProvenance["source"];
     if (params.outputWidth !== undefined && params.outputHeight !== undefined) {
       const sourceDir = join(imgDir, "source");
       mkdirSync(await writePlace(LIBRARY_ROOT, dir, sourceDir), { recursive: true });
@@ -696,21 +713,51 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
       if (normalized.status !== 0 || !existsSync(outPath)) {
         throw new Error(`Image normalization failed: ${(normalized.stderr || normalized.stdout).trim().slice(-1000)}`);
       }
+      source = { path: unitPath(dir, sourcePath), sha256: sha256(result.data) };
     } else {
       writeFileSync(await writePlace(LIBRARY_ROOT, dir, outPath), result.data);
     }
 
-    const outputSize = statSync(outPath).size;
-    const seed = "seed" in result ? result.seed : undefined;
+    // What made it, beside it (ADR-0086): enough to read, correct and ask again.
+    const written = source ? readFileSync(outPath) : result.data;
+    const size = pictureSize(written);
+    const record: ImageProvenance = {
+      apiVersion: "studio.video/v1alpha1",
+      kind: "ImageProvenance",
+      tool,
+      provider,
+      model: result.model,
+      prompt: params.prompt,
+      ...(result.revisedPrompt ? { revisedPrompt: result.revisedPrompt } : {}),
+      ...(plan.provider === "fal" ? { aspectRatio: plan.aspectRatio } : {}),
+      ...(result.seed !== undefined ? { seed: result.seed } : {}),
+      references,
+      request: plan.request,
+      ...(result.requestId ? { providerRequestId: result.requestId } : {}),
+      cost: pictureCost(plan.call),
+      output: { path: `assets/images/${fileName}`, sha256: sha256(written) },
+      ...(size && size.width > 0 && size.height > 0 ? { size } : {}),
+      ...(source ? { source } : {}),
+      completedAt: new Date().toISOString(),
+    };
+    writeFileSync(await writePlace(LIBRARY_ROOT, dir, recordPath), `${JSON.stringify(record, null, 2)}\n`);
+
+    // The provider decides the extension, so a scene drawn again by another leaves two pictures of one name: the compiler
+    // stops on them (ambiguous-asset), so they are named here.
+    const twins = readdirSync(imgDir).filter((name) => name !== fileName && /\.(png|jpe?g|webp)$/i.test(name) && name.slice(0, -extname(name).length) === params.sceneId);
+    const outputSize = written.length;
+    const { seed } = result;
     const summary = [
       `✅ ${fileName} — ${(outputSize / 1024).toFixed(0)}KB`,
       `(${result.provider}/${result.model}${seed !== undefined ? `, seed: ${seed}` : ""})`,
+      ...(twins.length > 0 ? [`⚠️ also in assets/images: ${twins.join(", ")}, of the same scene. Remove the one not wanted, or the compiler will find the scene's picture ambiguous`] : []),
     ].join(" ");
 
     return {
       text: summary,
       details: {
         path: outPath,
+        provenancePath: recordPath,
         size: outputSize,
         provider: result.provider,
         ...(params.outputWidth !== undefined && params.outputHeight !== undefined
@@ -718,9 +765,7 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
           : {}),
         model: result.model,
         ...(seed !== undefined ? { seed } : {}),
-        ...("revisedPrompt" in result && result.revisedPrompt
-          ? { revisedPrompt: result.revisedPrompt }
-          : {}),
+        ...(result.revisedPrompt ? { revisedPrompt: result.revisedPrompt } : {}),
       },
     };
   }
@@ -732,8 +777,10 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
     label: "Generate Image",
     description:
       "Generate an image with the provider this series configured — a fal.ai model, or gpt-image through an " +
-      "OpenAI ChatGPT/Codex plan when pipeline.yaml sets image.provider to openai-codex. Saves directly to " +
-      "episode assets/images/. For several images, call pva_generate_images once: it draws them all at the same time.",
+      "OpenAI ChatGPT/Codex plan when pipeline.yaml sets image.provider to openai-codex — or with the provider, model, shape " +
+      "and seed this call names. Saves directly to episode assets/images/, with <sceneId>.provenance.json beside it: the prompt as sent, " +
+      "the model, the settings, the references and the cost. To correct a picture, read that record, change the prompt and call again " +
+      "with the same sceneId. Ask what it would cost first with pva_estimate_cost. For several images, call pva_generate_images once: it draws them all at the same time.",
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
       ...IMAGE_PARAMS,
@@ -742,7 +789,7 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
       // A failure is thrown, never returned with isError: Pi takes a returned
       // result for a success (docs/contributing.md); the MCP host folds the
       // throw into an error result.
-      const { text, details } = await generateOneImage(params, signal, ctx);
+      const { text, details } = await generateOneImage("pva_generate_image", params, signal, ctx);
       return { content: [{ type: "text" as const, text }], details };
     },
   });
@@ -757,7 +804,7 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
     label: "Generate Images",
     description:
       `Generate up to ${MAX_IMAGE_BATCH} images of one episode (or channel source) at the same time, each exactly as ` +
-      "pva_generate_image would: same provider, same files in assets/images/, same spend ledger. Four images take " +
+      "pva_generate_image would: same choices, same files and records in assets/images/, same spend ledger. Four images take " +
       "about as long as one. Each image succeeds or fails on its own; the result lists every one.",
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
@@ -784,7 +831,7 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
       let done = 0;
       const settled = await Promise.allSettled(images.map(async (image) => {
         try {
-          return await generateOneImage({ ...workspace, ...image }, signal, ctx);
+          return await generateOneImage("pva_generate_images", { ...workspace, ...image }, signal, ctx);
         } finally {
           done += 1;
           onUpdate?.({
