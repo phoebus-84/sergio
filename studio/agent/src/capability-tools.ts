@@ -8,12 +8,12 @@
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { createHash } from "node:crypto";
-import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
 import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machines } from "@av/machines";
-import { dirname, extname, join, relative as relativePath } from "node:path";
+import { basename, dirname, extname, join, relative as relativePath } from "node:path";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
@@ -731,6 +731,14 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       ...(result.seed !== undefined ? { seed: result.seed } : {}),
       references,
       request: plan.request,
+      // What happened is above, whole; here is only what this tool takes back for this provider and model.
+      again: {
+        provider, model, prompt: params.prompt,
+        ...(plan.provider === "fal" && plan.takes.aspectRatio ? { aspectRatio: plan.aspectRatio } : {}),
+        ...(plan.takes.seed && result.seed !== undefined ? { seed: result.seed } : {}),
+        ...(references.length > 0 ? { referenceImagePaths: references.map((r) => r.path) } : {}),
+        ...(params.outputWidth !== undefined && params.outputHeight !== undefined ? { outputWidth: params.outputWidth, outputHeight: params.outputHeight } : {}),
+      },
       ...(result.requestId ? { providerRequestId: result.requestId } : {}),
       cost: pictureCost(plan.call),
       output: { path: `assets/images/${fileName}`, sha256: sha256(written) },
@@ -738,7 +746,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       ...(source ? { source } : {}),
       completedAt: new Date().toISOString(),
     };
-    writeFileSync(await writePlace(LIBRARY_ROOT, dir, recordPath), `${JSON.stringify(record, null, 2)}\n`);
+    const recordProblem = await writePictureRecord(dir, recordPath, record);
 
     // The provider decides the extension, so a scene drawn again by another leaves two pictures of one name: the compiler
     // stops on them (ambiguous-asset), so they are named here.
@@ -748,6 +756,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     const summary = [
       `✅ ${fileName} — ${(outputSize / 1024).toFixed(0)}KB`,
       `(${result.provider}/${result.model}${seed !== undefined ? `, seed: ${seed}` : ""})`,
+      ...(recordProblem ? [`⚠️ ${recordProblem} The picture itself was made and is on the ledger: do not generate it again for this`] : []),
       ...(twins.length > 0 ? [`⚠️ also in assets/images: ${twins.join(", ")}, of the same scene. Remove the one not wanted, or the compiler will find the scene's picture ambiguous`] : []),
     ].join(" ");
 
@@ -755,7 +764,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       text: summary,
       details: {
         path: outPath,
-        provenancePath: recordPath,
+        provenancePath: recordProblem ? null : recordPath,
+        ...(recordProblem ? { recordProblem } : {}),
         size: outputSize,
         provider: result.provider,
         ...(params.outputWidth !== undefined && params.outputHeight !== undefined
@@ -766,6 +776,34 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         ...(result.revisedPrompt ? { revisedPrompt: result.revisedPrompt } : {}),
       },
     };
+  }
+
+  /**
+   * The record, whole or not at all: written apart and renamed into place. It
+   * comes after a picture that is made and paid for, so a failure is said and
+   * not thrown; and the record an earlier picture left is removed, because it
+   * would describe a picture that is no longer there. Returns what went wrong,
+   * or null.
+   */
+  async function writePictureRecord(dir: string, recordPath: string, record: ImageProvenance): Promise<string | null> {
+    let partial: string | null = null;
+    try {
+      const place = await writePlace(LIBRARY_ROOT, dir, recordPath);
+      partial = await writePlace(LIBRARY_ROOT, dir, `${recordPath}.${randomUUID()}.tmp`);
+      writeFileSync(partial, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
+      renameSync(partial, place);
+      return null;
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      const name = basename(recordPath);
+      try { if (partial) rmSync(partial, { force: true }); } catch { /* a leftover of our own, under a name nothing reads */ }
+      try {
+        rmSync(recordPath, { force: true });
+        return `it has no record: ${name} could not be written (${why}).`;
+      } catch (left) {
+        return `it has no record: ${name} could not be written (${why}), and what is at that name could not be removed (${left instanceof Error ? left.message : String(left)}): it does not describe this picture.`;
+      }
+    }
   }
 
   const imageFailure = (err: unknown) => `❌ Failed: ${err instanceof Error ? err.message : String(err)}`;

@@ -158,9 +158,9 @@ series' `image.provider` decides, as before:
 What a provider cannot honour is refused with a sentence, before anything is
 spent. Beside each picture they write `<sceneId>.provenance.json`: the prompt
 as sent, the provider and model, the settings and seed, the references, the
-cost and its basis ([ADR-0086](adr/0086-a-picture-says-what-made-it-and-a-cost-can-be-asked-first.md)).
-To correct a picture, change that prompt and generate again with the same
-`sceneId`. Pictures through ComfyUI are `pva_comfyui_run`'s, with a record of
+cost and its basis, and under `again` the inputs that ask for it once more ([ADR-0086](adr/0086-a-picture-says-what-made-it-and-a-cost-can-be-asked-first.md)).
+To correct a picture, change the prompt in `again` and send those inputs with
+the same `sceneId`. Pictures through ComfyUI are `pva_comfyui_run`'s, with a record of
 its own.
 
 A picture's generation, or a line of local speech, stops when the call is

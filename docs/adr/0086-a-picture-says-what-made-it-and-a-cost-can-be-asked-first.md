@@ -29,10 +29,21 @@ things were missing.
 named as a clip's is and shaped by the contract `ImageProvenance`: the tool,
 the provider and model, the prompt as sent and as the provider revised it, the
 shape, the seed, the references by path and hash, what else was sent, the cost
-and its basis, and the picture's own hash. Provider, model, shape and
-references are written in the tool's own words, so that a record can be read,
-corrected and asked again. It describes the picture that is there now; what was
-there before is the history's business.
+and its basis, and the picture's own hash. It says what happened, whole: the
+16:9 a model was sent though nobody knows that it heard it, a seed the
+provider returned though it takes none.
+
+So one field, `again`, holds the inputs that ask for the picture again, under
+the tool's own names and only those it takes for that provider and model. A
+person corrects the prompt there and sends the rest. The alternative was a
+tool that lets through, unrefused, whatever its own record holds; it would have
+to know where a value came from, and the refusal would no longer mean one
+thing.
+
+The record is written whole, apart and then renamed into place. When it cannot
+be written the picture is already made and paid for, so the answer says so
+instead of failing, and the record an earlier picture left is removed: none is
+better than one that describes another picture.
 
 A picture with no record stays valid. `pva_check_provenance` checks the
 records there are. A picture changed since it was generated is reported there

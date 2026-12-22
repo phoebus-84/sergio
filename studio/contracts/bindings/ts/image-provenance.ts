@@ -28,6 +28,17 @@ export interface PictureCost {
   profile: string;
 }
 
+export interface PictureAsk {
+  provider: string;
+  model: string;
+  prompt: string;
+  aspectRatio?: string;
+  seed?: number;
+  referenceImagePaths?: Path[];
+  outputWidth?: number;
+  outputHeight?: number;
+}
+
 export interface ImageProvenance {
   apiVersion: "studio.video/v1alpha1";
   kind: "ImageProvenance";
@@ -49,6 +60,8 @@ export interface ImageProvenance {
   references: PictureFile[];
   /** What else was sent, under the provider's own names. */
   request: Record<string, unknown>;
+  /** Send these, with the unit and the sceneId, to make the picture again: correct the prompt here. The fields above say what happened, and may hold what the tool does not take back. */
+  again: PictureAsk;
   providerRequestId?: string;
   cost: PictureCost;
   /** The picture this record is of. */

@@ -31,10 +31,26 @@
       "then": { "not": { "required": ["amount"] } },
       "else": { "required": ["amount", "currency"] }
     },
+    "PictureAsk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model", "prompt"],
+      "description": "The inputs that ask the tool for this picture again, under the tool's own names, and only those it takes for this provider and model.",
+      "properties": {
+        "provider": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "prompt": { "type": "string", "minLength": 1 },
+        "aspectRatio": { "type": "string", "pattern": "^[0-9]+:[0-9]+$" },
+        "seed": { "type": "integer", "minimum": 0 },
+        "referenceImagePaths": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Path" } },
+        "outputWidth": { "type": "integer", "minimum": 1 },
+        "outputHeight": { "type": "integer", "minimum": 1 }
+      }
+    },
     "ImageProvenance": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["apiVersion", "kind", "tool", "provider", "model", "prompt", "references", "request", "cost", "output", "completedAt"],
+      "required": ["apiVersion", "kind", "tool", "provider", "model", "prompt", "references", "request", "again", "cost", "output", "completedAt"],
       "properties": {
         "apiVersion": { "const": "studio.video/v1alpha1" },
         "kind": { "const": "ImageProvenance" },
@@ -47,6 +63,7 @@
         "seed": { "type": "integer", "minimum": 0, "description": "The seed the provider returned, else the one sent. Absent when neither is known." },
         "references": { "type": "array", "items": { "$ref": "#/$defs/PictureFile" }, "description": "The pictures it was made from, in the order sent." },
         "request": { "type": "object", "description": "What else was sent, under the provider's own names." },
+        "again": { "$ref": "#/$defs/PictureAsk", "description": "Send these, with the unit and the sceneId, to make the picture again: correct the prompt here. The fields above say what happened, and may hold what the tool does not take back." },
         "providerRequestId": { "type": "string", "minLength": 1 },
         "cost": { "$ref": "#/$defs/PictureCost" },
         "output": { "$ref": "#/$defs/PictureFile", "description": "The picture this record is of." },

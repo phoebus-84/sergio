@@ -97,9 +97,11 @@ commands become available through the agent.
   Each picture can name its own `provider`, `model`, `aspectRatio` and `seed`; leave them out unless
   the person or the look asks for one, and the series' choice holds. Beside each picture is
   `assets/images/<sceneId>.provenance.json`: the prompt as sent, the model, the settings, the seed, the
-  references, the cost. **To correct a picture**, read that record, change only what is wrong in its
-  `prompt`, and call again with the same `sceneId` and the record's own provider, model, shape and
-  references; add its `seed`, when it has one, to keep the composition near. The person may have
+  references, the cost. **To correct a picture**, read that record and send its `again`
+  as it is, with the unit, the same `sceneId` and only what is wrong changed in the `prompt`. The other
+  fields say what happened and may hold what the tool refuses for that model: do not send them. `again`
+  holds the seed, where the model takes one, which keeps the composition near: drop it for another
+  take. The person may have
   corrected the prompt themselves and generated again: the record is what is true now, not what you sent.
 - `pva_estimate_cost` — What a call of another tool would reserve on the ledger, before making it
   (`tool`, `params`). It spends nothing. Say the figure when you ask the person to approve a paid call.

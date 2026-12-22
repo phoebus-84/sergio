@@ -27,7 +27,14 @@
       "width": 1024,
       "height": 576
     },
-    "completedAt": "2026-01-02T03:04:05.000Z"
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "again": {
+      "provider": "fal",
+      "model": "fal-ai/flux/dev",
+      "prompt": "a lighthouse at dusk",
+      "aspectRatio": "16:9",
+      "seed": 7
+    }
   },
   {
     "apiVersion": "studio.video/v1alpha1",
@@ -61,7 +68,12 @@
       "path": "assets/images/source/s2.png",
       "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
     },
-    "providerRequestId": "resp_1"
+    "providerRequestId": "resp_1",
+    "again": {
+      "provider": "openai-codex",
+      "model": "gpt-6.1-sol",
+      "prompt": "a lighthouse at dusk"
+    }
   },
   {
     "apiVersion": "studio.video/v1alpha1",
@@ -89,6 +101,11 @@
       "width": 1024,
       "height": 576
     },
-    "completedAt": "2026-01-02T03:04:05.000Z"
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "again": {
+      "provider": "fal",
+      "model": "fal-ai/some/model",
+      "prompt": "a lighthouse at dusk"
+    }
   }
 ]

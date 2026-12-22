@@ -27,6 +27,16 @@ const TOKEN = (() => {
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const sha = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 
+/** While true, no file can be renamed into place: a record that cannot be written. */
+let noRename = false;
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, renameSync: (from: string, to: string) => {
+    if (noRename && to.endsWith(".provenance.json")) throw new Error("EROFS: read-only file system");
+    return actual.renameSync(from, to);
+  } };
+});
+
 interface Tool { name: string; parameters: { properties: Record<string, { description?: string }> }; execute: (...args: unknown[]) => Promise<{ content: { text: string }[]; details: Record<string, any>; isError?: boolean }> }
 
 let root: string;
@@ -44,6 +54,7 @@ beforeEach(() => {
   process.env.AVG_LIBRARY_ROOT = root;
   process.env.FAL_KEY = "a-key-for-tests";
   sent = [];
+  noRename = false;
   falAnswer = { images: [{ url: "https://cdn.example/out.jpg" }], seed: 7 };
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: string }) => {
     if (url.startsWith("https://fal.run/")) {
@@ -172,6 +183,7 @@ describe("a picture says what made it", () => {
       apiVersion: "studio.video/v1alpha1", kind: "ImageProvenance", tool: "pva_generate_image",
       provider: "fal", model: "fal-ai/flux/dev", prompt: "a lighthouse at dusk", aspectRatio: "4:3", seed: 7, references: [],
       request: { image_size: "landscape_4_3", num_inference_steps: 28 },
+      again: { provider: "fal", model: "fal-ai/flux/dev", prompt: "a lighthouse at dusk", aspectRatio: "4:3", seed: 7 },
       cost: { basis: "estimate", amount: 0.005, currency: "USD", profile: "fal-ai/flux/dev@v1" },
       output: { path: "assets/images/s1.jpg", sha256: sha(PNG) }, size: { width: 1, height: 1 },
       completedAt: expect.any(String),
@@ -221,6 +233,45 @@ describe("a picture says what made it", () => {
     const out = await draw({ provider: "openai-codex" });
     expect(record().output.path).toBe("assets/images/s1.png");
     expect(out.content[0]!.text).toMatch(/also in assets\/images: s1\.jpg/);
+  });
+
+  it("asked again as its record says, the same request is made, whoever draws and whatever is known of the model", async () => {
+    mkdirSync(join(dir, "assets", "images"), { recursive: true });
+    writeFileSync(join(dir, "assets", "images", "hero.png"), PNG);
+    for (const [first, seeded] of [
+      [{}, true], [{ aspectRatio: "3:4", seed: 9, outputWidth: 64, outputHeight: 96 }, true], [{ model: "fal-ai/nano-banana-pro", aspectRatio: "9:16" }, false],
+      [{ model: "fal-ai/nano-banana" }, false], [{ model: "someone/elses-model" }, false], [{ provider: "openai-codex", referenceImagePaths: ["assets/images/hero.png"] }, false],
+    ] as [Record<string, unknown>, boolean][]) {
+      sent = [];
+      await draw(first);
+      const { again, seed } = record();
+      const what = JSON.stringify(first);
+      expect(again.seed, what).toBe(seeded ? seed : undefined);
+      await draw({ prompt: undefined, ...again });
+      const strip = (b: Record<string, any>) => ({ ...b, prompt_cache_key: undefined });
+      expect(strip(sent[1]!.body), what).toEqual({ ...strip(sent[0]!.body), ...(seeded ? { seed } : {}) });
+      expect(sent[1]!.url).toBe(sent[0]!.url);
+      expect(record().size, what).toEqual(first.outputWidth ? { width: 64, height: 96 } : { width: 1, height: 1 });
+    }
+  });
+
+  it("a record that cannot be written: the picture is said made, paid and without one, and the older record does not stay to describe it", async () => {
+    await draw({ prompt: "the first" });
+    noRename = true;
+    const out = await draw({ prompt: "the second" });
+    expect(out.isError).toBeFalsy();
+    expect(out.content[0]!.text).toMatch(/s1\.jpg .*has no record.*EROFS.*was made and is on the ledger/s);
+    expect(out.details).toMatchObject({ provenancePath: null, recordProblem: expect.stringMatching(/EROFS/) });
+    expect(readdirSync(join(dir, "assets", "images"))).toEqual(["s1.jpg"]);
+    expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled", "spend-reserved", "spend-settled"]);
+  });
+
+  it("a record whose path is taken by a folder says that it could not be cleared either", async () => {
+    mkdirSync(join(dir, "assets", "images", "s1.provenance.json", "x"), { recursive: true });
+    const out = await draw();
+    expect(out.content[0]!.text).toMatch(/has no record/);
+    expect(out.content[0]!.text).toMatch(/could not be removed/);
+    expect(readdirSync(join(dir, "assets", "images")).sort()).toEqual(["s1.jpg", "s1.provenance.json"]);
   });
 
   it("pva_check_provenance holds each picture to its record, and lets one with none be", async () => {

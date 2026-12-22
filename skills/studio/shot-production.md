@@ -123,8 +123,8 @@ Rules that hold whatever the source:
   what makes shot 140 match shot 3.
 - **A still says what made it.** `assets/images/<sceneId>.provenance.json`
   holds the prompt as sent, the model, the settings, the references and the
-  cost. To correct a still, start from that prompt, change only what is
-  wrong, and generate again under the same `sceneId`; the record then
+  cost. To correct a still, send the record's `again` under the same
+  `sceneId`, with only what is wrong changed in its prompt; the record then
   describes the new one. A still with no record is older, or came from
   elsewhere.
 - **Ask before a paid take.** `pva_estimate_cost` says what a call would

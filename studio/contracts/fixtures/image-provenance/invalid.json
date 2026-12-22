@@ -27,7 +27,14 @@
       "width": 1024,
       "height": 576
     },
-    "completedAt": "2026-01-02T03:04:05.000Z"
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "again": {
+      "provider": "fal",
+      "model": "fal-ai/flux/dev",
+      "prompt": "a lighthouse at dusk",
+      "aspectRatio": "16:9",
+      "seed": 7
+    }
   },
   {
     "apiVersion": "studio.video/v1alpha1",
@@ -57,7 +64,14 @@
       "width": 1024,
       "height": 576
     },
-    "completedAt": "2026-01-02T03:04:05.000Z"
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "again": {
+      "provider": "fal",
+      "model": "fal-ai/flux/dev",
+      "prompt": "a lighthouse at dusk",
+      "aspectRatio": "16:9",
+      "seed": 7
+    }
   },
   {
     "apiVersion": "studio.video/v1alpha1",
@@ -87,7 +101,14 @@
       "width": 1024,
       "height": 576
     },
-    "completedAt": "2026-01-02T03:04:05.000Z"
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "again": {
+      "provider": "fal",
+      "model": "fal-ai/flux/dev",
+      "prompt": "a lighthouse at dusk",
+      "aspectRatio": "16:9",
+      "seed": 7
+    }
   },
   {
     "apiVersion": "studio.video/v1alpha1",
@@ -115,7 +136,14 @@
       "width": 1024,
       "height": 576
     },
-    "completedAt": "2026-01-02T03:04:05.000Z"
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "again": {
+      "provider": "fal",
+      "model": "fal-ai/flux/dev",
+      "prompt": "a lighthouse at dusk",
+      "aspectRatio": "16:9",
+      "seed": 7
+    }
   },
   {
     "apiVersion": "studio.video/v1alpha1",
@@ -145,7 +173,12 @@
       "width": 1024,
       "height": 576
     },
-    "completedAt": "2026-01-02T03:04:05.000Z"
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "again": {
+      "provider": "fal",
+      "model": "fal-ai/flux/dev",
+      "prompt": "a lighthouse at dusk"
+    }
   },
   {
     "apiVersion": "studio.video/v1alpha1",
@@ -175,7 +208,12 @@
       "width": 1024,
       "height": 576
     },
-    "completedAt": "2026-01-02T03:04:05.000Z"
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "again": {
+      "provider": "fal",
+      "model": "fal-ai/flux/dev",
+      "prompt": "a lighthouse at dusk"
+    }
   },
   {
     "apiVersion": "studio.video/v1alpha1",
@@ -205,7 +243,14 @@
       "width": 1024,
       "height": 576
     },
-    "completedAt": "2026-01-02T03:04:05.000Z"
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "again": {
+      "provider": "fal",
+      "model": "fal-ai/flux/dev",
+      "prompt": "a lighthouse at dusk",
+      "aspectRatio": "16:9",
+      "seed": 7
+    }
   },
   {
     "apiVersion": "studio.video/v1alpha1",
@@ -236,13 +281,57 @@
       "height": 576
     },
     "completedAt": "2026-01-02T03:04:05.000Z",
-    "surprise": true
+    "surprise": true,
+    "again": {
+      "provider": "fal",
+      "model": "fal-ai/flux/dev",
+      "prompt": "a lighthouse at dusk",
+      "aspectRatio": "16:9",
+      "seed": 7
+    }
   },
   {
     "apiVersion": "studio.video/v1alpha1",
     "kind": "ImageProvenance",
     "tool": "pva_generate_image",
     "provider": "fal",
+    "prompt": "a lighthouse at dusk",
+    "aspectRatio": "16:9",
+    "seed": 7,
+    "references": [],
+    "request": {
+      "image_size": "landscape_16_9",
+      "num_inference_steps": 28
+    },
+    "cost": {
+      "basis": "estimate",
+      "amount": 0.005,
+      "currency": "USD",
+      "profile": "fal-ai/flux/dev@v1"
+    },
+    "output": {
+      "path": "assets/images/s1.jpg",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "size": {
+      "width": 1024,
+      "height": 576
+    },
+    "completedAt": "2026-01-02T03:04:05.000Z",
+    "again": {
+      "provider": "fal",
+      "model": "m",
+      "prompt": "a lighthouse at dusk",
+      "aspectRatio": "16:9",
+      "seed": 7
+    }
+  },
+  {
+    "apiVersion": "studio.video/v1alpha1",
+    "kind": "ImageProvenance",
+    "tool": "pva_generate_image",
+    "provider": "fal",
+    "model": "fal-ai/flux/dev",
     "prompt": "a lighthouse at dusk",
     "aspectRatio": "16:9",
     "seed": 7,

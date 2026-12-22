@@ -51,6 +51,8 @@ export type ImagePlan = {
   model: string;
   /** What is sent besides the prompt and the references, under the provider's own names. */
   request: Record<string, unknown>;
+  /** Which of its choices this provider and model take: what a record may ask again with. */
+  takes: { aspectRatio: boolean; seed: boolean };
 } & (
   // `call` is the picture as the unit's ledger is told of it.
   | { provider: "fal"; aspectRatio: ImageAspect; seed?: number; call: PaidPrice }
@@ -124,7 +126,7 @@ function planFal(model: string, choice: ImageChoice): ImagePlan {
     ...(choice.seed !== undefined ? { seed: choice.seed } : {}),
   };
   return {
-    provider: "fal", model, request, aspectRatio,
+    provider: "fal", model, request, aspectRatio, takes: { aspectRatio: takes.shape !== undefined, seed: takes.seed === true },
     ...(choice.seed !== undefined ? { seed: choice.seed } : {}),
     call: { capability: "image.generate", provider: "fal", model, estimate: falEstimate(model) },
   };
@@ -135,7 +137,7 @@ function planCodex(model: string, choice: ImageChoice): ImagePlan {
     throw new Error(`${CODEX_PROVIDER} takes no aspectRatio: it chooses the picture's shape itself. Say the shape in the prompt, or give outputWidth and outputHeight to have the picture scaled and cropped`);
   }
   if (choice.seed !== undefined) throw new Error(`${CODEX_PROVIDER} takes no seed: the same prompt draws another picture each time`);
-  return { provider: CODEX_PROVIDER, model, request: { output_format: "png" }, call: { capability: "image.generate", provider: CODEX_PROVIDER, model, estimate: "included" } };
+  return { provider: CODEX_PROVIDER, model, request: { output_format: "png" }, takes: { aspectRatio: false, seed: false }, call: { capability: "image.generate", provider: CODEX_PROVIDER, model, estimate: "included" } };
 }
 
 /** The plan of one picture for the unit the parameters name; throws, saying why, when it cannot be drawn as asked. */
