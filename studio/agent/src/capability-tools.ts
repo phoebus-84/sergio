@@ -275,7 +275,7 @@ const samplingBody = (s: Sampling) => ({
 });
 
 async function synthesizeSpeech(
-  text: string, voice: string, speed: number, instruct?: string, language?: string, sampling: Sampling = {}, seed?: number,
+  text: string, voice: string, speed: number, instruct?: string, language?: string, sampling: Sampling = {}, seed?: number, signal?: AbortSignal,
 ): Promise<{ audioPath: string; durationSec: number; result: WorkerSynthesis }> {
   const ttsUrl = process.env.AVG_TTS_WORKER_URL || DEFAULT_TTS_WORKER_URL;
 
@@ -283,8 +283,18 @@ async function synthesizeSpeech(
   if (instruct) reqBody.instruct = instruct;
   if (language) reqBody.language = language;
 
-  const res = await fetch(`${ttsUrl}/synthesize`, {
+  const res = await untilCancelled(signal, () => fetch(`${ttsUrl}/synthesize`, {
     method: "POST",
+/** Waits on the voice worker until it answers or the call is cancelled, and then says so. */
+async function untilCancelled<T>(signal: AbortSignal | undefined, wait: () => Promise<T>): Promise<T> {
+  try {
+    return await wait();
+  } catch (e) {
+    if (!signal?.aborted) throw e;
+    throw new Error("cancelled: stopped waiting for the voice worker and wrote nothing. It is local and free, so nothing was reserved; the worker may still finish the line it was on", { cause: e });
+  }
+}
+
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(reqBody),
   });
@@ -294,7 +304,7 @@ async function synthesizeSpeech(
     throw new Error(`TTS error: ${res.status} ${typeof err?.detail === "string" ? err.detail : JSON.stringify(err?.detail ?? res.statusText)}`);
   }
 
-  const body = await res.json() as { ok: boolean; result?: WorkerSynthesis & { error?: string | null } };
+  const body = await untilCancelled(signal, () => res.json()) as { ok: boolean; result?: WorkerSynthesis & { error?: string | null } };
   if (!body.ok || !body.result?.wav_path) {
     throw new Error(`TTS synthesis failed: ${body.result?.error ?? JSON.stringify(body)}`);
   }
@@ -325,11 +335,13 @@ interface CloneSynthesis {
 const CLONE_LANGUAGES: Record<string, string> = { auto: "auto", italian: "italian", english: "english", german: "german", french: "french", spanish: "spanish", portuguese: "portuguese", russian: "russian", japanese: "japanese", korean: "korean", chinese: "chinese" };
 
 /** A clone voice speaks through the Base model, with the reference the operator enrolled with consent; never a fallback to a preset. */
-async function synthesizeWithClone(voiceId: string, text: string, language: string | undefined, seed: number | undefined, sampling: Sampling = {}): Promise<CloneSynthesis> {
+async function synthesizeWithClone(voiceId: string, text: string, language: string | undefined, seed: number | undefined, sampling: Sampling = {}, signal?: AbortSignal): Promise<CloneSynthesis> {
   const ttsUrl = process.env.AVG_TTS_WORKER_URL || DEFAULT_TTS_WORKER_URL;
   const body = { text, language: CLONE_LANGUAGES[language ?? "auto"] ?? "auto", model_size: "1.7B", ...(seed !== undefined ? { seed } : {}), ...samplingBody(sampling) };
-  const res = await fetch(`${ttsUrl}/voices/${encodeURIComponent(voiceId)}/synthesize`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const out = await res.json().catch(() => ({})) as CloneSynthesis & { error?: string; detail?: unknown };
+  const res = await untilCancelled(signal, () => fetch(`${ttsUrl}/voices/${encodeURIComponent(voiceId)}/synthesize`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...(signal ? { signal } : {}),
+  }));
+  const out = await untilCancelled(signal, () => res.json().catch((e: unknown) => { if (signal?.aborted) throw e; return {}; })) as CloneSynthesis & { error?: string; detail?: unknown };
   if (!res.ok || !out.wav_path) {
     throw new Error(`clone voice ${voiceId}: ${res.status} ${out.error ?? (typeof out.detail === "string" ? out.detail : JSON.stringify(out.detail ?? res.statusText))}`);
   }
@@ -1282,7 +1294,7 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
         if (voice.startsWith("clone:") && !clone) throw new Error(`"${voice}" is not clone:<voice id>; list the enrolled voices with pva_voices`);
         if (clone) {
           if (params.instruct) throw new Error("a clone voice takes no instruct: its manner is the reference's");
-          const c = await synthesizeWithClone(clone[1]!, params.text, params.language, params.seed, sampling);
+          const c = await synthesizeWithClone(clone[1]!, params.text, params.language, params.seed, sampling, signal);
           mkdirSync(await writePlace(LIBRARY_ROOT, dir, narrationDir), { recursive: true });
           copyFileSync(c.wav_path, await writePlace(LIBRARY_ROOT, dir, destPath));
           const wavSha256 = createHash("sha256").update(readFileSync(destPath)).digest("hex");
@@ -1312,7 +1324,7 @@ const unitPath = (dir: string, full: string): string => relativePath(dir, full).
             details: { audioPath: destPath, durationSec: c.duration_seconds, receiptPath, receipt },
           };
         }
-        const result = await synthesizeSpeech(params.text, voice, params.speed ?? 1.0, params.instruct, params.language, sampling, params.seed);
+        const result = await synthesizeSpeech(params.text, voice, params.speed ?? 1.0, params.instruct, params.language, sampling, params.seed, signal);
 
         // Copy audio to the workspace's artifacts/narration/
         mkdirSync(await writePlace(LIBRARY_ROOT, dir, narrationDir), { recursive: true });
