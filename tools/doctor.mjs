@@ -69,7 +69,7 @@ async function musicChrome() {
   }
 }
 
-/** The model that finds a film's media by what they show (@av/media-index): installed only on request. */
+/** The model that finds media by what they show (@av/media-index): installed only on request. */
 async function meaningModel() {
   try {
     const { installedModel } = await import("@av/media-index");

@@ -1,4 +1,4 @@
-// Type declarations for a film's media found by meaning (ADR-0087).
+// Type declarations for media found by meaning (ADR-0087).
 // The answers' types are generated from the schema into bindings/ts/media-meaning.ts.
 
 export type MeaningDefinition = "MediaIndexRefreshed" | "MediaFound" | "MediaPicked" | "MeaningRefusal";

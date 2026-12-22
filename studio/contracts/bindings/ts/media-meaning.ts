@@ -4,27 +4,31 @@
  * Auto-generated — do not edit directly.
  */
 
+import type { UnitKey } from "./agent-session";
+
 export type MediaId = string;
 
 export type Instant = number;
 
 export interface MediaPlace {
   id: MediaId;
-  /** `footage`: the film's footage log. `held`: fetched from an archive or derived from what was, with its record beside it. */
+  /** `footage`: a film's footage log. `held`: fetched from an archive or derived from what was, with its record beside it. */
   source: "footage" | "held";
   kind: "video" | "image";
   /** The name footage had where it came from; the title a held item's record gives. */
   title: string;
-  /** The unit or source that holds the file, relative to the film; empty for the film itself. */
+  /** The unit or source that holds the file, relative to the project; empty for the project itself. */
   workspace: string;
+  /** Whether the file is in the asking unit's own folder. A held file that is not is brought in with pva_reuse_local_media, which holds it to the unit's policy again; a film's footage is used where it is. */
+  inUnit: boolean;
   /** The file, relative to `workspace`. */
   path: string;
-  /** A held file's record, relative to the film: what pva_reuse_local_media takes. Null for footage. */
+  /** A held file's record, relative to the project: what pva_reuse_local_media takes. Null for footage. */
   recordPath: string | null;
   durationSeconds: number | null;
-  /** A clip's contact sheet, relative to the film. Null when it has none. */
+  /** A clip's contact sheet, relative to the project. Null when it has none. */
   sheet: string | null;
-  /** A still to look at, relative to the film, when there is no sheet: the picture itself, or a frame of the video. Null when there is a sheet, or nothing. */
+  /** A still to look at, relative to the project, when there is no sheet: the picture itself, or a frame of the video. Null when there is a sheet, or nothing. */
   preview: string | null;
   /** Footage's origin as its log says it; held media are stock. */
   origin: "camera" | "recording" | "stock" | "generated" | "other";
@@ -35,11 +39,11 @@ export interface MediaPlace {
   shot: string | null;
   /** A held file's licence by its id; for footage, what the log says, in its own words. Null when nothing is said. */
   licence: string | null;
-  /** Whether the film's licence policy admits it. Footage of the film's own with no licence said is admitted; a licence that cannot be told is not. */
+  /** Whether the licence policy of the asking unit (its series' over its channel's, or its film's) admits it. Footage of the film's own with no licence said is admitted; a licence that cannot be told is not. */
   allowed: boolean;
   /** Why the policy does not admit it; null when it does. */
   refusal: string | null;
-  /** Other places of the film that hold the same bytes: a file is answered once. */
+  /** Other places of the project that hold the same bytes: a file is answered once. */
   alsoAt: MediaId[];
 }
 
@@ -56,8 +60,10 @@ export interface MediaHit {
 }
 
 export interface MediaFound {
-  /** The project asked. */
-  film: string;
+  /** The film or the channel whose index this is; every path starts from its folder. */
+  project: string;
+  /** The unit that asked, by its key: `channel/series/episode`, or `film/_/_` for a film. Null when a channel was named alone. */
+  unit: UnitKey | null;
   /** The model the index was built with. */
   model: string;
   /** How many files the filters let through: what the hits were chosen among. */
@@ -74,7 +80,10 @@ export interface MediaPick {
 }
 
 export interface MediaPicked {
-  film: string;
+  /** The film or the channel whose index this is; every path starts from its folder. */
+  project: string;
+  /** The unit that asked, by its key: `channel/series/episode`, or `film/_/_` for a film. Null when a channel was named alone. */
+  unit: UnitKey | null;
   model: string;
   /** The ids given that the index does not have, left out. */
   notIndexed: string[];
@@ -88,7 +97,10 @@ export interface MediaIndexProblem {
 }
 
 export interface MediaIndexRefreshed {
-  film: string;
+  /** The film or the channel whose index this is; every path starts from its folder. */
+  project: string;
+  /** The unit that asked, by its key: `channel/series/episode`, or `film/_/_` for a film. Null when a channel was named alone. */
+  unit: UnitKey | null;
   /** The model and its weights. */
   model: string;
   /** Files in the index now. */
@@ -112,7 +124,7 @@ export interface MediaIndexRefreshed {
 }
 
 export interface MeaningRefusal {
-  /** `model-missing`: the model is not installed on this machine, `message` says how. `not-indexed`: the film has no index, or not that file. `other-model`, `damaged`: the index has to be made again. `cancelled`: what an index refresh had done is kept. */
+  /** `model-missing`: the model is not installed on this machine, `message` says how. `not-indexed`: the project has no index, or not that file. `other-model`, `damaged`: the index has to be made again. `cancelled`: what an index refresh had done is kept. */
   code: "model-missing" | "runtime-missing" | "not-indexed" | "other-model" | "damaged" | "busy" | "cancelled" | "bad-input" | "failed";
   /** A sentence for the person. */
   message: string;

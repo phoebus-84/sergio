@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.studio.video/v1alpha1/media-meaning.schema.json",
-  "title": "A film's media found by what they show",
-  "description": "What the tools that search a film's footage and held media by meaning answer in `details` (ADR-0087). Like the gateway's answers, these carry no `apiVersion` or `kind`: they are versioned by the contracts version. Paths are relative to the film's folder unless they say otherwise; `film` is a film's slug, or a channel's for the media it holds.",
+  "title": "Media found by what they show",
+  "description": "What the tools that search, by meaning, the media an episode or a film can use answer in `details` (ADR-0087). Like the gateway's answers, these carry no `apiVersion` or `kind`: they are versioned by the contracts version. Paths are relative to the project's folder (the film's or the channel's) unless they say otherwise.",
   "$defs": {
     "MediaId": {
       "type": "string",
       "pattern": "^(footage|held):.+$",
-      "description": "An item of a film's index: `footage:` and a clip's id in the footage log, or `held:` and the place of a held file's record, relative to the film."
+      "description": "An item of a project's index: `footage:` and a clip's id in the footage log, or `held:` and the place of a held file's record, relative to the project."
     },
     "Instant": {
       "type": "number",
@@ -23,6 +23,7 @@
         "kind",
         "title",
         "workspace",
+        "inUnit",
         "path",
         "recordPath",
         "durationSeconds",
@@ -37,7 +38,7 @@
         "refusal",
         "alsoAt"
       ],
-      "description": "A file of the film, footage or held with a record, and what is said of it now.",
+      "description": "A file of the project, footage or held with a record, and what is said of it now.",
       "properties": {
         "id": {
           "$ref": "#/$defs/MediaId"
@@ -47,7 +48,7 @@
             "footage",
             "held"
           ],
-          "description": "`footage`: the film's footage log. `held`: fetched from an archive or derived from what was, with its record beside it."
+          "description": "`footage`: a film's footage log. `held`: fetched from an archive or derived from what was, with its record beside it."
         },
         "kind": {
           "enum": [
@@ -61,7 +62,11 @@
         },
         "workspace": {
           "type": "string",
-          "description": "The unit or source that holds the file, relative to the film; empty for the film itself."
+          "description": "The unit or source that holds the file, relative to the project; empty for the project itself."
+        },
+        "inUnit": {
+          "type": "boolean",
+          "description": "Whether the file is in the asking unit's own folder. A held file that is not is brought in with pva_reuse_local_media, which holds it to the unit's policy again; a film's footage is used where it is."
         },
         "path": {
           "type": "string",
@@ -80,7 +85,7 @@
               "type": "null"
             }
           ],
-          "description": "A held file's record, relative to the film: what pva_reuse_local_media takes. Null for footage."
+          "description": "A held file's record, relative to the project: what pva_reuse_local_media takes. Null for footage."
         },
         "durationSeconds": {
           "oneOf": [
@@ -104,7 +109,7 @@
               "type": "null"
             }
           ],
-          "description": "A clip's contact sheet, relative to the film. Null when it has none."
+          "description": "A clip's contact sheet, relative to the project. Null when it has none."
         },
         "preview": {
           "oneOf": [
@@ -117,7 +122,7 @@
               "type": "null"
             }
           ],
-          "description": "A still to look at, relative to the film, when there is no sheet: the picture itself, or a frame of the video. Null when there is a sheet, or nothing."
+          "description": "A still to look at, relative to the project, when there is no sheet: the picture itself, or a frame of the video. Null when there is a sheet, or nothing."
         },
         "origin": {
           "enum": [
@@ -178,7 +183,7 @@
         },
         "allowed": {
           "type": "boolean",
-          "description": "Whether the film's licence policy admits it. Footage of the film's own with no licence said is admitted; a licence that cannot be told is not."
+          "description": "Whether the licence policy of the asking unit (its series' over its channel's, or its film's) admits it. Footage of the film's own with no licence said is admitted; a licence that cannot be told is not."
         },
         "refusal": {
           "oneOf": [
@@ -197,7 +202,7 @@
           "items": {
             "$ref": "#/$defs/MediaId"
           },
-          "description": "Other places of the film that hold the same bytes: a file is answered once."
+          "description": "Other places of the project that hold the same bytes: a file is answered once."
         }
       }
     },
@@ -256,7 +261,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "film",
+        "project",
+        "unit",
         "model",
         "searched",
         "notIndexed",
@@ -264,10 +270,21 @@
       ],
       "description": "pva_find_by_meaning and pva_find_similar_media: the files, best first.",
       "properties": {
-        "film": {
+        "project": {
           "type": "string",
           "minLength": 1,
-          "description": "The project asked."
+          "description": "The film or the channel whose index this is; every path starts from its folder."
+        },
+        "unit": {
+          "oneOf": [
+            {
+              "$ref": "agent-session.schema.json#/$defs/UnitKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The unit that asked, by its key: `channel/series/episode`, or `film/_/_` for a film. Null when a channel was named alone."
         },
         "model": {
           "type": "string",
@@ -323,16 +340,29 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "film",
+        "project",
+        "unit",
         "model",
         "notIndexed",
         "picks"
       ],
       "description": "pva_pick_different_media: of the files given, the most unlike each other, in the order they were picked.",
       "properties": {
-        "film": {
+        "project": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "The film or the channel whose index this is; every path starts from its folder."
+        },
+        "unit": {
+          "oneOf": [
+            {
+              "$ref": "agent-session.schema.json#/$defs/UnitKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The unit that asked, by its key: `channel/series/episode`, or `film/_/_` for a film. Null when a channel was named alone."
         },
         "model": {
           "type": "string",
@@ -379,7 +409,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "film",
+        "project",
+        "unit",
         "model",
         "items",
         "moments",
@@ -394,9 +425,21 @@
       ],
       "description": "pva_index_media_meaning: what the index holds now and what was done to bring it there.",
       "properties": {
-        "film": {
+        "project": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "The film or the channel whose index this is; every path starts from its folder."
+        },
+        "unit": {
+          "oneOf": [
+            {
+              "$ref": "agent-session.schema.json#/$defs/UnitKey"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The unit that asked, by its key: `channel/series/episode`, or `film/_/_` for a film. Null when a channel was named alone."
         },
         "model": {
           "type": "string",
@@ -483,7 +526,7 @@
             "bad-input",
             "failed"
           ],
-          "description": "`model-missing`: the model is not installed on this machine, `message` says how. `not-indexed`: the film has no index, or not that file. `other-model`, `damaged`: the index has to be made again. `cancelled`: what an index refresh had done is kept."
+          "description": "`model-missing`: the model is not installed on this machine, `message` says how. `not-indexed`: the project has no index, or not that file. `other-model`, `damaged`: the index has to be made again. `cancelled`: what an index refresh had done is kept."
         },
         "message": {
           "type": "string",

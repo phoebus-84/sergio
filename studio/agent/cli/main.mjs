@@ -38,7 +38,7 @@ const USAGE = `Usage:
   sergio mcp             serve the studio's tools over MCP on stdio
   sergio machines        list, stop and settle rented machines; build and delete
                          prepared images (sergio machines help says how)
-  sergio meaning         install the model that finds a film's media by what they
+  sergio meaning         install the model that finds media by what they
                          show, and measure it (sergio meaning help says how)
   sergio gateway <config.json>
                          run the gateway (what the browser studio and other

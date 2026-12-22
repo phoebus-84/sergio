@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// sergio meaning — the model a film's media are found by meaning with (ADR-0087)
+// sergio meaning — the model media are found by meaning with (ADR-0087)
 // ---------------------------------------------------------------------------
 // A person's to install: the tools never fetch it, they say it is missing.
 //

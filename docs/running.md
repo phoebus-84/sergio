@@ -158,8 +158,9 @@ agent the same thing from inside a session.
 
 ### Finding media by what they show
 
-A film's footage, and the pictures and videos it holds from archives, can be
-found by a description of what is in the picture, tagged or not, in Italian,
+The pictures and videos an episode of a series and its channel hold from
+archives, or a film's and its footage, can be found by a description of what is
+in the picture, tagged or not, in Italian,
 English or another language
 ([ADR-0087](adr/0087-a-films-media-are-found-by-what-they-show.md)). It runs on
 this machine: nothing is sent anywhere and nothing is paid.
@@ -171,12 +172,15 @@ this machine: nothing is sent anywhere and nothing is paid.
 2. Try it on pictures of yours: `sergio meaning measure <folder>
    --queries=<file>`, with a description a line in the file, prints the five
    best pictures for each and the times taken.
-3. In a session, `pva_index_media_meaning` reads a film's media (about a fifth
-   of a second a picture on a CPU, a dozen pictures or more for a clip), and
-   again after more came in: only what is new or changed is read. The index is
-   in the film's `.cache/media-index/` and can be deleted at any time.
-4. `pva_find_by_meaning` answers a description with the nearest files, each
-   once, with the second of a clip that matches best;
+3. In a session, `pva_index_media_meaning` reads the media of the channel or
+   the film (about a fifth of a second a picture on a CPU, a dozen pictures or
+   more for a clip), and again after more came in: only what is new or changed
+   is read. One index serves all the episodes of a channel; it is in the
+   channel's or the film's `.cache/media-index/` and can be deleted at any time.
+4. `pva_find_by_meaning`, asked from an episode (`channel`, `series`,
+   `episode`) or a film (`channel` its slug), answers a description with the
+   nearest files, each once, with the second of a clip that matches best, and
+   whether the episode has it already or `pva_reuse_local_media` brings it in;
    `pva_find_similar_media` starts from one of them;
    `pva_pick_different_media` keeps the most varied of a list.
 

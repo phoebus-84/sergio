@@ -1,8 +1,11 @@
 // ---------------------------------------------------------------------------
-// A film's media found by what they show (ADR-0087)
+// A unit's media found by what they show (ADR-0087)
 // ---------------------------------------------------------------------------
-// The film's footage and the pictures and videos it holds with a record,
-// indexed by @av/media-index in the project's `.cache/media-index/`: derived
+// Asked from a film (or a scene, a shot) or from an episode of a series: the
+// pictures and videos its project, the film or the channel, holds with a
+// record, the unit's own among them; and a film's footage, a log only films
+// have. One index a project, whichever of its units asks, made
+//  by @av/media-index in the project's `.cache/media-index/`: derived
 // data, the machine's own, made again from the files at any time. A clip has
 // a vector per moment, a still one.
 //
@@ -15,13 +18,13 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { licenceAllowed, licenceFromName, licenceFromUrl, unknownLicence, type LicencePolicy } from "@av/archive-media";
 import { MediaIndex, MediaIndexError, type Embedder, type Filter, type IndexedItem, type NewItem } from "@av/media-index";
 import { extractStill, probeFile } from "@av/video-composer";
 import type { MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
 import type { MediaFound, MediaIndexRefreshed, MediaPicked, MediaPlace } from "@studio/contracts/bindings/ts/media-meaning.js";
-import { SCENES_CONTAINER, SHOTS_CONTAINER, channelPath, projectKind } from "@studio/contracts/src/layout.mjs";
+import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, channelPath, episodePath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { findLocalMedia } from "@studio/episode";
 import { readFootage, type FootageClip, type FootageOrigin } from "@studio/film";
 
@@ -42,6 +45,13 @@ const FRAME_WIDTH = 448;
 /** Pictures embedded and written together: what a stop can lose. */
 const STILLS_TOGETHER = 8;
 const FRAMES_AT_ONCE = 4;
+
+/** Who asks: a film's or a channel's slug alone, or one of its units by its three names. */
+export interface MediaUnit {
+  channel: string;
+  series?: string;
+  episode?: string;
+}
 
 export type MediaScope = "footage" | "held" | "both";
 
@@ -88,7 +98,7 @@ interface Source {
   /** Whether a still of it is kept to look at: a video with no contact sheet. */
   still: boolean;
   /** What is said of it now, as an answer says it. */
-  place: Omit<MediaPlace, "preview" | "alsoAt">;
+  place: Omit<MediaPlace, "preview" | "alsoAt" | "inUnit">;
 }
 
 const footageId = (clip: FootageClip): string => `footage:${clip.id}`;
@@ -164,6 +174,15 @@ function projectDir(root: string, project: string): string {
   return dir;
 }
 
+/** Where the unit is in its project, and its key: a film named alone is its own unit, a channel is none. */
+function placeOfUnit(root: string, { channel, series, episode }: MediaUnit): { key: string | null; within: string } {
+  const project = projectDir(root, channel);
+  if (series === undefined || episode === undefined) return { key: projectKind(root, channel) === "film" ? `${channel}/${SELF}/${SELF}` : null, within: "" };
+  const dir = episodePath(root, channel, series, episode);
+  if (!existsSync(dir)) throw new Error(`there is no unit ${channel}/${series}/${episode}`);
+  return { key: `${channel}/${series}/${episode}`, within: relative(project, dir).replaceAll("\\", "/") };
+}
+
 /** The index's folder. One that a link leads out of the project keeps nothing (ADR-0081). */
 function indexDir(root: string, project: string): string {
   const dir = projectDir(root, project);
@@ -197,12 +216,14 @@ export interface RefreshOptions {
  * already is not embedded again, wherever it is now; what is done is written
  * as it goes, so a stop loses the file in hand and the next refresh goes on.
  */
-export async function refreshMeaning(root: string, project: string, embedder: Embedder, options: RefreshOptions): Promise<MediaIndexRefreshed> {
+export async function refreshMeaning(root: string, unit: MediaUnit, embedder: Embedder, options: RefreshOptions): Promise<MediaIndexRefreshed> {
   const started = performance.now();
   const { signal } = options;
   const stop = (): void => {
     if (signal?.aborted) throw new MediaIndexError("cancelled", "cancelled");
   };
+  const project = unit.channel;
+  const { key } = placeOfUnit(root, unit);
   const dir = indexDir(root, project);
   stop();
   const sources = sourcesOf(root, project, options.policy);
@@ -358,7 +379,7 @@ export async function refreshMeaning(root: string, project: string, embedder: Em
   if (unreadable.length > 0) await index.write({ remove: unreadable });
 
   return {
-    film: project, model: embedder.model, items: index.size, moments: index.moments, embedded, pictures, kept,
+    project, unit: key, model: embedder.model, items: index.size, moments: index.moments, embedded, pictures, kept,
     copied: copies.length + repeated.length, removed: gone.length, problems, rebuilt, seconds: seconds((performance.now() - started) / 1000),
   };
 }
@@ -374,11 +395,16 @@ interface Asked {
   dir: string;
   /** What is there now of what is indexed. */
   now: Map<string, Source>;
+  /** The asking unit's key, and its folder relative to the project. */
+  key: string | null;
+  within: string;
   /** Files of the footage log the index does not have as they are now. */
   behind: number;
 }
 
-function ask(root: string, project: string, embedder: Embedder, policy: LicencePolicy): Asked {
+function ask(root: string, unit: MediaUnit, embedder: Embedder, policy: LicencePolicy): Asked {
+  const project = unit.channel;
+  const place = placeOfUnit(root, unit);
   const dir = indexDir(root, project);
   const index = MediaIndex.open<Meta>(dir, embedder);
   if (index.size === 0) throw new NotIndexed(`${project} has no index of what its media show: make it with pva_index_media_meaning`);
@@ -403,11 +429,13 @@ function ask(root: string, project: string, embedder: Embedder, policy: LicenceP
       if (source && existsSync(source.file)) now.set(item.id, source);
     } catch { /* its record is gone or broken: it is not answered */ }
   }
-  return { index, dir, now, behind };
+  return { index, dir, now, ...place, behind };
 }
 
+const isWithin = (workspace: string, unit: string): boolean => unit === "" || workspace === unit || workspace.startsWith(`${unit}/`);
+
 /** The items a question may answer, each file once: its copies are said beside it. */
-function admitted({ index, now }: Asked, filters: MediaFilters, but?: string): { filter: Filter<Meta>; ids: Set<string>; alsoAt: Map<string, string[]> } {
+function admitted({ index, now, within }: Asked, filters: MediaFilters, but?: string): { filter: Filter<Meta>; ids: Set<string>; alsoAt: Map<string, string[]> } {
   const without = new Set(filters.without);
   const seed = but === undefined ? null : now.get(but)?.hash ?? null;
   const byHash = new Map<string, Source[]>();
@@ -425,6 +453,8 @@ function admitted({ index, now }: Asked, filters: MediaFilters, but?: string): {
   const ids = new Set<string>();
   const alsoAt = new Map<string, string[]>();
   for (const same of byHash.values()) {
+    // Of several copies, the asking unit's own is the one answered.
+    same.sort((a, b) => Number(isWithin(b.place.workspace, within)) - Number(isWithin(a.place.workspace, within)));
     // Leaving out one copy leaves out the file: it is what was seen already.
     if (same.some(({ id }) => without.has(id))) continue;
     ids.add(same[0]!.id);
@@ -433,11 +463,11 @@ function admitted({ index, now }: Asked, filters: MediaFilters, but?: string): {
   return { filter: { ids }, ids, alsoAt };
 }
 
-function placeOf({ dir, now }: Asked, item: IndexedItem<Meta>, alsoAt: readonly string[] = []): MediaPlace {
+function placeOf({ dir, now, within }: Asked, item: IndexedItem<Meta>, alsoAt: readonly string[] = []): MediaPlace {
   const { place, hash } = now.get(item.id)!;
   const inUnit = [place.workspace, place.path].filter(Boolean).join("/");
   const still = existsSync(stillOf(dir, hash)) ? `${MEANING_DIR.replaceAll("\\", "/")}/${STILLS}/${hash.replace(/^sha256:/, "")}.jpg` : null;
-  return { ...place, preview: place.kind === "image" ? inUnit : place.sheet ? null : still, alsoAt: [...alsoAt] };
+  return { ...place, inUnit: isWithin(place.workspace, within), preview: place.kind === "image" ? inUnit : place.sheet ? null : still, alsoAt: [...alsoAt] };
 }
 
 export interface QuestionOptions extends MediaFilters {
@@ -448,44 +478,44 @@ export interface QuestionOptions extends MediaFilters {
 
 type Found = Awaited<ReturnType<MediaIndex<Meta>["byDescription"]>>;
 const foundOf = (project: string, asked: Asked, { ids, alsoAt }: ReturnType<typeof admitted>, hits: Found): MediaFound => ({
-  film: project, model: asked.index.model, searched: ids.size, notIndexed: asked.behind,
+  project, unit: asked.key, model: asked.index.model, searched: ids.size, notIndexed: asked.behind,
   hits: hits.map(({ item, at, score, picture, words }) => ({
     media: placeOf(asked, item, alsoAt.get(item.id)), at, score: round(score), picture: round(picture), words: words === null ? null : round(words),
   })),
 });
 
 /** The media nearest to a description, each once, with the instant that matched best. */
-export async function findByMeaning(root: string, project: string, embedder: Embedder, description: string, options: QuestionOptions & { wordsWeight?: number }): Promise<MediaFound> {
-  const asked = ask(root, project, embedder, options.policy);
+export async function findByMeaning(root: string, unit: MediaUnit, embedder: Embedder, description: string, options: QuestionOptions & { wordsWeight?: number }): Promise<MediaFound> {
+  const asked = ask(root, unit, embedder, options.policy);
   const may = admitted(asked, options);
   const hits = await asked.index.byDescription(description, {
     ...may.filter, limit: options.limit ?? 10, wordsWeight: options.wordsWeight ?? 0, wordsOf: ({ id }) => asked.now.get(id)!.words,
     ...(options.signal ? { signal: options.signal } : {}),
   });
-  return foundOf(project, asked, may, hits);
+  return foundOf(unit.channel, asked, may, hits);
 }
 
 /** Media near one of them that do not repeat each other. */
-export async function findSimilar(root: string, project: string, embedder: Embedder, id: string, options: QuestionOptions & { at?: number; diversity?: number }): Promise<MediaFound> {
-  const asked = ask(root, project, embedder, options.policy);
-  if (!asked.now.has(id)) throw new NotIndexed(`"${id}" is not in the index of ${project}: ids are those pva_find_by_meaning answers`);
+export async function findSimilar(root: string, unit: MediaUnit, embedder: Embedder, id: string, options: QuestionOptions & { at?: number; diversity?: number }): Promise<MediaFound> {
+  const asked = ask(root, unit, embedder, options.policy);
+  if (!asked.now.has(id)) throw new NotIndexed(`"${id}" is not in the index of ${unit.channel}: ids are those pva_find_by_meaning answers`);
   const may = admitted(asked, options, id);
   const hits = await asked.index.like(id, {
     ...may.filter, limit: options.limit ?? 10, diversity: options.diversity ?? 0.5, ...(options.at === undefined ? {} : { at: options.at }),
     ...(options.signal ? { signal: options.signal } : {}),
   });
-  return foundOf(project, asked, may, hits);
+  return foundOf(unit.channel, asked, may, hits);
 }
 
 /** Of a list, the ones most unlike each other. */
 export async function pickDifferent(
-  root: string, project: string, embedder: Embedder, ids: readonly string[], limit: number, options: { policy: LicencePolicy; signal?: AbortSignal },
+  root: string, unit: MediaUnit, embedder: Embedder, ids: readonly string[], limit: number, options: { policy: LicencePolicy; signal?: AbortSignal },
 ): Promise<MediaPicked> {
-  const asked = ask(root, project, embedder, options.policy);
+  const asked = ask(root, unit, embedder, options.policy);
   const missing = [...new Set(ids)].filter((id) => !asked.now.has(id));
   const picks = await asked.index.mostDifferent(ids.filter((id) => asked.now.has(id)), limit, options.signal ? { signal: options.signal } : {});
   return {
-    film: project, model: asked.index.model, notIndexed: missing,
+    project: unit.channel, unit: asked.key, model: asked.index.model, notIndexed: missing,
     picks: picks.map(({ item, apart }) => ({ media: placeOf(asked, item), apart: apart === null ? null : round(apart) })),
   };
 }

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// A film's media found by what they show (ADR-0087)
+// Media an episode or a film can use, found by what they show (ADR-0087)
 // ---------------------------------------------------------------------------
 // What each tool that searches by meaning answers in its `details`, and how
 // they refuse. The agent's tests hold the tools' answers to these definitions;
@@ -7,6 +7,9 @@
 // ---------------------------------------------------------------------------
 
 import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
+import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
 import schema from "../schemas/v1alpha1/media-meaning.schema.json" with { type: "json" };
 
 /** Each tool's answer, by the definition of media-meaning.schema.json that describes it. A refusal is a MeaningRefusal. */
@@ -21,7 +24,8 @@ export const MEANING_TOOLS = Object.freeze({
 export const MEANING_DEFINITIONS = Object.freeze([...new Set(Object.values(MEANING_TOOLS)), "MeaningRefusal"]);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
-ajv.addSchema(schema);
+addFormats(ajv);
+for (const known of [gatewayError, agentSession, schema]) ajv.addSchema(known);
 
 /** `/hits/0/at` as `$.hits[0].at`. */
 const pathOf = (pointer) => `$${pointer

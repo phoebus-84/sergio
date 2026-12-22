@@ -1,7 +1,8 @@
 {
   "MediaIndexRefreshed": [
     {
-      "film": "a-film",
+      "project": "a-film",
+      "unit": "a-film/_/_",
       "model": "siglip2-base-patch16-224@0a1b2c3d4e5f",
       "items": 12,
       "moments": 97,
@@ -23,7 +24,8 @@
   ],
   "MediaFound": [
     {
-      "film": "a-film",
+      "project": "a-film",
+      "unit": "a-film/_/_",
       "model": "siglip2-base-patch16-224@0a1b2c3d4e5f",
       "searched": 12,
       "notIndexed": 1,
@@ -47,7 +49,8 @@
             "licence": null,
             "allowed": true,
             "refusal": null,
-            "alsoAt": []
+            "alsoAt": [],
+            "inUnit": true
           },
           "at": 12.396,
           "score": 0.8412,
@@ -75,7 +78,8 @@
             "refusal": "CC-BY-NC-4.0 is not allowed (allowed: CC0)",
             "alsoAt": [
               "held:assets/images/rain.source.json"
-            ]
+            ],
+            "inUnit": true
           },
           "at": null,
           "score": 0.31,
@@ -85,16 +89,54 @@
       ]
     },
     {
-      "film": "a-film",
+      "project": "a-film",
+      "unit": "a-film/_/_",
       "model": "siglip2-base-patch16-224@0a1b2c3d4e5f",
       "searched": 0,
       "notIndexed": 0,
       "hits": []
+    },
+    {
+      "project": "a-channel",
+      "unit": "a-channel/a-series/an-episode",
+      "model": "siglip2-base-patch16-224@0a1b2c3d4e5f",
+      "searched": 1,
+      "notIndexed": 0,
+      "hits": [
+        {
+          "media": {
+            "id": "held:series/a-series/episodes/another/assets/images/rain.source.json",
+            "source": "held",
+            "kind": "image",
+            "title": "Rain on a street",
+            "workspace": "series/a-series/episodes/another",
+            "path": "assets/images/rain.jpg",
+            "recordPath": "series/a-series/episodes/another/assets/images/rain.source.json",
+            "durationSeconds": null,
+            "sheet": null,
+            "preview": "series/a-series/episodes/another/assets/images/rain.jpg",
+            "origin": "stock",
+            "provider": "commons",
+            "scene": null,
+            "shot": null,
+            "licence": "CC-BY-NC-4.0",
+            "allowed": false,
+            "refusal": "CC-BY-NC-4.0 is not allowed (allowed: CC0)",
+            "alsoAt": [],
+            "inUnit": false
+          },
+          "at": null,
+          "score": 0.31,
+          "picture": 0.1204,
+          "words": 0
+        }
+      ]
     }
   ],
   "MediaPicked": [
     {
-      "film": "a-film",
+      "project": "a-film",
+      "unit": "a-film/_/_",
       "model": "siglip2-base-patch16-224@0a1b2c3d4e5f",
       "notIndexed": [
         "footage:gone-33334444"
@@ -119,7 +161,8 @@
             "licence": null,
             "allowed": true,
             "refusal": null,
-            "alsoAt": []
+            "alsoAt": [],
+            "inUnit": true
           },
           "apart": null
         },
@@ -144,7 +187,8 @@
             "refusal": "CC-BY-NC-4.0 is not allowed (allowed: CC0)",
             "alsoAt": [
               "held:assets/images/rain.source.json"
-            ]
+            ],
+            "inUnit": true
           },
           "apart": 0.41
         }
