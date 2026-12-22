@@ -477,8 +477,8 @@ async function listTools(command, options) {
   }
 }
 
-/** What the gateway says it is at `/`, once it answers at `/health`. */
-async function gatewayRoot(command, options, scratch, library) {
+/** What the gateway says it is at `/`, once it answers at `/health`, and the tools it runs for the operator. */
+async function gatewayAnswers(command, options, scratch, library) {
   const port = await freePort();
   const tokenFile = join(scratch, "gateway-token");
   const config = join(scratch, "gateway.json");
@@ -510,7 +510,10 @@ async function gatewayRoot(command, options, scratch, library) {
     const token = readFileSync(tokenFile, "utf-8").trim();
     const root = await fetch(`http://127.0.0.1:${port}/`, { headers: { authorization: `Bearer ${token}` } });
     if (!root.ok) throw new Error(`the gateway answered ${root.status} at /: ${(await root.text()).slice(0, 1000)}\nIt wrote:\n${output.slice(-2000)}`);
-    return await root.json();
+    // The agent's tools, loaded in the gateway's own process (ADR-0085): a package that left one of their parts out fails here.
+    const tools = await fetch(`http://127.0.0.1:${port}/api/tools`, { headers: { authorization: `Bearer ${token}` } });
+    if (!tools.ok) throw new Error(`the gateway answered ${tools.status} at /api/tools: ${(await tools.text()).slice(0, 1000)}\nIt wrote:\n${output.slice(-2000)}`);
+    return { root: await root.json(), tools: (await tools.json()).tools.length };
   } finally {
     await stop(child);
   }
@@ -566,9 +569,10 @@ export async function verify(dir, { render = false } = {}) {
     const tools = await timed("sergio mcp, tools listed", () => listTools(command, { env, cwd: studio }));
     if (!tools.some((name) => name.startsWith("pva_"))) throw new Error(`sergio mcp listed no pva_ tool (${tools.length} tools)`);
 
-    const root = await timed("sergio gateway, answering", () => gatewayRoot(command, { env, cwd: scratch }, scratch, join(studio, "library")));
+    const { root, tools: operatorTools } = await timed("sergio gateway, answering, the operator's tools loaded", () => gatewayAnswers(command, { env, cwd: scratch }, scratch, join(studio, "library")));
     const said = `${root.engine?.version} (${root.engine?.commit}), contracts ${root.contracts}`;
     const meant = `${manifest.version} (${manifest.commit}), contracts ${manifest.contracts}`;
+    if (operatorTools === 0) throw new Error("the gateway lists no tool the operator may run");
     if (said !== meant) throw new Error(`the gateway says it is ${said}; the manifest says ${meant}`);
 
     const claude = join(dir, "app", "node_modules", ...claudeBinary(manifest).split("/"));
