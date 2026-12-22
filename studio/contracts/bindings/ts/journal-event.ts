@@ -43,7 +43,7 @@ export interface FileChangedData {
   to?: string;
   /** The text's revision once written, created or restored (the first 16 hex digits of its bytes' SHA-256); absent for a move, a delete, a folder and an upload. */
   revision?: string;
-  /** The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept (a new file, a folder, an upload, a move, a content too large to keep). */
+  /** The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept: a new file, a folder, a move, a link; before ADR-0084, an upload and a content over 8 MiB too. */
   previous: string | null;
   /** The id of the kept content put back; only on `restored`. */
   restored?: string;

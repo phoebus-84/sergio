@@ -1,0 +1,126 @@
+// ---------------------------------------------------------------------------
+// What a change through the gateway replaces is kept, whatever its size (ADR-0084)
+// ---------------------------------------------------------------------------
+// A file over 8 MiB was replaced, deleted or restored over with only its
+// metadata kept; an upload kept nothing of what it replaced; and a delete put
+// back could not be taken away again. Each test asks what a person does from
+// the history: the entry's `undo`, sent as it is answered.
+//
+// A large file here is a sparse one, a hair over the limit of a text.
+// ---------------------------------------------------------------------------
+
+import { afterEach, describe, expect, it } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
+import multipart from "@fastify/multipart";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { JOURNAL_ROUTES, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
+import { createFilm } from "@studio/film";
+import { registerJournalRoutes } from "../src/routes/journal.js";
+import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
+import { TEXT_LIMIT } from "../src/lib/text-limit.js";
+
+const roots: string[] = [];
+const apps: FastifyInstance[] = [];
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
+const FILM = "/api/channels/tide/series/_/episodes/_";
+const EPISODE = "/api/channels/lessons/series/physics/episodes/tides";
+const hash = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+
+type Undo = { kind: string; method: "POST" | "DELETE"; path: string; body: Record<string, unknown> | null };
+interface Entry { event: { type: string; correlationId?: string; data: Record<string, unknown> }; undo: Undo | null }
+
+async function gateway() {
+  const root = await mkdtemp(join(tmpdir(), "gw-kept-"));
+  roots.push(root);
+  createFilm(root, { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
+  const episode = join(root, "lessons", "series", "physics", "episodes", "tides");
+  await mkdir(episode, { recursive: true });
+  const app = Fastify();
+  apps.push(app);
+  app.decorateRequest("principal", "operator");
+  await app.register(multipart);
+  registerWorkspaceFileRoutes(app, { root, level: "episode", prefix: "/api/channels/:channel/series/:series/episodes/:episode" });
+  registerJournalRoutes(app, { root });
+  await app.ready();
+
+  const film = join(root, "tide");
+  /** A sparse file a hair over the limit of a text, told from another by its last byte. */
+  const large = async (name: string, last: string): Promise<string> => {
+    const handle = await open(join(film, name), "w");
+    await handle.truncate(TEXT_LIMIT);
+    await handle.write(last, TEXT_LIMIT);
+    await handle.close();
+    return hash(await readFile(join(film, name)));
+  };
+  const revisionOf = async (name: string) => hash(await readFile(join(film, name)));
+  const entries = async (): Promise<Entry[]> => {
+    const res = await app.inject({ url: "/api/films/tide/journal" });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(validateJournalAnswer(JOURNAL_ROUTES["GET /api/films/:film/journal"], res.json())).toEqual([]);
+    return res.json().entries.filter((entry: Entry) => entry.event.type === "file-changed");
+  };
+  const newest = async (): Promise<Entry> => (await entries())[0]!;
+  const ask = (undo: Undo | null, status = 200) => {
+    expect(undo).not.toBeNull();
+    return app.inject({ method: undo!.method, url: undo!.path, ...(undo!.body ? { payload: undo!.body } : {}) }).then((res) => {
+      expect(res.statusCode, res.body).toBe(status);
+      return res;
+    });
+  };
+  const upload = async (files: Record<string, string>, headers: Record<string, string> = {}, level = FILM) => {
+    const parts = Object.entries(files).map(([name, text]) =>
+      `--x\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n${text}\r\n`);
+    const res = await app.inject({
+      method: "POST", url: `${level}/upload`, headers: { "content-type": "multipart/form-data; boundary=x", ...headers }, payload: `${parts.join("")}--x--\r\n`,
+    });
+    expect(res.statusCode, res.body).toBe(201);
+  };
+  return { app, root, film, episode, large, revisionOf, entries, newest, ask, upload };
+}
+
+describe("a file of any size keeps its earlier content (ADR-0084)", () => {
+  it("a large file replaced: the entry offers its undo, and the undo puts it back", async () => {
+    const { app, large, revisionOf, newest, ask } = await gateway();
+    const before = await large("clip.md", "a");
+    const res = await app.inject({ method: "PUT", url: `${FILM}/files`, payload: { path: "clip.md", content: "short\n", expectedRevision: before } });
+    expect(res.statusCode, res.body).toBe(200);
+    await ask((await newest()).undo);
+    expect(await revisionOf("clip.md")).toBe(before);
+    // Undone, and undone again: the short text is back.
+    await ask((await newest()).undo);
+    expect(await revisionOf("clip.md")).toBe(hash(Buffer.from("short\n")));
+  });
+
+  it("a large file deleted: its undo brings it back", async () => {
+    const { app, film, large, revisionOf, newest, ask } = await gateway();
+    const before = await large("clip.mp4", "a");
+    expect((await app.inject({ method: "DELETE", url: `${FILM}/files?path=clip.mp4` })).statusCode).toBe(200);
+    expect(existsSync(join(film, "clip.mp4"))).toBe(false);
+    await ask((await newest()).undo);
+    expect(await revisionOf("clip.mp4")).toBe(before);
+  });
+
+  it("a restore over a large file keeps that file first", async () => {
+    const { app, film, large, revisionOf, newest, ask } = await gateway();
+    await writeFile(join(film, "clip.mp4"), "first");
+    await app.inject({ method: "DELETE", url: `${FILM}/files?path=clip.mp4` });
+    const kept = (await newest()).event.data.previous as string;
+    const current = await large("clip.mp4", "b");
+    const res = await app.inject({ method: "POST", url: `${FILM}/revisions/restore`, payload: { path: "clip.mp4", id: kept, expectedRevision: current } });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(await readFile(join(film, "clip.mp4"), "utf-8")).toBe("first");
+    const bytes = await app.inject({ url: `${FILM}/revisions?path=clip.mp4&id=${encodeURIComponent(res.json().previous)}` });
+    expect(bytes.statusCode).toBe(200);
+    expect(hash(bytes.rawPayload)).toBe(current);
+    await ask((await newest()).undo);
+    expect(await revisionOf("clip.mp4")).toBe(current);
+  });
+});

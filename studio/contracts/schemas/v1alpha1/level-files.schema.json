@@ -20,7 +20,7 @@
     "SnapshotId": {
       "type": "string",
       "minLength": 1,
-      "description": "A stored earlier state of a file: the time the file was last changed (an ISO time with `:` and `.` as `-`), `__`, and its content's revision, or `size-` and its size for a file too large to keep. Named in `…/revisions?id=` and `…/revisions/restore`."
+      "description": "A stored earlier state of a file: the time the file was last changed (an ISO time with `:` and `.` as `-`), `__`, and its content's revision (`size-` and its size for one over 8 MiB recorded before ADR-0084, whose content was not kept). Named in `…/revisions?id=` and `…/revisions/restore`."
     },
     "Presentation": {
       "type": "object",
@@ -136,8 +136,8 @@
         "id": { "$ref": "#/$defs/SnapshotId" },
         "createdAt": { "type": "string", "format": "date-time", "description": "When the file was last changed before this state was kept." },
         "size": { "type": "integer", "minimum": 0 },
-        "revision": { "type": "string", "minLength": 1, "description": "The state's content revision, or `size-` and its size when it was too large to keep." },
-        "contentAvailable": { "type": "boolean", "description": "False when the file was too large to keep: its record alone was." },
+        "revision": { "type": "string", "minLength": 1, "description": "The state's content revision; `size-` and its size where only its record was kept." },
+        "contentAvailable": { "type": "boolean", "description": "False when only its record was kept: a file over 8 MiB, before ADR-0084. Every state kept since is whole, whatever its size." },
         "reason": { "enum": ["edit", "restore", "delete"], "description": "What it was kept before." }
       }
     },

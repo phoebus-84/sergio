@@ -135,8 +135,5 @@ export declare function journalChange(
   options?: Pick<FileHistory, "writer" | "warn">,
 ): Promise<boolean>;
 
-/** The id of an earlier content that was kept, to restore it by; null when none was, or it was too large to keep. */
-export declare function keptId(meta: RevisionMeta | null | undefined): string | null;
-
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
 export declare function revisionOf(bytes: Buffer | string): string;

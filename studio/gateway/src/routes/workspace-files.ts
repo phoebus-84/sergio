@@ -14,7 +14,7 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import * as path from "node:path";
 import {
   channelPath,
@@ -778,8 +778,8 @@ export function registerWorkspaceFileRoutes(
     const result = await restoreFile(historyOf(root, levelDir, unitFor(request), request), {
       path: target, named: relative, id, expected: expectedRevision,
       // What a held cut stands on is a person's (ADR-0073): the text it would hold is the kept one.
-      allow: async ({ kept, real }) => {
-        const after = await fs.readFile(kept);
+      allow: ({ kept, real }) => {
+        const after = () => readFileSync(kept, "utf-8");
         return refusedToAgent(root, request, [{ absolute: target, after, named: relative }, { absolute: real, after, named: relative }]);
       },
     });

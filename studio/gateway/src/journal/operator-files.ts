@@ -30,10 +30,14 @@ import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
 import { refuse } from "../errors/index.js";
 
-/** A change a route is about to make: the file at `absolute` holds `after`, or is gone (null). */
+/**
+ * A change a route is about to make: the file at `absolute` holds `after`, or
+ * is gone (null). A function is asked for the text only of a file that is
+ * judged by it (a settings.yaml), so that a kept render is not read for it.
+ */
 export interface FileChange {
   absolute: string;
-  after: Buffer | string | null;
+  after: Buffer | string | null | (() => string);
   /** The path as the request named it, said in the refusal; `absolute` relative to the root when absent. */
   named?: string;
 }
@@ -155,7 +159,7 @@ export function refusedToAgent(
     const files = modeSettingsAt(root, change.absolute);
     if (!files) continue;
     const before = modeWith(files, null, null);
-    const text = change.after === null ? null : change.after.toString();
+    const text = change.after === null ? null : typeof change.after === "function" ? change.after() : change.after.toString();
     const after = modeWith(files, files[0]!, text);
     if (before !== after) {
       return {

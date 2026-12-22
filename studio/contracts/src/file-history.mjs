@@ -23,26 +23,18 @@
 // ---------------------------------------------------------------------------
 
 import * as fs from "node:fs/promises";
-import { createReadStream, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
-import { pipeline } from "node:stream/promises";
 import { appendJournalEvent } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
 import { entryLockIn, inUnitJournal, placeIn, recordTouched } from "./file-place.mjs";
 import { withFileLocks } from "./file-locks.mjs";
-import { recordRevision, restoreRevision, revisionFile } from "./file-revisions.mjs";
+import { recordRevision, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
 export const revisionOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
-
-/** The revision of a file's bytes, streamed: it can be a render. */
-async function revisionOfFile(file) {
-  const hash = createHash("sha256");
-  await pipeline(createReadStream(file), hash);
-  return hash.digest("hex").slice(0, 16);
-}
 
 // ── The journal's line ──────────────────────────────────────────────────────
 
@@ -117,7 +109,7 @@ async function staleAgainst(target, expected) {
   }
   let actual;
   try {
-    actual = revisionOf(await fs.readFile(target));
+    actual = await revisionOfFile(target);
   } catch (error) {
     // The caller read the file at `expected`; it has gone since. Writing would
     // bring a deleted file back without a word (#239).
@@ -144,7 +136,7 @@ async function presentAt(target) {
     if (error.code === "ENOENT") return null;
     throw error;
   }
-  const currentRevision = stat.isFile() ? revisionOf(await fs.readFile(target)) : null;
+  const currentRevision = stat.isFile() ? await revisionOfFile(target) : null;
   return { message: "A file is at this path now: the restore asked that none be", currentRevision };
 }
 
@@ -170,14 +162,17 @@ async function writableAt(real) {
  * leaves the file as it was (#211). The file keeps the mode of the one it
  * replaces (a script stays executable); a new one takes the default. A rename
  * makes a new file: another hard link to the old one keeps the old content.
+ * The bytes are given, or the caller's file (moved), or a kept one (copied:
+ * it stays kept).
  */
-async function putAt(target, { content, temporary: given }) {
+async function putAt(target, { content, temporary: given, kept }) {
   const temporary = temporaryFor(target);
   try {
     const mode = await fs.stat(target).then((stat) => (stat.isFile() ? stat.mode & 0o7777 : null), () => null);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    if (given === undefined) await fs.writeFile(temporary, content);
-    else await bringTo(given, temporary);
+    if (kept !== undefined) await fs.copyFile(kept, temporary, fs.constants.COPYFILE_FICLONE);
+    else if (given !== undefined) await bringTo(given, temporary);
+    else await fs.writeFile(temporary, content);
     if (mode !== null) await fs.chmod(temporary, mode);
     await fs.rename(temporary, target);
     return true;
@@ -202,11 +197,6 @@ async function bringTo(given, to) {
 
 /** The history's level: its folder, the unit's own when none is named; null when the unit is not in the library. */
 const levelOf = (history) => history.levelDir ?? (history.unit ? unitDir(history.root, history.unit) : null);
-
-/** The id of an earlier content that was kept, to restore it by; null when none was, or it was too large to keep. */
-export function keptId(meta) {
-  return meta && meta.contentAvailable ? meta.id : null;
-}
 
 // ── The changes ─────────────────────────────────────────────────────────────
 
@@ -249,7 +239,7 @@ export async function writeFiles(history, files) {
     for (const { file, named, place, revision } of asked) {
       const previous = await recordRevision(place.store, place.real, "edit");
       if (!(await putAt(place.real, file))) return { outcome: "not-a-file", path: named };
-      await say(history, { change: file.change ?? (file.create ? "created" : "written"), path: place.key, kind: "file", revision, previous: keptId(previous) });
+      await say(history, { change: file.change ?? (file.create ? "created" : "written"), path: place.key, kind: "file", revision, previous: previous?.id ?? null });
       const stat = await fs.stat(place.real);
       written.push({ path: named, key: place.key, revision, previous, size: stat.size, mtime: stat.mtime });
     }
@@ -284,15 +274,12 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
     if (!kept) return { outcome: "unknown", path: named };
     const refusal = allow ? await allow({ kept: kept.file, real: place.real }) : null;
     if (refusal) return { outcome: "refused", path: named, refusal };
-    const result = await restoreRevision(place.store, place.real, id);
-    if (!result) return { outcome: "unknown", path: named };
-    const revision = result.restored?.revision;
-    await say(history, {
-      change: "restored", path: place.key, kind: "file",
-      ...(revision && /^[0-9a-f]{16}$/.test(revision) ? { revision } : {}),
-      previous: keptId(result.previous), restored: id,
-    });
-    return { outcome: "restored", path: named, key: place.key, previous: result.previous };
+    if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
+    const revision = await revisionOfFile(kept.file);
+    const previous = await recordRevision(place.store, place.real, "restore");
+    if (!(await putAt(place.real, { kept: kept.file }))) return { outcome: "not-a-file", path: named };
+    await say(history, { change: "restored", path: place.key, kind: "file", revision, previous: previous?.id ?? null, restored: id });
+    return { outcome: "restored", path: named, key: place.key, previous };
   });
 }
 
@@ -337,7 +324,7 @@ export async function deleteFile(history, { path: asked, named = asked, recursiv
     }
     const previous = await recordRevision(place.store, place.real, "delete");
     await fs.rm(place.real);
-    await say(history, { change: "deleted", path: place.key, kind: "file", previous: keptId(previous) });
+    await say(history, { change: "deleted", path: place.key, kind: "file", previous: previous?.id ?? null });
     return { outcome: "deleted", path: named, previous };
   });
 }

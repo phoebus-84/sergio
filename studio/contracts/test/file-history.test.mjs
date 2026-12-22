@@ -76,3 +76,15 @@ test("a path out of the unit, an engine's record and a unit that is not there ar
   assert.equal((await writeFiles({ ...history, unit: { ...UNIT, episode: ".." } }, [{ path: "a.md", content }])).outcome, "no-unit");
   assert.deepEqual(await lines(), []);
 });
+
+test("nothing is replaced nor deleted whose content cannot be kept", async (t) => {
+  const { dir, history, lines, text } = await library(t);
+  await writeFile(path.join(dir, "a.png"), "one");
+  // The store's folder for the file cannot be made: a file is in its place.
+  await mkdir(path.join(dir, ".revisions"));
+  await writeFile(path.join(dir, ".revisions", "a.png"), "in the way");
+  await assert.rejects(writeFiles(history, [{ path: "a.png", content: Buffer.from("two") }]));
+  await assert.rejects(deleteFile(history, { path: "a.png" }));
+  assert.equal(await text("a.png"), "one");
+  assert.deepEqual(await lines(), []);
+});

@@ -77,9 +77,9 @@ export interface RevisionMeta {
   /** When the file was last changed before this state was kept. */
   createdAt: string;
   size: number;
-  /** The state's content revision, or `size-` and its size when it was too large to keep. */
+  /** The state's content revision; `size-` and its size where only its record was kept. */
   revision: string;
-  /** False when the file was too large to keep: its record alone was. */
+  /** False when only its record was kept: a file over 8 MiB, before ADR-0084. Every state kept since is whole, whatever its size. */
   contentAvailable: boolean;
   /** What it was kept before. */
   reason: "edit" | "restore" | "delete";

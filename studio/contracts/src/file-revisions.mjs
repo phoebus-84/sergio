@@ -23,13 +23,16 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { REVISIONS_DIR } from "./engine-records.mjs";
+import { temporaryFor } from "./write-temporary.mjs";
 
-/** Files larger than this are recorded as metadata only, never copied: the gateway's one limit of a text. */
-export const MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024;
-
-function hashOf(content) {
-  return createHash("sha256").update(content).digest("hex").slice(0, 16);
+/** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. */
+export async function revisionOfFile(file) {
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(file), hash);
+  return hash.digest("hex").slice(0, 16);
 }
 
 /**
@@ -53,52 +56,56 @@ function makeId(when, revision) {
 }
 
 /**
- * Snapshot a file's current content before it is overwritten or deleted.
+ * Snapshot a file's current content before it is overwritten or deleted,
+ * whatever its size and type (ADR-0084).
+ *
+ * Copied on disk, never read into memory: a reflink where the file system
+ * has one, which costs no space until one of the two changes, and a streamed
+ * copy where it does not. The copy is what is hashed, so an id says the bytes
+ * that were kept; it has its id only once whole, and a copy that fails
+ * throws, for the caller not to change a file it could not keep.
  *
  * Returns null when there is nothing to snapshot, which is the normal case for
  * a file being created for the first time.
  */
-export async function recordRevision(
-  places,
-  absPath,
-  reason = "edit",
-) {
+export async function recordRevision(places, absPath, reason = "edit") {
   const { levelDir, key: relPath } = places[0];
   let stat;
   try {
     stat = await fs.stat(absPath);
-  } catch {
-    return null; // New file — no prior version exists.
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null; // New file — no prior version exists.
+    throw error;
   }
   if (!stat.isFile()) return null;
 
   const store = storeFor(levelDir, relPath);
   await fs.mkdir(store, { recursive: true });
 
-  const tooLarge = stat.size > MAX_SNAPSHOT_BYTES;
-  const content = tooLarge ? Buffer.alloc(0) : await fs.readFile(absPath);
-  const revision = tooLarge ? `size-${stat.size}` : hashOf(content);
-  const id = makeId(stat.mtime, revision);
-
-  const meta = {
-    id,
-    createdAt: stat.mtime.toISOString(),
-    size: stat.size,
-    revision,
-    contentAvailable: !tooLarge,
-    reason,
-  };
-
-  // An identical snapshot already present means the file has not changed.
+  const copy = temporaryFor(path.join(store, "keeping"));
   try {
-    await fs.access(path.join(store, `${id}.meta.json`));
+    await fs.copyFile(absPath, copy, fs.constants.COPYFILE_FICLONE);
+    const revision = await revisionOfFile(copy);
+    const id = makeId(stat.mtime, revision);
+    const meta = {
+      id,
+      createdAt: stat.mtime.toISOString(),
+      size: (await fs.stat(copy)).size,
+      revision,
+      contentAvailable: true,
+      reason,
+    };
+
+    // An identical snapshot already present means the file has not changed.
+    const known = await Promise.all([id, `${id}.meta.json`].map((name) => fs.access(path.join(store, name)).then(() => true, () => false)));
+    if (known.every(Boolean)) return meta;
+
+    await fs.rename(copy, path.join(store, id));
+    await fs.writeFile(path.join(store, `${id}.meta.json`), JSON.stringify(meta, null, 2));
     return meta;
-  } catch { /* new snapshot */ }
-
-  if (!tooLarge) await fs.writeFile(path.join(store, id), content);
-  await fs.writeFile(path.join(store, `${id}.meta.json`), JSON.stringify(meta, null, 2));
-
-  return meta;
+  } finally {
+    await fs.rm(copy, { force: true }).catch(() => undefined);
+  }
 }
 
 /** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. */
@@ -135,8 +142,8 @@ async function listRevisionsAt(
 
 /**
  * Where one snapshot's bytes are, with their size; null when there is no such
- * snapshot, or it was too large to keep. For a reader that streams them
- * rather than holding them (#234).
+ * snapshot, or only its record was kept (a file over 8 MiB, before ADR-0084).
+ * For a reader that streams them rather than holding them (#234).
  */
 export async function revisionFile(
   places,
@@ -150,32 +157,4 @@ export async function revisionFile(
     if (stat?.isFile()) return { file, size: stat.size };
   }
   return null;
-}
-
-/** The bytes of one snapshot, or null when it was too large to keep. */
-export async function readRevision(places, id) {
-  const found = await revisionFile(places, id);
-  return found && fs.readFile(found.file).catch(() => null);
-}
-
-/**
- * Restore a snapshot over the live file.
- *
- * The current content is snapshotted first, so restoring is undoable and no
- * version is ever lost.
- */
-export async function restoreRevision(
-  places,
-  absPath,
-  id,
-) {
-  const content = await readRevision(places, id);
-  if (content === null) return null;
-
-  const previous = await recordRevision(places, absPath, "restore");
-  await fs.mkdir(path.dirname(absPath), { recursive: true });
-  await fs.writeFile(absPath, content);
-
-  const all = await listRevisions(places);
-  return { restored: all.find((r) => r.id === id) ?? null, previous };
 }
