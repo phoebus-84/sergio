@@ -117,6 +117,10 @@ same registration, for a person instead of a model.
 - What is on the list may still hold the gateway for moments: a program asked its version or a
   file's length (`spawnSync`, most with a bound of 5 to 30 s; `pva_capability_status` asks
   FFmpeg, ImageMagick and VHS with none), and a sound of a few seconds computed.
+  `pva_music_render` is the longest: Chrome plays the piece while the gateway answers, and then
+  the gateway levels and analyses it, 2.7 s in one go for four minutes and more for the fifteen
+  a render may last. It is listed all the same, since `POST {level}/music/render` does it in
+  this process already.
 - Two different tools may write one file at once. Left to the order that keeps what is replaced.
 - The tools read the library, the gateway and the keys' file from the process's environment, so
   the gateway sets those for itself while they are open, as it does for an agent it starts, and
