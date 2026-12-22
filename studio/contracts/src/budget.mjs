@@ -24,9 +24,9 @@
 // the same-user boundary avg-qr4.8 owns. The ledger keeps the TOOLS honest.
 // ---------------------------------------------------------------------------
 
-import { readFile, writeFile, unlink, mkdir } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { readFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { readLock, reclaimLock, releaseLock, takeLock } from "./lock-file.mjs";
 import { appendJournalEvent, parseJournal, JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
 import { channelPath, seriesPath, episodePath, projectKind, SELF } from "./layout.mjs";
 
@@ -81,7 +81,6 @@ export async function resolveLibraryBudget(root, parse) {
 export const BUDGET_LOCK_RESOURCE = "budget";
 
 const LOCKS_DIR = ".locks";
-const LOCK_TTL_MS = 30_000;
 const LOCK_WAIT_MS = 5_000;
 const LOCK_POLL_MS = 25;
 
@@ -399,42 +398,23 @@ async function acquireBudgetLock(episodeDir, now) {
   await mkdir(dir, { recursive: true });
   const deadline = now() + LOCK_WAIT_MS;
   for (;;) {
-    const lease = { token: randomUUID(), expiresAt: new Date(now() + LOCK_TTL_MS).toISOString(), resource: BUDGET_LOCK_RESOURCE };
-    try {
-      await writeFile(file, JSON.stringify(lease), { flag: "wx" });
-      return { file, token: lease.token };
-    } catch (e) {
-      if (e?.code !== "EEXIST") throw e;
+    const lock = await takeLock(file, BUDGET_LOCK_RESOURCE, now);
+    if (lock) return lock;
+    const held = await readLock(file);
+    if (!held) continue;
+    if (held.until <= now()) {
+      await reclaimLock(file, held);
+      if (!(await readLock(file))) continue;
     }
-    let held = null;
-    try {
-      held = JSON.parse(await readFile(file, "utf-8"));
-    } catch (e) {
-      if (e?.code === "ENOENT") continue;
-    }
-    const expires = held && typeof held.token === "string" ? new Date(held.expiresAt).getTime() : NaN;
-    if (!Number.isNaN(expires) && expires <= now()) {
-      await unlink(file).catch(() => undefined);
-      continue;
-    }
-    // Unreadable is what a writer between its `wx` create and its write
-    // looks like, as well as what a crash mid-write leaves. Never reclaimed
-    // (its holder may be running), but waited on like a held lock — only at
-    // the deadline does it become a refusal.
+    // An unreadable lock is never reclaimed (its holder may be running), but
+    // waited on like a held one: only at the deadline does it become a refusal.
     if (now() >= deadline) {
-      throw new Error(Number.isNaN(expires)
+      throw new Error(Number.isNaN(held.until)
         ? `The episode's budget lock (${file}) is unreadable and cannot be verified as free`
-        : `The episode's budget is locked by another writer until ${held.expiresAt}`);
+        : `The episode's budget is locked by another writer until ${new Date(held.until).toISOString()}`);
     }
     await new Promise((resolve) => setTimeout(resolve, LOCK_POLL_MS));
   }
-}
-
-async function releaseBudgetLock(lock) {
-  try {
-    const held = JSON.parse(await readFile(lock.file, "utf-8"));
-    if (held?.token === lock.token) await unlink(lock.file);
-  } catch { /* gone, or reclaimed after expiry: not ours to delete */ }
 }
 
 async function underBudgetLock(episodeDir, now, fn) {
@@ -442,7 +422,7 @@ async function underBudgetLock(episodeDir, now, fn) {
   try {
     return await fn();
   } finally {
-    await releaseBudgetLock(lock);
+    await releaseLock(lock);
   }
 }
 

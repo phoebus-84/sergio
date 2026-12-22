@@ -1,0 +1,97 @@
+// ---------------------------------------------------------------------------
+// A lock two processes can both see: a file made with `wx`
+// ---------------------------------------------------------------------------
+// The spend ledger's lock (budget.mjs) and a file's (file-locks.mjs) are one
+// means: the process that makes the file holds the lock, the file says until
+// when (`{ token, expiresAt, resource }`), and one whose holder died is taken
+// once it lapses. It is the format the runtime's FileLock writes, which this
+// package cannot import.
+//
+// Taking a lapsed lock is two steps, reading it and removing it, and two
+// waiters could both have read it: the second would remove the lock the first
+// had just made. It is removed under a lock of its own, and only if it is
+// still the lapsed one.
+// ---------------------------------------------------------------------------
+
+import { open, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+
+/** How long a lock holds from when it was taken, or last renewed. */
+export const LOCK_TTL_MS = 30_000;
+
+/**
+ * What a lock's file says: null when there is none. `until` is NaN when it
+ * cannot be read, which is what a holder between making the file and writing
+ * it looks like, as well as what a crash there leaves.
+ */
+export async function readLock(file) {
+  let text;
+  try {
+    text = await readFile(file, "utf-8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    return { token: null, resource: null, until: NaN };
+  }
+  try {
+    const held = JSON.parse(text);
+    if (typeof held?.token === "string") {
+      return { token: held.token, resource: typeof held.resource === "string" ? held.resource : null, until: new Date(held.expiresAt).getTime() };
+    }
+  } catch { /* half written */ }
+  return { token: null, resource: null, until: NaN };
+}
+
+const lease = (token, resource, now) => JSON.stringify({ token, expiresAt: new Date(now() + LOCK_TTL_MS).toISOString(), resource });
+
+/** Take the lock if it is free: `{ file, token, resource }`, or null when its file is there. */
+export async function takeLock(file, resource, now = Date.now) {
+  const token = randomUUID();
+  try {
+    await writeFile(file, lease(token, resource, now), { flag: "wx" });
+    return { file, token, resource };
+  } catch (error) {
+    if (error.code === "EEXIST") return null;
+    throw error;
+  }
+}
+
+/** Hold a lock for longer: false when it is no longer ours. Never makes the file. */
+export async function renewLock(lock, now = Date.now) {
+  if ((await readLock(lock.file))?.token !== lock.token) return false;
+  let handle;
+  try {
+    handle = await open(lock.file, "r+");
+    // One write of the same length: a reader never sees it cut short.
+    await handle.write(lease(lock.token, lock.resource, now), 0);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await handle?.close();
+  }
+}
+
+/** Give a lock back; one that lapsed and was taken by another is left to them. */
+export async function releaseLock(lock) {
+  if ((await readLock(lock.file))?.token === lock.token) await unlink(lock.file).catch(() => undefined);
+}
+
+/** Remove a lock whose holder let it lapse, unless another waiter does, or has taken it since. */
+export async function reclaimLock(file, lapsed) {
+  const guard = `${file}.reclaim`;
+  try {
+    await writeFile(guard, "", { flag: "wx" });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+    // Held for two file operations: one that has been there this long was left by a crash.
+    const made = await stat(guard).then((at) => at.mtimeMs, () => null);
+    if (made !== null && made + LOCK_TTL_MS <= Date.now()) await unlink(guard).catch(() => undefined);
+    return;
+  }
+  try {
+    const now = await readLock(file);
+    if (now && now.token === lapsed.token) await unlink(file).catch(() => undefined);
+  } finally {
+    await unlink(guard).catch(() => undefined);
+  }
+}

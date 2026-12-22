@@ -18,6 +18,8 @@ export interface FileHistory {
   origin: Origin;
   /** Who writes the line when a person did not ask (its `actor`): `gateway` by default, `pi` from the agent's process. */
   writer?: JournalActor;
+  /** How long to wait for a file another process is changing, in milliseconds; longer than a lock left by a crash lasts, by default. */
+  waitMs?: number;
   /** Told of a line that could not be written: the change stands. */
   warn?: (message: string) => void;
 }
@@ -40,6 +42,8 @@ export type FileRefusal =
   | { outcome: "outside"; path: string }
   /** The path names a folder, or goes through a file. */
   | { outcome: "not-a-file"; path: string }
+  /** Another process is changing the file, or a folder of it, and it did not come free: the same change may pass later. */
+  | { outcome: "busy"; path: string }
   /** The file is not at the state expected. */
   | { outcome: "stale"; path: string; stale: Stale };
 

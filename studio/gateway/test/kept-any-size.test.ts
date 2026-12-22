@@ -14,13 +14,15 @@ import Fastify, { type FastifyInstance } from "fastify";
 import multipart from "@fastify/multipart";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { FilesBusyError } from "@studio/contracts/src/file-locks.mjs";
 import { JOURNAL_ROUTES, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { createFilm } from "@studio/film";
+import { registerErrorHandler } from "../src/errors/middleware.js";
 import { registerJournalRoutes } from "../src/routes/journal.js";
-import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
+import { refuseChange, registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
 import { TEXT_LIMIT } from "../src/lib/text-limit.js";
 
 const roots: string[] = [];
@@ -82,6 +84,7 @@ async function gateway() {
       method: "POST", url: `${level}/upload`, headers: { "content-type": "multipart/form-data; boundary=x", ...headers }, payload: `${parts.join("")}--x--\r\n`,
     });
     expect(res.statusCode, res.body).toBe(201);
+    return res;
   };
   return { app, root, film, episode, large, revisionOf, entries, newest, ask, upload };
 }
@@ -211,5 +214,43 @@ describe("an episode's journal says how to undo, as a film's does (ADR-0084)", (
     const last = await page("?limit=1");
     expect(last.undo).toHaveLength(1);
     expect(last.undo[0]!.body).toMatchObject({ id: last.events[0]!.data.previous });
+  });
+});
+
+describe("a file another process is changing (ADR-0084)", () => {
+  it("is waited for by every route that changes one", async () => {
+    const { app, root, film, upload } = await gateway();
+    await writeFile(join(film, "notes.md"), "text\n");
+    const kept = await app.inject({ method: "PUT", url: `${FILM}/files`, payload: { path: "notes.md", content: "more\n" } });
+    const asks: Array<[string, () => Promise<{ statusCode: number; body: string }>]> = [
+      ["a write", () => app.inject({ method: "PUT", url: `${FILM}/files`, payload: { path: "notes.md", content: "text two\n" } })],
+      ["a restore", () => app.inject({ method: "POST", url: `${FILM}/revisions/restore`, payload: { path: "notes.md", id: kept.json().previousRevision } })],
+      ["an upload", () => upload({ "notes.md": "up" })],
+      ["a folder", () => app.inject({ method: "POST", url: `${FILM}/files`, payload: { path: "folder", kind: "directory" } })],
+      ["a move", () => app.inject({ method: "POST", url: `${FILM}/move`, payload: { from: "notes.md", to: "moved.md" } })],
+      ["a delete", () => app.inject({ method: "DELETE", url: `${FILM}/files?path=moved.md` })],
+    ];
+    for (const [name, ask] of asks) {
+      // The film's folder, held by a process that died: a lock of everything in it, until it lapses.
+      const until = Date.now() + 300;
+      await writeFile(join(root, ".locks", "other.lock"), JSON.stringify({ token: "other", resource: await realpath(film), expiresAt: new Date(until).toISOString() }));
+      const res = await ask();
+      expect(res.statusCode, `${name}: ${res.body}`).toBeLessThan(300);
+      expect(Date.now(), name).toBeGreaterThanOrEqual(until);
+    }
+    expect(await readdir(join(root, ".locks"))).toEqual([]);
+  });
+
+  it("is refused 409 FILE_BUSY, retryable, when it does not come free", async () => {
+    const app = Fastify();
+    apps.push(app);
+    registerErrorHandler(app);
+    app.get("/write", (_request, reply) => refuseChange(reply, { outcome: "busy", path: "notes.md" }));
+    app.get("/move", async () => { throw new FilesBusyError(); });
+    for (const [url, details] of [["/write", { path: "notes.md" }], ["/move", undefined]] as const) {
+      const res = await app.inject({ url });
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toMatchObject({ error: "FILE_BUSY", retryable: true, ...(details ? { details } : {}) });
+    }
   });
 });

@@ -96,12 +96,15 @@ describe("the library's watcher", () => {
     mkdirSync(join(root, "lessons/.cache/media/ab12/.poster.partial"), { recursive: true });
     writeFileSync(join(root, "lessons/.cache/media/ab12/.poster.partial/poster.jpg"), "jpeg");
     writeFileSync(join(root, episode, ".cache/remotion/segments/0002.mp4"), "later");
+    // Nor of the library's locks, made and removed with every change of a file (ADR-0084).
+    mkdirSync(join(root, ".locks"));
+    writeFileSync(join(root, ".locks/ab12.lock"), "{}");
     writeFileSync(join(root, episode, "artifacts/script.md"), "a sentinel, written last");
     await heard(`${episode}/artifacts/script.md`, "written");
     await new Promise((r) => setTimeout(r, 100));
     expect(all).toContain(native(`${episode}/artifacts/script.md`));
-    expect(all.filter((path) => path.split(sep).includes(".cache"))).toEqual([]);
-    expect([...(watcher as unknown as { folders: Map<string, unknown> }).folders.keys()].filter((dir) => dir.split(sep).includes(".cache"))).toEqual([]);
+    expect(all.filter((path) => path.split(sep).includes(".cache") || path.startsWith(".locks"))).toEqual([]);
+    expect([...(watcher as unknown as { folders: Map<string, unknown> }).folders.keys()].filter((dir) => dir.split(sep).includes(".cache") || dir === ".locks")).toEqual([]);
   });
 
   it("says a folder was made, and names no unit for a path outside every unit", async () => {

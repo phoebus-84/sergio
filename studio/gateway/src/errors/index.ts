@@ -35,6 +35,7 @@ export const ErrorCode = {
   BAD_REQUEST: "BAD_REQUEST",
   /** A write over a state the caller did not read: a file that moved on since, or is gone. */
   CONFLICT: "CONFLICT",
+  FILE_BUSY: "FILE_BUSY",
 
   /** A change, through a route of a level's files, of a record only the engine writes (#264). */
   ENGINE_RECORD: "ENGINE_RECORD",
@@ -93,7 +94,7 @@ export interface ErrorAnswer {
 /** Codes that say "not now", not "not this": the same request may succeed later. */
 const RETRYABLE = new Set<string>([
   ErrorCode.GATEWAY_NOT_READY, ErrorCode.RUNTIME_UNREACHABLE, ErrorCode.RUNTIME_TIMEOUT,
-  ErrorCode.PI_DISCONNECTED, ErrorCode.PI_TIMEOUT, ErrorCode.ADAPTER_UNREACHABLE, ErrorCode.TOO_MANY_REQUESTS, ErrorCode.MEASURE_TIMEOUT,
+  ErrorCode.PI_DISCONNECTED, ErrorCode.PI_TIMEOUT, ErrorCode.ADAPTER_UNREACHABLE, ErrorCode.TOO_MANY_REQUESTS, ErrorCode.MEASURE_TIMEOUT, ErrorCode.FILE_BUSY,
   "render-in-progress", "cut-busy",
 ]);
 
@@ -261,6 +262,7 @@ function statusForCode(code: ErrorCodeType): number {
     case ErrorCode.SHOT_NOT_FOUND:
       return 404;
     case ErrorCode.CONFLICT:
+    case ErrorCode.FILE_BUSY:
       return 409;
     case ErrorCode.PAYLOAD_TOO_LARGE:
       return 413;

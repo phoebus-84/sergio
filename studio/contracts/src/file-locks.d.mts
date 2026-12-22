@@ -5,3 +5,12 @@
 export declare function withFileLocks<T>(keys: readonly string[], work: () => Promise<T>): Promise<T>;
 /** How many changes hold or wait for a lock now: none once every request has ended. */
 export declare function fileLocksAsked(): number;
+
+/** The folder of the library's lock files, at its root. */
+export declare const LIBRARY_LOCKS_DIR: ".locks";
+/** A file, or a folder of it, is held by another process and did not come free: nothing was changed. */
+export declare class FilesBusyError extends Error {
+  readonly code: "FILE_BUSY";
+}
+/** Run `work` as the only change, in any process of this machine, of the files `keys` name in the library at `root`; throws FilesBusyError when one does not come free in `waitMs`. */
+export declare function withLibraryLocks<T>(root: string, keys: readonly string[], work: () => Promise<T>, options?: { waitMs?: number }): Promise<T>;

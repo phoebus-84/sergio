@@ -29,7 +29,7 @@ import { createHash } from "node:crypto";
 import { appendJournalEvent } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
 import { entryLockIn, inUnitJournal, placeIn, recordTouched } from "./file-place.mjs";
-import { withFileLocks } from "./file-locks.mjs";
+import { FilesBusyError, withLibraryLocks } from "./file-locks.mjs";
 import { recordRevision, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { temporaryFor } from "./write-temporary.mjs";
 
@@ -199,6 +199,16 @@ async function bringTo(given, to) {
 /** The history's level: its folder, the unit's own when none is named; null when the unit is not in the library. */
 const levelOf = (history) => history.levelDir ?? (history.unit ? unitDir(history.root, history.unit) : null);
 
+/** Make a change under the locks of its files, held against every process; refused when another keeps one. */
+async function locked(history, named, locks, change) {
+  try {
+    return await withLibraryLocks(history.root, locks, change, history.waitMs === undefined ? {} : { waitMs: history.waitMs });
+  } catch (error) {
+    if (error instanceof FilesBusyError) return { outcome: "busy", path: named };
+    throw error;
+  }
+}
+
 /** What the line says of what was there: the id it is kept under, or that nothing was. */
 const replaced = (previous) => (previous ? { previous: previous.id } : { previous: null, fromNothing: true });
 
@@ -232,7 +242,7 @@ export async function writeFiles(history, files) {
     const revision = file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary);
     asked.push({ file, named, place, revision });
   }
-  return withFileLocks(asked.map(({ place }) => place.lock), async () => {
+  return locked(history, asked[0]?.named ?? "", asked.map(({ place }) => place.lock), async () => {
     for (const { file, named, place } of asked) {
       if (file.create && (await fs.lstat(place.real).then(() => true, () => false))) return { outcome: "exists", path: named };
       const stale = await staleAgainst(place.real, file.expected);
@@ -273,7 +283,7 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
   const place = await placeIn(history.root, levelDir, target);
   if (!place) return { outcome: "outside", path: named };
   if (!place.key) return { outcome: "not-a-file", path: named };
-  return withFileLocks([place.lock], async () => {
+  return locked(history, named, [place.lock], async () => {
     // Refused as a write is when the file moved on from the state the caller saw (#239).
     const stale = await staleAgainst(place.real, expected);
     if (stale) return { outcome: "stale", path: named, stale };
@@ -314,7 +324,7 @@ export async function deleteFile(history, { path: asked, named = asked, expected
   // The lock is the real file's, as a write's is, and the entry's (a link
   // removed is the link); a folder's holds every file under it, so a folder
   // deleted whole waits for a change of one of its files (#251).
-  return withFileLocks([place.lock, await entryLockIn(levelDir, target)], async () => {
+  return locked(history, named, [place.lock, await entryLockIn(levelDir, target)], async () => {
     if (expected !== undefined) {
       const there = await fs.lstat(target).catch(() => null);
       const stale = there && !there.isFile()

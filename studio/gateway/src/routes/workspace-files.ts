@@ -25,7 +25,7 @@ import { resolvePresentation } from "@studio/contracts/src/presentation.mjs";
 import { UiIgnore } from "../workspace/uiignore.js";
 import { isSessionRecord } from "../agent/session-record.js";
 import { entryLockIn, placeIn, realPathOf, recordTouched, type RecordHit } from "@studio/contracts/src/file-place.mjs";
-import { withFileLocks } from "@studio/contracts/src/file-locks.mjs";
+import { withLibraryLocks } from "@studio/contracts/src/file-locks.mjs";
 import { EventBus, createEvent } from "../events/bus.js";
 import { GatewayError, ErrorCode, refuse } from "../errors/index.js";
 import { missingIn } from "../workspace/filesystem-service.js";
@@ -125,17 +125,6 @@ export function resolveInside(levelDir: string, relative: string): string | null
  */
 export function storeKey(levelDir: string, target: string): string {
   return path.relative(path.resolve(levelDir), target).split(path.sep).join("/");
-}
-
-/**
- * Run `work` while no other change of the same file runs: under the lock of
- * its one key (FilePlace.lock, #251). A write compares the file's revision
- * with the one the caller read, records the earlier content and writes, each
- * after an `await`: two writes at one revision both passed the check before
- * either wrote, both were answered 200, and one content was lost (#239).
- */
-export function withFileLock<T>(lock: string, work: () => Promise<T>): Promise<T> {
-  return withFileLocks([lock], work);
 }
 
 const fail = (reply: FastifyReply, status: number, error: string, message: string) => refuse(reply, status, error, message);
@@ -289,6 +278,7 @@ export function refuseChange(reply: FastifyReply, refusal: FileRefusal, expected
     case "outside": return refuseOutside(reply, refusal.path);
     case "stale": return refuseStale(reply, refusal.path, expected, refusal.stale);
     case "not-a-file": return notAFile(reply, refusal.path);
+    case "busy": return refuse(reply, 409, ErrorCode.FILE_BUSY, `${refusal.path} is being changed by another process and did not come free: nothing was changed, try again`, { path: refusal.path });
     case "no-unit": return refuse(reply, 404, ErrorCode.UNIT_NOT_FOUND, "The unit is not in the library");
   }
 }
@@ -471,7 +461,7 @@ export function registerWorkspaceFileRoutes(
     if (body.kind === "directory") {
       const where = await placeIn(root, levelDir, target);
       if (!where) return refuseOutside(reply, body.path);
-      const madeNow = await withFileLock(where.lock, async () => {
+      const madeNow = await withLibraryLocks(root, [where.lock], async () => {
         if (await fs.lstat(where.real).then(() => true, () => false)) return false;
         await fs.mkdir(where.real, { recursive: true });
         return true;
@@ -573,7 +563,7 @@ export function registerWorkspaceFileRoutes(
     // write waits on, or onto a path being made, waits its turn. A move takes
     // the entry, so a link moved is locked as the link.
     const locks = [await entryLockIn(levelDir, from), await entryLockIn(levelDir, to)];
-    const moved = await withFileLocks(locks, async (): Promise<{ directory: boolean } | null> => {
+    const moved = await withLibraryLocks(root, locks, async (): Promise<{ directory: boolean } | null> => {
       let moving;
       try {
         moving = await fs.lstat(from);

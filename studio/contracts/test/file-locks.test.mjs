@@ -1,0 +1,131 @@
+// One change of a file at a time across processes (ADR-0084): the gateway
+// and the agent's tools write the same unit from two processes.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { deleteFile, writeFiles } from "../src/file-history.mjs";
+import { readLock, reclaimLock, releaseLock, renewLock, takeLock } from "../src/lock-file.mjs";
+import { parseJournal } from "../src/journal.mjs";
+
+const UNIT = { channel: "lessons", series: "physics", episode: "tides" };
+const HISTORY = new URL("../src/file-history.mjs", import.meta.url).href;
+const LOCKS = new URL("../src/file-locks.mjs", import.meta.url).href;
+
+async function library(t) {
+  const root = await mkdtemp(path.join(tmpdir(), "file-locks-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, "lessons", "series", "physics", "episodes", "tides");
+  await mkdir(dir, { recursive: true });
+  return { root, dir, history: { root, unit: UNIT, origin: "agent" } };
+}
+
+/** Another process running `source`, a module's text: its end, and what it says line by line. */
+function process_(t, source) {
+  const child = spawn(process.execPath, ["--input-type=module", "-e", source], { stdio: ["pipe", "pipe", "inherit"] });
+  t.after(() => child.kill("SIGKILL"));
+  let said = "";
+  child.stdout.on("data", (chunk) => (said += chunk));
+  const ended = new Promise((resolve) => child.on("close", resolve));
+  const says = async (word) => {
+    for (;;) {
+      if (said.includes(word)) return;
+      if (child.exitCode !== null) throw new Error(`the other process ended without saying ${word}`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  return { child, ended, says };
+}
+
+/** A process that takes the lock of `key` and holds it until its input ends. */
+const holding = (t, root, key) => process_(t, `
+  import { withLibraryLocks } from ${JSON.stringify(LOCKS)};
+  await withLibraryLocks(${JSON.stringify(root)}, [${JSON.stringify(key)}], async () => {
+    console.log("held");
+    await new Promise((resolve) => process.stdin.on("end", resolve).resume());
+  });
+`);
+
+test("two processes adding to one file lose nothing of each other's", async (t) => {
+  const { root, dir } = await library(t);
+  await writeFile(path.join(dir, "count.txt"), "0");
+  const add = `
+    import { readFile } from "node:fs/promises";
+    import { revisionOf, writeFiles } from ${JSON.stringify(HISTORY)};
+    for (let done = 0; done < 25;) {
+      const text = await readFile(${JSON.stringify(path.join(dir, "count.txt"))}, "utf-8");
+      const result = await writeFiles({ root: ${JSON.stringify(root)}, unit: ${JSON.stringify(UNIT)}, origin: "agent" },
+        [{ path: "count.txt", content: Buffer.from(String(Number(text) + 1)), expected: revisionOf(text) }]);
+      if (result.outcome === "written") done += 1;
+      else if (result.outcome !== "stale") throw new Error(result.outcome);
+    }
+  `;
+  assert.deepEqual(await Promise.all([process_(t, add).ended, process_(t, add).ended]), [0, 0]);
+  assert.equal(await readFile(path.join(dir, "count.txt"), "utf-8"), "50");
+  // Each line names the content before it: the history is one chain.
+  const lines = parseJournal(await readFile(path.join(dir, "journal", "events.jsonl"), "utf-8"), { strict: true });
+  assert.equal(lines.length, 50);
+  lines.forEach((line, i) => i > 0 && assert.ok(line.data.previous.endsWith(lines[i - 1].data.revision)));
+  assert.deepEqual(await readdir(path.join(root, ".locks")), []);
+});
+
+test("a change waits for another process that holds the file, or a folder of it, and is refused when it does not come free", async (t) => {
+  const { root, dir, history } = await library(t);
+  await mkdir(path.join(dir, "assets"));
+  await writeFile(path.join(dir, "assets", "a.png"), "one");
+  for (const [held, change] of [
+    ["assets/a.png", (more) => writeFiles({ ...history, ...more }, [{ path: "assets/a.png", content: Buffer.from("two") }])],
+    ["assets", (more) => writeFiles({ ...history, ...more }, [{ path: "assets/a.png", content: Buffer.from("three") }])],
+    ["assets/a.png", (more) => deleteFile({ ...history, ...more }, { path: "assets", recursive: true })],
+  ]) {
+    const other = holding(t, root, path.join(dir, held));
+    await other.says("held");
+    const before = await readFile(path.join(dir, "assets", "a.png"), "utf-8");
+    assert.equal((await change({ waitMs: 100 })).outcome, "busy");
+    assert.equal(await readFile(path.join(dir, "assets", "a.png"), "utf-8"), before);
+    // A file beside it is free.
+    assert.equal((await writeFiles({ ...history, waitMs: 100 }, [{ path: "assets-2.md", content: Buffer.from("x") }])).outcome, "written");
+    const waiting = change();
+    other.child.stdin.end();
+    assert.match((await waiting).outcome, /^(written|deleted)$/);
+    assert.equal(await other.ended, 0);
+  }
+  assert.deepEqual(await readdir(path.join(root, ".locks")), []);
+});
+
+test("a lock left by a process that died is taken once it lapses", async (t) => {
+  const { root, dir, history } = await library(t);
+  const other = holding(t, root, path.join(dir, "a.md"));
+  await other.says("held");
+  other.child.kill("SIGKILL");
+  await other.ended;
+  const [name] = await readdir(path.join(root, ".locks"));
+  assert.equal((await writeFiles({ ...history, waitMs: 50 }, [{ path: "a.md", content: Buffer.from("x") }])).outcome, "busy");
+  const file = path.join(root, ".locks", name);
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf-8")), expiresAt: new Date(Date.now() - 1).toISOString() }));
+  assert.equal((await writeFiles(history, [{ path: "a.md", content: Buffer.from("x") }])).outcome, "written");
+  assert.deepEqual(await readdir(path.join(root, ".locks")), []);
+});
+
+test("a lapsed lock is removed once, never the one taken after it", async (t) => {
+  const { root } = await library(t);
+  const file = path.join(root, "a.lock");
+  await writeFile(file, JSON.stringify({ token: "dead", resource: "a", expiresAt: new Date(0).toISOString() }));
+  const lapsed = await readLock(file);
+  await reclaimLock(file, lapsed);
+  const taken = await takeLock(file, "a");
+  // The second of two waiters that read the lapsed one comes late.
+  await reclaimLock(file, lapsed);
+  assert.equal((await readLock(file)).token, taken.token);
+  assert.equal(await takeLock(file, "a"), null);
+  assert.equal(await renewLock(taken, () => Date.now() + 60_000), true);
+  assert.ok((await readLock(file)).until > Date.now() + 60_000);
+  await releaseLock({ ...taken, token: "dead" });
+  assert.equal((await readLock(file)).token, taken.token);
+  await releaseLock(taken);
+  assert.equal(await renewLock(taken), false);
+  assert.deepEqual((await readdir(root)).filter((name) => name.startsWith("a.lock")), []);
+});
