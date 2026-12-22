@@ -33,12 +33,11 @@ import {
   tripoH31PriceUsd,
   type TripoTexture,
 } from "@av/fal-media";
-import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
-import { paidCall, providerCost } from "./spend.js";
+import { paidCall, pricedInUsd, providerCost, type PaidPrice } from "./spend.js";
 import { IDENTITY, multiply, nodeMatrix, readGlb, type GltfDocument, type Mat4 } from "./glb.js";
 
 export const MODEL_TOOL = "pva_generate_model";
@@ -205,6 +204,12 @@ export function weightWarning(summary: ModelSummary): string | null {
     "make it again with faceLimit (a figure rigs well at 10,000–50,000 faces) — a new paid call — or reduce it in Blender";
 }
 
+/** The call and its price: what is asked of the model sets it. */
+export function modelPrice(asked: { texture?: TripoTexture; detailedGeometry?: boolean; quad?: boolean }): PaidPrice {
+  const { texture = TRIPO_H31.defaultTexture, detailedGeometry, quad } = asked;
+  return pricedInUsd({ capability: "model.generate", provider: "fal", model: MODEL_PROFILE.profileId }, tripoH31PriceUsd({ texture, detailedGeometry, quad }));
+}
+
 export function registerModelTools(pi: ExtensionAPI): void {
   const LIBRARY_ROOT = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
   const profile = MODEL_PROFILE;
@@ -308,11 +313,8 @@ export function registerModelTools(pi: ExtensionAPI): void {
         result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            capability: "model.generate",
-            provider: "fal",
-            model: profile.profileId,
+            ...modelPrice({ texture, detailedGeometry: params.detailedGeometry, quad: params.quad }),
             purpose: `model ${params.modelId}`,
-            estimate: { estimate: { currency: "USD", micros: toMicros(priceUsd) }, priced: true, profile: profile.profileId },
           },
           async (spend) => {
             try {

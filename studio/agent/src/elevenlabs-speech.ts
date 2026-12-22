@@ -20,8 +20,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ELEVENLABS_PROFILES, ElevenLabsError, speechSynthesisUsd, synthesizeSpeech } from "@av/elevenlabs";
-import { toMicros } from "@studio/contracts/src/budget.mjs";
-import { paidCall, type PaidCallTarget } from "./spend.js";
+import { paidCall, pricedInUsd, type PaidCallTarget, type PaidPrice } from "./spend.js";
 import { writePlace } from "./trust-guards.js";
 
 export const ELEVENLABS_PROVIDER = "elevenlabs";
@@ -34,6 +33,11 @@ export function elevenLabsSpeechTerms(): string {
   const p = ELEVENLABS_PROFILES.speechSynthesis;
   const settings = Object.entries(p.defaultVoiceSettings).map(([k, v]) => `${k} ${v}`).join(", ");
   return `about $${p.usdPerThousandCharacters} per 1000 characters (an estimate), model ${p.defaultModel} unless model is given, voice settings ${settings} unless voiceSettings changes them`;
+}
+
+/** The call and its price: by the characters of the text, whatever the model. */
+export function elevenLabsSpeechPrice(text: string, model: string = ELEVENLABS_PROFILES.speechSynthesis.defaultModel): PaidPrice {
+  return pricedInUsd({ capability: "speech.synthesize", provider: ELEVENLABS_PROVIDER, model }, speechSynthesisUsd(text.length), ELEVENLABS_SPEECH_PROFILE);
 }
 
 export interface ElevenLabsSpeechRequest {
@@ -71,11 +75,8 @@ export async function synthesizeWithElevenLabs(r: ElevenLabsSpeechRequest): Prom
   const speech = await paidCall(
     r.target,
     {
-      capability: "speech.synthesize",
-      provider: ELEVENLABS_PROVIDER,
-      model: r.model ?? ELEVENLABS_PROFILES.speechSynthesis.defaultModel,
+      ...elevenLabsSpeechPrice(r.text, r.model),
       purpose: `speech ${r.sceneId}`,
-      estimate: { estimate: { currency: "USD", micros: toMicros(estimatedCostUsd) }, priced: true, profile: ELEVENLABS_SPEECH_PROFILE },
     },
     async (spend) => {
       spend.sending();

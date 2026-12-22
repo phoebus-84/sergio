@@ -42,12 +42,11 @@ import {
   minimaxH3MaxLipSync,
   type H3MaxLipSyncResolution,
 } from "@av/fal-media";
-import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
-import { paidCall, providerCost } from "./spend.js";
+import { paidCall, pricedInUsd, providerCost, type PaidPrice } from "./spend.js";
 
 export const AVATAR_SPEECH_TOOL = "pva_generate_avatar_speech";
 export const AVATAR_PROFILE = minimaxH3MaxLipSync;
@@ -71,6 +70,11 @@ export function avatarTerms(): string {
   const { longVideo, audioSeconds } = H3_MAX_LIP_SYNC;
   return `per second of audio: ${avatarPriceList()}; ×${longVideo.priceMultiplier} when the audio is longer than ${longVideo.overSeconds} s; ` +
     `audio ${audioSeconds.min}–${audioSeconds.max} s`;
+}
+
+/** The call and its price: this resolution's, for this much audio. */
+export function avatarPrice(resolution: H3MaxLipSyncResolution, audioSeconds: number): PaidPrice {
+  return pricedInUsd({ capability: "video.generate", provider: "fal", model: AVATAR_PROFILE.profileId }, h3MaxLipSyncPriceUsd(resolution, audioSeconds));
 }
 
 export interface AvatarRequest {
@@ -155,7 +159,7 @@ export function likenessConsent(recordBytes: Buffer, recordPath: string, imageSh
 interface Measured { durationSeconds?: number; width?: number; height?: number }
 
 /** A file's length and frame size by ffprobe. */
-function measure(file: string): Promise<Measured> {
+export function measure(file: string): Promise<Measured> {
   return new Promise((resolve, reject) => {
     execFile(
       process.env.FFPROBE_PATH || "ffprobe",
@@ -333,15 +337,8 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            capability: "video.generate",
-            provider: "fal",
-            model: profile.profileId,
+            ...avatarPrice(resolution, audioSeconds),
             purpose: `avatar ${params.shotId}`,
-            estimate: {
-              estimate: { currency: "USD", micros: toMicros(priceUsd) },
-              priced: true,
-              profile: profile.profileId,
-            },
           },
           async (spend) => {
             try {

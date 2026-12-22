@@ -13,7 +13,7 @@ import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, statSy
 import { spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
 import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machines } from "@av/machines";
-import { dirname, extname, join } from "node:path";
+import { dirname, extname, join, relative as relativePath } from "node:path";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
@@ -38,8 +38,9 @@ import {
   FalValidationError,
   H3_PRICES_PER_SECOND_USD,
   H3_MAX_TURBO_PRICES_PER_SECOND_USD,
+  type EndpointProfile,
 } from "@av/fal-media";
-import { includedCall, paidCall, providerCost, type SpendCall } from "./spend.js";
+import { includedCall, includedProfile, paidCall, pricedInUsd, providerCost, type PaidPrice, type PricedCall, type SpendCall } from "./spend.js";
 import { COMFYUI_PROVIDER, comfyUiSpeechStatus, comfyUiSpeechTerms, comfyUiVoices, synthesizeWithComfyUi } from "./comfyui-speech.js";
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechTerms, synthesizeWithElevenLabs } from "./elevenlabs-speech.js";
 import { QWEN_RENTED_PROVIDER, QWEN_SIZES, runQwenBatchRented, type QwenLine } from "./qwen-rented.js";
@@ -389,6 +390,21 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       series: Type.String({ description: "Series slug" }),
       episode: Type.String({ description: "Episode slug" }),
       specPath: Type.Optional(Type.String({ default: "artifacts/vector-animation.json", description: "Animation spec path relative to the episode" })),
+/** A MiniMax H3 clip's call and price: the model's per second at the resolution, by the seconds asked. */
+export function h3Price(params: { model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {
+  const turbo = params.model === "h3-max-turbo";
+  const profile = getProfile(turbo ? "minimax/h3-max-turbo/image-to-video@v1" : "minimax/h3/image-to-video@v1");
+  if (!profile) throw new Error("MiniMax H3 image-to-video profile is not installed");
+  const resolution = params.resolution ?? (turbo ? "768P" : "2K");
+  const perSecond = ((turbo ? H3_MAX_TURBO_PRICES_PER_SECOND_USD : H3_PRICES_PER_SECOND_USD) as Record<string, number>)[resolution];
+  if (perSecond === undefined) throw new Error(`${turbo ? "h3-max-turbo" : "h3"} does not offer ${resolution}`);
+  const priceUsd = Math.round(perSecond * params.durationSeconds * 1000) / 1000;
+  return { call: pricedInUsd({ capability: "video.generate", provider: "fal", model: profile.profileId }, priceUsd), profile, resolution, priceUsd };
+}
+
+/** A path of the unit as a record names it: from the unit's folder, with /. */
+const unitPath = (dir: string, full: string): string => relativePath(dir, full).replaceAll("\\", "/");
+
       outputName: Type.Optional(Type.String({ default: "visuals.mp4", description: "Output filename under assets/animation" })),
       renderScale: Type.Optional(Type.Number({ default: 1, minimum: 0.1, maximum: 1, description: "Preview scale; use 1 for delivery" })),
       keepFrames: Type.Optional(Type.Boolean({ default: false })),
@@ -839,17 +855,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
         const config = await resolveConfig();
         if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
-        const turbo = params.model === "h3-max-turbo";
-        const profile = getProfile(turbo ? "minimax/h3-max-turbo/image-to-video@v1" : "minimax/h3/image-to-video@v1");
-        if (!profile) throw new Error("MiniMax H3 image-to-video profile is not installed");
-        const resolution = params.resolution ?? (turbo ? "768P" : "2K");
-        const perSecond = turbo
-          ? (H3_MAX_TURBO_PRICES_PER_SECOND_USD as Record<string, number>)[resolution]
-          : (H3_PRICES_PER_SECOND_USD as Record<string, number>)[resolution];
-        if (perSecond === undefined) {
-          throw new Error(`${turbo ? "h3-max-turbo" : "h3"} does not offer ${resolution}`);
-        }
-        const priceUsd = Math.round(perSecond * params.durationSeconds * 1000) / 1000;
+        const { call, profile, resolution, priceUsd } = h3Price(params);
 
         // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
         const videoDir = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "video"));
@@ -887,8 +893,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            capability: "video.generate", provider: "fal", model: profile.profileId, purpose: `clip ${params.shotId}`,
-            estimate: { estimate: { currency: "USD", micros: toMicros(priceUsd) }, priced: true, profile: profile.profileId },
+            ...call, purpose: `clip ${params.shotId}`,
           },
           async (spend) => {
             spend.sending();

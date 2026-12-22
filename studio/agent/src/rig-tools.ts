@@ -40,11 +40,10 @@ import {
   meshyRigging,
   type EndpointProfile,
 } from "@av/fal-media";
-import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
-import { paidCall, providerCost } from "./spend.js";
+import { paidCall, pricedInUsd, providerCost, type PaidPrice } from "./spend.js";
 import { FACINGS, turnToFaceZ, type Facing } from "./glb.js";
 import { describeRigExam, examineRig, type RigExam } from "./rig-exam.js";
 import { pictureExtension } from "./model-tools.js";
@@ -82,6 +81,12 @@ const usd = (amount: number) => `$${Number(amount.toFixed(4))}`;
 /** The engines and their prices, for the description and the status report. */
 export function rigTerms(): string {
   return RIG_ENGINES.map((engine) => `${engine} ${usd(RIG_ENGINE_TERMS[engine].priceUsd)} a rig (${RIG_ENGINE_TERMS[engine].what})`).join("; ");
+}
+
+/** The call and its price: an engine has one, whatever is asked of it. */
+export function rigPrice(engine: RigEngine = "hyper3d"): PaidPrice {
+  const { profile, priceUsd } = RIG_ENGINE_TERMS[engine];
+  return pricedInUsd({ capability: "rig.create", provider: "fal", model: profile.profileId }, priceUsd);
 }
 
 const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -305,11 +310,8 @@ export function registerRigTools(pi: ExtensionAPI): void {
         result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            capability: "rig.create",
-            provider: "fal",
-            model: terms.profile.profileId,
+            ...rigPrice(engine),
             purpose: `rig ${params.rigId}`,
-            estimate: { estimate: { currency: "USD", micros: toMicros(terms.priceUsd) }, priced: true, profile: terms.profile.profileId },
           },
           async (spend) => {
             try {
