@@ -96,7 +96,7 @@ describe("profile capabilities", () => {
 
   it("pricing metadata is present", () => {
     expect(fluxDevV1.pricing.unit).toBe("inference");
-    expect(fluxDevV1.pricing.estimatedUnitCost).toBe(0.005);
+    expect(fluxDevV1.pricing.estimatedUnitCost).toBe(0.025);
     expect(fluxDevV1.pricing.currency).toBe("USD");
 
     expect(fluxFillV1.pricing.unit).toBe("inference");

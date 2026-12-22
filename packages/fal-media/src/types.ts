@@ -185,11 +185,68 @@ export interface EndpointCapabilities {
   readonly defaultImageSize: string;
 }
 
-/** Pricing metadata for spend estimation. */
-export interface PricingMetadata {
-  readonly unit: "inference" | "image" | "step";
-  readonly estimatedUnitCost: number;
+/** A value of a request's parameter that a price can turn on. */
+export type PriceParameterValue = string | number | boolean;
+
+/** One amount, or one for each value of a parameter ("resolution": 480p, 720p…). */
+export type RuleAmount =
+  | number
+  | { readonly parameter: string; readonly amounts: Readonly<Record<string, number>> };
+
+/**
+ * How fal charges for an endpoint, as data (ADR-0089). `priceOf` (pricing.ts)
+ * is the only reader: a price is a rule here plus the request's parameters,
+ * never arithmetic in a tool. A parameter the request does not name has its
+ * default from the profile's parameter schema.
+ */
+export type PriceRule =
+  /** An amount for the request, and what is added when every parameter of `when` has that value. */
+  | {
+      readonly per: "request";
+      readonly amount: RuleAmount;
+      readonly extras?: readonly { readonly when: Readonly<Record<string, PriceParameterValue>>; readonly add: number }[];
+      /** The parameter that says how many outputs are made, each at this price. */
+      readonly times?: string;
+    }
+  /** An amount for each second of output. */
+  | {
+      readonly per: "second";
+      readonly amount: RuleAmount;
+      /** The parameter that says how many, or, when none does, what the caller measures: `least` is the shortest there can be. */
+      readonly seconds: { readonly parameter: string } | { readonly measured: string; readonly least: number };
+      /** An output longer than `overSeconds` costs `multiplier` times as much, all of it. */
+      readonly longer?: { readonly overSeconds: number; readonly multiplier: number };
+    }
+  /** An amount for each megapixel (a million pixels) of output, rounded up to a whole one. */
+  | {
+      readonly per: "megapixel";
+      readonly amount: number;
+      /** The parameter that names the size, and the width and height behind each name. */
+      readonly size: { readonly parameter: string; readonly pixels: Readonly<Record<string, readonly [number, number]>> };
+      readonly times?: string;
+    }
+  /** Not known before the call. `reserve`: what is held for it all the same; without it the price is not known. */
+  | { readonly per: "token"; readonly reserve?: number };
+
+/** A price as a profile declares it: the rule, when it was read and where. */
+export interface PriceDeclaration {
+  readonly rule: PriceRule;
   readonly currency: string;
+  /** `readOn`: the day (YYYY-MM-DD) the price was read there; null when nobody has read it. */
+  readonly source: { readonly readOn: string | null; readonly from: string };
+  /** What of the rule nobody has verified, as a sentence: whoever is told the price is told this. */
+  readonly unverified?: string;
+}
+
+/** Pricing metadata for spend estimation. */
+export interface PricingMetadata extends PriceDeclaration {
+  readonly unit: "inference";
+  /**
+   * What the endpoint's default request costs, worked out from the rule; null
+   * when it is not known. For showing a profile: what a given request costs is
+   * `priceOf`'s to say.
+   */
+  readonly estimatedUnitCost: number | null;
 }
 
 /** Deprecation information for a profile that should no longer be used. */

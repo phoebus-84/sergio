@@ -135,7 +135,7 @@ function planFal(model: string, choice: ImageChoice): ImagePlan {
   return {
     provider: "fal", model, request, aspectRatio, takes: { aspectRatio: takes.shape !== undefined, seed: takes.seed === true },
     ...(choice.seed !== undefined ? { seed: choice.seed } : {}),
-    call: { capability: "image.generate", provider: "fal", model, estimate: falEstimate(model) },
+    call: { capability: "image.generate", provider: "fal", model, estimate: falEstimate(model, request) },
   };
 }
 

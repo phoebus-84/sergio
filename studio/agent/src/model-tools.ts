@@ -30,14 +30,13 @@ import {
   FalValidationError,
   TRIPO_H31,
   tripoH31ImageTo3d,
-  tripoH31PriceUsd,
   type TripoTexture,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
-import { paidCall, pricedInUsd, providerCost, type PaidPrice } from "./spend.js";
+import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { IDENTITY, multiply, nodeMatrix, readGlb, type GltfDocument, type Mat4 } from "./glb.js";
 
 export const MODEL_TOOL = "pva_generate_model";
@@ -212,10 +211,10 @@ export function checkModel(p: { modelId?: string; texture?: TripoTexture; faceLi
   if (p.faceLimit !== undefined && (p.faceLimit < min || p.faceLimit > max)) throw new Error(`faceLimit is ${min}–${max}`);
 }
 
-/** The call and its price: what is asked of the model sets it. */
+/** The call and its price: that of the request it is sent, whose picture and seed cost nothing. */
 export function modelPrice(asked: { texture?: TripoTexture; detailedGeometry?: boolean; quad?: boolean }): PaidPrice {
   const { texture = TRIPO_H31.defaultTexture, detailedGeometry, quad } = asked;
-  return pricedInUsd({ capability: "model.generate", provider: "fal", model: MODEL_PROFILE.profileId }, tripoH31PriceUsd({ texture, detailedGeometry, quad }));
+  return falCall("model.generate", MODEL_PROFILE, modelRequestBody({ imageUrl: "", seed: 0, texture, detailedGeometry, quad }));
 }
 
 export function registerModelTools(pi: ExtensionAPI): void {
@@ -300,7 +299,8 @@ export function registerModelTools(pi: ExtensionAPI): void {
         ...(params.alignToImage ? { alignToImage: true } : {}),
       };
       const requestHash = createHash("sha256").update(JSON.stringify({ ...settings, imageSha256 })).digest("hex").slice(0, 20);
-      const priceUsd = tripoH31PriceUsd({ texture, detailedGeometry: params.detailedGeometry, quad: params.quad });
+      const price = modelPrice({ texture, detailedGeometry: params.detailedGeometry, quad: params.quad });
+      const priceUsd = price.estimate.estimate.micros / 1_000_000;
       const what = `${params.modelId} (${texture === "none" ? "no textures" : `${texture} textures`}${params.detailedGeometry ? ", detailed geometry" : ""}${params.quad ? ", quad" : ""}, ~${usd(priceUsd)})`;
       const client = createFalClient(config.falKeyRef);
       const startedMs = Date.now();
@@ -318,7 +318,7 @@ export function registerModelTools(pi: ExtensionAPI): void {
         result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            ...modelPrice({ texture, detailedGeometry: params.detailedGeometry, quad: params.quad }),
+            ...price,
             purpose: `model ${params.modelId}`,
           },
           async (spend) => {

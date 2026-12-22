@@ -107,7 +107,7 @@ commands become available through the agent.
   (`tool`, `params`). It spends nothing. Say the figure when you ask the person to approve a paid call.
 - `pva_generate_wan_video` — Animate one episode image with Wan 2.2 A14B turbo on fal ($0.10/clip at 720p,
   $0.05 at 480p; on the spend ledger). `loop: true` ends on the same image: a closed loop. Prefer it to
-  `pva_generate_minimax_h3_video` (~$0.48/clip) for loops and small moving details; keep H3 for
+  `pva_generate_minimax_h3_video` (~$0.65/clip) for loops and small moving details; keep H3 for
   performances, references and long shots.
 
 - `pva_generate_avatar_speech` — A photo + 5–60 s audio to a talking video through

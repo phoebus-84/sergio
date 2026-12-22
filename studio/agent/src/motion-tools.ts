@@ -36,7 +36,7 @@ import { FACINGS, type Facing } from "./glb.js";
 import { retargetClip, type RetargetReport } from "./retarget.js";
 import { examineRig } from "./rig-exam.js";
 import { RIG_SHEET_TOOL } from "./rig-sheet-tools.js";
-import { paidCall, pricedInUsd, providerCost, type PaidPrice } from "./spend.js";
+import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { guardEpisodePath, writePlace, writePlaceSync } from "./trust-guards.js";
 
 export const RETARGET_TOOL = "pva_retarget_clip";
@@ -170,7 +170,7 @@ export function checkClipName(name: string): void {
 
 /** The call and its price: one, whatever the motion. */
 export function motionPrice(): PaidPrice {
-  return pricedInUsd({ capability: "motion.generate", provider: "fal", model: hunyuanMotion.profileId }, HUNYUAN_MOTION.priceUsd);
+  return falCall("motion.generate", hunyuanMotion, {});
 }
 
 export function registerMotionTools(pi: ExtensionAPI): void {
