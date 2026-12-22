@@ -27,7 +27,7 @@ import {
   FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut,
   filmTree, ingestFootage, inspectMedia, levelOf, listEffects, listFilms, nextSteps, readCut, renderUnit, renderUnitFrame, searchFootage,
   changeManifest, unitKey, unitLabel, unitOf, sceneNode,
-  type CutOp, type CutStatus, type FilmTree, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
+  type CutOp, type CutStatus, type FilmTree, type FootageClip, type SceneNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { resolveConfig } from "./config.js";
 import { runActor } from "./run-context.js";
@@ -404,13 +404,34 @@ export function registerFilmTools(pi: ExtensionAPI): void {
       try {
         const library = await root();
         const lines: string[] = [];
-        const clips = [];
-        for (const file of params.files) {
-          if (signal?.aborted) throw new Error("cancelled");
+        const clips: FootageClip[] = [];
+        const missing: { clip: string; what: string[] }[] = [];
+        // A stop is no failure of what came before it: what is in the log is said, then what is not.
+        const stopped = (notBrought: string[]): ToolResult => ({
+          content: [{
+            type: "text",
+            text: [
+              `❌ cancelled: stopped with ${clips.length} of ${params.files.length} file${params.files.length === 1 ? "" : "s"} in ${params.film}'s footage`,
+              ...lines,
+              ...(missing.length > 0 ? ["What was not made is not made by bringing the same file in again: the clip is found as it is."] : []),
+              ...notBrought.map((file) => `Not brought in: ${file}`),
+            ].join("\n"),
+          }],
+          details: { code: "cancelled", clips, missing, notBrought },
+          isError: true as unknown as boolean,
+        });
+        for (const [index, file] of params.files.entries()) {
+          if (signal?.aborted) return stopped(params.files.slice(index));
           onUpdate?.({ content: [{ type: "text" as const, text: `Reading ${file}…` }], details: {} });
           const { film, files: _files, ...options } = params;
-          const result = await withFileMutationQueue(join(library, film, "footage", "catalog.json"), () =>
-            ingestFootage(library, film, file, { ...options, ...(signal ? { signal } : {}) }));
+          let result;
+          try {
+            result = await withFileMutationQueue(join(library, film, "footage", "catalog.json"), () =>
+              ingestFootage(library, film, file, { ...options, ...(signal ? { signal } : {}) }));
+          } catch (error) {
+            if (signal?.aborted && (error as { code?: unknown }).code === "cancelled") return stopped(params.files.slice(index));
+            throw error;
+          }
           const clip = result.clip;
           clips.push(clip);
           const what = clip.kind === "audio"
@@ -419,6 +440,11 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           lines.push(`${result.added ? "✅" : "●"} ${clip.id} — ${what}${clip.segments && clip.segments.length > 1 ? `, ${clip.segments.length} segments` : ""}` +
             `\n   project: ${clip.path}${clip.sheet ? `\n   sheet: ${film}/${clip.sheet}` : ""}`);
           for (const warning of result.warnings) lines.push(`   ⚠️ ${warning}`);
+          if (result.missing) {
+            missing.push({ clip: clip.id, what: result.missing });
+            lines.push(`   ⚠️ stopped, so not made: ${result.missing.join(", ")}`);
+            return stopped(params.files.slice(index + 1));
+          }
         }
         return ok(lines.join("\n"), { clips });
       } catch (error) {

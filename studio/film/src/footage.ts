@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
@@ -115,6 +115,7 @@ export interface IngestOptions {
   sheet?: boolean;
   segments?: boolean;
   proxy?: boolean;
+  /** A stop before the file is copied brings nothing in (`cancelled`); one after it keeps the clip, and says in `missing` what was not made. */
   signal?: AbortSignal;
 }
 
@@ -123,6 +124,8 @@ export interface IngestResult {
   /** False when the same bytes were already in the catalog: nothing was copied. */
   added: boolean;
   warnings: string[];
+  /** What was not made because `signal` said to stop ("its proxy"); absent when nothing was left out for that. */
+  missing?: string[];
 }
 
 /**
@@ -140,11 +143,18 @@ export async function ingestFootage(root: string, film: string, file: string, op
     throw new FilmError(`${source} is not there`, "missing-file");
   }
   if (!info.isFile()) throw new FilmError(`${source} is not a file`, "missing-file");
-  const media = await probeFile(source, options.signal ? { signal: options.signal } : {});
+  const refuseIfStopped = (): void => {
+    if (options.signal?.aborted) throw new FilmError(`stopped before ${basename(source)} was brought in`, "cancelled");
+  };
+  const media = await probeFile(source, options.signal ? { signal: options.signal } : {}).catch((error: unknown) => {
+    refuseIfStopped();
+    throw error;
+  });
   const hash = await hashFile(source);
   const clips = readFootage(root, film);
   const known = clips.find((clip) => clip.hash === `sha256:${hash}`);
   if (known) return { clip: known, added: false, warnings: [`the same file is already in the film's footage as ${known.id}`] };
+  refuseIfStopped();
 
   const extension = extname(source).toLowerCase();
   const id = `${slugOf(basename(source, extname(source)))}-${hash.slice(0, 8)}`;
@@ -179,20 +189,31 @@ export async function ingestFootage(root: string, film: string, file: string, op
     ingestedAt: new Date().toISOString(),
   };
   // What follows helps reading the clip; a failure of it is said, and the clip is still in.
-  const attempt = async (what: string, work: () => Promise<void>): Promise<void> => {
+  // One a stop ended, or kept from starting, did not fail: it is missing, and half a file of it is not kept.
+  const missing: string[] = [];
+  const attempt = async (what: string, work: () => Promise<void>, output?: string): Promise<void> => {
+    if (options.signal?.aborted) {
+      missing.push(what);
+      return;
+    }
     try {
       await work();
     } catch (error) {
+      if (options.signal?.aborted) {
+        missing.push(what);
+        if (output) rmSync(join(dir, output), { force: true });
+        return;
+      }
       warnings.push(`${what} could not be made: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
   if (media.kind === "video") {
     if (options.sheet !== false) {
+      const sheet = `${FOOTAGE_DIR}/sheets/${id}.jpg`;
       await attempt("its contact sheet", async () => {
-        const sheet = `${FOOTAGE_DIR}/sheets/${id}.jpg`;
         await contactSheet(target, join(dir, sheet), { ...tools, ...(media.duration ? { duration: media.duration } : {}) });
         clip.sheet = sheet;
-      });
+      }, sheet);
     }
     if (options.segments !== false) {
       await attempt("its segments", async () => {
@@ -200,11 +221,11 @@ export async function ingestFootage(root: string, film: string, file: string, op
       });
     }
     if (options.proxy !== false) {
+      const proxy = `${FOOTAGE_DIR}/proxies/${id}.mp4`;
       await attempt("its proxy", async () => {
-        const proxy = `${FOOTAGE_DIR}/proxies/${id}.mp4`;
         await makeProxy(target, join(dir, proxy), tools);
         clip.proxy = proxy;
-      });
+      }, proxy);
     }
   }
   if (media.hasAudio) {
@@ -215,7 +236,7 @@ export async function ingestFootage(root: string, film: string, file: string, op
   }
   // Read again: the measurements take a while, and another ingest may have written meanwhile.
   writeFootage(root, film, [...readFootage(root, film).filter((other) => other.id !== id), clip]);
-  return { clip, added: true, warnings };
+  return { clip, added: true, warnings, ...(missing.length > 0 ? { missing } : {}) };
 }
 
 /** Change what the log says about a clip: its tags, notes, licence, origin, the scene and shot it is for. */

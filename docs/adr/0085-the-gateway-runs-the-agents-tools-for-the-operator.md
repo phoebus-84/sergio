@@ -68,7 +68,8 @@ the constant `pi`.
   it ended because of the stop: the error is the signal's, or has a stop's name or code, or the
   tool answers that it stopped. One that broke for another reason after a stop was asked
   `failed`. Each says when a stop had been asked, in the run, its last event and its journal
-  line. A tool that keeps only an error's words is read by them, so one that breaks while
+  line. `pva_ingest_footage`, stopped once a clip is in, answers that it stopped, with what is
+  logged, what was not made and what was not brought in. A tool that keeps only an error's words is read by them, so one that breaks while
   saying "stopped" for another reason, after a stop was asked, is taken at its word.
 - **A run context says who.** `studio/agent/src/run-context.ts` carries `{ origin, actor,
   correlationId }` around `execute` with `AsyncLocalStorage`; the host puts it there. Absent

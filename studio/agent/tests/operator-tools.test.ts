@@ -4,7 +4,8 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { reserveSpend } from "@studio/contracts/src/budget.mjs";
@@ -27,6 +28,7 @@ const SHOT: RunUnit = { channel: "tide", series: "010-shore", episode: "010-sky"
 const SCENE: RunUnit = { channel: "tide", series: "010-shore", episode: "_", film: true };
 const FILM: RunUnit = { channel: "tide", series: "_", episode: "_", film: true };
 
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
 const EMOTION = NONVERBAL_EMOTIONS[0];
 
 let library: string;
@@ -85,6 +87,37 @@ describe("the list of a person's tools", () => {
     await expect(openOperatorTools({ cwd: "/elsewhere" })).rejects.toThrow(/another library/);
     expect(process.env.AVG_LIBRARY_ROOT).toBe(library);
   });
+});
+
+describe("a stop of what has several parts", () => {
+  it.skipIf(!hasFfmpeg)("ends an ingest stopped as it measures a clip as stopped, saying what is logged, what is missing and what was not brought in", async () => {
+    createFilm(library, { slug: "ebb", title: "Ebb" });
+    const camera = mkdtempSync(join(tmpdir(), "pva-operator-camera-"));
+    try {
+      const [first, second] = ["a.mp4", "b.mp4"].map((name, index) => {
+        execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", `testsrc=size=320x180:rate=24:duration=${index + 2}`, "-c:v", "libx264", "-pix_fmt", "yuv420p", join(camera, name)]);
+        return join(camera, name);
+      });
+      const controller = new AbortController();
+      const media = join(library, "ebb/footage/media");
+      // The copy is in: its measurements are what runs now.
+      const watch = setInterval(() => { if (existsSync(media) && readdirSync(media).length > 0) controller.abort(); }, 2);
+      const context = { origin: "human", actor: "human", correlationId: "run_1" } as const;
+      const result = await tools.run("pva_ingest_footage", { film: "ebb", files: [first, second] }, { signal: controller.signal, context, onUpdate: () => {} }).finally(() => clearInterval(watch));
+      const details = result.details as { code: string; clips: { id: string }[]; missing: { clip: string; what: string[] }[]; notBrought: string[] };
+      expect(result).toMatchObject({ isError: true, stopped: true, details: { code: "cancelled", notBrought: [second] } });
+      const logged = JSON.parse(readFileSync(join(library, "ebb/footage/catalog.json"), "utf8")).clips as { id: string }[];
+      expect(details.clips.map(({ id }) => id)).toEqual(logged.map(({ id }) => id));
+      expect(details.missing).toEqual([{ clip: logged[0]!.id, what: expect.arrayContaining(["its proxy"]) }]);
+      const text = String(result.content![0]!.text);
+      expect(text).toContain(`✅ ${logged[0]!.id}`);
+      expect(text).toMatch(/not made: .*its proxy/);
+      expect(text).toContain(`Not brought in: ${second}`);
+      expect(text).not.toContain("could not be made");
+    } finally {
+      rmSync(camera, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe("what a tool is called with", () => {
