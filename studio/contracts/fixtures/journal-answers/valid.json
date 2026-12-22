@@ -78,6 +78,28 @@
           }
         }
       ],
+      "undo": [
+        null,
+        {
+          "kind": "restore",
+          "method": "POST",
+          "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/revisions/restore",
+          "body": {
+            "path": "artifacts/shot-direction.md",
+            "id": "2026-12-15T10-00-30-000Z__fedcba9876543210",
+            "expectedRevision": "0123456789abcdef"
+          }
+        },
+        {
+          "kind": "select",
+          "method": "POST",
+          "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/stages/media/select",
+          "body": {
+            "attempt": 1,
+            "expected": 2
+          }
+        }
+      ],
       "earlier": null,
       "malformed": 0
     },
@@ -106,12 +128,25 @@
           }
         }
       ],
+      "undo": [
+        {
+          "kind": "restore",
+          "method": "POST",
+          "path": "/api/channels/lighthouse/series/010-shore/episodes/020-close/revisions/restore",
+          "body": {
+            "path": "artifacts/shot-direction.md",
+            "id": "2026-12-15T10-00-30-000Z__fedcba9876543210",
+            "expectedRevision": "0123456789abcdef"
+          }
+        }
+      ],
       "earlier": "evt_01KCAW2Q000000000000000002#412",
       "malformed": 2
     },
     {
       "unit": "lessons/physics/tides",
       "events": [],
+      "undo": [],
       "earlier": null,
       "malformed": 0
     }

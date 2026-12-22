@@ -188,3 +188,28 @@ describe("a delete undone can be done again (ADR-0084)", () => {
     expect(existsSync(join(film, "notes.md")) && existsSync(join(film, "empty"))).toBe(true);
   });
 });
+
+describe("an episode's journal says how to undo, as a film's does (ADR-0084)", () => {
+  it("answers beside each event what puts it back, and it runs", async () => {
+    const { app, episode, ask } = await gateway();
+    const page = async (query = "") => {
+      const res = await app.inject({ url: `${EPISODE}/journal${query}` });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(validateJournalAnswer(JOURNAL_ROUTES["GET /api/channels/:channel/series/:series/episodes/:episode/journal"], res.json())).toEqual([]);
+      return res.json() as { events: Array<Entry["event"]>; undo: Array<Undo | null> };
+    };
+    for (const content of ["one\n", "two\n"]) {
+      expect((await app.inject({ method: "PUT", url: `${EPISODE}/files`, payload: { path: "brief.md", content } })).statusCode).toBe(200);
+    }
+    const { events, undo } = await page();
+    expect(undo).toHaveLength(events.length);
+    expect(undo[0]).toBeNull();
+    expect(undo[1]).toMatchObject({ kind: "restore", path: `${EPISODE}/revisions/restore`, body: { id: events[1]!.data.previous } });
+    await ask(undo[1]!);
+    expect(await readFile(join(episode, "brief.md"), "utf-8")).toBe("one\n");
+    // A page of its last event only is answered with that event's.
+    const last = await page("?limit=1");
+    expect(last.undo).toHaveLength(1);
+    expect(last.undo[0]!.body).toMatchObject({ id: last.events[0]!.data.previous });
+  });
+});

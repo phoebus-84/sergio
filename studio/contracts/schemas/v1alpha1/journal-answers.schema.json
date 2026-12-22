@@ -43,11 +43,12 @@
     "UnitJournal": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["unit", "events", "earlier", "malformed"],
+      "required": ["unit", "events", "undo", "earlier", "malformed"],
       "description": "GET …/episodes/:episode/journal: a page of the unit's journal, oldest first, in the order of its lines. A unit that is not in the library is answered 404 UNIT_NOT_FOUND; one with no journal file is an empty page; a journal that cannot be read is 500 JOURNAL_UNREADABLE, never an empty page.",
       "properties": {
         "unit": { "$ref": "agent-session.schema.json#/$defs/UnitKey" },
         "events": { "type": "array", "items": { "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/JournalEvent" }, "description": "The `limit` events (of `type`, when asked) just before `before`, or the last ones, oldest first." },
+        "undo": { "type": "array", "items": { "oneOf": [{ "$ref": "#/$defs/Undo" }, { "type": "null" }] }, "description": "For each of `events`, in its place, what puts back what it changed, as a film's journal says it for each entry (`FilmJournalEntry`), or null; as many as there are events (ADR-0084)." },
         "earlier": { "oneOf": [{ "$ref": "#/$defs/Cursor" }, { "type": "null" }], "description": "This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event." },
         "malformed": { "type": "integer", "minimum": 0, "description": "How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here." }
       }

@@ -32,6 +32,8 @@ export interface UnitJournal {
   unit: UnitKey;
   /** The `limit` events (of `type`, when asked) just before `before`, or the last ones, oldest first. */
   events: JournalEvent[];
+  /** For each of `events`, in its place, what puts back what it changed, as a film's journal says it for each entry (`FilmJournalEntry`), or null; as many as there are events (ADR-0084). */
+  undo: (Undo | null)[];
   /** This page's oldest event when the journal holds older ones (of `type`), as `<id>#<offset>`: ask `before` with it for the page before. Null when the page starts at the journal's start, and for a page with no event. */
   earlier: Cursor | null;
   /** How many lines of the whole journal are not an event this version reads (not JSON, or not held by journal-event.schema.json): left out of every page, and counted here. */
