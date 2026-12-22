@@ -50,6 +50,9 @@ export interface PaidRequest {
   estimate: Amount;
 }
 
+/** A paid call and its price, before anyone says what it is for. */
+export type PriceRequest = Omit<PaidRequest, "purpose">;
+
 /** How far a paid call got: said by the integration while it performs it. */
 export interface Spend {
   /** The request is about to leave: from here a failure may have been billed, and is settled at the estimate. */
@@ -318,6 +321,14 @@ interface ToolBase {
   description: string;
   /** Its own parameters; for a unit tool, without those that name the unit, which the studio adds. */
   parameters: ObjectSchema;
+  /**
+   * What a call with these parameters is reserved at, for a person who asks
+   * before spending; null when it pays nothing. `execute` takes the request it
+   * hands to `money.paid` from here, so that the two cannot disagree. It
+   * writes nothing and calls no one, and throws, saying why, on parameters it
+   * would refuse. Omitted, the studio answers that the cost is not known.
+   */
+  price?(params: any): PriceRequest | null;
 }
 
 /**
@@ -399,6 +410,7 @@ export function checkIntegration(value: unknown): string[] {
       problems.push(`${at}: parameters must be a JSON Schema object (type "object", with properties)`);
     }
     if (typeof tool.execute !== "function") problems.push(`${at}: execute must be a function`);
+    if (tool.price !== undefined && typeof tool.price !== "function") problems.push(`${at}: price must be a function`);
     if (tool.unit !== undefined && tool.unit !== false && !UNIT_KINDS.includes(tool.unit as UnitKind)) problems.push(`${at}: unit must be true, "budgeted" or false`);
   });
   return problems;

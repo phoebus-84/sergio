@@ -29,12 +29,12 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import {
   checkIntegration,
-  type Integration, type IntegrationTool, type KeyService, type MoneyService, type ObjectSchema, type PathService,
+  type Integration, type IntegrationTool, type KeyService, type MoneyService, type ObjectSchema, type PathService, type PriceRequest,
   type StudioServices, type ToolCall, type Unit, type UnitKind, type UnitServices, type UnitToolCall,
 } from "@av/integration";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { EPISODE_PARAMS, WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type Workspace, type WorkspaceParams } from "./workspace-target.js";
-import { paidCall, providerCost } from "./spend.js";
+import { paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { readCheckedFile } from "./trust-guards.js";
 import { readEnv } from "./config.js";
 import { approvalAnswer } from "./rented.js";
@@ -75,19 +75,18 @@ export function keyService(integration: Pick<Integration, "id" | "keys">): KeySe
   };
 }
 
+/** An integration's price as the ledger reserves it, and as pva_estimate_cost says it. */
+export function integrationPrice(request: PriceRequest): PaidPrice {
+  const { capability, provider, model, estimate: { amount, currency } } = request;
+  return { capability, provider, model, estimate: { estimate: { currency, micros: toMicros(amount) }, priced: true, profile: model } };
+}
+
 /** Money on the unit's ledger: paidCall, for the unit the call names and no other. */
 export function moneyService(libraryRoot: string, workspace: () => Workspace, toolName: string): MoneyService {
   return {
     async paid(request, perform) {
       const target = { libraryRoot, ...episodeOf(workspace(), toolName) };
-      const { amount, currency } = request.estimate;
-      return paidCall(target, {
-        capability: request.capability,
-        provider: request.provider,
-        model: request.model,
-        purpose: request.purpose,
-        estimate: { estimate: { currency, micros: toMicros(amount) }, priced: true, profile: request.model },
-      }, async (spend) => {
+      return paidCall(target, { ...integrationPrice(request), purpose: request.purpose }, async (spend) => {
         const out = await perform({ sending: () => spend.sending(), refused: () => spend.refused() });
         return { value: out.value, cost: providerCost(out.cost), ...(out.providerRequestId ? { providerRequestId: out.providerRequestId } : {}) };
       });

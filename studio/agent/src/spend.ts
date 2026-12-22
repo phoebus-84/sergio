@@ -48,6 +48,30 @@ export interface PaidCall {
   estimate?: { estimate: Money; priced: boolean; profile: string };
 }
 
+/**
+ * A call and its price, before anyone says what it is for. A paid tool and
+ * pva_estimate_cost (cost-tools.ts) take it from the same function, so what
+ * is estimated is what is reserved (ADR-0086). "included": the operator's
+ * subscription covers it (`includedCall`), and the ledger reserves nothing.
+ */
+export interface PricedCall {
+  capability: string;
+  provider: string;
+  model: string;
+  estimate: NonNullable<PaidCall["estimate"]> | "included";
+}
+
+/** A PricedCall that is paid by the call. */
+export type PaidPrice = PricedCall & { estimate: NonNullable<PaidCall["estimate"]> };
+
+/** A known price in dollars, as a provider's profile gives it, on the call it is for. */
+export function pricedInUsd(call: { capability: string; provider: string; model: string }, usd: number, profile = call.model): PaidPrice {
+  return { ...call, estimate: { estimate: { currency: "USD", micros: toMicros(usd) }, priced: true, profile } };
+}
+
+/** How the ledger names a call the subscription covers. */
+export const includedProfile = (model: string): string => `${model} (subscription)`;
+
 /** What a fal model costs per call, from its profile — or that nobody knows. */
 export function falEstimate(model: string): { estimate: Money; priced: boolean; profile: string } {
   const profile = listProfiles().find((p) => p.profileId === model || p.endpointId === model);
@@ -112,7 +136,7 @@ export async function includedCall<T>(
   try {
     return await withSpend(ledgerDir, {
       episode: ref, actor: "pi",
-      capability: call.capability, provider: call.provider, profile: `${call.model} (subscription)`, purpose: call.purpose,
+      capability: call.capability, provider: call.provider, profile: includedProfile(call.model), purpose: call.purpose,
       // No envelope: there is no price to hold against a limit.
       estimate: nothing, priced: true, envelope: null,
     }, async () => {

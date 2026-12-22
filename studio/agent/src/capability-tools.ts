@@ -8,12 +8,12 @@
 import { withFileMutationQueue, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { createHash } from "node:crypto";
-import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
-import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machines } from "@av/machines";
-import { dirname, extname, join } from "node:path";
+import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines } from "@av/machines";
+import { basename, dirname, extname, join, relative as relativePath } from "node:path";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
@@ -38,21 +38,22 @@ import {
   FalValidationError,
   H3_PRICES_PER_SECOND_USD,
   H3_MAX_TURBO_PRICES_PER_SECOND_USD,
+  type EndpointProfile,
 } from "@av/fal-media";
-import { includedCall, paidCall, providerCost, type SpendCall } from "./spend.js";
+import { includedCall, includedProfile, paidCall, pricedInUsd, providerCost, type PaidPrice, type PricedCall, type SpendCall } from "./spend.js";
 import { COMFYUI_PROVIDER, comfyUiSpeechStatus, comfyUiSpeechTerms, comfyUiVoices, synthesizeWithComfyUi } from "./comfyui-speech.js";
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechTerms, synthesizeWithElevenLabs } from "./elevenlabs-speech.js";
 import { QWEN_RENTED_PROVIDER, QWEN_SIZES, runQwenBatchRented, type QwenLine } from "./qwen-rented.js";
 import { chooseExecutor } from "./executors.js";
+import { studioMachines } from "./machines.js";
 import { approvalAnswer, APPROVED_USD_PARAM, estimateLine } from "./rented.js";
 import { rentedService } from "./rented-service.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
 import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
-import {
-  CODEX_PROVIDER,
-  DEFAULT_FAL_MODEL,
-  resolveImageProvider,
-} from "./image-provider.js";
+import { CODEX_PROVIDER } from "./image-provider.js";
+import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, type ImageChoice, type ImagePlan } from "./image-request.js";
+import { pictureSize } from "./location-tools.js";
+import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { ELEVENLABS_KEY_NAME } from "@studio/contracts/src/provider-keys.mjs";
 import { renderProgressBar } from "./render-progress.js";
@@ -88,8 +89,6 @@ import {
 
 // ── Inline fal client (avoids dynamic import complexity in Pi) ──────────────
 
-const DEFAULT_MODEL = DEFAULT_FAL_MODEL;
-
 /** Most images pva_generate_images draws in one call. */
 export const MAX_IMAGE_BATCH = 8;
 
@@ -124,7 +123,7 @@ async function generateImageViaCodex(
   registry: { getApiKeyForProvider(provider: string): Promise<string | undefined> },
   referenceImages: CodexReferenceImage[] = [],
   signal?: AbortSignal,
-): Promise<{ data: Buffer; model: string; provider: string; revisedPrompt?: string; extension: string }> {
+): Promise<{ data: Buffer; model: string; provider: string; revisedPrompt?: string; requestId?: string; extension: string }> {
   const token = await registry.getApiKeyForProvider(CODEX_PROVIDER);
   if (!token) {
     throw new Error(
@@ -147,6 +146,7 @@ async function generateImageViaCodex(
     model: image.model,
     provider: image.provider,
     ...(image.revisedPrompt ? { revisedPrompt: image.revisedPrompt } : {}),
+    ...(image.requestId ? { requestId: image.requestId } : {}),
     extension: "png",
   };
 }
@@ -170,63 +170,74 @@ function asDataUrl(filePath: string, bytes: Buffer): string {
   return `data:${mimeType};base64,${bytes.toString("base64")}`;
 }
 
+/**
+ * One picture from fal, as planned (image-request.ts). `signal` stops the
+ * waiting, not fal: a call given up after it was sent keeps its price on the
+ * ledger, or a budget could be drawn past by cancelling. Only one given up
+ * before it was sent releases its reservation.
+ */
 async function generateImage(
   prompt: string,
-  model?: string,
-  spend?: SpendCall,
-): Promise<{ imageUrl: string; data: Buffer; seed: number; model: string }> {
+  plan: Extract<ImagePlan, { provider: "fal" }>,
+  spend: SpendCall,
+  signal?: AbortSignal,
+): Promise<{ data: Buffer; seed?: number }> {
   const apiKey = (await resolveConfig()).falKeyRef;
   if (!apiKey) throw new Error("FAL_KEY env var not set");
-
-  const modelName = model || DEFAULT_MODEL;
-  const isNanoBanana = modelName.includes("nano-banana");
-
-  const body: any = {
-    prompt,
-    ...(isNanoBanana
-      ? {
-          aspect_ratio: "16:9",
-          resolution: "2K",
-          output_format: "png",
-          num_images: 1,
-        }
-      : {
-          image_size: "landscape_16_9",
-          num_inference_steps: modelName.includes("schnell") ? 4 : 28,
-        }
-    ),
-  };
+  if (signal?.aborted) throw new Error("cancelled before anything was sent to fal: nothing was made or spent");
 
   // From here a failure may have been billed (avg-91o): the ledger settles
   // it at the estimate unless the provider answers with a refusal below.
-  spend?.sending();
-  const res = await fetch(`https://fal.run/${modelName}`, {
-    method: "POST",
-    headers: {
-      "Authorization": `Key ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  spend.sending();
+  let result: { images: Array<{ url: string; content_type?: string }>; seed?: number };
+  let refused = false;
+  const cancelled = (cause: unknown) => new Error("cancelled: stopped waiting for fal and kept no picture. The request had been sent, so fal may have made the picture and billed it: its estimated price stays on the ledger", { cause });
+  try {
+    const res = await fetch(`https://fal.run/${plan.model}`, {
+      method: "POST",
+      headers: {
+        "Authorization": `Key ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ prompt, ...plan.request }),
+      ...(signal ? { signal } : {}),
+    });
 
-  if (!res.ok) {
-    // A 4xx is fal declining the request — nothing generated, nothing billed.
-    // A 5xx or 429 says nothing about whether work was done, so it settles.
-    if (res.status >= 400 && res.status < 500 && res.status !== 429) spend?.refused();
-    const err = await res.json().catch(() => ({})) as any;
-    throw new Error(`fal.ai error: ${res.status} ${err?.detail ?? res.statusText}`);
+    if (!res.ok) {
+      // A 4xx is fal declining the request — nothing generated, nothing billed.
+      // A 5xx or 429 says nothing about whether work was done, so it settles.
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+        refused = true;
+        spend.refused();
+      }
+      const err = await res.json().catch(() => ({})) as any;
+      throw new Error(`fal.ai error: ${res.status} ${err?.detail ?? res.statusText}`);
+    }
+    result = await res.json() as typeof result;
+  } catch (e) {
+    throw signal?.aborted && !refused ? cancelled(e) : e;
   }
-
-  const result = await res.json() as { images: Array<{ url: string; content_type?: string }>; seed?: number };
   if (!result.images?.[0]) throw new Error("fal.ai returned no images");
 
-  const imgUrl = result.images[0].url!;
-  const imgRes = await fetch(imgUrl);
-  if (!imgRes.ok) throw new Error(`Failed to download image: ${imgRes.status}`);
-
-  const data = Buffer.from(await imgRes.arrayBuffer());
-  return { imageUrl: imgUrl, data, seed: result.seed ?? 0, model: modelName };
+  try {
+    const imgRes = await fetch(result.images[0].url, signal ? { signal } : {});
+    if (!imgRes.ok) throw new Error(`Failed to download image: ${imgRes.status}`);
+    const data = Buffer.from(await imgRes.arrayBuffer());
+    const seed = result.seed ?? plan.seed;
+    return { data, ...(seed !== undefined ? { seed } : {}) };
+  } catch (e) {
+    throw signal?.aborted ? cancelled(e) : e;
+  }
 }
+
+/** A price as a picture's record keeps it: what the ledger settles, as neither provider reports one for a picture. */
+function pictureCost(call: PricedCall): ImageProvenance["cost"] {
+  if (call.estimate === "included") return { basis: "subscription", amount: 0, currency: "USD", profile: includedProfile(call.model) };
+  const { estimate, priced, profile } = call.estimate;
+  return priced ? { basis: "estimate", amount: estimate.micros / 1_000_000, currency: estimate.currency, profile } : { basis: "unpriced", profile };
+}
+
+const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 // ── TTS synthesis ──────────────────────────────────────────────────────────
 
@@ -273,8 +284,18 @@ const samplingBody = (s: Sampling) => ({
   ...(s.repetitionPenalty !== undefined ? { repetition_penalty: s.repetitionPenalty } : {}),
 });
 
+/** Waits on the voice worker until it answers or the call is cancelled, and then says so. */
+async function untilCancelled<T>(signal: AbortSignal | undefined, wait: () => Promise<T>): Promise<T> {
+  try {
+    return await wait();
+  } catch (e) {
+    if (!signal?.aborted) throw e;
+    throw new Error("cancelled: stopped waiting for the voice worker and wrote nothing. It is local and free, so nothing was reserved; the worker may still finish the line it was on", { cause: e });
+  }
+}
+
 async function synthesizeSpeech(
-  text: string, voice: string, speed: number, instruct?: string, language?: string, sampling: Sampling = {}, seed?: number,
+  text: string, voice: string, speed: number, instruct?: string, language?: string, sampling: Sampling = {}, seed?: number, signal?: AbortSignal,
 ): Promise<{ audioPath: string; durationSec: number; result: WorkerSynthesis }> {
   const ttsUrl = process.env.AVG_TTS_WORKER_URL || DEFAULT_TTS_WORKER_URL;
 
@@ -282,18 +303,19 @@ async function synthesizeSpeech(
   if (instruct) reqBody.instruct = instruct;
   if (language) reqBody.language = language;
 
-  const res = await fetch(`${ttsUrl}/synthesize`, {
+  const res = await untilCancelled(signal, () => fetch(`${ttsUrl}/synthesize`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(reqBody),
-  });
+    ...(signal ? { signal } : {}),
+  }));
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({})) as any;
     throw new Error(`TTS error: ${res.status} ${typeof err?.detail === "string" ? err.detail : JSON.stringify(err?.detail ?? res.statusText)}`);
   }
 
-  const body = await res.json() as { ok: boolean; result?: WorkerSynthesis & { error?: string | null } };
+  const body = await untilCancelled(signal, () => res.json()) as { ok: boolean; result?: WorkerSynthesis & { error?: string | null } };
   if (!body.ok || !body.result?.wav_path) {
     throw new Error(`TTS synthesis failed: ${body.result?.error ?? JSON.stringify(body)}`);
   }
@@ -324,15 +346,94 @@ interface CloneSynthesis {
 const CLONE_LANGUAGES: Record<string, string> = { auto: "auto", italian: "italian", english: "english", german: "german", french: "french", spanish: "spanish", portuguese: "portuguese", russian: "russian", japanese: "japanese", korean: "korean", chinese: "chinese" };
 
 /** A clone voice speaks through the Base model, with the reference the operator enrolled with consent; never a fallback to a preset. */
-async function synthesizeWithClone(voiceId: string, text: string, language: string | undefined, seed: number | undefined, sampling: Sampling = {}): Promise<CloneSynthesis> {
+async function synthesizeWithClone(voiceId: string, text: string, language: string | undefined, seed: number | undefined, sampling: Sampling = {}, signal?: AbortSignal): Promise<CloneSynthesis> {
   const ttsUrl = process.env.AVG_TTS_WORKER_URL || DEFAULT_TTS_WORKER_URL;
   const body = { text, language: CLONE_LANGUAGES[language ?? "auto"] ?? "auto", model_size: "1.7B", ...(seed !== undefined ? { seed } : {}), ...samplingBody(sampling) };
-  const res = await fetch(`${ttsUrl}/voices/${encodeURIComponent(voiceId)}/synthesize`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const out = await res.json().catch(() => ({})) as CloneSynthesis & { error?: string; detail?: unknown };
+  const res = await untilCancelled(signal, () => fetch(`${ttsUrl}/voices/${encodeURIComponent(voiceId)}/synthesize`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), ...(signal ? { signal } : {}),
+  }));
+  const out = await untilCancelled(signal, () => res.json().catch((e: unknown) => { if (signal?.aborted) throw e; return {}; })) as CloneSynthesis & { error?: string; detail?: unknown };
   if (!res.ok || !out.wav_path) {
     throw new Error(`clone voice ${voiceId}: ${res.status} ${out.error ?? (typeof out.detail === "string" ? out.detail : JSON.stringify(out.detail ?? res.statusText))}`);
   }
   return out;
+}
+
+/** What pva_synthesize_speech is asked, as far as it can be refused from the parameters alone: read by the tool and by pva_estimate_cost. */
+export interface SpeechAsk extends Sampling { sceneId?: string; text?: string; voice?: string; speed?: number; instruct?: string; lines?: unknown[]; modelSize?: string; machine?: string; voiceId?: string; [input: string]: unknown }
+
+const CLONE_VOICE = /^clone:([0-9a-f-]{36})$/i;
+
+/** Refuses a provider there is not, and what only a rented machine or a workstation takes. */
+export function checkSpeechPlace(p: SpeechAsk, provider: string): void {
+  if (!(SPEECH_PROVIDERS as readonly string[]).includes(provider)) throw new Error(`unsupported speech provider: ${provider}`);
+  if (p.lines !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`lines is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
+  if (p.modelSize !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`modelSize is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
+  if (p.machine !== undefined && provider !== QWEN_RENTED_PROVIDER && provider !== COMFYUI_PROVIDER) {
+    throw new Error(`machine is for provider "${QWEN_RENTED_PROVIDER}" (a rented machine) or "${COMFYUI_PROVIDER}" (a fixed workstation's ComfyUI); this call speaks with ${provider}`);
+  }
+}
+
+/**
+ * The machine a line is spoken on, when the call or a setting names one: a
+ * rented one for Qwen, a fixed workstation for ComfyUI, undefined for here.
+ * Refuses one that is not there, and one of the other kind.
+ */
+export function speechMachine(libraryRoot: string, unit: { channel: string; series?: string }, asked: string | undefined, provider: string): Machine | undefined {
+  const choice = provider === QWEN_RENTED_PROVIDER
+    ? chooseExecutor(libraryRoot, "speech", asked, { channel: unit.channel, ...(unit.series !== undefined ? { series: unit.series } : {}) })
+    : { executor: asked, from: "call" as const };
+  const named = choice.executor && choice.executor !== LOCAL_MACHINE ? findMachine(studioMachines(libraryRoot), choice.executor) : undefined;
+  if (choice.executor && choice.executor !== LOCAL_MACHINE && !named) {
+    throw new Error(`there is no machine "${choice.executor}"${choice.from === "call" ? "" : ` (the ${choice.from}'s executors.speech)`} in the library's machines file`);
+  }
+  if (provider === COMFYUI_PROVIDER && named?.provision) {
+    throw new Error(`${named.name} is rented: speak on it with provider "${QWEN_RENTED_PROVIDER}" (every line in one batched machine run)`);
+  }
+  if (provider === QWEN_RENTED_PROVIDER && named && !named.provision) {
+    throw new Error(`${named.name} is a fixed workstation: provider "${QWEN_RENTED_PROVIDER}" speaks on a rented machine; for its ComfyUI use provider "${COMFYUI_PROVIDER}" with machine "${named.name}"`);
+  }
+  return named;
+}
+
+/** Refuses what Qwen on a rented machine does not take. */
+export function checkRentedSpeech(p: SpeechAsk): void {
+  const notHere = (["voiceId", "model", "languageCode", "voiceSettings", "cleanReference", "referenceStart", "referenceDuration", "voiceDesign", "saveVoiceAs", "temperature", "repetitionPenalty"] as const).filter((k) => p[k] !== undefined);
+  if (notHere.length > 0) throw new Error(`${notHere.join(", ")} ${notHere.length > 1 ? "are" : "is"} not taken by Qwen on a rented machine (voice or a reference, language, instruct and seed are)`);
+  if (p.speed !== undefined && p.speed !== 1) throw new Error("speed must be 1.0: Qwen does not change speed");
+  if (p.lines && (p.sceneId !== undefined || p.text !== undefined || p.voice !== undefined || p.referenceAudioPath !== undefined)) {
+    throw new Error("with lines, each line carries its own sceneId, text and voice: drop the top-level ones");
+  }
+}
+
+/** Refuses what the provider of one line spoken here, on ComfyUI or by ElevenLabs does not take. */
+export function checkSpeech(p: SpeechAsk, provider: string): void {
+  if (p.lines) throw new Error("lines needs a rented machine (machine, or the unit's executors.speech); on this machine speak one line per call");
+  if (p.sceneId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(p.sceneId)) {
+    throw new Error("sceneId must contain only letters, numbers, underscores, and hyphens");
+  }
+  const comfyUiOnly = (["referenceAudioPath", "voiceConsentPath", "referenceText", "cleanReference", "referenceStart", "referenceDuration", "saveVoiceAs", "voiceDesign"] as const).filter((k) => p[k] !== undefined);
+  if (provider !== COMFYUI_PROVIDER && comfyUiOnly.length > 0) {
+    throw new Error(`${comfyUiOnly.join(", ")} ${comfyUiOnly.length > 1 ? "are" : "is"} for provider "${COMFYUI_PROVIDER}", and this call speaks with ${provider}: add provider: "${COMFYUI_PROVIDER}" to use the ComfyUI server, or drop ${comfyUiOnly.length > 1 ? "them" : "it"}`);
+  }
+  const elevenLabsOnly = (["voiceId", "model", "languageCode", "voiceSettings"] as const).filter((k) => p[k] !== undefined);
+  if (provider !== ELEVENLABS_PROVIDER && elevenLabsOnly.length > 0) {
+    throw new Error(`${elevenLabsOnly.join(", ")} ${elevenLabsOnly.length > 1 ? "are" : "is"} for provider "${ELEVENLABS_PROVIDER}", and this call speaks with ${provider}: add provider: "${ELEVENLABS_PROVIDER}" to use ElevenLabs (paid), or drop ${elevenLabsOnly.length > 1 ? "them" : "it"}`);
+  }
+  if (provider === ELEVENLABS_PROVIDER) {
+    const qwenOnly = (["voice", "temperature", "repetitionPenalty", "language", "speed", "instruct"] as const).filter((k) => p[k] !== undefined);
+    if (qwenOnly.length > 0) throw new Error(`${qwenOnly.join(", ")} ${qwenOnly.length > 1 ? "are" : "is"} for the local worker; ElevenLabs takes voiceId, model, languageCode, seed and voiceSettings (direction goes in the text as [tags])`);
+    if (!p.voiceId) throw new Error(`provider "${ELEVENLABS_PROVIDER}" needs voiceId: the ElevenLabs voice that speaks`);
+    return;
+  }
+  if (provider === COMFYUI_PROVIDER && p.speed !== undefined && p.speed !== 1) throw new Error("speed must be 1.0: Qwen does not change speed");
+  samplingOf(p);
+  if (provider === COMFYUI_PROVIDER) return;
+  const voice = p.voice ?? "default";
+  if (voice.startsWith("clone:")) {
+    if (!CLONE_VOICE.test(voice)) throw new Error(`"${voice}" is not clone:<voice id>; list the enrolled voices with pva_voices`);
+    if (p.instruct) throw new Error("a clone voice takes no instruct: its manner is the reference's");
+  }
 }
 
 // ── Narration ──────────────────────────────────────────────────────────────
@@ -364,6 +465,24 @@ export function canonicalNarrationPath(episodeDir: string): string | null {
 }
 
 // ── Tools ───────────────────────────────────────────────────────────────────
+
+/** A MiniMax H3 clip's call and price: the model's per second at the resolution, by the seconds asked. Throws on what the tool refuses. */
+export function h3Price(params: { shotId?: string; model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {
+  if (params.shotId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(params.shotId)) {
+    throw new Error("shotId must contain only letters, numbers, underscores, and hyphens");
+  }
+  const turbo = params.model === "h3-max-turbo";
+  const profile = getProfile(turbo ? "minimax/h3-max-turbo/image-to-video@v1" : "minimax/h3/image-to-video@v1");
+  if (!profile) throw new Error("MiniMax H3 image-to-video profile is not installed");
+  const resolution = params.resolution ?? (turbo ? "768P" : "2K");
+  const perSecond = ((turbo ? H3_MAX_TURBO_PRICES_PER_SECOND_USD : H3_PRICES_PER_SECOND_USD) as Record<string, number>)[resolution];
+  if (perSecond === undefined) throw new Error(`${turbo ? "h3-max-turbo" : "h3"} does not offer ${resolution}`);
+  const priceUsd = Math.round(perSecond * params.durationSeconds * 1000) / 1000;
+  return { call: pricedInUsd({ capability: "video.generate", provider: "fal", model: profile.profileId }, priceUsd), profile, resolution, priceUsd };
+}
+
+/** A path of the unit as a record names it: from the unit's folder, with /. */
+const unitPath = (dir: string, full: string): string => relativePath(dir, full).replaceAll("\\", "/");
 
 export function registerCapabilityTools(pi: ExtensionAPI): void {
   const LIBRARY_ROOT = process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");
@@ -551,21 +670,32 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
   const IMAGE_PARAMS = {
     sceneId: Type.String({ description: "Scene ID (e.g. s1, s2)" }),
-    prompt: Type.String({ description: "Image generation prompt" }),
-    outputWidth: Type.Optional(Type.Integer({ minimum: 64, maximum: 4096, description: "Optional normalized output width" })),
-    outputHeight: Type.Optional(Type.Integer({ minimum: 64, maximum: 4096, description: "Optional normalized output height" })),
+    prompt: Type.String({ description: "What the picture shows, sent to the model as written" }),
+    provider: Type.Optional(StringEnum([...IMAGE_PROVIDERS], {
+      description: "Who draws this picture: \"fal\", any image model in the cloud through fal.ai, paid per picture; or \"openai-codex\", through the operator's ChatGPT plan, nothing per picture. " +
+        "Omitted: what the series' or channel's pipeline.yaml says (image.provider), else fal",
+    })),
+    model: Type.Optional(Type.String({
+      description: "The model that draws. With fal, a fal model id such as fal-ai/flux/dev; with openai-codex, the ChatGPT model that directs the drawing. " +
+        "Omitted: the one pipeline.yaml names for that provider, else the provider's default",
+    })),
+    aspectRatio: Type.Optional(StringEnum(IMAGE_ASPECTS, {
+      description: "The picture's shape, width to height. With fal only, 16:9 when omitted, and only for a model the studio knows how to ask (FLUX dev and schnell, Nano Banana). openai-codex chooses the shape itself: say it in the prompt",
+    })),
+    seed: Type.Optional(Type.Integer({ minimum: 0, description: "The same seed, model, settings and prompt draw the same picture again; another seed is another take. With fal only, for a model that takes one (FLUX dev and schnell). Omitted: the provider picks it" })),
+    outputWidth: Type.Optional(Type.Integer({ minimum: 64, maximum: 4096, description: "Scale and crop the finished picture to this width in pixels, with outputHeight. The picture as drawn is kept in assets/images/source/" })),
+    outputHeight: Type.Optional(Type.Integer({ minimum: 64, maximum: 4096, description: "Scale and crop the finished picture to this height in pixels, with outputWidth" })),
     referenceImagePaths: Type.Optional(Type.Array(Type.String(), {
       maxItems: 5,
-      description: "Existing episode-relative images used as continuity references (Codex provider only)",
+      description: "Existing images, by their path in the episode or source, that the picture is drawn from: a character, a place, the previous shot, or the picture to change. With openai-codex only",
     })),
   };
 
-  interface ImageRequest extends WorkspaceParams {
+  interface ImageRequest extends WorkspaceParams, ImageChoice {
     sceneId: string;
     prompt: string;
     outputWidth?: number;
     outputHeight?: number;
-    referenceImagePaths?: string[];
   }
 
   /**
@@ -575,83 +705,70 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
    * can run at once.
    */
   async function generateOneImage(
+    tool: string,
     params: ImageRequest,
     signal: AbortSignal | undefined,
     ctx: { modelRegistry: { getApiKeyForProvider(provider: string): Promise<string | undefined> } },
   ): Promise<{ text: string; details: Record<string, unknown> }> {
-    if (!params.sceneId.match(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)) {
-      throw new Error("sceneId must contain only letters, numbers, underscores, and hyphens");
-    }
-    if ((params.outputWidth === undefined) !== (params.outputHeight === undefined)) {
-      throw new Error("outputWidth and outputHeight must be supplied together");
-    }
-    const workspace = where(params);
+    // Who draws, with what and at what price: refused here when it cannot be drawn as asked, before anything is written or spent.
+    const { workspace, plan } = checkPicture(LIBRARY_ROOT, params, params);
     const dir = workspace.dir;
-    const libraryRoot = process.env["AVG_LIBRARY_ROOT"] || join(process.cwd(), "library");
-    const provider = resolveImageProvider(libraryRoot, params.channel, params.series);
-    // A source has no budget: a paid provider is refused before anything is written.
-    if (provider.kind === "fal" && workspace.kind === "source") {
-      throw new Error(`image generation with fal is paid, and a source has no budget: set image.provider: openai-codex in the channel's pipeline.yaml, fetch an archive picture (pva_fetch_media), or generate it in an episode`);
-    }
     const imgDir = join(dir, "assets", "images");
     mkdirSync(await writePlace(LIBRARY_ROOT, dir, imgDir), { recursive: true });
+    // The record beside the picture has one name, whatever comes back: placed now, so a link out of the workspace is refused for free.
+    const recordPath = await writePlace(LIBRARY_ROOT, dir, join(imgDir, `${params.sceneId}${IMAGE_PROVENANCE_SUFFIX}`));
     // fal's picture is a JPEG, so its name is known now: one linked out of the workspace is refused before the spend.
-    if (provider.kind === "fal") {
+    if (plan.provider === "fal") {
       await writePlace(LIBRARY_ROOT, dir, join(imgDir, `${params.sceneId}.jpg`));
       if (params.outputWidth !== undefined) await writePlace(LIBRARY_ROOT, dir, join(imgDir, "source", `${params.sceneId}.jpg`));
     }
     const referenceImages: CodexReferenceImage[] = [];
+    const references: ImageProvenance["references"] = [];
     for (const relativePath of params.referenceImagePaths ?? []) {
       const guard = await guardWorkspacePath(LIBRARY_ROOT, where(params), relativePath,
       );
       if (!guard.allowed) throw new Error(guard.reason ?? "Reference image path rejected");
       const fullPath = guard.resolved!;
       if (!existsSync(fullPath)) throw new Error(`Reference image not found: ${relativePath}`);
-      referenceImages.push({
-        // Sent to the image model: read as checked (#280).
-        data: await readCheckedFile(dir, fullPath),
-        mimeType: imageMimeType(fullPath),
-      });
-    }
-    if (provider.kind === "fal" && referenceImages.length > 0) {
-      throw new Error("referenceImagePaths requires image.provider: openai-codex");
+      const mimeType = imageMimeType(fullPath);
+      // Sent to the image model: read as checked (#280).
+      const data = await readCheckedFile(dir, fullPath);
+      referenceImages.push({ data, mimeType });
+      references.push({ path: unitPath(dir, fullPath), sha256: sha256(data) });
     }
 
     // The two providers return different encodings, so the extension comes
     // from the result rather than being assumed — the previous code wrote
     // every image as .jpg whatever the bytes actually were.
-    const result =
-      provider.kind === "codex"
-        ? await (async () => {
-            const draw = () => generateImageViaCodex(params.prompt, provider.model, ctx.modelRegistry, referenceImages, signal);
+    const purpose = `image ${params.sceneId}`;
+    const { provider, model } = plan;
+    const result: { data: Buffer; extension: string; provider: string; model: string; seed?: number; revisedPrompt?: string; requestId?: string } =
+      plan.provider === "fal"
+        // Through the episode's spend ledger (avg-91o): reserved
+        // before the request, settled after, refused over budget.
+        ? {
+            ...await paidCall(
+              { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation with fal") },
+              { ...plan.call, purpose },
+              async (spend) => ({ value: await generateImage(params.prompt, plan, spend, signal) }),
+            ),
+            model, provider, extension: "jpg",
+          }
+        : await (async () => {
+            const draw = () => generateImageViaCodex(params.prompt, model, ctx.modelRegistry, referenceImages, signal);
             // The operator's plan covers it: on the episode's ledger at no
             // cost, held to no budget (spend.ts). A source has no ledger.
             if (workspace.kind !== "episode") return draw();
             return includedCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation") },
-              { capability: "image.generate", provider: CODEX_PROVIDER, model: provider.model, purpose: `image ${params.sceneId}` },
+              { capability: plan.call.capability, provider, model, purpose },
               draw,
             );
-          })()
-        : await (async () => {
-            // Through the episode's spend ledger (avg-91o): reserved
-            // before the request, settled after, refused over budget.
-            const fal = await paidCall(
-              { libraryRoot: LIBRARY_ROOT, ...episodeOf(where(params), "image generation with fal") },
-              { capability: "image.generate", provider: "fal", model: provider.model, purpose: `image ${params.sceneId}` },
-              async (spend) => ({ value: await generateImage(params.prompt, provider.model, spend) }),
-            );
-            return {
-              data: fal.data,
-              model: fal.model,
-              provider: "fal",
-              seed: fal.seed,
-              extension: "jpg",
-            } as const;
           })();
 
     const fileName = `${params.sceneId}.${result.extension}`;
     const outPath = await writePlace(LIBRARY_ROOT, dir, join(imgDir, fileName));
+    let source: ImageProvenance["source"];
     if (params.outputWidth !== undefined && params.outputHeight !== undefined) {
       const sourceDir = join(imgDir, "source");
       mkdirSync(await writePlace(LIBRARY_ROOT, dir, sourceDir), { recursive: true });
@@ -668,21 +785,61 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       if (normalized.status !== 0 || !existsSync(outPath)) {
         throw new Error(`Image normalization failed: ${(normalized.stderr || normalized.stdout).trim().slice(-1000)}`);
       }
+      source = { path: unitPath(dir, sourcePath), sha256: sha256(result.data) };
     } else {
       writeFileSync(await writePlace(LIBRARY_ROOT, dir, outPath), result.data);
     }
 
-    const outputSize = statSync(outPath).size;
-    const seed = "seed" in result ? result.seed : undefined;
+    // What made it, beside it (ADR-0086): enough to read, correct and ask again.
+    const written = source ? readFileSync(outPath) : result.data;
+    const size = pictureSize(written);
+    const record: ImageProvenance = {
+      apiVersion: "studio.video/v1alpha1",
+      kind: "ImageProvenance",
+      tool,
+      provider,
+      model: result.model,
+      prompt: params.prompt,
+      ...(result.revisedPrompt ? { revisedPrompt: result.revisedPrompt } : {}),
+      ...(plan.provider === "fal" ? { aspectRatio: plan.aspectRatio } : {}),
+      ...(result.seed !== undefined ? { seed: result.seed } : {}),
+      references,
+      request: plan.request,
+      // What happened is above, whole; here is only what this tool takes back for this provider and model.
+      again: {
+        provider, model, prompt: params.prompt,
+        ...(plan.provider === "fal" && plan.takes.aspectRatio ? { aspectRatio: plan.aspectRatio } : {}),
+        ...(plan.takes.seed && result.seed !== undefined ? { seed: result.seed } : {}),
+        ...(references.length > 0 ? { referenceImagePaths: references.map((r) => r.path) } : {}),
+        ...(params.outputWidth !== undefined && params.outputHeight !== undefined ? { outputWidth: params.outputWidth, outputHeight: params.outputHeight } : {}),
+      },
+      ...(result.requestId ? { providerRequestId: result.requestId } : {}),
+      cost: pictureCost(plan.call),
+      output: { path: `assets/images/${fileName}`, sha256: sha256(written) },
+      ...(size && size.width > 0 && size.height > 0 ? { size } : {}),
+      ...(source ? { source } : {}),
+      completedAt: new Date().toISOString(),
+    };
+    const recordProblem = await writePictureRecord(dir, recordPath, record);
+
+    // The provider decides the extension, so a scene drawn again by another leaves two pictures of one name: the compiler
+    // stops on them (ambiguous-asset), so they are named here.
+    const twins = readdirSync(imgDir).filter((name) => name !== fileName && /\.(png|jpe?g|webp)$/i.test(name) && name.slice(0, -extname(name).length) === params.sceneId);
+    const outputSize = written.length;
+    const { seed } = result;
     const summary = [
       `✅ ${fileName} — ${(outputSize / 1024).toFixed(0)}KB`,
       `(${result.provider}/${result.model}${seed !== undefined ? `, seed: ${seed}` : ""})`,
+      ...(recordProblem ? [`⚠️ ${recordProblem} The picture itself was made and is on the ledger: do not generate it again for this`] : []),
+      ...(twins.length > 0 ? [`⚠️ also in assets/images: ${twins.join(", ")}, of the same scene. Remove the one not wanted, or the compiler will find the scene's picture ambiguous`] : []),
     ].join(" ");
 
     return {
       text: summary,
       details: {
         path: outPath,
+        provenancePath: recordProblem ? null : recordPath,
+        ...(recordProblem ? { recordProblem } : {}),
         size: outputSize,
         provider: result.provider,
         ...(params.outputWidth !== undefined && params.outputHeight !== undefined
@@ -690,11 +847,37 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           : {}),
         model: result.model,
         ...(seed !== undefined ? { seed } : {}),
-        ...("revisedPrompt" in result && result.revisedPrompt
-          ? { revisedPrompt: result.revisedPrompt }
-          : {}),
+        ...(result.revisedPrompt ? { revisedPrompt: result.revisedPrompt } : {}),
       },
     };
+  }
+
+  /**
+   * The record, whole or not at all: written apart and renamed into place. It
+   * comes after a picture that is made and paid for, so a failure is said and
+   * not thrown; and the record an earlier picture left is removed, because it
+   * would describe a picture that is no longer there. Returns what went wrong,
+   * or null.
+   */
+  async function writePictureRecord(dir: string, recordPath: string, record: ImageProvenance): Promise<string | null> {
+    let partial: string | null = null;
+    try {
+      const place = await writePlace(LIBRARY_ROOT, dir, recordPath);
+      partial = await writePlace(LIBRARY_ROOT, dir, `${recordPath}.${randomUUID()}.tmp`);
+      writeFileSync(partial, `${JSON.stringify(record, null, 2)}\n`, { flag: "wx" });
+      renameSync(partial, place);
+      return null;
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      const name = basename(recordPath);
+      try { if (partial) rmSync(partial, { force: true }); } catch { /* a leftover of our own, under a name nothing reads */ }
+      try {
+        rmSync(recordPath, { force: true });
+        return `it has no record: ${name} could not be written (${why}).`;
+      } catch (left) {
+        return `it has no record: ${name} could not be written (${why}), and what is at that name could not be removed (${left instanceof Error ? left.message : String(left)}): it does not describe this picture.`;
+      }
+    }
   }
 
   const imageFailure = (err: unknown) => `❌ Failed: ${err instanceof Error ? err.message : String(err)}`;
@@ -704,8 +887,10 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     label: "Generate Image",
     description:
       "Generate an image with the provider this series configured — a fal.ai model, or gpt-image through an " +
-      "OpenAI ChatGPT/Codex plan when pipeline.yaml sets image.provider to openai-codex. Saves directly to " +
-      "episode assets/images/. For several images, call pva_generate_images once: it draws them all at the same time.",
+      "OpenAI ChatGPT/Codex plan when pipeline.yaml sets image.provider to openai-codex — or with the provider, model, shape " +
+      "and seed this call names. Saves directly to episode assets/images/, with <sceneId>.provenance.json beside it: the prompt as sent, " +
+      "the model, the settings, the references and the cost. To correct a picture, read that record, change the prompt and call again " +
+      "with the same sceneId. Ask what it would cost first with pva_estimate_cost. For several images, call pva_generate_images once: it draws them all at the same time.",
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
       ...IMAGE_PARAMS,
@@ -714,7 +899,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       // A failure is thrown, never returned with isError: Pi takes a returned
       // result for a success (docs/contributing.md); the MCP host folds the
       // throw into an error result.
-      const { text, details } = await generateOneImage(params, signal, ctx);
+      const { text, details } = await generateOneImage("pva_generate_image", params, signal, ctx);
       return { content: [{ type: "text" as const, text }], details };
     },
   });
@@ -729,7 +914,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     label: "Generate Images",
     description:
       `Generate up to ${MAX_IMAGE_BATCH} images of one episode (or channel source) at the same time, each exactly as ` +
-      "pva_generate_image would: same provider, same files in assets/images/, same spend ledger. Four images take " +
+      "pva_generate_image would: same choices, same files and records in assets/images/, same spend ledger. Four images take " +
       "about as long as one. Each image succeeds or fails on its own; the result lists every one.",
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
@@ -741,22 +926,11 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       const { images, ...workspace } = params;
-      // Two sceneIds that differ only by case name one file where the
-      // filesystem ignores case (Windows, macOS): both would be drawn and
-      // paid for, and one silently lost. They are refused like a repeat.
-      const ids = images.map((image) => image.sceneId.toLowerCase());
-      const repeated = ids.findIndex((id, index) => ids.indexOf(id) !== index);
-      if (repeated !== -1) {
-        const first = images[ids.indexOf(ids[repeated]!)]!.sceneId;
-        const again = images[repeated]!.sceneId;
-        throw new Error(first === again
-          ? `sceneId ${again} appears twice; each image needs its own`
-          : `sceneIds ${first} and ${again} name the same file on a case-insensitive filesystem; each image needs its own`);
-      }
+      checkBatch(images);
       let done = 0;
       const settled = await Promise.allSettled(images.map(async (image) => {
         try {
-          return await generateOneImage({ ...workspace, ...image }, signal, ctx);
+          return await generateOneImage("pva_generate_images", { ...workspace, ...image }, signal, ctx);
         } finally {
           done += 1;
           onUpdate?.({
@@ -814,10 +988,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
       try {
-        if (!params.shotId.match(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/)) {
-          throw new Error("shotId must contain only letters, numbers, underscores, and hyphens");
-        }
-
+        const { call, profile, resolution, priceUsd } = h3Price(params);
         const dir = episodeDir(params.channel, params.series, params.episode);
         const framePaths: string[] = [params.firstFramePath];
         if (params.lastFramePath) framePaths.push(params.lastFramePath);
@@ -839,17 +1010,6 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
         const config = await resolveConfig();
         if (!config.falKeyRef) throw new Error("FAL_KEY env var not set");
-        const turbo = params.model === "h3-max-turbo";
-        const profile = getProfile(turbo ? "minimax/h3-max-turbo/image-to-video@v1" : "minimax/h3/image-to-video@v1");
-        if (!profile) throw new Error("MiniMax H3 image-to-video profile is not installed");
-        const resolution = params.resolution ?? (turbo ? "768P" : "2K");
-        const perSecond = turbo
-          ? (H3_MAX_TURBO_PRICES_PER_SECOND_USD as Record<string, number>)[resolution]
-          : (H3_PRICES_PER_SECOND_USD as Record<string, number>)[resolution];
-        if (perSecond === undefined) {
-          throw new Error(`${turbo ? "h3-max-turbo" : "h3"} does not offer ${resolution}`);
-        }
-        const priceUsd = Math.round(perSecond * params.durationSeconds * 1000) / 1000;
 
         // Placed before anything is spent, and again at each write: a folder or a name linked out of the episode is refused for free.
         const videoDir = await writePlace(LIBRARY_ROOT, dir, join(dir, "assets", "video"));
@@ -887,8 +1047,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            capability: "video.generate", provider: "fal", model: profile.profileId, purpose: `clip ${params.shotId}`,
-            estimate: { estimate: { currency: "USD", micros: toMicros(priceUsd) }, priced: true, profile: profile.profileId },
+            ...call, purpose: `clip ${params.shotId}`,
           },
           async (spend) => {
             spend.sending();
@@ -1112,32 +1271,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     async execute(_toolCallId, params, signal, onUpdate, _ctx) {
       try {
         let provider = params.provider ?? SPEECH_PROVIDERS[0];
-        if (!SPEECH_PROVIDERS.includes(provider)) throw new Error(`unsupported speech provider: ${provider}`);
-        if (params.lines !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`lines is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
-        if (params.modelSize !== undefined && provider !== QWEN_RENTED_PROVIDER) throw new Error(`modelSize is for provider "${QWEN_RENTED_PROVIDER}" on a rented machine`);
-        if (params.machine !== undefined && provider !== QWEN_RENTED_PROVIDER && provider !== COMFYUI_PROVIDER) {
-          throw new Error(`machine is for provider "${QWEN_RENTED_PROVIDER}" (a rented machine) or "${COMFYUI_PROVIDER}" (a fixed workstation's ComfyUI); this call speaks with ${provider}`);
-        }
+        checkSpeechPlace(params, provider);
         if (provider === QWEN_RENTED_PROVIDER || (provider === COMFYUI_PROVIDER && params.machine !== undefined)) {
           const ws = where(params);
-          const choice = provider === QWEN_RENTED_PROVIDER
-            ? chooseExecutor(LIBRARY_ROOT, "speech", params.machine, ws.kind === "episode" ? { channel: ws.channel, series: ws.series } : { channel: ws.channel })
-            : { executor: params.machine, from: "call" as const };
-          const { studioMachines } = await import("./machines.js");
-          const named = choice.executor && choice.executor !== LOCAL_MACHINE ? findMachine(studioMachines(LIBRARY_ROOT), choice.executor) : undefined;
-          if (choice.executor && choice.executor !== LOCAL_MACHINE && !named) {
-            throw new Error(`there is no machine "${choice.executor}"${choice.from === "call" ? "" : ` (the ${choice.from}'s executors.speech)`} in the library's machines file`);
-          }
-          if (provider === COMFYUI_PROVIDER && named?.provision) {
-            throw new Error(`${named.name} is rented: speak on it with provider "${QWEN_RENTED_PROVIDER}" (every line in one batched machine run)`);
-          }
+          const named = speechMachine(LIBRARY_ROOT, ws, params.machine, provider);
           if (provider === QWEN_RENTED_PROVIDER && named?.provision) {
-            const notHere = (["voiceId", "model", "languageCode", "voiceSettings", "cleanReference", "referenceStart", "referenceDuration", "voiceDesign", "saveVoiceAs", "temperature", "repetitionPenalty"] as const).filter((k) => params[k] !== undefined);
-            if (notHere.length > 0) throw new Error(`${notHere.join(", ")} ${notHere.length > 1 ? "are" : "is"} not taken by Qwen on a rented machine (voice or a reference, language, instruct and seed are)`);
-            if (params.speed !== undefined && params.speed !== 1) throw new Error("speed must be 1.0: Qwen does not change speed");
-            if (params.lines && (params.sceneId !== undefined || params.text !== undefined || params.voice !== undefined || params.referenceAudioPath !== undefined)) {
-              throw new Error("with lines, each line carries its own sceneId, text and voice: drop the top-level ones");
-            }
+            checkRentedSpeech(params);
             if (!params.lines && (params.sceneId === undefined || params.text === undefined)) throw new Error("sceneId and text (or lines, for many)");
             const lines: QwenLine[] = (params.lines ?? [{
               sceneId: params.sceneId!, text: params.text!,
@@ -1175,27 +1314,14 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             return { content: [{ type: "text" as const, text }], details: { takes: made.takes, rented: made.rented, estimate: made.estimate } };
           }
           if (provider === QWEN_RENTED_PROVIDER) {
-            if (named) throw new Error(`${named.name} is a fixed workstation: provider "${QWEN_RENTED_PROVIDER}" speaks on a rented machine; for its ComfyUI use provider "${COMFYUI_PROVIDER}" with machine "${named.name}"`);
-            if (params.lines) throw new Error("lines needs a rented machine (machine, or the unit's executors.speech); on this machine speak one line per call");
             provider = "qwen-local";
           }
         }
+        checkSpeech(params, provider);
         if (params.sceneId === undefined || params.text === undefined) throw new Error("sceneId and text are required");
-        if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(params.sceneId)) {
-          throw new Error("sceneId must contain only letters, numbers, underscores, and hyphens");
-        }
         // Where it goes first: a wrong episode or source fails before the synthesis, not after.
         const dir = where(params).dir;
-        const comfyUiOnly = (["referenceAudioPath", "voiceConsentPath", "referenceText", "cleanReference", "referenceStart", "referenceDuration", "saveVoiceAs", "voiceDesign"] as const).filter((k) => params[k] !== undefined);
-        if (provider !== COMFYUI_PROVIDER && comfyUiOnly.length > 0) {
-          throw new Error(`${comfyUiOnly.join(", ")} ${comfyUiOnly.length > 1 ? "are" : "is"} for provider "${COMFYUI_PROVIDER}", and this call speaks with ${provider}: add provider: "${COMFYUI_PROVIDER}" to use the ComfyUI server, or drop ${comfyUiOnly.length > 1 ? "them" : "it"}`);
-        }
-        const elevenLabsOnly = (["voiceId", "model", "languageCode", "voiceSettings"] as const).filter((k) => params[k] !== undefined);
-        if (provider !== ELEVENLABS_PROVIDER && elevenLabsOnly.length > 0) {
-          throw new Error(`${elevenLabsOnly.join(", ")} ${elevenLabsOnly.length > 1 ? "are" : "is"} for provider "${ELEVENLABS_PROVIDER}", and this call speaks with ${provider}: add provider: "${ELEVENLABS_PROVIDER}" to use ElevenLabs (paid), or drop ${elevenLabsOnly.length > 1 ? "them" : "it"}`);
-        }
         if (provider === COMFYUI_PROVIDER) {
-          if (params.speed !== undefined && params.speed !== 1) throw new Error("speed must be 1.0: Qwen does not change speed");
           const sampling = samplingOf(params);
           let reference: { absolutePath: string; relativePath: string } | undefined;
           if (params.referenceAudioPath !== undefined) {
@@ -1241,9 +1367,6 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
           };
         }
         if (provider === ELEVENLABS_PROVIDER) {
-          const qwenOnly = (["voice", "temperature", "repetitionPenalty", "language", "speed", "instruct"] as const).filter((k) => params[k] !== undefined);
-          if (qwenOnly.length > 0) throw new Error(`${qwenOnly.join(", ")} ${qwenOnly.length > 1 ? "are" : "is"} for the local worker; ElevenLabs takes voiceId, model, languageCode, seed and voiceSettings (direction goes in the text as [tags])`);
-          if (!params.voiceId) throw new Error(`provider "${ELEVENLABS_PROVIDER}" needs voiceId: the ElevenLabs voice that speaks`);
           const apiKey = process.env[ELEVENLABS_KEY_NAME];
           if (!apiKey) throw new Error("ELEVENLABS_API_KEY is not set");
           const made = await synthesizeWithElevenLabs({
@@ -1251,7 +1374,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             target: { libraryRoot: LIBRARY_ROOT, ...episodeOf(where(params), "speech with ElevenLabs") },
             sceneId: params.sceneId,
             text: params.text,
-            voiceId: params.voiceId,
+            voiceId: params.voiceId!,
             apiKey,
             ...(params.model ? { model: params.model } : {}),
             ...(params.languageCode ? { languageCode: params.languageCode } : {}),
@@ -1273,11 +1396,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         const receiptPath = join(narrationDir, `${params.sceneId}.synthesis.json`);
         const { copyFileSync } = await import("node:fs");
         const sampling = samplingOf(params);
-        const clone = /^clone:([0-9a-f-]{36})$/i.exec(voice);
-        if (voice.startsWith("clone:") && !clone) throw new Error(`"${voice}" is not clone:<voice id>; list the enrolled voices with pva_voices`);
+        const clone = CLONE_VOICE.exec(voice);
         if (clone) {
-          if (params.instruct) throw new Error("a clone voice takes no instruct: its manner is the reference's");
-          const c = await synthesizeWithClone(clone[1]!, params.text, params.language, params.seed, sampling);
+          const c = await synthesizeWithClone(clone[1]!, params.text, params.language, params.seed, sampling, signal);
           mkdirSync(await writePlace(LIBRARY_ROOT, dir, narrationDir), { recursive: true });
           copyFileSync(c.wav_path, await writePlace(LIBRARY_ROOT, dir, destPath));
           const wavSha256 = createHash("sha256").update(readFileSync(destPath)).digest("hex");
@@ -1307,7 +1428,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             details: { audioPath: destPath, durationSec: c.duration_seconds, receiptPath, receipt },
           };
         }
-        const result = await synthesizeSpeech(params.text, voice, params.speed ?? 1.0, params.instruct, params.language, sampling, params.seed);
+        const result = await synthesizeSpeech(params.text, voice, params.speed ?? 1.0, params.instruct, params.language, sampling, params.seed, signal);
 
         // Copy audio to the workspace's artifacts/narration/
         mkdirSync(await writePlace(LIBRARY_ROOT, dir, narrationDir), { recursive: true });

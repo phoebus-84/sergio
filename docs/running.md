@@ -106,6 +106,8 @@ authority on its parameters.
   `pva_journal`. **These ten reach the execution service through the
   gateway** (`AVG_GATEWAY_URL`, with `AVG_GATEWAY_TOKEN` or `.gateway-token`):
   with no gateway running they fail, while every other tool works without one.
+- **Cost:** `pva_estimate_cost`: what a call of another tool would reserve,
+  before it is made. See [Budget](#budget).
 - **Pictures and clips:** `pva_generate_image`, `pva_generate_images`
   (several at once, drawn concurrently), `pva_generate_wan_video`,
   `pva_generate_minimax_h3_video`, `pva_generate_flux3_max_video`,
@@ -140,6 +142,30 @@ authority on its parameters.
 - **When Sergio fails:** `pva_report_issue` drafts a GitHub issue — redacted,
   saved in `<library>/.reports/` — for the operator to read and post; it never
   posts on its own.
+
+`pva_generate_image` and each picture of `pva_generate_images` take, besides
+the prompt, who draws and with what. All of it is optional, and without it the
+series' `image.provider` decides, as before:
+
+| Input | fal | openai-codex |
+|---|---|---|
+| `provider` | `fal` | `openai-codex` |
+| `model` | any fal model id, such as `fal-ai/flux/dev` | the ChatGPT model that directs the drawing |
+| `aspectRatio` | 16:9 (the default), 9:16, 1:1, 4:3, 3:4, for the FLUX dev, FLUX schnell and Nano Banana models | refused: it chooses the shape itself |
+| `seed` | for FLUX dev and schnell | refused: it takes none |
+| `referenceImagePaths` | refused | up to 5 |
+
+What a provider cannot honour is refused with a sentence, before anything is
+spent. Beside each picture they write `<sceneId>.provenance.json`: the prompt
+as sent, the provider and model, the settings and seed, the references, the
+cost and its basis, and under `again` the inputs that ask for it once more ([ADR-0086](adr/0086-a-picture-says-what-made-it-and-a-cost-can-be-asked-first.md)).
+To correct a picture, change the prompt in `again` and send those inputs with
+the same `sceneId`. Pictures through ComfyUI are `pva_comfyui_run`'s, with a record of
+its own.
+
+A picture's generation, or a line of local speech, stops when the call is
+cancelled. A fal picture cancelled after its request was sent keeps its
+estimated price on the ledger, because fal may make and bill it all the same.
 
 `pva_synthesize_sound` makes a series' sounds at $0, locally: wind, sea, rain,
 fire, steam, birds, thunder, applause, a whoosh, a shimmer, and a music bed (a
@@ -1717,7 +1743,9 @@ Pixabay, Unsplash, Coverr, Smithsonian, Jamendo, Mapillary and Freesound.
   The default is public domain, CC0, CC BY and CC BY-SA, with at least
   1600 px on an image's long side.
 - **Checking.** `pva_check_provenance` checks that every file is still the one
-  fetched.
+  fetched. It also checks that each generated picture is still the one its
+  `<sceneId>.provenance.json` describes; one changed by hand since is said, and
+  stops no render.
 
 ```yaml
 # library/<channel>/settings.yaml
@@ -1870,9 +1898,23 @@ Paid calls are journal records (avg-91o). Before a paid tool calls a provider,
 it **reserves** the call's estimated price. Afterwards it **settles** the
 reservation with what the provider charged. If the call never reached the
 provider, or the provider refused it, the tool **releases** the reservation
-instead. Today the paid tools are `pva_generate_image` on a fal model,
-`pva_generate_minimax_h3_video` and `pva_generate_wan_video`. The Codex image provider bills your
+instead. The paid tools are the pictures and clips made through fal, avatar
+speech, 3D models, rigs and motions, speech and alignment with ElevenLabs, a
+location's 3D set, and work on a rented machine. The Codex image provider bills your
 ChatGPT plan, not money, so it reserves nothing.
+
+**Ask the price first.** `pva_estimate_cost` takes a tool's name and the
+parameters you would give it, and answers what the ledger would reserve, that
+it costs nothing (it runs here, or your plan covers it), that the cost is not
+known and why, or that the tool would refuse the call and why. The amount comes from the same place as the tool's own
+reservation, and asking reserves nothing, spends nothing and calls no provider:
+
+```bash
+npm run studio:tool -- pva_estimate_cost '{"tool":"pva_generate_minimax_h3_video","params":{"durationSeconds":8,"resolution":"768P"}}'
+```
+
+It is an estimate: the prices are the ones the studio keeps for each model,
+not a quote from the provider.
 
 The limit is the nearest `budget:` in `settings.yaml`, looked up in the
 episode first, then the series, then the channel:
