@@ -1,0 +1,266 @@
+{
+  "RunnableTools": [
+    {
+      "tools": [
+        {
+          "name": "pva_synthesize_sound",
+          "label": "Synthesize Sound",
+          "description": "Make a sound effect.",
+          "parameters": {
+            "type": "object",
+            "required": [
+              "channel",
+              "soundId"
+            ],
+            "properties": {
+              "channel": {
+                "type": "string"
+              },
+              "soundId": {
+                "type": "string"
+              }
+            }
+          },
+          "kind": "sound",
+          "readOnly": false
+        }
+      ]
+    },
+    {
+      "tools": []
+    }
+  ],
+  "ToolRunAnswer": [
+    {
+      "id": "run_01KCAW2Q000000000000000001",
+      "unit": "lighthouse/010-shore/020-close",
+      "tool": "pva_synthesize_sound",
+      "kind": "sound",
+      "readOnly": false,
+      "origin": "human",
+      "params": {
+        "soundId": "surf",
+        "kind": "wind",
+        "durationSeconds": 4
+      },
+      "state": "running",
+      "startedAt": "2026-12-15T10:00:00.000Z",
+      "endedAt": null,
+      "cancelRequestedAt": null,
+      "updates": [
+        {
+          "at": "2026-12-15T10:00:01.000Z",
+          "text": "half way",
+          "details": {
+            "done": 1,
+            "total": 2
+          }
+        },
+        {
+          "at": "2026-12-15T10:00:02.000Z",
+          "text": null
+        }
+      ],
+      "updatesDropped": 0,
+      "result": null,
+      "error": null
+    },
+    {
+      "id": "run_01KCAW2Q000000000000000001",
+      "unit": "lighthouse/010-shore/020-close",
+      "tool": "pva_synthesize_sound",
+      "kind": "sound",
+      "readOnly": false,
+      "origin": "human",
+      "params": {
+        "soundId": "surf",
+        "kind": "wind",
+        "durationSeconds": 4
+      },
+      "state": "completed",
+      "startedAt": "2026-12-15T10:00:00.000Z",
+      "endedAt": "2026-12-15T10:00:03.000Z",
+      "cancelRequestedAt": null,
+      "updates": [
+        {
+          "at": "2026-12-15T10:00:01.000Z",
+          "text": "half way",
+          "details": {
+            "done": 1,
+            "total": 2
+          }
+        },
+        {
+          "at": "2026-12-15T10:00:02.000Z",
+          "text": null
+        }
+      ],
+      "updatesDropped": 0,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "assets/sounds/surf.wav"
+          }
+        ],
+        "details": {
+          "path": "assets/sounds/surf.wav"
+        }
+      },
+      "error": null
+    },
+    {
+      "id": "run_01KCAW2Q000000000000000001",
+      "unit": "lighthouse/010-shore/020-close",
+      "tool": "pva_synthesize_sound",
+      "kind": "sound",
+      "readOnly": false,
+      "origin": "human",
+      "params": {
+        "soundId": "surf",
+        "kind": "wind",
+        "durationSeconds": 4
+      },
+      "state": "cancelled",
+      "startedAt": "2026-12-15T10:00:00.000Z",
+      "endedAt": "2026-12-15T10:00:03.000Z",
+      "cancelRequestedAt": "2026-12-15T10:00:02.500Z",
+      "updates": [
+        {
+          "at": "2026-12-15T10:00:01.000Z",
+          "text": "half way",
+          "details": {
+            "done": 1,
+            "total": 2
+          }
+        },
+        {
+          "at": "2026-12-15T10:00:02.000Z",
+          "text": null
+        }
+      ],
+      "updatesDropped": 0,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "stopped"
+          }
+        ],
+        "details": null
+      },
+      "error": "stopped"
+    }
+  ],
+  "ToolRuns": [
+    {
+      "runs": [
+        {
+          "id": "run_01KCAW2Q000000000000000001",
+          "unit": "lighthouse/010-shore/020-close",
+          "tool": "pva_synthesize_sound",
+          "kind": "sound",
+          "readOnly": false,
+          "origin": "human",
+          "params": {
+            "soundId": "surf",
+            "kind": "wind",
+            "durationSeconds": 4
+          },
+          "state": "completed",
+          "startedAt": "2026-12-15T10:00:00.000Z",
+          "endedAt": "2026-12-15T10:00:03.000Z",
+          "cancelRequestedAt": null,
+          "updates": [
+            {
+              "at": "2026-12-15T10:00:01.000Z",
+              "text": "half way",
+              "details": {
+                "done": 1,
+                "total": 2
+              }
+            },
+            {
+              "at": "2026-12-15T10:00:02.000Z",
+              "text": null
+            }
+          ],
+          "updatesDropped": 0,
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "assets/sounds/surf.wav"
+              }
+            ],
+            "details": {
+              "path": "assets/sounds/surf.wav"
+            }
+          },
+          "error": null
+        },
+        {
+          "id": "run_01KCAW2Q000000000000000001",
+          "unit": "lighthouse/010-shore/020-close",
+          "tool": "pva_synthesize_sound",
+          "kind": "sound",
+          "readOnly": false,
+          "origin": "human",
+          "params": {
+            "soundId": "surf",
+            "kind": "wind",
+            "durationSeconds": 4
+          },
+          "state": "running",
+          "startedAt": "2026-12-15T10:00:00.000Z",
+          "endedAt": null,
+          "cancelRequestedAt": null,
+          "updates": [
+            {
+              "at": "2026-12-15T10:00:01.000Z",
+              "text": "half way",
+              "details": {
+                "done": 1,
+                "total": 2
+              }
+            },
+            {
+              "at": "2026-12-15T10:00:02.000Z",
+              "text": null
+            }
+          ],
+          "updatesDropped": 0,
+          "result": null,
+          "error": null
+        }
+      ]
+    },
+    {
+      "runs": []
+    }
+  ],
+  "ToolRunRequest": [
+    {
+      "tool": "pva_voices"
+    },
+    {
+      "tool": "pva_synthesize_sound",
+      "params": {
+        "soundId": "surf",
+        "kind": "wind",
+        "durationSeconds": 4
+      }
+    }
+  ],
+  "ToolRunRefusal": [
+    {
+      "error": "TOOL_RUNNING",
+      "message": "pva_synthesize_sound is running on lighthouse/010-shore/020-close: wait for it, or stop it",
+      "correlationId": "c-1",
+      "details": {
+        "run": "run_01KCAW2Q000000000000000001"
+      },
+      "retryable": true
+    }
+  ]
+}

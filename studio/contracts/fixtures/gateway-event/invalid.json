@@ -21,6 +21,8 @@
   {"name":"a progress of no unit","definition":"RenderProgress","base":0,"code":"required","patch":[{"op":"remove","path":"/data/unit"}]},
   {"name":"a render of a quality there is not","definition":"RenderProgress","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/quality","value":"draft"}]},
   {"name":"a finished render with a negative count of frames","definition":"RenderCompleted","base":0,"code":"minimum","patch":[{"op":"replace","path":"/data/frames","value":-1}]},
+  {"name":"a tool's run that ended in no way the gateway names","definition":"ToolRunFailed","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/state","value":"completed"}]},
+  {"name":"a tool's progress of no run","definition":"ToolRunProgress","base":0,"code":"required","patch":[{"op":"remove","path":"/data/run"}]},
   {"name":"a finished render with no frame rate","definition":"RenderCompleted","base":0,"code":"exclusiveMinimum","patch":[{"op":"replace","path":"/data/fps","value":0}]},
   {"name":"a review message by an author there is not","definition":"MessageAdded","base":0,"code":"enum","patch":[{"op":"replace","path":"/data/author","value":"guest"}]},
   {"name":"a session entry of a kind the record does not keep","definition":"SessionEntry","base":0,"code":"oneOf","patch":[{"op":"replace","path":"/data/entry/kind","value":"thinking"}]},

@@ -1,0 +1,337 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/tool-runs.schema.json",
+  "title": "A tool run by the operator, through the gateway",
+  "description": "What the gateway answers when a client lists the tools a person may run (`GET /api/tools`), runs one on a unit (`POST {unit}/tool-runs`), follows it (`GET {unit}/tool-runs`, `GET {unit}/tool-runs/:run`) or stops it (`DELETE {unit}/tool-runs/:run`), and how those routes refuse (ADR-0085). `{unit}` is `/api/channels/:channel/series/:series/episodes/:episode`: an episode, or a film's unit as `<film>/<scene>/<shot>` with `_` for a level itself. The tool is the agent's own, run in the gateway's process. Runs live in the gateway's memory: a restart forgets them, and a long-lived gateway its oldest ended ones; the unit's journal keeps a line of each that ended (`tool-run` in journal-event.schema.json). A run's progress is on the event stream too (`tool-run.*` in gateway-event.schema.json). Like the gateway's other answers these carry no `apiVersion` or `kind`: they are versioned by the contracts version the gateway reports at `GET /`.",
+  "$defs": {
+    "ToolKind": {
+      "type": "string",
+      "enum": [
+        "image",
+        "video",
+        "voice",
+        "music",
+        "sound",
+        "model3d",
+        "edit",
+        "read"
+      ],
+      "description": "What a tool is for: what it makes, `edit` for a file made from files, `read` for one that only offers choices."
+    },
+    "ToolName": {
+      "type": "string",
+      "pattern": "^pva_[a-z0-9_]+$",
+      "description": "A tool's name, as the agent calls it."
+    },
+    "RunnableTool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "label",
+        "description",
+        "parameters",
+        "kind",
+        "readOnly"
+      ],
+      "description": "A tool a person may run.",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/ToolName"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Its name for a person."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What it does, in the words the agent reads."
+        },
+        "parameters": {
+          "type": "object",
+          "description": "Its parameters, as JSON Schema: the tool's own, copied whole. The ones that name the unit (`channel`, `series`, `episode`; `film`, `scene`, `shot`; `project`) are filled from the route's address, `source` is refused: a form leaves them all out."
+        },
+        "kind": {
+          "$ref": "#/$defs/ToolKind"
+        },
+        "readOnly": {
+          "type": "boolean",
+          "description": "It writes no file and spends nothing: the route that runs it answers when it has ended (200), not before."
+        }
+      }
+    },
+    "RunnableTools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tools"
+      ],
+      "description": "GET /api/tools: the tools a person may run on this engine. A tool that is not here is not run.",
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunnableTool"
+          }
+        }
+      }
+    },
+    "ToolRunRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool"
+      ],
+      "description": "POST {unit}/tool-runs: the tool, and what a person gives it.",
+      "properties": {
+        "tool": {
+          "$ref": "#/$defs/ToolName"
+        },
+        "params": {
+          "type": "object",
+          "description": "The tool's parameters, held to its schema before anything starts. Those that name the unit are left out, or name the address's: another unit is refused `UNIT_MISMATCH`. Absent: none."
+        }
+      }
+    },
+    "ToolRunId": {
+      "type": "string",
+      "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "A run's id: also its correlation id, in the unit's journal and for what the tool writes."
+    },
+    "ToolRunState": {
+      "type": "string",
+      "enum": [
+        "running",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "description": "`completed`: the tool gave its result, even when it was asked to stop too late. `failed`: it refused or broke. `cancelled`: it was asked to stop and stopped before it had one."
+    },
+    "ToolRunUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "at",
+        "text"
+      ],
+      "description": "Something the tool said while it worked.",
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "text": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its words; null when it sent none."
+        },
+        "details": {
+          "description": "What it sent beside them, as it sent it (open)."
+        }
+      }
+    },
+    "ToolRunResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "content",
+        "details"
+      ],
+      "description": "What the tool answered.",
+      "properties": {
+        "content": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "Its parts, as the agent reads them (open): `{ type: \"text\", text }`, `{ type: \"image\", data, mimeType }`."
+        },
+        "details": {
+          "description": "The tool's own record of what it did, as it gave it (open); null when it gave none."
+        }
+      }
+    },
+    "ToolRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "unit",
+        "tool",
+        "kind",
+        "readOnly",
+        "origin",
+        "params",
+        "state",
+        "startedAt",
+        "endedAt",
+        "cancelRequestedAt",
+        "updates",
+        "updatesDropped",
+        "result",
+        "error"
+      ],
+      "description": "One run of a tool. A path of the library in what the tool said is from the library's top, never where the library is on the machine.",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ToolRunId"
+        },
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "tool": {
+          "$ref": "#/$defs/ToolName"
+        },
+        "kind": {
+          "$ref": "#/$defs/ToolKind"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "origin": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/Origin",
+          "description": "Whose credential asked."
+        },
+        "params": {
+          "type": "object",
+          "description": "The parameters as they were sent."
+        },
+        "state": {
+          "$ref": "#/$defs/ToolRunState"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endedAt": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null while it runs."
+        },
+        "cancelRequestedAt": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it was first asked to stop, whatever came of it; null when it was not."
+        },
+        "updates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ToolRunUpdate"
+          },
+          "description": "What it said so far, oldest first, the latest 500."
+        },
+        "updatesDropped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many older ones are no longer kept."
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ToolRunResult"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it answered, once it ended, a failure's words included; null while it runs."
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Why it did not complete; null while it runs and when it did."
+        }
+      }
+    },
+    "ToolRunAnswer": {
+      "$ref": "#/$defs/ToolRun",
+      "description": "POST {unit}/tool-runs (202 for a run started, 200 for a read-only tool, which has ended), GET {unit}/tool-runs/:run, and DELETE {unit}/tool-runs/:run (202: asked to stop, and said `running` until it has)."
+    },
+    "ToolRuns": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runs"
+      ],
+      "description": "GET {unit}/tool-runs: the unit's runs the gateway holds, latest first.",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ToolRun"
+          }
+        }
+      }
+    },
+    "ToolRunErrorCode": {
+      "type": "string",
+      "enum": [
+        "BAD_REQUEST",
+        "OPERATOR_REQUIRED",
+        "UNIT_NOT_FOUND",
+        "TOOL_NOT_RUNNABLE",
+        "UNIT_MISMATCH",
+        "BAD_PARAMS",
+        "TOOL_RUNNING",
+        "RUN_NOT_FOUND",
+        "RUN_ENDED",
+        "TOOLS_UNAVAILABLE",
+        "GATEWAY_NOT_READY"
+      ],
+      "description": "400 BAD_REQUEST: a body that is not a ToolRunRequest, or a unit not named by three folder names. 403 OPERATOR_REQUIRED: only the operator runs and stops a tool here. 404 UNIT_NOT_FOUND. 404 TOOL_NOT_RUNNABLE: not a tool GET /api/tools lists. 400 UNIT_MISMATCH: the parameters name another unit, or the tool does not work at this one. 400 BAD_PARAMS: they are not what the tool takes. 409 TOOL_RUNNING: the same tool runs on the unit, `details.run` its id. 404 RUN_NOT_FOUND. 409 RUN_ENDED: nothing to stop. 503 TOOLS_UNAVAILABLE: the engine's tools could not be loaded; the gateway's log says why. 503 GATEWAY_NOT_READY: the gateway is stopping."
+    },
+    "ToolRunRefusal": {
+      "type": "object",
+      "allOf": [
+        {
+          "$ref": "gateway-error.schema.json#/$defs/GatewayError"
+        }
+      ],
+      "description": "A refusal, in the gateway's error (gateway-error.schema.json); `details.problems` says what is wrong with the body or the parameters, each with its path.",
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/ToolRunErrorCode"
+        }
+      }
+    }
+  }
+}

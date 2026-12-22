@@ -1,0 +1,12 @@
+[
+  {"name":"a tool with no parameters' schema","definition":"RunnableTools","base":0,"code":"required","patch":[{"op":"remove","path":"/tools/0/parameters"}]},
+  {"name":"a kind there is not","definition":"RunnableTools","base":0,"code":"enum","patch":[{"op":"replace","path":"/tools/0/kind","value":"pipeline"}]},
+  {"name":"a run in a state there is not","definition":"ToolRunAnswer","base":0,"code":"enum","patch":[{"op":"replace","path":"/state","value":"queued"}]},
+  {"name":"an id the gateway does not make","definition":"ToolRunAnswer","base":0,"code":"pattern","patch":[{"op":"replace","path":"/id","value":"run-1"}]},
+  {"name":"a run by someone the gateway does not name","definition":"ToolRunAnswer","base":0,"code":"enum","patch":[{"op":"replace","path":"/origin","value":"guest"}]},
+  {"name":"a run with a field the gateway does not send","definition":"ToolRuns","base":0,"code":"additionalProperties","patch":[{"op":"add","path":"/runs/0/cost","value":3}]},
+  {"name":"a request that names no tool","definition":"ToolRunRequest","base":1,"code":"required","patch":[{"op":"remove","path":"/tool"}]},
+  {"name":"a tool that is not one of the studio's","definition":"ToolRunRequest","base":0,"code":"pattern","patch":[{"op":"replace","path":"/tool","value":"bash"}]},
+  {"name":"parameters that are a list","definition":"ToolRunRequest","base":1,"code":"type","patch":[{"op":"replace","path":"/params","value":[]}]},
+  {"name":"a refusal with another family's code","definition":"ToolRunRefusal","base":0,"code":"enum","patch":[{"op":"replace","path":"/error","value":"JOURNAL_UNREADABLE"}]}
+]
