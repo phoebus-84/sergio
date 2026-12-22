@@ -56,10 +56,17 @@ const WORKFLOW_INPUTS = Object.freeze({ "$.inputs": "the workflow's inputs, by t
  *
  * A tool goes in only once its `execute` was read, down to the processes it
  * starts and the files it opens: it builds no shell command from a parameter;
- * no path or name a parameter gives leads out of where it must stay; and it
- * does not hold this process while it works, since it runs in the gateway's.
+ * no path or name a parameter gives, as it is written, leads out of where it
+ * must stay; and it does not hold this process while it works, since it runs
+ * in the gateway's.
  * (A version asked, or a length measured, of a program that answers in
  * moments is not work.) What fails is in LEFT_OUT, below.
+ *
+ * What that does not hold is a link already in the library: a tool that
+ * checks where it writes by the path's text alone writes through one.
+ * pva_ingest_footage does when `footage/` is itself a link (the media and the
+ * catalog go to the link's target); pva_edit_audio does when its output, or
+ * a folder on the way to it, is one (issue 311, the same family).
  *
  * Two read outside the unit because that is what they are for:
  * pva_ingest_footage takes files by their full path on this machine, as

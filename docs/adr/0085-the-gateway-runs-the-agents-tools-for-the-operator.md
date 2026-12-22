@@ -39,12 +39,14 @@ the constant `pi`.
   register is left out.
 - **A tool is read before it is listed**, its `execute` down to the processes it starts and
   the files it opens, for four things: a shell command built from a parameter; a path or a name
-  that leads out of where it must stay; code or commands run with no sandbox in this process's
-  environment; and work that holds the process, since a gateway that waits on a tool answers no
+  that, as it is written, leads out of where it must stay; code or commands run with no sandbox
+  in this process's environment; and work that holds the process, since a gateway that waits on a tool answers no
   route, says no event and hears no stop. A tool with one of them is left out, with why, in
   `LEFT_OUT` beside the list. The agent still has it. `pva_ingest_footage` is listed though its
   files are anywhere on the machine: bringing them in is what it does, and the footage route
-  already takes them so.
+  already takes them so. A link already in the library is not held by all of them: where
+  `footage/` is itself a link, `pva_ingest_footage` writes its media and the catalog in the
+  link's target; `pva_edit_audio` writes through a linked output (issue 311, the same family).
 - **Only the operator runs and stops** (`403 OPERATOR_REQUIRED`). The agent has its own way to
   its tools, and a run is a person's to answer for. Either credential reads.
 - **The unit is the address's.** One route, `{unit}/tool-runs`, under
