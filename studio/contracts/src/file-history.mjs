@@ -236,24 +236,34 @@ async function takeAway(place, held, target) {
  * leaves the file as it was (#211). The file keeps the mode of the one it
  * replaces (a script stays executable); a new one takes the default. A rename
  * makes a new file: another hard link to the old one keeps the old content.
- * The bytes are given, or the caller's file (moved), or a kept one (copied:
+ * The bytes are given, or the caller's file (moved: it stays where it is
+ * until the change is made, and as it was if it is not), or a kept one (copied:
  * it stays kept). Answers what the file is once in place; refused, by a
  * throw, when the lock is not held at the last moment.
  */
-async function putAt(target, { content, temporary: given, kept }, held) {
+async function putAt(target, { content, temporary: given, kept }, held, warn) {
   const temporary = temporaryFor(target);
+  let lent;
   try {
     const mode = await fs.stat(target).then((stat) => (stat.isFile() ? stat.mode & 0o7777 : null), () => null);
     await fs.mkdir(path.dirname(target), { recursive: true });
     if (kept !== undefined) await fs.copyFile(kept, temporary, fs.constants.COPYFILE_FICLONE);
-    else if (given !== undefined) await bringTo(given, temporary);
+    else if (given !== undefined) lent = await lend(given, temporary, target);
     else await fs.writeFile(temporary, content);
+    if (lent && !(await fs.lstat(temporary)).isFile()) { // changed for a link since it was looked at
+      await fs.rm(temporary, { force: true });
+      return null;
+    }
     if (mode !== null) await fs.chmod(temporary, mode);
     const stat = await fs.stat(temporary);
     await held.check();
     await fs.rename(temporary, target);
+    // The change is made, whatever comes of this.
+    if (lent) await takeGiven(given, lent, target).catch((error) => warn?.(`the file moved into place could not be removed from ${given}: ${error.message}`));
     return stat;
   } catch (error) {
+    // One file by two names until then: its mode was changed under both.
+    if (lent?.linked) await fs.chmod(given, lent.mode).catch(() => undefined);
     await fs.rm(temporary, { force: true }).catch(() => undefined);
     const code = error.code;
     // Removed under us, by a change that took the lock, or one that lost it as this one took it.
@@ -263,15 +273,27 @@ async function putAt(target, { content, temporary: given, kept }, held) {
   }
 }
 
-/** Move the caller's file to `to`: a rename on one file system, else a copy, and the caller's file removed. */
-async function bringTo(given, to) {
-  try {
-    await fs.rename(given, to);
-  } catch (error) {
-    if (error.code !== "EXDEV") throw error;
-    await fs.copyFile(given, to, fs.constants.COPYFILE_FICLONE);
-    await fs.rm(given, { force: true });
+/**
+ * Put the caller's file at `to` too, and leave it where it is: a second name
+ * for it (a hard link) on one file system, else a copy. A copy also of the
+ * file being replaced given as its own new content: a rename over another
+ * name of itself does nothing.
+ */
+async function lend(given, to, target) {
+  const [own, there] = await Promise.all([fs.lstat(given), fs.stat(target).catch(() => null)]);
+  const same = there !== null && own.ino === there.ino && own.dev === there.dev;
+  if (!same && (await fs.link(given, to).then(() => true, () => false))) return { linked: true, mode: own.mode & 0o7777 };
+  await fs.copyFile(given, to, fs.constants.COPYFILE_FICLONE);
+  return { linked: false };
+}
+
+/** Remove the caller's file once its content is in place at `target`, unless it is that file. */
+async function takeGiven(given, lent, target) {
+  if (!lent.linked) {
+    const [left, now] = await Promise.all([fs.lstat(given), fs.lstat(target)]);
+    if (left.ino === now.ino && left.dev === now.dev) return;
   }
+  await fs.rm(given, { force: true });
 }
 
 /** The history's level: its folder, the unit's own when none is named; null when the unit is not in the library. */
@@ -318,6 +340,8 @@ export async function writeFiles(history, files) {
     }
     const place = await placeIn(history.root, levelDir, target);
     if (!place) return { outcome: "outside", path: named };
+    // A link moved into the unit would lead out of it.
+    if (file.temporary !== undefined && !(await fs.lstat(file.temporary)).isFile()) return { outcome: "not-a-file", path: named, temporary: file.temporary };
     const revision = file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary);
     asked.push({ file, named, place, revision });
   }
@@ -334,7 +358,7 @@ export async function writeFiles(history, files) {
       let previous, stat;
       try {
         previous = await recordRevision(place.store, place.real, "edit");
-        stat = await putAt(place.real, file, held);
+        stat = await putAt(place.real, file, held, history.warn);
       } catch (error) {
         if (written.length > 0 && (await held.lost())) return { outcome: "busy", path: named, written };
         throw error;

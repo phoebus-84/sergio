@@ -45,8 +45,8 @@ export type FileRefusal =
   | { outcome: "record"; path: string; hit: RecordHit }
   /** The path leads out of the level through a link. */
   | { outcome: "outside"; path: string }
-  /** The path names a folder, or goes through a file. */
-  | { outcome: "not-a-file"; path: string }
+  /** The path names a folder, or goes through a file; or, with `temporary`, the caller's file is a link or no regular file. */
+  | { outcome: "not-a-file"; path: string; temporary?: string }
   /**
    * Another process is changing the file, or a folder of it, and it did not come free, or took it while this one
    * changed it: the same change may pass later. `written`, of several files: those written, and journaled, before it.
@@ -62,7 +62,7 @@ export interface FileToWrite {
   named?: string;
   /** The bytes; or `temporary`, not both. */
   content?: Buffer;
-  /** The bytes, already on disk: a file of the caller's, moved into place (renamed, or copied from another file system and removed). Left where it is when the write is refused. */
+  /** The bytes, already on disk: a regular file of the caller's (not a link), moved into place. Whenever the write is refused or fails it is where it was; `warn` is told of one that could not be removed after. */
   temporary?: string;
   expected?: Expected;
   /** Make the file, refused (`exists`) when something is at its path. */
