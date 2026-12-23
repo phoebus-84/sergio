@@ -22,7 +22,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `workspace.schema.json` | Channel, series, episode profiles; settings, policy, snapshots |
 | `pipeline-manifest.schema.json` | Pipeline definition with editorial/capability stage types |
 | `vocabulary.schema.json` | Canonical capability names and artifact kinds |
-| `journal-event.schema.json` | Append-only execution journal events; the data of `cut-changed`, `file-changed` and `manifest-changed`, what is edited through the gateway and whose credential asked, is closed by its own definition (ADR-0070); `JOURNAL_EVENTS` and the writer in `src/journal.mjs` |
+| `journal-event.schema.json` | Append-only execution journal events; the data of `cut-changed`, `file-changed` and `manifest-changed`, what is edited through the gateway and whose credential asked, is closed by its own definition (ADR-0070), and so is that of `tool-run`, a tool a person ran through the gateway (ADR-0085); `JOURNAL_EVENTS` and the writer in `src/journal.mjs` |
 | `edit-timeline.schema.json` | Edit timeline. `v1alpha2/`: NLE tracks of kit instances and audio, sections with spec provenance, integer frames, and a copy of its output profile (size, safe zone, loudness; catalog in `src/output-profiles.json`) (ADR-0034), checked by `src/edit-timeline.mjs`. `v1alpha1/`: deprecated segment list |
 | `word-timing.schema.json` | When each word of one audio take is spoken, in seconds of that audio: written words with their spoken form where it differs, lines as word ranges, speech spans, lip-sync energy; provider-neutral; checked by `src/word-timing.mjs` |
 | `face-timeline.schema.json` | How one role's face moves while it says its takes, in seconds of the timeline: studio-9 mouths, how open, feelings, gaze, blinks; one file for every form that draws a face, bound to its takes' audio by hash; checked by `src/face-timeline.mjs` |
@@ -47,6 +47,7 @@ Filesystem mutation, pipeline execution, creative skills, provider calls, render
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
 | `media-meaning.schema.json` | What the tools that search, by meaning, the media an episode or a film can use answer in `details`, and how they refuse (ADR-0087); `validateMeaningAnswer` and `MEANING_TOOLS` in `src/media-meaning.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
+| `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
 
 ## How the gateway refuses
@@ -267,6 +268,28 @@ and a sentence). `validateMeaningAnswer(definition, doc)` holds a tool's
 `details` to one of `MEANING_DEFINITIONS`; the agent's tests hold the tools to
 them. They are answers, not records: no `apiVersion` or `kind`. Every path is
 relative to the project, the film's or the channel's folder; `unit` is who asked.
+
+## A tool the operator runs
+
+`src/tool-runs.mjs` (ADR-0085, contracts 0.14.0) names the answer of each
+route through which a person runs one of the agent's tools on a unit
+(`TOOL_RUN_ROUTES`), the body that starts one (`TOOL_RUN_BODIES`), and
+`validateToolRuns(definition, doc)` holds a document to one of
+`TOOL_RUN_DEFINITIONS`. A run is closed; what the tool said (an update's
+`details`, a result's `content` and `details`) and a tool's `parameters`,
+its own JSON Schema, are copied whole and open. The same version adds the
+`tool-run.started`, `tool-run.progress`, `tool-run.completed` and
+`tool-run.failed` events and the journal's `tool-run` line, written when a run
+ends, with the parameters as they were sent. It also holds the first release
+of `image-provenance.schema.json` and `cost-estimate.schema.json` (ADR-0086).
+
+## A path held inside a folder
+
+`src/path-guard.mjs` (#280) is the studio's one guard of a path a tool is
+given: `guardPath(root, path)` refuses it by its text and by where it really
+leads, links followed, and answers the place to read or write. The agent's
+tools hold a unit's paths by it (`studio/agent/src/trust-guards.ts`), and
+`@studio/film` a film's.
 
 ## Series templates
 

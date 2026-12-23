@@ -11,6 +11,8 @@
 // Nothing here is loaded by Pi. Under Pi the extension gets Pi's own API.
 // ---------------------------------------------------------------------------
 
+import { withRunContext, type RunContext } from "../src/run-context.js";
+
 export type NoticeLevel = "info" | "warning" | "error";
 
 export interface HostedToolResult {
@@ -143,30 +145,36 @@ export function createToolHost(options: HostOptions): ToolHost {
   };
 }
 
-/** Run a hosted tool and fold a thrown error into an error result, as Pi does. */
+/**
+ * Run a hosted tool and fold a thrown error into an error result, as Pi does.
+ * `thrown` is that error itself, for a host that tells one from another.
+ * `context` says who runs it (ADR-0085); without one it is the agent, as before.
+ */
 export async function runHostedTool(
   host: ToolHost,
   name: string,
   params: unknown,
-  options: { signal?: AbortSignal; onUpdate?: (update: unknown) => void; toolCallId?: string } = {},
-): Promise<HostedToolResult & { isError: boolean }> {
+  options: { signal?: AbortSignal; onUpdate?: (update: unknown) => void; toolCallId?: string; context?: RunContext } = {},
+): Promise<HostedToolResult & { isError: boolean; thrown?: unknown }> {
   const tool = host.tools.get(name);
   if (!tool) {
     return { content: [{ type: "text", text: `Unknown tool: ${name}` }], isError: true };
   }
   try {
-    const result = await tool.execute(
+    const execute = () => tool.execute(
       options.toolCallId ?? `call-${Date.now().toString(36)}`,
       params ?? {},
       options.signal,
       options.onUpdate,
       host.ctx,
     );
+    const result = await (options.context ? withRunContext(options.context, execute) : execute());
     return { ...result, isError: Boolean(result.isError) };
   } catch (err) {
     return {
       content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
       isError: true,
+      thrown: err,
     };
   }
 }

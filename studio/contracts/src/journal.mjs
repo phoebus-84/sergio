@@ -111,6 +111,8 @@ export const JOURNAL_EVENTS = Object.freeze([
   "cut-changed",
   "file-changed",
   "manifest-changed",
+  // A tool a person ran through the gateway, once it ended (ADR-0085).
+  "tool-run",
 ]);
 
 /**
@@ -159,6 +161,7 @@ const REQUIRED_EXECUTION_FIELDS = Object.freeze({
   "cut-changed": ["change", "revision", "previousRevision", "clips", "tracks", "origin"],
   "file-changed": ["change", "path", "kind", "previous", "origin"],
   "manifest-changed": ["document", "keys", "origin"],
+  "tool-run": ["tool", "origin", "outcome", "correlationId", "params"],
 });
 
 /** Where an episode's journal lives, relative to the episode directory. */

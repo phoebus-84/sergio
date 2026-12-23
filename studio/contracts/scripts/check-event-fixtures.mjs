@@ -37,6 +37,8 @@ const validFixtures = [
   "fixtures/event/valid/cut-changed.json",
   "fixtures/event/valid/file-changed.json",
   "fixtures/event/valid/manifest-changed.json",
+  // A tool a person ran through the gateway (ADR-0085).
+  "fixtures/event/valid/tool-run.json",
 ];
 
 for (const fixturePath of validFixtures) {
@@ -57,6 +59,7 @@ const invalidFixtures = [
   "fixtures/event/invalid/cut-changed-without-origin.json",
   "fixtures/event/invalid/file-changed-renamed.json",
   "fixtures/event/invalid/manifest-changed-no-keys.json",
+  "fixtures/event/invalid/tool-run-failed-without-why.json",
 ];
 
 for (const fixturePath of invalidFixtures) {

@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { OPERATOR_TOOLS } from "../mcp/operator-tools.js";
 import { SessionState } from "../mcp/state.js";
 
 const ROOT = resolve(__dirname, "..", "..", "..");
@@ -139,7 +140,7 @@ describe("sergio", () => {
     });
     // A library beside the directory it is run in too: not the one it serves.
     const config = join(dir, "config");
-    mkdirSync(join(config, "library"), { recursive: true });
+    mkdirSync(join(config, "library", "kitchen", "series", "basics", "episodes", "ep-one"), { recursive: true });
     mkdirSync(join(dir, "library"));
     writeFileSync(join(config, "gateway.json"), JSON.stringify({
       port,
@@ -165,6 +166,19 @@ describe("sergio", () => {
       const root = await fetch(`http://127.0.0.1:${port}/`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.json()) as { engine: { version: string }; libraryRoots: string[] };
       expect(root.engine.version).toBe(VERSION);
       expect(root.libraryRoots).toEqual([join(config, "library")]);
+
+      // The tools the operator runs are the engine's own, loaded in this
+      // process (ADR-0085): listed, and two that only read, run. The budget's
+      // asks this same gateway, so it was given its address and its token.
+      const { tools } = await fetch(`http://127.0.0.1:${port}/api/tools`, { headers: { authorization: `Bearer ${token}` } }).then((r) => r.json()) as { tools: { name: string }[] };
+      expect(tools.map((t) => t.name)).toEqual(Object.keys(OPERATOR_TOOLS));
+      const operator = readFileSync(join(config, "operator-key"), "utf-8").trim();
+      const run = (tool: string) => fetch(`http://127.0.0.1:${port}/api/channels/kitchen/series/basics/episodes/ep-one/tool-runs`, {
+        method: "POST", headers: { authorization: `Bearer ${operator}`, "content-type": "application/json" }, body: JSON.stringify({ tool }),
+      }).then(async (r) => ({ status: r.status, body: await r.json() as { state: string; error: string | null } }));
+      for (const tool of ["pva_styles", "pva_budget_status"]) {
+        expect(await run(tool)).toMatchObject({ status: 200, body: { state: "completed", error: null } });
+      }
     } finally {
       child.kill();
       await new Promise((done) => child.once("exit", done));

@@ -24,7 +24,8 @@ export type JournalEventType =
   | "deliverable-current-changed"
   | "cut-changed"
   | "file-changed"
-  | "manifest-changed";
+  | "manifest-changed"
+  | "tool-run";
 
 export interface EpisodeRef {
   channel: string;
