@@ -33,6 +33,8 @@ export declare function levelsUnder(root: string, ref: ResearchRef): ResearchLev
 
 export declare function researchSources(root: string, ref: ResearchRef): ResearchSources;
 export declare function researchReferences(root: string, ref: ResearchRef): ResearchReferences;
+/** Every reference picture recorded in a project, at whatever level. */
+export declare function projectReferences(root: string, project: string): { at: Level; path: string; revision: string; reference: ReferencePicture }[];
 
 /** What a text cites, in order, in Pandoc's notation. A bare `@id` counts only when `known` says it is a source's. */
 export declare function readCitations(text: string, known?: (id: string) => boolean): Omit<Citation, "there" | "title">[];

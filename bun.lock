@@ -348,6 +348,7 @@
         "@av/jobs": "workspace:*",
         "@av/machines": "workspace:*",
         "@av/media-index": "workspace:*",
+        "@av/reference-stills": "workspace:*",
         "@av/remotion-composer": "workspace:*",
         "@av/render-worker": "workspace:*",
         "@av/strudel": "workspace:*",

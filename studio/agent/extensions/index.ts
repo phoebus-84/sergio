@@ -27,6 +27,7 @@ import { registerRentedRenderTools } from "../src/rented-render-tools.js";
 import { registerArchiveTools } from "../src/archive-tools.js";
 import { registerMapillaryTools } from "../src/mapillary-tools.js";
 import { registerSourceTools } from "../src/source-tools.js";
+import { registerResearchTools } from "../src/research-tools.js";
 import { refusingReferences } from "../src/reference-door.js";
 import { registerAudioTools } from "../src/audio-tools.js";
 import { registerMusicTools } from "../src/music-tools.js";
@@ -353,6 +354,7 @@ export default function (api: ExtensionAPI): void {
   registerArchiveTools(studio);
   registerMapillaryTools(studio);
   registerSourceTools(studio);
+  registerResearchTools(studio);
   registerAudioTools(studio);
   registerMusicTools(studio);
   registerComfyUiWorkflowTools(studio);

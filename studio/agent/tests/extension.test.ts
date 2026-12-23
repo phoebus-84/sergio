@@ -133,7 +133,7 @@ describe("extensions/index.ts — tool registration", () => {
     // The tools written here, by hand; an integration's come from its description (ADR-0074).
     const integrationTools = INTEGRATIONS.flatMap((integration) => integration.tools.map((tool) => tool.name));
     expect(integrationTools).toContain("pva_render_graphics");
-    expect(mockPi.tools.length).toBe(124 + integrationTools.length);
+    expect(mockPi.tools.length).toBe(130 + integrationTools.length);
     const names = mockPi.tools.map((t) => t.name).sort();
     expect(names).toEqual([...integrationTools, ...[
       "pva_align_take",
@@ -152,6 +152,12 @@ describe("extensions/index.ts — tool registration", () => {
       "pva_check_cut",
       "pva_check_episode",
       "pva_check_provenance",
+      "pva_add_research_source",
+      "pva_research_sources",
+      "pva_citations",
+      "pva_search_reference_pictures",
+      "pva_save_reference_picture",
+      "pva_reference_pictures",
       "pva_check_staleness",
       "pva_claim_stage",
       "pva_clean_voice",

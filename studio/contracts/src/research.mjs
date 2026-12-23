@@ -201,6 +201,12 @@ export function researchReferences(root, ref) {
   };
 }
 
+/** Every reference picture recorded in a project, at whatever level: ReferenceFound without what is asked of the disk. */
+export function projectReferences(root, project) {
+  return levelsUnder(root, { channel: project }).flatMap((level) => recordsIn(level, REFERENCES_DIR, REFERENCE_SUFFIX, "ReferencePicture").found)
+    .map(({ at, path, revision, record }) => ({ at, path, revision, reference: record }));
+}
+
 // ── Citations ───────────────────────────────────────────────────────────────
 
 /** Texts that can cite: Markdown, plain text and screenplays, where a citation in a note (`[[@id]]`) is not printed. */
@@ -408,15 +414,9 @@ export function referenceLook(root, project) {
   const files = new Map();
   const load = () => {
     bySize = new Map();
-    let levels = [];
-    try {
-      levels = project === undefined ? [] : levelsUnder(root, { channel: project });
-    } catch { /* a project that cannot be read has no record */ }
-    for (const level of levels) {
-      for (const { record } of recordsIn(level, REFERENCES_DIR, REFERENCE_SUFFIX, "ReferencePicture").found) {
-        if (record.use !== "reference-only") continue;
-        bySize.set(record.file.bytes, [...(bySize.get(record.file.bytes) ?? []), record]);
-      }
+    for (const { reference } of project === undefined ? [] : projectReferences(root, project)) {
+      if (reference.use !== "reference-only") continue;
+      bySize.set(reference.file.bytes, [...(bySize.get(reference.file.bytes) ?? []), reference]);
     }
   };
   /** The records of a folder of references, wherever it is: a picture edited since, or of another project, is named there still. */
