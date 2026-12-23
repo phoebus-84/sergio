@@ -359,6 +359,24 @@ interface ToolBase {
    * would refuse. Omitted, the studio answers that the cost is not known.
    */
   price?(params: any): PriceRequest | null;
+  /**
+   * Said by a tool that holds its process while it works: it computes for
+   * seconds, or waits for a program (`execFileSync`), and nothing else of the
+   * process runs meanwhile. A host that must go on answering runs it in a
+   * process of its own, whose environment has what every program needs, the
+   * integration's declared keys, and the settings named in `env`.
+   */
+  apart?: ApartTool;
+}
+
+/** What a tool says that holds its process while it works. */
+export interface ApartTool {
+  /** What holds it. */
+  why: string;
+  /** The settings it, or a program it starts, reads in its environment, by name. Never a key: those are the integration's `keys`. */
+  env?: readonly string[];
+  /** The most memory its own objects may take, in MiB. */
+  memoryMb?: number;
 }
 
 /**
@@ -441,6 +459,7 @@ export function checkIntegration(value: unknown): string[] {
     }
     if (typeof tool.execute !== "function") problems.push(`${at}: execute must be a function`);
     if (tool.price !== undefined && typeof tool.price !== "function") problems.push(`${at}: price must be a function`);
+    if (tool.apart !== undefined && !(isObject(tool.apart) && isText(tool.apart.why))) problems.push(`${at}: apart must say why the tool holds its process`);
     if (tool.unit !== undefined && tool.unit !== false && !UNIT_KINDS.includes(tool.unit as UnitKind)) problems.push(`${at}: unit must be true, "budgeted" or false`);
   });
   return problems;
