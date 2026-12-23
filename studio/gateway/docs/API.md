@@ -705,8 +705,8 @@ episode's `file/*` before #211; the answer carries the new revision in
 `X-Content-Revision`; and a file of an episode or of a film's unit is said
 once on the event stream, `workspace` `artifact-written`, whichever route
 wrote it (a channel's or a series' file only by the watcher's
-`file-changed`). A temporary file left by a crash is neither cleaned nor
-said.
+`file-changed`). A temporary file left by a crash is not said, and is removed
+by the next change of the same file (ADR-0084).
 
 A create, a restore and a delete resolve the path as a write does, and are
 refused `403 FORBIDDEN` where it leads out of the level. A create of a file
@@ -730,7 +730,10 @@ The lock holds across the processes of the machine (ADR-0084): it is also a
 file in the library's `.locks/`, by the means of the spend ledger's. A change
 waits for one another process holds, and is answered `409 FILE_BUSY`,
 `retryable`, with nothing changed, when it does not come free in 35 seconds;
-a lock left by a process that died lapses in 30.
+a lock left by a process that died lapses in 30. A change whose own lock was
+lost while it was made (the process was stopped, or the clock jumped) is
+answered the same. Of an upload's files, those written before it are named in
+`details.written`, and stay.
 
 The records only the engine writes are refused to every route here that
 changes something, `403 ENGINE_RECORD` with `details: { path, record }`
@@ -1336,7 +1339,7 @@ Uploads are multipart and capped on their own.
 | `VALIDATION` | 400 | Request body/param validation failure |
 | `BAD_REQUEST` | 400 | Invalid request (e.g. path outside library roots, a body that is not JSON; a film's shot named without its scene, with `details.reason: "SHOT_OUTSIDE_SCENE"`); also any other 4xx a refusal carries, with that status |
 | `CONFLICT` | 409 | A write or a restore of a file over a state the caller did not read, with `details.path`, `details.expectedRevision` and `details.currentRevision`; also a create or a move onto a path that is taken, and a folder not empty, without `details`; and a stage's approval or rejection whose `reviewOf` no longer names what is there (#215), with `details.stageId`, `details.reviewOf`, `details.currentReviewOf` and `details.attemptNumber` |
-| `FILE_BUSY` | 409 | A change of a file, or of a folder, another process is changing, which did not come free; `retryable`, and nothing changed; `details.path` when a file's own route refuses |
+| `FILE_BUSY` | 409 | A change of a file, or of a folder, another process is changing, which did not come free, or was taken while it was changed; `retryable`, and nothing changed but the files `details.written` names (an upload); `details.path` when a file's own route refuses |
 | `ENGINE_RECORD` | 403 | A route of a level's files asked to change a record only the engine writes (a unit's journal, its session record, a signed review or reference, a reference's snapshot or the render it names, a `.revisions` store), with `details.path` and `details.record`; nothing changed |
 | `FORBIDDEN` | 403 | A path the library mount will not serve (e.g. one with `..`); a library address whose signature does not open it, with `details.reason` (`SIGNATURE_INVALID`, `SIGNATURE_EXPIRED`, `SIGNATURE_TOO_LONG`); any request under a `Host` the gateway is not configured for, `details.reason: "UNKNOWN_HOST"` |
 | `PAYLOAD_TOO_LARGE` | 413 | A body over the route's limit, with that limit in bytes in `details.limit`; or an upload over the multipart caps, with the plugin's message and no `details.limit`; or a text read through `file/*` over the most it sends whole, with `details.size` and `details.limit` |

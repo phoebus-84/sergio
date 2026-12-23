@@ -98,7 +98,14 @@ that holds across processes, for the gateway and for whoever else changes a
 unit's files. 0.14.0 adds, on a `file-changed` event, `fromNothing` and the
 `correlationId` of the step it is part of; the `DeleteFile` undo; and `undo`
 to `UnitJournal`, required as the engine always answers it. A client that
-reads `undo` meets a third `kind`, `delete`, whose request has no body.
+reads `undo` meets a third `kind`, `delete`, whose request has no body. It
+also adds `locks` to `EngineRecord`: a unit's `.locks/`.
+
+**0.14.0 breaks `UnitJournal` both ways:** its schema rejects the answer of an
+engine at v0.8.0 (no `undo`), and v0.8.0's schema rejects this one's (a
+property it does not know); a v0.8.0 reader also counts every line that says
+`fromNothing` as malformed. A client pinned to an older contracts version must
+move to the engine's, together with the engine.
 
 A channel or a series made through the gateway (#299, `POST /api/channels`,
 `POST /api/channels/:channel/series`, contracts 0.13.0, which adds
