@@ -1,10 +1,24 @@
 // An episode's own record (ADR-0098): what its files hold, changed together or
 // not at all. What the gateway's routes make of it is held there.
 
-import { afterEach, describe, expect, it } from "vitest";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+
+/** The rename, counted from 1, that the system fails; 0 for none. By a fault and not by permissions, which root has. */
+const fault = vi.hoisted(() => ({ at: 0 }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    renameSync: (...args: Parameters<typeof actual.renameSync>) => {
+      if (fault.at > 0 && (fault.at -= 1) === 0) throw Object.assign(new Error("EIO: i/o error, rename"), { code: "EIO" });
+      return actual.renameSync(...args);
+    },
+  };
+});
+
 import { changeEpisodeManifest, newEpisodeLayout, readEpisodeManifest } from "../src/index.js";
 
 const REF = { channel: "harbour", series: "tides", episode: "spring" };
@@ -42,18 +56,24 @@ describe("an episode's record", () => {
     expect(keys).toEqual([]);
   });
 
-  it.skipIf(process.getuid?.() === 0)("is left as it was when one of its files cannot be written", async () => {
-    const { root, dir } = library();
-    const before = readFileSync(join(dir, "episode.json"), "utf-8");
-    chmodSync(join(dir, ".workspace"), 0o500);
-    try {
-      await expect(changeEpisodeManifest(root, REF, { title: "Neap" })).rejects.toThrow();
-    } finally {
-      chmodSync(join(dir, ".workspace"), 0o700);
-    }
-    expect(readFileSync(join(dir, "episode.json"), "utf-8")).toBe(before);
-    expect(readdirSync(dir).filter((name) => name.includes("sergio-"))).toEqual([]);
-  });
+  for (const nth of [1, 2, 3]) {
+    it(`is left as it was when the rename of file ${nth} of 3 fails`, async () => {
+      const { root, dir } = library();
+      const names = ["episode.json", "episode.yaml", join(".workspace", "metadata.json")];
+      const held = () => names.map((name) => readFileSync(join(dir, name), "utf-8"));
+      const before = held();
+      fault.at = nth;
+      await expect(changeEpisodeManifest(root, REF, { title: "Neap" })).rejects.toThrow("EIO");
+      expect(fault.at).toBe(0);
+      expect(held()).toEqual(before);
+      for (const at of [dir, join(dir, ".workspace")]) expect(readdirSync(at).filter((name) => name.includes("sergio-"))).toEqual([]);
+      // And one that was not there is not there after.
+      rmSync(join(dir, "episode.json"));
+      fault.at = nth;
+      await expect(changeEpisodeManifest(root, REF, { title: "Neap" })).rejects.toThrow("EIO");
+      expect(readdirSync(dir)).not.toContain("episode.json");
+    });
+  }
 
   it("leaves a folder where a file of it goes, says it, and changes the others", async () => {
     const { root, dir } = library();

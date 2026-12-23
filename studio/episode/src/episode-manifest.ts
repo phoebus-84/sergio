@@ -18,13 +18,13 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { parseDocument } from "yaml";
+import { isMap, parseDocument } from "yaml";
 import { WORKSPACE_DIR, episodePath } from "@studio/contracts/src/layout.mjs";
 import { realPlaceWithin } from "@studio/contracts/src/path-guard.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { temporaryFor } from "@studio/contracts/src/write-temporary.mjs";
-import { episodeJson, episodeMetadata, episodeYaml } from "./new-episode.js";
+import { episodeYaml } from "./new-episode.js";
 
 export interface EpisodeRef {
   channel: string;
@@ -170,46 +170,54 @@ const text = (value: Mapping): string => `${JSON.stringify(value, null, 2)}\n`;
 
 /**
  * episode.yaml with its title set, its comments and its other fields kept; or
- * null when it cannot be: a file that does not parse, but for the title line
- * as an earlier version wrote it, bare, which is what kept it from parsing.
+ * null when it cannot be. A bare title, as an earlier version wrote it, may be
+ * what keeps the file from being read (a colon, an alias of nothing: `*all`):
+ * its line is written again, quoted.
  */
 function yamlTitled(source: string, title: string): string | null {
   const document = parseDocument(source);
-  if (document.errors.length === 0 && mapping(document.toJS())) {
-    document.set("title", title);
-    return document.toString();
+  if (document.errors.length === 0 && isMap(document.contents)) {
+    try {
+      document.set("title", title);
+      return document.toString();
+    } catch { /* what the title was is named elsewhere in the file: see below */ }
   }
-  const mended = source.replace(/^title: .*$/m, () => `title: ${JSON.stringify(title)}`);
+  const mended = source.replace(/^title:.*$/m, () => `title: ${JSON.stringify(title)}`);
   const again = parseDocument(mended);
-  return again.errors.length === 0 && mapping(again.toJS())?.title === title ? mended : null;
+  if (again.errors.length > 0) return null;
+  try {
+    return mapping(again.toJS())?.title === title ? mended : null;
+  } catch {
+    return null;
+  }
 }
 
-/** What each file is to hold; a file that is as it should be, or that cannot be brought in step, is not among them. */
+/**
+ * What each file is to hold. Only what was asked is written: a file that is
+ * not there is made when it has some of that to say, and says no more; one
+ * that is as it should be, or that cannot be brought in step, is not among them.
+ */
 function nextFiles(ref: EpisodeRef, files: Files, set: EpisodeManifestSet): Map<RecordFile, string> {
   const now = new Date().toISOString();
-  const manifest = files["episode.json"].value;
-  const title = set.title ?? unitTitle(manifest) ?? unitTitle(files[".workspace/metadata.json"].value) ?? unitTitle(files["episode.yaml"].value) ?? ref.episode;
-  const description = set.description ?? said(manifest?.description) ?? said(files[".workspace/metadata.json"].value?.description) ?? "";
-  const record = { channel: ref.channel, series: ref.series, slug: ref.episode, title, description };
   const next = new Map<RecordFile, string>();
+  const differs = (value: Mapping) => Object.entries(set).some(([key, each]) => value[key] !== each);
 
-  if (!manifest) next.set("episode.json", episodeJson(record));
-  else if (Object.entries(set).some(([key, value]) => manifest[key] !== value)) next.set("episode.json", text({ ...manifest, ...set }));
+  const manifest = files["episode.json"].value;
+  if (!manifest) next.set("episode.json", text({ version: 1, channel: ref.channel, series: ref.series, slug: ref.episode, ...set }));
+  else if (differs(manifest)) next.set("episode.json", text({ ...manifest, ...set }));
 
   const metadata = files[".workspace/metadata.json"];
   if (metadata.value) {
-    if (Object.entries(set).some(([key, value]) => metadata.value![key] !== value)) {
-      next.set(".workspace/metadata.json", text({ ...metadata.value, ...set, updatedAt: now }));
-    }
-  } else if (metadata.why === undefined) next.set(".workspace/metadata.json", episodeMetadata(record, now));
+    if (differs(metadata.value)) next.set(".workspace/metadata.json", text({ ...metadata.value, ...set, updatedAt: now }));
+  } else if (metadata.why === undefined) next.set(".workspace/metadata.json", text({ ...set, createdAt: now, updatedAt: now }));
 
   const identity = files["episode.yaml"];
-  if (identity.bytes) {
-    if (set.title !== undefined && identity.value?.title !== set.title) {
+  if (set.title !== undefined && identity.value?.title !== set.title) {
+    if (identity.bytes) {
       const titled = yamlTitled(identity.bytes.toString("utf-8"), set.title);
       if (titled !== null) next.set("episode.yaml", titled);
-    }
-  } else if (identity.why === undefined) next.set("episode.yaml", episodeYaml(record, now));
+    } else if (identity.why === undefined) next.set("episode.yaml", episodeYaml({ slug: ref.episode, title: set.title }, now));
+  }
   return next;
 }
 
@@ -246,7 +254,7 @@ function writeAll(dir: string, files: Files, next: Map<RecordFile, string>): voi
  * Change what an episode is called or what it is about, in every file that
  * says so. With `expectedHash`, only when the record is in that state still,
  * else `revision-conflict` and nothing written. A file of it that is missing
- * is made; an episode.json that does not parse is left as it is and refused
+ * is made when it has some of what was asked to say; an episode.json that does not parse is left as it is and refused
  * (`bad-manifest`), and an episode.yaml or a metadata.json that does not is
  * left and said in the answer's problems. `keys`: what changed of the
  * record; `written`: whether a file was, if only to bring it in step.
