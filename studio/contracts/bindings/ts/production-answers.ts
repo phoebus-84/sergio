@@ -38,6 +38,25 @@ export interface TakeSummary {
   drift?: TakeDriftEntry[];
 }
 
+export interface StageReview {
+  /** `unreviewed`: nobody asked and nobody decided. `changed`: the files are no longer the ones the decision was made on. `invalid`: the decision on record does not hold for another reason. `unverifiable`: the reader holds no operator key. */
+  state: "unreviewed" | "requested" | "approved" | "rejected" | "changed" | "invalid" | "unverifiable";
+  /** What a decision made now is about, sent back with it; its attempt is 0 when no claim made the files. Absent when a file cannot be read. */
+  reviewOf?: ReviewOf;
+  /** The files a decision is about, each with its revision as the file routes answer it: how a client knows that what it shows is what `reviewOf` names. */
+  files: {
+    path: string;
+    revision: string;
+  }[];
+  /** The last decision on record, whether or not it holds. */
+  decision?: "approved" | "rejected";
+  at?: string;
+  origin?: "human" | "agent" | "policy";
+  note?: string;
+  /** Why it is `changed`, `invalid` or `unverifiable`, a sentence to show. */
+  reason?: string;
+}
+
 export interface StageStatusReport {
   stageId: string;
   name: string;
@@ -55,6 +74,7 @@ export interface StageStatusReport {
     /** The open claim's id, in the operator's status only (#216): what completes the claim or gives it back. Never in the agent's. */
     leaseId?: string;
   };
+  /** Whether what the stage is built on is done and accepted. On a stage that follows the unit's files, false beside `completed` does not hold it: its files are there, and the spec under it is not accepted (ADR-0099). */
   dependenciesMet: boolean;
   state: StageState;
   /** Why the stage is in its state, a sentence to show; absent when there is nothing to say. */
@@ -65,6 +85,8 @@ export interface StageStatusReport {
   claimKind?: ClaimKind;
   /** What a review of the stage is about now (#215), on a stage in `awaiting_review` whose take's files can all be read; absent otherwise. */
   reviewOf?: ReviewOf;
+  /** Where the review of a stage that follows the unit's files stands (an episode's spec, ADR-0099); absent on every other stage, whose review `state` says. */
+  review?: StageReview;
   dependsOn: string[];
   /** On a stale stage: the stages that depend on it directly, each refused `stale-upstream` until it has run again (#169). Absent otherwise. */
   holds?: string[];

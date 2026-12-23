@@ -307,6 +307,8 @@ describe.skipIf(!hasFfmpeg)("producing a film", () => {
     expect(again.added).toBe(false);
     expect(readFootage(root, "tide")).toHaveLength(1);
     annotateFootage(root, "tide", first.clip.id, { notes: "second take, clean", tags: ["sea", "good"] });
+    // What the ingest found is not said of a clip, by whoever calls: the route, and the agent's `pva_footage`.
+    expect(() => annotateFootage(root, "tide", first.clip.id, { notes: "x", path: "footage/other.mp4" } as never)).toThrow(/path is not said of a clip/);
     expect(searchFootage(root, "tide", "good clean").map((c) => c.id)).toEqual([first.clip.id]);
     expect(searchFootage(root, "tide", "good", { kind: "audio" })).toEqual([]);
     await expect(ingestFootage(root, "tide", "relative.mov")).rejects.toThrow(/full path/);

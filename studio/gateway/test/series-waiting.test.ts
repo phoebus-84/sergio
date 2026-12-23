@@ -56,8 +56,15 @@ async function studio(attended: boolean, options: { review?: string; paid?: bool
     writeFileSync(join(dir, "artifacts", `${stage}.md`), `# ${stage} ${made += 1}\n`);
     return (await act(stage, "complete", { outputs: [`artifacts/${stage}.md`], ...end, leaseId: outcome.leaseId }, by)).outcome;
   };
-  const approved = async (stage: string) => { await run(stage); await act(stage, "approve"); };
-  const redone = async (stage: string) => { await act(stage, "reject", { note: "again" }); await approved(stage); };
+  /** What a person is shown to decide on: a decision without it is refused (ADR-0099). */
+  const shown = async (stage: string) => ({ reviewOf: (await ask("GET", `${SERIES}/episodes/one/status`, "operator")).data.stages.find((each: StageStatusReport) => each.stageId === stage).reviewOf as string });
+  const approved = async (stage: string) => { await run(stage); await act(stage, "approve", await shown(stage)); };
+  const redone = async (stage: string) => {
+    // One that is accepted already has no reviewOf in its status: the takes give it.
+    const { reviewOf } = (await ask("GET", `${SERIES}/episodes/one/takes`, "operator")).stages.find((each: { stageId: string }) => each.stageId === stage);
+    await act(stage, "reject", { note: "again", reviewOf });
+    await approved(stage);
+  };
   return { root, series, dir, ask, act, run, approved, redone };
 }
 type Studio = Awaited<ReturnType<typeof studio>>;

@@ -35,6 +35,8 @@ const SESSION = "a whole unit, `<channel>/<series>/<episode>`: its parts are hel
 export const FREE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "POST /api/films/:film/footage": { "$.scene": SHOT_FOR, "$.shot": SHOT_FOR },
   "PATCH /api/films/:film/footage/:clip": { "$.scene": SHOT_FOR, "$.shot": SHOT_FOR },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/footage": { "$.scene": SHOT_FOR, "$.shot": SHOT_FOR },
+  "PATCH /api/channels/:channel/series/:series/episodes/:episode/footage/:clip": { "$.scene": SHOT_FOR, "$.shot": SHOT_FOR },
   "PUT /api/films/:film/units/:scene/:shot/cut": { "$.cut": CUT, "$.ops": CUT },
   "PUT /api/films/:film/units/:scene/:shot/manifest": { "$.set": "a manifest's fields, `metadata` among them, written as its text" },
   "PUT /api/style/:project/:series/params/:param": { "$.doc": "a style's values, by names of its own" },

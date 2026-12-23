@@ -8,6 +8,7 @@
 // ---------------------------------------------------------------------------
 
 import { isSpecDriven, SERIES_STAGES, seriesStageEvidence } from "@studio/episode";
+import { EPISODE_SPEC_PATH } from "@studio/contracts/src/layout.mjs";
 import type { StageEvidence } from "@studio/runtime";
 
 export function createStudioStageEvidence(): StageEvidence {
@@ -18,5 +19,8 @@ export function createStudioStageEvidence(): StageEvidence {
       isSpecDriven(episodeDir) && stageIds.every((id) => (SERIES_STAGES as readonly string[]).includes(id)),
     stages: async ({ ref, episodeDir, operatorKey }) =>
       seriesStageEvidence(episodeDir, { episodeRef: ref, key: operatorKey }) ?? {},
+    // The spec is decided on as any stage is (ADR-0099). The sheet has a
+    // review of its own, which the render asks for (avg-3th.2).
+    reviewed: (stageId) => (stageId === "spec" ? [EPISODE_SPEC_PATH] : null),
   };
 }

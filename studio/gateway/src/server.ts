@@ -22,6 +22,8 @@ import { MediaMeasures } from "./workspace/media-measures.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerBudgetRoutes } from "./routes/budget.js";
 import { registerFilmRoutes } from "./routes/films.js";
+import { registerFootageRoutes } from "./routes/footage.js";
+import { registerSourceRoutes } from "./routes/sources.js";
 import { registerStyleRoutes } from "./routes/styles.js";
 import { registerLibraryCreationRoutes } from "./routes/library-units.js";
 import { registerSeriesRoutes } from "./routes/series.js";
@@ -497,8 +499,12 @@ export async function createGateway(
   // The sources and the reference pictures a level sees (ADR-0095).
   registerResearchRoutes(app, { root: libraryRoot });
 
-  // Films: the tree, the footage, the cuts and their renders (ADR-0050).
+  // Films: the tree, the cuts and their renders (ADR-0050).
   registerFilmRoutes(app, { root: libraryRoot, bus: events.bus });
+  // The footage log of a film, and of a series' episode (ADR-0099).
+  registerFootageRoutes(app, { root: libraryRoot });
+  // A channel's sources, and a unit's pins on them (ADR-0035, ADR-0099).
+  registerSourceRoutes(app, { root: libraryRoot, operatorKey, bus: events.bus });
   // A channel and a series made with a name and a title, as the agent makes them (#299).
   registerLibraryCreationRoutes(app, { root: libraryRoot, bus: events.bus });
   // An episode made, its own record, and what a series says of its episodes (ADR-0098).

@@ -1707,7 +1707,8 @@ running it: see "The operator key" below.
 `reviewOf` that `vpr status --json` or `vpr takes --json` shows for the stage.
 If the stage's take, or its files, changed since, nothing is recorded and the
 answer is `blocked` with `reasonCode: "changed"` and the `reviewOf` of what is
-there now. Without it the decision is recorded as made without it.
+there now. Without it the decision is recorded as made without it; the gateway's
+routes require it of the operator (ADR-0099).
 
 ### Takes
 

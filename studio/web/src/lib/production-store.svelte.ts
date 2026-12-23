@@ -193,8 +193,10 @@ function describeOutcome(outcome: StageOutcomeView): string {
  */
 export function actionsFor(state: string, source: "journal" | "files" = "journal"): Array<"run" | "approve" | "reject"> {
   // A series episode's stages follow its files (avg-qwc): Pi's tools make
-  // them and the operator approves its sheet in the Storyboard. Run, approve
-  // and reject go through the journal, which would refuse every one.
+  // them and the operator approves its sheet in the Storyboard. Its spec can
+  // be approved or sent back by the same routes as any stage (ADR-0099), and
+  // this page does not offer it yet: a button for it sends the stage's
+  // `review.reviewOf`, not `reviewOf`. The other stages are not decided on.
   if (source === "files") return [];
   switch (state) {
     // Runnable now; completed and failed are reruns, which the service
@@ -290,12 +292,32 @@ class ProductionStore {
           typeof p === "string" ? p : ((p as { label?: string }).label ?? ""),
         ),
       }));
+      await this.#fillReviewOf();
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
       this.stages = [];
     } finally {
       this.loading = false;
     }
+  }
+
+  /**
+   * What a decision is about, for a stage that waits for one and whose status
+   * does not say it: one completed before its files' digests were recorded.
+   * The takes' listing hashes them and does. The gateway takes no decision of
+   * the operator's without it (ADR-0099), so it is read when the stage is
+   * shown, not when the button is pressed. Without the takes the stage is
+   * shown all the same, and the gateway says what a decision lacks.
+   */
+  async #fillReviewOf(): Promise<void> {
+    if (this.source !== "journal" || !this.stages.some((s) => s.state === "awaiting_review" && !s.reviewOf)) return;
+    try {
+      const takes = await getGatewayClient().fetchJSON<{ ok: boolean; stages?: { stageId: string; reviewOf?: string }[] }>(`${this.#base()}/takes`);
+      this.stages = this.stages.map((s) => {
+        const reviewOf = s.state === "awaiting_review" && !s.reviewOf ? takes?.stages?.find((take) => take.stageId === s.stageId)?.reviewOf : undefined;
+        return reviewOf ? { ...s, reviewOf } : s;
+      });
+    } catch { /* the status is shown as it was read */ }
   }
 
   async #act(stageId: string | null, path: string, body: unknown = {}): Promise<void> {

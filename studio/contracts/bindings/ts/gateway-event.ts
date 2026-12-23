@@ -9,7 +9,7 @@ import type { StageState, RenderQuality } from "./library-answers.js";
 import type { Origin, JournalEvent } from "./journal-event.js";
 import type { ToolKind, ToolName, ToolRunId } from "./tool-runs.js";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr | TurnRecording;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | ReviewInvalidated | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | PinChanged | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr | TurnRecording;
 
 export type EventId = string;
 
@@ -127,6 +127,19 @@ export interface ReviewAnsweredData {
   origin: "human" | "agent" | "policy";
   /** What the answer says; a rejection's reason. Absent when it says nothing. */
   note?: string;
+  /** The unit's last position alone, as a stage's event carries it. */
+  episode: string;
+}
+
+export interface ReviewInvalidatedData {
+  unit: UnitKey;
+  stageId: string;
+  /** `changed`: the files are no longer the ones the decision was made on; `invalid`: it does not hold for another reason. As the status's `review.state`. */
+  code: "changed" | "invalid";
+  decision?: "approved" | "rejected";
+  /** When it was made. */
+  at?: Timestamp;
+  reason: string;
   /** The unit's last position alone, as a stage's event carries it. */
   episode: string;
 }
@@ -271,6 +284,19 @@ export interface StyleRenewedData {
   unit: string;
   /** The style's target, as a person names it. */
   style: string;
+}
+
+export interface PinChangedData {
+  unit: UnitKey;
+  /** The pin's id. */
+  pin: string;
+  change: "made" | "renewed" | "removed";
+  /** The stages marked stale for it, until they run again; none for a pin just made. */
+  affected: string[];
+  /** Who asked, by the credential of the request. */
+  by: "human" | "agent";
+  /** The unit's last position alone, as a stage's event carries it. */
+  episode: string;
 }
 
 export interface ThreadCreatedData {
@@ -592,6 +618,17 @@ export interface ReviewAnswered {
   episodeSlug: string;
 }
 
+export interface ReviewInvalidated {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "review.invalidated";
+  timestamp: Timestamp;
+  data: ReviewInvalidatedData;
+  /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
+  episodeSlug: string;
+}
+
 export interface JournalAppended {
   schema: "gateway-event/v1alpha1";
   id: EventId;
@@ -732,6 +769,17 @@ export interface StyleRenewed {
   timestamp: Timestamp;
   data: StyleRenewedData;
   /** As data.unit. */
+  episodeSlug: string;
+}
+
+export interface PinChanged {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "pin.changed";
+  timestamp: Timestamp;
+  data: PinChangedData;
+  /** The unit's last position alone, as a stage's event carries it; data.unit is the key. */
   episodeSlug: string;
 }
 

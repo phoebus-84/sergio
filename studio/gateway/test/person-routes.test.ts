@@ -171,6 +171,15 @@ const CASES: Record<string, Case> = {
     first: async (s) => { await CASES["POST /api/films/:film/footage"]!.first!(s); await s.ask("person", "POST", "/api/films/tide/footage", { files: [join(s.root, "take.mp4")] }); },
     ask: (s, by) => s.ask(by, "PATCH", `/api/films/tide/footage/${readFootage(s.root, "tide")[0]!.id}`, { notes: "the good one" }),
   },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/footage": {
+    unit: EPISODE, needs: hasFfmpeg, first: (s) => CASES["POST /api/films/:film/footage"]!.first!(s),
+    ask: (s, by) => s.ask(by, "POST", `${CHANNELS}/footage`, { files: [join(s.root, "take.mp4")] }),
+  },
+  "PATCH /api/channels/:channel/series/:series/episodes/:episode/footage/:clip": {
+    unit: EPISODE, needs: hasFfmpeg,
+    first: async (s) => { await CASES["POST /api/films/:film/footage"]!.first!(s); await s.ask("person", "POST", `${CHANNELS}/footage`, { files: [join(s.root, "take.mp4")] }); },
+    ask: (s, by) => s.ask(by, "PATCH", `${CHANNELS}/footage/${readFootage(s.root, EPISODE)[0]!.id}`, { notes: "the good one" }),
+  },
   "POST /api/style/:project/:series": { unit: FILM, first: styled, ask: (s, by) => s.ask(by, "POST", "/api/style/tide/_", { style: listStyles(s.root, {}).find((each) => each.levels.includes("film"))!.id, replace: true, note: "again" }) },
   "PUT /api/style/:project/:series/params/:param": {
     unit: FILM, first: styled,
@@ -293,6 +302,9 @@ const claimed = async (s: Studio) => {
   const claim = await s.ask("person", "POST", `${FILM_STAGES}/stages/development/claim`, {}) as { outcome: { leaseId: string } };
   lease = claim.outcome.leaseId;
 };
+/** What a person is shown to decide on (#215). */
+const shown = async (s: Studio) =>
+  (await s.ask("person", "GET", `${FILM_STAGES}/status`) as { data: { stages: { stageId: string; reviewOf?: string }[] } }).data.stages.find(({ stageId }) => stageId === "development")!.reviewOf;
 const completed = async (s: Studio) => {
   await claimed(s);
   const done = await s.ask("person", "POST", `${FILM_STAGES}/stages/development/complete`, { outputs: ["artifacts/treatment.md"], leaseId: lease }) as { outcome: { status: string } };
@@ -325,8 +337,8 @@ const QUIET: Record<string, Quiet> = {
   "POST /api/channels/:channel/series/:series/episodes/:episode/init": { ask: (s) => s.ask("person", "POST", `${CHANNELS}/init`, {}).catch(() => undefined) },
   "POST /api/channels/:channel/series/:series/episodes/:episode/rerun-plan": { unit: FILM, first: completed, ask: (s) => s.ask("person", "POST", `${FILM_STAGES}/rerun-plan`, { stageIds: ["development"] }) },
   "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/claim": { unit: FILM, first: pipelined, ask: (s) => s.ask("person", "POST", `${FILM_STAGES}/stages/development/claim`, {}) },
-  "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/approve": { unit: FILM, first: completed, ask: (s) => s.ask("person", "POST", `${FILM_STAGES}/stages/development/approve`, {}) },
-  "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/reject": { unit: FILM, first: completed, ask: (s) => s.ask("person", "POST", `${FILM_STAGES}/stages/development/reject`, { note: "again" }) },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/approve": { unit: FILM, first: completed, ask: async (s) => s.ask("person", "POST", `${FILM_STAGES}/stages/development/approve`, { reviewOf: await shown(s) }) },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/stages/:stage/reject": { unit: FILM, first: completed, ask: async (s) => s.ask("person", "POST", `${FILM_STAGES}/stages/development/reject`, { note: "again", reviewOf: await shown(s) }) },
   "POST /api/channels/:channel/series/:series/episodes/:episode/budget/reservations/:reserveId/release": {
     first: async (s) => {
       const held = await reserveSpend(s.episode, { episode: EPISODE, capability: "image.generate", provider: "fal", estimate: { currency: "USD", micros: 10 } });

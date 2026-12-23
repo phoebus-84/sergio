@@ -10,8 +10,9 @@
 // ---------------------------------------------------------------------------
 
 import { afterEach, describe, expect, it } from "vitest";
-import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { chmod, mkdtemp, mkdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { inventory, sourceState } from "@studio/contracts/src/source-pins.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ExecutionService } from "../../../src/execution/service.js";
@@ -297,5 +298,88 @@ describe("the style a unit reads (ADR-0054)", () => {
     expect(affected).toEqual(expect.arrayContaining(["upstream", "gated", "downstream"]));
     await runChain(svc);
     expect((await states(svc)).downstream!.state).toBe("completed");
+  });
+});
+
+describe("removing a pin (ADR-0099)", () => {
+  it("leaves the stages that read it stale until they run again, and says it was removed", async () => {
+    const { svc, source } = await setup();
+    await svc.addPin(REF, "review-chain", { id: "poesia", source: channelSource, usedBy: ["upstream"] });
+    await runChain(svc);
+    await writeFile(join(source, "takes.json"), '{"moved":true}');
+    const removed = await svc.removePin(REF, "review-chain", "poesia", "human", { by: { origin: "human" } });
+    expect(removed.ok && removed.value).toEqual({ ok: true, affected: ["upstream", "gated", "skilled", "attended", "downstream"] });
+    expect((await states(svc)).upstream).toEqual({ state: "stale", reason: '"upstream" is stale: source pin "poesia" was removed after it ran' });
+    await runChain(svc);
+    expect((await states(svc)).upstream!.state).toBe("completed");
+  });
+});
+
+describe("a source that changes while it is pinned (ADR-0099)", () => {
+  it("is not pinned: what was shown is asked again once its files are hashed", async () => {
+    const { svc, dir, source } = await setup();
+    const file = join(source, "original.mov");
+    await writeFile(file, "");
+    await truncate(file, 2 ** 29);
+    const expectedSource = (await sourceState(source)).hash;
+    // The first question is answered of the source as it was; the new file arrives while the large one is hashed.
+    const asked = svc.addPin(REF, "review-chain", { id: "poesia", source: channelSource, usedBy: ["upstream"], expectedSource, by: { origin: "human" } });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await writeFile(join(source, "arrived.txt"), "new");
+    const out = await asked;
+    expect(out.ok && !out.value.ok && out.value.refusal.code).toBe("source-changed");
+    expect(existsSync(join(dir, "source", "pins"))).toBe(false);
+  });
+});
+
+describe("a source of many files (ADR-0099)", () => {
+  it("is told and checked without holding the process much longer than parsing its pin takes", { timeout: 120_000 }, async () => {
+    const { svc, dir, source } = await setup();
+    for (let d = 0; d < 50; d++) {
+      mkdirSync(join(source, `d${d}`));
+      for (let i = 0; i < 1000; i++) writeFileSync(join(source, `d${d}`, `${i}.txt`), "x");
+    }
+    // Its hashes are not looked at, as nothing moves: made up, not to read fifty thousand files.
+    const pin = {
+      apiVersion: "studio.video/v1alpha1", kind: "SourcePin", id: "poesia", source: channelSource, usedBy: ["upstream"], pinnedAt: "2026-12-10T10:00:00.000Z",
+      files: await inventory(source, undefined, { hash: async () => `sha256:${"a".repeat(64)}` }),
+    };
+    const text = `${JSON.stringify(pin, null, 2)}\n`;
+    mkdirSync(join(dir, "source", "pins"), { recursive: true });
+    writeFileSync(join(dir, "source", "pins", "poesia.json"), text);
+    /**
+     * What this process has worked, in milliseconds. Not the clock: on a machine busy with something else a hold
+     * lasts for as long as the system leaves the process waiting, which is none of its doing.
+     */
+    const worked = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+    const BOUND = 2.5;
+    // The quiet measure, of this run: the pin parsed, which is one step whatever is done around it.
+    const quiet = Math.min(...[1, 2, 3, 4, 5].map(() => {
+      const from = worked();
+      JSON.parse(text);
+      return worked() - from;
+    }));
+    /** The most worked between two turns of the loop, the least of three runs. */
+    const held = async (work: () => Promise<unknown>) => {
+      const runs = [];
+      for (let n = 0; n < 3; n++) {
+        let last = worked();
+        let longest = 0;
+        const beat = setInterval(() => { const now = worked(); longest = Math.max(longest, now - last); last = now; }, 1);
+        await work();
+        longest = Math.max(longest, worked() - last);
+        clearInterval(beat);
+        runs.push(longest);
+      }
+      return Math.min(...runs);
+    };
+    const [report] = await svc.describePins(REF);
+    expect(report).toMatchObject({ id: "poesia", changed: [] });
+    const ratios = {
+      state: await held(() => sourceState(source)) / quiet,
+      describe: await held(() => svc.describePins(REF)) / quiet,
+      status: await held(() => svc.status(REF, "review-chain")) / quiet,
+    };
+    for (const [what, ratio] of Object.entries(ratios)) expect(ratio, what).toBeLessThan(BOUND);
   });
 });

@@ -462,6 +462,38 @@
       "produces": [
         "compose"
       ]
+    },
+    {
+      "stageId": "spec",
+      "name": "Episode Spec",
+      "status": "completed",
+      "attempts": 0,
+      "outputArtifacts": [],
+      "lease": {
+        "state": "none"
+      },
+      "dependenciesMet": true,
+      "state": "awaiting_review",
+      "stateReason": "\"spec\" changed since it was approved: it is to be read again",
+      "stateReasonCode": "review",
+      "review": {
+        "state": "changed",
+        "reviewOf": "0:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "files": [
+          {
+            "path": "episode-spec.json",
+            "revision": "cccccccccccccccc"
+          }
+        ],
+        "decision": "approved",
+        "at": "2026-12-10T10:01:00.000Z",
+        "origin": "human",
+        "reason": "changed since it was approved: it is to be read again"
+      },
+      "dependsOn": [],
+      "produces": [
+        "episode-spec.json"
+      ]
     }
   ],
   "StageOutcome": [

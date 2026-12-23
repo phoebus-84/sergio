@@ -363,7 +363,7 @@ async function cmdStatus(ctx: CliContext, args: string[]): Promise<number> {
   const operatorKey = credential.operatorKey;
   const pipeline = pipelineFor(ctx, args, parsed, pipelineName);
   if (typeof pipeline === "number") return pipeline;
-  // Only status reads a series episode's stages from its files: the bridge loads the composer, which nothing else here needs.
+  // Only status and a decision read a series episode's stages from its files: the bridge loads the composer, which nothing else here needs.
   const unloaded = await loadStageEvidence();
   if (unloaded && existsSync(join(episodePath(libraryFrom(args) || ".", parsed.channel, parsed.series, parsed.episode), "episode-spec.json"))) {
     ctx.logger.warn(`this episode's stages are read from its files, but the studio's reader could not be loaded (${unloaded}): showing the journal's`);
@@ -809,10 +809,15 @@ async function cmdReview(ctx: CliContext, args: string[], decision: "approved" |
     return EX_USAGE;
   }
 
-  const service = makeService(args, ttl.value, credential.operatorKey);
   const { pipeline: pipelineName } = extractPipeline(args);
   const pipeline = pipelineFor(ctx, args, parsed, pipelineName);
   if (typeof pipeline === "number") return pipeline;
+  // A spec-driven episode's stages are decided on as its files show them (ADR-0099); no other needs the reader, which loads the composer.
+  if (existsSync(join(episodePath(libraryFrom(args) || ".", parsed.channel, parsed.series, parsed.episode), "episode-spec.json"))) {
+    const unloaded = await loadStageEvidence();
+    if (unloaded) ctx.logger.warn(`this episode's stages are read from its files, but the studio's reader could not be loaded (${unloaded}): deciding on the journal's`);
+  }
+  const service = makeService(args, ttl.value, credential.operatorKey);
   const out = await service.review(parsed, pipeline, stageId, {
     decision, principal: credential.principal, note, ...(reviewOf !== undefined ? { reviewOf } : {}),
   });

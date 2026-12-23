@@ -11,45 +11,13 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { load as parseYaml } from "js-yaml";
 import { channelPath, sourcePath } from "@studio/contracts/src/layout.mjs";
+import { SOURCE_README, listSources } from "@studio/episode";
 import { writePlace } from "./trust-guards.js";
 
-export const SOURCE_README = "README.md";
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-export interface SourceInfo {
-  name: string;
-  title: string | null;
-  status: "draft" | "ready" | null;
-  procedure: string | null;
-  /** Why it cannot be used, when it cannot. */
-  problem?: string;
-}
-
-/** A source's README frontmatter: kind source, title, status draft|ready, the procedure that makes it. */
-export function readSource(libraryRoot: string, channel: string, name: string): SourceInfo {
-  const file = join(sourcePath(libraryRoot, channel, name), SOURCE_README);
-  if (!existsSync(file)) return { name, title: null, status: null, procedure: null, problem: `no ${SOURCE_README}: a source says what it holds and how to use it` };
-  const text = readFileSync(file, "utf-8");
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  let meta: Record<string, unknown> = {};
-  try {
-    meta = (front ? parseYaml(front[1]!) : {}) as Record<string, unknown> ?? {};
-  } catch {
-    return { name, title: null, status: null, procedure: null, problem: `${SOURCE_README}'s frontmatter is not YAML` };
-  }
-  const status = meta.status === "draft" || meta.status === "ready" ? meta.status : null;
-  return {
-    name,
-    title: typeof meta.title === "string" ? meta.title : null,
-    status,
-    procedure: typeof meta.procedure === "string" ? meta.procedure : null,
-    ...(status ? {} : { problem: `${SOURCE_README} has no status (draft or ready)` }),
-  };
-}
 
 /** A new source's README, to be filled by whoever makes it. */
 export function sourceReadme(options: { title: string; procedure?: string; description?: string }): string {
@@ -137,9 +105,7 @@ export function registerSourceTools(pi: ExtensionAPI): void {
     async execute(_id, params) {
       try {
         if (!SLUG.test(params.channel)) throw new Error(`"${params.channel}" is not a channel slug`);
-        const dir = join(channelPath(libraryRoot(), params.channel), "sources");
-        const names = existsSync(dir) ? readdirSync(dir).filter((n) => !n.startsWith(".") && statSync(join(dir, n)).isDirectory()).sort() : [];
-        const sources = names.map((n) => readSource(libraryRoot(), params.channel, n)).filter((s) => !params.status || s.status === params.status);
+        const sources = (await listSources(libraryRoot(), params.channel)).filter((s) => !params.status || s.status === params.status);
         const text = sources.length === 0 ? `${params.channel} has no sources${params.status ? ` (${params.status})` : ""}` : sources.map((s) =>
           `- ${s.name}: ${s.title ?? "(no title)"} — ${s.status ?? "no status"}${s.procedure ? `, made by ${s.procedure}` : ""}${s.problem ? ` ⚠️ ${s.problem}` : ""}`).join("\n");
         return { content: [{ type: "text" as const, text }], details: { sources } as unknown as Record<string, unknown> };

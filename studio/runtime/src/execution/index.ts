@@ -7,6 +7,7 @@ export type { StalenessSummary } from "./staleness-report.js";
 export type {
   EpisodeRef, DispatchContext, StageDispatcher, BudgetGuard, Reservation, ReviewGate, ReviewGateState, ReviewVerdict, ReviewContext,
   OutcomeStatus, StageOutcome, StageStatusReport, StageState, StageReasonCode, ClaimKind, EpisodeStatus,
-  ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict,
+  ExecutionError, ExecutionServiceOptions, Principal, ReviewInput, StageEvidence, StageEvidenceVerdict, StageReviewReport,
   TakeSummary, TakeDriftEntry, SelectInput, CandidateReport, StageTakesReport, EpisodeTakes, ClaimOptions,
 } from "./types.js";
+export type { PinActor, PinGuards, PinRefusal, PinReport } from "./pins.js";

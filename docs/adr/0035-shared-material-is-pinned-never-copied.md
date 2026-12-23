@@ -3,7 +3,9 @@
 ## Status
 
 Accepted. Contract: `SourcePin` (`studio.video/v1alpha1`) in `studio/contracts`;
-runtime check in `studio/runtime/src/execution/pins.ts`; `vpr pin`.
+runtime check in `studio/runtime/src/execution/pins.ts`; `vpr pin`. Extended by
+[ADR-0099](0099-an-episodes-spec-sources-and-footage-from-the-application.md): pins are
+made, renewed and removed through the gateway too.
 
 ## Context
 

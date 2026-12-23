@@ -1,0 +1,399 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://video.studio/schemas/v1alpha1/source-answers.schema.json",
+  "title": "A channel's sources and a unit's pins, over the gateway",
+  "description": "What the gateway answers about the sources of a channel and the pins a unit keeps on them (ADR-0035, ADR-0099), and the bodies those routes take. A pin's own document is source-pin.schema.json's `SourcePin`; what is refused is gateway-error.schema.json's `GatewayError`. These carry no `apiVersion` or `kind`.",
+  "$defs": {
+    "SourceState": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The state a source is in: one hash of every file's path, size and time of change, no file read. It moves when a file of it does; it says nothing of what the files hold, whose hashes a pin's inventory records."
+    },
+    "SourceListed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "title",
+        "status",
+        "procedure",
+        "hash",
+        "files",
+        "bytes"
+      ],
+      "description": "One source of a channel: material made once, `sources/<name>/`, as its README says it.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "oneOf": [
+            {
+              "enum": [
+                "draft",
+                "ready"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "procedure": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The channel skill that makes it."
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why it cannot be used as it is: no README, no status, files that cannot be read."
+        },
+        "hash": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SourceState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "ChannelSources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "sources"
+      ],
+      "description": "`GET /api/channels/:channel/sources`: the channel's sources, by name.",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SourceListed"
+          }
+        }
+      }
+    },
+    "PinChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "change"
+      ],
+      "description": "One file of the source that is not as it was pinned.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "change": {
+          "enum": [
+            "modified",
+            "added",
+            "removed"
+          ]
+        }
+      }
+    },
+    "UnitPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "hash",
+        "source",
+        "usedBy",
+        "pinnedAt",
+        "files",
+        "bytes",
+        "sourceHash",
+        "moved",
+        "changed"
+      ],
+      "description": "One pin of the unit, and its source as it is now. The inventory itself is the pin's file, `source/pins/<id>.json`.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hash": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "The SHA-256 of the pin's file: the state a change of the pin names (`expectedHash`)."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "oneOf": [
+            {
+              "$ref": "source-pin.schema.json#/$defs/SourceRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "What of the source is pinned; absent when all of it is."
+        },
+        "usedBy": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The stages that read it."
+        },
+        "pinnedAt": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many files were pinned."
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sourceHash": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/SourceState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "moved": {
+          "type": "boolean",
+          "description": "Whether the source changed since it was pinned: `changed` says how, and the stages that read it are stale until the pin is renewed and they run again."
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PinChange"
+          }
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why it cannot be held to its source: a pin that cannot be read, a source that is not there."
+        }
+      }
+    },
+    "UnitPins": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "pins"
+      ],
+      "description": "`GET {unit}/pins`: the unit's pins, by id.",
+      "properties": {
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UnitPin"
+          }
+        }
+      }
+    },
+    "PinMake": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "usedBy"
+      ],
+      "description": "The body of `PUT {unit}/pins/:pin`: a new pin on a source of the unit's own channel.",
+      "properties": {
+        "source": {
+          "oneOf": [
+            {
+              "$ref": "source-pin.schema.json#/$defs/ChannelSource"
+            },
+            {
+              "$ref": "source-pin.schema.json#/$defs/EpisodeSource"
+            }
+          ]
+        },
+        "usedBy": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The stages of the unit's pipeline that read it."
+        },
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "source-pin.schema.json#/$defs/RelativePath"
+          }
+        },
+        "expectedSource": {
+          "$ref": "#/$defs/SourceState",
+          "description": "The source's `hash` as it was shown: refused `source-changed` when it has moved since, before or while it is pinned."
+        }
+      }
+    },
+    "PinMade": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pin"
+      ],
+      "description": "`PUT {unit}/pins/:pin`, 201: the pin made.",
+      "properties": {
+        "pin": {
+          "$ref": "#/$defs/UnitPin"
+        }
+      }
+    },
+    "PinRenew": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "description": "The body of `POST {unit}/pins/:pin/renew`.",
+      "properties": {
+        "expectedHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The pin's `hash` as it was shown: refused `pin-changed` when it is another."
+        },
+        "expectedSource": {
+          "$ref": "#/$defs/SourceState",
+          "description": "The pin's `sourceHash` as it was shown, the state being accepted: refused `source-changed` when it has moved since."
+        }
+      }
+    },
+    "PinRenewed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pin",
+        "changed",
+        "affected"
+      ],
+      "description": "`POST {unit}/pins/:pin/renew`: the pin on the source as it is now. With nothing changed, nothing was written.",
+      "properties": {
+        "pin": {
+          "$ref": "#/$defs/UnitPin"
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PinChange"
+          }
+        },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The stages to be done again."
+        }
+      }
+    },
+    "PinRemoveQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "description": "The query of `DELETE {unit}/pins/:pin`.",
+      "properties": {
+        "expectedHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The pin's `hash` as it was shown: refused `pin-changed` when it is another."
+        }
+      }
+    },
+    "PinRemoved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "affected"
+      ],
+      "description": "`DELETE {unit}/pins/:pin`: the pin is gone, and can be put back from the unit's history.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The stages to be done again."
+        }
+      }
+    }
+  }
+}

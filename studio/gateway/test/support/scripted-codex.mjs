@@ -9,7 +9,9 @@
 //
 //   node scripted-codex.mjs <control directory> [codex's own arguments…]
 //
-// The test steers it through files in the control directory:
+// The test steers it through files in the control directory (one it looks for
+// over and over and reads, `die`, is written by `writeWhole` of whole-file.ts, so that
+// it is never read before it is filled):
 //   version           what `--version` prints after `codex-cli ` (0.179.0 when absent)
 //   fail-start        exit at once, code 1, saying this file's text on stderr (removed)
 //   logged-out        account/read answers no account, `requiresOpenaiAuth: true`

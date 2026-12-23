@@ -43,6 +43,9 @@
           "$ref": "#/$defs/ReviewAnswered"
         },
         {
+          "$ref": "#/$defs/ReviewInvalidated"
+        },
+        {
           "$ref": "#/$defs/CutChanged"
         },
         {
@@ -80,6 +83,9 @@
         },
         {
           "$ref": "#/$defs/StyleRenewed"
+        },
+        {
+          "$ref": "#/$defs/PinChanged"
         },
         {
           "$ref": "#/$defs/ThreadCreated"
@@ -549,6 +555,52 @@
         }
       }
     },
+    "ReviewInvalidatedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "stageId",
+        "code",
+        "reason",
+        "episode"
+      ],
+      "description": "What a decision that no longer holds was, and why.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "stageId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "code": {
+          "enum": [
+            "changed",
+            "invalid"
+          ],
+          "description": "`changed`: the files are no longer the ones the decision was made on; `invalid`: it does not hold for another reason. As the status's `review.state`."
+        },
+        "decision": {
+          "enum": [
+            "approved",
+            "rejected"
+          ]
+        },
+        "at": {
+          "$ref": "#/$defs/Timestamp",
+          "description": "When it was made."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "episode": {
+          "type": "string",
+          "description": "The unit's last position alone, as a stage's event carries it."
+        }
+      }
+    },
     "JournalAppendedData": {
       "type": "object",
       "additionalProperties": false,
@@ -607,9 +659,26 @@
           "description": "How the gateway wrote it: an edit of the cut, or an assembly from what is under the unit. Absent with `by: \"file\"`."
         }
       },
-      "if": { "properties": { "by": { "const": "file" } } },
-      "then": { "properties": { "change": false } },
-      "else": { "properties": { "change": true }, "required": ["change"] }
+      "if": {
+        "properties": {
+          "by": {
+            "const": "file"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "change": false
+        }
+      },
+      "else": {
+        "properties": {
+          "change": true
+        },
+        "required": [
+          "change"
+        ]
+      }
     },
     "UnitChangedData": {
       "type": "object",
@@ -1058,6 +1127,55 @@
         "style": {
           "type": "string",
           "description": "The style's target, as a person names it."
+        }
+      }
+    },
+    "PinChangedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "pin",
+        "change",
+        "affected",
+        "by",
+        "episode"
+      ],
+      "description": "Which pin, what was done, and the stages to be done again for it.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The pin's id."
+        },
+        "change": {
+          "enum": [
+            "made",
+            "renewed",
+            "removed"
+          ]
+        },
+        "affected": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The stages marked stale for it, until they run again; none for a pin just made."
+        },
+        "by": {
+          "enum": [
+            "human",
+            "agent"
+          ],
+          "description": "Who asked, by the credential of the request."
+        },
+        "episode": {
+          "type": "string",
+          "description": "The unit's last position alone, as a stage's event carries it."
         }
       }
     },
@@ -2263,6 +2381,48 @@
         }
       }
     },
+    "ReviewInvalidated": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `review.invalidated`: the decision on a stage that follows the unit's files (an episode's spec) no longer holds (ADR-0099). The files changed, which writes no line in the journal.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "review.invalidated"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ReviewInvalidatedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as a stage's event carries it; data.unit is the key."
+        }
+      }
+    },
     "JournalAppended": {
       "type": "object",
       "additionalProperties": false,
@@ -2806,6 +2966,48 @@
           "type": "string",
           "minLength": 1,
           "description": "As data.unit."
+        }
+      }
+    },
+    "PinChanged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `pin.changed`: a pin of the unit on a source was made, renewed or removed through the gateway (ADR-0099). The stages it moved are said by their own events.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "pin.changed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/PinChangedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's last position alone, as a stage's event carries it; data.unit is the key."
         }
       }
     },

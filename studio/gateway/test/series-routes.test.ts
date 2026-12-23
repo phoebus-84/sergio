@@ -516,7 +516,12 @@ async function byHand(s: Studio, names: string[]) {
 /** A stage's operation through the real route, as a person or as the agent. */
 const stage = async (s: Studio, episode: string, id: string, what: string, body: object, by: "person" | "agent" = "person") => {
   const token = by === "person" ? s.operator : s.gateway.token;
-  const response = await s.gateway.app.inject({ method: "POST", url: `${EPISODES}/${episode}/stages/${id}/${what}`, headers: { authorization: `Bearer ${token}` }, payload: body });
+  const headers = { authorization: `Bearer ${token}` };
+  // A person's decision says what they were shown (ADR-0099).
+  const shown = what === "approve" || what === "reject"
+    ? { reviewOf: (await s.gateway.app.inject({ url: `${EPISODES}/${episode}/takes`, headers })).json().stages.find((each: { stageId: string }) => each.stageId === id).reviewOf as string }
+    : {};
+  const response = await s.gateway.app.inject({ method: "POST", url: `${EPISODES}/${episode}/stages/${id}/${what}`, headers, payload: { ...shown, ...body } });
   expect(response.statusCode, response.body).toBe(200);
   return response.json() as { ok: boolean; outcome: { status: string; leaseId: string } };
 };

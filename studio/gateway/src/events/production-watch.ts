@@ -15,6 +15,9 @@
 //                                   and the one it reached
 //   <unit>/journal/events.jsonl   → the unit's stages are read again, and
 //                                   the publisher says which moved
+//   <unit>/episode-spec.json      → the same: a spec's change undoes the
+//                                   decision made on it (ADR-0099)
+//   <unit>/source/pins/<id>.json  → the same: the stages that read the source
 //
 // A cut event this gateway already published for the same revision is not
 // said twice: its routes name the revision they wrote.
@@ -25,11 +28,15 @@ import { join, sep } from "node:path";
 import { CUT_TIMELINE_PATH } from "@studio/contracts/src/cut-timeline.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import {
-  EPISODES_CONTAINER, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, episodePath, projectKind,
+  EPISODES_CONTAINER, EPISODE_SPEC_PATH, SCENES_CONTAINER, SERIES_CONTAINER, SHOTS_CONTAINER, episodePath, projectKind,
 } from "@studio/contracts/src/layout.mjs";
+import { PINS_DIR } from "@studio/contracts/src/source-pins.mjs";
 import { cutPath, filmUnit, readCut, revisionOf, sceneUnit, shotUnit, unitKey, type UnitRef } from "@studio/film";
 import { createEvent, type EventBus, type EventChannel, type EventSubscriber, type GatewayEvent } from "./bus.js";
 import type { EventPublisher } from "./publisher.js";
+
+/** A unit's pin on a source, at the end of a path. */
+const PIN = new RegExp(`/${PINS_DIR}/[^/]+\\.json$`);
 
 const posix = (path: string): string => (sep === "/" ? path : path.split(sep).join("/"));
 
@@ -169,7 +176,9 @@ export class ProductionWatch implements EventSubscriber {
     if (event.type !== "file-changed" || typeof event.data.path !== "string") return;
     const path = posix(event.data.path);
     if (path.endsWith(`/${CUT_TIMELINE_PATH}`)) this.cutChanged(path.slice(0, -CUT_TIMELINE_PATH.length - 1));
-    else if (path.endsWith(`/${posix(JOURNAL_RELATIVE_PATH)}`)) this.journalChanged(path.slice(0, -posix(JOURNAL_RELATIVE_PATH).length - 1));
+    else if (path.endsWith(`/${posix(JOURNAL_RELATIVE_PATH)}`)) this.stagesMoved(path.slice(0, -posix(JOURNAL_RELATIVE_PATH).length - 1), JOURNAL_RELATIVE_PATH);
+    else if (path.endsWith(`/${EPISODE_SPEC_PATH}`)) this.stagesMoved(path.slice(0, -EPISODE_SPEC_PATH.length - 1));
+    else if (PIN.test(path)) this.stagesMoved(path.replace(PIN, ""));
   }
 
   private cutChanged(folder: string): void {
@@ -192,14 +201,15 @@ export class ProductionWatch implements EventSubscriber {
     } catch { /* a cut that cannot be read says nothing; the editor shows why when it is opened */ }
   }
 
-  private journalChanged(folder: string): void {
+  /** Read the stages of the unit at `folder` again; with `needs`, only while that file of it is there. */
+  private stagesMoved(folder: string, needs?: string): void {
     const { root, publisher, pipelineOf } = this.options;
     if (!publisher) return;
     let ref: UnitRef | null;
     try {
       ref = unitAt(root, folder);
       const dir = join(root, ...folder.split("/"));
-      if (!ref || episodePath(root, ref.channel, ref.series, ref.episode) !== dir || !existsSync(join(dir, JOURNAL_RELATIVE_PATH))) return;
+      if (!ref || episodePath(root, ref.channel, ref.series, ref.episode) !== dir || !existsSync(needs ? join(dir, needs) : dir)) return;
     } catch {
       return;
     }

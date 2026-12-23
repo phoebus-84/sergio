@@ -59,6 +59,31 @@
         "drift": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/TakeDriftEntry" }, "description": "The take's files that changed or are missing, found cheaply; absent when there are none." }
       }
     },
+    "StageReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "files"],
+      "description": "The review of a stage that follows the unit's files (ADR-0099): the decision on record, whether it holds, and what a decision made now is about.",
+      "properties": {
+        "state": { "enum": ["unreviewed", "requested", "approved", "rejected", "changed", "invalid", "unverifiable"], "description": "`unreviewed`: nobody asked and nobody decided. `changed`: the files are no longer the ones the decision was made on. `invalid`: the decision on record does not hold for another reason. `unverifiable`: the reader holds no operator key." },
+        "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "What a decision made now is about, sent back with it; its attempt is 0 when no claim made the files. Absent when a file cannot be read." },
+        "files": {
+          "type": "array",
+          "description": "The files a decision is about, each with its revision as the file routes answer it: how a client knows that what it shows is what `reviewOf` names.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "revision"],
+            "properties": { "path": { "type": "string", "minLength": 1 }, "revision": { "type": "string", "pattern": "^[0-9a-f]{16}$" } }
+          }
+        },
+        "decision": { "enum": ["approved", "rejected"], "description": "The last decision on record, whether or not it holds." },
+        "at": { "type": "string", "format": "date-time" },
+        "origin": { "enum": ["human", "agent", "policy"] },
+        "note": { "type": "string" },
+        "reason": { "type": "string", "minLength": 1, "description": "Why it is `changed`, `invalid` or `unverifiable`, a sentence to show." }
+      }
+    },
     "StageStatusReport": {
       "type": "object",
       "additionalProperties": false,
@@ -85,13 +110,14 @@
             "leaseId": { "type": "string", "minLength": 1, "description": "The open claim's id, in the operator's status only (#216): what completes the claim or gives it back. Never in the agent's." }
           }
         },
-        "dependenciesMet": { "type": "boolean" },
+        "dependenciesMet": { "type": "boolean", "description": "Whether what the stage is built on is done and accepted. On a stage that follows the unit's files, false beside `completed` does not hold it: its files are there, and the spec under it is not accepted (ADR-0099)." },
         "state": { "$ref": "#/$defs/StageState" },
         "stateReason": { "type": "string", "minLength": 1, "description": "Why the stage is in its state, a sentence to show; absent when there is nothing to say." },
         "stateReasonCode": { "$ref": "#/$defs/StageReasonCode" },
         "attended": { "const": true, "description": "The stage declares `autopilot: false`: a person has to take it." },
         "claimKind": { "$ref": "#/$defs/ClaimKind" },
         "reviewOf": { "$ref": "#/$defs/ReviewOf", "description": "What a review of the stage is about now (#215), on a stage in `awaiting_review` whose take's files can all be read; absent otherwise." },
+        "review": { "$ref": "#/$defs/StageReview", "description": "Where the review of a stage that follows the unit's files stands (an episode's spec, ADR-0099); absent on every other stage, whose review `state` says." },
         "dependsOn": { "type": "array", "items": { "type": "string" } },
         "holds": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "On a stale stage: the stages that depend on it directly, each refused `stale-upstream` until it has run again (#169). Absent otherwise." },
         "produces": { "type": "array", "items": { "type": "string" }, "description": "The labels the manifest says the stage writes." },

@@ -44,6 +44,8 @@ const REPORTED: Record<string, string> = {
   "POST /api/films/:film/scenes/:scene/shots": "film authoring.ts, style pins.ts",
   "POST /api/films/:film/footage": "film footage.ts",
   "PATCH /api/films/:film/footage/:clip": "film footage.ts",
+  [`POST ${UNIT}/footage`]: "film footage.ts",
+  [`PATCH ${UNIT}/footage/:clip`]: "film footage.ts",
   "POST /api/style/:project/:series": "style apply.ts and pins.ts",
   "PUT /api/style/:project/:series/params/:param": "style apply.ts",
   "PUT /api/style/:project/:series/brief": "style apply.ts",
@@ -78,6 +80,10 @@ const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((leve
   `POST ${FILM_UNIT}/cut/render`,
   // A tool a person runs: what it makes is placed so (ADR-0088), and the few that write otherwise report (WRITES_UNJOURNALED, agent operator-tools.ts).
   `POST ${UNIT}/tool-runs`,
+  // A pin on a source, made, renewed and removed (ADR-0099).
+  `PUT ${UNIT}/pins/:pin`,
+  `POST ${UNIT}/pins/:pin/renew`,
+  `DELETE ${UNIT}/pins/:pin`,
 ]);
 
 /** The routes that write no file of a unit that a turn could be open on, and why. */

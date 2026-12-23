@@ -60,6 +60,8 @@ describe("GET /api/films/:film/reviews/waiting and review.* events (#209)", () =
 
     const post = async (path: string, payload: Record<string, unknown>) =>
       (await app.inject({ method: "POST", url: `${SCENE_URL}${path}`, headers: OPERATOR, payload })).json();
+    const shown = async () =>
+      (await app.inject({ method: "GET", url: `${SCENE_URL}/status`, headers: OPERATOR })).json().data.stages.find((s: { stageId: string }) => s.stageId === "direction").reviewOf as string;
     const waiting = async () => {
       const res = await app.inject({ method: "GET", url: "/api/films/a-film/reviews/waiting", headers: OPERATOR });
       expect(res.statusCode).toBe(200);
@@ -90,7 +92,7 @@ describe("GET /api/films/:film/reviews/waiting and review.* events (#209)", () =
       rejection: null,
     });
 
-    expect((await post("/stages/direction/reject", { note: "the coverage is thin" })).ok).toBe(true);
+    expect((await post("/stages/direction/reject", { note: "the coverage is thin", reviewOf: await shown() })).ok).toBe(true);
     const rejected = await read();
     expect(rejected).toHaveLength(1);
     expect(rejected[0]).toMatchObject({
@@ -115,7 +117,7 @@ describe("GET /api/films/:film/reviews/waiting and review.* events (#209)", () =
     expect(list.waiting[0].request).toMatchObject({ at: asked[0]!.data.at });
     expect(list.waiting[0].rejection).toBeNull();
 
-    expect((await post("/stages/direction/approve", {})).ok).toBe(true);
+    expect((await post("/stages/direction/approve", { reviewOf: await shown() })).ok).toBe(true);
     const approved = await read();
     expect(approved).toHaveLength(1);
     expect(approved[0]).toMatchObject({ type: "review.answered", data: { stageId: "direction", decision: "approved", origin: "human" } });
@@ -141,13 +143,15 @@ describe("GET /api/films/:film/reviews/waiting and review.* events (#209)", () =
     await app.ready();
     const post = async (path: string, payload: Record<string, unknown>, headers: Record<string, string> = OPERATOR) =>
       (await app.inject({ method: "POST", url: `${SCENE_URL}${path}`, headers, payload })).json();
+    const shown = async () =>
+      (await app.inject({ method: "GET", url: `${SCENE_URL}/status`, headers: OPERATOR })).json().data.stages.find((s: { stageId: string }) => s.stageId === "direction").reviewOf as string;
     const waiting = async () =>
       (await app.inject({ method: "GET", url: "/api/films/a-film/reviews/waiting", headers: OPERATOR })).json();
 
     const claim = await post("/stages/direction/claim", {});
     await writeFile(join(root, "a-film", "scenes", "010-shore", "artifacts", "scene-direction.md"), "# Direction\n");
     await post("/stages/direction/complete", { outputs: ["artifacts/scene-direction.md"], leaseId: claim.outcome.leaseId });
-    await post("/stages/direction/reject", { note: "the coverage is thin" });
+    await post("/stages/direction/reject", { note: "the coverage is thin", reviewOf: await shown() });
     // The agent asks again, having done nothing (pva_request_approval).
     expect((await post("/stages/direction/approve", { request: true, note: "please look again" }, {})).ok).toBe(true);
 

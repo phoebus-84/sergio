@@ -37,6 +37,8 @@ ADR-0090).
 | `cue.schema.json` | When something happens in terms of the voice: a whole word (or `*` prefix), seconds, or a word / line / take / mark object with `at` and `offset`; resolved to an absolute frame, never by fallback, by `src/cues.mjs` |
 | `narration-takes.schema.json` | Every accepted voice take of an episode, from any tool (text as written, `spokenText` exactly as the tool received it, voice provenance, its word timing), and what each unit plays: takes in order with pauses and declared scene pauses; laid out and mapped from the Qwen narration manifest by `src/narration-takes.mjs` |
 | `source-pin.schema.json` | An episode's pin on shared material — a channel source (`<channel>/sources/<name>`) or another episode of the channel — with an inventory (hash, size, mtime per file); verified cheaply by `src/source-pins.mjs` (ADR-0035) |
+| `source-answers.schema.json` | A channel's sources and a unit's pins as the gateway answers them, and what makes, renews and removes a pin (ADR-0099); `validateSourceAnswer`, `SOURCE_ROUTES` and `SOURCE_BODIES` in `src/source-answers.mjs` |
+| `footage-answers.schema.json` | The footage log of a film and of an episode as the gateway answers it, and what brings a clip in and notes it (ADR-0099); `validateFootage`, `FOOTAGE_ROUTES` and `FOOTAGE_BODIES` in `src/footage-answers.mjs` |
 | `series-template.schema.json` | Immutable series-template releases (optionally pinning a channel theme), pinned editable episode specs, and hash-backed golden reference descriptors with human approval evidence (ADR-0037); pure helpers in `src/series-templates.mjs` |
 | `channel-theme.schema.json` | A channel's look as data — colour and font roles, characters, rooms, brand — released as `<channel>/themes/<id>/<version>/theme.json` and pinned by series template releases (ADR-0040); `validateChannelTheme`, `BUNDLED_FONTS`, `ROLE_FACES` and `themeReleasePath` in `src/channel-themes.mjs` |
 | `review-thread.schema.json` | Review threads as the gateway stores and serves them: an anchor, messages each with a status (ADR-0080) |
@@ -258,6 +260,16 @@ record and ask a series what waits and what happened (`series-answers.schema.jso
 journal has a new kind of line, `unit-created`, which an earlier reader counts as malformed;
 `workspace` `unit-created` is said of an episode too, with `episode`, which that reader's
 closed schema refuses; and a journal's cursor may name a unit with `@` or `#` in it.
+
+**0.27.0** (ADR-0099) has the review of an episode's spec, a channel's sources and a unit's
+pins (`source-answers.schema.json`), and an episode's footage (`footage-answers.schema.json`).
+**What breaks for a client**, the schemas being closed:
+
+- a stage of the status may have `review`, where the review of a stage that follows the unit's
+  files stands, with the `reviewOf` a decision on it sends back;
+- two events of the gateway are new, `review.invalidated` and `pin.changed`, both on `pipeline`;
+- `…/approve` and `…/reject` with the operator's key need `reviewOf`;
+- what is said of a film's clip is held to its fields: another is `400`.
 
 ## A signed address of a library file
 

@@ -116,16 +116,18 @@ describe("a gate's decision", () => {
   it("answers an approval asked for, a rejection the agent may not make, and one the operator makes, as OutcomeAnswer says", async () => {
     const { app, answer, toAwaitingReview } = await gateway();
     await toAwaitingReview();
+    const { reviewOf } = (await answer(`GET ${UNIT}/status`, `${BASE}/status`, undefined, true)).data.stages.find((s: { stageId: string }) => s.stageId === STAGE);
     expect((await answer(`POST ${UNIT}/stages/:stage/approve`, `${BASE}/stages/${STAGE}/approve`, {})).outcome).toMatchObject({ stageId: STAGE, status: "requested" });
     expect((await answer(`POST ${UNIT}/stages/:stage/reject`, `${BASE}/stages/${STAGE}/reject`, { note: "too dark" })).outcome).toMatchObject({ status: "blocked", reasonCode: "operator" });
-    expect((await answer(`POST ${UNIT}/stages/:stage/reject`, `${BASE}/stages/${STAGE}/reject`, { note: "too dark" }, true)).outcome).toMatchObject({ status: "rejected" });
+    expect((await answer(`POST ${UNIT}/stages/:stage/reject`, `${BASE}/stages/${STAGE}/reject`, { note: "too dark", reviewOf }, true)).outcome).toMatchObject({ status: "rejected" });
     await app.close();
   });
 
   it("answers an approval by the operator as OutcomeAnswer says, and refuses one of a stage there is not as ProductionRefusal", async () => {
     const { app, answer, refusal, toAwaitingReview } = await gateway();
     await toAwaitingReview();
-    expect((await answer(`POST ${UNIT}/stages/:stage/approve`, `${BASE}/stages/${STAGE}/approve`, { note: "good" }, true)).outcome).toMatchObject({ status: "approved" });
+    const { reviewOf } = (await answer(`GET ${UNIT}/status`, `${BASE}/status`, undefined, true)).data.stages.find((s: { stageId: string }) => s.stageId === STAGE);
+    expect((await answer(`POST ${UNIT}/stages/:stage/approve`, `${BASE}/stages/${STAGE}/approve`, { note: "good", reviewOf }, true)).outcome).toMatchObject({ status: "approved" });
     await refusal("POST", `${BASE}/stages/nope/approve`, {}, "STAGE_UNKNOWN");
     await app.close();
   });

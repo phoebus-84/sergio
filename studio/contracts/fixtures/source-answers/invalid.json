@@ -1,0 +1,8 @@
+[
+  {"name": "a source with a field there is not", "definition": "ChannelSources", "base": 1, "code": "additionalProperties", "patch": [{"op": "add", "path": "/sources/0/place", "value": "x"}]},
+  {"name": "a pin that does not say whether its source moved", "definition": "UnitPins", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/pins/0/moved"}]},
+  {"name": "a pin on a style, which is the style's to make", "definition": "PinMake", "base": 0, "code": "oneOf", "patch": [{"op": "replace", "path": "/source", "value": {"kind": "style"}}]},
+  {"name": "a pin on a path out of the source", "definition": "PinMake", "base": 1, "code": "pattern", "patch": [{"op": "replace", "path": "/paths/0", "value": "../../secret"}]},
+  {"name": "a pin no stage reads", "definition": "PinMake", "base": 0, "code": "minItems", "patch": [{"op": "replace", "path": "/usedBy", "value": []}]},
+  {"name": "a state that is no hash", "definition": "PinRenew", "base": 1, "code": "pattern", "patch": [{"op": "replace", "path": "/expectedHash", "value": "latest"}]}
+]

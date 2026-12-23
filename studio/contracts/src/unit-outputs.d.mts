@@ -26,6 +26,8 @@ export interface ChangeBy {
   lost?: ((file: { path: string; revision?: string | undefined; why: string }) => void) | undefined;
   /** The run's: once it says to stop, no file another change holds is waited for; what has begun is finished. */
   signal?: AbortSignal | undefined;
+  /** How long a file another change holds is waited for, in milliseconds; longer than a lock left by a crash lasts, by default. */
+  waitMs?: number | undefined;
   /** Told of each file changed, by its path in the unit, once it is; and its revision, of one written. */
   placed?: ((path: string, unit: EpisodeRef | null, revision?: string) => void) | undefined;
 }
@@ -65,8 +67,8 @@ export interface PlacedOutput {
   size: number;
 }
 
-/** Put files in the unit at `dir`, each kept, placed and journaled, then take away those of `remove` that are there. One that holds the same already is left as it is, and not among those answered. With `rescue`, for what was paid or slow to make, what cannot be put in place is kept in the unit's `.cache/recovered/`, or the next place that can hold it, and the error says of each file where it is, or that it is not kept. Throws OutputRefused. */
-export declare function placeOutputs(dir: string, files: readonly Output[], by?: ChangeBy, options?: { remove?: readonly string[]; rescue?: boolean }): Promise<PlacedOutput[]>;
+/** Put files in the unit at `dir`, each kept, placed and journaled, then take away those of `remove` that are there; one with `expected` only at that revision, asked under its lock, else refused (`stale`). One that holds the same already is left as it is, and not among those answered. With `rescue`, for what was paid or slow to make, what cannot be put in place is kept in the unit's `.cache/recovered/`, or the next place that can hold it, and the error says of each file where it is, or that it is not kept. Throws OutputRefused. */
+export declare function placeOutputs(dir: string, files: readonly Output[], by?: ChangeBy, options?: { remove?: readonly (string | { path: string; expected?: string })[]; rescue?: boolean }): Promise<PlacedOutput[]>;
 
 /** Keep files that cannot be put in the unit at `dir` (recovered.mjs); what became of each, in their order. */
 export declare function rescueOutputs(dir: string, files: readonly Output[], by?: ChangeBy): Promise<Rescued[]>;

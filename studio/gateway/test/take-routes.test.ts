@@ -191,11 +191,17 @@ describe("the event stream, when a take is chosen (#244)", () => {
   });
 });
 
+/** What the operator is shown to decide on (#215): the stage's reviewOf, from the status. */
+const shown = async (app: { inject: (ask: { url: string; headers: Record<string, string> }) => PromiseLike<{ json(): unknown }> }): Promise<string> => {
+  const { data } = (await app.inject({ url: `${BASE}/status`, headers: { "x-test-principal": "operator" } })).json() as { data: { stages: { stageId: string; reviewOf?: string }[] } };
+  return data.stages.find(({ stageId }) => stageId === STAGE)!.reviewOf!;
+};
+
 describe("POST …/execute on a stage whose review was rejected (#235)", () => {
   it("runs it again when the body asks for a rerun, and only then", async () => {
     const { app, dir } = await appWithTwoTakes();
     const operator = { "x-test-principal": "operator" };
-    const rejected = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/reject`, headers: operator, payload: { note: "too dark" } });
+    const rejected = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/reject`, headers: operator, payload: { note: "too dark", reviewOf: await shown(app) } });
     expect(rejected.json().ok).toBe(true);
 
     const plain = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, headers: operator, payload: {} });

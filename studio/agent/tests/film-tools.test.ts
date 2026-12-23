@@ -168,6 +168,9 @@ describe("film tools", () => {
       expect((await run("pva_ingest_footage", { film: "tide", files: [join(camera, "B002.mp4")] })).text).toMatch(/^● b002-/);
       const id = brought.details.clips[0].id as string;
       expect((await run("pva_footage", { film: "tide", annotate: { id, notes: "the good one" } })).text).toBe(`✅ ${id}: notes updated`);
+      // What the ingest found is not said of a clip: refused, and the log as it was.
+      const other = await run("pva_footage", { film: "tide", annotate: { id, notes: "x", path: "footage/other.mp4" } });
+      expect([other.isError, other.text]).toEqual([true, expect.stringContaining("path is not said of a clip")]);
       expect((await run("pva_footage", { film: "tide", query: "good sea" })).text).toContain(`${id} — video, 2s, camera, for 010-shore [sea] — the good one`);
       expect((await run("pva_footage", { film: "tide", query: "nothing-like-it" })).text).toBe("No footage matches.");
       const cut = await run("pva_assemble_cut", { film: "tide", scene: "010-shore", shot: "020-sea", media: `project:footage/media/${id}.mp4`, in: 0.5, seconds: 1, replace: true });

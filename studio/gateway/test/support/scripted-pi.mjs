@@ -6,7 +6,9 @@
 //
 //   node scripted-pi.mjs <control directory> [pi's own arguments…]
 //
-// The test steers it through files in the control directory:
+// The test steers it through files in the control directory (one it looks for
+// over and over and reads, `die` or `self-turn`, is written by `writeWhole` of whole-file.ts, so that
+// it is never read before it is filled):
 //   hold        hold each run before its end, until `release` or an abort
 //   holding     written by this script while it holds (removed after)
 //   release     written by the test to end the run held

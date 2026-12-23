@@ -11,6 +11,7 @@ export * from "./edit-timeline-builder.js";
 export * from "./series-compile.js";
 export * from "./episode-render.js";
 export * from "./spec-init.js";
+export * from "./channel-sources.js";
 export * from "./references.js";
 export * from "./sheet-instants.js";
 export * from "./layout-sheet.js";

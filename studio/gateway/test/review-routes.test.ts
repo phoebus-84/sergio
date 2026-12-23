@@ -122,6 +122,12 @@ async function toAwaitingReview(app: ReturnType<typeof Fastify>, dir: string) {
   }
 }
 
+/** What the operator is shown to decide on (#215): the stage's reviewOf, from the status. */
+const shown = async (app: { inject: (ask: { url: string; headers: Record<string, string> }) => PromiseLike<{ json(): unknown }> }): Promise<string> => {
+  const { data } = (await app.inject({ url: `${BASE}/status`, headers: { "x-test-principal": "operator" } })).json() as { data: { stages: { stageId: string; reviewOf?: string }[] } };
+  return data.stages.find(({ stageId }) => stageId === STAGE)!.reviewOf!;
+};
+
 describe("POST /stages/:stage/approve", () => {
   it("approve with the operator credential writes a signed grant", async () => {
     const { app, dir } = await appWithEpisode();
@@ -129,7 +135,7 @@ describe("POST /stages/:stage/approve", () => {
 
     const res = await app.inject({
       method: "POST", url: `${BASE}/stages/${STAGE}/approve`,
-      headers: { "x-test-principal": "operator" }, payload: {},
+      headers: { "x-test-principal": "operator" }, payload: { reviewOf: await shown(app) },
     });
     await app.close();
 
@@ -183,7 +189,7 @@ describe("POST /stages/:stage/approve body", () => {
 
     const res = await app.inject({
       method: "POST", url: `${BASE}/stages/${STAGE}/approve`,
-      headers: { "x-test-principal": "operator" }, payload: { note: "the palette works" },
+      headers: { "x-test-principal": "operator" }, payload: { note: "the palette works", reviewOf: await shown(app) },
     });
     await app.close();
 
@@ -230,7 +236,7 @@ describe("POST /stages/:stage/reject", () => {
 
     const res = await app.inject({
       method: "POST", url: `${BASE}/stages/${STAGE}/reject`,
-      headers: { "x-test-principal": "operator" }, payload: { note: "no" },
+      headers: { "x-test-principal": "operator" }, payload: { note: "no", reviewOf: await shown(app) },
     });
     await app.close();
 
@@ -324,5 +330,104 @@ describe("POST /stages/:stage/reject", () => {
     expect(outcome.reasonCode).toBe("operator");
     expect(outcome.reason).toMatch(/only the operator rejects/);
     expect(await journal(dir)).toEqual(before);
+  });
+});
+
+describe("a stage completed before its files' digests were recorded", () => {
+  it("has no reviewOf in its status, is refused a decision that names nothing, and is approved with the takes' (ADR-0099)", async () => {
+    const { app, dir } = await appWithEpisode();
+    await seedUpTo(dir, "brief");
+    await seedCompleted(dir, "script", ["artifacts/script.md"]);
+    await writeFile(join(dir, "artifacts", "script.md"), "# A script\n");
+    const operator = { "x-test-principal": "operator" };
+    const stages = async (path: string) => {
+      const body = (await app.inject({ url: `${BASE}/${path}`, headers: operator })).json();
+      return (body.data?.stages ?? body.stages) as { stageId: string; reviewOf?: string }[];
+    };
+    const decide = (payload: object) => app.inject({ method: "POST", url: `${BASE}/stages/script/approve`, headers: operator, payload });
+    const old = (path: string) => stages(path).then((all) => all.find(({ stageId }) => stageId === "script")!);
+    expect((await old("status")).reviewOf).toBeUndefined();
+    const { reviewOf } = await old("takes");
+    expect(reviewOf).toMatch(/^1:[0-9a-f]{64}$/);
+    expect((await decide({})).statusCode).toBe(400);
+    expect((await decide({ reviewOf })).json().outcome.status).toBe("approved");
+    await app.close();
+  });
+
+  it("and whose completion names no attempt, either: the takes' reviewOf is one the route takes", async () => {
+    const operator = { "x-test-principal": "operator" };
+    // None of its lines names one, or its completion alone does not.
+    for (const [route, note, said, unnumbered] of [
+      ["approve", {}, "approved", /./], ["reject", { note: "no" }, "rejected", /./], ["approve", {}, "approved", /^stage-completed$/],
+    ] as const) {
+      const { app, dir } = await appWithEpisode();
+      await seedUpTo(dir, "brief");
+      await seedCompleted(dir, "script", ["artifacts/script.md"]);
+      await writeFile(join(dir, "artifacts", "script.md"), "# A script\n");
+      // As an engine from before attempts were numbered wrote it: the writer of today refuses to.
+      const file = join(dir, JOURNAL_RELATIVE_PATH);
+      const lines = (await readFile(file, "utf-8")).trim().split("\n").map((line) => JSON.parse(line) as { type: string; data: { stageId: string; attemptNumber?: number } });
+      for (const { type, data } of lines) if (data.stageId === "script" && unnumbered.test(type)) delete data.attemptNumber;
+      await writeFile(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+      const takes = (await app.inject({ url: `${BASE}/takes`, headers: operator })).json().stages as { stageId: string; reviewOf?: string }[];
+      const { reviewOf } = takes.find(({ stageId }) => stageId === "script")!;
+      expect(reviewOf).toMatch(/^[0-9]+:[0-9a-f]{64}$/);
+      const answer = await app.inject({ method: "POST", url: `${BASE}/stages/script/${route}`, headers: operator, payload: { ...note, reviewOf } });
+      expect([answer.statusCode, answer.json().outcome?.status], answer.body).toEqual([200, said]);
+      await app.close();
+    }
+  });
+
+  it("and one that has its digests and names no attempt: the status and the takes give one reviewOf, and the route takes it", async () => {
+    const operator = { "x-test-principal": "operator" };
+    for (const [route, note, said, unnumbered, attempt] of [
+      ["approve", {}, "approved", /./, "0"], ["reject", { note: "no" }, "rejected", /./, "0"], ["approve", {}, "approved", /^stage-completed$/, "1"],
+    ] as const) {
+      const { app, dir } = await appWithEpisode();
+      await toAwaitingReview(app, dir);
+      const file = join(dir, JOURNAL_RELATIVE_PATH);
+      const lines = (await readFile(file, "utf-8")).trim().split("\n").map((line) => JSON.parse(line) as { type: string; data: { stageId: string; attemptNumber?: number; digests?: unknown[] } });
+      expect(lines.some(({ type, data }) => type === "stage-completed" && data.stageId === STAGE && data.digests)).toBe(true);
+      for (const { type, data } of lines) if (data.stageId === STAGE && unnumbered.test(type)) delete data.attemptNumber;
+      await writeFile(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+      const reviewOf = await shown(app);
+      expect(reviewOf).toMatch(new RegExp(`^${attempt}:[0-9a-f]{64}$`));
+      const takes = (await app.inject({ url: `${BASE}/takes`, headers: operator })).json().stages as { stageId: string; reviewOf?: string }[];
+      expect(takes.find(({ stageId }) => stageId === STAGE)!.reviewOf).toBe(reviewOf);
+      const answer = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/${route}`, headers: operator, payload: { ...note, reviewOf } });
+      expect([answer.statusCode, answer.json().outcome?.status], answer.body).toEqual([200, said]);
+      await app.close();
+    }
+  });
+
+  it("is told what keeps it from being decided on, when neither the status nor the takes can say what it is about", async () => {
+    const operator = { "x-test-principal": "operator" };
+    // No file recorded; one that is gone; one that is empty; a folder, as an old completion could name.
+    const CASES: Record<string, { outputs: string[]; make?: (dir: string) => Promise<unknown>; why: RegExp }> = {
+      "no output": { outputs: [], why: /recorded no outputs/ },
+      "a file gone": { outputs: ["artifacts/script.md"], why: /script\.md.*no such file/ },
+      "an empty file": { outputs: ["artifacts/script.md"], make: (dir) => writeFile(join(dir, "artifacts", "script.md"), ""), why: /script\.md.*empty/ },
+      "a folder": { outputs: ["artifacts/script"], make: async (dir) => { await mkdir(join(dir, "artifacts", "script")); await writeFile(join(dir, "artifacts", "script", "one.md"), "one"); }, why: /cannot be reviewed/ },
+    };
+    for (const [what, { outputs, make, why }] of Object.entries(CASES)) {
+      const { app, dir } = await appWithEpisode();
+      await seedUpTo(dir, "brief");
+      await seedCompleted(dir, "script", outputs);
+      await make?.(dir);
+      const about = async (path: string) => {
+        const body = (await app.inject({ url: `${BASE}/${path}`, headers: operator })).json();
+        return ((body.data?.stages ?? body.stages) as { stageId: string; reviewOf?: string }[]).find(({ stageId }) => stageId === "script")!.reviewOf;
+      };
+      expect(await about("status"), what).toBeUndefined();
+      // The takes name one of no file, which decides nothing either: the answer is the same with it.
+      const reviewOf = await about("takes");
+      expect(reviewOf !== undefined, what).toBe(outputs.length === 0);
+      for (const [route, payload] of [["approve", {}], ["reject", { note: "no" }], ...(reviewOf ? [["approve", { reviewOf }] as const] : [])] as const) {
+        const answer = await app.inject({ method: "POST", url: `${BASE}/stages/script/${route}`, headers: operator, payload });
+        expect([answer.statusCode, answer.json().outcome], `${what}: ${route} ${answer.body}`).toMatchObject([200, { status: "blocked", reason: expect.stringMatching(why) }]);
+      }
+      expect((await journal(dir)).filter(({ type }) => type.startsWith("approval-"))).toEqual([]);
+      await app.close();
+    }
   });
 });

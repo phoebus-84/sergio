@@ -14,6 +14,7 @@ import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
 import { registerFilmRoutes } from "../src/routes/films.js";
+import { registerFootageRoutes } from "../src/routes/footage.js";
 import { FileSystemWorkspaceService } from "../src/workspace/filesystem-service.js";
 
 const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0;
@@ -42,6 +43,7 @@ async function film() {
     request.principal = request.headers["x-test-principal"] === "operator" ? "operator" : "agent";
   });
   registerFilmRoutes(app, { root, bus });
+  registerFootageRoutes(app, { root });
   await app.ready();
   return { app, root, events };
 }

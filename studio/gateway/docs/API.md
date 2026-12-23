@@ -259,7 +259,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | Channel | Types |
 |---|---|
 | `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel, a series or an episode made through the gateway, #299, ADR-0098) |
-| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `tool-run.started`, `tool-run.progress`, `tool-run.completed`, `tool-run.failed` (a tool the operator runs, ADR-0085); `style.renewed` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`, `review.invalidated`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `tool-run.started`, `tool-run.progress`, `tool-run.completed`, `tool-run.failed` (a tool the operator runs, ADR-0085); `style.renewed`, `pin.changed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"`, `"claude"` or `"codex"`); `turn-recording` (`state` `started`, then `ended`: a message to the agent waits, in `phase` `recording` for what its last turn changed to be recorded, in `phase` `preparing` for the unit's files to be noted before it has the words, ADR-0090); with Pi, `state-changed`; with Claude, `session-ready` |
 | `adapter` | `pi-stderr` (a line Pi or Codex wrote on stderr, or what the gateway says of them there: a dialog of an extension's it refused, an extension's notice or error, a request of Codex's that asks a person something (an approval, an elicitation) it refused, Codex's warnings and errors, a line over its 16 MiB bound it did not read) |
@@ -446,7 +446,7 @@ film's routes. A name that is no unit's is `400 BAD_REQUEST`, `UNIT_NAME`
 |---|---|
 | `POST …/episodes` | An episode, made once, as a channel and a series are: `EpisodeCreation`, `{ title, slug?, description?, request?, pipeline? }`. `slug` left out is made from the title; `request` is the words it is asked for with, written in `artifacts/episode-request.md`; `pipeline` is the text of its own `pipeline.yaml`, when it is not to run its series'. `201 EpisodeCreated`: `{ kind, channel, series, episode, createdFiles }`, `episode` as the listing gives it. `400 bad-slug` or `bad-input` with `details.field` (a field that is none of these, a title no name can be made of, a pipeline that is not found); `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND`; `409 name-taken` (`takenBy`: `episode` or `folder`); `403 outside-library`; `500 write-failed`. Journaled in the episode as `unit-created`, said as `workspace` `unit-created` |
 | `GET` · `PUT …/episodes/:episode/manifest` | The episode's own record · `EpisodeManifestChange`, `{ set?: { title?, description? }, expectedHash? }`. Both answer `EpisodeManifestAnswer`: `{ unit, level, title, description, manifest, identity, problems, hash }`: what the listing calls it by, `episode.json` and `episode.yaml` whole, and in `problems` each file that is `missing`, `unreadable` or `differs` from `episode.json`. A change is written in every file that says the title or the description (`episode.json`, `episode.yaml`, `.workspace/metadata.json`), making those missing that have some of it to say; a title nobody gave stays missing; with `expectedHash`, only when none of the three moved since, else `409 revision-conflict` and nothing written. `422 bad-manifest` for an `episode.json` that does not parse. Journaled as `manifest-changed`, said as `pipeline` `unit.manifest-changed`, when what the episode is called or about changed; like a film's manifest, what was there is not kept, and its entry has no `undo` |
-| `GET …/waiting` | `SeriesWaiting`: `{ channel, series, waiting, next, episodesRead, unread }`: each stage of each episode that waits for a person, by the episodes' names, with `unit`, `ref`, `kind`, `source`, `since`, `stage` (as the status route gives it to the caller, `reviewOf` with it), `request` and `rejection`. `kind`, the same whoever asks: `review`; `attendance` (only a person may take it, stale or not, and no other stage comes first); `holder` (a person has claimed it); `retry-limit`; `budget`. A layout sheet to sign is a `review` with `source: "files"`. `limit` 1 to 200, 50 by default; `after`, what `next` named: a call reads at most 200 episodes, so a short page can have a `next`. `review.requested`, `review.answered` and the stages' events say when to ask again |
+| `GET …/waiting` | `SeriesWaiting`: `{ channel, series, waiting, next, episodesRead, unread }`: each stage of each episode that waits for a person, by the episodes' names, with `unit`, `ref`, `kind`, `source`, `since`, `stage` (as the status route gives it to the caller, `reviewOf` with it), `request` and `rejection`. `kind`, the same whoever asks: `review`; `attendance` (only a person may take it, stale or not, and no other stage comes first); `holder` (a person has claimed it); `retry-limit`; `budget`. A layout sheet to sign is a `review` with `source: "files"`; so is an episode's spec asked, sent back or changed since (`stage.review`), whose `since` is when it was asked or sent back, null otherwise. `limit` 1 to 200, 50 by default; `after`, what `next` named: a call reads at most 200 episodes, so a short page can have a `next`. `review.requested`, `review.answered`, `review.invalidated` and the stages' events say when to ask again |
 | `GET …/journal` | `SeriesJournal`: `{ channel, series, entries, earlier, unread, malformed }`: the episodes' journals as one list, newest first by event id, paged and with `undo` as a film's; `limit`, `before`, `type` and `correlationId` |
 
 ### Films (authenticated)
@@ -465,7 +465,7 @@ works on a film's unit.
 | `POST /api/films/:film/scenes` · `POST /api/films/:film/scenes/:scene/shots` | Create a scene · a shot |
 | `GET /api/films/:film/tree` | The film in running order: every scene and shot with its manifest, its cut, where its renders stand, what to do next, and the render in progress |
 | `GET /api/films/:film/reviews/waiting` | What waits for a person's review in the film, with the request and the last rejection of each stage (#209); kept current by `review.requested`, `review.answered` and the stages' events |
-| `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry |
+| `GET` · `POST /api/films/:film/footage` · `PATCH /api/films/:film/footage/:clip` | The footage log · bring files on this machine in · change a clip's entry (`footage-answers.schema.json`; an episode's is [below](#an-episodes-footage-authenticated)) |
 | `GET` · `PUT …/units/:scene/:shot/manifest` | A unit's manifest · `{ set?, order?, expectedHash? }`, `UnitManifestChange` (#194): the fields and the order written together, only when the result holds; with `expectedHash`, only when the file is still in that state, else `409 revision-conflict` and nothing written (below). Both answer `UnitManifestAnswer` (#193): `{ unit, level, manifest, problems, hash }`, the manifest as its file holds it (open; null when the file is missing or does not parse, with the problem `missing` or `yaml`) and `hash`, the state it is in. A scene or a shot that is not there is `404 no-unit` on both (the read answered it 200 with the problem `missing`), and a film that is not there too |
 | `GET` · `PUT …/control` | The pipeline a unit runs and the ones it declares for the levels under it · `{ pipeline?, scenes?, shots? }` |
 | `GET` · `PUT …/cut` | The cut with its problems and status · `{ cut \| ops, expectedRevision }`: refused with `409 revision-conflict` when the cut moved on since it was read. `ops` are edited as the credential's: with the operator key a person's; with the gateway token the agent's, refused `400 bad-edit` to change, move, remove or ripple a clip a person locked, to touch a locked track, to lock or unlock, or to add a track holding a locked clip (#229). A whole `cut` is not held to the locks: it is written as it is sent, by either key, so the gateway token can still replace a person's locked clips that way |
@@ -605,7 +605,7 @@ What is not journaled yet (#229): through the gateway, a style's change
 (`POST /api/style/:project/:series`, `PUT …/params/:param`, `PUT …/brief`,
 `POST …/renew`, and a style applied when a film is made), footage taken in
 or annotated (`POST /api/films/:film/footage`, `PATCH
-/api/films/:film/footage/:clip`), a music render (`POST …/music/render`) and
+/api/films/:film/footage/:clip`, and an episode's), a music render (`POST …/music/render`) and
 an asset chosen (`POST …/assets/select`) write no line; outside it, a cut, a
 file or a manifest changed by the agent's own tools or the CLI, which write
 the library directly, writes none either (a cut is said as `cut.changed`
@@ -1088,10 +1088,36 @@ CONFLICT` with `details: { stageId, reviewOf, currentReviewOf, attemptNumber
 stage's lock, with every file hashed, so a change `…/status` did not see is
 still caught. A `reviewOf` not of the form `<attempt>:<64 hex digits>` is a
 request got wrong: `400 VALIDATION`, and nothing is written (it was a 409).
-Without `reviewOf` the decision is made as before, and its
-record says so (`reviewOf: null`); a request to approve names nothing. A stage
+Asked with the operator's key, a decision without `reviewOf` is refused `400 VALIDATION`
+and nothing is written (ADR-0099): it is about what the person was shown. A request to
+approve names nothing. `vpr` takes `--review-of`; without it the decision is made on the
+files as they are, and its record says so (`reviewOf: null`). A stage
 whose completion predates recorded digests has no `reviewOf` in `…/status`
 (its files would have to be hashed on every read); `…/takes` gives one.
+
+**An episode's spec** is decided on by the same two routes, stage `spec`
+([ADR-0099](../../../docs/adr/0099-an-episodes-spec-sources-and-footage-from-the-application.md)).
+A spec-driven episode's stages follow its files (`source: "files"`) and no claim
+completes them, so its status says where that review stands in the stage's
+`review`: `state` (`unreviewed`, `requested`, `approved`, `rejected`, `changed`,
+`invalid`, `unverifiable`), the last `decision` with its `at`, `origin` and
+`note`, a `reason`, `reviewOf`, what to send back with a decision, and `files`,
+each with its revision as the file routes answer it: a client shows the spec at
+that revision and sends that `reviewOf`. The status is asked again when the two
+differ. A spec nobody was asked about is `completed` when its file is; one that
+was sent back, asked about, or changed since it was decided on is
+`awaiting_review`, `stateReasonCode: "review"`, and the stages built on it have
+`dependenciesMet: false` while their own state still says what their files show.
+A spec changed after a decision writes no line in the journal: it is said as
+`review.invalidated` (`unit`, `stageId`, `code`, `changed` or `invalid`,
+`decision?`, `at?`, `reason`). A decision on a spec with placeholders left, or
+that does not load, is `blocked` with the reason.
+
+**What that approval gates is the status, and nothing else.** A spec sent back, or changed
+since it was approved, does not stop the tools that build the timeline, make the layout
+sheet or render: a later stage reads `completed` when its files are there, and is not
+held. `dependenciesMet: false` says that the spec under it is not accepted. The render asks
+for the layout sheet's approval alone, and with `sheet.approval: auto` for no one's.
 
 A decision recorded by this gateway cannot be read by an older one
 ([ADR-0069](../../../docs/adr/0069-a-decision-names-what-it-is-about.md)):
@@ -1155,6 +1181,44 @@ operator; the agent only a claim taken for the agent. Otherwise `…/complete`
 nothing is written. This is new: the gateway's token completed or gave back the
 operator's own claim of such a stage with its id. A claim renewal is not
 offered; take a longer `ttlMs`.
+
+### A channel's sources and a unit's pins (authenticated)
+
+Material made once in a channel, and the episodes that read it
+([ADR-0035](../../../docs/adr/0035-shared-material-is-pinned-never-copied.md),
+[ADR-0099](../../../docs/adr/0099-an-episodes-spec-sources-and-footage-from-the-application.md)).
+Answers and bodies are `source-answers.schema.json`'s; `{unit}` is
+`/api/channels/:channel/series/:series/episodes/:episode`.
+
+| Route | |
+|---|---|
+| `GET /api/channels/:channel/sources` | `ChannelSources`: each with its title, status, procedure, size (`files`, `bytes`) and `hash`, the state it is in |
+| `GET {unit}/pins` | `UnitPins`: each pin with its own `hash`, its source, the stages that read it (`usedBy`), `sourceHash`, the source's state now, and whether it `moved` since it was pinned (`changed`) |
+| `PUT {unit}/pins/:pin` | `PinMake` `{ source, usedBy, paths?, expectedSource? }`; `201 PinMade`. Never replaces one: `409 pin-exists` |
+| `POST {unit}/pins/:pin/renew` | `PinRenew` `{ expectedHash?, expectedSource? }`; `PinRenewed`, with the stages to be done again (`affected`). With nothing changed, nothing is written |
+| `DELETE {unit}/pins/:pin?expectedHash=` | `PinRemoved`, with the stages to be done again |
+
+`expectedSource` is the source's state as it was shown (a source's `hash`, a pin's
+`sourceHash`), `expectedHash` the pin's: `409 source-changed` and `409 pin-changed`
+when it is no longer that. Also refused: `404 unknown-source`, `unknown-pin`; `400
+unknown-stage`, `self-pin`, `invalid-pin`, `bad-input`; `409 style-pin` for the pin
+the unit's style keeps; `409 linked-source` for a source, or an episode, that is a link:
+it is listed with that said, and not used; `409 pin-busy` (`retryable`), after 3 s, when
+another process holds the pin. A pin made or renewed is
+answered when every file pinned has been read: about a second a GiB. Each writes
+a `file-changed` line the history can undo, and a renewal and a removal a
+`staleness-marked` one of the same step; each is said as `pin.changed` (`unit`,
+`pin`, `change`, `affected`, `by`).
+
+### An episode's footage (authenticated)
+
+`GET` and `POST {unit}/footage`, and `PATCH {unit}/footage/:clip`: the routes of a
+film's log, by the same functions, on an episode
+(`footage-answers.schema.json`, ADR-0099). Nothing of an episode's pipeline reads
+it: it is a record. The bodies are closed: a field they do not have is `400
+bad-input`. A note (`PATCH`), an episode's or a film's, takes `tags`, `notes`, `licence`,
+`origin`, `scene` and `shot`, never what the ingest found. On a film's own unit (`_/_`) it is the film's log; a scene's or a shot's
+is `400 bad-unit`.
 
 ### A unit's review threads (authenticated)
 
