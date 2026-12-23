@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createArchive, licenceFromName, type ArchiveItem, type Provider } from "@av/archive-media";
-import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
+import { referenceRecordPath, validateResearch } from "@studio/contracts/src/research.mjs";
 import { fetchIntoWorkspace } from "../src/archive-media.js";
 import { EDIT_TIMELINE_PATH } from "../src/edit-timeline-builder.js";
 import { decideEditTimeline, renderEpisode, TimelineBuildError, writeEditTimeline } from "../src/episode-render.js";
@@ -24,13 +24,13 @@ const channel = () => join(root, REF.channel);
 const dir = (episode = REF.episode) => join(channel(), "series", REF.series, "episodes", episode);
 
 /** Record a picture's bytes as a reference only, in a level of the channel. */
-function keep(level: string, bytes: Buffer): void {
+function keep(level: string, bytes: Buffer, provided = {}): void {
   mkdirSync(join(level, "references"), { recursive: true });
   writeFileSync(join(level, "references", "ferry.png"), bytes);
   writeFileSync(join(level, referenceRecordPath("ferry")), JSON.stringify({
     apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id: "ferry", use: "reference-only", useSetBy: "human",
     file: { path: "references/ferry.png", hash: sha256(bytes), bytes: bytes.length, mime: "image/png", width: 2, height: 2 },
-    from: { kind: "film", title: "A made-up film", year: 1975 }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human",
+    from: { kind: "film", title: "A made-up film", year: 1975 }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human", ...provided,
   }));
 }
 
@@ -100,6 +100,17 @@ describe("an episode's timeline", () => {
   it("is not built from it, and the one that was there stays", () => {
     keep(channel(), readFileSync(scene));
     expect(() => writeEditTimeline(dir(), { episodeRef: REF })).toThrow(TimelineBuildError);
+    expect(() => writeEditTimeline(dir(), { episodeRef: REF })).toThrow(SENTENCE);
+    expect(existsSync(join(dir(), EDIT_TIMELINE_PATH))).toBe(false);
+  });
+
+  it("is not built from one film-grab gave, nor is a copy of it among the assets passed", () => {
+    keep(dir(), readFileSync(scene), {
+      useSetBy: "engine", terms: "the site does not own it",
+      from: { kind: "film", title: "A made-up film", year: 1975, provider: "film-grab", itemId: "6-111750", pageUrl: "https://film-grab.com/a-made-up-film/" },
+    });
+    expect(validateResearch("ReferencePicture", JSON.parse(readFileSync(join(dir(), referenceRecordPath("ferry")), "utf-8")))).toEqual([]);
+    expect(checkReferences(dir()).problems).toContainEqual({ path: scene.slice(dir().length + 1), message: expect.stringMatching(SENTENCE) });
     expect(() => writeEditTimeline(dir(), { episodeRef: REF })).toThrow(SENTENCE);
     expect(existsSync(join(dir(), EDIT_TIMELINE_PATH))).toBe(false);
   });

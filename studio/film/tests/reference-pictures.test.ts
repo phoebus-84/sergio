@@ -4,10 +4,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
+import { referenceRecordPath, validateResearch } from "@studio/contracts/src/research.mjs";
 import {
   assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut, filmUnit, ingestFootage, readCut, readFootage, renderUnit,
   sceneUnit, shotUnit, writeCut, type CutTimeline,
@@ -24,14 +24,14 @@ const film = () => join(root, "tide");
 const shotDir = () => join(film(), "scenes", "010-shore", "shots", "010-sky");
 
 /** A still kept in a level's references/, with its record. */
-function keep(level: string, id = "ferry", use: "reference-only" | "free" = "reference-only"): string {
+function keep(level: string, id = "ferry", use: "reference-only" | "free" = "reference-only", provided = {}): string {
   const picture = join(level, "references", `${id}.png`);
   mkdirSync(dirname(picture), { recursive: true });
   writeFileSync(picture, STILL);
   writeFileSync(join(level, referenceRecordPath(id)), JSON.stringify({
     apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id, use, useSetBy: "human",
     file: { path: `references/${id}.png`, hash: `sha256:${createHash("sha256").update(STILL).digest("hex")}`, bytes: STILL.length, mime: "image/png", width: 2, height: 2 },
-    from: { kind: "film", title: "A made-up film", director: "D. Rector", year: 1975 }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human",
+    from: { kind: "film", title: "A made-up film", director: "D. Rector", year: 1975 }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human", ...provided,
   }));
   return picture;
 }
@@ -127,6 +127,23 @@ describe("a picture kept as a reference only", () => {
     copyTo(join(film(), "references", "ferry.png"), join(shotDir(), "assets", "images", "old.png"));
     writeFileSync(join(output, "final-1.cut.json"), JSON.stringify(cutOf({ path: "assets/images/old.png" })));
     expect(await checkUnitCut(root, scene, "preview")).toContainEqual(refused);
+  });
+
+  it("is refused by the same doors when film-grab gave it, as footage, in a cut that is assembled, edited or written, and in a render", async () => {
+    const picture = keep(shotDir(), "ferry", "reference-only", {
+      useSetBy: "engine", terms: "the site does not own it",
+      from: { kind: "film", title: "A made-up film", director: "D. Rector", year: 1975, provider: "film-grab", itemId: "6-111750", pageUrl: "https://film-grab.com/a-made-up-film/" },
+    });
+    expect(validateResearch("ReferencePicture", JSON.parse(readFileSync(join(shotDir(), referenceRecordPath("ferry")), "utf-8")))).toEqual([]);
+    copyTo(picture, join(shotDir(), "assets", "images", "take.png"));
+    await expect(ingestFootage(root, "tide", picture, { origin: "camera" })).rejects.toThrow(SENTENCE);
+    await expect(assembleCut(root, shot)).rejects.toThrow(SENTENCE);
+    const source = { path: "assets/images/take.png" };
+    expect(() => editCut(root, shot, [{ op: "add-clip", track: "v1", clip: { id: "still", source, duration: 24 } }], { editor: "person" })).toThrow(SENTENCE);
+    expect(() => writeCut(root, shot, cutOf(source), { by: "person" })).toThrow(SENTENCE);
+    mkdirSync(dirname(cutPath(root, shot)), { recursive: true });
+    writeFileSync(cutPath(root, shot), JSON.stringify({ ...cutOf(source), revision: 1 }));
+    await expect(renderUnit(root, shot)).rejects.toThrow(SENTENCE);
   });
 
   it("is refused at every level of the film, wherever in it the record is", () => {

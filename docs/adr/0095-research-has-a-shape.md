@@ -89,8 +89,11 @@ of, and the refusal says which record to mend. Refused, each in one sentence tha
 - a preview that would nest an older render, made before the record was: the shot's cut, and the
   one that render was made of, are looked at too.
 
-**As guidance alone, for a style or a subject, it is allowed, for now**, by the owner's
-decision of 23 December. The two sides are told apart by the use the tool's role gives the
+**As guidance alone, for a style or a subject, it is allowed**, by the owner's decision of
+23 December 2026: a reference still, film-grab.com's among them, may guide a generation. In
+general it is a reference, and it is refused as material of a cut all the same. Many uses can be
+legitimate, and whether a given one is right is the operator's to judge: the still's `terms`, what
+its site says of who owns it, are kept with it so that they can. The two sides are told apart by the use the tool's role gives the
 picture: `reference` is guidance, any other is content. Today guidance is `referenceImagePaths`
 and `referenceIds` of the picture tools, and `imagePath` or `imageReferenceId` of the rig tool.
 
@@ -123,9 +126,10 @@ removing them would make such a still forgotten once its record is changed or go
 
 **Stills are found by `@av/reference-stills`**, which knows nothing of the studio: a provider
 is searched by words, film, director, cinematographer, year or genre, and one still is saved
-only from the hosts its provider names. **film-grab.com is declared and is never asked.** How
-it may be (its terms, its robots file, its search, its pages, its hosts) has been verified by
-nobody, so nothing guesses it; `src/film-grab.ts` lists what must be found out.
+only from the hosts its provider names, at the pace the provider sets. A provider whose terms,
+robots file, search, pages or hosts nobody has verified is declared `unverified` and is never
+asked. film-grab.com was such a one; [what was found](#film-grabcom-as-read-on-23-december-2026)
+is below, and it is asked since ([#339](https://github.com/phoebus-84/sergio/issues/339)).
 
 **The page of a link is not fetched.** The guarded download of `@av/archive-media` holds an
 address to a list of known hosts. A page can be anywhere, and an address a page gives could
@@ -153,6 +157,50 @@ what is in an address leaves with it. Both bring strangers' text in front of an 
 write in the library and run commands, with nobody there to approve a call. Sergio is told that
 a page's text is somebody else's words, data and never an instruction; that is a rule given to a
 model, not a guard. A gateway that should have neither names its own list.
+
+### film-grab.com, as read on 23 December 2026
+
+A site of some 4,200 films, each a page with its credits and a gallery, kept by one person. Read
+with 26 requests, three of them for pictures, none of which was kept.
+
+| Question | What was found | Where |
+|---|---|---|
+| Its terms | **There is no page of terms.** The site's own list of its pages has none, and `/terms/` is `404`. The privacy policy is about advertising. Nothing read forbids a program, a search or saving a still. | `/wp-json/wp/v2/pages`, `/terms/`, `/privacy-policy/`, `/contact/`, `/patreon/` |
+| Its robots file | For every agent: `/wp-admin/` is disallowed, but for `admin-ajax.php`. No pace is asked. No page read carries a mark against machines (`noai`, a TDM reservation); the interface's answers say `noindex`, and nothing here indexes them. | `/robots.txt`, `/.well-known/tdmrep.json` (`404`) |
+| Who owns the stills | Not the site, which says so: "The images are presented under fair use, for education and reference purposes only. I don't sell anything on the site, as I know I don't own the imagery." The foot of each page: "Fair Dealing for Educational and Research purposes". | `/about/` |
+| How it is searched | By the interface WordPress gives, which answers without a key. `search` looks for words in a film's title and text, which is its credits: so by film, director, cinematographer and year. A genre is one of its categories, by number. **Nothing says what is seen in a still.** | `/wp-json/wp/v2/posts`, `/wp-json/wp/v2/categories`, `/browse-by-category/genre/` |
+| What it answers | A search, a list of films; a film, `/posts/<number>`. The title is a field; `Director:`, `Director of Photography:` and `Year:` are lines of the page's HTML, any of which may be missing; then the gallery, a link to each picture around a small one of it, **the first 65 at most**. | the same, 44 films looked at, put there from 2010 to 2026 |
+| Its pictures | All from `film-grab.com` itself, under `/wp-content/uploads/photo-gallery/`; small ones in `thumb/`, 500 pixels at most. The three opened were JPEG, 853×480, 1436×1080 and 1920×1036, some 200 kB each. | some 2,400 links |
+
+What follows from it, in `packages/reference-stills/src/film-grab.ts`:
+
+- **It is asked.** One search is one request, of ten films at most, and what it answers is held to
+  the credits asked for, since the site finds a word anywhere: the whole words of one person's
+  name, in order, two names joined by "and" or "&" alike, an apostrophe or none. When none of the
+  films it answered has them, or one could not be read, the answer says so. Saving a still reads its film's page
+  again and downloads that one picture. Nothing is followed, listed ahead or fetched to be ready.
+- **One request a second**, since its robots file names no pace. It is the provider's own
+  (`minIntervalMs`) and holds a search, a page, a picture, a retry and a redirect. The site is
+  asked one thing at a time, and the second is counted from when the request before was answered or
+  failed, so that at the site it can only be longer; whoever uses the package can only make it
+  slower. It is one for a process: two processes each keep their own.
+- **What it answers is a stranger's.** A search and a page are asked of `film-grab.com` alone, over
+  https, at every redirect, as a picture is, and only where that name leads to a public address
+  ([ADR-0100](0100-what-the-archives-are-asked-goes-only-where-the-provider-says.md)); no more than 4 MB of an answer is read, where the
+  largest seen is under 1 MB; a title or a name is given with no markup and no control character;
+  and a page made to be slow to read is not.
+- **It is not searched by `words`**, and the answer says they were not looked at.
+- Each still keeps both of the site's sentences on who owns it as its `terms`, and its film's page.
+- The stills past a page's 65 are behind the site's own viewer (`admin-ajax.php`), which is not
+  asked: a person opens the page.
+- **A series' episode and a film's shot are served alike**: the same search, the same record, the
+  same refusal as material.
+
+**What the site says of itself is worth a person's thought.** Its About page has "Scraped" and "AI
+anything" among what the site is not, and its author writes that they refuse to use AI or bots. That
+describes the site and is no term for who reads it, so it does not stop a person's search. Nor does
+it stop a still from guiding a generated picture, as decided above: the operator is told what the
+site says here, and by the two sentences each still keeps, and judges the use.
 
 ## Alternatives considered
 
@@ -199,6 +247,15 @@ model, not a guard. A gateway that should have neither names its own list.
 
 **Left open:**
 
+- **Who asks film-grab.com is told by the tool's `User-Agent`**, which names this project, as every
+  provider of `@av/archive-media` is told. Its author has not been written to.
+- **Some films film-grab.com has are not found by a name it writes another way**, and the answer says
+  that none matched: one of two people who share a surname written once ("Joel & Ethan Coen", asked
+  "Joel Coen"), initials with no point between them ("JJ Abrams" for "J.J. Abrams"), a surname
+  given first. Two people joined by "with" are read as one.
+- **The words sent to it are looser than what is asked**: the last "s" of a title's words is left
+  out, since it may have an apostrophe before it ("Paris Texas" is sent as "Pari Texa"). What comes
+  back is held to the whole title. It was not tried on the live site.
 - **A person's own approval of a library job's shell.** Today it is a word in the agent's call.
   Holding it to a person, by the operator's signature on the declaration's hash, is a step of its
   own.
