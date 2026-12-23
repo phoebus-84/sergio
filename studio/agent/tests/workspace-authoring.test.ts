@@ -1,7 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { load as loadYaml } from "js-yaml";
+import { parseJournal } from "@studio/contracts/src/journal.mjs";
+import { registerWorkspaceTools } from "../src/workspace-tools.js";
 import {
   createChannelWorkspace,
   createEpisodeWorkspace,
@@ -175,6 +178,27 @@ describe("workspace authoring", () => {
       title: "Series",
       description: "Missing parent.",
     }, libraryRoot)).rejects.toThrow(/Channel does not exist/);
+  });
+
+  it("writes an episode.yaml that parses, whatever its title has in it (ADR-0098)", async () => {
+    const libraryRoot = await root();
+    await seedTree(libraryRoot);
+    const title = 'Give Me Time: the "run-up" #2';
+    const { path } = await createEpisodeWorkspace({ channel: "wordless-comedy", series: "give-me-time", slug: "two", title, description: "The second." }, libraryRoot);
+    expect(loadYaml(await readFile(join(path, "episode.yaml"), "utf-8"))).toMatchObject({ slug: "two", title });
+  });
+
+  it("says the making in the episode's journal, once, as the agent's (ADR-0098)", async () => {
+    const libraryRoot = await root();
+    await seedTree(libraryRoot);
+    vi.stubEnv("AVG_LIBRARY_ROOT", libraryRoot);
+    const tools = new Map<string, { execute: (id: string, params: object) => Promise<unknown> }>();
+    registerWorkspaceTools({ registerTool: (tool: { name: string }) => tools.set(tool.name, tool as never) } as never);
+    const asked = { channel: "wordless-comedy", series: "give-me-time", slug: "three", title: "Three", description: "The third." };
+    for (let i = 0; i < 2; i += 1) await tools.get("pva_create_episode")!.execute("call", asked);
+    const journal = parseJournal(await readFile(join(libraryRoot, SERIES_DIR, "episodes", "three", "journal", "events.jsonl"), "utf-8"));
+    expect(journal).toMatchObject([{ type: "unit-created", actor: "pi", data: { kind: "episode", title: "Three", origin: "agent" } }]);
+    vi.unstubAllEnvs();
   });
 
   it("refuses an episode whose series exists only at the pre-migration path", async () => {
