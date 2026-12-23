@@ -237,25 +237,31 @@ export async function make(name: string, ask: Ask, says: Record<string, string> 
     writeFileSync(join(library, channel, path), body);
   }
   const where = ask.film ? { film: channel } : { channel, ...REF };
+  const journal = () => (existsSync(join(dir, JOURNAL_RELATIVE_PATH)) ? parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")) : []);
+  let already = 0;
+  const before: string[] = [];
   const run = async (one: Ask) => {
     for (const [path, body] of Object.entries(one.files ?? {})) {
       mkdirSync(dirname(join(dir, path)), { recursive: true });
       writeFileSync(join(dir, path), body);
     }
     const ctx = { modelRegistry: { getApiKeyForProvider: async () => TOKEN } };
-    return tools.get(one.tool)!.execute("call-1", { ...where, ...one.params }, signal, undefined, ctx)
+    return tools.get(one.tool)!.execute("call-1", { ...where, ...one.params }, signal, (told: { content?: { text?: string }[] }) => {
+      // Told before its money is held: what an update says after that is not kept.
+      if (!journal().slice(already).some((event) => event.type === "spend-reserved")) before.push(...(told?.content ?? []).map((part) => part.text ?? ""));
+    }, ctx)
       .then((r) => ({ failed: Boolean(r.isError), said: r.content.map((part) => part.text).join("\n") }), (e: Error) => ({ failed: true, said: e.message }));
   };
   for (const one of ask.first ?? []) expect(await run(one)).toMatchObject({ failed: false });
-  const journal = () => (existsSync(join(dir, JOURNAL_RELATIVE_PATH)) ? parseJournal(readFileSync(join(dir, JOURNAL_RELATIVE_PATH), "utf-8")) : []);
   // Once the steps it follows are done.
   last?.(join(library, channel));
-  const already = journal().length;
+  already = journal().length;
+  before.length = 0;
   sent = [];
   const { failed, said } = await run(ask);
   const mine = sent;
   const priced = await tools.get("pva_estimate_cost")!.execute("call-2", { tool: ask.tool, params: { ...where, ...ask.params } }, undefined, undefined, undefined);
-  return { dir, failed, said, sent: mine, closed: journal().slice(already).filter((event) => ["spend-released", "spend-settled"].includes(event.type)).map(({ type, data }): Record<string, unknown> => ({ type, ...(data as Record<string, unknown>) })), reserved: journal().slice(already).filter((event) => event.type === "spend-reserved").map(({ data }) => data as Record<string, unknown>), price: priced.content[0]!.text };
+  return { dir, failed, said, before: before.join("\n"), sent: mine, closed: journal().slice(already).filter((event) => ["spend-released", "spend-settled"].includes(event.type)).map(({ type, data }): Record<string, unknown> => ({ type, ...(data as Record<string, unknown>) })), reserved: journal().slice(already).filter((event) => event.type === "spend-reserved").map(({ data }) => data as Record<string, unknown>), price: priced.content[0]!.text };
 }
 
 /** What is kept of an ask: its requests, its reservations and its price. */

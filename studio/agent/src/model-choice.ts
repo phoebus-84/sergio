@@ -59,7 +59,7 @@ export class ModelRefused extends Error {
 /** What is said of the model for a kind of work, but by a call: the unit's, its pipeline's, the default. `note`: what was passed over before it. */
 export function saidFor(role: string, unit?: { libraryRoot: string } & ModelUnit, pipeline?: string): { choices: SaidModel[]; note?: string } {
   const { said, ...not }: ReturnType<typeof modelsSaidFor> = unit ? modelsSaidFor(unit.libraryRoot, unit, role, {
-    builtin: process.env.AVG_BUILTIN_PIPELINES || BUILT_IN_PIPELINES, older: (doc, file) => olderPictureChoice(role, doc, file), ...(pipeline ? { pipeline } : {}),
+    builtin: process.env.AVG_BUILTIN_PIPELINES || BUILT_IN_PIPELINES, older: (doc, file, lineOf) => olderPictureChoice(role, doc, file, lineOf), ...(pipeline ? { pipeline } : {}),
   }) : { said: [] };
   const byDefault = MODEL_DEFAULTS[role];
   return { choices: byDefault ? [...said, { rule: "default", model: byDefault }] : said, ...not };

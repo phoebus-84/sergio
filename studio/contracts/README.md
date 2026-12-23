@@ -421,6 +421,8 @@ no file: who calls it gives the models, and what is known of the machine. A mode
 profile declares, and one only the voice worker knows (`WORKERS`), are bound with
 `declared: false` and a `note` that says why. `modelsIn(doc)` reads the `models` of a
 unit's `pipeline.yaml`, or of a pipeline, and says what in it is not a choice.
+`src/nameable.mjs` says which value read from a file may be said back in an answer: one
+with the shape of an id, and not of a key.
 `ModelChoice` is a window's one read of it all, in a `ModelList` asked with a unit
 and a role.
 

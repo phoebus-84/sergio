@@ -59,8 +59,15 @@ and may pay, a model nobody chose:
 A name in `models` that is like no kind of work refuses none: it is named, with those
 there are, when the file is written and in the `note` of what is taken past it.
 
-A refusal says which file by its place in the library, and why in the studio's words:
-never the system's, nor a place on the machine, which a window has no use for.
+**A refusal never says back what a file holds.** It says which file, by its place in
+the library, the line, and why in the studio's words, of a closed list for a text that
+does not parse: never the system's words, a place on the machine, or the reader's,
+which quote the text. A wrong name is said only when it has the shape of an id and not
+of a key (`nameable`, in the contracts), and is otherwise the one at that line: a file
+may have a secret pasted in the wrong place, and an answer goes into records. For the
+same reason a value of `image.provider` that cannot be a model's name is refused, where
+it was sent to fal as one. A file over 4 MiB is refused unread: none that says a model
+is near it, and reading one would hold up whoever asks.
 
 **A pipeline that is not there refuses nothing.** A unit that names a pipeline there
 is none of, or what is no pipeline's name, gets the default, as before: its stages

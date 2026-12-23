@@ -17,6 +17,7 @@
 // ---------------------------------------------------------------------------
 
 import { MODEL_ROLES, modelRole, satisfies } from "./model-roles.mjs";
+import { nameable } from "./nameable.mjs";
 
 export const MODEL_RULES = Object.freeze(["call", "tool", "unit", "pipeline", "default"]);
 
@@ -55,7 +56,8 @@ export function wouldDo({ role, models, runs = () => null, here = () => null, bu
  *   `problem` in place of a model could not be read, and is refused as such.
  *   `undeclared` on one says why a model nobody declares may be asked all the
  *   same, and `asItIs` that one whose types do not fit may: both are for what
- *   a call could always do, and the binding says it.
+ *   a call could always do, and the binding says it. `line`: where in its
+ *   file, for a model whose name cannot be said.
  * - `models`: the profiles there are; `unusable`: declarations with an error.
  * - `note`: what of the unit was passed over and stops nothing (its pipeline
  *   is not there, a name in `models` is like no kind of work): said beside
@@ -98,6 +100,11 @@ export function chooseModel({ role, choices, models, unusable = [], note, runs =
   if (!profile) {
     const broken = unusable.find((m) => m.id === id);
     if (broken) return refuse("not-found", `${says}, and it cannot be used: ${broken.problems.join("; ")}`);
+    if ((rule === "unit" || rule === "pipeline") && !nameable(id, "model")) {
+      // What a file holds is said back only when it can be a model's name.
+      const { refused: { model: _unsaid, ...refused } } = refuse("not-found", `${from ?? rule}${choice.line ? ` (line ${choice.line})` : ""} says for ${role} a model that is not there, by what cannot be one's name`);
+      return { refused };
+    }
     if (!choice.undeclared) return refuse("not-found", `${says}, and there is no such model`);
     return { binding: bind({ model: id, declared: false, note: choice.undeclared, where: [PLACE[providerOf(id)]] }), profile: null };
   }
@@ -110,8 +117,6 @@ export function chooseModel({ role, choices, models, unusable = [], note, runs =
     profile,
   };
 }
-
-const brief = (value) => { const text = JSON.stringify(value) ?? String(value); return text.length > 60 ? `${text.slice(0, 57)}...` : text; };
 
 /** How many letters one word is from another: put in, left out or changed. */
 function apart(a, b) {
@@ -137,20 +142,23 @@ function mayBe(name) {
  * kind of work, or not an id, is a problem of its role and not a choice; of a
  * name that is no kind of work, `mayBe` says which it may be misspelt; none,
  * when it is like none of them. That the model is there and fits
- * is chooseModel's to say.
+ * is chooseModel's to say. `lineOf(keys)`: the line of the file a key is on,
+ * by the keys from `models` that lead to it. What the file holds is said back
+ * only when it has the shape of a name (nameable.mjs), and by its line if not.
  */
-export function modelsIn(doc) {
+export function modelsIn(doc, lineOf = () => undefined) {
   const said = doc !== null && typeof doc === "object" && !Array.isArray(doc) ? doc.models : undefined;
   if (said === undefined || said === null) return { models: {}, problems: [] };
-  if (typeof said !== "object" || Array.isArray(said)) return { models: {}, problems: [{ role: null, message: `models is a map from a kind of work to a model's id, not ${brief(said)}` }] };
+  const on = (...keys) => { const line = lineOf(keys); return line === undefined ? "" : ` (line ${line})`; };
+  if (typeof said !== "object" || Array.isArray(said)) return { models: {}, problems: [{ role: null, message: `models${on("models")} is a map from a kind of work to a model's id, and here it is not` }] };
   const models = {};
   const problems = [];
   for (const [role, id] of Object.entries(said)) {
     if (!modelRole(role)) {
       const near = mayBe(role);
-      problems.push({ role, mayBe: near, message: `models: there is no kind of work "${role}": ${near.length > 0 ? `did you mean ${near.join(" or ")}? It` : "it"} is one of ${MODEL_ROLES.map((r) => r.id).join(", ")}` });
+      problems.push({ role: nameable(role) ? role : "", mayBe: near, message: `models${on("models", role)}: there is no kind of work ${nameable(role) ? `"${role}"` : "of the name given"}: ${near.length > 0 ? `did you mean ${near.join(" or ")}? It` : "it"} is one of ${MODEL_ROLES.map((r) => r.id).join(", ")}` });
     }
-    else if (typeof id !== "string" || !MODEL_ID.test(id)) problems.push({ role, message: `models.${role}: ${brief(id)} is not a model's id: it is written as pva_list_models gives it, <provider>:<model>` });
+    else if (typeof id !== "string" || !MODEL_ID.test(id)) problems.push({ role, message: `models.${role}${on("models", role)}: ${nameable(id, "model") ? `"${id}"` : "the value"} is not a model's id: it is written as pva_list_models gives it, <provider>:<model>` });
     else models[role] = id;
   }
   return { models, problems };

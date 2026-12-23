@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { load } from "js-yaml";
 import { WORKERS, chooseModel, modelsIn } from "@studio/contracts/src/model-choice.mjs";
+import { nameable } from "@studio/contracts/src/nameable.mjs";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { validateModelProfile, type ModelList } from "@studio/contracts/src/model-profile.mjs";
 import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
@@ -236,7 +237,7 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     for (const [name, file] of [["an unknown pipeline", "pipeline: gone\n"], ["a bad pipeline name", "pipeline: Not An Id\n"]]) {
       const made = await make(name!, ASKS["a picture"]!, { [CHANNEL]: file! });
       expect(made.failed, made.said).toBe(false);
-      expect(bindingsIn(made.dir)[0]!.binding).toMatchObject({ rule: "default", model: flux, declared: true, note: expect.stringMatching(/gone|Not An Id/) });
+      expect(bindingsIn(made.dir)[0]!.binding).toMatchObject({ rule: "default", model: flux, declared: true, note: expect.stringMatching(/no pipeline "gone"|by what is not a pipeline id/) });
     }
   });
   it("a role said well beside one misspelt still counts; the one it may be is refused", async () => {
@@ -252,6 +253,36 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
     expect(failed, said).toBe(false);
     expect(bindingsIn(dir)[0]!.binding).toMatchObject({ rule: "default", model: flux, note: expect.stringMatching(/no kind of work "clip-from-still": it is one of/) });
   });
+
+  // No key is one: each has the shape of one.
+  const KEY = "sk-live-1234", OTHER = "a1b2c3d4e5f6a7b8c9d0";
+  const PLANTED: Record<string, Record<string, string>> = {
+    "a kind of work": { [CHANNEL]: says({ [KEY]: flux!, [OTHER]: flux! }) }, "a model": { [CHANNEL]: says({ [still]: `fal:${KEY}`, "speech-from-text": OTHER, "words-timed": `local:${OTHER}` }) },
+    "an alias": { [CHANNEL]: `models:\n  ${still}: *${KEY}\n` }, "a tag": { [CHANNEL]: `models:\n  ${still}: !${KEY} x\n` }, "an anchor and a comment": { [CHANNEL]: `# ${OTHER}\na: &${KEY} [\n` },
+    "the older key": { [CHANNEL]: `image:\n  provider: ${KEY}\n` }, "the older key, of the plan": { [CHANNEL]: `image:\n  provider: openai-codex/${OTHER}\n` }, "the older key, no text": { [CHANNEL]: `image:\n  provider: [${KEY}]\n` },
+    "a pipeline's name": { [CHANNEL]: `pipeline: ${KEY}\n` }, "a bad pipeline's name": { [CHANNEL]: `pipeline: "${KEY} ${OTHER}"\n` },
+    "a manifest": { [CHANNEL]: "pipeline: ours\n", "pipelines/ours.yaml": `pipeline:\n  id: ours\n  extends: { pipeline: ${KEY} }\n  models: { ${OTHER}: x, ${still}: ${KEY} }\n` },
+    "a manifest that does not parse": { [CHANNEL]: "pipeline: ours\n", "pipelines/ours.yaml": `pipeline:\n  id: ours\n  models: *${KEY}\n` },
+    "a workflow": { "comfyui/workflows/mine.json": JSON.stringify({ kind: KEY, inputs: { [OTHER]: { type: KEY } }, outputs: { [KEY]: OTHER }, prompt: { [KEY]: { class_type: OTHER, inputs: { a: `{{${KEY}}}` } } } }), [CHANNEL]: says({ [still]: "comfyui:mine" }) },
+  };
+  it.each(Object.keys(PLANTED))("what has a key's shape is in no answer, estimate, read, record, journal or log: as %s", async (where) => {
+    const logged: string[] = [];
+    const spies = (["log", "info", "warn", "error"] as const).map((on) => vi.spyOn(console, on).mockImplementation((...args) => { logged.push(args.map(String).join(" ")); }));
+    const streams = [process.stdout, process.stderr].map((stream) => vi.spyOn(stream, "write").mockImplementation(((text: unknown) => { logged.push(String(text)); return true; }) as never));
+    try {
+      for (const name of ["a picture", "a line", "words timed by ElevenLabs", "a motion", "a clip, H3"]) {
+        const made = await make(`${name} planted ${where}`, ASKS[name]!, {}, undefined, (channel) => {
+          for (const [file, text] of Object.entries(PLANTED[where]!)) { mkdirSync(dirname(join(channel, file)), { recursive: true }); writeFileSync(join(channel, file), text); }
+        });
+        const channel = `${name} planted ${where}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        const library = process.env.AVG_LIBRARY_ROOT!;
+        const lists = await Promise.all([still, "speech-from-text", "words-timed"].map((role) => readModels(library, { channel, series: "basics", episode: "one", role }).catch((e: Error) => e.message)));
+        const files = readdirSync(made.dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => readFileSync(join(entry.parentPath, entry.name), "latin1"));
+        const all = { said: made.said, price: made.price, before: made.before, lists, files, logged };
+        for (const key of [KEY, OTHER]) for (const [what, held] of Object.entries(all)) expect(JSON.stringify(held).includes(key), `${name}, ${what}`).toBe(false);
+      }
+    } finally { for (const spy of [...spies, ...streams]) spy.mockRestore(); }
+  }, 60_000);
 
   it("another model asked of ElevenLabs is what the record says", async () => {
     const { dir } = await make("flash", ASKS["a line by ElevenLabs, another model"]!);
@@ -318,6 +349,12 @@ describe("what a voice worker's answer says of its model", () => {
   it("or that it is not known, and why", () => {
     expect(held({})).toEqual([undefined, false, WORKERS[0]!.note]);
     expect(held({ path: "/models/mine" })).toEqual([undefined, false, "the voice worker says it used mine, which no profile declares"]);
+  });
+});
+
+describe("a name that a file gives", () => {
+  it("is said back for every model there is, so that no model's own name is taken for a key", () => {
+    expect(gatherModels("/nowhere").models.map(({ id }) => id).filter((id) => !nameable(id, "model"))).toEqual([]);
   });
 });
 

@@ -18,6 +18,7 @@
 import { DEFAULT_ROUTING_MODEL } from "@av/codex-image";
 import { listProfiles } from "@av/fal-media";
 import type { SaidModel } from "@studio/contracts/src/model-choice.mjs";
+import { nameable } from "@studio/contracts/src/nameable.mjs";
 import DEFAULTS from "@studio/pipelines/model-defaults.json" with { type: "json" };
 import { modelFor, nameOf, type CallModel } from "./model-choice.js";
 import { drawsHere } from "./model-runs.js";
@@ -65,13 +66,18 @@ export function pictureModel({ kind, model }: ImageProvider): Pick<CallModel, "m
 }
 
 /** What a series' or a channel's file says under the older key, for the stills it speaks for. */
-export function olderPictureChoice(role: string, doc: Record<string, unknown>, file: string): SaidModel | null {
+export function olderPictureChoice(role: string, doc: Record<string, unknown>, file: string, lineOf: (keys: string[]) => number | undefined = () => undefined): SaidModel | null {
   if (role !== STILL_FROM_PROMPT && role !== STILL_FROM_REFERENCES) return null;
   const { image, providers } = doc as { image?: { provider?: unknown }; providers?: { imageGeneration?: unknown } };
   const value = image?.provider ?? providers?.imageGeneration;
   if (value === undefined || value === null || (typeof value === "string" && !value.trim())) return null;
-  const from = `${file} (${image?.provider !== undefined && image.provider !== null ? "image.provider" : "providers.imageGeneration"})`;
-  if (typeof value !== "string") return { rule: "unit", from, problem: `it is the name of a provider or a model, not ${JSON.stringify(value)}` };
+  const keys = image?.provider !== undefined && image.provider !== null ? ["image", "provider"] : ["providers", "imageGeneration"];
+  const from = `${file} (${keys.join(".")})`;
+  // What cannot be a model's name is sent to nobody, and not said back (nameable.mjs).
+  if (typeof value !== "string" || !nameable(`fal:${value.trim()}`, "model")) {
+    const line = lineOf(keys);
+    return { rule: "unit", from, problem: `${line === undefined ? "it" : `the value at line ${line}`} is not the name of a provider or a model` };
+  }
   return { rule: "unit", from, ...pictureModel(parseProvider(value)) };
 }
 

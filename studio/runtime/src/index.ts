@@ -128,6 +128,7 @@ export {
   misplacedPipelineWarnings,
   declaredPipeline,
   modelsDeclaredIn,
+  modelsPassedOver,
   modelsSaidFor,
   pipelineDeclaredIn,
   defaultPipeline,
