@@ -88,13 +88,13 @@ const freezing = (call, when, side = "before") => `
     return answer;
   };`;
 
-/** Run `then` once what the file holds is kept, whichever call does it: a reflink (or a copy), or a hard link (ADR-0088). */
-const onceKept = (then) => ["copyFile", "link"].map((call) => `
-  fsp.${call} = async (from, to, ...rest) => {
-    const answer = await real.${call}(from, to, ...rest);
+/** Run `then` once what the file holds is kept: a reflink, or a copy. */
+const onceKept = (then) => `
+  fsp.copyFile = async (from, to, ...rest) => {
+    const answer = await real.copyFile(from, to, ...rest);
     if (String(to).includes(".keeping.")) { ${then} }
     return answer;
-  };`).join("\n");
+  };`;
 
 // Each step of a write at which the process can stop, the last one after it
 // asked whether it holds the lock.

@@ -42,7 +42,7 @@ import { appendJournalEvent } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
 import { entryLockIn, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
-import { recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
+import { damagedRevision, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
 import { isTemporaryOf, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
@@ -453,7 +453,8 @@ export async function writeFiles(history, files) {
  * Put a kept content back over the file, keeping the one it replaces: a
  * restore is a change like any other, and is undone like one. `allow` is
  * asked under the lock, with the kept content's file, and stops the restore
- * with what it answers, unless null.
+ * with what it answers, unless null. A kept content whose bytes are no longer
+ * those its id says is not put back (`damaged`).
  */
 export async function restoreFile(history, { path: asked, named = asked, id, expected, allow }) {
   const levelDir = levelOf(history);
@@ -475,6 +476,7 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
     if (stale) return { outcome: "stale", path: named, stale };
     const kept = await revisionFile(place.store, id);
     if (!kept) return { outcome: "unknown", path: named };
+    if (await damagedRevision(kept.file, id)) return { outcome: "damaged", path: named, id };
     const refusal = allow ? await allow({ kept: kept.file, real: place.real }) : null;
     if (refusal) return { outcome: "refused", path: named, refusal };
     if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };

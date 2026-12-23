@@ -1,13 +1,13 @@
-// What a change replaces is kept without being copied where it can be, and
-// what a unit's kept versions take can be asked (ADR-0088).
+// What a change replaces is kept as bytes of its own, which nothing changes
+// after, and what a unit's kept versions take can be asked (ADR-0088).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fsp, { link, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import fsp, { link, mkdir, mkdtemp, open, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { deleteFile, revisionOf, writeFiles } from "../src/file-history.mjs";
+import { deleteFile, restoreFile, writeFiles } from "../src/file-history.mjs";
 import { keptVersions } from "../src/file-revisions.mjs";
 
 async function film(t) {
@@ -22,49 +22,37 @@ async function film(t) {
   return { root, dir, history, store, ids, write: (name, text) => writeFiles(history, [{ path: name, content: Buffer.from(text) }]) };
 }
 
-/** Refuse a reflink, as a file system without them does, and count the copies made; the rest as it is. */
-function withoutReflinks(t, { links = true } = {}) {
-  const real = { copyFile: fsp.copyFile, link: fsp.link };
-  const copies = [];
+/** Take reflinks away, as a file system without them does. */
+function withoutReflinks(t) {
+  const real = fsp.copyFile;
   fsp.copyFile = async (from, to, mode = 0) => {
     if (mode & fsp.constants.COPYFILE_FICLONE_FORCE) throw Object.assign(new Error("ENOTSUP"), { code: "ENOTSUP" });
-    copies.push(String(from));
-    return real.copyFile(from, to);
+    return real(from, to);
   };
-  if (!links) fsp.link = async () => { throw Object.assign(new Error("EPERM"), { code: "EPERM", syscall: "link" }); };
   syncBuiltinESMExports();
-  t.after(() => { Object.assign(fsp, real); syncBuiltinESMExports(); });
-  return copies;
+  t.after(() => { fsp.copyFile = real; syncBuiltinESMExports(); });
 }
 
-test("a large file replaced or deleted is kept as it is, under another name, and none of it is copied", async (t) => {
-  const { dir, history, store, ids } = await film(t);
-  const copies = withoutReflinks(t);
-  const clip = path.join(dir, "clip.mp4");
-  const made = async (at, size) => { const file = await open(at, "w"); await file.truncate(size); await file.close(); };
-  await made(clip, 64 * 1024 ** 2);
-  const { ino } = await stat(clip);
-  await made(path.join(dir, "new.tmp"), 32 * 1024 ** 2);
-  assert.equal((await writeFiles(history, [{ path: "clip.mp4", temporary: path.join(dir, "new.tmp") }])).outcome, "written");
-  const [kept] = await ids("clip.mp4");
-  assert.equal((await stat(path.join(store("clip.mp4"), kept))).ino, ino);
-  const after = (await stat(clip)).ino;
-  assert.equal((await deleteFile(history, { path: "clip.mp4" })).outcome, "deleted");
-  assert.ok((await Promise.all((await ids("clip.mp4")).map((id) => stat(path.join(store("clip.mp4"), id))))).some((one) => one.ino === after));
-  assert.deepEqual(copies, []);
-});
+for (const [change, how] of [["replaced", (at) => at.write("clip.txt", "new")], ["deleted", (at) => deleteFile(at.history, { path: "clip.txt" })]]) {
+  test(`a file ${change} while a program has it open, or another name for it: what is kept is not what they write`, async (t) => {
+    const at = await film(t);
+    withoutReflinks(t);
+    const clip = path.join(at.dir, "clip.txt");
+    await writeFile(clip, "one");
+    const { ino } = await stat(clip);
+    const program = await open(clip, "a");
+    await how(at);
+    await program.appendFile(" and more");
+    await program.close();
+    const [id] = await at.ids("clip.txt");
+    const kept = path.join(at.store("clip.txt"), id);
+    assert.equal(await readFile(kept, "utf-8"), "one");
+    assert.notEqual((await stat(kept)).ino, ino);
+    assert.equal((await stat(kept)).nlink, 1);
+  });
+}
 
-test("where no hard link can be made the previous content is copied, and kept all the same", async (t) => {
-  const at = await film(t);
-  await at.write("a.md", "one");
-  const copies = withoutReflinks(t, { links: false });
-  assert.equal((await at.write("a.md", "two")).outcome, "written");
-  assert.deepEqual(copies, [path.join(at.dir, "a.md")]);
-  const [id] = await at.ids("a.md");
-  assert.equal(await readFile(path.join(at.store("a.md"), id), "utf-8"), "one");
-});
-
-test("a file someone else has another name for is copied: what they write through it changes nothing kept", async (t) => {
+test("a file someone else has another name for is kept apart: what they write through it changes nothing kept", async (t) => {
   const at = await film(t);
   withoutReflinks(t);
   const theirs = path.join(at.root, "theirs.md");
@@ -76,25 +64,23 @@ test("a file someone else has another name for is copied: what they write throug
   assert.equal(await readFile(path.join(at.store("a.md"), id), "utf-8"), "one");
 });
 
-test("a change that kept the file and was refused, and the file written in place since: the store says only what it holds", async (t) => {
+test("a kept version whose bytes are not those its id says is not put back, and says so; kept again, it is mended", async (t) => {
   const at = await film(t);
-  withoutReflinks(t);
   await at.write("a.md", "one");
-  // The change fails once the file is kept: it is one file by two names.
-  const real = fsp.rename;
-  fsp.rename = async (from, to) => {
-    if (String(to).endsWith(`${path.sep}a.md`)) throw Object.assign(new Error("EIO"), { code: "EIO", syscall: "rename" });
-    return real(from, to);
-  };
-  syncBuiltinESMExports();
-  await assert.rejects(at.write("a.md", "two"));
-  fsp.rename = real;
-  syncBuiltinESMExports();
-  await writeFile(path.join(at.dir, "a.md"), "edited in place");
-  assert.equal((await at.write("a.md", "three")).outcome, "written");
-  const kept = await at.ids("a.md");
-  assert.deepEqual(kept.map((id) => id.split("__")[1]), [revisionOf("edited in place")]);
-  assert.equal(await readFile(path.join(at.store("a.md"), kept[0]), "utf-8"), "edited in place");
+  const { mtime } = await stat(path.join(at.dir, "a.md"));
+  await at.write("a.md", "two");
+  const [id] = await at.ids("a.md");
+  const kept = path.join(at.store("a.md"), id);
+  await writeFile(kept, "scribbled over");
+  assert.deepEqual(await restoreFile(at.history, { path: "a.md", id }), { outcome: "damaged", path: "a.md", id });
+  assert.equal(await readFile(path.join(at.dir, "a.md"), "utf-8"), "two");
+  assert.deepEqual(await at.ids("a.md"), [id]);
+  // The same content, of the same time, replaced once more: the store has it whole again.
+  await writeFile(path.join(at.dir, "a.md"), "one");
+  await utimes(path.join(at.dir, "a.md"), mtime, mtime);
+  await at.write("a.md", "three");
+  assert.equal(await readFile(kept, "utf-8"), "one");
+  assert.equal((await restoreFile(at.history, { path: "a.md", id })).outcome, "restored");
 });
 
 test("what a unit's kept versions take is said for all and for each file, largest first, and nothing is removed", async (t) => {
@@ -110,4 +96,18 @@ test("what a unit's kept versions take is said for all and for each file, larges
   ]);
   for (const file of all.files) assert.ok(file.oldest <= file.newest && !Number.isNaN(Date.parse(file.oldest)));
   assert.equal((await at.ids("a.md")).length, 2);
+});
+
+test("a store that is a link, or holds one, leads nowhere: another unit's versions are not this one's", async (t) => {
+  const at = await film(t);
+  await at.write("a.md", "one");
+  await at.write("a.md", "two");
+  const other = path.join(at.root, "other");
+  await mkdir(other);
+  await symlink(path.join(at.dir, ".revisions"), path.join(other, ".revisions"));
+  assert.deepEqual(await keptVersions(other), { count: 0, bytes: 0, files: [] });
+  await rm(path.join(other, ".revisions"));
+  await mkdir(path.join(other, ".revisions"));
+  await symlink(at.store("a.md"), path.join(other, ".revisions", "a.md"));
+  assert.deepEqual(await keptVersions(other), { count: 0, bytes: 0, files: [] });
 });

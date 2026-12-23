@@ -12,8 +12,8 @@ export type { RevisionMeta };
 export type FileStore = readonly StorePlace[];
 /**
  * Snapshot a file's current content before it is overwritten or deleted,
- * whatever its size and type (ADR-0084): by a reflink or a hard link, or a copy
- * where neither can be made, never read into memory. Throws when it cannot be kept.
+ * whatever its size and type (ADR-0084): as bytes of its own, by a reflink or
+ * a copy, never read into memory. Throws when it cannot be kept.
  *
  * Returns null when there is nothing to snapshot, which is the normal case for
  * a file being created for the first time.
@@ -32,6 +32,8 @@ export declare function revisionFile(places: FileStore, id: string): Promise<{
   file: string;
   size: number;
 } | null>;
+/** The revision a kept content's id says, when its bytes are not those any more; null when they are. */
+export declare function damagedRevision(file: string, id: string): Promise<string | null>;
 /** What one file's earlier contents take. */
 export interface KeptOfFile {
   /** The file, in its level. */
@@ -48,5 +50,5 @@ export interface KeptVersions {
   bytes: number;
   files: KeptOfFile[];
 }
-/** Measure what a level's store holds; removes nothing. */
+/** Measure what a level's store holds; removes nothing, and follows no link. */
 export declare function keptVersions(levelDir: string): Promise<KeptVersions>;

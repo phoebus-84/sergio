@@ -102,6 +102,8 @@ export type FileRestored<R = never> =
   | { outcome: "restored"; path: string; key: string; previous: RevisionMeta | null }
   /** No such kept content of the file. */
   | { outcome: "unknown"; path: string }
+  /** The kept content's bytes are no longer those its id says: nothing was changed. */
+  | { outcome: "damaged"; path: string; id: string }
   | { outcome: "refused"; path: string; refusal: R }
   | FileRefusal;
 
