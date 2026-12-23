@@ -122,7 +122,8 @@ The same of a source of 100,000 small files in 100 folders, whose pin is 17 MB:
 
 What is computed of many files is computed 10 ms at a time; what is left is the pin's one
 file, read, hashed, parsed and written each in one go (parsing takes 60 ms). A test holds
-the ratio of the longest hold to that parse under 2.5; it was 3.9 before.
+the ratio of the longest hold to that parse, both in the process's own time, under 2.5: it
+is 1.3 to 1.7, on an idle machine or a busy one, and was 4.8 before.
 
 The pin of the first source is 1.1 kB on disk, some 200 bytes a file. Files are hashed as streams: before,
 each was read whole, and a source with a file over 2 GiB could not be pinned at all.

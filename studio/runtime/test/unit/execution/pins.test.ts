@@ -347,21 +347,27 @@ describe("a source of many files (ADR-0099)", () => {
     const text = `${JSON.stringify(pin, null, 2)}\n`;
     mkdirSync(join(dir, "source", "pins"), { recursive: true });
     writeFileSync(join(dir, "source", "pins", "poesia.json"), text);
+    /**
+     * What this process has worked, in milliseconds. Not the clock: on a machine busy with something else a hold
+     * lasts for as long as the system leaves the process waiting, which is none of its doing.
+     */
+    const worked = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1000; };
+    const BOUND = 2.5;
     // The quiet measure, of this run: the pin parsed, which is one step whatever is done around it.
     const quiet = Math.min(...[1, 2, 3, 4, 5].map(() => {
-      const from = performance.now();
+      const from = worked();
       JSON.parse(text);
-      return performance.now() - from;
+      return worked() - from;
     }));
-    /** The longest the process was held while the work ran, the shortest of three runs. */
+    /** The most worked between two turns of the loop, the least of three runs. */
     const held = async (work: () => Promise<unknown>) => {
       const runs = [];
       for (let n = 0; n < 3; n++) {
-        let last = performance.now();
+        let last = worked();
         let longest = 0;
-        const beat = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 1);
+        const beat = setInterval(() => { const now = worked(); longest = Math.max(longest, now - last); last = now; }, 1);
         await work();
-        longest = Math.max(longest, performance.now() - last);
+        longest = Math.max(longest, worked() - last);
         clearInterval(beat);
         runs.push(longest);
       }
@@ -374,6 +380,6 @@ describe("a source of many files (ADR-0099)", () => {
       describe: await held(() => svc.describePins(REF)) / quiet,
       status: await held(() => svc.status(REF, "review-chain")) / quiet,
     };
-    for (const [what, ratio] of Object.entries(ratios)) expect(ratio, what).toBeLessThan(2.5);
+    for (const [what, ratio] of Object.entries(ratios)) expect(ratio, what).toBeLessThan(BOUND);
   });
 });
