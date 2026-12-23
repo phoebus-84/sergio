@@ -13,6 +13,7 @@ import { WORKSPACE_PARAMS, guardWorkspacePath, workspaceOf } from "./workspace-t
 import { COMFYUI_PROVIDER, cleanVoiceWithComfyUi } from "./comfyui-speech.js";
 import { existsSync } from "node:fs";
 import { runBy } from "./run-context.js";
+import type { ToolRoles } from "./tool-roles.js";
 
 const fail = (error: unknown) => ({
   content: [{ type: "text" as const, text: `❌ ${(error as { code?: string }).code ? `${(error as { code: string }).code}: ` : ""}${error instanceof Error ? error.message : String(error)}` }],
@@ -21,6 +22,9 @@ const fail = (error: unknown) => ({
 });
 
 const db = (n: number | null | undefined, unit: string) => (n === null || n === undefined || !Number.isFinite(n) ? "–" : `${n.toFixed(1)} ${unit}`);
+
+/** What pva_clean_voice asks a model for (ADR-0092). */
+export const CLEAN_VOICE_ROLES: ToolRoles = { "of a recording": "voice-isolated" };
 
 export function registerAudioTools(pi: ExtensionAPI): void {
   const libraryRoot = () => process.env.AVG_LIBRARY_ROOT || join(process.cwd(), "library");

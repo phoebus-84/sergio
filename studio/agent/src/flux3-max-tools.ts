@@ -20,6 +20,7 @@ import { resolveConfig } from "./config.js";
 import { paidCall, providerCost } from "./spend.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { putInUnit } from "./unit-writes.js";
+import type { ToolRoles } from "./tool-roles.js";
 import { withNameHeld } from "@studio/contracts/src/file-locks.mjs";
 
 export const FLUX3_MAX_TEXT_PROFILE_ID = "blackforestlabs/flux-3-max/text-to-video@v1";
@@ -64,6 +65,9 @@ function imageDataUrl(filePath: string, bytes: Buffer): string {
   if (!mime) throw new Error(`Unsupported image type: ${ext || "no extension"} (png, jpg or webp)`);
   return `data:${mime};base64,${bytes.toString("base64")}`;
 }
+
+/** What the tool asks a model for (ADR-0092). */
+export const FLUX3_MAX_ROLES: ToolRoles = { "from the prompt": "clip-from-prompt", "from an opening picture": "clip-from-first-frame", "with a closing picture": "clip-between-frames" };
 
 /** Get the price actually assigned to this API key; account discounts apply. */
 export async function flux3MaxLivePrice(apiKey: string, endpointId: string, signal?: AbortSignal): Promise<LivePrice> {

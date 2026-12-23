@@ -50,8 +50,11 @@ import { FACINGS, turnToFaceZ, type Facing } from "./glb.js";
 import { describeRigExam, examineRig, type RigExam } from "./rig-exam.js";
 import { pictureExtension } from "./model-tools.js";
 import { jsonText, othersNamed, putInUnit, type Output } from "./unit-writes.js";
+import type { ToolRoles } from "./tool-roles.js";
 
 export const RIG_TOOL = "pva_rig_model";
+/** What the tool asks a model for (ADR-0092). */
+export const RIG_ROLES: ToolRoles = { "of a model": "rig-for-a-model" };
 
 export type RigEngine = "hyper3d" | "meshy";
 export const RIG_ENGINES: readonly [RigEngine, ...RigEngine[]] = ["hyper3d", "meshy"];

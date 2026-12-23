@@ -69,6 +69,7 @@ import { guardPath, readCheckedFile, writePlaceSync } from "./trust-guards.js";
 import { arrived } from "./paid-work.js";
 import { runBy } from "./run-context.js";
 import { putInUnit, withStaging, type Output } from "./unit-writes.js";
+import type { ToolRoles } from "./tool-roles.js";
 import { OutputRefused, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 
 export const LOCATION_SET_TOOL = "pva_location_set";
@@ -76,6 +77,13 @@ export const LOCATION_VIEWS_TOOL = "pva_location_views";
 export const LOCATION_SPLAT_TOOL = "pva_location_splat";
 export const LOCATION_MESH_TOOL = "pva_location_mesh";
 export const LOCATION_SETS_TOOL = "pva_location_sets";
+/** What each tool that makes something of a place asks a model for (ADR-0092). */
+export const LOCATION_ROLES: Readonly<Record<string, ToolRoles>> = {
+  [LOCATION_SET_TOOL]: { "from pictures": "place-posed" },
+  [LOCATION_VIEWS_TOOL]: { "from a set's frames": "place-seen" },
+  [LOCATION_SPLAT_TOOL]: { "from a set's frames, a draft or refined": "place-as-splat" },
+  [LOCATION_MESH_TOOL]: { "from a set's splat": "place-as-mesh" },
+};
 
 /** The operator's account, as far as it is not a secret: beside the other providers' files. */
 export const ATLAS_SETTINGS_RELATIVE = join(".render", "worldlabs-atlas.json");

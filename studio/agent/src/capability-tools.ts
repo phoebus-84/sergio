@@ -61,6 +61,7 @@ import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { ELEVENLABS_KEY_NAME } from "@studio/contracts/src/provider-keys.mjs";
 import { renderProgressBar } from "./render-progress.js";
+import type { ToolRoles } from "./tool-roles.js";
 import {
   assembleNarrationSegments,
   buildNarrationManifest,
@@ -475,6 +476,20 @@ export function canonicalNarrationPath(episodeDir: string): string | null {
 }
 
 // ── Tools ───────────────────────────────────────────────────────────────────
+
+/** What the H3 clip tool asks a model for (ADR-0092). */
+export const H3_ROLES: ToolRoles = { "from the opening picture": "clip-from-first-frame", "with a closing picture": "clip-between-frames" };
+
+/** What the speech tool asks a model for, whoever speaks. */
+export const SPEECH_ROLES: ToolRoles = {
+  "in a voice of the model's, or one saved": "speech-from-text",
+  "like a recording": "speech-like-a-sample",
+  "like a recording whose words are known, or a voice enrolled": "speech-like-a-transcribed-sample",
+  "in a voice described": "speech-in-a-described-voice",
+};
+
+/** What aligning a take asks a model for, when a provider's does it. */
+export const ALIGN_ROLES: ToolRoles = { "of a take and its text": "words-timed" };
 
 /** A MiniMax H3 clip's call and price: the profile's, for the resolution and the seconds asked. Throws on what the tool refuses. */
 export function h3Price(params: { shotId?: string; model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {
