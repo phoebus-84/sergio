@@ -263,7 +263,9 @@ those of the levels above it; of two with one id, the nearest.
   takes one so too: `imageReferenceId`.) A still of a provider is always so, whatever
   its record says later. What Sergio saves is so too: only a person, from the
   application, says a picture of their own is `free`, and only a person changes
-  or deletes a record there. While a record cannot be read, no picture passes:
+  or deletes a record there (Sergio may rename the scene or the episode it is
+  in). Claude Code and Pi are refused a write of these records by hand too; Codex
+  is not, and no shell is. While a record cannot be read, no picture passes:
   the refusal says which to mend. A copy encoded
   again or cropped is not recognised.
 - **Finding stills:** `pva_search_reference_pictures` asks the providers of

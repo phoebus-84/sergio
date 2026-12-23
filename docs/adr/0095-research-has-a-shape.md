@@ -62,7 +62,10 @@ of, and the refusal says which record to mend. Refused, each in one sentence tha
 - **every tool**, before it starts. One door (`reference-door.ts`) stands around every tool the
   extension registers and is shut by default: each text of a call that names a file, or a folder
   with one in it, is looked at, whatever its parameter is called and whether or not the tool
-  asks a model. What may name one all the same is a short list, each with why (`LET_THROUGH`). A
+  asks a model. It is looked for from every unit the call names, wherever it names it: at its top,
+  in one item of a list, by its folder. A folder is looked into whole; a list of files (a concat
+  list, a playlist) and a numbered name (`x%03d.png`) are looked at file by file; past 20,000
+  files, or where a list names what cannot be looked at, the call is refused. What may name one all the same is a short list, each with why (`LET_THROUGH`). A
   test reads the parameters from the tools' own definitions and tries them all, so a tool added
   is held with no line written; another calls tools through the registration, and fails when the
   door is taken from it;
@@ -151,9 +154,23 @@ model, not a guard. A gateway that should have neither names its own list.
 - A door reads the project's records once for all it does. 500 clips brought in against 300
   records take 0.1 s, a fifth of the clips being the size of a record and so read; read per
   file they would take 6.7 s.
-- **This is a door, not a sandbox.** What a file a tool reads names in its turn (a Blender script,
-  a job's own declaration), and what a shell does, are not looked into: an agent with a shell can
-  write a record or run FFmpeg by hand. The turn's history says what it changed (ADR-0090).
+- **This is a door, not a sandbox.** It stands around the studio's own tools. What a file a tool
+  reads names in its turn (a Blender script, a job's own declaration) is not looked into, but for
+  a list of files.
+- **The host's own tools do not pass the door.** Claude Code, Codex and Pi have a write, an edit
+  and a shell of their own. With them an agent can copy a picture, forge a record or delete one.
+  Where the host asks first, its write and its edit are refused research's records, sources' and
+  their earlier versions among them: by permission rules for Claude Code, in a studio folder and in
+  the gateway's sessions, and by the extension's guard for Pi. A studio folder made before has the
+  rules when `sergio init` runs again. **Codex has no such rule, and no host's shell is held**: an
+  agent with a shell can write, move or delete a record, or run FFmpeg by hand. The turn's history
+  says what it changed (ADR-0090).
+- **Who can make the history of a record go**, and with it the memory that a still was a
+  provider's: a person who deletes the record's level, or its versions, with the operator's
+  credential, which is their decision; and a shell. Deleting the record alone does not: what it
+  said is kept. The studio's tools and the agent's credential do neither.
+- **The agent may rename a level.** A series, an episode, a scene or a shot takes its records with
+  it as they were. It may not delete one that holds a record, nor move it to where no level is.
 - An older render whose files were replaced since is known by neither the cut nor the files it
   was made of: a preview may nest it, a final render never does.
 - One broken record stops a project's pictures until it is mended. That is the price of the rule.
