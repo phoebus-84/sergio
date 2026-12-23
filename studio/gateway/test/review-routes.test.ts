@@ -378,6 +378,28 @@ describe("a stage completed before its files' digests were recorded", () => {
     }
   });
 
+  it("and one that has its digests and names no attempt: the status and the takes give one reviewOf, and the route takes it", async () => {
+    const operator = { "x-test-principal": "operator" };
+    for (const [route, note, said, unnumbered, attempt] of [
+      ["approve", {}, "approved", /./, "0"], ["reject", { note: "no" }, "rejected", /./, "0"], ["approve", {}, "approved", /^stage-completed$/, "1"],
+    ] as const) {
+      const { app, dir } = await appWithEpisode();
+      await toAwaitingReview(app, dir);
+      const file = join(dir, JOURNAL_RELATIVE_PATH);
+      const lines = (await readFile(file, "utf-8")).trim().split("\n").map((line) => JSON.parse(line) as { type: string; data: { stageId: string; attemptNumber?: number; digests?: unknown[] } });
+      expect(lines.some(({ type, data }) => type === "stage-completed" && data.stageId === STAGE && data.digests)).toBe(true);
+      for (const { type, data } of lines) if (data.stageId === STAGE && unnumbered.test(type)) delete data.attemptNumber;
+      await writeFile(file, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+      const reviewOf = await shown(app);
+      expect(reviewOf).toMatch(new RegExp(`^${attempt}:[0-9a-f]{64}$`));
+      const takes = (await app.inject({ url: `${BASE}/takes`, headers: operator })).json().stages as { stageId: string; reviewOf?: string }[];
+      expect(takes.find(({ stageId }) => stageId === STAGE)!.reviewOf).toBe(reviewOf);
+      const answer = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/${route}`, headers: operator, payload: { ...note, reviewOf } });
+      expect([answer.statusCode, answer.json().outcome?.status], answer.body).toEqual([200, said]);
+      await app.close();
+    }
+  });
+
   it("is told what keeps it from being decided on, when neither the status nor the takes can say what it is about", async () => {
     const operator = { "x-test-principal": "operator" };
     // No file recorded; one that is gone; one that is empty; a folder, as an old completion could name.
