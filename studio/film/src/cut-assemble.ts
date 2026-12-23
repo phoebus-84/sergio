@@ -25,6 +25,7 @@ import {
   type CutClip, type CutTimeline, type CutTrack, type CutTransition,
 } from "@studio/contracts/src/cut-timeline.mjs";
 import { timecode, type ShotManifest } from "@studio/contracts/src/film.mjs";
+import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { readPointer } from "./cut-render.js";
 import { cutOrEmpty, readCut, revisionOf, writeCut } from "./cut-store.js";
 import { FilmError, childUnits, existingUnitDir, levelOf, readManifest, unitLabel, type UnitRef } from "./units.js";
@@ -120,6 +121,7 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
   }
   if (track.clips.some((clip) => clip.locked)) throw new FilmError(`the shot ${unitLabel(ref)} has a clip a person locked: it is not replaced`, "locked");
 
+  const references = referenceLook(root, ref.channel);
   let source: CutClip["source"];
   let file: string;
   if (options.media) {
@@ -132,13 +134,19 @@ async function assembleShot(root: string, ref: UnitRef, options: AssembleOptions
       file = join(dir, options.media);
     }
     if (!existsSync(file)) throw new FilmError(`${options.media} is not there`, "missing-file");
+    const kept = references.refusal(file, options.media);
+    if (kept) throw new FilmError(kept, "reference-only");
   } else {
-    const candidate = mediaUnder(join(dir, "assets"), VIDEO)[0] ?? mediaUnder(join(dir, "assets"), IMAGE)[0];
+    const inAssets = (path: string): string => relative(dir, path).split("\\").join("/");
+    const found = [...mediaUnder(join(dir, "assets"), VIDEO), ...mediaUnder(join(dir, "assets"), IMAGE)];
+    // The newest that may be used: a copy of a reference is passed over, and said when there is nothing else.
+    const candidate = found.find((one) => references.refusal(one.file) === null);
+    if (!candidate && found[0]) throw new FilmError(references.refusal(found[0].file, inAssets(found[0].file))!, "reference-only");
     if (!candidate) {
       throw new FilmError(`the shot ${unitLabel(ref)} has no picture under assets/ yet: make or import its media, or name a file of the film (media: "project:footage/…")`, "no-media");
     }
     file = candidate.file;
-    source = { path: relative(dir, file).split("\\").join("/") };
+    source = { path: inAssets(file) };
   }
   const info = await probeFile(file);
   if (!info.hasVideo) throw new FilmError(`${file} has no picture`, "no-media");

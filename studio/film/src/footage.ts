@@ -16,6 +16,7 @@ import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { PATH_LINK_ESCAPE, guardPath, realPathOf } from "@studio/contracts/src/path-guard.mjs";
+import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAtomically } from "./authoring.js";
 import { serialize } from "./cut-store.js";
@@ -118,6 +119,8 @@ export interface IngestOptions {
   proxy?: boolean;
   /** A stop before the file is copied brings nothing in (`cancelled`); one after it keeps the clip, and says in `missing` what was not made. */
   signal?: AbortSignal;
+  /** What says a file is kept as a reference only (ADR-0095). Whoever brings in several hands the same to each, so that the film's records are read once; made for this file by default. */
+  references?: ReferenceLook;
 }
 
 export interface IngestResult {
@@ -144,6 +147,9 @@ export async function ingestFootage(root: string, film: string, file: string, op
     throw new FilmError(`${source} is not there`, "missing-file");
   }
   if (!info.isFile()) throw new FilmError(`${source} is not a file`, "missing-file");
+  // Never footage, whatever else is true of it: said before anything is read or copied.
+  const kept = (options.references ?? referenceLook(root, film)).refusal(source);
+  if (kept) throw new FilmError(kept, "reference-only");
   const refuseIfStopped = (): void => {
     if (options.signal?.aborted) throw new FilmError(`stopped before ${basename(source)} was brought in`, "cancelled");
   };
