@@ -503,6 +503,27 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     expect(readdirSync(join(dir, ".revisions/assets/images/s1.jpg"))).toHaveLength(4);
   });
 
+  it("a hostile manifest, whose aliases multiply, is refused, and holds the plan no longer than a plain one of its size", async () => {
+    const { ref, dir } = unitFor("episode");
+    for (const prompt of ["one", "two"]) await run("pva_generate_image", { ...ref, sceneId: "s1", prompt });
+    // Old enough to be asked about: the records are read then.
+    const later = Date.now() + 40 * 24 * 60 * 60 * 1000;
+    const timed = async (text: string) => {
+      put(dir, "character.yaml", text);
+      const from = performance.now();
+      vi.spyOn(Date, "now").mockReturnValue(later);
+      try { return { ran: await run("pva_plan_free_space", { ...ref, keepLast: 1 }, "agent"), took: performance.now() - from }; } finally { vi.mocked(Date.now).mockRestore(); }
+    };
+    await run("pva_generate_image", { ...ref, sceneId: "s1", prompt: "three" });
+    const many = 700;
+    const plain = `forms:\n${Array.from({ length: many }, (_, i) => ` - { id: f${i} }\n`).join("")}`;
+    await timed(plain);
+    const quiet = Math.max(...[await timed(plain), await timed(plain), await timed(plain)].map(({ ran, took }) => { expect(ran.result.isError, ran.said).toBe(false); return took; }));
+    const hostile = await timed(`forms: [&f { releases: [&r { path: a/b }${", *r".repeat(many)}] }${", *f".repeat(many)}]`);
+    expect([hostile.ran.result.isError, hostile.ran.said]).toEqual([true, expect.stringMatching(/character\.yaml cannot be read/)]);
+    expect(hostile.took).toBeLessThan(10 * quiet);
+  }, 120_000);
+
   /** Hold what the network answers at an address until it is let go. */
   function holdAt(address: string) {
     let reached!: () => void;

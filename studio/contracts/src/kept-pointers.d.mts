@@ -7,5 +7,8 @@ export declare class RecordUnreadable extends Error {
   readonly record: string;
 }
 
+/** How many files and folders are looked at behind one link out of the library before the read stops, naming it. */
+export declare const MOST_OUTSIDE: number;
+
 /** Read every record of a channel or a film, links followed as the engine follows them: answers why the version of `revision` of the file at `real` must stay, or null. */
-export declare function keptPointers(root: string, project: string, options: { parseYaml: (text: string) => unknown; signal?: AbortSignal }): Promise<(revision: string, real: string) => "approval" | "take" | "release" | "record" | null>;
+export declare function keptPointers(root: string, project: string, options: { parseYaml: (text: string) => unknown; signal?: AbortSignal; most?: number }): Promise<(revision: string, real: string) => "approval" | "take" | "release" | "record" | null>;

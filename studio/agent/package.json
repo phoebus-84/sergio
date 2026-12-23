@@ -86,6 +86,7 @@
     "@studio/film": "workspace:*",
     "@studio/style": "workspace:*",
     "@integration/graphics": "workspace:*",
-    "@integration/wan": "workspace:*"
+    "@integration/wan": "workspace:*",
+    "yaml": "^2.9.0"
   }
 }

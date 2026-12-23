@@ -203,10 +203,10 @@ describe("the route that frees space", () => {
     expect([freed.bytes, freed.spared.map(({ why }: { why: string }) => why)]).toEqual([0, ["last", "approval"]]);
     expect((await ask("GET", `${EPISODE}/revisions?path=a.md`)).revisions.map((one: { contentAvailable: boolean }) => one.contentAvailable)).toEqual([true, true]);
 
-    symlinkSync(scratch(), join(disk, "tides", "artifacts"));
+    symlinkSync(join(disk, "not-there"), join(disk, "tides", "artifacts"));
     const refused = await ask("POST", `${EPISODE}/space/free`, { dryRun: false, keepLast: 1 }, 409);
     expect(validateUnitSpace("SpaceRefusal", refused)).toEqual([]);
-    expect(refused).toMatchObject({ error: "RECORD_UNREADABLE", details: { record: "series/physics/episodes/tides/artifacts" }, message: expect.stringMatching(/leads out of the library/) });
+    expect(refused).toMatchObject({ error: "RECORD_UNREADABLE", details: { record: "series/physics/episodes/tides/artifacts" }, message: expect.stringMatching(/is a link to what is not there/) });
   });
 
   it("a gateway that stops ends a drop under way after its file, and the line says what went", async () => {

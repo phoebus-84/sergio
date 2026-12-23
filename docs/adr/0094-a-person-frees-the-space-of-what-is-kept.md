@@ -88,13 +88,18 @@ character's release. A record that is there and cannot be read stops the run wit
 This spares some that nobody needs (an old render's report names its timeline), never one that
 somebody does. The answer says how many stay, and why.
 
-**Links are followed, as every reader of a record follows them.** A level's folder (a series, an
-episode, a scene, a shot) can be a link to anywhere, another disk among it, for the engine; so
-it is for what is freed and for what is read of it. Any other link is held by the engine's one
-guard of a path (`path-guard.mjs`) to the library or to the level it is in: one that leads out,
-or to nothing (a disk that is not there), stops the run, and is named, unless its name says a
-file that is no record (a clip, a picture). A character's release holds what a link in it leads
-to, as its hash does. Tests hold the two walks to each other on random films with links.
+**Links are followed, as every reader of a record follows them**, and what is behind one is told
+by looking, never by its name. A level's folder (a series, an episode, a scene, a shot) can be a
+link to anywhere, another disk among it, for the engine; so it is for what is freed and for what
+is read of it. Any other link out of the library is to a person's own folder, media on another
+disk most of all, whose provenance and receipts are beside them: it is **read through** for the
+hashes it says, and nothing behind it is ever written or dropped, since what goes is found from
+the units' own folders and never through such a link. Reading is bounded. A link stops the run,
+and is named, when it leads to a folder the library is in (`/` among them), to more than 100,000
+files and folders, to nothing (a disk that is off), or to what cannot be read. A character's
+release is a folder of the character's, whichever file its manifest is, and holds what a link in
+it leads to, as its hash does; one whose path climbs out is refused. Tests hold the walk that
+reads to the one that frees on random films with links.
 
 **Only what the engine named is the engine's.** A version, a preview or a part of the index is
 told by its name; any other file in those folders is counted in nothing, left, and named
@@ -134,9 +139,8 @@ told by its name; any other file in those folders is counted in nothing, left, a
 - A dropped version's record, some 300 bytes, is never removed.
 - Every JSON and YAML file of a channel is read when a drop is planned that would take any
   version. What was found is not looked for again while the run goes.
-- A folder of a unit that is a link out of the library (a disk of media at `assets/`) stops the
-  freeing of kept versions of its whole channel or film until it is in the library, since records
-  can be behind it. Previews and the index can go all the same.
+- While a disk that something in a channel or a film links to is off, none of its kept versions
+  can be freed: records can be on it. Previews and the index can go all the same.
 - What it costs, on a film of 5,000 versions and 10,000 records, on four cores: measured twice,
   the read took 0.3 s and 1.0 to 1.2 s, the dry run 3.8 s and 5.8 s, and dropping 2,500 versions
   8.8 s and 16 s; `/health` answered in 257 ms at most beside the drop. The read is fit for a

@@ -1390,7 +1390,8 @@ at the gateway's next start or the next run. Refused: `400 BAD_REQUEST` with
 `404 UNIT_NOT_FOUND`; `409 FILE_BUSY` (retryable) while space of the same channel or film is
 being freed; `409 ENGINE_FOLDER`; `409 RECORD_UNREADABLE` when a record that may point at a
 kept version cannot be read, with `details.record`, its path in the channel or the film: a
-folder or a record that is a link out of the library, or to a disk that is not there.
+link to what is not there (a disk that is off), to a folder the library is in, or out of
+the library to more than 100,000 files and folders; a manifest that does not parse.
 A file in the engine's folders that the engine did not name is counted in nothing and
 left: both answers name it, in `strays`. The read is fit for a panel that opens, not to be
 polled.

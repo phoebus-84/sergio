@@ -447,6 +447,10 @@ const LINKED = {
   "its series' folder, to another disk": async (at, disk) => { await approve(at, "approved"); await linked(at, path.join(at.root, "lessons/series/physics"), path.join(disk, "physics")); return "approval"; },
   "its artifacts/ folder": async (at) => { await at.put(EPISODE, "artifacts/cut-record.json", JSON.stringify({ hash: sha("approved") })); await linked(at, path.join(at.dirOf(EPISODE), "artifacts"), path.join(at.root, "store/artifacts")); return "record"; },
   "a JSON of it": async (at) => { await at.put(EPISODE, "artifacts/cut-record.json", JSON.stringify({ hash: sha("approved") })); await linked(at, path.join(at.dirOf(EPISODE), "artifacts/cut-record.json"), path.join(at.root, "store/kept.json")); return "record"; },
+  "a folder called as a file is": async (at) => { await at.put(EPISODE, "pins.old/p.json", JSON.stringify({ hash: sha("approved") })); await linked(at, path.join(at.dirOf(EPISODE), "pins.old"), path.join(at.root, "store/pins")); return "record"; },
+  "a folder, to one called as one of the engine's": async (at) => { await at.put(EPISODE, "pins/p.json", JSON.stringify({ hash: sha("approved") })); await linked(at, path.join(at.dirOf(EPISODE), "pins"), path.join(at.root, "store/.cache")); return "record"; },
+  "its media, to another disk": async (at, disk) => { await at.put(EPISODE, "assets/video/a.mp4.source.json", JSON.stringify({ file: { hash: `sha256:${sha("approved")}` } })); await linked(at, path.join(at.dirOf(EPISODE), "assets"), path.join(disk, "assets")); return "record"; },
+  "a JSON of it, to another disk": async (at, disk) => { await at.put(EPISODE, "r.json", JSON.stringify({ hash: sha("approved") })); await linked(at, path.join(at.dirOf(EPISODE), "r.json"), path.join(disk, "r.json")); return "record"; },
   "its channel's folder, to another disk": async (at, disk) => { await approve(at, "approved"); await linked(at, path.join(at.root, "lessons"), path.join(disk, "lessons")); return "approval"; },
 };
 for (const [what, link] of Object.entries(LINKED)) {
@@ -462,8 +466,12 @@ for (const [what, link] of Object.entries(LINKED)) {
 }
 
 for (const [what, make] of Object.entries({
-  "a folder of the unit that leads out of the library": async (at, disk) => { await writeFile(path.join(disk, "r.json"), "{}"); await symlink(disk, path.join(at.dirOf(EPISODE), "artifacts")); return "series/physics/episodes/tides/artifacts"; },
-  "a JSON that leads out of the library": async (at, disk) => { await writeFile(path.join(disk, "r.json"), "{}"); await symlink(path.join(disk, "r.json"), path.join(at.dirOf(EPISODE), "r.json")); return "series/physics/episodes/tides/r.json"; },
+  "a link to the whole disk": async (at) => { await symlink("/", path.join(at.dirOf(EPISODE), "assets")); return "series/physics/episodes/tides/assets"; },
+  "a link to a folder the library is in": async (at) => { await symlink(path.dirname(await fsp.realpath(at.root)), path.join(at.dirOf(EPISODE), "assets")); return "series/physics/episodes/tides/assets"; },
+  "media on a disk that is not there": async (at, disk) => { await symlink(path.join(disk, "gone"), path.join(at.dirOf(EPISODE), "assets")); return "series/physics/episodes/tides/assets"; },
+  "a link to nothing, called as a clip is": async (at, disk) => { await symlink(path.join(disk, "gone.mov"), path.join(at.dirOf(EPISODE), "take.mov")); return "series/physics/episodes/tides/take.mov"; },
+  "a release whose path climbs out of its character": async (at) => { await at.put(EPISODE, "character.yaml", "forms: [{ releases: [{ path: ../../../../../../../../../../usr/share }] }]"); return "series/physics/episodes/tides/character.yaml"; },
+  "a release whose path is a whole one": async (at) => { await at.put(EPISODE, "character.yaml", "forms: [{ releases: [{ path: /usr/share }] }]"); return "series/physics/episodes/tides/character.yaml"; },
   "an episode's folder on a disk that is not there": async (at, disk) => { await symlink(path.join(disk, "gone"), path.join(at.root, "lessons/series/physics/episodes/moons")); return "series/physics/episodes/moons"; },
   "a character's manifest that does not parse": async (at) => { await at.put(EPISODE, "character.yaml", "forms: [}"); return "series/physics/episodes/tides/character.yaml"; },
 })) {
@@ -477,13 +485,12 @@ for (const [what, make] of Object.entries({
   });
 }
 
-test("a link to a medium, in the library or out of it, there or not, is no record and stops nothing; nor does a loop", async (t) => {
+test("a link to a medium, in the library or out of it, is no record and stops nothing; nor does a loop", async (t) => {
   const at = await library(t);
   const disk = await elsewhere(t);
   await at.write(EPISODE, "a.md", "1", "2", "3");
   await writeFile(path.join(disk, "take.mp4"), "x");
   await symlink(path.join(disk, "take.mp4"), path.join(at.dirOf(EPISODE), "take.mp4"));
-  await symlink(path.join(disk, "gone.mov"), path.join(at.dirOf(EPISODE), "gone.mov"));
   await symlink(path.join(at.root, "lessons"), path.join(at.dirOf(EPISODE), "round"));
   assert.equal((await at.free(EPISODE)).keptVersions.count, 1);
 });
@@ -626,8 +633,8 @@ for (let seed = 1; seed <= 12; seed++) {
     if (odds(0.6)) await put(path.join(film, ".cache/media-index", of(["mine.md", "stills/mine.jpg", "sub/index.json"])), "mine");
     // Deepest first, so that what is moved has its own links already.
     for (const [i, { dir, level }] of [...units.entries()].reverse()) {
-      for (const inner of ["artifacts", "journal", "notes"]) if (odds(0.3) && (await stat(path.join(dir, inner)).catch(() => null))) await linked(at, path.join(dir, inner), path.join(at.root, `store/${i}-${inner}`));
-      if (level > 0 && odds(0.4)) await linked(at, dir, path.join(of([disk, path.join(at.root, "store")]), `unit-${i}`));
+      for (const inner of ["artifacts", "journal", "notes"]) if (odds(0.3) && (await stat(path.join(dir, inner)).catch(() => null))) await linked(at, path.join(dir, inner), path.join(of([disk, at.root]), `store/${i}-${inner}${of(["", ".png"])}`));
+      if (level > 0 && odds(0.4)) await linked(at, dir, path.join(of([disk, path.join(at.root, "store")]), `unit-${i}${of(["", ".v2", ".old"])}`));
     }
     const request = { previews: true, mediaIndex: true };
     const planned = await at.plan(FILM, request);
@@ -667,4 +674,52 @@ test("a folder of a release that cannot be read stops the drop: what its links l
   syncBuiltinESMExports();
   try { await assert.rejects(at.free(FILM), { code: "RECORD_UNREADABLE", record: "characters/ada/character.yaml" }); } finally { fsp.readdir = real; syncBuiltinESMExports(); }
   assert.equal((await at.kept(FILM, "shared/skin.png")).length, 2);
+});
+
+test("a character whose manifest is a link has its releases in its own folder, as its readers have them", async (t) => {
+  const at = await library(t);
+  await at.write(FILM, "characters/ada/forms/doll/1/ada.glb", "released", "2", "3");
+  await at.put(FILM, "characters/ada/character.yaml", RELEASE.block);
+  await linked(at, path.join(at.dirOf(FILM), "characters/ada/character.yaml"), path.join(at.root, "store/ada.yaml"));
+  assert.deepEqual(why(await at.free(FILM)), { last: 1, release: 1 });
+  assert.deepEqual(await at.kept(FILM, "characters/ada/forms/doll/1/ada.glb"), ["2", "released"]);
+});
+
+test("a folder outside the library is read up to so many entries, its loops once; past that the run stops and names the link", async (t) => {
+  const at = await library(t);
+  const disk = await elsewhere(t);
+  for (let i = 0; i < 20; i++) { await mkdir(path.join(disk, `d${i}`)); await writeFile(path.join(disk, `d${i}/r.json`), JSON.stringify(sha(`${i}`))); }
+  await symlink(disk, path.join(disk, "d0/round"));
+  await symlink(disk, path.join(at.dirOf(SHOT), "assets"));
+  const { keptPointers } = await import("../src/kept-pointers.mjs");
+  const why = await keptPointers(at.root, "tide", { parseYaml, most: 41 });
+  assert.equal(why(sha("19").slice(0, 16), path.join(at.dirOf(SHOT), "a.md")), "record");
+  await assert.rejects(keptPointers(at.root, "tide", { parseYaml, most: 40 }), { code: "RECORD_UNREADABLE", record: "scenes/010-shore/shots/020-close/assets", message: /more than 40/ });
+});
+
+test("nothing is written or dropped through a link that is no unit's folder, whatever is behind it", async (t) => {
+  const at = await library(t);
+  const disk = await elsewhere(t);
+  await at.write(SHOT, "a.md", "1", "2", "3");
+  // What the engine's own folders look like, on another disk, reached from every kind of place.
+  await fsp.cp(path.join(at.dirOf(SHOT), ".revisions"), path.join(disk, "media/.revisions"), { recursive: true });
+  await mkdir(path.join(disk, "media/.cache/previews"), { recursive: true });
+  await writeFile(path.join(disk, "media/.cache/previews/frame-000001-r1.jpg"), "x");
+  await writeFile(path.join(disk, "media/a.md"), "theirs");
+  for (const unit of [FILM, SCENE, SHOT]) await symlink(path.join(disk, "media"), path.join(at.dirOf(unit), "assets"));
+  await symlink(path.join(disk, "media"), path.join(at.root, "tide/media.v2"));
+  const before = await everything(disk);
+  const freed = await at.free(FILM, { previews: true });
+  assert.deepEqual([freed.keptVersions.files.map((file) => file.path), freed.previews.files], [["a.md"], 0]);
+  assert.deepEqual(await everything(disk), before);
+});
+
+test("an episode whose folder is a link called as a file is: the version its approval names stays", async (t) => {
+  const at = await library(t);
+  const disk = await elsewhere(t);
+  await at.write(EPISODE, "a.md", "approved", "2", "3");
+  await approve(at, "approved");
+  await fsp.rename(at.dirOf(EPISODE), path.join(disk, "tides"));
+  await symlink(path.join(disk, "tides"), path.join(path.dirname(at.dirOf(EPISODE)), "tides.v2"));
+  assert.deepEqual(why(await at.free({ ...EPISODE, episode: "tides.v2" })), { last: 1, approval: 1 });
 });

@@ -10,9 +10,9 @@
 // ---------------------------------------------------------------------------
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { load as parseYaml } from "js-yaml";
 import { Type } from "typebox";
 import { join } from "node:path";
+import { parse as parseYaml } from "yaml";
 import type { KeptFile, SpaceFreed, UnitSpace } from "@studio/contracts/bindings/ts/unit-space.js";
 import { FREE_SPACE_DEFAULTS, freeSpace, sourceSpace, unitSpace } from "@studio/contracts/src/unit-space.mjs";
 import { WORKSPACE_PARAMS, workspaceOf } from "./workspace-target.js";
@@ -120,7 +120,7 @@ export function registerKeptTools(pi: ExtensionAPI): void {
     async execute(_id, { channel, series, episode, ...asked }) {
       const root = libraryRoot();
       const { label } = workspaceOf(root, { channel, series, episode });
-      const plan = inLibrary(await freeSpace(root, { channel, series, episode }, { ...asked, dryRun: true }, { parseYaml: (text) => parseYaml(text) }), label);
+      const plan = inLibrary(await freeSpace(root, { channel, series, episode }, { ...asked, dryRun: true }, { parseYaml }), label);
       return { content: [{ type: "text" as const, text: describePlan(plan) }], details: plan };
     },
   });
