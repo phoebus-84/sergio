@@ -235,6 +235,8 @@ network disk is slower, and was not measured.
   takes up just after a turn ended) is noted when the gateway hears of it, not before. A file
   written before the baseline is whole is not recorded.
 - **While a snapshot is made** what the agent changes is of unknown origin too.
+  A file the agent, or the snapshot, deletes meanwhile is dated by its folder, so it reads as the
+  agent's when something else in that folder changes later. Its content is kept in either case.
 - What a person's request leaves half made in the unit, because it failed as another program was
   writing it there (a proxy, a contact sheet), is said to be the agent's.
 - What the agent writes to a file in the instant between a report's look and the write, a few
