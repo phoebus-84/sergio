@@ -119,6 +119,7 @@ a person working on Sergio needs.
 | A Chrome for music | `pva_music_render`, `pva_music_check` (Strudel is rendered in it, ADR-0053) | nothing to install once a video has been rendered: Remotion's is used. Before that, any Chrome or Chromium on the machine, or the one `STRUDEL_CHROME_PATH` names; `bun run doctor` shows which under `music` |
 | ImageMagick | vector animation in the agent | `brew install imagemagick` |
 | Python 3.12 | `packages/voice` (local speech) | MLX on Apple Silicon; PyTorch for CPU/CUDA/ROCm — see [portable backends](reference/voice/docs/backends.md) |
+| A picture and text model | finding media by what they show (ADR-0087) | `sergio meaning install`, about 800 MB with ONNX Runtime, never fetched otherwise; without it media are found by their words. `bun run doctor` shows it under `meaning` |
 | Blender 4.2–4.x or 5.2.x LTS | `scene.create`, `scene.render` | 5.2.1 live tested; bundled Python; set `BLENDER_BIN` if needed |
 
 Credentials are environment-only (ADR-0030) — never committed:

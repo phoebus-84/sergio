@@ -125,6 +125,10 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_search_media: { kind: "read", readOnly: true, why: "what an archive has, for pva_fetch_media" },
   pva_fetch_media: { kind: "research", why: "brings an archive's file into the unit, with its licence" },
   pva_search_local_media: { kind: "read", readOnly: true, why: "what the channel has, for pva_reuse_local_media" },
+  pva_index_media_meaning: { kind: "research", why: "reads what the channel's or the film's media show, so that they can be found; what it writes is the machine's own, in `.cache`" },
+  pva_find_by_meaning: { kind: "read", readOnly: true, why: "what the unit can use that shows what a person describes, for pva_reuse_local_media or the cut" },
+  pva_find_similar_media: { kind: "read", readOnly: true, why: "alternatives to one of those" },
+  pva_pick_different_media: { kind: "read", readOnly: true, why: "the most varied of a list of those" },
   pva_reuse_local_media: { kind: "research", why: "brings a file the channel has already into the unit" },
   pva_derive_media: { kind: "research", why: "trims or converts a fetched file, its licence kept" },
   pva_check_provenance: { kind: "read", readOnly: true, why: "whether every fetched file is still the one its record names" },
@@ -188,6 +192,7 @@ export const WRITES_UNJOURNALED: Readonly<Record<string, string>> = Object.freez
   pva_create_source: "makes a channel's source, which is no unit and has no journal",
   pva_ingest_footage: "footage is links or copies of a camera's files, gigabytes at a time, with a catalog of its own that says what came in and when",
   pva_footage: "writes a clip's note in the footage's catalog, whose lock and format are @studio/film's",
+  pva_index_media_meaning: "writes nothing of a unit's: its index and the stills it shows are a cache of the channel's or the film's (`.cache/media-index/`), made again from the files at no cost",
   pva_inspect_media: "writes a contact sheet of a file, a view made again whenever it is asked for",
 });
 

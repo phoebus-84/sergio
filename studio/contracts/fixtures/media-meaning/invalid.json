@@ -1,0 +1,13 @@
+[
+  {"name": "a clip answered with no word on its instant", "definition": "MediaFound", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/hits/0/at"}]},
+  {"name": "an instant before the start", "definition": "MediaFound", "base": 0, "code": "minimum", "patch": [{"op": "replace", "path": "/hits/0/at", "value": -1}]},
+  {"name": "a path from the machine's root", "definition": "MediaFound", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/hits/0/media/path", "value": "/tmp/x.mov"}]},
+  {"name": "a file neither footage nor held", "definition": "MediaFound", "base": 0, "code": "pattern", "patch": [{"op": "replace", "path": "/hits/0/media/id", "value": "walk-home"}]},
+  {"name": "a sound", "definition": "MediaFound", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/hits/0/media/kind", "value": "audio"}]},
+  {"name": "a hit that says a field of its own", "definition": "MediaFound", "base": 0, "code": "additionalProperties", "patch": [{"op": "add", "path": "/hits/0/vector", "value": []}]},
+  {"name": "words that say more than all", "definition": "MediaFound", "base": 0, "code": "maximum", "patch": [{"op": "replace", "path": "/hits/0/words", "value": 2}]},
+  {"name": "a pick with no distance", "definition": "MediaPicked", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/picks/1/apart"}]},
+  {"name": "a fraction of a file", "definition": "MediaIndexRefreshed", "base": 0, "code": "type", "patch": [{"op": "replace", "path": "/embedded", "value": 1.5}]},
+  {"name": "a refresh that does not say what it kept", "definition": "MediaIndexRefreshed", "base": 0, "code": "required", "patch": [{"op": "remove", "path": "/kept"}]},
+  {"name": "a refusal of no kind there is", "definition": "MeaningRefusal", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/code", "value": "oops"}]}
+]

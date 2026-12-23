@@ -92,6 +92,7 @@ record describes code that has since changed.
 | [0084](./0084-what-replaces-a-file-keeps-what-it-replaced) | What replaces a file keeps what it replaced, whoever does it and whatever its size | Proposed; accepted when the change that implements it is merged. |
 | [0085](./0085-the-gateway-runs-the-agents-tools-for-the-operator) | The gateway runs the agent's own tools for the operator | Proposed; accepted when the change that implements it is merged. |
 | [0086](./0086-a-picture-says-what-made-it-and-a-cost-can-be-asked-first) | A picture says what made it, a person chooses with what, and a cost can be asked first | Proposed; accepted when the change that implements it is merged. |
+| [0087](./0087-a-films-media-are-found-by-what-they-show) | Media are found by what they show, for an episode as for a film, with a model on the person's machine | Proposed; accepted when the change that implements it is merged. |
 | [0088](./0088-what-a-tool-makes-is-in-the-history-like-an-edit) | What a tool makes is in the history like a hand's edit | Proposed; accepted when the change that implements it is merged. |
 | [0089](./0089-a-fal-price-is-a-rule-in-the-models-profile) | A fal price is a rule written in the model's profile, with the day it was read, and one function reads it | Proposed; accepted when the change that implements it (#310) is merged. |
 

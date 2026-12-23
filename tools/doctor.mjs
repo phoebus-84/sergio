@@ -69,6 +69,16 @@ async function musicChrome() {
   }
 }
 
+/** The model that finds media by what they show (@av/media-index): installed only on request. */
+async function meaningModel() {
+  try {
+    const { installedModel, modelsDir, runtimeDir, runtimeWhole } = await import("@av/media-index");
+    return runtimeWhole(runtimeDir(modelsDir())) ? installedModel()?.id ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
 const checks = [
   { name: "node", detail: probe("node"), required: true },
   { name: "bun", detail: probe("bun"), required: true },
@@ -87,6 +97,12 @@ const checks = [
     detail: await musicChrome(),
     required: false,
     missing: "no Chrome to render music with: a first video render downloads one, or set STRUDEL_CHROME_PATH to any Chrome or Chromium",
+  },
+  {
+    name: "meaning",
+    detail: await meaningModel(),
+    required: false,
+    missing: "the model that finds media by what they show is not installed: `sergio meaning install` (search by words works without it)",
   },
 ];
 

@@ -4,31 +4,39 @@ import { dirname, join, relative } from "node:path";
 import { PROVENANCE_SUFFIX } from "@studio/contracts/src/media-provenance.mjs";
 import type { MediaProvenance } from "@studio/contracts/src/media-provenance.mjs";
 import { readProvenance } from "./archive-media.js";
-import { assertMediaAllowed, assertMediaQuality, mediaHash, mediaPath, verifiedMedia, type MediaRules } from "./media-integrity.js";
+import { assertMediaAllowed, assertMediaQuality, mediaHash, mediaPath, hashingAsItReads, hashingAtOnce, verifiedMedia, verifyingMedia, type MediaRules } from "./media-integrity.js";
 import { newMediaName, publishMedia } from "./media-output.js";
 
 export interface LocalMediaHit { workspace: string; recordPath: string; record: MediaProvenance }
 /** Search canonical records, never following symlinks or advertising broken provenance. */
 export function findLocalMedia(channelDir: string, query = "", limit = 50): LocalMediaHit[] {
+  return hashingAtOnce(findingLocalMedia(channelDir, query, limit));
+}
+/** The same search for a thread that others wait for: it gives it back as it goes, and in the middle of a long file too. */
+export function findLocalMediaAsItReads(channelDir: string, query = "", limit = 50, signal?: AbortSignal): Promise<LocalMediaHit[]> {
+  return hashingAsItReads(findingLocalMedia(channelDir, query, limit), signal);
+}
+function* findingLocalMedia(channelDir: string, query: string, limit: number): Generator<string | undefined, LocalMediaHit[], string> {
   const root = realpathSync(channelDir), wanted = query.toLowerCase().split(/\s+/).filter(Boolean), out: LocalMediaHit[] = [];
   let seen = 0;
-  const walk = (dir: string, depth: number) => {
+  function* walk(dir: string, depth: number): Generator<string | undefined, void, string> {
     if (depth > 7 || out.length >= limit || seen++ > 20_000) return;
     for (const ent of readdirSync(dir, { withFileTypes: true })) {
       if (out.length >= limit) break;
       const path = join(dir, ent.name);
       if (ent.isSymbolicLink()) continue;
-      if (ent.isDirectory()) { if (!ent.name.startsWith(".") && !["node_modules", "output", "attempts"].includes(ent.name)) walk(path, depth + 1); continue; }
+      if (ent.isDirectory()) { if (!ent.name.startsWith(".") && !["node_modules", "output", "attempts"].includes(ent.name)) yield* walk(path, depth + 1); continue; }
       if (!ent.name.endsWith(PROVENANCE_SUFFIX) || !/[/\\]assets[/\\](images|video|sounds|animations|fonts)[/\\]/.test(path)) continue;
+      yield undefined;
       try {
         const workspace = dirname(dirname(dirname(path)));
-        const { record } = verifiedMedia(workspace, relative(workspace, path).replaceAll("\\", "/"));
+        const { record } = yield* verifyingMedia(workspace, relative(workspace, path).replaceAll("\\", "/"));
         const hay = `${record.item.title} ${record.item.creator ?? ""} ${record.attribution} ${record.provider.id}`.toLowerCase();
         if (wanted.every((word) => hay.includes(word))) out.push({ workspace: relative(root, workspace).replaceAll("\\", "/"), recordPath: relative(root, path).replaceAll("\\", "/"), record });
       } catch { /* broken records belong in provenance checks, not reuse results */ }
     }
-  };
-  walk(root, 0);
+  }
+  yield* walk(root, 0);
   return out;
 }
 /** Reapply the destination's policy and copy the self-contained verified chain. */

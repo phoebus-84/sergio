@@ -1,0 +1,15 @@
+{
+  "$comment": "ONNX Runtime for Node, fetched from the npm registry by `sergio meaning install` and never by a dependency install. The integrity is the registry's own, as a lockfile would hold it.",
+  "packages": [
+    {
+      "name": "onnxruntime-node",
+      "version": "1.23.2",
+      "integrity": "sha512-OBTsG0W8ddBVOeVVVychpVBS87A9YV5sa2hJ6lc025T97Le+J4v++PwSC4XFs1C62SWyNdof0Mh4KvnZgtt4aw=="
+    },
+    {
+      "name": "onnxruntime-common",
+      "version": "1.23.2",
+      "integrity": "sha512-5LFsC9Dukzp2WV6kNHYLNzp8sT6V02IubLCbzw2Xd6X5GOlr65gAX6xiJwyi2URJol/s71gaQLC5F2C25AAR2w=="
+    }
+  ]
+}

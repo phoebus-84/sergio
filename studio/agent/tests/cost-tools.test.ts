@@ -244,6 +244,19 @@ describe("nothing, and not known", () => {
   });
 });
 
+describe("finding media by what they show", () => {
+  it("has nothing to reserve, whether its model is installed or not", async () => {
+    for (const [tool, params] of [
+      ["pva_index_media_meaning", REF], ["pva_find_by_meaning", { ...REF, description: "rain" }],
+      ["pva_find_similar_media", { ...REF, id: "held:x" }], ["pva_pick_different_media", { ...REF, ids: ["held:x"], keep: 1 }],
+    ] as const) {
+      const { details, content } = await tools.get("pva_estimate_cost")!.execute("ask", { tool, params });
+      expect(details, content[0]!.text).toMatchObject({ tool, answer: "nothing", calls: [] });
+      expect(validateCostEstimate(details)).toEqual([]);
+    }
+  });
+});
+
 describe("every tool is in one table", () => {
   it("a tool written here is priced, not known or free, once; an integration's says its price", () => {
     const integration = INTEGRATIONS.flatMap((i) => i.tools as readonly { name: string; price?: unknown }[]);
