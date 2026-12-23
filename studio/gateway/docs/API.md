@@ -647,7 +647,10 @@ its own tools or a shell, has the same lines, written when the turn ends
 (ADR-0090): `origin` `agent`, `change` `created`, `written`, `deleted` or
 `moved`, and the turn's id (`turn_…`) as `correlationId`, one step. One whose
 earlier content was not kept (a picture, a sound, a clip) says `notKept: true`,
-with `previous: null`, and has no undo. A channel's and a series' own files have no
+with `previous: null`, and has no undo; one whose bytes were not read says
+`revisionUnknown: true` and no `revision`. What of a turn could not be recorded
+is said by a `turn-unrecorded` line (`scope` `turn` or `part`, and `reason`). An
+entry whose path goes through a link now, or is one, has no undo. A channel's and a series' own files have no
 journal, and a change of a unit's own `journal/` folder writes no line (it
 would go into the journal it replaced). The line never fails the change:
 one that cannot be appended is said in the gateway's log.
