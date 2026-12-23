@@ -89,8 +89,11 @@ of, and the refusal says which record to mend. Refused, each in one sentence tha
 - a preview that would nest an older render, made before the record was: the shot's cut, and the
   one that render was made of, are looked at too.
 
-**As guidance alone, for a style or a subject, it is allowed, for now**, by the owner's
-decision of 23 December. The two sides are told apart by the use the tool's role gives the
+**As guidance alone, for a style or a subject, it is allowed**, by the owner's decision of
+23 December 2026: a reference still, film-grab.com's among them, may guide a generation. In
+general it is a reference, and it is refused as material of a cut all the same. Many uses can be
+legitimate, and whether a given one is right is the operator's to judge: the still's `terms`, what
+its site says of who owns it, are kept with it so that they can. The two sides are told apart by the use the tool's role gives the
 picture: `reference` is guidance, any other is content. Today guidance is `referenceImagePaths`
 and `referenceIds` of the picture tools, and `imagePath` or `imageReferenceId` of the rig tool.
 
@@ -195,8 +198,9 @@ What follows from it, in `packages/reference-stills/src/film-grab.ts`:
 
 **What the site says of itself is worth a person's thought.** Its About page has "Scraped" and "AI
 anything" among what the site is not, and its author writes that they refuse to use AI or bots. That
-describes the site and is no term for who reads it, so it does not stop a person's search. It does
-bear on the decision above that a reference may guide a generated picture, "for now".
+describes the site and is no term for who reads it, so it does not stop a person's search. Nor does
+it stop a still from guiding a generated picture, as decided above: the operator is told what the
+site says here, and by the two sentences each still keeps, and judges the use.
 
 ## Alternatives considered
 
