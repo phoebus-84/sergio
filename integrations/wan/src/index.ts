@@ -2,7 +2,7 @@
 // pva_generate_wan_video: Wan 2.2 image-to-video through fal.ai (ADR-0074)
 // ---------------------------------------------------------------------------
 // Animates one still (a crop, a keyframe) with Wan 2.2 A14B turbo on fal. It
-// is the cheap clip: $0.05–0.10 a video against MiniMax H3's ~$0.48, and it
+// is the cheap clip: $0.05–0.10 a video against MiniMax H3's ~$0.65, and it
 // takes an end frame, so the same image at both ends gives a closed loop (the
 // ambient channels' live islands).
 //
@@ -20,7 +20,7 @@ import { createHash, randomInt } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, extname, join } from "node:path";
 import { Type, type Static } from "typebox";
-import { createFalClient, getProfile, FalHttpError, FalValidationError, WAN_22_TURBO_PRICES_USD } from "@av/fal-media";
+import { createFalClient, getProfile, FalHttpError, FalValidationError, requirePrice, wan22TurboImageToVideo } from "@av/fal-media";
 import { defineIntegration, type PriceRequest, type UnitToolCall } from "@av/integration";
 
 export const WAN_PROFILE_ID = "wan/v2.2-a14b/image-to-video/turbo@v1";
@@ -33,7 +33,7 @@ export type WanResolution = (typeof WAN_RESOLUTIONS)[number];
  * (https://fal.ai/models/fal-ai/wan/v2.2-a14b/image-to-video/turbo/api).
  */
 export function wanClipPriceUsd(resolution: WanResolution): number {
-  return WAN_22_TURBO_PRICES_USD[resolution];
+  return requirePrice(wan22TurboImageToVideo, { resolution });
 }
 
 /**

@@ -190,7 +190,7 @@ export function videoGenerationStatus(falConfigured: boolean): {
   const missing = "FAL_KEY not set";
   return {
     "video-generation": falConfigured
-      ? { available: true, detail: "fal.ai MiniMax H3 configured (pva_generate_minimax_h3_video, ~$0.48/clip)" }
+      ? { available: true, detail: "fal.ai MiniMax H3 configured (pva_generate_minimax_h3_video, ~$0.65/clip)" }
       : { available: false, detail: missing },
     "video-generation-flux3-max": falConfigured
       ? { available: true, detail: "fal.ai FLUX 3 Max configured (pva_generate_flux3_max_video, live account pricing, text or image to video)" }

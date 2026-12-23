@@ -38,7 +38,6 @@ import {
   FalHttpError,
   FalValidationError,
   H3_MAX_LIP_SYNC,
-  h3MaxLipSyncPriceUsd,
   minimaxH3MaxLipSync,
   type H3MaxLipSyncResolution,
 } from "@av/fal-media";
@@ -46,7 +45,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
-import { paidCall, pricedInUsd, providerCost, type PaidPrice } from "./spend.js";
+import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 
 export const AVATAR_SPEECH_TOOL = "pva_generate_avatar_speech";
 export const AVATAR_PROFILE = minimaxH3MaxLipSync;
@@ -74,7 +73,7 @@ export function avatarTerms(): string {
 
 /** The call and its price: this resolution's, for this much audio. */
 export function avatarPrice(resolution: H3MaxLipSyncResolution, audioSeconds: number): PaidPrice {
-  return pricedInUsd({ capability: "video.generate", provider: "fal", model: AVATAR_PROFILE.profileId }, h3MaxLipSyncPriceUsd(resolution, audioSeconds));
+  return falCall("video.generate", AVATAR_PROFILE, { resolution }, { seconds: audioSeconds });
 }
 
 const NO_CONSENT = "pva_generate_avatar_speech needs likenessConsentPath: a consent record the operator wrote for this photograph. Without one, stop and ask the operator";
@@ -319,7 +318,8 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         .digest("hex")
         .slice(0, 20);
 
-      const priceUsd = h3MaxLipSyncPriceUsd(resolution, audioSeconds);
+      const price = avatarPrice(resolution, audioSeconds);
+      const priceUsd = price.estimate.estimate.micros / 1_000_000;
       const what = `${params.shotId} (${resolution}, ${audioSeconds.toFixed(1)} s, ~${usd(priceUsd)})`;
       onUpdate?.({
         content: [{ type: "text" as const, text: `Submitting ${what} to MiniMax H3 Max lip-sync…` }],
@@ -343,7 +343,7 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
         result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            ...avatarPrice(resolution, audioSeconds),
+            ...price,
             purpose: `avatar ${params.shotId}`,
           },
           async (spend) => {

@@ -126,6 +126,13 @@ describe("a person chooses with what", () => {
     ]);
   });
 
+  it("Nano Banana Pro takes a seed, and a request without one is what it was, byte for byte", async () => {
+    await draw({ model: "fal-ai/nano-banana-pro" });
+    await draw({ model: "fal-ai/nano-banana-pro", seed: 3 });
+    const before = '{"prompt":"a lighthouse at dusk","aspect_ratio":"16:9","resolution":"2K","output_format":"png","num_images":1}';
+    expect(sent.map((s) => JSON.stringify(s.body))).toEqual([before, before.replace("}", ',"seed":3}')]);
+  });
+
   it("the provider of one call wins over the series', and takes that provider's model", async () => {
     await draw({ provider: "openai-codex", model: "gpt-another" });
     expect(sent[0]!.url).toContain("chatgpt.com");
@@ -152,7 +159,7 @@ describe("a person chooses with what", () => {
     [{ provider: "comfyui" }, /made with pva_comfyui_run/],
     [{ model: "gpt-6.1-sol" }, /not a fal model id/],
     [{ model: "fal-ai/../queue" }, /not a fal model id/],
-    [{ model: "fal-ai/nano-banana-pro", seed: 3 }, /takes no seed/],
+    [{ model: "fal-ai/nano-banana", seed: 3 }, /seed cannot be promised/],
     [{ model: "someone/elses-model", seed: 3 }, /seed cannot be promised/],
     [{ model: "someone/elses-model", aspectRatio: "1:1" }, /aspectRatio cannot be promised/],
     [{ model: "minimax/h3/image-to-video" }, /does not draw a picture from a prompt/],
@@ -184,11 +191,11 @@ describe("a picture says what made it", () => {
       provider: "fal", model: "fal-ai/flux/dev", prompt: "a lighthouse at dusk", aspectRatio: "4:3", seed: 7, references: [],
       request: { image_size: "landscape_4_3", num_inference_steps: 28 },
       again: { provider: "fal", model: "fal-ai/flux/dev", prompt: "a lighthouse at dusk", aspectRatio: "4:3", seed: 7 },
-      cost: { basis: "estimate", amount: 0.005, currency: "USD", profile: "fal-ai/flux/dev@v1" },
+      cost: { basis: "estimate", amount: 0.025, currency: "USD", profile: "fal-ai/flux/dev@v1" },
       output: { path: "assets/images/s1.jpg", sha256: sha(PNG) }, size: { width: 1, height: 1 },
       completedAt: expect.any(String),
     });
-    expect(journal().at(-1)!.data).toMatchObject({ basis: "estimate", cost: { currency: "USD", micros: 5_000 } });
+    expect(journal().at(-1)!.data).toMatchObject({ basis: "estimate", cost: { currency: "USD", micros: 25_000 } });
     expect(out.details.provenancePath).toMatch(/s1\.provenance\.json$/);
   });
 
@@ -239,7 +246,7 @@ describe("a picture says what made it", () => {
     mkdirSync(join(dir, "assets", "images"), { recursive: true });
     writeFileSync(join(dir, "assets", "images", "hero.png"), PNG);
     for (const [first, seeded] of [
-      [{}, true], [{ aspectRatio: "3:4", seed: 9, outputWidth: 64, outputHeight: 96 }, true], [{ model: "fal-ai/nano-banana-pro", aspectRatio: "9:16" }, false],
+      [{}, true], [{ aspectRatio: "3:4", seed: 9, outputWidth: 64, outputHeight: 96 }, true], [{ model: "fal-ai/nano-banana-pro", aspectRatio: "9:16" }, true],
       [{ model: "fal-ai/nano-banana" }, false], [{ model: "someone/elses-model" }, false], [{ provider: "openai-codex", referenceImagePaths: ["assets/images/hero.png"] }, false],
     ] as [Record<string, unknown>, boolean][]) {
       sent = [];
@@ -307,13 +314,13 @@ describe("stopping", () => {
     hang("https://fal.run/", () => queueMicrotask(() => stop.abort()));
     await expect(draw({}, stop.signal)).rejects.toThrow(/cancelled: stopped waiting for fal.*may have made the picture and billed it.*stays on the ledger/s);
     expect(journal().map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
-    expect(journal()[1]!.data).toMatchObject({ basis: "estimate", cost: { micros: 5_000 } });
+    expect(journal()[1]!.data).toMatchObject({ basis: "estimate", cost: { micros: 25_000 } });
     expect(readdirSync(join(dir, "assets", "images"))).toEqual([]);
   });
 
   it("pictures cancelled in flight cannot be used to draw past the budget", async () => {
     const N = 3;
-    writeFileSync(join(root, REF.channel, "settings.yaml"), `budget:\n  currency: USD\n  limitMicros: ${N * 5_000}\n`);
+    writeFileSync(join(root, REF.channel, "settings.yaml"), `budget:\n  currency: USD\n  limitMicros: ${N * 25_000}\n`);
     const drawing = globalThis.fetch;
     for (let i = 0; i < N; i++) {
       const stop = new AbortController();
@@ -321,7 +328,7 @@ describe("stopping", () => {
       await expect(draw({ sceneId: `s${i}` }, stop.signal)).rejects.toThrow(/cancelled/);
       vi.stubGlobal("fetch", drawing);
     }
-    expect(await readBudget(dir)).toMatchObject({ spentMicros: N * 5_000, open: [] });
+    expect(await readBudget(dir)).toMatchObject({ spentMicros: N * 25_000, open: [] });
     await expect(draw({ sceneId: "more" })).rejects.toThrow(/budget/);
     expect(sent).toEqual([]);
   });

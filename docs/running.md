@@ -1919,7 +1919,18 @@ npm run studio:tool -- pva_estimate_cost '{"tool":"pva_generate_minimax_h3_video
 ```
 
 It is an estimate: the prices are the ones the studio keeps for each model,
-not a quote from the provider.
+not a quote from the provider. A fal model's price is a rule in its profile,
+with the day it was read, and where something about it is not verified the
+answer says so ([ADR-0089](adr/0089-a-fal-price-is-a-rule-in-the-models-profile.md)).
+
+**A budget set before that change lets fewer pictures through.** The studio
+counted a FLUX dev picture at $0.005 and a Nano Banana Pro one at $0.003, far
+below what fal charges: $0.025 a megapixel, and $0.15 a picture. A $1 budget
+now draws 40 FLUX dev pictures at 16:9 (20 square ones: the size is rounded up
+to whole megapixels) and 6 of Nano Banana Pro, where it let 200 and 333
+through. Raise `limitMicros` if you meant the number of pictures and not the
+money. What was already spent stays on the ledger at the old price, so check a
+unit that drew many pictures against fal's dashboard.
 
 The limit is the nearest `budget:` in `settings.yaml`, looked up in the
 episode first, then the series, then the channel:
@@ -1941,7 +1952,7 @@ budget:
   spend nothing still run.
 - **No `budget:` means no cap, not no record.** Every call is still recorded.
 - **A model with no known price** is refused under a budget, because there is
-  nothing to check it against. Without a budget it is recorded as unpriced.
+  nothing to check it against; the refusal says why it is not known. Without a budget it is recorded as unpriced.
 - **A call your subscription covers is recorded at no cost.** Pictures through
   `openai-codex` draw on your ChatGPT plan, which charges nothing per picture:
   each is on the ledger at $0, named `(subscription)`, and is never held to

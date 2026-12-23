@@ -9,11 +9,13 @@ import type {
   EndpointProfile,
   ParameterField,
   EndpointCapabilities,
-  PricingMetadata,
+  PriceDeclaration,
+  PriceRule,
   DeprecationInfo,
   ProfileOperation,
 } from "./types.js";
 import { FalValidationError } from "./errors.js";
+import { checkPricing, defaultPrice, requirePrice } from "./pricing.js";
 
 // ─── Profile registry ─────────────────────────────────────────────────
 
@@ -265,20 +267,38 @@ export function deprecationDiagnostic(
 
 // ─── Helper builders ──────────────────────────────────────────────────
 
-function defineProfile(opts: {
+/** Freezes an object and everything in it, so that a profile's price is as immutable as the profile. */
+function deepFreeze<T extends object>(value: T): T {
+  for (const inner of Object.values(value)) if (inner !== null && typeof inner === "object") deepFreeze(inner);
+  return Object.freeze(value);
+}
+
+/** A price in dollars, read on the endpoint's own page at fal on 2026-12-22. */
+const readAtFal = (endpointId: string, rule: PriceRule): PriceDeclaration => ({
+  rule,
+  currency: "USD",
+  source: { readOn: "2026-12-22", from: `https://fal.ai/models/${endpointId}/llms.txt` },
+});
+
+/** Defines an immutable profile. Throws on a price that could not be used (checkPricing). */
+export function defineProfile(opts: {
   profileId: string;
   endpointId: string;
   operation: ProfileOperation;
   contractVersion: string;
   parameterSchema: ParameterField[];
   capabilities: EndpointCapabilities;
-  pricing: PricingMetadata;
+  pricing: PriceDeclaration;
   deprecation?: DeprecationInfo;
 }): EndpointProfile {
   // Freeze schema so it is truly immutable
   const frozenSchema: readonly ParameterField[] = Object.freeze(
     opts.parameterSchema.map((f) => Object.freeze({ ...f })),
   );
+
+  checkPricing(opts.profileId, opts.pricing);
+  const pricing = deepFreeze({ ...opts.pricing });
+  const estimatedUnitCost = defaultPrice({ profileId: opts.profileId, parameterSchema: frozenSchema, pricing });
 
   return Object.freeze({
     profileId: opts.profileId,
@@ -288,7 +308,7 @@ function defineProfile(opts: {
     schemaFingerprint: computeSchemaFingerprint(frozenSchema),
     parameterSchema: frozenSchema,
     capabilities: Object.freeze({ ...opts.capabilities }),
-    pricing: Object.freeze({ ...opts.pricing }),
+    pricing: Object.freeze({ ...pricing, unit: "inference" as const, estimatedUnitCost }),
     deprecation: opts.deprecation
       ? Object.freeze({ ...opts.deprecation })
       : null,
@@ -296,6 +316,20 @@ function defineProfile(opts: {
 }
 
 // ─── Predefined profiles ──────────────────────────────────────────────
+
+/**
+ * Width and height behind fal's names for a size. NOT verified: fal's page and
+ * its OpenAPI schema list the names without their pixels (2026-12-22), and a
+ * price that uses these says so.
+ */
+const FLUX_IMAGE_SIZES: Readonly<Record<string, readonly [number, number]>> = {
+  square_hd: [1024, 1024],
+  square: [512, 512],
+  portrait_4_3: [768, 1024],
+  portrait_16_9: [576, 1024],
+  landscape_4_3: [1024, 768],
+  landscape_16_9: [1024, 576],
+};
 
 /** FLUX.1 [dev] – text-to-image generation. */
 export const fluxDevV1: EndpointProfile = defineProfile({
@@ -389,9 +423,10 @@ export const fluxDevV1: EndpointProfile = defineProfile({
     defaultImageSize: "landscape_4_3",
   },
   pricing: {
-    unit: "inference",
-    estimatedUnitCost: 0.005,
-    currency: "USD",
+    // "Images are billed by rounding up to the nearest megapixel":
+    // https://fal.ai/models/fal-ai/flux/dev, read on 2026-12-22.
+    ...readAtFal("fal-ai/flux/dev", { per: "megapixel", amount: 0.025, size: { parameter: "image_size", pixels: FLUX_IMAGE_SIZES }, times: "num_images" }),
+    unverified: "The pixels behind fal's names for a size are not on its pages, so they are not verified: if fal's are more, it charges more",
   },
 });
 
@@ -501,9 +536,10 @@ export const fluxFillV1: EndpointProfile = defineProfile({
     defaultImageSize: "landscape_4_3",
   },
   pricing: {
-    unit: "inference",
-    estimatedUnitCost: 0.006,
+    rule: { per: "request", amount: 0.006 },
     currency: "USD",
+    source: { readOn: null, from: "the profile as first written; the model's page at fal, its llms.txt and its schema answer 404" },
+    unverified: "This model was not found at fal on 2026-12-22, and nobody has read its price there: the endpoint looks retired",
   },
 });
 
@@ -541,9 +577,10 @@ export const deprecationExample: EndpointProfile = defineProfile({
     defaultImageSize: "square",
   },
   pricing: {
-    unit: "inference",
-    estimatedUnitCost: 0.01,
+    rule: { per: "request", amount: 0.01 },
     currency: "USD",
+    source: { readOn: null, from: "made up for the example" },
+    unverified: "This is an example's price, not fal's",
   },
   deprecation: {
     message:
@@ -600,22 +637,33 @@ const nanoBananaPro: EndpointProfile = defineProfile({
       max: 4,
       description: "Number of images to generate.",
     },
+    {
+      // fal's schema gives it no bounds:
+      // https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=fal-ai/nano-banana-pro (2026-12-22)
+      name: "seed",
+      type: "integer",
+      required: false,
+      description: "The seed for the random number generator.",
+    },
   ],
   capabilities: {
     // Declared with the aspect ratios this endpoint actually accepts, which
     // are ratio strings rather than the named sizes FLUX uses.
     supportedAspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4"],
-    supportsSeed: false,
+    supportsSeed: true,
     supportsReferenceImages: false,
     maxReferenceImages: 0,
     supportsNegativePrompt: false,
     defaultImageSize: "16:9",
   },
-  pricing: {
-    unit: "inference",
-    estimatedUnitCost: 0.003,
-    currency: "USD",
-  },
+  // Web search (enable_web_search at fal) is not in the schema above, so no
+  // request can ask for it yet.
+  pricing: readAtFal("fal-ai/nano-banana-pro", {
+    per: "request",
+    amount: { parameter: "resolution", amounts: { "1K": 0.15, "2K": 0.15, "4K": 0.3 } },
+    extras: [{ when: { enable_web_search: true }, add: 0.015 }],
+    times: "num_images",
+  }),
 });
 
 
@@ -640,7 +688,14 @@ const FLUX3_MAX_CAPABILITIES: EndpointCapabilities = {
   defaultImageSize: "16:9",
 };
 
-const FLUX3_MAX_PRICING = { unit: "inference" as const, estimatedUnitCost: 0.2125, currency: "USD" };
+// The list price. An account may be charged less ($0.0425 a second at
+// 720p has been seen): the studio reserves at the price fal gives the account
+// when the clip is made, not at this one (ADR-0089).
+const flux3MaxPricing = (endpointId: string) => readAtFal(endpointId, {
+  per: "second",
+  amount: { parameter: "resolution", amounts: { "720p": 0.17, "1080p": 0.29, "2K": 0.4, "4K": 0.8 } },
+  seconds: { parameter: "duration" },
+});
 
 /** FLUX 3 Max — text to video with optional native audio. */
 export const flux3MaxTextToVideo: EndpointProfile = defineProfile({
@@ -650,9 +705,7 @@ export const flux3MaxTextToVideo: EndpointProfile = defineProfile({
   contractVersion: "v1",
   parameterSchema: FLUX3_MAX_COMMON,
   capabilities: FLUX3_MAX_CAPABILITIES,
-  // Public 720p price at profile authoring time: $0.0425/second; the studio
-  // fetches the authenticated account's live unit price before reserving spend.
-  pricing: FLUX3_MAX_PRICING,
+  pricing: flux3MaxPricing("blackforestlabs/flux-3-max/text-to-video"),
 });
 
 /** FLUX 3 Max — image to video, optionally constrained by a closing frame. */
@@ -667,7 +720,7 @@ export const flux3MaxImageToVideo: EndpointProfile = defineProfile({
     ...FLUX3_MAX_COMMON,
   ],
   capabilities: { ...FLUX3_MAX_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 2 },
-  pricing: FLUX3_MAX_PRICING,
+  pricing: flux3MaxPricing("blackforestlabs/flux-3-max/image-to-video"),
 });
 
 // ─── MiniMax H3 ──────────────────────────────────────────────────────────
@@ -733,11 +786,18 @@ const H3_CAPABILITIES: EndpointCapabilities = {
   defaultImageSize: "16:9",
 };
 
-/** Pricing is per generation and varies with duration and resolution. */
-const H3_PRICING = {
-  unit: "inference" as const,
-  estimatedUnitCost: 0.48,
-  currency: "USD",
+/** Per-second prices (USD) of the three H3 endpoints, by resolution. */
+export const H3_PRICES_PER_SECOND_USD: Readonly<Record<"480P" | "768P" | "2K" | "4K", number>> = Object.freeze({
+  "480P": 0.05,
+  "768P": 0.06,
+  "2K": 0.13,
+  "4K": 0.16,
+});
+
+const H3_RULE = {
+  per: "second" as const,
+  amount: { parameter: "resolution", amounts: H3_PRICES_PER_SECOND_USD },
+  seconds: { parameter: "duration" },
 };
 
 /** MiniMax H3 — text to video. */
@@ -758,21 +818,13 @@ export const minimaxH3TextToVideo: EndpointProfile = defineProfile({
     },
   ],
   capabilities: H3_CAPABILITIES,
-  pricing: H3_PRICING,
+  pricing: readAtFal("minimax/h3/text-to-video", H3_RULE),
 });
 
 // The image-to-video endpoints, read from fal's live pages (llms.txt) on
 // 2026-11-07: the closing frame is `end_image_url` (the old `last_image_url`
 // was not a field fal knows, so the end frame was silently dropped), and
 // prompt expansion is `prompt_expansion_mode`, not a boolean.
-
-/** Per-second prices (USD) of the image-to-video endpoints, by resolution. */
-export const H3_PRICES_PER_SECOND_USD: Readonly<Record<"480P" | "768P" | "2K" | "4K", number>> = Object.freeze({
-  "480P": 0.05,
-  "768P": 0.06,
-  "2K": 0.13,
-  "4K": 0.16,
-});
 
 /**
  * H3 Max Turbo, list price from 2026-11-16 (a promotion runs below it until
@@ -820,7 +872,7 @@ export const minimaxH3ImageToVideo: EndpointProfile = defineProfile({
   contractVersion: "v1",
   parameterSchema: H3_I2V_COMMON,
   capabilities: { ...H3_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 2 },
-  pricing: H3_PRICING,
+  pricing: readAtFal("minimax/h3/image-to-video", H3_RULE),
 });
 
 /** MiniMax H3 Max Turbo — image to video, first/last frame, cheaper and faster, up to 1080P. */
@@ -838,7 +890,11 @@ export const minimaxH3MaxTurboImageToVideo: EndpointProfile = defineProfile({
     return f;
   }),
   capabilities: { ...H3_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 2 },
-  pricing: { unit: "inference", estimatedUnitCost: H3_MAX_TURBO_PRICES_PER_SECOND_USD["768P"] * 5, currency: "USD" },
+  pricing: readAtFal("minimax/h3-max-turbo/image-to-video", {
+    per: "second",
+    amount: { parameter: "resolution", amounts: H3_MAX_TURBO_PRICES_PER_SECOND_USD },
+    seconds: { parameter: "duration" },
+  }),
 });
 
 /** MiniMax H3 — reference to video, driven by multimodal references. */
@@ -880,7 +936,8 @@ export const minimaxH3ReferenceToVideo: EndpointProfile = defineProfile({
     },
   ],
   capabilities: { ...H3_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 9 },
-  pricing: H3_PRICING,
+  // The page: "the first 5 reference images are free and each additional image costs $0.08".
+  pricing: readAtFal("minimax/h3/reference-to-video", { ...H3_RULE, beyond: { parameter: "reference_image_urls", free: 5, add: 0.08 } }),
 });
 
 // ─── MiniMax H3 Max lip-sync ───────────────────────────────────────────
@@ -911,16 +968,6 @@ export const H3_MAX_LIP_SYNC: Readonly<{
   audioSeconds: Object.freeze({ min: 5, max: 60 }),
   imageAspectRatio: Object.freeze({ min: 0.4, max: 2.5 }),
 });
-
-/** What `seconds` of lip-synced video cost at a resolution, in USD. */
-export function h3MaxLipSyncPriceUsd(resolution: H3MaxLipSyncResolution, seconds: number): number {
-  const perSecond = H3_MAX_LIP_SYNC.pricesPerSecondUsd[resolution];
-  if (perSecond === undefined) throw new FalValidationError(`MiniMax H3 Max lip-sync does not offer ${String(resolution)}`, { resolution });
-  if (!Number.isFinite(seconds) || seconds <= 0) throw new FalValidationError("a lip-sync price needs a positive duration", { seconds });
-  const { overSeconds, priceMultiplier } = H3_MAX_LIP_SYNC.longVideo;
-  const usd = perSecond * seconds * (seconds > overSeconds ? priceMultiplier : 1);
-  return Math.round(usd * 1e6) / 1e6;
-}
 
 /** MiniMax H3 Max — lip-sync: one image and one audio to a talking video. */
 export const minimaxH3MaxLipSync: EndpointProfile = defineProfile({
@@ -960,14 +1007,18 @@ export const minimaxH3MaxLipSync: EndpointProfile = defineProfile({
     { name: "enable_safety_checker", type: "boolean", required: false, defaultValue: true, description: "Provider-side safety filter." },
   ],
   capabilities: { ...H3_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 1 },
-  // The shortest video at the default resolution. A caller reserves
-  // h3MaxLipSyncPriceUsd(resolution, the audio's seconds) instead.
-  pricing: {
-    unit: "inference",
-    estimatedUnitCost: H3_MAX_LIP_SYNC.pricesPerSecondUsd[H3_MAX_LIP_SYNC.defaultResolution] * H3_MAX_LIP_SYNC.audioSeconds.min,
-    currency: "USD",
-  },
+  pricing: readAtFal("minimax/h3-max/lip-sync/image-to-video", {
+    per: "second",
+    amount: { parameter: "resolution", amounts: H3_MAX_LIP_SYNC.pricesPerSecondUsd },
+    seconds: { measured: "the audio", least: H3_MAX_LIP_SYNC.audioSeconds.min },
+    longer: { overSeconds: H3_MAX_LIP_SYNC.longVideo.overSeconds, multiplier: H3_MAX_LIP_SYNC.longVideo.priceMultiplier },
+  }),
 });
+
+/** What `seconds` of lip-synced video cost at a resolution, in USD. Throws on a resolution or a length it has no price for. */
+export function h3MaxLipSyncPriceUsd(resolution: H3MaxLipSyncResolution, seconds: number): number {
+  return requirePrice(minimaxH3MaxLipSync, { resolution }, { seconds });
+}
 
 // ─── Wan 2.2 A14B (turbo) ──────────────────────────────────────────────
 //
@@ -1053,9 +1104,7 @@ export const wan22TurboImageToVideo: EndpointProfile = defineProfile({
     supportsNegativePrompt: false,
     defaultImageSize: "16:9",
   },
-  // The 720p price: the default, and the most a clip costs. The studio tool
-  // reserves the price of the resolution it actually asks for.
-  pricing: { unit: "inference", estimatedUnitCost: WAN_22_TURBO_PRICES_USD["720p"], currency: "USD" },
+  pricing: readAtFal("fal-ai/wan/v2.2-a14b/image-to-video/turbo", { per: "request", amount: { parameter: "resolution", amounts: WAN_22_TURBO_PRICES_USD } }),
 });
 
 // ─── Tripo H3.1 — a 3D model from one picture ─────────────────────────
@@ -1087,13 +1136,6 @@ export const TRIPO_H31: Readonly<{
   faceLimit: Object.freeze({ min: 1000, max: 2_000_000 }),
   defaultTexture: "standard",
 });
-
-/** What one model costs, from what is asked of it (USD). */
-export function tripoH31PriceUsd(options: { texture?: TripoTexture; detailedGeometry?: boolean; quad?: boolean } = {}): number {
-  const price = TRIPO_H31.pricesUsd[options.texture ?? TRIPO_H31.defaultTexture] +
-    (options.detailedGeometry ? TRIPO_H31.detailedGeometryUsd : 0) + (options.quad ? TRIPO_H31.quadUsd : 0);
-  return Math.round(price * 100) / 100;
-}
 
 /** Tripo H3.1 — one picture to a textured 3D model. */
 export const tripoH31ImageTo3d: EndpointProfile = defineProfile({
@@ -1139,10 +1181,32 @@ export const tripoH31ImageTo3d: EndpointProfile = defineProfile({
     supportsNegativePrompt: false,
     defaultImageSize: "",
   },
-  // The default request: standard textures, standard geometry. The studio's
-  // tool reserves the price of what it actually asks for (tripoH31PriceUsd).
-  pricing: { unit: "inference", estimatedUnitCost: TRIPO_H31.pricesUsd.standard, currency: "USD" },
+  pricing: readAtFal("tripo3d/h3.1/image-to-3d", {
+    per: "request",
+    amount: TRIPO_H31.pricesUsd.none,
+    extras: [
+      // PBR materials imply textures, so either of the two makes a textured model.
+      { when: { texture: true, texture_quality: "standard" }, add: TRIPO_H31.pricesUsd.standard - TRIPO_H31.pricesUsd.none },
+      { when: { texture: true, texture_quality: "detailed" }, add: TRIPO_H31.pricesUsd.detailed - TRIPO_H31.pricesUsd.none },
+      { when: { texture: false, pbr: true, texture_quality: "standard" }, add: TRIPO_H31.pricesUsd.standard - TRIPO_H31.pricesUsd.none },
+      { when: { texture: false, pbr: true, texture_quality: "detailed" }, add: TRIPO_H31.pricesUsd.detailed - TRIPO_H31.pricesUsd.none },
+      { when: { geometry_quality: "detailed" }, add: TRIPO_H31.detailedGeometryUsd },
+      { when: { quad: true }, add: TRIPO_H31.quadUsd },
+    ],
+  }),
 });
+
+/** What one model costs, from what is asked of it (USD). */
+export function tripoH31PriceUsd(options: { texture?: TripoTexture; detailedGeometry?: boolean; quad?: boolean } = {}): number {
+  const { texture = TRIPO_H31.defaultTexture, detailedGeometry = false, quad = false } = options;
+  return requirePrice(tripoH31ImageTo3d, {
+    texture: texture !== "none",
+    pbr: texture !== "none",
+    ...(texture !== "none" ? { texture_quality: texture } : {}),
+    geometry_quality: detailedGeometry ? "detailed" : "standard",
+    quad,
+  });
+}
 
 // ─── Rigging: a skeleton for a model ──────────────────────────────────
 // Two endpoints, read from fal's pages (llms.txt and the OpenAPI schema) on
@@ -1211,7 +1275,7 @@ export const hyper3dRigging: EndpointProfile = defineProfile({
     supportsNegativePrompt: false,
     defaultImageSize: "",
   },
-  pricing: { unit: "inference", estimatedUnitCost: HYPER3D_RIG.priceUsd, currency: "USD" },
+  pricing: readAtFal("hyper3d/rigging", { per: "request", amount: HYPER3D_RIG.priceUsd }),
 });
 
 /** The kinds of body Hyper3D has stock clips for. */
@@ -1300,7 +1364,7 @@ export const hunyuanMotion: EndpointProfile = defineProfile({
     supportsNegativePrompt: false,
     defaultImageSize: "",
   },
-  pricing: { unit: "inference", estimatedUnitCost: HUNYUAN_MOTION.priceUsd, currency: "USD" },
+  pricing: readAtFal("fal-ai/hunyuan-motion", { per: "request", amount: HUNYUAN_MOTION.priceUsd }),
 });
 
 export type MeshyRigTemplate =
@@ -1324,11 +1388,6 @@ export const MESHY_RIG: Readonly<{
   defaultHeightMeters: 1.7,
   actionIds: Object.freeze({ min: 0, max: 696 }),
 });
-
-/** What one Meshy rig costs (USD): the rig, and one preset clip when asked. */
-export function meshyRigPriceUsd(options: { animation?: boolean } = {}): number {
-  return Math.round((MESHY_RIG.priceUsd + (options.animation ? MESHY_RIG.animationUsd : 0)) * 100) / 100;
-}
 
 /**
  * Meshy Rigging — a humanoid's skeleton on one of the industry's standard
@@ -1363,8 +1422,17 @@ export const meshyRigging: EndpointProfile = defineProfile({
     supportsNegativePrompt: false,
     defaultImageSize: "",
   },
-  pricing: { unit: "inference", estimatedUnitCost: MESHY_RIG.priceUsd, currency: "USD" },
+  pricing: readAtFal("meshy/rigging", {
+    per: "request",
+    amount: MESHY_RIG.priceUsd,
+    extras: [{ when: { enable_animation: true }, add: MESHY_RIG.animationUsd }],
+  }),
 });
+
+/** What one Meshy rig costs (USD): the rig, and one preset clip when asked. */
+export function meshyRigPriceUsd(options: { animation?: boolean } = {}): number {
+  return requirePrice(meshyRigging, { enable_animation: options.animation ?? false });
+}
 
 // ─── Registry ─────────────────────────────────────────────────────────
 

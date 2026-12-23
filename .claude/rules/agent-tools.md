@@ -26,6 +26,7 @@ paths:
 - A new tool also goes in one table of `studio/agent/src/cost-tools.ts`
   (priced, not known, free), which `pva_estimate_cost` answers from; a paid
   tool takes what it reserves from the function named there, never from a
-  second copy of the price (ADR-0086). An integration's tool says its `price`.
+  second copy of the price (ADR-0086). A fal model's price is the rule in its
+  profile, read by `priceOf` alone (ADR-0089). An integration's tool says its `price`.
 - What every harness tells the producer is `src/producer-brief.ts`; keep it
   short.
