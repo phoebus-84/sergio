@@ -128,6 +128,14 @@ describe("a person decides on an episode's spec", () => {
     expect((await s.stages()).spec).toMatchObject({ state: "completed", review: { state: "approved" } });
   });
 
+  it("is about the spec alone: the models its pipeline.yaml says are chosen after, and it holds (ADR-0096)", async () => {
+    const s = await studio();
+    const before = await s.shown();
+    await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: before });
+    writeFileSync(join(s.episode, "pipeline.yaml"), "pipeline: series-production\nmodels:\n  still-from-prompt: fal:fal-ai/some-model\n");
+    expect((await s.stages()).spec).toMatchObject({ state: "completed", review: { state: "approved", reviewOf: before, files: [{ path: "episode-spec.json" }] } });
+  });
+
   it("does not hold a spec sent back once it was changed: it waits to be read again", async () => {
     const s = await studio();
     await s.ask("person", "POST", "/stages/spec/reject", { note: "Shorter.", reviewOf: await s.shown() });

@@ -19,6 +19,7 @@ import { fileLockAsked, withLibraryLocks } from "@studio/contracts/src/file-lock
 import { placeIn } from "@studio/contracts/src/file-place.mjs";
 import { SOURCE_ROUTES, validateSourceAnswer } from "@studio/contracts/src/source-answers.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { modelsSaidFor } from "@studio/runtime/models";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { createGateway } from "../src/server.js";
@@ -156,6 +157,18 @@ describe("PUT a pin", () => {
     const s = await studio();
     await s.ask("PUT", `${UNIT}/pins/flour`, FLOUR, "agent");
     expect(s.lines()).toMatchObject([{ actor: "gateway", data: { origin: "agent" } }]);
+  });
+
+  it("takes no model from what it pins: a source's pipeline.yaml, or another episode's, chooses none here (ADR-0096)", async () => {
+    const s = await studio();
+    const says = "models:\n  still-from-prompt: fal:fal-ai/some-model\n";
+    s.put("kitchen/sources/flour/pipeline.yaml", says);
+    s.put("kitchen/series/basics/episodes/stock/pipeline.yaml", says);
+    expect((await s.ask("PUT", `${UNIT}/pins/flour`, FLOUR)).status).toBe(201);
+    expect((await s.ask("PUT", `${UNIT}/pins/stock`, { source: { kind: "episode", series: "basics", episode: "stock" }, usedBy: ["illustrations"] })).status).toBe(201);
+    const said = (episode: string) => modelsSaidFor(s.root, { channel: "kitchen", series: "basics", episode }, "still-from-prompt").said;
+    expect(said("stock")).toMatchObject([{ rule: "unit", model: "fal:fal-ai/some-model" }]);
+    expect(said("bread")).toEqual([]);
   });
 
   it("pins another episode, a part of it", async () => {
