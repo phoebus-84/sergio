@@ -261,7 +261,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel or a series made through the gateway, #299) |
 | `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `tool-run.started`, `tool-run.progress`, `tool-run.completed`, `tool-run.failed` (a tool the operator runs, ADR-0085); `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
-| `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"`, `"claude"` or `"codex"`); with Pi, `state-changed`; with Claude, `session-ready` |
+| `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"`, `"claude"` or `"codex"`); `turn-recording` (`state` `started`, then `ended`: a message to the agent waits while what its last turn changed is being recorded, ADR-0090); with Pi, `state-changed`; with Claude, `session-ready` |
 | `adapter` | `pi-stderr` (a line Pi or Codex wrote on stderr, or what the gateway says of them there: a dialog of an extension's it refused, an extension's notice or error, a request of Codex's that asks a person something (an approval, an elicitation) it refused, Codex's warnings and errors, a line over its 16 MiB bound it did not read) |
 
 The gateway builds every event of the `pi` channel from what the agent did,
@@ -649,7 +649,10 @@ its own tools or a shell, has the same lines, written when the turn ends
 earlier content was not kept (a picture, a sound, a clip) says `notKept: true`,
 with `previous: null`, and has no undo; one whose bytes were not read says
 `revisionUnknown: true` and no `revision`. What of a turn could not be recorded
-is said by a `turn-unrecorded` line (`scope` `turn` or `part`, and `reason`). An
+is said by a `turn-unrecorded` line: `scope` `turn` or `part`, the `reason` in
+sentences, and, when the files are known, their `count` and the first 20
+`paths`. One of `scope` `touched` counts the media with only a newer time, not
+read, which may or may not have changed. An
 entry whose path goes through a link now, or is one, has no undo. A channel's and a series' own files have no
 journal, and a change of a unit's own `journal/` folder writes no line (it
 would go into the journal it replaced). The line never fails the change:
@@ -756,7 +759,8 @@ withdrawal (`reference`), anything in an episode's `reviews/references/`
 (`reference-snapshot`), the render and report a reference that is not
 withdrawn names (`reference-source`), anything in a `.revisions`
 (`revisions`), anything in a `.locks` (`locks`: the lock files of a
-unit's stages and of its spend ledger), and anything in a unit's
+unit's stages and of its spend ledger; the library's own hold the mark of
+each open turn too), and anything in a unit's
 `.cache/turns` (`turns`: there while the agent's turn is, ADR-0090; so
 `.cache` itself is not removed then). Reading them stays. A folder that holds one is refused too,
 unless the record's owner is in it (a unit moved or deleted whole). So an

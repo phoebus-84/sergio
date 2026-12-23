@@ -26,9 +26,11 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
 
 - **A baseline when the turn starts.** Before the agent has its words, the gateway notes
   each file of the unit: size, times, inode. It **copies** the small texts (by their
-  extension, or with none; up to 8 MiB each and 256 MiB together, the smallest first, for at
-  most 5 s). The code is `@studio/contracts/src/turn-files.mjs`, beside the history function
-  that uses it.
+  extension, or with none; up to 8 MiB each and 256 MiB together, those changed last first).
+  The copying may take 5 s, by itself: the look at the files before it does not count, and is
+  not bounded. How many texts were left with no copy goes to the gateway's log once; a change
+  to one of them says `notKept`. The code is `@studio/contracts/src/turn-files.mjs`, beside
+  the history function that uses it.
 - **A reconcile when it ends**: done, stopped, failed, or its process gone. Each file that
   differs gets its line under its lock: `created`, `written` or `deleted`, `origin` `agent`,
   and the turn's id (`turn_…`, made by the gateway) as correlation id. All the lines of a
@@ -36,8 +38,10 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
 - **Media is never read.** That a picture, a sound or a clip changed is known by its size and
   times, so that the end of a turn does not take the time to read one. Its line says
   **`revisionUnknown: true`**, and, when it replaced or deleted one, **`notKept: true`**, for
-  a history to show "earlier content was not kept". One only touched is said changed. So is a
-  text over a bound. Nothing undoes these.
+  a history to show "earlier content was not kept". Nothing undoes these. One that is the same
+  file on disk, of the same size, and has only a newer time may or may not have changed: a
+  turn has **one line for all of those**, `turn-unrecorded` with `scope: "touched"`, how many
+  they are and the first 20 paths. A text over a bound is treated as media is.
 - **A turn is from the agent's first message to when it has nothing left to do.** Several
   messages answered in one stretch are one baseline and one step. Under Claude, whose SDK
   ends each queued message by itself, the step ends with the last of them.
@@ -57,35 +61,52 @@ files, and asks nothing of the harness. What it cannot record, it says that it c
   asked in the same breath as the line is appended, with nothing of the process between.
 - **A person's change by the gateway's other writers** is set apart the same way, around the
   route (`studio/gateway/src/journal/person-writes.ts`): before it, what the agent did to what
-  the route may change is said; after it, only the files the route's answer or records say it
-  wrote are the person's. Every route asked to change something is in one of three lists:
-  what it writes, that it goes through the history function, or that it writes nothing in a
-  unit, and why. A test walks the gateway's own routes and fails on one in none, and each
-  route that writes is asked in a test during a turn, by a person and by the agent. The same
-  routes asked with the agent's credential are not set apart: their files are its work.
-- **The baseline has an owner.** The gateway that took it holds a lease in it, renewed as a
-  file's lock is, and told dead the same way: its time past, or not renewed for a whole lease
-  as the one that looks has itself seen; never by a process's number. A gateway that starts,
-  and one whose agent is about to work, end the turns the dead left, and leave a living one's.
-  Until the lease of one that died has run out (30 s) it may live: a turn begun meanwhile
-  first has what differs said in the older one's name, and then goes its own way.
+  the route may change is said; after it, only the files the route wrote are the person's, as
+  its answer, its records and what is new there say. That holds **whatever it answers**: a
+  batch refused at its third clip has brought in two. With **no turn open on the unit it does
+  nothing**, but for one look at a folder. With one, it reads no file whole to know whose it
+  is, but by a stream and up to 8 MiB each and 64 MiB a request; a take's files are first told
+  by their sizes. One that may be the person's and is not known to be is said to be **theirs**,
+  with `revisionUnknown`, never the agent's.
+- **Every route asked to change something** is in one of three lists: what it writes, that it
+  goes through the history function, or that it writes nothing a turn is told from, and why. A
+  test walks the gateway's own routes and fails on one in none; each that writes is asked
+  during a turn, by a person and by the agent; and so is each said to write nothing, after
+  which nothing may have changed. The routes that write, asked with the agent's credential,
+  are not set apart: their files are its work. One is, whoever asks: a stage completed over a
+  take a person chose puts that take back, which is the engine's doing.
+- **Each open turn is marked** in `<library>/.locks/turns/<turn>.lock`, beside the locks of the
+  library's files: outside the `.cache` a person may empty, and an engine record like them.
+  The mark is a lease of the gateway that has the turn, renewed as a file's lock is, and told
+  dead the same way: its time past, or not renewed for a whole lease as the one that looks has
+  itself seen; never by a process's number. A gateway that starts, and one whose agent is
+  about to work, end the turns the dead left, and leave a living one's. Until the lease of one
+  that died has run out (30 s) it may live: a turn begun meanwhile first has what differs said
+  in the older one's name, notes what could not be said, and then goes its own way. Whoever
+  ends the older one says only that, or, if its gateway lived on, what it did since.
 - **A baseline that does not hold is not believed.** It is an engine record (`turns`,
   `engine-records.mjs`): the file routes and the history function refuse to write, move or
   delete anything in a unit's `.cache/turns/`, or the `.cache` that holds it, with any
   credential. No listing shows it and the watcher does not say it. The agent's shell can reach
   it all the same, so each list is held to its hash, and each copy to its own, which the list
   says. A copy that does not hold is not kept: the line says `notKept`.
-- **A turn that could not be recorded says so**, in the unit's journal: `turn-unrecorded`, with
-  the turn's id, whether it is the whole `turn` or a `part`, and why in sentences. So it is
-  when the baseline could not be taken, is gone or was changed; when some files could not be
-  recorded by the time the next message had to go; and when a file changed whose name is not
-  UTF-8, which a journal cannot name. Whatever became of one turn, the next has a fresh
-  baseline. A person's change in such a turn is made, kept and said as ever.
+- **A turn is never closed in silence.** Each change is said in its line, or a line of the
+  unit's journal says that it is not: `turn-unrecorded`, with the turn's id, whether it is the
+  whole `turn` or a `part`, why in sentences, how many files and the first 20 paths. So it is
+  when the baseline could not be taken, is gone (its mark is there still) or was changed; when
+  files could not be recorded by the time the next message had to go; and when a file changed
+  whose name is not UTF-8, which a journal cannot name. The baseline and its copies are
+  removed after that, and when the line itself cannot be written they stay, for the next turn
+  or the next start. Whatever became of one turn, the next has a fresh baseline. A person's
+  change in such a turn is made, kept and said as ever.
+- **A file another process holds is come back to**, once every other is said.
 - **A crash loses nothing noted.** The baseline is in the unit's `.cache/turns/<turn>/`, made
   under a hidden name and renamed once whole, and renamed again before it is removed. A change
   whose line was written before the crash is not said again.
-- **The next message waits at most 10 s** for the turn before to be recorded, and then for its
-  own baseline. What is not recorded by then is said not to be.
+- **The next message waits while the turn before is being recorded**: as long as some of it was
+  done in the last 5 s, and 60 s at most; then for its own baseline. The conversation's events
+  say so meanwhile (`turn-recording`, `started` and `ended`). What is not recorded by then is
+  said not to be.
 - **A rename is a delete and a create** when the content is kept: it is kept once, for the
   old path, whose undo puts the file back there; the new one stays. A file with **no copy**
   that is found at another path, the same file on disk, is a **`moved`** line: nothing was
@@ -110,13 +131,16 @@ ext4, with 4 cores and a warm cache:
 
 | | 5,000 files (59 MB of texts) | 200,000 files (60 MB of texts) |
 |---|---|---|
-| Taking the baseline, which the first message waits for | 0.5 s | 5.4 s |
-| Disk, until the turn ends | 59 MB | 64 MB |
-| A person's write, with a turn open (with none) | 5 ms (3 ms) | 7 ms (7 ms) |
-| Ending a turn that changed 20 files | 0.2 s | 4.4 s |
-| … 500 files, 2,000 files | 0.7 s, 2.1 s | |
-| The event loop held, at most | 40 ms | 100 ms |
-| The process's memory, at most (before) | 125 MB (69) | 253 MB (87) |
+| Taking the baseline, which the first message waits for | 0.5 s | 8.8 s, 5 s of it copying |
+| Disk, until the turn ends | 59 MB | 171 MB |
+| A person's write, with a turn open (with none) | 4 ms (3 ms) | 7 ms (5 ms) |
+| Ending a turn that changed 20 files | 0.2 s | 4.6 s |
+| … 500 files, 2,000 files | 0.7 s, 2.0 s | |
+| The event loop held, at most | 12 ms | 78 ms |
+| The process's memory, at most (before) | 113 MB (70) | 269 MB (87) |
+
+A person who selects a take of 3 GiB waits 8 s for the copy, with a turn open or with none,
+and the event loop is held 10 ms at most in either.
 
 A clip replaced costs its line, whatever its size. The disk is bounded by 256 MiB a turn, plus a
 copy of each text a person or a tool changes in it. The time to copy is bounded by 5 s; the walk
@@ -130,7 +154,7 @@ network disk is slower, and was not measured.
   prune, is the same one.
 - A turn that makes 500 files writes 500 lines.
 - `@studio/contracts` is 0.18.0: a `file-changed` line may say `notKept` and `revisionUnknown`,
-  and `turn-unrecorded` is a new kind of line. The schema is closed, so a reader pinned to an
+  `turn-unrecorded` is a new kind of line, and `turn-recording` a new event of the gateway. The schema is closed, so a reader pinned to an
   earlier version counts such lines as malformed.
 - A session reads `working` from the send, a baseline's time before the agent has the words.
 
@@ -153,10 +177,14 @@ network disk is slower, and was not measured.
 - What the agent writes to a file in the moment a person's request on one of those other
   routes changes that same file is taken as that request's.
 - **An agent's shell that means to deceive** can rewrite a whole baseline so that it holds, as
-  it can the journal and `.revisions` themselves. What is caught is damage, and a copy or a
-  list changed alone.
-- A baseline removed whole, and the gateway stopped before the turn ended: nothing is left to
-  say that the turn was not recorded.
+  it can the journal and `.revisions` themselves: the turn's end then writes a normal line, and
+  what it says was there before is false. What is caught is damage, and a copy or a list
+  changed alone. One that removes the baseline and the mark leaves nothing to say it by.
+- **A second gateway whose clock is 60 s ahead** takes a living one's lease for run out, as it
+  would a file's lock, and ends its turn. What the agent does after that is said unrecorded, by
+  the first, whose baseline is gone.
+- A turn that begins while a person's request is being served finds what the route made in the
+  meantime as the person's, with `revisionUnknown`: it was not looked at before.
 - **Files outside the unit** (its series', another episode's) are not looked at. A film's turn
   covers its scenes and shots, and says their files in the film's journal, by their path in
   the film. Two agents working on a film and on its scene at once are not told apart: the
