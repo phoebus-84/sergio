@@ -83,16 +83,24 @@ function folders(dir: string): string[] {
 }
 
 /**
- * Every unit of the library that keeps a journal: each episode of each
- * channel's series, and each film, scene and shot. Read from the folders, in
- * name order; what the publisher reads once when the gateway starts (#236).
+ * Every unit of the library that keeps a journal: what the publisher reads
+ * once when the gateway starts (#236).
  */
 export function unitsWithJournal(root: string): UnitRef[] {
+  return unitsOf(root, (folder) => existsSync(join(folder, JOURNAL_RELATIVE_PATH)));
+}
+
+/**
+ * Every unit of the library, or those whose folder `of` takes: each episode
+ * of each channel's series, and each film, scene and shot. Read from the
+ * folders, in name order.
+ */
+export function unitsOf(root: string, of: (folder: string) => boolean = () => true): UnitRef[] {
   const found: UnitRef[] = [];
   const keep = (folder: string[]) => {
     try {
       const ref = unitAt(root, folder.join("/"));
-      if (ref && existsSync(join(root, ...folder, JOURNAL_RELATIVE_PATH))) found.push(ref);
+      if (ref && of(join(root, ...folder))) found.push(ref);
     } catch { /* a project that cannot be read has no unit to keep */ }
   };
   for (const project of folders(root)) {

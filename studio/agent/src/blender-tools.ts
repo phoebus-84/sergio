@@ -9,6 +9,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { runBlender, probe } from "@av/blender";
 import { searchAssets, assetFiles, downloadAsset } from "@av/blender/poly-haven";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { reportMaking } from "@studio/contracts/src/write-ledger.mjs";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, PATH_LINK_ESCAPE } from "./trust-guards.js";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, renderFrames, runBlenderBatch, type BlenderJobSpec } from "./blender-place.js";
@@ -281,7 +282,10 @@ export function registerBlenderTools(pi: ExtensionAPI): void {
       if (!params.fileKey) throw new Error("fileKey required; list files first");
       const { outputDir } = await attempt(params, "downloads");
       await mkdir(dirname(outputDir), { recursive: true });
-      const result = await downloadAsset(params.assetId, params.fileKey, outputDir, { maxBytes: params.maxBytes, signal: networkSignal });
+      const { assetId, fileKey } = params;
+      const result = await reportMaking(outputDir, () => downloadAsset(assetId, fileKey, outputDir, { maxBytes: params.maxBytes, signal: networkSignal }), {
+        made: (asset) => [asset.path, join(outputDir, "asset.json")],
+      });
       return { content: text(result), details: result };
     },
   });

@@ -9,6 +9,8 @@ export interface HeldLock { token: string | null; resource: string | null; until
 export declare const LOCK_TTL_MS: number;
 /** What a lock's file says: null when there is none. */
 export declare function readLock(file: string): Promise<HeldLock | null>;
+/** The same at once: null too when it cannot be read. */
+export declare function readLockNow(file: string): HeldLock | null;
 /** Take the lock if it is free; null when its file is there. */
 export declare function takeLock(file: string, resource: string, now?: () => number, ttlMs?: number): Promise<LockFile | null>;
 /** Hold a lock for longer: false when it is no longer ours; throws when the system refuses the write. */

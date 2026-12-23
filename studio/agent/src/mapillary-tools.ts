@@ -15,6 +15,7 @@ import { WORKSPACE_PARAMS, workspaceOf } from "./workspace-target.js";
 import { writePlace } from "./trust-guards.js";
 import { ARCHIVE_ENV_KEYS, readEnv } from "./config.js";
 import { archiveSettings } from "./archive-tools.js";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 
 const USER_AGENT = "sergio-archive-media/0.1 (https://github.com/phoebus-84/sergio)";
 const fail = (error: unknown) => ({
@@ -87,7 +88,8 @@ export function registerMapillaryTools(pi: ExtensionAPI, options: { mapillary?: 
               const { join } = await import("node:path");
               mkdirSync(await writePlace(libraryRoot(), ws.dir, join(ws.dir, "artifacts")), { recursive: true });
               saved = `artifacts/mapillary-${got.sequence}-path.geojson`;
-              writeFileSync(await writePlace(libraryRoot(), ws.dir, join(ws.dir, saved)), sequenceGeoJson(got.images_raw, got.sequence));
+              const file = await writePlace(libraryRoot(), ws.dir, join(ws.dir, saved));
+              reportWrite(file, () => writeFileSync(file, sequenceGeoJson(got.images_raw, got.sequence)));
             }
             const { images_raw: _raw, ...rest } = got;
             return { content: [{ type: "text" as const, text: [`${got.ref} ${got.pano ? "360" : "flat"} ${got.images} img ${got.meters} m ${got.from} ${got.creator} ${got.page}`, ...got.runs.map((r, k) => `run #${k} start ${r.from} end ${r.to}: ${r.images} img / ${r.meters} m → ${r.bearing}°`), ...(saved ? [`geojson ${saved}`] : [])].join("\n") }], details: rest as unknown as Record<string, unknown> };

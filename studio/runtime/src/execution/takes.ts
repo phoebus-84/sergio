@@ -11,12 +11,13 @@
 // checked to stay inside the episode before it is read or written.
 // ---------------------------------------------------------------------------
 
-import { createReadStream } from "node:fs";
+import { createReadStream, renameSync, rmSync } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, rename, rm, stat, constants } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import * as path from "node:path";
 import { candidatePath } from "@studio/contracts/src/takes.mjs";
 import type { ArtifactHash } from "@studio/contracts/src/gate-review.mjs";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 
 /** The absolute path of `relative`, or a throw if it is not inside the episode. */
 function inside(episodeDir: string, relative: string): string {
@@ -141,7 +142,7 @@ export async function materialize(
     try {
       await copyFile(source, temporary, constants.COPYFILE_FICLONE);
       await chmod(temporary, 0o644);
-      await rename(temporary, destination);
+      reportWrite(destination, () => renameSync(temporary, destination));
     } catch (e) {
       await rm(temporary, { force: true }).catch(() => undefined);
       throw e;
@@ -162,7 +163,8 @@ export async function removeDisplaced(episodeDir: string, incoming: string[], di
   const keep = new Set(incoming.map((p) => path.normalize(p)));
   for (const relative of displaced) {
     if (keep.has(path.normalize(relative))) continue;
-    await rm(inside(episodeDir, relative), { force: true });
+    const file = inside(episodeDir, relative);
+    reportWrite(file, () => rmSync(file, { force: true }));
   }
 }
 

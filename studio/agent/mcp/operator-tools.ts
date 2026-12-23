@@ -177,7 +177,9 @@ export const LEFT_OUT: Readonly<Record<string, string>> = Object.freeze({
  * the list that writes puts what it makes in place through it, and
  * tests/kept-outputs.test.ts runs each and holds the unit's folder to the
  * journal: a tool that starts to write otherwise fails there, until it is
- * mended or written here.
+ * mended or written here. Each here reports what it writes as it writes it
+ * (contracts write-ledger.mjs, ADR-0090), so that what a person's run brings in
+ * while the agent works is not said to be the agent's.
  *
  * Nor are the caches of what can be drawn again at no cost: the pieces a cut
  * was rendered from (`.cut/`, @studio/film's WORK_DIR) and the frames the

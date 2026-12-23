@@ -20,6 +20,7 @@ import {
   type StyleBinding, type StyleParams, type StyleProblem, type StyleScaffold, type StyleTemplate,
 } from "@studio/contracts/src/style.mjs";
 import { channelPath } from "@studio/contracts/src/layout.mjs";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { findStyle, folderFiles, folderHash, readStyleFolder, type StyleFolder, type StyleSummary } from "./catalog.js";
 import {
   StyleError, assertSlug, hasStyle, inheritedTarget, nearestStyledTarget, normalTarget, parentTarget, styleDirOf, targetContext, targetDir,
@@ -32,7 +33,7 @@ function writeAtomically(target: string, content: string): void {
   mkdirSync(dirname(target), { recursive: true });
   const temporary = `${target}.${process.pid}.${(temporaries += 1)}.tmp`;
   writeFileSync(temporary, content, "utf-8");
-  renameSync(temporary, target);
+  reportWrite(target, () => renameSync(temporary, target));
 }
 
 const jsonDocument = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
@@ -112,7 +113,7 @@ function setAside(root: string, target: StyleTarget, now: Date): string {
   const from = styleDirOf(root, target);
   const to = join(targetDir(root, target), ".style-history", now.toISOString().replace(/[:.]/g, "-"));
   mkdirSync(dirname(to), { recursive: true });
-  renameSync(from, to);
+  reportWrite(folderFiles(from).flatMap((path) => [join(from, path), join(to, path)]), () => renameSync(from, to));
   return to;
 }
 
@@ -164,7 +165,7 @@ export async function applyStyle(root: string, target: StyleTarget, input: Apply
   for (const path of folderFiles(source.dir)) {
     if (path === STYLE_BINDING) continue;
     mkdirSync(dirname(join(dir, path)), { recursive: true });
-    cpSync(join(source.dir, path), join(dir, path));
+    reportWrite(join(dir, path), () => cpSync(join(source.dir, path), join(dir, path)));
   }
   const binding: StyleBinding = {
     apiVersion: STYLE_API_VERSION,
@@ -274,7 +275,7 @@ export function saveStyleAsTemplate(root: string, from: StyleTarget, input: Save
   for (const path of folderFiles(style.dir)) {
     if (path === STYLE_BINDING || path === STYLE_MANIFEST) continue;
     mkdirSync(dirname(join(dir, path)), { recursive: true });
-    cpSync(join(style.dir, path), join(dir, path));
+    reportWrite(join(dir, path), () => cpSync(join(style.dir, path), join(dir, path)));
   }
   writeAtomically(join(dir, STYLE_MANIFEST), jsonDocument(template));
   return { id: input.id, path: dir, origin: scope };

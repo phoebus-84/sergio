@@ -24,6 +24,7 @@ import { createFilm, createScene, createShot, editCut, unitOf } from "@studio/fi
 import { deleteFile, restoreFile } from "@studio/contracts/src/file-history.mjs";
 import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { reconcileTurn, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
 import { OPERATOR_TOOLS, WRITES_UNJOURNALED, openOperatorTools, type OperatorTools } from "../mcp/operator-tools.js";
 import { COMFY, VOICES, fakeNetwork, motion, writePrograms, type FakeNetwork } from "./fixtures/fake-studio.js";
 import { writeFace, writeTake } from "./fixtures/face-episode.js";
@@ -333,6 +334,24 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       const on = Object.entries(CASES).filter(([name]) => OPERATOR_TOOLS[name]!.kind === kind).flatMap(([, one]) => one.on);
       expect([on.includes("episode"), on.includes("shot")], kind).toEqual([true, true]);
     }
+  });
+
+  it.each([...PAID])("%s, called by the agent in its turn: its files are said once, by its own lines, and the turn's end adds nothing", async (name) => {
+    const one = CASES[name]!;
+    const { ref, dir } = unitFor(one.on[0]!);
+    one.seed?.(dir, library, ref);
+    for (const [step, params] of before[name] ?? []) expect((await run(step, { ...named(step, ref), ...params })).result.isError).toBe(false);
+    const taken = (await takeBaseline(library, ref, "turn_1"))!;
+    const from = tree(dir);
+    const { id, result, said } = await run(name, { ...named(name, ref), ...one.params }, "agent");
+    expect(result.isError, said).toBe(false);
+    const lines = () => journal(dir).filter(({ type }) => type === "file-changed" || type === "turn-unrecorded");
+    const own = [...new Set(madeBy(dir, id).map(({ data }) => (data as { path: string }).path))].sort();
+    expect(own).toEqual(changed(from, tree(dir)));
+    const already = lines().length;
+    expect((await reconcileTurn(library, ref, "turn_1")).outcome).toBe("closed");
+    taken.lease.letGo();
+    expect(lines().slice(already)).toEqual([]);
   });
 
   const cases = Object.entries(CASES).flatMap(([name, one]) => one.on.map((on) => ({ name, on, one })));

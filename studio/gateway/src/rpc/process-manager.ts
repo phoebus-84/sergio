@@ -24,6 +24,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import type { ComponentHealth } from "../health/index.js";
 import { turnContext, turnFor } from "./turns.js";
+import { NO_TURN_FILES, type TurnFiles, type UnitTurns } from "./turn-files.js";
 import { choosePi, piCandidates, type PiChoice, type PiVersionProbe } from "./pi-choice.js";
 import { AgentChooser } from "./agent-choice.js";
 import { RunChoiceKeeper, type AgentModel, type ModelsSaid, type SessionRuns } from "./run-choice.js";
@@ -66,6 +67,8 @@ export interface ProcessManagerOptions {
   evictionScanMs?: number;
   /** This gateway's address and token, handed to every Pi session. */
   gateway?: AgentGateway;
+  /** Told when a unit's agent begins to work and when it is done (turn-files.ts); nothing is recorded without it. */
+  turnFiles?: TurnFiles;
 }
 
 export interface SessionHandle {
@@ -196,6 +199,7 @@ export class PiProcessManager implements AgentSessionManager {
   private evictionScanMs: number;
   private agentExtension: string;
   private gateway: AgentGateway | undefined;
+  private readonly turnFiles: TurnFiles;
   /**
    * The model and level the studio chose (ADR-0078). A live Pi keeps its
    * own until its unit's next session: Pi's set_model and
@@ -208,6 +212,7 @@ export class PiProcessManager implements AgentSessionManager {
     this.libraryRoot = options.libraryRoot;
     this.gateway = options.gateway;
     this.bus = options.bus;
+    this.turnFiles = options.turnFiles ?? NO_TURN_FILES;
     // `pi` is frequently a shell function or a bun-installed script rather than
     // a binary on PATH, and spawn() does not consult the shell — so spawning
     // the bare name failed with ENOENT. Resolve it, and let an operator
@@ -309,7 +314,9 @@ export class PiProcessManager implements AgentSessionManager {
     this.sessions.clear();
 
     for (const session of sessions) {
-      try { await session.client.shutdown(); } catch { /* ignore */ }
+      const gone = session.client.shutdown().catch(() => { /* ignore */ });
+      session.turns.close(gone);
+      await gone;
     }
   }
 
@@ -373,6 +380,7 @@ export class PiProcessManager implements AgentSessionManager {
       client,
       Date.now(),
       (type, data) => this.bus.publish(createEvent("pi", type, { backend: "pi", episodeSlug, ...data }, episodeSlug)),
+      this.turnFiles.session(episodeSlug),
     );
     instance.choiceVersion = this.runChoice.version;
 
@@ -430,6 +438,7 @@ export class PiProcessManager implements AgentSessionManager {
       if (this.sessions.get(episodeSlug) !== instance) return;
       this.sessions.delete(episodeSlug);
       instance.ended(exit);
+      instance.turns.close();
       this.bus.publish(createEvent("pi", "session-closed", { backend: "pi", episodeSlug, sessionId }, episodeSlug));
     });
 
@@ -497,7 +506,9 @@ export class PiProcessManager implements AgentSessionManager {
     if (!instance) return;
 
     this.sessions.delete(episodeSlug);
-    await instance.client.shutdown().catch(() => {});
+    const gone = instance.client.shutdown().catch(() => {});
+    instance.turns.close(gone);
+    await gone;
 
     this.bus.publish(createEvent(
       "pi",
@@ -614,6 +625,9 @@ interface Run {
   dropped: number;
 }
 
+/** What the sender of a message a stop dropped is told. */
+const NOT_SENT = "Not sent: the turn was stopped before Pi could take this message.";
+
 const freshRun = (): Run => ({ seen: false, error: null, aborted: false, cost: 0, turns: 0, dropped: 0 });
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -647,9 +661,13 @@ class SessionInstance {
   private pending = 0;
   /** A stop was asked of the turn in progress: its settle ends it as cancelled. */
   private stopping = false;
+  /** Sends Pi has not answered yet: the unit's files are being noted, or the prompt is on its way. */
+  private handing = 0;
+  /** Stops asked so far: a message not written yet when one is asked is not written. */
+  private stops = 0;
   private run: Run = freshRun();
   /** One prompt at a time; a stop drops those still waiting to be written. */
-  private readonly handOver = new OneAtATime("Not sent: the turn was stopped before Pi could take this message.");
+  private readonly handOver = new OneAtATime(NOT_SENT);
   /** What the session's messages cost since Pi started: the running total. */
   private total = 0;
 
@@ -659,6 +677,7 @@ class SessionInstance {
     client: PiRpcClient,
     lastActive: number,
     private readonly publish: (type: string, data: Record<string, unknown>) => void,
+    readonly turns: UnitTurns,
   ) {
     this.episodeSlug = episodeSlug;
     this.identity = identity;
@@ -671,9 +690,14 @@ class SessionInstance {
     this.identity.lastActiveAt = new Date().toISOString();
   }
 
-  /** A turn is in progress, or waits for one to end. */
+  /** A turn is in progress, waits for one to end, or is being handed to Pi. */
   get busy(): boolean {
-    return this.pending > 0;
+    return this.pending > 0 || this.handing > 0;
+  }
+
+  /** Pi has nothing of the unit's left to do: what it wrote is recorded. */
+  private done(): void {
+    if (!this.busy) this.turns.end();
   }
 
   /**
@@ -694,12 +718,22 @@ class SessionInstance {
     // A stop drops what is still waiting to be written: it would run after
     // the person stopped.
     await this.handOver.run(async () => {
-      await this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
-        if (!response.success) return;
-        this.pending += 1;
-        this.emit("agent_start", { origin, ...(answers ? { answers } : {}) });
-      });
-      await this.idleCheck();
+      this.handing += 1;
+      try {
+        // The unit's files are noted as they are before Pi has the words (ADR-0090).
+        const { stops } = this;
+        await this.turns.begin();
+        if (this.stops !== stops) throw new Error(NOT_SENT);
+        await this.client.request({ type: "prompt", message: text, streamingBehavior: behavior }, undefined, (response) => {
+          if (!response.success) return;
+          this.pending += 1;
+          this.emit("agent_start", { origin, ...(answers ? { answers } : {}) });
+        });
+        await this.idleCheck();
+      } finally {
+        this.handing -= 1;
+        this.done();
+      }
     });
   }
 
@@ -717,12 +751,13 @@ class SessionInstance {
     } catch {
       return;
     }
-    if (state?.isStreaming === false && this.busy) this.settle();
+    if (state?.isStreaming === false && this.pending > 0) this.settle();
   }
 
   /** Asks Pi to abort the turn in progress; says whether there was one. */
   async stop(): Promise<boolean> {
     this.handOver.drop();
+    this.stops += 1;
     const working = this.busy;
     if (working) this.stopping = true;
     try {
@@ -731,7 +766,7 @@ class SessionInstance {
       // open here is one Pi is not running (it took a message and started no
       // run): the stop ends it, as cancelled. An abort Pi refused or never
       // answered ends nothing: Pi may still be running, and the stop fails.
-      if (this.busy) this.settle();
+      if (this.pending > 0) this.settle();
     } finally {
       // A stop still standing found nothing to end, and must not end the next turn.
       this.stopping = false;
@@ -741,8 +776,9 @@ class SessionInstance {
 
   /** Pi went away: a turn in progress ends with the reason. */
   ended(exit: PiExit): void {
-    if (!this.busy) return;
+    if (this.pending === 0) return;
     this.pending = 0;
+    this.done();
     this.stopping = false;
     this.run = freshRun();
     const how = exit.signal ? `signal ${exit.signal}` : `code ${exit.code}`;
@@ -764,7 +800,10 @@ class SessionInstance {
   /** The agent says or does something: a turn is open, whatever was counted. */
   private speaking(): void {
     this.run.seen = true;
-    if (this.pending === 0) this.pending = 1;
+    if (this.pending > 0) return;
+    this.pending = 1;
+    // A run Pi began by itself: the unit's files are noted as it is heard, before the model has answered.
+    void this.turns.begin();
   }
 
   /** One of Pi's events (docs/rpc.md, "Events"), read for what the record keeps. */
@@ -831,6 +870,7 @@ class SessionInstance {
     this.run = freshRun();
     if (!counted && !run.seen) return;
     this.pending = 0;
+    this.done();
     const spent = { costUsd: dollars(this.total), turnCostUsd: dollars(run.cost), turns: run.turns, queued: 0 };
     if (this.stopping || run.aborted) {
       this.stopping = false;

@@ -13,7 +13,9 @@ import Fastify from "fastify";
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
+import { appendJournalEvent, parseJournal } from "@studio/contracts/src/journal.mjs";
+import { reconcileTurn, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
+import { registerPersonWrites } from "../src/journal/person-writes.js";
 import { registerProductionRoutes } from "../src/routes/production.js";
 import { EventPublisher } from "../src/events/publisher.js";
 import { EventBus, type GatewayEvent } from "../src/events/bus.js";
@@ -60,6 +62,10 @@ async function appWithTwoTakes() {
   app.addHook("preHandler", async (req) => {
     (req as { principal?: string }).principal = req.headers["x-test-principal"] === "operator" ? "operator" : "agent";
   });
+  registerPersonWrites(app, root);
+  // What the agent does by itself once the handler is about to run.
+  const meanwhile: { work: (() => Promise<void>) | null } = { work: null };
+  app.addHook("preHandler", async () => { await meanwhile.work?.(); });
   const workspace = { getEpisode: async () => null } as unknown as WorkspaceService;
   registerProductionRoutes(app, {} as unknown as RuntimeClient, workspace, { libraryRoot: root, operatorKey: KEY });
   await app.ready();
@@ -76,7 +82,7 @@ async function appWithTwoTakes() {
       throw new Error(`setup failed: ${res.body}`);
     }
   }
-  return { app, dir };
+  return { app, dir, root, meanwhile };
 }
 
 const frame = (dir: string) => readFile(join(dir, "artifacts", "frames", "s1.png"), "utf-8");
@@ -202,4 +208,134 @@ describe("POST …/execute on a stage whose review was rejected (#235)", () => {
     expect(rerun.json().outcome).toMatchObject({ status: "awaiting_review", attemptNumber: 3 });
     expect(await frame(dir)).toBe("a lighter illustration");
   });
+});
+
+describe("a stage executed and a take selected while an agent works (ADR-0090)", () => {
+  for (const [principal, said] of [["operator", []], ["agent", ["artifacts/frames/s1.png"]]] as const) {
+    it(`${principal === "operator" ? "by a person are not" : "with the agent's credential are"} the agent's work`, async () => {
+      const { app, dir, root, meanwhile } = await appWithTwoTakes();
+      await writeFile(join(dir, "script.md"), "at the start");
+      const files = async () => parseJournal(await readFile(join(dir, "journal", "events.jsonl"), "utf-8"), { type: "file-changed" }).map((event) => (event.data as { path: string }).path);
+      const ask = (path: string, payload: object) => app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/${path}`, payload, headers: { "x-test-principal": principal } });
+      (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+      // The agent rewrites a script while the handler runs: its work, whoever asked (it was swallowed by a person's).
+      meanwhile.work = () => writeFile(join(dir, "script.md"), "rewritten by the agent");
+      const selected = await ask("select", { attempt: 1 });
+      meanwhile.work = null;
+      expect(selected.json().ok, selected.body).toBe(true);
+      expect(await frame(dir)).toBe("first illustration");
+      await reconcileTurn(root, REF, "turn_1");
+      expect(await files()).toEqual([...said, "script.md"]);
+      const line = parseJournal(await readFile(join(dir, "journal", "events.jsonl"), "utf-8"), { type: "file-changed" }).at(-1)!;
+      expect(await readFile(join(dir, ".revisions", "script.md", (line.data as { previous: string }).previous), "utf-8")).toBe("at the start");
+
+      await rm(join(dir, "artifacts", "frames", "s1.png"));
+      await writeFile(join(dir, "assets", "images", "s1.png"), "third illustration");
+      (await takeBaseline(root, REF, "turn_2"))!.lease.letGo();
+      meanwhile.work = () => writeFile(join(dir, "script.md"), "rewritten again");
+      const executed = await ask("execute", { rerun: true });
+      meanwhile.work = null;
+      expect(executed.json().outcome?.status, executed.body).toBe("awaiting_review");
+      // The take a person chose stands: it is put back at its path.
+      expect(await frame(dir)).toBe(principal === "operator" ? "first illustration" : "third illustration");
+      await reconcileTurn(root, REF, "turn_2");
+      await app.close();
+      const later = (await files()).slice(said.length + 1);
+      expect(later.filter((path) => path.includes("frames"))).toEqual(said);
+      expect(later).toContain("script.md");
+      if (principal === "operator") expect(later).toEqual(["script.md"]);
+    });
+  }
+
+  it("with every stage left asked at once by a person, are theirs", async () => {
+    const { app, dir, root } = await appWithTwoTakes();
+    await writeFile(join(dir, "assets", "images", "s1.png"), "third illustration");
+    await rm(join(dir, "artifacts", "frames", "s1.png"));
+    (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+    const answer = await app.inject({ method: "POST", url: `${BASE}/execute`, payload: {}, headers: { "x-test-principal": "operator" } });
+    expect(answer.statusCode, answer.body).toBe(200);
+    await reconcileTurn(root, REF, "turn_1");
+    await app.close();
+    expect(parseJournal(await readFile(join(dir, "journal", "events.jsonl"), "utf-8"), { type: "file-changed" })).toEqual([]);
+  });
+
+  /** The lines of the unit that say a file changed, or that something is not recorded. */
+  const lines = async (dir: string) => parseJournal(await readFile(join(dir, "journal", "events.jsonl"), "utf-8"))
+    .filter(({ type }) => type === "file-changed" || type === "turn-unrecorded").map(({ data }) => data as Record<string, unknown>);
+  const operator = { "x-test-principal": "operator" };
+
+  it("a large take is the person's, known by what it is and not read", async () => {
+    const { app, dir, root } = await appWithTwoTakes();
+    await rm(join(dir, "artifacts", "frames", "s1.png"));
+    await writeFile(join(dir, "assets", "images", "s1.png"), Buffer.alloc(9 * 1024 * 1024, 7));
+    await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, payload: { rerun: true } });
+    await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/select`, payload: { attempt: 1 }, headers: operator });
+    (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+    const selected = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/select`, payload: { attempt: 3 }, headers: operator });
+    expect(selected.json().ok, selected.body).toBe(true);
+    await reconcileTurn(root, REF, "turn_1");
+    await app.close();
+    expect(await lines(dir)).toEqual([]);
+  });
+
+  /** What an agent makes and rewrites where a stage's performers write too. */
+  const MEANWHILE = ["artifacts/captions.srt", "artifacts/edit-timeline.json", "output/current.json", "output/look.mp4", "artifacts/frames/s9.png"];
+  for (const [how, payload, status] of [["was refused, and wrote nothing", {}, "blocked"], ["ran, and wrote its own", { rerun: true }, "awaiting_review"]] as const) {
+    it(`what the agent wrote as a person's execution ${how} is the agent's, wherever it is`, async () => {
+      const { app, dir, root, meanwhile } = await appWithTwoTakes();
+      await writeFile(join(dir, "artifacts", "captions.srt"), "at the start");
+      await writeFile(join(dir, "artifacts", "edit-timeline.json"), "at the start");
+      if (status !== "blocked") await rm(join(dir, "artifacts", "frames", "s1.png"));
+      await writeFile(join(dir, "assets", "images", "s1.png"), "third illustration");
+      (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+      meanwhile.work = async () => {
+        await mkdir(join(dir, "output"), { recursive: true });
+        for (const path of MEANWHILE) await writeFile(join(dir, path), "the agent's");
+      };
+      const executed = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, payload, headers: operator });
+      meanwhile.work = null;
+      expect(executed.json().outcome?.status, executed.body).toBe(status);
+      await reconcileTurn(root, REF, "turn_1");
+      await app.close();
+      const all = await lines(dir);
+      expect(all.map(({ path, origin }) => [path, origin])).toEqual([...MEANWHILE].sort().map((path) => [path, "agent"]));
+      for (const path of MEANWHILE.slice(0, 2)) {
+        const line = all.find((each) => each.path === path)!;
+        expect(await readFile(join(dir, ".revisions", path, line.previous as string), "utf-8")).toBe("at the start");
+      }
+    });
+  }
+
+  it("what a stage a person ran wrote before it failed is theirs", async () => {
+    const { app, dir, root } = await appWithTwoTakes();
+    await rm(join(dir, "artifacts", "frames", "s1.png"));
+    await writeFile(join(dir, "assets", "images", "s1.png"), "third illustration");
+    await writeFile(join(dir, "assets", "images", "s2.png"), "");
+    (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+    const executed = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, payload: { rerun: true }, headers: operator });
+    expect(executed.json().outcome?.status, executed.body).toBe("failed");
+    expect(await frame(dir)).toBe("third illustration");
+    await reconcileTurn(root, REF, "turn_1");
+    await app.close();
+    expect(await lines(dir)).toEqual([]);
+  });
+
+  for (const principal of ["operator", "agent"]) {
+    it(`a person's take put back over what a stage made, as the ${principal} completes it, is not the agent's work`, async () => {
+      const { app, dir, root } = await appWithTwoTakes();
+      const headers = { "x-test-principal": principal };
+      await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/select`, payload: { attempt: 1 }, headers: operator });
+      const claimed = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/claim`, payload: { rerun: true }, headers });
+      const { leaseId } = claimed.json().outcome;
+      expect(leaseId, claimed.body).toBeTruthy();
+      await writeFile(join(dir, "artifacts", "frames", "s1.png"), "the agent's own");
+      (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+      const completed = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/complete`, payload: { outputs: ["artifacts/frames/s1.png"], leaseId }, headers });
+      expect(completed.json().ok, completed.body).toBe(true);
+      expect(await frame(dir)).toBe("first illustration");
+      await reconcileTurn(root, REF, "turn_1");
+      await app.close();
+      expect(await lines(dir)).toEqual([]);
+    });
+  }
 });

@@ -16,6 +16,7 @@ import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { PATH_LINK_ESCAPE, guardPath, realPathOf } from "@studio/contracts/src/path-guard.mjs";
+import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAtomically } from "./authoring.js";
 import { serialize } from "./cut-store.js";
 import { FilmError, existingUnitDir, libraryRelative, type UnitRef } from "./units.js";
@@ -161,8 +162,7 @@ export async function ingestFootage(root: string, film: string, file: string, op
   const relative = `${FOOTAGE_DIR}/media/${id}${extension}`;
   const target = join(dir, relative);
   mkdirSync(join(dir, FOOTAGE_DIR, "media"), { recursive: true });
-  if (options.link) symlinkSync(source, target);
-  else copyFileSync(source, target);
+  reportWrite(target, () => (options.link ? symlinkSync(source, target) : copyFileSync(source, target)));
 
   const warnings: string[] = [];
   const tools = options.signal ? { signal: options.signal } : {};
@@ -197,7 +197,7 @@ export async function ingestFootage(root: string, film: string, file: string, op
       return;
     }
     try {
-      await work();
+      await (output ? reportMaking(join(dir, output), work) : work());
     } catch (error) {
       if (options.signal?.aborted) {
         missing.push(what);
@@ -318,11 +318,12 @@ export async function inspectMedia(
   if (media.kind === "video") {
     if (options.sheet !== false) {
       const name = `${slugOf(basename(file, extname(file)))}.sheet.jpg`;
-      const sheet = await contactSheet(file, await placeIn(dir, join("artifacts", "inspect", name), `artifacts/inspect/${name}`, "the unit"), {
+      const place = await placeIn(dir, join("artifacts", "inspect", name), `artifacts/inspect/${name}`, "the unit");
+      const sheet = await reportMaking(place, () => contactSheet(file, place, {
         ...(media.duration ? { duration: media.duration } : {}),
         ...(options.columns ? { columns: options.columns } : {}),
         ...(options.rows ? { rows: options.rows } : {}),
-      });
+      }));
       inspection.sheet = libraryRelative(root, sheet.output);
       inspection.sheetInstants = sheet.instants;
     }

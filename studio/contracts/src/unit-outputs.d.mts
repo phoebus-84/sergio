@@ -10,7 +10,7 @@ export type { Rescued };
 
 /** Who asked for a change, and the step it is part of: what a tool reads from its run and hands to whatever writes for it. */
 export interface ChangeBy {
-  /** Whose request it is: the agent's by default. */
+  /** Whose request it is: by default whoever the gateway's request in progress is made for, else the agent. */
   origin?: "human" | "agent" | undefined;
   /** Who writes the lines when a person did not ask: `pi` by default. */
   writer?: JournalActor | undefined;

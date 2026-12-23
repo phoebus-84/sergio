@@ -42,6 +42,7 @@ import { boundWords, MAX_LINE_BYTES, unreadWords } from "./lines.js";
 import { OneAtATime } from "./one-at-a-time.js";
 import type { SessionHandle, SessionIdentity } from "./process-manager.js";
 import { turnContext, turnFor } from "./turns.js";
+import { NO_TURN_FILES, type TurnFiles, type UnitTurns } from "./turn-files.js";
 import { modelNamed, RunChoiceKeeper, type AgentModel, type ModelsSaid, type SessionRuns } from "./run-choice.js";
 
 export interface CodexManagerOptions {
@@ -69,6 +70,8 @@ export interface CodexManagerOptions {
   loginRecheckMs?: number;
   /** How long a choice that found no Codex to drive is kept before it is made again (RECHOOSE_MS). */
   rechooseMs?: number;
+  /** Told when a unit's agent begins to work and when it is done (turn-files.ts); nothing is recorded without it. */
+  turnFiles?: TurnFiles;
 }
 
 /** How long Codex has to answer a request of a session's start (thread/start waits for the pva server). */
@@ -392,6 +395,10 @@ class CodexSession {
   private readonly endedTurns: string[] = [];
   /** A `turn/start` sent whose answer has not been read. */
   private starting: Flight | null = null;
+  /** The start in flight is on its way to Codex: before, a stop drops it. */
+  private written = false;
+  /** Stops asked so far. */
+  private stops = 0;
   /** The turn a stop interrupted: its `interrupted` end is the stop's. */
   private stoppingTurn: string | null = null;
   /** Who waits for the id of the turn a start in flight began. */
@@ -421,6 +428,7 @@ class CodexSession {
     private readonly publish: (type: string, data: Record<string, unknown>) => void,
     private readonly stderr: (line: string) => void,
     private readonly runChoice: RunChoiceKeeper = new RunChoiceKeeper("codex", "next-turn", null, async () => ({ models: [] })),
+    readonly turns: UnitTurns = NO_TURN_FILES.session(episodeSlug),
   ) {
     const now = new Date().toISOString();
     this.identity = {
@@ -439,6 +447,11 @@ class CodexSession {
   /** A turn is in progress, a send waits for one to end, or a turn/start is on its way. */
   get busy(): boolean {
     return this.pending > 0 || this.starting !== null;
+  }
+
+  /** Codex has nothing of the unit's left to do: what it wrote is recorded. */
+  private done(): void {
+    if (!this.busy) this.turns.end();
   }
 
   touch(): void {
@@ -589,6 +602,11 @@ class CodexSession {
     const flight: Flight = { origin, ...(answers ? { answers } : {}), counted: false };
     this.starting = flight;
     try {
+      // The unit's files are noted as they are before Codex has the words (ADR-0090).
+      const { stops } = this;
+      await this.turns.begin();
+      if (this.stops !== stops) throw new Error(NOT_SENT);
+      this.written = true;
       await this.client.request("turn/start", {
         threadId: this.threadId,
         input: this.input(text),
@@ -611,7 +629,9 @@ class CodexSession {
       });
     } finally {
       if (this.starting === flight) this.starting = null;
+      this.written = false;
       this.turnKnown();
+      this.done();
     }
   }
 
@@ -646,9 +666,12 @@ class CodexSession {
    */
   async stop(interruptTimeoutMs: number = INTERRUPT_TIMEOUT_MS): Promise<boolean> {
     this.handOver.drop();
+    this.stops += 1;
     for (const held of this.held.splice(0)) held.reject(new Error(NOT_SENT));
     const working = this.busy;
     if (!working) return false;
+    // Not written yet, and now it will not be: there is nothing to interrupt.
+    if (this.turnId === null && this.starting !== null && !this.written) return working;
     const deadline = Date.now() + interruptTimeoutMs;
     if (this.turnId === null && this.starting !== null) {
       const known = await new Promise<boolean>((resolve) => {
@@ -691,6 +714,7 @@ class CodexSession {
     this.stoppingTurn = null;
     this.run = freshRun(null, this.tokens);
     this.turnKnown();
+    this.done();
     const how = exit.signal ? `signal ${exit.signal}` : `code ${exit.code}`;
     this.emit("agent_error", { error: `Codex exited during the turn (${how})${exit.said ? `: ${exit.said}` : ""}` });
   }
@@ -709,7 +733,11 @@ class CodexSession {
     if (turnId && this.turnId === null) this.begin(turnId);
     if (this.pending === 0) {
       if (this.starting) this.count(this.starting);
-      else this.pending = 1;
+      else {
+        this.pending = 1;
+        // A turn no send began here: its files are noted as it is heard, not before.
+        void this.turns.begin();
+      }
     }
     return true;
   }
@@ -828,6 +856,7 @@ class CodexSession {
     const stopping = this.stoppingTurn !== null && (turnId === null || this.stoppingTurn === turnId);
     this.stoppingTurn = null;
     this.turnKnown();
+    this.done();
     if (counted) {
       const tokens = this.tokens && run.startTokens ? { tokens: { turn: less(this.tokens, run.startTokens), session: this.tokens } } : {};
       const spent = { costUsd: 0, costKnown: false, ...tokens, turns: run.turns, queued: 0 };
@@ -1153,7 +1182,7 @@ export class CodexSessionManager implements AgentSessionManager {
       this.options.bus.publish(createEvent("pi", type, { backend: "codex", episodeSlug, ...data }, episodeSlug));
     let session!: CodexSession;
     const stderr = (line: string) => this.options.bus.publish(createEvent("adapter", "pi-stderr", { episodeSlug, sessionId: session.identity.sessionId, line }, episodeSlug));
-    session = new CodexSession(episodeSlug, folder, client, stateDir, publish, stderr, this.runChoice);
+    session = new CodexSession(episodeSlug, folder, client, stateDir, publish, stderr, this.runChoice, (this.options.turnFiles ?? NO_TURN_FILES).session(episodeSlug));
 
     client.on("stderr", stderr);
     client.on("notification", (method, params) => {
@@ -1167,6 +1196,7 @@ export class CodexSessionManager implements AgentSessionManager {
     });
     client.on("exit", (exit) => {
       session.exited(exit);
+      session.turns.close();
       rmSync(stateDir, { recursive: true, force: true });
       if (this.sessions.get(episodeSlug) !== session) return;
       this.sessions.delete(episodeSlug);
@@ -1249,7 +1279,9 @@ export class CodexSessionManager implements AgentSessionManager {
     if (!session) return;
     this.sessions.delete(episodeSlug);
     if (session.threadId) this.resumable.set(episodeSlug, session.threadId);
-    await session.client.shutdown().catch(() => {});
+    const gone = session.client.shutdown().catch(() => {});
+    session.turns.close(gone);
+    await gone;
     rmSync(session.stateDir, { recursive: true, force: true });
     this.options.bus.publish(createEvent("pi", "session-closed", { backend: "codex", episodeSlug, sessionId: session.identity.sessionId }, episodeSlug));
   }

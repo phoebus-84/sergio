@@ -278,9 +278,13 @@ export function inUnitJournal(root, absolute) {
  * holds the file, whichever level's route names it.
  */
 export async function placeIn(root, levelDir, target, options = {}) {
+  return placeAt(root, levelDir, await realPathOf(target), options);
+}
+
+/** The same of a path that is not followed: `real` is where it is, a link itself included. */
+export async function placeAt(root, levelDir, real, options = {}) {
   const found = await realLevelOf(levelDir);
   const level = options.folds === undefined ? found : { ...found, folds: options.folds };
-  const real = await realPathOf(target);
   const inLevel = namesIn(level, real);
   if (inLevel === null) return null;
   const asOnDisk = real.startsWith(level.dir + path.sep) ? real.slice(level.dir.length + 1).split(path.sep) : inLevel;

@@ -29,6 +29,11 @@
 // given its name only if that is free still (`nameIfFree`). A delete has no
 // new file to remove, so it asks again after: see `takeAway`.
 //
+// A change made while an agent works on the unit is told apart from what the
+// agent did to the same file by itself: under the lock, before the file is
+// kept, that is said first, and after the change its state is noted
+// (`besideTurns`, turn-files.mjs, ADR-0090). With no turn open it does nothing.
+//
 // A refusal is an answer, `{ outcome, path }`, never a throw: nothing was
 // changed. What throws is the system's (a full disk): when the earlier
 // content cannot be kept, the file is not changed. Of several files, those
@@ -42,9 +47,10 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import { appendJournalEvent } from "./journal.mjs";
 import { episodePath } from "./layout.mjs";
-import { entryLockIn, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
+import { entryLockIn, entryPathOf, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
+import { besideTurns } from "./turn-files.mjs";
 import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
@@ -403,6 +409,12 @@ async function locked(history, named, locks, change) {
   }
 }
 
+/** What tells whether a caller's file was written since: with its `ctime`, which nothing sets back. */
+const stampOf = async (file) => {
+  const { ino, size, mtimeNs, ctimeNs } = await fs.stat(file, { bigint: true });
+  return `${ino} ${size} ${mtimeNs} ${ctimeNs}`;
+};
+
 /** What the line says of what was there: the id it is kept under, or that nothing was. */
 const replaced = (previous) => (previous ? { previous: previous.id } : { previous: null, fromNothing: true });
 
@@ -438,8 +450,9 @@ export async function writeFiles(history, files) {
     if (!place) return { outcome: "outside", path: named };
     // A link moved into the unit would lead out of it.
     if (file.temporary !== undefined && !(await fs.lstat(file.temporary)).isFile()) return { outcome: "not-a-file", path: named, temporary: file.temporary };
+    const hashed = file.temporary === undefined ? null : await stampOf(file.temporary);
     const revision = file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary);
-    asked.push({ file, named, place, revision });
+    asked.push({ file, named, place, hashed, revision });
   }
   const both = overlapOf(asked.filter(({ place }) => place.key).map(({ named, place }) => ({ named, lock: place.lock })));
   if (both) return both;
@@ -454,11 +467,15 @@ export async function writeFiles(history, files) {
       if (stale) return { outcome: "stale", path: named, stale };
       if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
     }
-    for (const { file, named, place, revision } of asked) {
+    const turns = new Map(); // what is read of the open turns, once for the step
+    for (const { file, named, place, hashed, revision: first } of asked) {
       at = named;
-      let previous, stat;
+      let previous, stat, changed, revision;
       try {
+        changed = await besideTurns(history, held, [place.real], { turns });
         previous = await recordRevision(place.store, place.real, "edit");
+        // Written again since it was hashed: the line says what is put there.
+        revision = hashed === null || hashed === await stampOf(file.temporary) ? first : await revisionOfFile(file.temporary);
         stat = await putAt(place.real, { ...file, fresh: previous === null }, { check: () => held.check(place.lock) }, history.warn);
       } catch (error) {
         if (await held.lost()) throw new FilesBusyError();
@@ -469,6 +486,7 @@ export async function writeFiles(history, files) {
         ...(file.create ? { change: "created", previous: null } : { change: file.change ?? "written", ...replaced(previous) }),
         path: place.key, kind: "file", revision,
       });
+      await changed();
       written.push({ path: named, key: place.key, revision, previous, size: stat.size, mtime: stat.mtime });
     }
     return { outcome: "written", files: written };
@@ -528,9 +546,11 @@ export async function restoreFile(history, { path: asked, named = asked, id, exp
     if (refusal) return { outcome: "refused", path: named, refusal };
     if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
     const revision = await revisionOfFile(kept.file);
+    const changed = await besideTurns(history, held, [place.real]);
     const previous = await recordRevision(place.store, place.real, "restore");
     if (!(await putAt(place.real, { kept: kept.file, fresh: previous === null }, held))) return { outcome: "not-a-file", path: named };
     await say(history, { change: "restored", path: place.key, kind: "file", revision, ...replaced(previous), restored: id });
+    await changed();
     return { outcome: "restored", path: named, key: place.key, previous };
   });
 }
@@ -571,8 +591,10 @@ export async function deleteFile(history, { path: asked, named = asked, expected
     // A path that is itself a link: the link is removed, never what it names.
     if ((await fs.lstat(target).catch(() => null))?.isSymbolicLink()) {
       await clear(history, levelDir, held, leftOf(place, target));
+      const changed = await besideTurns(history, held, [await entryPathOf(target)]);
       const remove = await takeAway(history, levelDir, held, target);
       await say(history, { change: "deleted", path: path.relative(path.resolve(levelDir), target).split(path.sep).join("/"), kind: "file", previous: null });
+      await changed();
       await remove();
       return { outcome: "deleted", path: named, previous: null };
     }
@@ -582,14 +604,18 @@ export async function deleteFile(history, { path: asked, named = asked, expected
       // Deleting an episode's artifacts by accident is not recoverable from here.
       const entries = (await fs.readdir(place.real)).length;
       if (entries > 0 && !recursive) return { outcome: "not-empty", path: named, entries };
+      const changed = await besideTurns(history, held, [place.real], { tree: true });
       const remove = await takeAway(history, levelDir, held, place.real);
       await say(history, { change: "deleted", path: place.key, kind: "directory", previous: null });
+      await changed();
       await remove();
       return { outcome: "deleted", path: named, previous: null };
     }
+    const changed = await besideTurns(history, held, [place.real]);
     const previous = await recordRevision(place.store, place.real, "delete");
     const remove = await takeAway(history, levelDir, held, place.real);
     await say(history, { change: "deleted", path: place.key, kind: "file", previous: previous?.id ?? null });
+    await changed();
     await remove();
     return { outcome: "deleted", path: named, previous };
   });
@@ -732,6 +758,7 @@ export async function moveFile(history, { from: source, to: destination, namedFr
 
     await fs.mkdir(path.dirname(to), { recursive: true });
     const directory = stat.isDirectory();
+    const changed = await besideTurns(history, held, [await entryPathOf(from), await entryPathOf(to)], { tree: directory });
     if (stat.isFile() || stat.isSymbolicLink()) await moveOne(history, levelDir, held, from, to, stat);
     else {
       await held.check();
@@ -739,6 +766,7 @@ export async function moveFile(history, { from: source, to: destination, namedFr
     }
     const key = (at) => path.relative(base, at).split(path.sep).join("/");
     await say(history, { change: "moved", path: key(from), to: key(to), kind: directory ? "directory" : "file", previous: null });
+    await changed();
     return { outcome: "moved", path: namedFrom, directory };
   });
 }

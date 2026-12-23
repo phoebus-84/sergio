@@ -116,6 +116,29 @@ export async function recordRevision(places, absPath, reason = "edit") {
 }
 
 /**
+ * Keep a content a caller has already copied and hashed (a turn's baseline,
+ * turn-files.mjs), as `recordRevision` keeps a file's: bytes of its own.
+ * `kept` says what it is.
+ */
+export async function recordCopy(places, copy, { mtimeMs, size, revision }, reason) {
+  const { levelDir, key: relPath } = places[0];
+  const store = await storeFor(levelDir, relPath, { make: true });
+  const id = makeId(new Date(mtimeMs), revision);
+  const meta = { id, createdAt: new Date(mtimeMs).toISOString(), size, revision, contentAvailable: true, reason };
+  const temporary = temporaryFor(path.join(store, "keeping"));
+  try {
+    await fs.copyFile(copy, temporary, fs.constants.COPYFILE_FICLONE);
+    await fs.rename(temporary, path.join(store, id));
+    await fs.writeFile(path.join(store, `${id}.meta.json`), JSON.stringify(meta, null, 2), { flag: "wx" }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    return meta;
+  } finally {
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
+  }
+}
+
+/**
  * Remove the copies that changes of a file left half made in its store when
  * they were stopped: `gone` is asked before the first is. Under the file's
  * lock, where any there is was left.

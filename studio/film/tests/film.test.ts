@@ -6,6 +6,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { reconcileTurn, requestLedger, takeBaseline } from "@studio/contracts/src/turn-files.mjs";
+import { withLedger } from "@studio/contracts/src/write-ledger.mjs";
 import { projectKind, episodePath, SELF } from "@studio/contracts/src/layout.mjs";
 import {
   FilmError, ManifestConflict, annotateFootage, changeManifest, applyCutOps, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutStatus, editCut,
@@ -422,7 +424,13 @@ describe.skipIf(!hasFfmpeg)("producing a film", () => {
     const frame = await renderUnitFrame(root, wave, 12, { width: 160 });
     expect(frame.path).toMatch(/^tide\/scenes\/010-shore\/shots\/020-wave\/artifacts\/frames\/frame-000012-r\d+\.jpg$/);
     expect(existsSync(join(root, frame.path))).toBe(true);
-    const inspection = await inspectMedia(root, wave, `project:${readFootage(root, "tide")[0]!.path}`, { segments: true });
+    // Asked by a person while the agent works on the shot: the sheet is not the agent's (ADR-0090).
+    const taken = (await takeBaseline(root, wave, "turn_1"))!;
+    const ledger = requestLedger(root);
+    const inspection = await withLedger(ledger, () => inspectMedia(root, wave, `project:${readFootage(root, "tide")[0]!.path}`, { segments: true }));
+    await ledger.settled(5_000);
+    expect(await reconcileTurn(root, wave, "turn_1")).toEqual({ outcome: "closed", changed: 0, left: 0 });
+    taken.lease.letGo();
     expect(inspection.media).toMatchObject({ kind: "video", hasAudio: true });
     expect(inspection.sheet).toMatch(/artifacts\/inspect\/.*\.sheet\.jpg$/);
     expect(inspection.segments).toEqual([{ start: 0, end: 3 }]);
