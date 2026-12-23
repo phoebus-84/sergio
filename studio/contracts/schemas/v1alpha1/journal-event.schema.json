@@ -44,6 +44,7 @@
         "cut-changed",
         "file-changed",
         "manifest-changed",
+        "tool-run",
         "episode.created",
         "episode.status_changed",
         "stage.started",
@@ -125,6 +126,24 @@
         "origin": { "$ref": "#/$defs/Origin" }
       }
     },
+    "ToolRunData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "origin", "outcome", "correlationId", "params"],
+      "description": "`tool-run` (ADR-0085): a tool run on the unit through the gateway (`POST {unit}/tool-runs`) ended. Nothing puts it back by itself.",
+      "properties": {
+        "tool": { "type": "string", "minLength": 1, "description": "The tool's name, as the agent calls it." },
+        "origin": { "$ref": "#/$defs/Origin" },
+        "outcome": { "enum": ["completed", "failed", "cancelled"], "description": "`completed`: it gave its result; `failed`: it refused or broke; `cancelled`: it was asked to stop, and ended because of that." },
+        "correlationId": { "type": "string", "minLength": 1, "description": "The run's id." },
+        "params": { "type": "object", "description": "The parameters as they were sent: the prompt a person typed." },
+        "cancelRequestedAt": { "type": "string", "format": "date-time", "description": "When it was asked to stop, whatever came of it; absent when it was not." },
+        "error": { "type": "string", "minLength": 1, "description": "Why it did not complete; absent when it did." }
+      },
+      "if": { "properties": { "outcome": { "const": "completed" } }, "required": ["outcome"] },
+      "then": { "properties": { "error": false } },
+      "else": { "required": ["error"], "properties": { "error": {} } }
+    },
     "JournalEvent": {
       "type": "object",
       "additionalProperties": false,
@@ -132,7 +151,8 @@
       "allOf": [
         { "if": { "properties": { "type": { "const": "cut-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/CutChangedData" } } } },
         { "if": { "properties": { "type": { "const": "file-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/FileChangedData" } } } },
-        { "if": { "properties": { "type": { "const": "manifest-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ManifestChangedData" } } } }
+        { "if": { "properties": { "type": { "const": "manifest-changed" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ManifestChangedData" } } } },
+        { "if": { "properties": { "type": { "const": "tool-run" } }, "required": ["type"] }, "then": { "properties": { "data": { "$ref": "#/$defs/ToolRunData" } } } }
       ],
       "properties": {
         "apiVersion": {

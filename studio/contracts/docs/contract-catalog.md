@@ -22,6 +22,8 @@ This catalog assigns every durable wire or workspace concept to one contract fam
 | `source-pin` | Source Pin: shared material an episode reads without copying (channel source or episode), its file inventory and the stages that read it | `vpr pin add`, series compilers | runtime status, `vpr pin renew` | `avg-7zp.5` |
 | `series-template` | Immutable SeriesTemplate release manifest (with optional layout-sheet instants and theme pin), hash-pinned editorial EpisodeSpec, SeriesReference golden snapshot/approval descriptor (ADR-0037) | series authors, the operator's `vpr reference` (approve, withdraw) | Pi/editors, series compiler and QA, the layout sheet, `verifySeriesReference` | `avg-jao.1`, `avg-jao.6`, `avg-3th.1`, `avg-dcf.4.1` |
 | `channel-theme` | ChannelTheme release: look (colour, font roles, measures), characters, rooms, brand, optional layout (ADR-0040) | channel authors | the episode loader, series compilers (passed through to channel-neutral kits) | `avg-dcf.4.1` |
+| `image-provenance` | What made a generated picture, beside it in `assets/images/`: tool, provider, model, the prompt as sent, settings, seed, references, cost and its basis, by hash (ADR-0086) | the image tools | Pi, `pva_check_provenance`, desktop application | ADR-0086 |
+| `cost-estimate` | What a call of a tool would reserve, before it is made: priced, nothing, not known, or would be refused with the tool's sentence (ADR-0086) | `pva_estimate_cost` | desktop application, Pi | ADR-0086 |
 | `event` | Journal Event envelope, correlation and causation, typed lifecycle payloads, cursor | runtime and services | gateway, projections, web, Pi | `vwc-5q0.7` |
 | `review` | Review Thread, anchor, reply, resolution, stale anchor, approval decision | users, Pi, gateway | runtime, gateway, web, Pi | `vwc-5q0.7` |
 | `policy` | Approval Policy, Budget Envelope, reservation/reconciliation, material downgrade, stale acceptance | channel/series owners and runtime | runtime, Pi, gateway, web, adapters | `vwc-5q0.3`, `vwc-5q0.7` |
@@ -34,6 +36,7 @@ This catalog assigns every durable wire or workspace concept to one contract fam
 | `film-units` | What the gateway answers when a client makes a film, a scene or a shot, or reads and changes a unit's manifest, and how the film routes refuse | gateway | web studio, desktop application | #196, #193 |
 | `level-files` | What the gateway answers about a channel's, a series' and an episode's files: the listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the `…/file/*` reads and writes, an episode's assets | gateway | web studio, desktop application | #191 |
 | `production-answers` | What the gateway answers about where a unit's stages stand, a gate's decision, the takes and a selection, and how those routes refuse when the runtime does | gateway (runtime's execution service) | web studio, desktop application | #195 |
+| `tool-runs` | The tools a person may run through the gateway, a run of one on a unit and a unit's runs, what starts one, and how those routes refuse (ADR-0085) | gateway (the agent's tools) | desktop application | ADR-0085 |
 
 ## Ownership rules
 

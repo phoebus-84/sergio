@@ -30,9 +30,9 @@ test("tool names are pva_ names and unique", () => {
 });
 
 test("each tool has a label, a description, an object schema, an execute, and says whether it works in a unit", () => {
-  const broken = { name: "pva_broken", label: "", description: " ", parameters: Type.String(), execute: "no", unit: "yes" };
+  const broken = { name: "pva_broken", label: "", description: " ", parameters: Type.String(), execute: "no", price: 0.1, unit: "yes" };
   const problems = checkIntegration({ ...valid, tools: [broken] }).join("\n");
-  for (const what of [/label is missing/, /description is missing/, /parameters must be a JSON Schema object/, /execute must be a function/, /unit must be true, "budgeted" or false/]) {
+  for (const what of [/label is missing/, /description is missing/, /parameters must be a JSON Schema object/, /execute must be a function/, /price must be a function/, /unit must be true, "budgeted" or false/]) {
     assert.match(problems, what);
   }
 });

@@ -42,7 +42,7 @@ import {
   type EndpointProfile,
   type ParameterField,
   type EndpointCapabilities,
-  type PricingMetadata,
+  type PricingMetadata, type PriceDeclaration, type PriceRule,
   type DeprecationInfo,
   type ProfileOperation,
 
@@ -89,6 +89,10 @@ import {
   deprecationDiagnostic,
   fluxDevV1,
   fluxFillV1,
+
+  // What a request costs
+  priceOf,                    // an amount, or that it is not known, and why
+  requirePrice,               // the amount; throws when it is not known
 
   // Client
   FalClientImpl,
@@ -137,6 +141,23 @@ Validation runs **before any HTTP request** – no spend occurs on invalid input
 const result = validateParameters(fluxDevV1, { prompt: "test", bad_param: true });
 // result.errors: ['Unknown parameter "bad_param" is not accepted by profile "fal-ai/flux/dev@v1". Accepted parameters: prompt, image_size, ...']
 ```
+
+### Price
+
+`profile.pricing.rule` says how fal charges, as data: per `request` (with extras), `second`, `megapixel` or `token`. `profile.pricing.source` says where the price was read and on which day (`readOn`, null when nobody has read it), and `unverified` what about it is not certain.
+
+`priceOf` applies the rule to a request's parameters. It never throws on a price it cannot say:
+
+```ts
+const h3 = getProfile("minimax/h3/image-to-video@v1")!;
+priceOf(h3, { resolution: "768P", duration: 8 });
+// { known: true, amount: 0.48, currency: "USD" }
+priceOf(minimaxH3MaxLipSync, { resolution: "768P" }, { seconds: 12.4 }); // the audio's length, measured by the caller
+priceOf(h3, { resolution: "1080P" });
+// { known: false, currency: "USD", reason: "… has no price for resolution 1080P: …" }
+```
+
+`profile.pricing.estimatedUnitCost` is what the endpoint's default request costs, worked out from the rule, or null when it is not known. Use it to show a profile, not to price a request.
 
 ### Schema fingerprint
 

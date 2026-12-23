@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. The executor it describes is deleted; the stages the execution service performs itself are `studio/adapters` descriptors.
+Accepted, amended by [ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator): the gateway hosts one of the agent's tools when the operator asks, and the tool produces. The executor it describes is deleted; the stages the execution service performs itself are `studio/adapters` descriptors.
 
 ## Decision
 

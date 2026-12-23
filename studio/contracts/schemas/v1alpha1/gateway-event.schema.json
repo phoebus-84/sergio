@@ -67,6 +67,18 @@
           "$ref": "#/$defs/RenderFailed"
         },
         {
+          "$ref": "#/$defs/ToolRunStarted"
+        },
+        {
+          "$ref": "#/$defs/ToolRunProgress"
+        },
+        {
+          "$ref": "#/$defs/ToolRunCompleted"
+        },
+        {
+          "$ref": "#/$defs/ToolRunFailed"
+        },
+        {
           "$ref": "#/$defs/StyleRenewed"
         },
         {
@@ -839,6 +851,178 @@
           "items": {
             "$ref": "#/$defs/RenderProblem"
           }
+        }
+      }
+    },
+    "ToolRunStartedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "run",
+        "tool",
+        "kind",
+        "readOnly",
+        "origin",
+        "startedAt"
+      ],
+      "description": "The operator started a tool on the unit (ADR-0085). Its parameters are read with the run.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "run": {
+          "$ref": "tool-runs.schema.json#/$defs/ToolRunId"
+        },
+        "tool": {
+          "$ref": "tool-runs.schema.json#/$defs/ToolName"
+        },
+        "kind": {
+          "$ref": "tool-runs.schema.json#/$defs/ToolKind"
+        },
+        "readOnly": {
+          "type": "boolean"
+        },
+        "origin": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/Origin"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "ToolRunProgressData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "run",
+        "tool",
+        "text"
+      ],
+      "description": "The tool said something while it worked: at most four a second, so not every update; the run holds them.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "run": {
+          "$ref": "tool-runs.schema.json#/$defs/ToolRunId"
+        },
+        "tool": {
+          "$ref": "tool-runs.schema.json#/$defs/ToolName"
+        },
+        "text": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its words; null when it sent none."
+        },
+        "details": {
+          "description": "What it sent beside them, as it sent it (open)."
+        }
+      }
+    },
+    "ToolRunCompletedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "run",
+        "tool",
+        "origin",
+        "startedAt",
+        "endedAt"
+      ],
+      "description": "The tool gave its result, which is read with the run.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "run": {
+          "$ref": "tool-runs.schema.json#/$defs/ToolRunId"
+        },
+        "tool": {
+          "$ref": "tool-runs.schema.json#/$defs/ToolName"
+        },
+        "origin": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/Origin"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "ToolRunFailedData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "run",
+        "tool",
+        "origin",
+        "startedAt",
+        "endedAt",
+        "state",
+        "error",
+        "cancelRequestedAt"
+      ],
+      "description": "The run ended with no result.",
+      "properties": {
+        "unit": {
+          "$ref": "agent-session.schema.json#/$defs/UnitKey"
+        },
+        "run": {
+          "$ref": "tool-runs.schema.json#/$defs/ToolRunId"
+        },
+        "tool": {
+          "$ref": "tool-runs.schema.json#/$defs/ToolName"
+        },
+        "origin": {
+          "$ref": "https://video.studio/schemas/v1alpha1/journal-event.schema.json#/$defs/Origin"
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "failed",
+            "cancelled"
+          ],
+          "description": "`cancelled` when it was asked to stop and ended because of that; `failed` for any other reason, a stop asked or not."
+        },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why."
+        },
+        "cancelRequestedAt": {
+          "oneOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When it was asked to stop; null when it was not."
         }
       }
     },
@@ -2391,6 +2575,174 @@
         },
         "data": {
           "$ref": "#/$defs/RenderFailedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "ToolRunStarted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `tool-run.started`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "tool-run.started"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ToolRunStartedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "ToolRunProgress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `tool-run.progress`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "tool-run.progress"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ToolRunProgressData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "ToolRunCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `tool-run.completed`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "tool-run.completed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ToolRunCompletedData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself)."
+        }
+      }
+    },
+    "ToolRunFailed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pipeline` `tool-run.failed`.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pipeline"
+        },
+        "type": {
+          "type": "string",
+          "const": "tool-run.failed"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/ToolRunFailedData"
         },
         "episodeSlug": {
           "type": "string",

@@ -10,6 +10,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createFalClient, type FalClientImpl } from "./client.js";
+import { countedPrice } from "./pricing.js";
 import { getProfile } from "./profiles.js";
 
 interface ServerOptions {
@@ -142,7 +143,7 @@ export function createFalServer(opts: ServerOptions = {}): Promise<FalServerHand
             profile,
             cost: job.cost
               ? { amount: job.cost.amount, currency: job.cost.currency }
-              : { amount: resolved.pricing.estimatedUnitCost, currency: resolved.pricing.currency },
+              : { amount: countedPrice(resolved, { ...params, num_images }), currency: resolved.pricing.currency },
             status: job.status,
             timestamp: new Date().toISOString(),
             requestId: job.providerRequestId,

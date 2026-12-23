@@ -25,6 +25,12 @@ and its slash commands as MCP prompts (ADR-0048). The repository's `.mcp.json`
 starts it for Claude Code; `claude/` holds Claude Code's hooks and status line.
 Add a tool here once, against Pi's API — both harnesses get it.
 
+`mcp/operator-tools.ts` hosts it a third time, in the gateway's process, for
+the operator (ADR-0085): `OPERATOR_TOOLS` is the list of the tools a person may
+run, and the gateway reaches it through `mcp/operator.mjs`. Who runs a tool, and
+in which run, is `runContext()` in `src/run-context.ts`; it is undefined when
+the agent does.
+
 ## Durable narration client
 
 `src/tts-client.ts` exports an abort-aware `QwenTtsClient` for API 0.1.x. It submits complete canonical segment/profile jobs, resumes polling after restart, preserves worker machine errors, supports cancellation, validation, bounded retry, processing, and final mastering. Legacy `synthesize-speech` remains available during migration; composition prefers the canonical manifest's measured final WAV and fails closed when a present manifest is corrupt.

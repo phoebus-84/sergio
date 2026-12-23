@@ -49,7 +49,11 @@ declares) is one folder; the files that register it are generated
    provider's currency, never micros), `paths.inside(relative)` (a path
    guarded inside the unit on its real place: a symbolic link out of it is
    refused) and `paths.read(relative)` (a file's bytes, read as checked: use
-   it for what you send to a provider). Throw on failure.
+   it for what you send to a provider). Throw on failure. A tool also says
+   its `price(params)`: the request it hands to `money.paid`, without the
+   purpose, or null when it pays nothing. `execute` takes it from there, and
+   `pva_estimate_cost` answers with it before a person spends; without one the
+   cost is "not known" ([ADR-0086](adr/0086-a-picture-says-what-made-it-and-a-cost-can-be-asked-first.md)).
 3. Test it in `test/` with the fake services of `@av/integration/testing`
    (`fakeUnitCall(unit, { keys, budget })`); it needs no library and no key.
 4. `npm run integrations:generate`, then `bun install`: the first writes

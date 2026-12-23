@@ -12,7 +12,7 @@ export interface EpisodeRef {
 
 export type Actor = "pi" | "gateway" | "runtime" | "human" | "system";
 
-export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
+export type EventType = "stage-leased" | "stage-started" | "stage-completed" | "stage-failed" | "stage-released" | "stage-retry-granted" | "attempt-recorded" | "approval-granted" | "approval-requested" | "approval-rejected" | "comment-added" | "artifact-written" | "staleness-marked" | "take-selected" | "spend-reserved" | "spend-settled" | "spend-released" | "supersession-recorded" | "deliverable-current-changed" | "cut-changed" | "file-changed" | "manifest-changed" | "tool-run" | "episode.created" | "episode.status_changed" | "stage.started" | "stage.completed" | "stage.failed" | "artifact.created" | "artifact.updated" | "budget.updated" | "review.created" | "review.resolved" | "settings.changed" | "snapshot.created";
 
 export type EventData = Record<string, unknown>;
 
@@ -57,6 +57,22 @@ export interface ManifestChangedData {
   /** The top-level keys whose value changed, was added or was removed, in name order. */
   keys: string[];
   origin: Origin;
+}
+
+export interface ToolRunData {
+  /** The tool's name, as the agent calls it. */
+  tool: string;
+  origin: Origin;
+  /** `completed`: it gave its result; `failed`: it refused or broke; `cancelled`: it was asked to stop, and ended because of that. */
+  outcome: "completed" | "failed" | "cancelled";
+  /** The run's id. */
+  correlationId: string;
+  /** The parameters as they were sent: the prompt a person typed. */
+  params: Record<string, unknown>;
+  /** When it was asked to stop, whatever came of it; absent when it was not. */
+  cancelRequestedAt?: string;
+  /** Why it did not complete; absent when it did. */
+  error?: string;
 }
 
 export interface JournalEvent {

@@ -8,9 +8,9 @@
 //
 // Every paid call now reserves its estimate in the journal before the request
 // leaves and settles it after (`withSpend` in @studio/contracts). The estimate
-// is the provider profile's own price; a model with no profile has no price,
-// which is refused under a budget (nothing to check against the cap) and
-// recorded as unpriced without one.
+// is what the rule in the provider's profile makes of the request (ADR-0089);
+// a model with no profile has no price, which is refused under a budget
+// (nothing to check against the cap) and recorded as unpriced without one.
 //
 // A call the operator's subscription covers (pictures through openai-codex,
 // on a ChatGPT plan) charges nothing per call: `includedCall` records it at
@@ -22,11 +22,13 @@
 // ---------------------------------------------------------------------------
 
 import { load as loadYaml } from "js-yaml";
-import { listProfiles } from "@av/fal-media";
+import { listProfiles, priceOf, type MeasuredInput, type PricedProfile } from "@av/fal-media";
 import {
   SpendRefused, withSpend, resolveBudgetEnvelope, settleSpend, toMicros,
   type Money, type SpendCall,
 } from "@studio/contracts/src/budget.mjs";
+
+import { runActor } from "./run-context.js";
 
 export type { SpendCall };
 
@@ -40,23 +42,71 @@ export interface PaidCallTarget {
 export interface PaidCall {
   capability: string;
   provider: string;
-  /** A fal profile id or endpoint id; also where the estimate comes from. */
+  /** A fal profile id or endpoint id. */
   model: string;
   /** What the call is for, in a few words: "image s3", "clip shot-2". */
   purpose: string;
-  /** A price that is not fal's: the provider's own profile (ElevenLabs, avg-8hs.2). */
-  estimate?: { estimate: Money; priced: boolean; profile: string };
+  /** What it is expected to cost. Without one: what fal's default request of the model costs. */
+  estimate?: Estimate;
 }
 
-/** What a fal model costs per call, from its profile — or that nobody knows. */
-export function falEstimate(model: string): { estimate: Money; priced: boolean; profile: string } {
-  const profile = listProfiles().find((p) => p.profileId === model || p.endpointId === model);
-  if (!profile) return { estimate: { currency: "USD", micros: 0 }, priced: false, profile: model };
+/** What a call is expected to cost, as the ledger reserves it. */
+export interface Estimate {
+  estimate: Money;
+  /** False when nobody knows: `estimate` is then zero, and stands for nothing. */
+  priced: boolean;
+  profile: string;
+  /** Why the price is not known; or, of a known one, what about it is not certain. */
+  note?: string;
+}
+
+/**
+ * A call and its price, before anyone says what it is for. A paid tool and
+ * pva_estimate_cost (cost-tools.ts) take it from the same function, so what
+ * is estimated is what is reserved (ADR-0086). "included": the operator's
+ * subscription covers it (`includedCall`), and the ledger reserves nothing.
+ */
+export interface PricedCall {
+  capability: string;
+  provider: string;
+  model: string;
+  estimate: Estimate | "included";
+}
+
+/** A PricedCall that is paid by the call. */
+export type PaidPrice = PricedCall & { estimate: Estimate };
+
+/** A known price in dollars, as a provider's profile gives it, on the call it is for. */
+export function pricedInUsd(call: { capability: string; provider: string; model: string }, usd: number, profile = call.model): PaidPrice {
+  return { ...call, estimate: { estimate: { currency: "USD", micros: toMicros(usd) }, priced: true, profile } };
+}
+
+/** How the ledger names a call the subscription covers. */
+export const includedProfile = (model: string): string => `${model} (subscription)`;
+
+/**
+ * What a request to a fal model costs, from the price rule in its profile and
+ * the parameters the request is sent with — or that nobody knows, and why.
+ * `measured` is for a price that turns on what no parameter says.
+ */
+export function falEstimate(model: string | PricedProfile, parameters: Readonly<Record<string, unknown>> = {}, measured?: MeasuredInput): Estimate {
+  const profile = typeof model === "string" ? listProfiles().find((p) => p.profileId === model || p.endpointId === model) : model;
+  if (!profile) {
+    return { estimate: { currency: "USD", micros: 0 }, priced: false, profile: model as string, note: "the studio has no profile of this model, which is where a price is written" };
+  }
+  const price = priceOf(profile, parameters, measured);
+  const note = price.known ? price.note : price.reason;
   return {
-    estimate: { currency: profile.pricing.currency, micros: toMicros(profile.pricing.estimatedUnitCost) },
-    priced: true,
+    estimate: { currency: price.currency, micros: price.known ? toMicros(price.amount) : 0 },
+    priced: price.known,
     profile: profile.profileId,
+    ...(note ? { note } : {}),
   };
+}
+
+/** A call to a fal endpoint the studio has a profile of, and the price of the request it is sent. */
+export function falCall(capability: string, profile: PricedProfile, parameters: Readonly<Record<string, unknown>>, measured?: MeasuredInput): PaidPrice {
+  return { capability, provider: "fal", model: profile.profileId, estimate: falEstimate(profile, parameters, measured) };
 }
 
 /**
@@ -75,11 +125,11 @@ export async function paidCall<T>(
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
   // The ledger is the episode's journal; in a film, the journal of the level that declares the budget.
   const { envelope, ledgerDir: dir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
-  const { estimate, priced, profile } = call.estimate ?? falEstimate(call.model);
+  const { estimate, priced, profile, note } = call.estimate ?? falEstimate(call.model);
   return withSpend(dir, {
-    episode: ref, actor: "pi",
+    episode: ref, actor: runActor(),
     capability: call.capability, provider: call.provider, profile, purpose: call.purpose,
-    estimate, priced, envelope,
+    estimate, priced, envelope, ...(!priced && note ? { unpricedBecause: note } : {}),
   }, perform, {
     // The work happened and its output is on disk; the reservation stays
     // open, so the budget keeps counting it until someone looks.
@@ -111,8 +161,8 @@ export async function includedCall<T>(
   let reached = false;
   try {
     return await withSpend(ledgerDir, {
-      episode: ref, actor: "pi",
-      capability: call.capability, provider: call.provider, profile: `${call.model} (subscription)`, purpose: call.purpose,
+      episode: ref, actor: runActor(),
+      capability: call.capability, provider: call.provider, profile: includedProfile(call.model), purpose: call.purpose,
       // No envelope: there is no price to hold against a limit.
       estimate: nothing, priced: true, envelope: null,
     }, async () => {
@@ -151,6 +201,6 @@ export async function settleLeftOpen(
 ): Promise<boolean> {
   const ref = { channel: target.channel, series: target.series, episode: target.episode };
   const { ledgerDir } = await resolveBudgetEnvelope(target.libraryRoot, ref, (text) => loadYaml(text));
-  const result = await settleSpend(ledgerDir, { episode: ref, actor: "pi", reserveId, cost, basis, ...(providerRequestId ? { providerRequestId } : {}) });
+  const result = await settleSpend(ledgerDir, { episode: ref, actor: runActor(), reserveId, cost, basis, ...(providerRequestId ? { providerRequestId } : {}) });
   return result.ok;
 }

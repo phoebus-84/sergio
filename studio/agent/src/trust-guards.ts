@@ -7,31 +7,17 @@
 // ---------------------------------------------------------------------------
 
 import { constants as fsConstants, readlinkSync, realpathSync } from "node:fs";
-import { open, readlink, realpath, stat } from "node:fs/promises";
+import { open, readlink, stat } from "node:fs/promises";
 import * as path from "node:path";
+import { PATH_LINK_ESCAPE, guardPath, isWithin, realPlaceWithin, type TrustCheck } from "@studio/contracts/src/path-guard.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "../src/config.js";
 
+// The guard of a path inside a folder, links followed (#280), is the contracts':
+// @studio/film holds a film's paths by it too. Said here for those who import it from here.
+export { PATH_LINK_ESCAPE, guardPath, realPathOf, type TrustCheck } from "@studio/contracts/src/path-guard.mjs";
+
 // ── Types ───────────────────────────────────────────────────────────────────
-
-export interface TrustCheck {
-  /** Whether the check passed. */
-  allowed: boolean;
-  /** Human-readable reason if rejected. */
-  reason?: string;
-  /** Machine-readable error code. */
-  code?: string;
-  /**
-   * When allowed: the place checked, every symbolic link below the guarded
-   * folder resolved, spelled under that folder as the caller gave it (so a
-   * library reached through a link keeps its spelling, and a path relative
-   * to the unit stays one). Read and write this one, not the path as asked.
-   */
-  resolved?: string;
-}
-
-/** The code of a path whose text stays inside but whose real place does not. */
-export const PATH_LINK_ESCAPE = "PATH_LINK_ESCAPE";
 
 /** A refusal thrown by readCheckedFile; `code` is the guards'. */
 export class PathRefused extends Error {
@@ -39,50 +25,6 @@ export class PathRefused extends Error {
     super(message);
     this.name = "PathRefused";
   }
-}
-
-// ── The real place of a path (#280) ─────────────────────────────────────────
-
-/**
- * A path with every symbolic link in it resolved, whether or not it is there
- * yet: the real path of its nearest ancestor that is, and the rest as written.
- * A link to nothing is followed to where it points, read from the real
- * folder the link is in (a `..` in it climbs from there, not from the path's
- * text). The same reading as the gateway's file routes
- * (studio/contracts/src/file-place.mjs), which the agent does not
- * import.
- */
-export async function realPathOf(target: string, depth = 0): Promise<string> {
-  try {
-    return await realpath(target);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    // A loop, or a path through a file: nothing real to place it under; the read or write answers it.
-    if (code !== "ENOENT" || depth > 32) return target;
-    const link = await readlink(target).catch(() => null);
-    const parent = path.dirname(target);
-    if (link !== null) return realPathOf(path.resolve(await realPathOf(parent, depth + 1), link), depth + 1);
-    if (parent === target) return target;
-    return path.join(await realPathOf(parent, depth + 1), path.basename(target));
-  }
-}
-
-/** Whether `inner` is `outer` or below it; both absolute, compared by their parts, on any platform. */
-function isWithin(outer: string, inner: string): boolean {
-  const rel = path.relative(outer, inner);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
-}
-
-/**
- * The one check behind the three guards: where `target` really is, and whether
- * that is inside the real place of `root`. The root is compared by its real
- * path too, so a library reached through a link keeps working; a link that
- * stays inside the root is allowed.
- */
-async function realPlaceWithin(root: string, target: string): Promise<{ inside: boolean; real: string; realRoot: string }> {
-  const realRoot = await realPathOf(path.resolve(root));
-  const real = await realPathOf(path.resolve(root, target));
-  return { inside: isWithin(realRoot, real), real, realRoot };
 }
 
 export interface GuardContext {
@@ -95,55 +37,6 @@ export interface GuardContext {
 }
 
 // ── Guard functions ─────────────────────────────────────────────────────────
-
-/**
- * Validate a path is within the library root.
- * Prevents path traversal attacks, by the path's text and by its real place:
- * a symbolic link that leads out of the root is refused (PATH_LINK_ESCAPE).
- * `within` names the root in that refusal (the library, or the unit a
- * caller guards with it).
- */
-export async function guardPath(libraryRoot: string, targetPath: string, within = "library root"): Promise<TrustCheck> {
-  if (!targetPath || typeof targetPath !== "string") {
-    return { allowed: false, reason: "Invalid path", code: "INVALID_PATH" };
-  }
-
-  // Resolve to absolute and check containment
-  const resolved = path.resolve(libraryRoot, targetPath);
-  const normalizedRoot = path.resolve(libraryRoot);
-
-  // Check if path escapes root
-  if (!resolved.startsWith(normalizedRoot + path.sep) && resolved !== normalizedRoot) {
-    return {
-      allowed: false,
-      reason: `Path "${targetPath}" escapes library root`,
-      code: "PATH_TRAVERSAL",
-    };
-  }
-
-  // Check for suspicious patterns
-  if (targetPath.includes("\0") || targetPath.includes("..")) {
-    return {
-      allowed: false,
-      reason: `Path "${targetPath}" contains suspicious patterns`,
-      code: "SUSPICIOUS_PATH",
-    };
-  }
-
-  // The text stays inside; its real place must too. A symbolic link in the
-  // folder (or a folder on the way that is one) can lead anywhere the engine's
-  // user can read, and a tool would then read, write or upload it there.
-  const place = await realPlaceWithin(normalizedRoot, resolved);
-  if (!place.inside) {
-    return {
-      allowed: false,
-      reason: `Path "${targetPath}" escapes ${within} through a symbolic link`,
-      code: PATH_LINK_ESCAPE,
-    };
-  }
-
-  return { allowed: true, resolved: path.join(normalizedRoot, path.relative(place.realRoot, place.real)) };
-}
 
 /** What readCheckedFile can be told; for its tests. */
 export interface ReadCheckedOptions {

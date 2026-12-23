@@ -86,3 +86,17 @@ export interface ConnectionState {
   adapter: boolean;
   since: string;
 }
+
+// A tool the operator runs (ADR-0085): the tools, a run, a unit's runs and
+// what starts one, generated from tool-runs.schema.json.
+export type {
+  RunnableTool,
+  RunnableTools,
+  ToolRun,
+  ToolRunAnswer,
+  ToolRunErrorCode,
+  ToolRunRequest,
+  ToolRunResult,
+  ToolRuns,
+} from "@studio/contracts/bindings/ts/tool-runs.ts";
+export type { Origin } from "@studio/contracts/bindings/ts/journal-event.ts";

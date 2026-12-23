@@ -12,7 +12,9 @@ import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { registerCapabilityTools } from "../src/capability-tools.js";
-import { falEstimate, providerCost } from "../src/spend.js";
+import { fluxDevV1 } from "@av/fal-media";
+import { falCall, falEstimate, paidCall, providerCost } from "../src/spend.js";
+import { costOf } from "../src/cost-tools.js";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 
 const CHANNEL = "childrens";
@@ -27,15 +29,20 @@ interface Tool {
 describe("falEstimate", () => {
   it("prices a model from its profile, by endpoint or profile id", () => {
     expect(falEstimate("fal-ai/flux/dev")).toEqual({
-      estimate: { currency: "USD", micros: 5_000 }, priced: true, profile: "fal-ai/flux/dev@v1",
+      estimate: { currency: "USD", micros: 25_000 }, priced: true, profile: "fal-ai/flux/dev@v1", note: expect.stringMatching(/are not on its pages/),
     });
-    expect(falEstimate("minimax/h3/image-to-video@v1").estimate.micros).toBe(480_000);
-    // Wan's profile carries its 720p price; pva_generate_wan_video reserves the resolution it is asked for.
+    expect(falEstimate("minimax/h3/image-to-video@v1").estimate.micros).toBe(650_000);
     expect(falEstimate("fal-ai/wan/v2.2-a14b/image-to-video/turbo")).toMatchObject({ priced: true, estimate: { micros: 100_000 }, profile: "wan/v2.2-a14b/image-to-video/turbo@v1" });
   });
 
-  it("says when nobody knows what a model costs", () => {
-    expect(falEstimate("fal-ai/someone-elses-model")).toMatchObject({ priced: false, estimate: { micros: 0 } });
+  it("prices the request it is given, not the model's default one", () => {
+    expect(falEstimate("fal-ai/flux/dev", { image_size: "square_hd" }).estimate.micros).toBe(50_000);
+    expect(falEstimate("minimax/h3/image-to-video@v1", { resolution: "480P", duration: 4 }).estimate.micros).toBe(200_000);
+  });
+
+  it("says when nobody knows what a model costs, and why", () => {
+    expect(falEstimate("fal-ai/someone-elses-model")).toMatchObject({ priced: false, estimate: { micros: 0 }, note: expect.stringMatching(/no profile of this model/) });
+    expect(falEstimate("fal-ai/flux/dev", { image_size: "poster" })).toMatchObject({ priced: false, estimate: { micros: 0 }, note: expect.stringMatching(/no price for image_size poster/) });
   });
 });
 
@@ -102,10 +109,71 @@ describe("pva_generate_image on the ledger", () => {
     expect(events.map((e) => e.type)).toEqual(["spend-reserved", "spend-settled"]);
     expect(events[0]!.data).toMatchObject({
       capability: "image.generate", provider: "fal", profile: "fal-ai/flux/dev@v1",
-      purpose: "image s1", estimate: { currency: "USD", micros: 5_000 },
+      purpose: "image s1", estimate: { currency: "USD", micros: 25_000 },
     });
     // fal.run's synchronous answer carries no cost, so the estimate stands.
-    expect(events[1]!.data).toMatchObject({ basis: "estimate", cost: { micros: 5_000 } });
+    expect(events[1]!.data).toMatchObject({ basis: "estimate", cost: { micros: 25_000 } });
+  });
+
+  // fal charges $0.025 a megapixel for the first and $0.15 a picture for the second (#310): the ledger let 200 and 333 through.
+  it.each([
+    ["fal-ai/flux/dev", "16:9", 25_000, 40],
+    ["fal-ai/flux/dev", "1:1", 50_000, 20],
+    ["fal-ai/nano-banana-pro", "16:9", 150_000, 6],
+  ])("a budget of one dollar draws as many pictures as fal's price allows: %s at %s", async (model, aspectRatio, each, allowed) => {
+    budget(1_000_000);
+    const draw = (n: number) => tool.execute("call", { channel: CHANNEL, series: SERIES, episode: EPISODE, sceneId: `s${n}`, prompt: "a wolf", model, aspectRatio }, undefined, undefined, {});
+    for (let n = 1; n <= allowed; n++) await draw(n);
+    await expect(draw(allowed + 1)).rejects.toThrow(/past its \$1\.00 budget/);
+    const settled = journal().filter((e) => e.type === "spend-settled");
+    expect(settled.map((e) => (e.data as { cost: { micros: number } }).cost.micros)).toEqual(Array(allowed).fill(each));
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).startsWith("https://fal.run/"))).toHaveLength(allowed);
+    expect(JSON.parse(readFileSync(join(dir, "assets", "images", "s1.provenance.json"), "utf-8")).cost).toMatchObject({ basis: "estimate", amount: each / 1_000_000 });
+  });
+
+  it("a film's scene is held to the same price as an episode", async () => {
+    const film = join(root, "the-film");
+    const scene = join(film, "scenes", "sc01");
+    mkdirSync(join(scene, "journal"), { recursive: true });
+    writeFileSync(join(film, "film.yaml"), "title: A film\n");
+    writeFileSync(join(film, "settings.yaml"), "budget:\n  currency: USD\n  limitMicros: 30000\n");
+    const draw = (sceneId: string) => tool.execute("call", { channel: "the-film", series: "sc01", episode: "_", sceneId, prompt: "a wolf" }, undefined, undefined, {});
+    await draw("a");
+    await expect(draw("b")).rejects.toThrow(/about \$0\.025\) would take .* past its \$0\.03 budget/);
+  });
+
+  describe("a model paid by the token", () => {
+    const byTokens = (reserve?: number) => falCall("image.generate", {
+      ...fluxDevV1, profileId: "someone/by-tokens@v1", pricing: { currency: "USD", source: { readOn: "2026-01-01", from: "this test" }, rule: { per: "token", ...(reserve === undefined ? {} : { reserve }) } },
+    }, {});
+    const target = () => ({ libraryRoot: root, channel: CHANNEL, series: SERIES, episode: EPISODE });
+    const perform = vi.fn(async () => ({ value: "made" }));
+    beforeEach(() => perform.mockClear());
+
+    it("is refused under a budget as a model with no price is, and the refusal says why", async () => {
+      budget(1_000_000);
+      await expect(paidCall(target(), { ...byTokens(), purpose: "image s1" }, perform)).rejects.toMatchObject({
+        code: "BUDGET_UNPRICED", message: expect.stringMatching(/No price is known for someone\/by-tokens@v1 \(.*paid by the token.*\), so it cannot be checked/),
+      });
+      await expect(tool.execute("call", { channel: CHANNEL, series: SERIES, episode: EPISODE, sceneId: "s1", prompt: "p", model: "someone/elses-model" }, undefined, undefined, {}))
+        .rejects.toThrow(/No price is known for someone\/elses-model \(the studio has no profile of this model/);
+      expect(perform).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(journal()).toEqual([]);
+      expect(costOf([byTokens()])).toMatchObject({ answer: "not-known", reason: expect.stringMatching(/paid by the token/), calls: [{ amount: null }] });
+    });
+
+    it("is recorded as unpriced without one", async () => {
+      await paidCall(target(), { ...byTokens(), purpose: "image s1" }, perform);
+      expect(journal()[0]!.data).toMatchObject({ priced: false, estimate: { micros: 0 } });
+    });
+
+    it("is held at the amount its profile declares, when it declares one", async () => {
+      budget(1_000_000);
+      await paidCall(target(), { ...byTokens(0.2), purpose: "image s1" }, perform);
+      expect(journal()[0]!.data).toMatchObject({ estimate: { micros: 200_000 } });
+      expect(costOf([byTokens(0.2)])).toMatchObject({ answer: "priced", amount: { micros: 200_000 }, calls: [{ note: expect.stringMatching(/paid by the token/) }] });
+    });
   });
 
   it("never calls fal when the budget cannot cover the image", async () => {

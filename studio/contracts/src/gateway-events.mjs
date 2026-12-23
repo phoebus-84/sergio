@@ -14,6 +14,8 @@ import schema from "../schemas/v1alpha1/gateway-event.schema.json" with { type: 
 import agentSession from "../schemas/v1alpha1/agent-session.schema.json" with { type: "json" };
 import libraryAnswers from "../schemas/v1alpha1/library-answers.schema.json" with { type: "json" };
 import journalEvent from "../schemas/v1alpha1/journal-event.schema.json" with { type: "json" };
+import gatewayError from "../schemas/v1alpha1/gateway-error.schema.json" with { type: "json" };
+import toolRuns from "../schemas/v1alpha1/tool-runs.schema.json" with { type: "json" };
 
 /** The envelope's `schema`. */
 export const GATEWAY_EVENT_SCHEMA = "gateway-event/v1alpha1";
@@ -43,6 +45,10 @@ export const GATEWAY_EVENTS = Object.freeze({
   "pipeline render.progress": "RenderProgress",
   "pipeline render.completed": "RenderCompleted",
   "pipeline render.failed": "RenderFailed",
+  "pipeline tool-run.started": "ToolRunStarted",
+  "pipeline tool-run.progress": "ToolRunProgress",
+  "pipeline tool-run.completed": "ToolRunCompleted",
+  "pipeline tool-run.failed": "ToolRunFailed",
   "pipeline style.renewed": "StyleRenewed",
   "review thread-created": "ThreadCreated",
   "review message-added": "MessageAdded",
@@ -93,6 +99,8 @@ addFormats(ajv);
 ajv.addSchema(agentSession);
 ajv.addSchema(libraryAnswers);
 ajv.addSchema(journalEvent);
+ajv.addSchema(gatewayError);
+ajv.addSchema(toolRuns);
 ajv.addSchema(schema);
 
 /** `/data/unit` as `$.data.unit`. */

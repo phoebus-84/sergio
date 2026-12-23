@@ -43,6 +43,7 @@ import {
 } from "@av/render-worker";
 import { decideEditTimeline, EDIT_TIMELINE_PATH, renderEpisode, requireSheetReview, type EpisodeRender, type EpisodeRenderOptions } from "@studio/episode";
 import { machineDeps } from "./machines.js";
+import { runActor } from "./run-context.js";
 import {
   centsUp, estimateLine, estimateRented, imageStoragePrice, IMAGES_RELATIVE, inFlight, LEASES_RELATIVE, ledgerRelative, leaseSpends, suggestedCap, rentedCeiling, rentedClosing,
   leastCap, nothingMade, rentedTimeLimit, requireApproval, runRented, stopCommand, thisProcess, type InFlightRun, type LeaseSpend, type RentedEstimate, type RentedOutcome, type RentedUnit,
@@ -226,7 +227,7 @@ async function buildApproved(
   log(`building the Remotion image on ${name}: about ${Math.round(estimate.seconds)} s, $${estimate.usd.toFixed(3)} at its cap of $${estimate.pricePerHour}/h; ` +
     `$${ceiling.usd.toFixed(3)} reserved (approved $${approvedUsd}${ceiling.budgetBound ? ", within the library's budget" : ""}), the builder stopped after ${limitSeconds} s if not done`);
   const outcome = await withSpend<Built>(ledgerDir, {
-    episode: LIBRARY_LEDGER_REF, actor: "pi", capability: RENTED_MACHINE_CAPABILITY, provider, profile: name,
+    episode: LIBRARY_LEDGER_REF, actor: runActor(), capability: RENTED_MACHINE_CAPABILITY, provider, profile: name,
     purpose: `the Remotion image built on ${name}`, estimate: { currency: "USD", micros: toMicros(ceiling.usd) }, priced: true, envelope,
     detail: {
       kind: "rented-machine", provider, machine: name, job: REMOTION_IMAGE_JOB, units: 1, unit: "library", maxPerHour: machine.provision!.maxPerHour,

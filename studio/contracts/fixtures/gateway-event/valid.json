@@ -537,6 +537,116 @@
       "episodeSlug": "lighthouse/010-shore/020-close"
     }
   ],
+  "ToolRunStarted": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800060-60-k3x9qa",
+      "channel": "pipeline",
+      "type": "tool-run.started",
+      "timestamp": "2026-12-10T10:01:00.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "run": "run_01KCAW2Q000000000000000001",
+        "tool": "pva_synthesize_sound",
+        "kind": "sound",
+        "readOnly": false,
+        "origin": "human",
+        "startedAt": "2026-12-15T10:00:00.000Z"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "ToolRunProgress": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800061-61-k3x9qa",
+      "channel": "pipeline",
+      "type": "tool-run.progress",
+      "timestamp": "2026-12-10T10:01:00.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "run": "run_01KCAW2Q000000000000000001",
+        "tool": "pva_synthesize_sound",
+        "text": "half way",
+        "details": {
+          "done": 1
+        }
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800062-62-k3x9qa",
+      "channel": "pipeline",
+      "type": "tool-run.progress",
+      "timestamp": "2026-12-10T10:01:00.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "run": "run_01KCAW2Q000000000000000001",
+        "tool": "pva_synthesize_sound",
+        "text": null
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "ToolRunCompleted": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800063-63-k3x9qa",
+      "channel": "pipeline",
+      "type": "tool-run.completed",
+      "timestamp": "2026-12-10T10:01:00.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "run": "run_01KCAW2Q000000000000000001",
+        "tool": "pva_synthesize_sound",
+        "origin": "human",
+        "startedAt": "2026-12-15T10:00:00.000Z",
+        "endedAt": "2026-12-15T10:00:03.000Z"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
+  "ToolRunFailed": [
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800064-64-k3x9qa",
+      "channel": "pipeline",
+      "type": "tool-run.failed",
+      "timestamp": "2026-12-10T10:01:00.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "run": "run_01KCAW2Q000000000000000001",
+        "tool": "pva_synthesize_sound",
+        "origin": "human",
+        "startedAt": "2026-12-15T10:00:00.000Z",
+        "endedAt": "2026-12-15T10:00:03.000Z",
+        "state": "failed",
+        "error": "no such sound",
+        "cancelRequestedAt": null
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    },
+    {
+      "schema": "gateway-event/v1alpha1",
+      "id": "evt-1765360800065-65-k3x9qa",
+      "channel": "pipeline",
+      "type": "tool-run.failed",
+      "timestamp": "2026-12-10T10:01:00.000Z",
+      "data": {
+        "unit": "lighthouse/010-shore/020-close",
+        "run": "run_01KCAW2Q000000000000000001",
+        "tool": "pva_synthesize_sound",
+        "origin": "human",
+        "startedAt": "2026-12-15T10:00:00.000Z",
+        "endedAt": "2026-12-15T10:00:03.000Z",
+        "state": "cancelled",
+        "error": "stopped",
+        "cancelRequestedAt": "2026-12-15T10:00:02.000Z"
+      },
+      "episodeSlug": "lighthouse/010-shore/020-close"
+    }
+  ],
   "StyleRenewed": [
     {
       "schema": "gateway-event/v1alpha1",

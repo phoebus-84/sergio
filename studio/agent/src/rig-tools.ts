@@ -38,13 +38,13 @@ import {
   readStockClips,
   MESHY_RIG,
   meshyRigging,
+  requirePrice,
   type EndpointProfile,
 } from "@av/fal-media";
-import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
-import { paidCall, providerCost } from "./spend.js";
+import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { FACINGS, turnToFaceZ, type Facing } from "./glb.js";
 import { describeRigExam, examineRig, type RigExam } from "./rig-exam.js";
 import { pictureExtension } from "./model-tools.js";
@@ -66,12 +66,12 @@ interface EngineTerms {
 
 export const RIG_ENGINE_TERMS: Readonly<Record<RigEngine, EngineTerms>> = {
   hyper3d: {
-    profile: hyper3dRigging, label: "Hyper3D Rigging", priceUsd: HYPER3D_RIG.priceUsd,
+    profile: hyper3dRigging, label: "Hyper3D Rigging", priceUsd: requirePrice(hyper3dRigging),
     skeletons: HYPER3D_RIG.templates, takes: [".glb", ".fbx"],
     what: "a human, a quadruped, a bird, a dragon, a kaiju, or (custom) a body described in words",
   },
   meshy: {
-    profile: meshyRigging, label: "Meshy Rigging", priceUsd: MESHY_RIG.priceUsd,
+    profile: meshyRigging, label: "Meshy Rigging", priceUsd: requirePrice(meshyRigging),
     skeletons: MESHY_RIG.templates, takes: [".glb"],
     what: "humanoids with clear limbs only, on a standard skeleton (mixamo, rigify, …), with a walk and a run added",
   },
@@ -82,6 +82,11 @@ const usd = (amount: number) => `$${Number(amount.toFixed(4))}`;
 /** The engines and their prices, for the description and the status report. */
 export function rigTerms(): string {
   return RIG_ENGINES.map((engine) => `${engine} ${usd(RIG_ENGINE_TERMS[engine].priceUsd)} a rig (${RIG_ENGINE_TERMS[engine].what})`).join("; ");
+}
+
+/** The call and its price: an engine has one, whatever this tool asks of it (Meshy's preset clip, which costs more, it cannot ask for). */
+export function rigPrice(engine: RigEngine = "hyper3d"): PaidPrice {
+  return falCall("rig.create", RIG_ENGINE_TERMS[engine].profile, rigRequestBody({ engine, modelUrl: "" }));
 }
 
 const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
@@ -96,6 +101,35 @@ const HEARTBEAT_MS = 15_000;
 const MAX_WAIT_MS = 900_000;
 const MODEL_TYPES: Readonly<Record<string, string>> = { ".glb": "model/gltf-binary", ".fbx": "application/octet-stream" };
 const IMAGE_TYPES: Readonly<Record<string, string>> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
+
+/** What can be refused from a rig's parameters alone. */
+export interface RigAsk {
+  rigId?: string; engine?: RigEngine; skeleton?: string; skeletonDescription?: string; skinning?: string;
+  imagePath?: string; fingers?: boolean; heightMeters?: number; clips?: string[]; inPlace?: boolean;
+}
+
+/** Refuses it: read by the tool and by pva_estimate_cost. */
+export function checkRig(p: RigAsk): void {
+  if (p.rigId !== undefined && !SAFE_NAME.test(p.rigId)) throw new Error("rigId must contain only letters, numbers, underscores and hyphens (max 64)");
+  const engine: RigEngine = p.engine ?? "hyper3d";
+  const terms = RIG_ENGINE_TERMS[engine];
+  if (!terms) throw new Error(`engine is one of ${RIG_ENGINES.join(", ")}`);
+  // What each engine does not take is refused here, not after a paid 422.
+  if (p.skeleton !== undefined && !terms.skeletons.includes(p.skeleton)) {
+    throw new Error(`${terms.label} has no skeleton "${p.skeleton}": it has ${terms.skeletons.join(", ")}`);
+  }
+  if (engine === "hyper3d") {
+    if (p.fingers !== undefined || p.heightMeters !== undefined) throw new Error("fingers and heightMeters are for engine meshy");
+    if (p.inPlace !== undefined && !p.clips?.length) throw new Error("inPlace is for clips: name some");
+    if (new Set(p.clips ?? []).size !== (p.clips ?? []).length) throw new Error("clips: the same clip is named twice");
+    if (p.skeleton === "custom" && !p.skeletonDescription?.trim()) throw new Error("skeleton custom needs skeletonDescription: the body's anatomy and limbs in words");
+    if (p.skeleton !== "custom" && p.skeletonDescription !== undefined) throw new Error("skeletonDescription is only for skeleton custom");
+  } else if (p.skeletonDescription !== undefined || p.skinning !== undefined || p.imagePath !== undefined) {
+    throw new Error("skeletonDescription, skinning and imagePath are for engine hyper3d");
+  } else if (p.clips !== undefined || p.inPlace !== undefined) {
+    throw new Error("clips are hyper3d's stock clips: meshy adds a walk and a run to every rig, and nothing by name");
+  }
+}
 
 export interface RigRequest {
   engine: RigEngine;
@@ -183,10 +217,9 @@ export function registerRigTools(pi: ExtensionAPI): void {
       overwrite: Type.Optional(Type.Boolean({ default: false, description: "Replace an existing rig of this rigId" })),
     }),
     async execute(_toolCallId, params, signal, onUpdate) {
-      if (!SAFE_NAME.test(params.rigId)) throw new Error("rigId must contain only letters, numbers, underscores and hyphens (max 64)");
+      checkRig(params);
       const engine: RigEngine = params.engine ?? "hyper3d";
       const terms = RIG_ENGINE_TERMS[engine];
-      if (!terms) throw new Error(`engine is one of ${RIG_ENGINES.join(", ")}`);
       const dir = episodePath(LIBRARY_ROOT, params.channel, params.series, params.episode);
 
       const guard = await guardEpisodePath(LIBRARY_ROOT, params.channel, params.series, params.episode, params.modelPath);
@@ -208,22 +241,6 @@ export function registerRigTools(pi: ExtensionAPI): void {
       const provenancePath = await writePlace(LIBRARY_ROOT, dir, join(modelDir, `${params.rigId}.provenance.json`));
       if (existsSync(provenancePath) && !params.overwrite) {
         throw new Error(`assets/models/${params.rigId} already exists: pick another rigId, or pass overwrite: true`);
-      }
-
-      // What each engine does not take is refused here, not after a paid 422.
-      if (params.skeleton !== undefined && !terms.skeletons.includes(params.skeleton)) {
-        throw new Error(`${terms.label} has no skeleton "${params.skeleton}": it has ${terms.skeletons.join(", ")}`);
-      }
-      if (engine === "hyper3d") {
-        if (params.fingers !== undefined || params.heightMeters !== undefined) throw new Error("fingers and heightMeters are for engine meshy");
-        if (params.inPlace !== undefined && !params.clips?.length) throw new Error("inPlace is for clips: name some");
-        if (new Set(params.clips ?? []).size !== (params.clips ?? []).length) throw new Error("clips: the same clip is named twice");
-        if (params.skeleton === "custom" && !params.skeletonDescription?.trim()) throw new Error("skeleton custom needs skeletonDescription: the body's anatomy and limbs in words");
-        if (params.skeleton !== "custom" && params.skeletonDescription !== undefined) throw new Error("skeletonDescription is only for skeleton custom");
-      } else if (params.skeletonDescription !== undefined || params.skinning !== undefined || params.imagePath !== undefined) {
-        throw new Error("skeletonDescription, skinning and imagePath are for engine hyper3d");
-      } else if (params.clips !== undefined || params.inPlace !== undefined) {
-        throw new Error("clips are hyper3d's stock clips: meshy adds a walk and a run to every rig, and nothing by name");
       }
 
       const faces: Facing = params.faces ?? "+z";
@@ -305,11 +322,8 @@ export function registerRigTools(pi: ExtensionAPI): void {
         result = await paidCall(
           { libraryRoot: LIBRARY_ROOT, channel: params.channel, series: params.series, episode: params.episode },
           {
-            capability: "rig.create",
-            provider: "fal",
-            model: terms.profile.profileId,
+            ...rigPrice(engine),
             purpose: `rig ${params.rigId}`,
-            estimate: { estimate: { currency: "USD", micros: toMicros(terms.priceUsd) }, priced: true, profile: terms.profile.profileId },
           },
           async (spend) => {
             try {

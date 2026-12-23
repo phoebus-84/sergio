@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { load as parseYaml } from "js-yaml";
 import { ArchiveError, createArchive, DEFAULT_POLICY, type Archive, type LicencePolicy, type MediaType, type Quality } from "@av/archive-media";
-import { checkProvenance, deriveMedia, fetchIntoWorkspace, findLocalMedia, reuseLocalMedia } from "@studio/episode";
+import { checkPictures, checkProvenance, deriveMedia, fetchIntoWorkspace, findLocalMedia, reuseLocalMedia } from "@studio/episode";
 import { channelPath, seriesPath } from "@studio/contracts/src/layout.mjs";
 import { WORKSPACE_PARAMS, workspaceOf } from "./workspace-target.js";
 import { ARCHIVE_ENV_KEYS, readEnv } from "./config.js";
@@ -247,16 +247,22 @@ export function registerArchiveTools(pi: ExtensionAPI, options: { archive?: Arch
 
   pi.registerTool({
     name: "pva_check_provenance",
-    label: "Check Archive Media Provenance",
-    description: "Check an episode's or a source's archive media: every file still the one fetched, its record valid, its evidence kept, ATTRIBUTIONS.md current.",
+    label: "Check Media Provenance",
+    description: "Check an episode's or a source's archive media: every file still the one fetched, its record valid, its evidence kept, ATTRIBUTIONS.md current. " +
+      "And its generated pictures: every <sceneId>.provenance.json valid, and the picture beside it still the one it describes. A picture with no record is not a problem.",
     parameters: Type.Object({
       ...WORKSPACE_PARAMS,
     }),
     async execute(_id, params) {
       try {
-        const checked = checkProvenance(workspaceOf(libraryRoot(), params).dir);
+        const { dir } = workspaceOf(libraryRoot(), params);
+        const archive = checkProvenance(dir);
+        const made = checkPictures(dir);
+        const problems = [...archive.problems, ...made.problems];
+        const checked = { ok: problems.length === 0, files: archive.files, pictures: made.pictures, problems };
         const text = checked.ok
-          ? `✅ ${checked.files} archive files, every one as fetched, with its licence and evidence; ATTRIBUTIONS.md current`
+          ? `✅ ${checked.files} archive files, every one as fetched, with its licence and evidence; ATTRIBUTIONS.md current` +
+            `${checked.pictures > 0 ? `; ${checked.pictures} generated pictures, each the one its record describes` : ""}`
           : `❌ ${checked.problems.length} problems:\n${checked.problems.map((p) => `- ${p.path}: ${p.message}`).join("\n")}`;
         return { content: [{ type: "text" as const, text }], details: checked as unknown as Record<string, unknown>, ...(checked.ok ? {} : { isError: true as unknown as boolean }) };
       } catch (error) {

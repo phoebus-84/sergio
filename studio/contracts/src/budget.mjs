@@ -446,7 +446,7 @@ const refuse = (code, reason) => ({ ok: false, code, reason });
 export async function reserveSpend(episodeDir, input) {
   const {
     episode, actor = "pi", capability, provider, profile, purpose,
-    estimate, priced = true, envelope = null, now = () => Date.now(), detail,
+    estimate, priced = true, unpricedBecause, envelope = null, now = () => Date.now(), detail,
   } = input;
   if (!isMoney(estimate)) {
     return refuse("BUDGET_INVALID", `An estimate must be integer micros with an ISO currency, not ${JSON.stringify(estimate)}`);
@@ -462,7 +462,7 @@ export async function reserveSpend(episodeDir, input) {
     }
     if (!priced) {
       return refuse("BUDGET_UNPRICED",
-        `No price is known for ${profile ?? provider}, so it cannot be checked against this episode's ` +
+        `No price is known for ${profile ?? provider}${unpricedBecause ? ` (${unpricedBecause})` : ""}, so it cannot be checked against this episode's ` +
         `${formatMoney(envelope.limitMicros, envelope.currency)} budget`);
     }
   }
