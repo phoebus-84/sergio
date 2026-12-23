@@ -3,7 +3,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectKind, episodePath, SELF } from "@studio/contracts/src/layout.mjs";
@@ -427,5 +427,37 @@ describe.skipIf(!hasFfmpeg)("producing a film", () => {
     expect(inspection.sheet).toMatch(/artifacts\/inspect\/.*\.sheet\.jpg$/);
     expect(inspection.segments).toEqual([{ start: 0, end: 3 }]);
     expect(inspection.loudness!.integrated!).toBeLessThan(0);
+  }, 60_000);
+
+  it("inspects a file of the unit or of its film, and none that a name, a climb or a link leads out to", async () => {
+    createFilm(root, { slug: "tide-two", title: "Another" });
+    const clip = readFootage(root, "tide")[0]!;
+    const bytes = readFileSync(join(root, "tide", clip.path));
+    const outside = join(root, "outside.mp4");
+    writeFileSync(outside, bytes);
+    mkdirSync(join(root, "tide-two", "footage"), { recursive: true });
+    writeFileSync(join(root, "tide-two", "footage", "theirs.mp4"), bytes);
+    const film = join(root, "tide", "footage"), unit = join(root, "tide/scenes/010-shore/shots/020-wave");
+    mkdirSync(join(unit, "assets"), { recursive: true });
+    symlinkSync(outside, join(film, "linked.mp4"));
+    symlinkSync(outside, join(unit, "assets", "linked.mp4"));
+    symlinkSync(join(root, "tide-two", "footage"), join(film, "theirs"));
+    for (const path of [
+      "project:../tide-two/footage/theirs.mp4", "project:footage/linked.mp4", "project:footage/theirs/theirs.mp4", `project:${outside}`,
+      "../../../../../tide-two/footage/theirs.mp4", "../../../../../outside.mp4", "assets/linked.mp4", "../010-sky/shot.yaml",
+    ]) await expect(inspectMedia(root, wave, path), path).rejects.toMatchObject({ code: "bad-input" });
+    writeFileSync(join(unit, "assets", "own.mp4"), bytes);
+    expect((await inspectMedia(root, wave, "assets/own.mp4", { sheet: false })).file).toBe("tide/scenes/010-shore/shots/020-wave/assets/own.mp4");
+  }, 60_000);
+
+  it("still inspects footage the log says was linked where it is, and not once its link leads to another file", async () => {
+    const original = join(root, "original.mp4");
+    writeFileSync(original, Buffer.concat([readFileSync(join(root, "tide", readFootage(root, "tide")[0]!.path)), Buffer.from("another clip")]));
+    const { clip } = await ingestFootage(root, "tide", original, { link: true, sheet: false, segments: false, proxy: false });
+    expect((await inspectMedia(root, wave, `project:${clip.path}`, { sheet: false })).media.kind).toBe("video");
+    rmSync(join(root, "tide", clip.path));
+    writeFileSync(join(root, "secret.mp4"), readFileSync(join(root, "outside.mp4")));
+    symlinkSync(join(root, "secret.mp4"), join(root, "tide", clip.path));
+    await expect(inspectMedia(root, wave, `project:${clip.path}`)).rejects.toMatchObject({ code: "bad-input" });
   }, 60_000);
 });

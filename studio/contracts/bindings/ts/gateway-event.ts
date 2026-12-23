@@ -6,9 +6,10 @@
 
 import type { EntryId, UnitKey, AgentEntry } from "./agent-session";
 import type { StageState, RenderQuality } from "./library-answers";
-import type { JournalEvent } from "./journal-event";
+import type { Origin, JournalEvent } from "./journal-event";
+import type { ToolKind, ToolName, ToolRunId } from "./tool-runs";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr;
 
 export type EventId = string;
 
@@ -217,6 +218,50 @@ export interface RenderFailedData {
   code: string;
   message: string;
   problems: RenderProblem[];
+}
+
+export interface ToolRunStartedData {
+  unit: UnitKey;
+  run: ToolRunId;
+  tool: ToolName;
+  kind: ToolKind;
+  readOnly: boolean;
+  origin: Origin;
+  startedAt: string;
+}
+
+export interface ToolRunProgressData {
+  unit: UnitKey;
+  run: ToolRunId;
+  tool: ToolName;
+  /** Its words; null when it sent none. */
+  text: string | null;
+  /** What it sent beside them, as it sent it (open). */
+  details?: unknown;
+}
+
+export interface ToolRunCompletedData {
+  unit: UnitKey;
+  run: ToolRunId;
+  tool: ToolName;
+  origin: Origin;
+  startedAt: string;
+  endedAt: string;
+}
+
+export interface ToolRunFailedData {
+  unit: UnitKey;
+  run: ToolRunId;
+  tool: ToolName;
+  origin: Origin;
+  startedAt: string;
+  endedAt: string;
+  /** `cancelled` when it was asked to stop and ended because of that; `failed` for any other reason, a stop asked or not. */
+  state: "failed" | "cancelled";
+  /** Why. */
+  error: string;
+  /** When it was asked to stop; null when it was not. */
+  cancelRequestedAt: string | null;
 }
 
 export interface StyleRenewedData {
@@ -629,6 +674,50 @@ export interface RenderFailed {
   "type": "render.failed";
   timestamp: Timestamp;
   data: RenderFailedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface ToolRunStarted {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "tool-run.started";
+  timestamp: Timestamp;
+  data: ToolRunStartedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface ToolRunProgress {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "tool-run.progress";
+  timestamp: Timestamp;
+  data: ToolRunProgressData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface ToolRunCompleted {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "tool-run.completed";
+  timestamp: Timestamp;
+  data: ToolRunCompletedData;
+  /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
+  episodeSlug: string;
+}
+
+export interface ToolRunFailed {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pipeline";
+  "type": "tool-run.failed";
+  timestamp: Timestamp;
+  data: ToolRunFailedData;
   /** The unit's key, `channel/series/episode` (`film/scene/shot`, `_` for a level itself). */
   episodeSlug: string;
 }

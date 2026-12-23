@@ -25,6 +25,8 @@ import { registerLibraryCreationRoutes } from "./routes/library-units.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { registerAgentRunRoutes } from "./routes/agent-run.js";
+import { registerToolRunRoutes } from "./routes/tool-runs.js";
+import { ToolRuns } from "./tools/tool-runs.js";
 import { RunChoiceFile, runChoiceFilePath } from "./rpc/run-choice.js";
 import { SessionFeed, SessionRecord, unitKeyOf } from "./agent/session-record.js";
 import * as path from "node:path";
@@ -101,6 +103,11 @@ export interface GatewayOptions {
    * provider, which is never really called from a test (#238).
    */
   keys?: ProviderKeyOptions;
+  /**
+   * The module that registers the tools the operator runs, in place of the
+   * agent's extension: tests give fake ones (ADR-0085).
+   */
+  toolsExtension?: string;
 }
 
 /**
@@ -452,6 +459,32 @@ export async function createGateway(
   registerAgentSessionRoutes(app, { root: libraryRoot, manager: piManager, record: sessionRecord });
   // What the agent can run, and the studio's choice of its model and effort.
   registerAgentRunRoutes(app, { manager: piManager, file: runChoiceFile });
+  // The operator runs one of the agent's tools, in this process (ADR-0085).
+  // Loaded at the first request that needs them: by then the gateway listens,
+  // and `gateway.url` names the port it bound. What they read of their
+  // environment is what the gateway gives an agent it starts (rpc/client.ts,
+  // rpc/claude-manager.ts): the library, this gateway, the keys' file.
+  const toolRuns = new ToolRuns({
+    root: libraryRoot,
+    bus: events.bus,
+    log: app.log,
+    open: async () => {
+      const envFile = keysEnvFile();
+      const { openOperatorTools } = await import("@studio/agent/mcp/operator.mjs");
+      return openOperatorTools({
+        ...(options.toolsExtension ? { extension: options.toolsExtension } : {}),
+        cwd: libraryRoot,
+        environment: {
+          AVG_LIBRARY_ROOT: libraryRoot,
+          AVG_GATEWAY_URL: gateway.url,
+          AVG_GATEWAY_TOKEN: gateway.token,
+          ...(envFile ? { SERGIO_ENV_FILE: envFile } : {}),
+        },
+        log: (message, level) => app.log[level === "error" ? "error" : level === "warning" ? "warn" : "info"](`tools: ${message}`),
+      });
+    },
+  });
+  registerToolRunRoutes(app, { root: libraryRoot, runs: toolRuns });
   registerOpenApiRoute(app);
 
   // ── Ready ────────────────────────────────────────────────────────────────
@@ -492,6 +525,9 @@ export async function createGateway(
       return addr;
     },
     stop: async () => {
+      // First, while the journal and the events are still followed: a run
+      // asked to stop writes its line and says its end.
+      await toolRuns.stop();
       productionWatch.close();
       // A measure's FFmpeg does not outlive the gateway.
       measures.stop();

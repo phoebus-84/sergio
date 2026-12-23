@@ -11,10 +11,11 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
+import { PATH_LINK_ESCAPE, guardPath, realPathOf } from "@studio/contracts/src/path-guard.mjs";
 import { writeAtomically } from "./authoring.js";
 import { serialize } from "./cut-store.js";
 import { FilmError, existingUnitDir, libraryRelative, type UnitRef } from "./units.js";
@@ -114,6 +115,7 @@ export interface IngestOptions {
   sheet?: boolean;
   segments?: boolean;
   proxy?: boolean;
+  /** A stop before the file is copied brings nothing in (`cancelled`); one after it keeps the clip, and says in `missing` what was not made. */
   signal?: AbortSignal;
 }
 
@@ -122,6 +124,8 @@ export interface IngestResult {
   /** False when the same bytes were already in the catalog: nothing was copied. */
   added: boolean;
   warnings: string[];
+  /** What was not made because `signal` said to stop ("its proxy"); absent when nothing was left out for that. */
+  missing?: string[];
 }
 
 /**
@@ -139,11 +143,18 @@ export async function ingestFootage(root: string, film: string, file: string, op
     throw new FilmError(`${source} is not there`, "missing-file");
   }
   if (!info.isFile()) throw new FilmError(`${source} is not a file`, "missing-file");
-  const media = await probeFile(source, options.signal ? { signal: options.signal } : {});
+  const refuseIfStopped = (): void => {
+    if (options.signal?.aborted) throw new FilmError(`stopped before ${basename(source)} was brought in`, "cancelled");
+  };
+  const media = await probeFile(source, options.signal ? { signal: options.signal } : {}).catch((error: unknown) => {
+    refuseIfStopped();
+    throw error;
+  });
   const hash = await hashFile(source);
   const clips = readFootage(root, film);
   const known = clips.find((clip) => clip.hash === `sha256:${hash}`);
   if (known) return { clip: known, added: false, warnings: [`the same file is already in the film's footage as ${known.id}`] };
+  refuseIfStopped();
 
   const extension = extname(source).toLowerCase();
   const id = `${slugOf(basename(source, extname(source)))}-${hash.slice(0, 8)}`;
@@ -178,20 +189,31 @@ export async function ingestFootage(root: string, film: string, file: string, op
     ingestedAt: new Date().toISOString(),
   };
   // What follows helps reading the clip; a failure of it is said, and the clip is still in.
-  const attempt = async (what: string, work: () => Promise<void>): Promise<void> => {
+  // One a stop ended, or kept from starting, did not fail: it is missing, and half a file of it is not kept.
+  const missing: string[] = [];
+  const attempt = async (what: string, work: () => Promise<void>, output?: string): Promise<void> => {
+    if (options.signal?.aborted) {
+      missing.push(what);
+      return;
+    }
     try {
       await work();
     } catch (error) {
+      if (options.signal?.aborted) {
+        missing.push(what);
+        if (output) rmSync(join(dir, output), { force: true });
+        return;
+      }
       warnings.push(`${what} could not be made: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
   if (media.kind === "video") {
     if (options.sheet !== false) {
+      const sheet = `${FOOTAGE_DIR}/sheets/${id}.jpg`;
       await attempt("its contact sheet", async () => {
-        const sheet = `${FOOTAGE_DIR}/sheets/${id}.jpg`;
         await contactSheet(target, join(dir, sheet), { ...tools, ...(media.duration ? { duration: media.duration } : {}) });
         clip.sheet = sheet;
-      });
+      }, sheet);
     }
     if (options.segments !== false) {
       await attempt("its segments", async () => {
@@ -199,11 +221,11 @@ export async function ingestFootage(root: string, film: string, file: string, op
       });
     }
     if (options.proxy !== false) {
+      const proxy = `${FOOTAGE_DIR}/proxies/${id}.mp4`;
       await attempt("its proxy", async () => {
-        const proxy = `${FOOTAGE_DIR}/proxies/${id}.mp4`;
         await makeProxy(target, join(dir, proxy), tools);
         clip.proxy = proxy;
-      });
+      }, proxy);
     }
   }
   if (media.hasAudio) {
@@ -214,7 +236,7 @@ export async function ingestFootage(root: string, film: string, file: string, op
   }
   // Read again: the measurements take a while, and another ingest may have written meanwhile.
   writeFootage(root, film, [...readFootage(root, film).filter((other) => other.id !== id), clip]);
-  return { clip, added: true, warnings };
+  return { clip, added: true, warnings, ...(missing.length > 0 ? { missing } : {}) };
 }
 
 /** Change what the log says about a clip: its tags, notes, licence, origin, the scene and shot it is for. */
@@ -254,6 +276,33 @@ export interface Inspection {
 }
 
 /**
+ * Where a path of `folder` is, links followed, by the studio's one guard; a
+ * refusal when it leads out. `linked` may answer for a link the film made
+ * itself: the place it leads to, or null.
+ */
+async function placeIn(folder: string, relative: string, asked: string, what: string, linked?: (relative: string) => Promise<string | null>): Promise<string> {
+  const guard = await guardPath(folder, relative, what);
+  if (guard.allowed && guard.resolved) return guard.resolved;
+  const known = guard.code === PATH_LINK_ESCAPE ? await linked?.(relative) : null;
+  if (known) return known;
+  throw new FilmError(`${asked} is outside ${what}`, "bad-input");
+}
+
+/**
+ * The original a link of the footage leads to, when the log says the file at
+ * that place was linked rather than copied (`link`, for originals too large
+ * to keep twice) and the file there is still the one it logged, by its hash:
+ * a person had it brought in. Null for any other link.
+ */
+async function loggedLink(root: string, film: string, relative: string): Promise<string | null> {
+  const clip = readFootage(root, film).find((logged) => logged.linked && logged.path === relative && logged.path.startsWith(`${FOOTAGE_DIR}/media/`));
+  if (!clip) return null;
+  const original = await realPathOf(join(filmDir(root, film), relative));
+  if (!existsSync(original) || !statSync(original).isFile() || statSync(original).size !== clip.bytes) return null;
+  return `sha256:${await hashFile(original)}` === clip.hash ? join(filmDir(root, film), relative) : null;
+}
+
+/**
  * Look at a media file of a unit before using it: what it is, a contact sheet
  * of it under artifacts/inspect/, where it cuts, how loud it is.
  */
@@ -261,14 +310,15 @@ export async function inspectMedia(
   root: string, ref: UnitRef, path: string, options: { sheet?: boolean; segments?: boolean; columns?: number; rows?: number } = {},
 ): Promise<Inspection> {
   const dir = existingUnitDir(root, ref);
-  const file = path.startsWith("project:") ? join(filmDir(root, ref.channel), path.slice("project:".length)) : join(dir, path);
-  if (!file.startsWith(filmDir(root, ref.channel))) throw new FilmError(`${path} is outside the film`, "bad-input");
+  const file = path.startsWith("project:")
+    ? await placeIn(filmDir(root, ref.channel), path.slice("project:".length), path, "the film", (relative) => loggedLink(root, ref.channel, relative))
+    : await placeIn(dir, path, path, "the unit");
   const media = await probeFile(file);
   const inspection: Inspection = { file: libraryRelative(root, file), media: { ...media, file: libraryRelative(root, file) }, sheet: null, sheetInstants: [], segments: null, loudness: null };
   if (media.kind === "video") {
     if (options.sheet !== false) {
       const name = `${slugOf(basename(file, extname(file)))}.sheet.jpg`;
-      const sheet = await contactSheet(file, join(dir, "artifacts", "inspect", name), {
+      const sheet = await contactSheet(file, await placeIn(dir, join("artifacts", "inspect", name), `artifacts/inspect/${name}`, "the unit"), {
         ...(media.duration ? { duration: media.duration } : {}),
         ...(options.columns ? { columns: options.columns } : {}),
         ...(options.rows ? { rows: options.rows } : {}),

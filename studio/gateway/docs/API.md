@@ -259,7 +259,7 @@ builds is closed; what Pi sends is forwarded open, with Pi's type and data.
 | Channel | Types |
 |---|---|
 | `workspace` | `connected`, `file-changed`, `artifact-written`, `unit-created` (a channel or a series made through the gateway, #299) |
-| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `style.renewed` |
+| `pipeline` | `stage.started`, `stage.completed`, `stage.failed`, `stage.changed`, `stage.claim-lapsed`, `stage.take-selected`; `review.requested`, `review.answered`; `journal.appended`; `cut.changed`; `unit.manifest-changed`, `unit.control-changed`; `render.started`, `render.progress`, `render.completed`, `render.failed`; `tool-run.started`, `tool-run.progress`, `tool-run.completed`, `tool-run.failed` (a tool the operator runs, ADR-0085); `style.renewed` |
 | `review` | `thread-created`, `message-added`, `message-updated`, `thread-resolved` |
 | `pi` | `session-entry`, `session-created`, `session-closed`; `agent_start`, `message_end`, `tool_execution_start`, `tool_execution_end`, `agent_end`, `agent_cancelled`, `agent_error`, each with its `backend` (`"pi"`, `"claude"` or `"codex"`); with Pi, `state-changed`; with Claude, `session-ready` |
 | `adapter` | `pi-stderr` (a line Pi or Codex wrote on stderr, or what the gateway says of them there: a dialog of an extension's it refused, an extension's notice or error, a request of Codex's that asks a person something (an approval, an elicitation) it refused, Codex's warnings and errors, a line over its 16 MiB bound it did not read) |
@@ -1245,6 +1245,91 @@ generated again.
 A unit's session page (below) names the same `choice`, `defaultModel` and
 `takesHold` in its `agent`, and its live `session.runs` what that session
 runs.
+
+### A tool the operator runs (authenticated)
+
+From a client the operator does what the agent does, by the same tools: the
+gateway calls, in its own process, the `execute` the agent calls (ADR-0085).
+Every answer, the body and the refusal have a schema in `@studio/contracts`,
+`tool-runs.schema.json`, held with `validateToolRuns`. `{unit}` is
+`/api/channels/:channel/series/:series/episodes/:episode`: an episode, or a
+film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /api/tools` | — | `200 RunnableTools`: `{ tools: [{ name, label, description, parameters, kind, readOnly }] }` |
+| `POST {unit}/tool-runs` (operator only) | `ToolRunRequest`: `{ tool, params? }` | `202 ToolRun`, started; `200 ToolRun`, ended, for a `readOnly` tool |
+| `GET {unit}/tool-runs` | — | `200 ToolRuns`: `{ runs }`, latest first |
+| `GET {unit}/tool-runs/:run` | — | `200 ToolRun` |
+| `DELETE {unit}/tool-runs/:run` (operator only) | — | `202 ToolRun`, asked to stop |
+
+- **Which tools.** Those that make or transform a media file in one unit, the
+  research ones (an archive's file fetched, a source started, footage brought
+  in and noted…), and the read-only ones that offer their choices (voices,
+  workflows, what is ready, styles, the budget…): one list, with why each is
+  in it, and why some that would belong are not yet (`LEFT_OUT`), in
+  `studio/agent/mcp/operator-tools.ts`. `kind` is `image`, `video`, `voice`,
+  `music`, `sound`, `model3d`, `edit`, `research` or `read`; `parameters` is the tool's own
+  JSON Schema. The first request that needs the tools loads them, which takes
+  some seconds.
+- **The unit is the address's.** The parameters that name it (`channel`,
+  `series`, `episode`; `film`, `scene`, `shot`; `project`) are filled from it:
+  a form leaves them out, and `source` with them. Sent, they must name the
+  same unit. A film's tool is run on a film's unit, and one that works on the
+  film itself (a location's set) at `<film>/_/_`; one made for a series'
+  episode (`pva_compose_video`, `pva_layout_sheet`,
+  `pva_compose_multitrack_video`, `pva_extend_episode`) is refused on a film's
+  unit. The rest is held to the tool's schema, and a parameter it does not
+  have, or another unit named below the top, at any depth, is refused, not
+  dropped.
+  Any name may be in what a tool hands on as data: `pva_comfyui_run`'s
+  `inputs` (each `batch` run's too), `pva_edit_audio`'s `recipe`,
+  `pva_synthesize_speech`'s `voiceSettings`, `pva_retarget_clip`'s `map`.
+- **What it would cost, first.** `pva_estimate_cost` (`{ tool, params? }`)
+  only reads, and answers at once with a `CostEstimate` in
+  `result.details`. Its `params` are the other tool's, held as that tool's
+  run would be: the unit is filled in from the address, and another unit or a
+  parameter that tool does not have is refused (`$.params.episode`). What is
+  missing is let through, and a value the tool would not take is the answer
+  `would-be-refused`. `tool` is one `GET /api/tools` lists; any other is
+  `400 BAD_PARAMS` at `$.tool`. It reserves nothing: the unit's journal gets
+  the run's own `tool-run` line and no other.
+- **A run**: `{ id, unit, tool, kind, readOnly, origin, params, state,
+  startedAt, endedAt, cancelRequestedAt, updates, updatesDropped, cut,
+  result, error }`. `params` as sent; `updates` what the tool said so far (the latest
+  500); `result` its `content` and `details` as it gave them; `error` why it
+  did not complete. A path of the library in what a tool says is from the
+  library's top. `cut` names what was too large to keep whole: `updates`,
+  `content` (a mebibyte), `details` (a mebibyte, then null).
+- **Its end.** `completed`, `failed` or `cancelled`. A `DELETE` tells the tool
+  by its signal, and the run is `running` until the tool has stopped: it is
+  `cancelled` when it ended because of that, `completed` when it gave its
+  result all the same, `failed` when it broke for another reason.
+  `cancelRequestedAt` says a stop had been asked, whatever came of it.
+- **On the event stream**, channel `pipeline`: `tool-run.started`,
+  `tool-run.progress` (at most four a second), then `tool-run.completed` or
+  `tool-run.failed` (`state` `failed` or `cancelled`, and
+  `cancelRequestedAt`). None carries the
+  parameters or the result: read the run.
+- **In the journal.** Each run that ends, a read-only one's too, appends one
+  `tool-run` line to its unit's journal: `tool`, `origin`, `outcome`,
+  `correlationId` (the run's id), `params` as sent, `error` when it did not
+  complete, `cancelRequestedAt` when a stop had been asked. It has no `undo`. What the tool spends is on the unit's ledger with
+  the actor `human`.
+- **In memory.** The gateway holds the runs, the latest 200 that ended and,
+  apart, the latest 20 of read-only tools; a restart forgets them.
+- **Refused** (`ToolRunRefusal`): `403 OPERATOR_REQUIRED` with the gateway's
+  token, which the agent holds; `404 UNIT_NOT_FOUND`; `400 BAD_REQUEST`;
+  `404 TOOL_NOT_RUNNABLE` for a tool `GET /api/tools` does not list;
+  `400 UNIT_MISMATCH` and `400 BAD_PARAMS`, with `details.problems`;
+  `409 TOOL_RUNNING` while the same tool runs on the unit, `details.run` its
+  id, `retryable` (never for a read-only tool, which may run several times at
+  once); `404 RUN_NOT_FOUND`; `409 RUN_ENDED` for a stop;
+  `503 TOOLS_UNAVAILABLE` when the tools could not be loaded (the log says
+  why); `503 GATEWAY_NOT_READY` while the gateway stops.
+
+What is not checked: whether the agent works on the same unit, a claim, a
+lease or a stage. The tools check none when the agent calls them.
 
 ## Error Responses
 

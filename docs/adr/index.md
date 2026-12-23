@@ -32,7 +32,7 @@ record describes code that has since changed.
 | [0024](./0024-canonical-pipeline-manifest-owned-by-contracts) | The runtime-parsed pipeline manifest shape is canonical and its schema lives in contracts | Accepted. |
 | [0025](./0025-editorial-and-capability-stage-types) | Stages are typed editorial or capability; "llm" is not a capability | Accepted for pipeline manifests. |
 | [0026](./0026-capability-dispatch-via-package-imports) | Capability dispatch uses in-proc TypeScript package imports; HTTP only for the Python TTS worker | Accepted, amended. |
-| [0027](./0027-the-gateway-never-produces-artifacts) | The gateway never produces artifacts | Accepted. |
+| [0027](./0027-the-gateway-never-produces-artifacts) | The gateway never produces artifacts | Accepted, amended by [ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator): the gateway hosts one of the agent's tools when the operator asks, and the tool produces. |
 | [0028](./0028-contracts-scope-six-schema-families-with-typescript-bindings) | Contracts owns six schema families plus capability vocabulary; bindings are TypeScript-only for the MVP | Accepted. |
 | [0029](./0029-skills-single-source-of-truth) | video-built-in-pipelines is the single source of truth for production skills | Accepted, amended. |
 | [0030](./0030-secrets-are-environment-only-and-dev-auth-is-explicit) | Secrets live only in the environment; development auth is an explicit opt-in | Accepted. |
@@ -53,7 +53,7 @@ record describes code that has since changed.
 | [0045](./0045-a-channel-is-its-own-repository) | A channel is its own repository; its media are named by hash | Accepted (`avg-d1x`, phase 5). |
 | [0046](./0046-archive-media-carry-licence-and-evidence) | Archive media carry their licence and its evidence | Accepted (`avg-fe8.2`). |
 | [0047](./0047-audio-edits-are-recipes) | Audio edits are recipes: cut on words, mixed, mastered, reproducible | Accepted (`avg-8hs.5`). |
-| [0048](./0048-tools-written-once-served-to-any-harness) | The agent's tools are written once, for Pi, and served to other harnesses over MCP | Accepted, amended by [ADR-0058](0058-sergio-works-in-a-studio-folder): a plugin or a studio folder starts the server, not the repository's `.mcp.json`. |
+| [0048](./0048-tools-written-once-served-to-any-harness) | The agent's tools are written once, for Pi, and served to other harnesses over MCP | Accepted, amended by [ADR-0058](0058-sergio-works-in-a-studio-folder): a plugin or a studio folder starts the server, not the repository's `.mcp.json`; and by [ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator): the gateway is one more host of the tools, for the operator. |
 | [0049](./0049-channel-media-use-a-content-addressed-s3-remote) | Channel media use a content-addressed S3 remote | Proposed in the implementation of [issue #74](https://github.com/phoebus-84/sergio/issues/74). |
 | [0050](./0050-a-film-is-produced-at-three-levels) | A film is produced at three levels, each with its own cut and renders | Accepted. |
 | [0051](./0051-portable-qwen-inference) | Portable Qwen inference preserves the worker boundary | Proposed in [PR #95](https://github.com/phoebus-84/sergio/pull/95). |
@@ -89,6 +89,7 @@ record describes code that has since changed.
 | [0081](./0081-a-files-measures-are-kept-by-its-hash-in-its-projects-cache) | What a file is measured to be drawn small is kept by its hash in its project's `.cache`, never beside it | Proposed; accepted when the change that implements it (#220) is merged. |
 | [0082](./0082-a-film-and-a-scene-say-how-they-are-meant-to-be-made) | A film and a scene say how they are meant to be made, part by part, as a preference | Proposed; accepted when the change that implements it (#300) is merged. |
 | [0083](./0083-a-route-makes-a-unit-once-a-tool-ensures-one) | A route makes a channel or a series once; the agent's tools ensure one | Proposed; accepted when the change that implements it (#299) is merged. |
+| [0085](./0085-the-gateway-runs-the-agents-tools-for-the-operator) | The gateway runs the agent's own tools for the operator | Proposed; accepted when the change that implements it is merged. |
 | [0086](./0086-a-picture-says-what-made-it-and-a-cost-can-be-asked-first) | A picture says what made it, a person chooses with what, and a cost can be asked first | Proposed; accepted when the change that implements it is merged. |
 | [0089](./0089-a-fal-price-is-a-rule-in-the-models-profile) | A fal price is a rule written in the model's profile, with the day it was read, and one function reads it | Proposed; accepted when the change that implements it (#310) is merged. |
 
