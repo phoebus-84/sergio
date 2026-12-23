@@ -25,12 +25,13 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { JOURNAL_PAGE_LIMIT, validateJournalAnswer } from "@studio/contracts/src/journal-answers.mjs";
 import { JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
-import { unitLevel } from "@studio/contracts/src/layout.mjs";
+import { EPISODES_CONTAINER, SERIES_CONTAINER, unitLevel } from "@studio/contracts/src/layout.mjs";
 import type {
-  FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, Undo, UnitJournal,
+  FilmJournal, FilmJournalEntry, FilmJournalQuery, JournalErrorCode, JournalQuery, StepElsewhere, Undo, UnitJournal,
 } from "@studio/contracts/bindings/ts/journal-answers.ts";
 import type { UnitLevel } from "@studio/contracts/bindings/ts/agent-session.ts";
 import { FilmError, existingUnitDir, filmUnit, listScenes, listShots, sceneUnit, shotUnit, unitOf } from "@studio/film";
@@ -315,18 +316,69 @@ async function unitPageFromFile(reader: JournalReader, index: JournalIndex, limi
   return { found, events: events.reverse(), older };
 }
 
+/** The units of a film, itself first: its scenes and their shots, in their order. */
+function unitsOfFilm(root: string, film: string): UnitRef[] {
+  const units: UnitRef[] = [filmUnit(film)];
+  for (const { scene } of listScenes(root, film).scenes) {
+    units.push(sceneUnit(film, scene));
+    for (const shot of listShots(root, film, scene).order) units.push(shotUnit(film, scene, shot));
+  }
+  return units;
+}
+
+/** The units a step of `ref` may have gone through too: those of its film, or the episodes of its channel. */
+async function unitsBeside(root: string, ref: UnitRef): Promise<UnitRef[]> {
+  let units: UnitRef[];
+  if (unitLevel(root, ref) !== "episode") units = unitsOfFilm(root, ref.channel);
+  else {
+    const channel = join(root, ref.channel, SERIES_CONTAINER);
+    const foldersOf = (dir: string) => readdir(dir, { withFileTypes: true })
+      .then((entries) => entries.filter((entry) => !entry.isFile() && !/^[._]/.test(entry.name)).map((entry) => entry.name).sort(), () => []);
+    units = [];
+    for (const series of await foldersOf(channel)) {
+      for (const episode of await foldersOf(join(channel, series, EPISODES_CONTAINER))) units.push({ channel: ref.channel, series, episode });
+    }
+  }
+  return units.filter((unit) => unitKeyOf(unit) !== unitKeyOf(ref) && unitFolder(root, unit) !== null);
+}
+
+/** How many events of a step a journal holds. */
+async function countOfStep(reader: JournalReader, index: JournalIndex, step: string): Promise<number> {
+  if (index.indexed) return (await reader.ofStep(index, Array(index.count).keys(), step, Infinity)).length;
+  let events = 0;
+  for await (const line of reader.backwards(index)) if (line.isOf(step)) events += 1;
+  return events;
+}
+
 export function registerJournalRoutes(app: FastifyInstance, options: JournalRouteOptions): void {
   const { root } = options;
   const reader = options.reader ?? new JournalReader();
 
   const journalOf = (ref: UnitRef) => join(unitFolder(root, ref) ?? "", JOURNAL_RELATIVE_PATH);
 
+  /** The other journals that hold a step of `ref`: one that cannot be read is said, with no count. */
+  const elsewhereOf = async (ref: UnitRef, step: string): Promise<StepElsewhere[]> => {
+    const found: StepElsewhere[] = [];
+    for (const unit of await unitsBeside(root, ref)) {
+      let events: number | null;
+      try {
+        const index = await reader.current(journalOf(unit));
+        events = index ? await countOfStep(reader, index, step) : 0;
+      } catch (error) {
+        if (!(error instanceof JournalUnreadable)) throw error;
+        events = null;
+      }
+      if (events !== 0) found.push({ unit: unitKeyOf(unit), level: unitLevel(root, unit) as UnitLevel, events });
+    }
+    return found;
+  };
+
   // ── A unit's journal ────────────────────────────────────────────────────
   app.get<{ Params: UnitParams; Querystring: Record<string, unknown> }>("/api/channels/:channel/series/:series/episodes/:episode/journal", {
     schema: {
       description:
         "A page of a unit's journal, oldest first in the order of its lines: the last `limit` events (1 to 200, 50 by default), " +
-        "or those just before the event `before`, and in `undo`, for each, what puts it back where the engine can; `earlier` names the page before; `type` and `correlationId` (a step) keep only theirs. UnitJournal in journal-answers.schema.json.",
+        "or those just before the event `before`, and in `undo`, for each, what puts it back where the engine can; `earlier` names the page before; `type` and `correlationId` (a step) keep only theirs, and with a step `elsewhere` says which other journals of the film or the channel hold more of it. UnitJournal in journal-answers.schema.json.",
       tags: ["production"],
     } as never,
   }, async (request, reply) => {
@@ -351,7 +403,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
       if (!(error instanceof JournalUnreadable)) throw error;
       return refuse(reply, 500, "JOURNAL_UNREADABLE", `The journal of ${unitKeyOf(ref)} cannot be read: ${error.reason}.`);
     }
-    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], earlier: null, malformed: index?.malformed ?? 0 };
+    const answer: UnitJournal = { unit: unitKeyOf(ref), events: [], undo: [], earlier: null, malformed: index?.malformed ?? 0, ...(step === undefined ? {} : { elsewhere: await elsewhereOf(ref, step) }) };
     if (!index) {
       if (before) return refuse(reply, 400, "BAD_REQUEST", `The journal of ${unitKeyOf(ref)} does not hold ${before}: it has no event.`);
       return answer;
@@ -424,11 +476,7 @@ export function registerJournalRoutes(app: FastifyInstance, options: JournalRout
     try {
       unitOf(film);
       existingUnitDir(root, filmUnit(film));
-      units = [filmUnit(film)];
-      for (const { scene } of listScenes(root, film).scenes) {
-        units.push(sceneUnit(film, scene));
-        for (const shot of listShots(root, film, scene).order) units.push(shotUnit(film, scene, shot));
-      }
+      units = unitsOfFilm(root, film);
     } catch (error) {
       if (!(error instanceof FilmError)) throw error;
       return error.code === "bad-slug"

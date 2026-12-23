@@ -41,11 +41,11 @@ export default function (pi: Api): void {
   // Fails, by throwing or by answering that it did.
   pi.registerTool({
     name: "pva_edit_audio", label: "Fake edit", description: "Fails.",
-    parameters: unitTool({ answers: { type: "boolean" }, puts: { type: "integer" }, breaks: { type: "boolean" } }),
-    async execute(_id: string, params: { answers?: boolean; puts?: number; breaks?: boolean; channel: string; series: string; episode: string }) {
+    parameters: unitTool({ answers: { type: "boolean" }, puts: { type: "integer" }, breaks: { type: "boolean" }, under: { type: "string" } }),
+    async execute(_id: string, params: { under?: string; answers?: boolean; puts?: number; breaks?: boolean; channel: string; series: string; episode: string }) {
       if (params.puts) {
         const by = runBy();
-        await placeOutputs(join(library, params.channel, "series", params.series, "episodes", params.episode), Array.from({ length: params.puts }, (_, i) => ({ path: `${by.correlationId}/${i}.txt`, content: `${i}` })), by);
+        await placeOutputs(join(library, params.channel, "series", params.series, "episodes", params.episode), Array.from({ length: params.puts }, (_, i) => ({ path: `${params.under ?? by.correlationId}/${i}.txt`, content: `${i}` })), by, { rescue: true });
         if (params.breaks) throw new Error("it broke after");
         return { content: text("put") };
       }

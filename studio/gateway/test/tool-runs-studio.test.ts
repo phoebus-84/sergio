@@ -146,14 +146,14 @@ describe("a picture a person makes", () => {
     // The picture was drawn the same by the fake, so the record alone changed: one line, beside the spend's and the run's.
     expect(lines.map(({ event, undo }) => [event.type, undo === null])).toEqual([["spend-reserved", true], ["spend-settled", true], ["file-changed", false], ["tool-run", true]]);
     expect(lines[1]!.event.data.note).toMatch(/does not give it back/);
-    await undo(second.id, "back-1");
+    await undo(second.id, "undo_00000000-0000-4000-8000-000000000001");
     expect(prompt()).toBe("a lamp");
-    await undo("back-1", "back-2");
+    await undo("undo_00000000-0000-4000-8000-000000000001", "undo_00000000-0000-4000-8000-000000000002");
     expect(prompt()).toBe("a lamp in the fog");
-    await undo("back-2", "back-3");
+    await undo("undo_00000000-0000-4000-8000-000000000002", "undo_00000000-0000-4000-8000-000000000003");
 
     expect((await step(first.id)).map(({ event }) => event.type)).toEqual(["spend-reserved", "spend-settled", "file-changed", "file-changed", "tool-run"]);
-    await undo(first.id, "back-4");
+    await undo(first.id, "undo_00000000-0000-4000-8000-000000000004");
     expect([existsSync(at("lamp.jpg")), existsSync(at("lamp.provenance.json"))]).toEqual([false, false]);
     const spent = (await gateway.app.inject({ method: "GET", url: `${unit}/journal?limit=100`, headers: operator })).json().events as Line[];
     expect(spent.filter((line) => line.type === "spend-released")).toEqual([]);

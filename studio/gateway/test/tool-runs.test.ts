@@ -2,7 +2,7 @@
 // a scratch library, with fake tools behind the real host and the real list.
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -290,6 +290,24 @@ describe("what is kept", () => {
     expect(lineOf(failed.id, ...EP).map((line) => line.data)).toEqual([
       { tool: "pva_edit_audio", origin: "human", outcome: "failed", correlationId: failed.id, params: {}, error: "no recipe in kitchen", files: 0 },
     ]);
+  });
+
+  it("the line and the answer say where a run kept what it could not put in place", async () => {
+    const at = join(library, ...EP);
+    mkdirSync(join(dir, "out"), { recursive: true });
+    symlinkSync(join(dir, "out"), join(at, "linked"));
+    const failed = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio", { puts: 2, under: "linked" })).body.id);
+    const { data } = lineOf(failed.id, ...EP)[0]! as { data: { recovered: string[] } };
+    expect(data).toMatchObject({ outcome: "failed", files: 0, recovered: [1, 2].map((n) => `${EP.join("/")}/.cache/recovered/${failed.id}/${n}.txt`) });
+    for (const path of data.recovered) {
+      expect(failed.error).toContain(path);
+      expect(existsSync(join(library, path))).toBe(true);
+    }
+    const listed = await gateway.app.inject({ method: "GET", url: `${EPISODE}/files?recursive=true`, headers: operator });
+    expect(listed.body).not.toContain("recovered");
+    expect((await gateway.app.inject({ method: "GET", url: `/library/${data.recovered[0]}`, headers: operator })).statusCode).toBe(404);
+    expect(readdirSync(join(dir, "out"))).toEqual([]);
+    rmSync(join(at, "linked"));
   });
 
   it("the line says how many files the run changed, and names those a run that failed leaves", async () => {

@@ -69,17 +69,13 @@ export function journalEdit(root: string, ref: UnitRef, line: EditLine, log?: Pi
   return journalChange(root, ref, line, { warn: (message) => log?.warn(message), correlationId });
 }
 
-/** The longest id a line carries: a journal is kept for ever, and a header can be any length. */
-const STEP_ID_LIMIT = 128;
-
 /**
  * The step a request's lines are part of (ADR-0084): its correlation id, so
  * that the files of one upload, and the requests a client asks under one
- * `X-Correlation-Id`, are one. None when the id sent is too long to keep.
+ * `X-Correlation-Id`, are one.
  */
-export function stepOf(request: FastifyRequest): string | undefined {
-  const id = correlationFor(request);
-  return id.length <= STEP_ID_LIMIT ? id : undefined;
+export function stepOf(request: FastifyRequest): string {
+  return correlationFor(request);
 }
 
 /** Who asked, for what makes files for a request: the lines of its files are the request's step. */

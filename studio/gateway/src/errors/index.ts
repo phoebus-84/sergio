@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import * as path from "node:path";
+import { isStepId } from "@studio/contracts/src/step-id.mjs";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
 // ── Error codes ──────────────────────────────────────────────────────────────
@@ -38,6 +39,8 @@ export const ErrorCode = {
   FILE_BUSY: "FILE_BUSY",
   /** A kept version whose bytes are no longer those its id says: never put back (ADR-0088). */
   REVISION_DAMAGED: "REVISION_DAMAGED",
+  /** One of the engine's own folders in a unit (`.making`, `.cache/…`) is a link: nothing is written or removed through it (ADR-0088). */
+  ENGINE_FOLDER: "ENGINE_FOLDER",
 
   /** A change, through a route of a level's files, of a record only the engine writes (#264). */
   ENGINE_RECORD: "ENGINE_RECORD",
@@ -121,16 +124,30 @@ const madeIds = new WeakMap<object, string>();
 
 /**
  * A request's correlation id: the one it sent in `x-correlation-id` when it
- * sent one that is not empty, else one made for it, the same each time it is
- * asked. Every refusal says it, and the log lines about the request too.
+ * sent one of the shape the engine's own have, else one made for it, the same
+ * each time it is asked. Every refusal says it, and the log lines about the
+ * request too. What a client sends is only ever data: never a name on the disk.
  */
 export function correlationFor(request: FastifyRequest): string {
   const header = request.headers?.["x-correlation-id"];
-  const sent = (Array.isArray(header) ? header : [header]).find((id): id is string => typeof id === "string" && id.length > 0);
+  const sent = (Array.isArray(header) ? header : [header]).find(isStepId);
   if (sent) return sent;
   let made = madeIds.get(request);
   if (!made) madeIds.set(request, (made = randomUUID()));
   return made;
+}
+
+/**
+ * Refuse a request whose `x-correlation-id` is not of the shape the engine's
+ * own ids have (contracts step-id.mjs): it would be kept for ever in a
+ * journal, and a line of a step nobody can ask for. An empty one is none.
+ * Registered by the server as an onRequest hook, before any route is asked.
+ */
+export async function refuseMisshapenCorrelation(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> {
+  const sent = [request.headers["x-correlation-id"]].flat().filter((id) => id !== undefined && id !== "");
+  if (sent.every(isStepId)) return undefined;
+  return refuse(reply, 400, ErrorCode.BAD_REQUEST,
+    "x-correlation-id is not an id this gateway takes: a UUID (lower case) or a ULID, after a word in lower case and `_` or not, as in run_01KCAW2Q0000000000000000G1", { header: "x-correlation-id" });
 }
 
 /** The correlation id of the request a reply answers. */
@@ -266,6 +283,7 @@ function statusForCode(code: ErrorCodeType): number {
     case ErrorCode.CONFLICT:
     case ErrorCode.FILE_BUSY:
     case ErrorCode.REVISION_DAMAGED:
+    case ErrorCode.ENGINE_FOLDER:
       return 409;
     case ErrorCode.PAYLOAD_TOO_LARGE:
       return 413;

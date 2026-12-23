@@ -142,6 +142,34 @@ describe("GET …/episodes/:episode/journal (#228)", () => {
     await get(`${EPISODE_URL}?correlationId=`, UNIT_ROUTE, 400);
   });
 
+  it("says of one step's events, in a unit's journal, which other journals of the film or the channel hold more, and how many", async () => {
+    const { root, folder, get } = await library();
+    const sky = { channel: "tide", series: "010-shore", episode: "010-sky" };
+    const film = { channel: "tide", series: "_", episode: "_" };
+    const put = (ref: typeof EPISODE, step: string) => appendJournalEvent(folder(ref), {
+      type: "file-changed", actor: "human", episode: ref, correlationId: step, data: { change: "written", path: "a.png", kind: "file", origin: "human", previous: null, fromNothing: true, revision: "0123456789abcdef" },
+    } as never);
+    for (const ref of [sky, film, film]) await put(ref, "run_1");
+    await put(sky, "run_2");
+    const url = "/api/channels/tide/series/010-shore/episodes/010-sky/journal";
+    expect((await get(`${url}?correlationId=run_1`, UNIT_ROUTE)).elsewhere).toEqual([{ unit: "tide/_/_", level: "film", events: 2 }]);
+    expect((await get(`${url}?correlationId=run_1&limit=1&type=tool-run`, UNIT_ROUTE)).elsewhere).toEqual([{ unit: "tide/_/_", level: "film", events: 2 }]);
+    expect((await get(`${url}?correlationId=run_2`, UNIT_ROUTE)).elsewhere).toEqual([]);
+    expect(await get(url, UNIT_ROUTE)).not.toHaveProperty("elsewhere");
+    expect((await get("/api/channels/tide/series/_/episodes/_/journal?correlationId=run_1", UNIT_ROUTE)).elsewhere).toEqual([{ unit: "tide/010-shore/010-sky", level: "shot", events: 1 }]);
+    // A step the unit's own journal has nothing of, and one that cannot be read: said, not left out.
+    await rm(join(folder(film), "journal", "events.jsonl"));
+    await mkdir(join(folder(film), "journal", "events.jsonl"));
+    expect((await get(`${url}?correlationId=run_1`, UNIT_ROUTE)).elsewhere).toEqual([{ unit: "tide/_/_", level: "film", events: null }]);
+    // A run over several episodes of a channel.
+    const other = { ...EPISODE, episode: "waves" };
+    await mkdir(join(folder(other), "journal"), { recursive: true });
+    await put(EPISODE, "run_3");
+    await put(other, "run_3");
+    expect((await get(`${EPISODE_URL}?correlationId=run_3`, UNIT_ROUTE)).elsewhere).toEqual([{ unit: "lessons/physics/waves", level: "episode", events: 1 }]);
+    expect(root).toBeTruthy();
+  });
+
   it("refuses a limit of 0, one past the bound, and a cursor the journal does not hold", async () => {
     const { note, get } = await library();
     await note(EPISODE, 0);

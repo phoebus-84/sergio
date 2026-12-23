@@ -84,6 +84,9 @@ afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+/** An id a client may send: the shape of the engine's own. */
+const SENT = "00000000-0000-4000-8000-000000000007";
+
 describe("every route's refusals are the gateway's one error (#186)", () => {
   it("knows the routes it serves", () => {
     expect(gateway.routes.length).toBeGreaterThan(80);
@@ -97,7 +100,7 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
       if (method === "HEAD" || method === "OPTIONS" || NOT_WALKED.has(url) || url.startsWith("/docs")) continue;
       // A name of its own: some writes make the folders they write in.
       const target = urlOf(url, () => "walked-nowhere");
-      const correlation = `walk-${asked.length}`;
+      const correlation = `00000000-0000-4000-8000-${String(asked.length).padStart(12, "0")}`;
       const res = await gateway.app.inject({
         method: method as "GET",
         url: target,
@@ -187,6 +190,22 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
 
   // The id a request sends is the one its refusal says, whatever built the
   // refusal; an empty one is no id, and one is made (the schema's minLength).
+  it("refuses an id that has not the shape of the engine's own, before the route is asked, and does not say it back", async () => {
+    const upload = "/api/channels/kitchen/series/basics/episodes/ep-one/files";
+    for (const id of ["../../../zz-escaped", "a b", "x".repeat(129), "run_../x", "RUN_01KCAW2Q0000000000000000G1", `${SENT}/..`]) {
+      for (const [method, url] of [["POST", upload], ["GET", "/health"], ["GET", "/api/nowhere"]] as const) {
+        const res = await gateway.app.inject({ method, url, headers: { ...auth, "x-correlation-id": id }, ...(method === "POST" ? { payload: { path: "sent.txt", kind: "file", content: "x" } } : {}) });
+        expect(res.statusCode, `${id} ${url}: ${res.body}`).toBe(400);
+        heldToTheShape(`${method} ${url} with the id ${id}`, 400, res.body);
+        expect(res.json()).toMatchObject({ error: "BAD_REQUEST", correlationId: expect.stringMatching(/^[0-9a-f-]{36}$/), details: { header: "x-correlation-id" } });
+        expect(res.body).not.toContain("zz-escaped");
+      }
+    }
+    for (const id of [SENT, "run_01KCAW2Q0000000000000000G1", "01KCAW2Q0000000000000000G1", `step_${SENT}`]) {
+      expect((await gateway.app.inject({ method: "GET", url: "/api/nowhere", headers: { ...auth, "x-correlation-id": id } })).json().correlationId).toBe(id);
+    }
+  });
+
   it("echoes the correlation id a request sent, and makes one for an empty id", async () => {
     const asked: [string, string, string, unknown?][] = [
       ["a record only the engine writes", "POST", "/api/channels/kitchen/series/basics/episodes/ep-one/files", { path: "journal/events.jsonl", content: "" }],
@@ -202,9 +221,9 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
         headers: { ...auth, "x-correlation-id": id, ...(payload !== undefined ? { "content-type": "application/json" } : {}) },
         ...(payload !== undefined ? { payload: typeof payload === "string" ? payload : JSON.stringify(payload) } : {}),
       });
-      const echoed = await send("sent-by-the-test");
+      const echoed = await send(SENT);
       expect(echoed.statusCode, `${what}: ${echoed.body}`).toBeGreaterThanOrEqual(400);
-      expect(echoed.json().correlationId, what).toBe("sent-by-the-test");
+      expect(echoed.json().correlationId, what).toBe(SENT);
       const empty = await send("");
       heldToTheShape(`${what}, with an empty correlation id`, empty.statusCode, empty.body);
       expect(empty.json().correlationId, what).toMatch(/^[0-9a-f-]{36}$/);
@@ -225,10 +244,10 @@ describe("every route's refusals are the gateway's one error (#186)", () => {
       ["the operator's key, a bad body", operator, { model: 3 }, 400, "BAD_REQUEST"],
     ];
     for (const [who, headers, body, status, code] of asked) {
-      const res = await gateway.app.inject({ method: "PUT", url: "/api/agent/choice", headers: { ...headers, "x-correlation-id": "choice-1" }, payload: body as object });
+      const res = await gateway.app.inject({ method: "PUT", url: "/api/agent/choice", headers: { ...headers, "x-correlation-id": SENT }, payload: body as object });
       expect(res.statusCode, `${who}: ${res.body}`).toBe(status);
       heldToTheShape(`the agent's choice with ${who}`, status, res.body);
-      expect(res.json()).toMatchObject({ error: code, correlationId: "choice-1" });
+      expect(res.json()).toMatchObject({ error: code, correlationId: SENT });
       expect(res.json()).not.toHaveProperty("retryable");
     }
     expect(await readdir(join(dir, "keys"))).not.toContain("agent-choice.json");

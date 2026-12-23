@@ -13,6 +13,7 @@
 // same one twice, and so that a person can stop one.
 // ---------------------------------------------------------------------------
 
+import { EngineFolderRefused } from "@studio/contracts/src/engine-folder.mjs";
 import { unitTitle } from "@studio/contracts/src/unit-title.mjs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -69,6 +70,8 @@ function sendError(reply: FastifyReply, error: unknown, root: string): FastifyRe
   if (error instanceof FilmError) {
     return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error);
   }
+  // One of the engine's own folders in the unit is a link (ADR-0088).
+  if (error instanceof EngineFolderRefused) return refuseCarried(reply, 409, root, error);
   const e = error as { code?: string; message?: string; problems?: unknown[] };
   if (typeof e?.code === "string" && Array.isArray(e.problems)) {
     return refuseCarried(reply, 422, root, { code: e.code, message: e.message ?? e.code, problems: e.problems });

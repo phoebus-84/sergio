@@ -340,7 +340,7 @@ describe("the lines of one step share a correlation id (ADR-0084)", () => {
     const { app, film, entries, upload } = await gateway();
     await writeFile(join(film, "a.png"), "a1");
     await writeFile(join(film, "b.png"), "b1");
-    await upload({ "a.png": "a2", "b.png": "b2" }, { "x-correlation-id": "step-1" });
+    await upload({ "a.png": "a2", "b.png": "b2" }, { "x-correlation-id": "step_00000000-0000-4000-8000-000000000001" });
     const text = async () => [await readFile(join(film, "a.png"), "utf-8"), await readFile(join(film, "b.png"), "utf-8")];
     /** Undo a step as the contract says: each of its entries' undo, newest first, under one new id. */
     const undoStep = async (id: string, as: string) => {
@@ -351,18 +351,18 @@ describe("the lines of one step share a correlation id (ADR-0084)", () => {
         expect(res.statusCode, res.body).toBe(200);
       }
     };
-    await undoStep("step-1", "step-2");
+    await undoStep("step_00000000-0000-4000-8000-000000000001", "step_00000000-0000-4000-8000-000000000002");
     expect(await text()).toEqual(["a1", "b1"]);
-    await undoStep("step-2", "step-3");
+    await undoStep("step_00000000-0000-4000-8000-000000000002", "step_00000000-0000-4000-8000-000000000003");
     expect(await text()).toEqual(["a2", "b2"]);
   });
 
-  it("carries an id made for a request that sent none, and none that is too long to keep", async () => {
+  it("carries an id made for a request that sent none, or one that is not of the shape the engine's have", async () => {
     const { newest, upload } = await gateway();
     await upload({ "a.png": "a" });
     expect((await newest()).event.correlationId).toMatch(/^[0-9a-f-]{36}$/);
     await upload({ "a.png": "b" }, { "x-correlation-id": "x".repeat(129) });
-    expect((await newest()).event).not.toHaveProperty("correlationId");
+    expect((await newest()).event.correlationId).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
 
