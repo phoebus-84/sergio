@@ -31,7 +31,9 @@
 //
 // A refusal is an answer, `{ outcome, path }`, never a throw: nothing was
 // changed. What throws is the system's (a full disk): when the earlier
-// content cannot be kept, the file is not changed.
+// content cannot be kept, the file is not changed. Of several files, those
+// already written stay written, and whatever stopped the rest says them: a
+// refusal by `written`, an error by `step`.
 // ---------------------------------------------------------------------------
 
 import * as fs from "node:fs/promises";
@@ -43,7 +45,7 @@ import { episodePath } from "./layout.mjs";
 import { entryLockIn, inUnitJournal, placeIn, realLevelOf, recordTouched } from "./file-place.mjs";
 import { FilesBusyError, fileLockAsked, withLibraryLocks } from "./file-locks.mjs";
 import { damagedRevision, recordRevision, removeHalfKept, revisionFile, revisionOfFile } from "./file-revisions.mjs";
-import { isTemporaryOf, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
+import { isTemporaryOf, isWriteTemporary, removedFor, removingFor, temporaryFor, temporaryOf } from "./write-temporary.mjs";
 
 /** The revision of some bytes: the first 16 hex digits of their SHA-256. */
 export const revisionOf = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
@@ -101,6 +103,7 @@ export async function journalChange(root, ref, line, { writer = "gateway", warn,
 
 /** Say a file's change in the unit's journal; nothing for a level that is no unit (a channel's, a series' own files). */
 async function say(history, data) {
+  history.placed?.(data.path, history.unit);
   if (!history.unit) return;
   await journalChange(history.root, history.unit, { type: "file-changed", data: { ...data, origin: history.origin } }, history);
 }
@@ -183,23 +186,39 @@ const isThere = (at) => fs.lstat(at).then(() => true, () => false);
  * A folder the file is in may be the one taken away: the delete held its
  * lock, which is this file's too, so it is put back first.
  */
-async function clear(history, levelDir, held, { file, folds, store }) {
+async function clear(history, levelDir, held, { file, folds, store }, look = leftovers()) {
   const root = await fs.realpath(history.root);
   const above = [];
   for (let at = path.dirname(file); at.startsWith(root + path.sep); at = path.dirname(at)) above.unshift(at);
-  for (const folder of above) await clearName(history, levelDir, held, folder, folds, ["removing"]);
-  await clearName(history, levelDir, held, file, folds, ["write", "removing", "removed"]);
+  for (const folder of above) await clearName(history, levelDir, held, folder, folds, ["removing"], look);
+  await clearName(history, levelDir, held, file, folds, ["write", "removing", "removed"], look);
   if (store) await removeHalfKept(store, () => held.check());
 }
 
-async function clearName(history, levelDir, held, file, folds, kinds) {
+/**
+ * What changes that were stopped left in a folder, read once for all the
+ * files of a step: whoever left it lost the lock before this step took it,
+ * and what they make since they cannot give a name (the lock is asked first).
+ */
+function leftovers() {
+  const seen = new Map();
+  const read = async (dir) => {
+    const entries = await fs.readdir(dir).catch((error) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
+      throw error;
+    });
+    return entries.filter(isWriteTemporary).map((entry) => ({ at: path.join(dir, entry), ...temporaryOf(entry) }));
+  };
+  return (dir) => {
+    if (!seen.has(dir)) seen.set(dir, read(dir));
+    return seen.get(dir);
+  };
+}
+
+async function clearName(history, levelDir, held, file, folds, kinds, look) {
   const name = path.basename(file);
   const dir = path.dirname(file);
-  const entries = await fs.readdir(dir).catch((error) => {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return [];
-    throw error;
-  });
-  const left = entries.map((entry) => ({ at: path.join(dir, entry), ...temporaryOf(entry) }))
+  const left = (await look(dir))
     .filter(({ at, what }) => kinds.includes(what) && isTemporaryOf(path.basename(at), name, folds));
   if (left.length > 0) await held.check();
   for (const { at, of, what } of left) {
@@ -377,7 +396,7 @@ const levelOf = (history) => history.levelDir ?? (history.unit ? unitDir(history
 /** Make a change under the locks of its files, held against every process; refused when another keeps one. */
 async function locked(history, named, locks, change) {
   try {
-    return await withLibraryLocks(history.root, locks, change, { ...history.lockClock, ...(history.waitMs === undefined ? {} : { waitMs: history.waitMs }) });
+    return await withLibraryLocks(history.root, locks, change, { ...history.lockClock, signal: history.signal, ...(history.waitMs === undefined ? {} : { waitMs: history.waitMs }) });
   } catch (error) {
     if (error instanceof FilesBusyError) return { outcome: "busy", path: named };
     throw error;
@@ -394,8 +413,10 @@ const replaced = (previous) => (previous ? { previous: previous.id } : { previou
  * ADR-0084). Every one is decided before any is written, under all their
  * locks at once: one that cannot be leaves none of the others written, nor
  * journaled. Then each, in the order given, has what it replaces kept, is
- * put in place whole, and is said in the unit's journal. When the locks are
- * lost between two, the refusal says which were written before (`written`).
+ * put in place whole, and is said in the unit's journal. Whatever stops it
+ * between two says which were written before: a refusal in `written`, an error
+ * in `step`, with the file it was at. Two paths that are one file, or one a
+ * folder of the other, cannot both be written: refused before anything is.
  *
  * A path that is a symbolic link, or goes through one, is written where it
  * leads: the link stays a link, and the lock and the earlier contents are
@@ -420,23 +441,28 @@ export async function writeFiles(history, files) {
     const revision = file.temporary === undefined ? revisionOf(file.content) : await revisionOfFile(file.temporary);
     asked.push({ file, named, place, revision });
   }
-  return locked(history, asked[0]?.named ?? "", asked.map(({ place }) => place.lock), async (held) => {
+  const both = overlapOf(asked.filter(({ place }) => place.key).map(({ named, place }) => ({ named, lock: place.lock })));
+  if (both) return both;
+  const written = [];
+  let at = asked[0]?.named ?? "";
+  const result = await locked(history, at, asked.map(({ place }) => place.lock), async (held) => {
+    const look = leftovers();
     for (const { file, named, place } of asked) {
-      if (place.key) await clear(history, levelDir, held, leftOf(place)); // the level's own folder is refused below
+      if (place.key) await clear(history, levelDir, held, leftOf(place), look); // the level's own folder is refused below
       if (file.create && (await fs.lstat(place.real).then(() => true, () => false))) return { outcome: "exists", path: named };
       const stale = await staleAgainst(place.real, file.expected);
       if (stale) return { outcome: "stale", path: named, stale };
       if (!(await writableAt(place.real))) return { outcome: "not-a-file", path: named };
     }
-    const written = [];
     for (const { file, named, place, revision } of asked) {
+      at = named;
       let previous, stat;
       try {
         previous = await recordRevision(place.store, place.real, "edit");
-        stat = await putAt(place.real, { ...file, fresh: previous === null }, held, history.warn);
+        stat = await putAt(place.real, { ...file, fresh: previous === null }, { check: () => held.check(place.lock) }, history.warn);
       } catch (error) {
-        if (written.length > 0 && (await held.lost())) return { outcome: "busy", path: named, written };
-        throw error;
+        if (await held.lost()) throw new FilesBusyError();
+        throw Object.assign(error, { step: { path: named, written } });
       }
       if (!stat) return { outcome: "not-a-file", path: named };
       await say(history, {
@@ -447,6 +473,27 @@ export async function writeFiles(history, files) {
     }
     return { outcome: "written", files: written };
   });
+  if (result.outcome === "written") return result;
+  return { ...result, ...(result.outcome === "busy" ? { path: at } : {}), ...(written.length > 0 ? { written } : {}) };
+}
+
+/**
+ * Why the files of one step (each `{ named, lock }`, its one key) cannot all
+ * be written: two of them are one file, or one is a folder the other is in.
+ * Null when they can.
+ */
+export function overlapOf(files) {
+  const all = new Map();
+  for (const { named, lock } of files) {
+    if (all.has(lock)) return { outcome: "overlap", path: named, other: all.get(lock) };
+    all.set(lock, named);
+  }
+  for (const { named, lock } of files) {
+    for (let at = path.dirname(lock); at !== path.dirname(at); at = path.dirname(at)) {
+      if (all.has(at)) return { outcome: "overlap", path: named, other: all.get(at) };
+    }
+  }
+  return null;
 }
 
 /**

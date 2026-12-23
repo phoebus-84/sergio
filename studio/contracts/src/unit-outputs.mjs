@@ -17,11 +17,14 @@
 import * as fs from "node:fs/promises";
 import { statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import * as os from "node:os";
 import * as path from "node:path";
-import { deleteFile, revisionOf, writeFiles } from "./file-history.mjs";
+import { deleteFile, overlapOf, revisionOf, writeFiles } from "./file-history.mjs";
+import { STAGING_DIR } from "./engine-records.mjs";
+import { entryLockIn, placeIn, recordTouched } from "./file-place.mjs";
 import { revisionOfFile } from "./file-revisions.mjs";
 import { EPISODES_CONTAINER, FILM_MANIFEST, SCENES_CONTAINER, SELF, SERIES_CONTAINER, SHOTS_CONTAINER } from "./layout.mjs";
-import { temporaryFor, temporaryOf } from "./write-temporary.mjs";
+import { LOCK_TTL_MS, readLock, renewLock, takeLock } from "./lock-file.mjs";
 
 /** An id for a step nobody named: an agent's call of a tool. */
 export const newStepId = () => `step_${randomUUID()}`;
@@ -61,16 +64,29 @@ const WORDS = {
   stale: ({ stale }) => stale.message,
   "too-large": ({ size, limit }) => `it is ${size} bytes, over the ${limit} it may be`,
   exists: () => "something is there already",
+  overlap: ({ path: named, other }) => (named === other ? "it was given twice" : `it and ${other} cannot both be written: they are one file, or one is a folder the other is in`),
+  root: () => "it is the unit's own folder",
+  "not-empty": () => "it is a folder that holds something",
 };
 
-/** What a tool made, or a file it had to take away, was not put in place: nothing of that call was, but for the files `written` names. */
+/**
+ * What a tool made, or a file it had to take away, was not put in place.
+ * Nothing of that call was but the files `written` names: placed, or taken
+ * away, and in the journal. `keptAt` is where the rest was put for the person
+ * to have, of a call that asked for it (`rescue`).
+ */
 export class OutputRefused extends Error {
-  constructor(refusal) {
-    const written = refusal.written?.length ? ` (written before it: ${refusal.written.map((file) => file.key).join(", ")})` : "";
-    super(`${refusal.path} was not written: ${WORDS[refusal.outcome]?.(refusal) ?? refusal.outcome}${written}`);
+  constructor(refusal, { written = [], removing = false, keptAt = null, cause } = {}) {
+    const why = refusal.outcome === "failed" ? cause.message : WORDS[refusal.outcome]?.(refusal) ?? refusal.outcome;
+    const said = [`${refusal.path} was not ${removing ? "taken away" : "written"}: ${why}`];
+    if (written.length > 0) said.push(`only part of the step was made, before it: ${written.join(", ")}`);
+    if (keptAt) said.push(`what was made is not lost, it is kept at ${keptAt.join(", ")}`);
+    super(said.join("; "), cause === undefined ? undefined : { cause });
     this.name = "OutputRefused";
     this.code = `OUTPUT_${refusal.outcome.toUpperCase().replaceAll("-", "_")}`;
     this.refusal = refusal;
+    this.written = written;
+    this.keptAt = keptAt;
   }
 }
 
@@ -79,7 +95,7 @@ function historyFor(dir, by = {}) {
   return {
     root, unit, levelDir: path.resolve(dir),
     origin: by.origin ?? "agent", writer: by.writer ?? "pi", correlationId: by.correlationId ?? newStepId(),
-    warn: by.warn ?? ((message) => console.warn(message)),
+    warn: by.warn ?? ((message) => console.warn(message)), signal: by.signal, placed: by.placed,
   };
 }
 
@@ -94,62 +110,186 @@ async function isAlready(dir, { path: at, content, temporary, expected }) {
   return (await revisionOfFile(target)) === (temporary === undefined ? revisionOf(content) : await revisionOfFile(temporary));
 }
 
+/** Why files cannot all be put, and `remove` taken away, in one step; null when they can. */
+async function refusedTogether(history, files, remove) {
+  const taken = [];
+  for (const gone of remove) {
+    const target = path.resolve(history.levelDir, gone);
+    const hit = await recordTouched(history.levelDir, target, gone, { tree: true });
+    if (hit) return { outcome: "record", path: gone, hit };
+    if (!(await placeIn(history.root, history.levelDir, target))) return { outcome: "outside", path: gone };
+    if ((await fs.lstat(target).catch(() => null))?.isDirectory()) return { outcome: "not-a-file", path: gone };
+    taken.push({ named: gone, lock: await entryLockIn(history.levelDir, target) });
+  }
+  const put = [];
+  for (const { path: named } of files) {
+    const place = await placeIn(history.root, history.levelDir, path.resolve(history.levelDir, named));
+    if (place) put.push({ named, lock: place.lock }); // one that leads out is refused as it is written
+  }
+  return overlapOf([...put, ...taken]);
+}
+
 /**
  * Put files in the unit at `dir`, in the order given, each kept, placed and
  * journaled (`writeFiles`); then take away those of `remove` that are there.
  * All are decided before any is written. One that holds the same already is
- * left as it is: nothing changed, so nothing is kept or said. Throws
- * OutputRefused.
+ * left as it is: nothing changed, so nothing is kept or said. Whatever stops
+ * it is thrown as OutputRefused, a system's error too (`cause`), which says
+ * what of the step was made.
+ *
+ * With `rescue`, for what was paid or slow to make, the files that could not
+ * be put in place are kept outside the unit, and the error says where.
  */
-export async function placeOutputs(dir, files, by, { remove = [] } = {}) {
+export async function placeOutputs(dir, files, by, { remove = [], rescue = false } = {}) {
   const history = historyFor(dir, by);
-  await fs.mkdir(history.levelDir, { recursive: true });
-  const changes = [];
-  for (const { content, ...given } of files) {
-    const file = { ...given, ...(content === undefined ? {} : { content: Buffer.isBuffer(content) ? content : Buffer.from(content) }) };
-    if (!(await isAlready(history.levelDir, file))) changes.push(file);
+  const given = files.map(({ content, ...file }) => ({ ...file, ...(content === undefined ? {} : { content: Buffer.isBuffer(content) ? content : Buffer.from(content) }) }));
+  const written = [];
+  const placed = [];
+  const stop = async (refusal, options) => {
+    const left = given.filter((file) => !placed.includes(file.path));
+    const keptAt = rescue && left.length > 0 ? await keepOutside(history, left) : null;
+    throw new OutputRefused(refusal, { ...options, written, keptAt });
+  };
+  let result;
+  let at = given[0]?.path ?? remove[0] ?? "";
+  try {
+    await fs.mkdir(history.levelDir, { recursive: true });
+    const refusal = await refusedTogether(history, given, remove);
+    if (refusal) result = refusal;
+    else {
+      const changes = [];
+      for (const file of given) if (!(await isAlready(history.levelDir, file))) changes.push(file);
+      result = changes.length > 0 ? await writeFiles(history, changes) : { outcome: "written", files: [] };
+    }
+  } catch (cause) {
+    for (const file of cause.step?.written ?? []) { placed.push(file.path); written.push(file.key); }
+    return stop({ outcome: "failed", path: cause.step?.path ?? at }, { cause });
   }
-  const placed = changes.length > 0 ? await writeFiles(history, changes) : { outcome: "written", files: [] };
-  if (placed.outcome !== "written") throw new OutputRefused(placed);
+  for (const file of result.files ?? result.written ?? []) { placed.push(file.path); written.push(file.key); }
+  if (result.outcome !== "written") return stop(result);
+  placed.push(...given.map((file) => file.path)); // those that were the same already too
   for (const gone of remove) {
-    const result = await deleteFile(history, { path: gone });
-    if (result.outcome !== "deleted" && result.outcome !== "missing") throw new OutputRefused(result);
+    at = gone;
+    let taken;
+    try {
+      taken = await deleteFile(history, { path: gone });
+    } catch (cause) {
+      return stop({ outcome: "failed", path: at }, { cause, removing: true });
+    }
+    if (taken.outcome === "deleted") written.push(path.relative(history.levelDir, path.resolve(history.levelDir, gone)).split(path.sep).join("/"));
+    else if (taken.outcome !== "missing") return stop(taken, { removing: true });
   }
-  return placed.files;
+  return result.files;
 }
 
-/** How old a hidden folder is before it is one that a stopped process left. */
-const LEFT_AFTER_MS = 24 * 60 * 60 * 1000;
-
-/** Remove the hidden folders of work that stopped processes left in a unit. */
-async function sweep(dir) {
-  for (const name of await fs.readdir(dir).catch(() => [])) {
-    const left = temporaryOf(name);
-    if (left?.of !== STAGING || left.what !== "write") continue;
-    const at = path.join(dir, name);
-    const stat = await fs.stat(at).catch(() => null);
-    if (stat?.isDirectory() && Date.now() - stat.mtimeMs > LEFT_AFTER_MS) await fs.rm(at, { recursive: true, force: true }).catch(() => undefined);
-  }
-}
-
-const STAGING = "making";
+/** The folder of a library where what could not be put in its unit is kept: no channel, by its name (listed.ts, units.ts). */
+const RESCUED_DIR = "_recovered";
 
 /**
- * Do `work` with a hidden folder of the unit, for what a program writes
- * itself: on the unit's file system, so that putting a file in place moves it
- * and copies nothing; seen by no listing and no watcher; removed after,
- * whatever came of the work.
+ * Keep files that could not be put in their unit somewhere a person finds
+ * them: beside the library's channels, else where the system keeps temporary
+ * files. Answers where each is; one that can be kept nowhere is left out.
+ */
+export const rescueOutputs = (dir, files, by) => keepOutside(historyFor(dir, by), files);
+
+async function keepOutside(history, files) {
+  const kept = [];
+  for (const file of files) {
+    const below = path.relative(history.levelDir, path.resolve(history.levelDir, file.path));
+    for (const place of [path.join(history.root, RESCUED_DIR), path.join(os.tmpdir(), "sergio-recovered")]) {
+      const at = path.join(place, history.correlationId, below.split(path.sep).includes("..") || path.isAbsolute(below) ? path.basename(below) : below);
+      try {
+        await fs.mkdir(path.dirname(at), { recursive: true });
+        if (file.temporary === undefined) await fs.writeFile(at, file.content);
+        else await fs.rename(file.temporary, at).catch(() => fs.copyFile(file.temporary, at, fs.constants.COPYFILE_FICLONE));
+        kept.push(at);
+        break;
+      } catch { await fs.rm(at, { force: true }).catch(() => undefined); /* the next place */ }
+    }
+  }
+  return kept.length > 0 ? kept : null;
+}
+
+// ── Where a tool at work makes things ───────────────────────────────────────
+// `<unit>/.making/<id>/`, a record only the engine writes, and `<id>.lock`
+// beside it, a lock file (lock-file.mjs) its owner renews: whoever starts work
+// in the unit removes what a dead owner left, and nothing else. A program run
+// in the owner's own thread stops it from renewing for as long as it runs, so
+// a lease that lapsed is not enough: the owner's process must be gone too.
+
+/** The owners at work in this process: a process id is given again, to this one too. */
+const atWork = new Set();
+
+/** How long past its lease the work of another machine is left: its process cannot be asked for. */
+const ELSEWHERE_MS = 24 * 60 * 60 * 1000;
+
+const isRunning = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+};
+
+async function ownerIsDead(lock) {
+  const held = await readLock(lock);
+  if (!held) return true;
+  const until = Number.isNaN(held.until) ? await fs.stat(lock).then((at) => at.mtimeMs + LOCK_TTL_MS, () => 0) : held.until;
+  if (until > Date.now()) return false;
+  const [, pid, host] = /^(\d+)@(.*)$/.exec(held.resource ?? "") ?? [];
+  if (pid === undefined) return true;
+  if (host !== os.hostname()) return Date.now() - until > ELSEWHERE_MS;
+  return Number(pid) === process.pid ? !atWork.has(held.token) : !isRunning(Number(pid));
+}
+
+/** Remove what dead owners left in a unit's folder of work. */
+async function sweep(making) {
+  const names = await fs.readdir(making).catch(() => []);
+  for (const id of new Set(names.map((name) => name.replace(/\.lock(\.reclaim)?$/, "")))) {
+    const lock = path.join(making, `${id}.lock`);
+    if (!(await ownerIsDead(lock).catch(() => false))) continue;
+    await fs.rm(path.join(making, id), { recursive: true, force: true }).catch(() => undefined);
+    await fs.rm(lock, { force: true }).catch(() => undefined);
+  }
+}
+
+/** Take a place of its own in a unit's folder of work, its lock first: a folder with none is a dead owner's. */
+async function takeStaging(making) {
+  const id = randomUUID();
+  for (let tries = 0; ; tries++) {
+    await fs.mkdir(making, { recursive: true });
+    try {
+      const lock = await takeLock(path.join(making, `${id}.lock`), `${process.pid}@${os.hostname()}`);
+      atWork.add(lock.token);
+      return { lock, staging: path.join(making, id) };
+    } catch (error) {
+      if (error.code !== "ENOENT" || tries === 9) throw error; // the last to leave removed the folder meanwhile
+    }
+  }
+}
+
+/**
+ * Do `work` with a folder of the unit for what a program writes itself: on
+ * the unit's file system, so that putting a file in place moves it and copies
+ * nothing; no listing shows it, no watcher says it and no route changes it;
+ * removed after, whatever came of the work.
  */
 export async function withStaging(dir, work) {
-  const unit = path.resolve(dir);
-  await fs.mkdir(unit, { recursive: true });
-  await sweep(unit);
-  const staging = temporaryFor(path.join(unit, STAGING));
-  await fs.mkdir(staging);
+  const making = path.join(path.resolve(dir), STAGING_DIR);
+  await sweep(making);
+  const { lock, staging } = await takeStaging(making);
+  const renewing = setInterval(() => void renewLock(lock).catch(() => undefined), LOCK_TTL_MS / 3);
+  renewing.unref();
   try {
+    await fs.mkdir(staging, { recursive: true });
     return await work(staging);
   } finally {
+    clearInterval(renewing);
     await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined);
+    await fs.rm(lock.file, { force: true }).catch(() => undefined);
+    atWork.delete(lock.token);
+    await fs.rmdir(making).catch(() => undefined); // others at work in it
   }
 }
 

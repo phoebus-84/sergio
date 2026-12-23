@@ -16,6 +16,10 @@ export interface ChangeBy {
   correlationId?: string | undefined;
   /** Told of a line that could not be written: the console by default. */
   warn?: ((message: string) => void) | undefined;
+  /** The run's: once it says to stop, no file another change holds is waited for; what has begun is finished. */
+  signal?: AbortSignal | undefined;
+  /** Told of each file changed, by its path in the unit, once it is. */
+  placed?: ((path: string, unit: EpisodeRef | null) => void) | undefined;
 }
 
 export declare function newStepId(): string;
@@ -23,11 +27,15 @@ export declare function newStepId(): string;
 /** The library a folder of work is in, and the unit it is; null for one that is no unit. */
 export declare function whereUnitIs(dir: string): { root: string; unit: EpisodeRef | null };
 
-/** A file was not put in place. `code` is OUTPUT_ and the refusal's outcome. */
+/** A file was not put in place, or not taken away. `code` is OUTPUT_ and the refusal's outcome; `failed` is a system's error, in `cause`. */
 export declare class OutputRefused extends Error {
   readonly code: string;
   /** What refused it (FileRefusal of file-history.d.mts). */
-  readonly refusal: { outcome: "no-unit" | "record" | "outside" | "not-a-file" | "busy" | "stale" | "exists" | "too-large"; path: string };
+  readonly refusal: { outcome: "no-unit" | "record" | "outside" | "not-a-file" | "busy" | "stale" | "exists" | "too-large" | "overlap" | "root" | "not-empty" | "failed"; path: string };
+  /** What of the step was made before it, by its path in the unit: placed, or taken away, and journaled. */
+  readonly written: readonly string[];
+  /** Where what could not be put in place is kept, for a call that asked `rescue`; null when nothing is. */
+  readonly keptAt: readonly string[] | null;
 }
 
 export interface Output {
@@ -49,10 +57,13 @@ export interface PlacedOutput {
   size: number;
 }
 
-/** Put files in the unit at `dir`, each kept, placed and journaled, then take away those of `remove` that are there. One that holds the same already is left as it is, and not among those answered. Throws OutputRefused. */
-export declare function placeOutputs(dir: string, files: readonly Output[], by?: ChangeBy, options?: { remove?: readonly string[] }): Promise<PlacedOutput[]>;
+/** Put files in the unit at `dir`, each kept, placed and journaled, then take away those of `remove` that are there. One that holds the same already is left as it is, and not among those answered. With `rescue`, for what was paid or slow to make, what cannot be put in place is kept outside the unit and the error says where. Throws OutputRefused. */
+export declare function placeOutputs(dir: string, files: readonly Output[], by?: ChangeBy, options?: { remove?: readonly string[]; rescue?: boolean }): Promise<PlacedOutput[]>;
 
-/** Do `work` with a hidden folder on the unit's file system, removed after. */
+/** Keep files that cannot be put in the unit at `dir` outside it, where a person finds them; where each is, or null when none could be. */
+export declare function rescueOutputs(dir: string, files: readonly Output[], by?: ChangeBy): Promise<string[] | null>;
+
+/** Do `work` with a folder of the unit nothing else touches (`.making`, an engine's record), removed after. */
 export declare function withStaging<T>(dir: string, work: (staging: string) => Promise<T>): Promise<T>;
 
 /** Every file under `from`, as files to put under `to`. */

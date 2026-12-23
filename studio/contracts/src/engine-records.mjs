@@ -34,6 +34,9 @@
 //   locks           `<unit>/.locks/…`: the locks of the unit's stages and of
 //                   its spend ledger (runtime ports/file-lock.ts, budget.mjs):
 //                   one removed or written by another lets two writers in.
+//   staging         `<unit>/.making/…`: what a tool at work has made so far,
+//                   and who is at work there (unit-outputs.mjs, withStaging):
+//                   removed by its own run, or by the next once it is dead.
 //   reference-snapshot
 //                   `<episode>/reviews/references/<id>/…`: a proposed
 //                   reference's frozen spec, timeline and proposal, made once
@@ -46,7 +49,7 @@
 //                   reading the series' references (file-place.mjs), not by
 //                   name alone: a render no reference names is the episode's.
 //
-// A path is matched by its last names (the store and the locks by any one of them), as the
+// A path is matched by its last names (the store, the locks and the staging by any one of them), as the
 // watcher always matched the session record: a file of that name in that
 // folder is the record, at whatever level the route that names it is.
 // ---------------------------------------------------------------------------
@@ -62,6 +65,9 @@ export const REVISIONS_DIR = ".revisions";
 
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
 export const LOCKS_DIR = ".locks";
+
+/** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
+export const STAGING_DIR = ".making";
 
 const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 
@@ -108,6 +114,8 @@ export function engineRecordIn(parts, folds = false) {
   if (store >= 0) return { record: "revisions", owner: store };
   const locks = at.indexOf(LOCKS_DIR);
   if (locks >= 0) return { record: "locks", owner: locks };
+  const staging = at.indexOf(STAGING_DIR);
+  if (staging >= 0) return { record: "staging", owner: staging };
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {
     if (SNAPSHOT.every((name, j) => at[i + j] === name)) return { record: "reference-snapshot", owner: i };
   }

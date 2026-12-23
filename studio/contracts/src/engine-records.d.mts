@@ -2,11 +2,13 @@
 // Kept alongside engine-records.mjs so TypeScript consumers get the same contract.
 
 /** Which record a path is. */
-export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks";
+export type EngineRecord = "journal" | "agent-session" | "sheet-review" | "reference" | "reference-snapshot" | "reference-source" | "revisions" | "locks" | "staging";
 /** The folder of a level's earlier contents (file-revisions.mjs). */
 export declare const REVISIONS_DIR = ".revisions";
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
 export declare const LOCKS_DIR = ".locks";
+/** The folder of a unit where its tools at work make things (unit-outputs.mjs). */
+export declare const STAGING_DIR = ".making";
 /** The case a name is compared in: folded where the file system folds it. */
 export declare const foldName: (name: string, folds: boolean) => string;
 /**
