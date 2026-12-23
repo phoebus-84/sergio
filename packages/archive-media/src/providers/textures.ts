@@ -42,7 +42,7 @@ function polyhavenItem(slug: string, info: any, files?: any): ArchiveItem | null
 }
 
 export const polyhaven: Provider = {
-  id: "polyhaven", label: "Poly Haven", mediaTypes: ["image"], downloadHosts: PH_HOSTS,
+  id: "polyhaven", label: "Poly Haven", mediaTypes: ["image"], hosts: ["api.polyhaven.com"], downloadHosts: PH_HOSTS,
   async search(q, { limit }, http) {
     const [found, all]: any[] = await Promise.all([http.json(`${PH}/search?${new URLSearchParams({ q, limit: String(limit * 2) })}`), http.json(`${PH}/assets?type=all`)]);
     return (found?.results ?? []).map((r: any) => (typeof r?.slug === "string" ? polyhavenItem(r.slug, all?.[r.slug]) : null))
@@ -98,7 +98,7 @@ async function ambientSearch(http: Http, params: Record<string, string>) {
 }
 
 export const ambientcg: Provider = {
-  id: "ambientcg", label: "ambientCG", mediaTypes: ["image"], downloadHosts: ACG_HOSTS,
+  id: "ambientcg", label: "ambientCG", mediaTypes: ["image"], hosts: ["ambientcg.com"], downloadHosts: ACG_HOSTS,
   search: async (q, { limit }, http) => ambientSearch(http, { q, type: ACG_TYPES, sort: "popular", limit: String(limit) }),
   async item(id, http) {
     const [item] = await ambientSearch(http, { id: simpleId(id) });

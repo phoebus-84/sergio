@@ -1,5 +1,5 @@
 import { ArchiveError } from "../errors.js";
-import { MAPILLARY_CDN as CDN, MAPILLARY_GRAPH as GRAPH, MAPILLARY_LICENCE as licence } from "../mapillary-api.js";
+import { MAPILLARY_CDN as CDN, MAPILLARY_GRAPH as GRAPH, MAPILLARY_HOSTS, MAPILLARY_LICENCE as licence } from "../mapillary-api.js";
 import type { ArchiveItem, Provider } from "../types.js";
 import { requiredItem, requiredKey, safeUrl } from "./stock-common.js";
 
@@ -31,7 +31,7 @@ async function coordinates(query: string, http: Parameters<Provider["item"]>[1])
   return [Number(d[0].lat), Number(d[0].lon)];
 }
 export const mapillary: Provider = {
-  id: "mapillary", label: "Mapillary", keyEnv: "MAPILLARY_TOKEN", mediaTypes: ["image"], downloadHosts: CDN,
+  id: "mapillary", label: "Mapillary", keyEnv: "MAPILLARY_TOKEN", mediaTypes: ["image"], hosts: MAPILLARY_HOSTS, downloadHosts: CDN,
   async search(query, { limit }, http, key) {
     const [lat, lng] = await coordinates(query, http);
     const token = requiredKey(key, "mapillary");

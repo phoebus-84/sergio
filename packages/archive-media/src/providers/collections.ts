@@ -20,7 +20,7 @@ function smithsonianItem(row: any): ArchiveItem | null {
   });
 }
 export const smithsonian: Provider = {
-  id: "smithsonian", label: "Smithsonian Open Access", keyEnv: "SMITHSONIAN_KEY", mediaTypes: ["image"], downloadHosts: SI_HOSTS,
+  id: "smithsonian", label: "Smithsonian Open Access", keyEnv: "SMITHSONIAN_KEY", mediaTypes: ["image"], hosts: ["api.si.edu"], downloadHosts: SI_HOSTS,
   async search(q, { limit }, http, key) {
     const d: any = await http.json(`${SI}search?${new URLSearchParams({ q: `(${q}) AND online_media_type:Images AND media_usage:CC0`, rows: String(limit), api_key: requiredKey(key, "smithsonian") })}`);
     return (d.response?.rows ?? []).map(smithsonianItem).filter(Boolean);
@@ -49,7 +49,7 @@ function wellcomeItem(x: any): ArchiveItem | null {
   });
 }
 export const wellcome: Provider = {
-  id: "wellcome", label: "Wellcome Collection", mediaTypes: ["image"], downloadHosts: WC_HOSTS,
+  id: "wellcome", label: "Wellcome Collection", mediaTypes: ["image"], hosts: ["api.wellcomecollection.org"], downloadHosts: WC_HOSTS,
   async search(q, { limit }, http) {
     const d: any = await http.json(`${WC}?${new URLSearchParams({ query: q, pageSize: String(limit), include: "source.contributors" })}`);
     return (d.results ?? []).map(wellcomeItem).filter(Boolean);
@@ -61,7 +61,7 @@ export const wellcome: Provider = {
 
 const RIJKS_HOSTS = ["iiif.micr.io"];
 export const rijksmuseum: Provider = {
-  id: "rijksmuseum", label: "Rijksmuseum", mediaTypes: ["image"], downloadHosts: RIJKS_HOSTS,
+  id: "rijksmuseum", label: "Rijksmuseum", mediaTypes: ["image"], hosts: ["data.rijksmuseum.nl", "id.rijksmuseum.nl"], downloadHosts: RIJKS_HOSTS,
   async search(q, { limit }, http) {
     const d: any = await http.json(`https://data.rijksmuseum.nl/search/collection?${new URLSearchParams({ title: q, imageAvailable: "true" })}`);
     const out: ArchiveItem[] = [];

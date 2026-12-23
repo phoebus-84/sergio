@@ -1,0 +1,36 @@
+{
+  "name": "@av/public-fetch",
+  "version": "0.1.0",
+  "description": "A fetch for addresses that came from somebody else (a provider's answer, a redirect): over https, only to public addresses, only to the hosts named when they are, each redirect checked before it is asked, a key kept to its host, and an answer read up to a size",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/**"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "typescript": "^5.3.3",
+    "vitest": "^1.2.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "Apache-2.0",
+  "private": true,
+  "dependencies": {
+    "undici": "^6.21.3"
+  }
+}
