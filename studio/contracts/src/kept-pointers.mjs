@@ -34,6 +34,10 @@
 // it points at is not known, and nothing may go. Reading is all: whatever is
 // dropped is found from the units' own folders (unit-space.mjs), not here.
 //
+// Two records are held by their own names, not by a hash: their kept versions
+// are read as the history of what they say (`isHistoryRecord`, ADR-0095), so
+// none of them ever goes.
+//
 // The engine's own folders are not read: what is in `.revisions` is past,
 // and the caches are made again.
 // ---------------------------------------------------------------------------
@@ -71,6 +75,13 @@ export class RecordUnreadable extends Error {
     this.records = records;
   }
 }
+
+/**
+ * Whether a file, by its path in its level, is a record whose history another
+ * guarantee reads (ADR-0095): a reference picture's, `references/<id>.reference.json`,
+ * or a research source's, `research/sources/<id>.json`, at any level.
+ */
+export const isHistoryRecord = (at) => /(?:^|\/)(?:[^/]+\.reference\.json|research\/sources\/[^/]+\.json)$/i.test(at);
 
 /** A hash as a kept version's id says it. */
 const revisionIn = (sha) => sha.slice(0, 16).toLowerCase();
@@ -186,7 +197,7 @@ const isLevel = ([, ...names], outer, inner) => names[0] === outer && (names.len
 /**
  * What points at kept versions, in the channels and films `projects` of the
  * library at `root`: a function that says why the version of `revision` of
- * the file at `real` must stay (`approval`, `take`, `release` or `record`), or
+ * the file at `real` must stay (`history`, `approval`, `take`, `release` or `record`), or
  * null. Throws RecordUnreadable when a record is there, or may be, and cannot
  * be read. `parseYaml` is the engine's YAML parser, which this package has none of;
  * one that refuses a document whose aliases multiply. `most` and `mostBytes` are for a test.
@@ -245,8 +256,12 @@ export async function keptPointers(root, projects, { parseYaml, signal, most = M
   };
 
   const seen = new Set();
+  /** The real folders of research sources' records, where a link has them elsewhere. */
+  const sources = new Set();
   /** `names`: where it is, as the engine's readers name it; `at`: where that really is; `bounds`: the folders that are the library's, for a link in it. */
   const walk = async (names, at, bounds, outside, [outer, inner]) => {
+    if (names.at(-1) === "research") sources.add(path.join(at, "sources"));
+    if (names.at(-1) === "sources" && names.at(-2) === "research") sources.add(at);
     if (seen.has(at)) return; // by another link, or round in a loop
     seen.add(at);
     for (const entry of await read(names, () => fs.readdir(at, { withFileTypes: true })) ?? []) {
@@ -304,6 +319,7 @@ export async function keptPointers(root, projects, { parseYaml, signal, most = M
   }
   if (missing.length > 0) throw new RecordUnreadable(missing[0], missing.length === 1 ? "is a link to what is not there" : "are links to what is not there", { records: missing });
   return (revision, at) => {
+    if (sources.has(path.dirname(at)) && at.toLowerCase().endsWith(".json")) return "history";
     if (releases.files.has(at)) return "release";
     for (let dir = path.dirname(at); ; dir = path.dirname(dir)) {
       if (releases.dirs.has(dir)) return "release";

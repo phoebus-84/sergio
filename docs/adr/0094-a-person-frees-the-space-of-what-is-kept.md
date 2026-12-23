@@ -58,6 +58,10 @@ of first. What went leaves its record, and one line in the journal. Nothing goes
 - **The records of the agent's turns never go.** Each is the only whole list of what a turn
   touched and could not record, and a journal's line names it. They are small: 7 MB for a turn
   that touched 200,000 files, and none for most.
+- **Records whose history another guarantee reads are never dropped**: turn records,
+  reference-picture records (`references/<id>.reference.json`), research-source records
+  (`research/sources/<id>.json`), at every level, told by their path (ADR-0095). `spared` says
+  `history`.
 
 ### What points at a kept version
 
@@ -161,7 +165,8 @@ told by its name; any other file in those folders is counted in nothing, left, a
 - What it costs, on a film of 5,000 versions and 10,000 records, on four cores: measured twice,
   the read took 0.3 s and 1.0 to 1.2 s, the dry run 3.8 s and 5.8 s, and dropping 2,500 versions
   8.8 s and 16 s; `/health` answered in 257 ms at most beside the drop. The read is fit for a
-  panel that opens, not to be polled.
+  panel that opens, not to be polled. Looking the library through for links adds
+  0.3 s for 100,000 files in 20 channels, on a warm disk.
 - A library copied to another disk has new ctimes: its versions count as kept on that day, and go
   a rule's time later than they would have.
 - Bytes are the contents' sizes. Where copies share blocks (APFS, Btrfs), dropping one may free

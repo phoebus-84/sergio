@@ -31,7 +31,7 @@ import { journalChange } from "./file-history.mjs";
 import { placeAt, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
 import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
-import { keptPointers, projectsAbout, topOf } from "./kept-pointers.mjs";
+import { isHistoryRecord, keptPointers, projectsAbout, topOf } from "./kept-pointers.mjs";
 import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, episodePath, sourcePath, unitLevel } from "./layout.mjs";
 import { recoveredFiles } from "./recovered.mjs";
 import { isWriteTemporary } from "./write-temporary.mjs";
@@ -282,10 +282,11 @@ const once = (work) => {
 
 /**
  * Which versions of a file go by the rule, and why each of the others stays:
- * among the last of the file (`last`), replaced since (`recent`), the bytes
+ * among the last of the file (`last`), replaced since (`recent`), of a record
+ * whose history is read (`history`), the bytes
  * the file holds now (`held`), or pointed at (kept-pointers.mjs).
  */
-async function choose({ place }, { cutoff, keepLast, pointers }) {
+async function choose({ path: name, place }, { cutoff, keepLast, pointers }) {
   const goes = [];
   const stays = [];
   let held;
@@ -293,6 +294,7 @@ async function choose({ place }, { cutoff, keepLast, pointers }) {
     const why = await (async () => {
       if (i < keepLast) return "last";
       if (version.keptAt > cutoff) return "recent";
+      if (isHistoryRecord(name)) return "history";
       const revision = version.revision;
       const now = await fs.lstat(place.real).catch(() => null);
       if (now?.isFile() && now.size === version.size && (held ??= await revisionOfFile(place.real)) === revision) return "held";
@@ -304,7 +306,7 @@ async function choose({ place }, { cutoff, keepLast, pointers }) {
   return { goes, stays };
 }
 
-const WHYS = ["last", "recent", "held", "approval", "take", "release", "record"];
+const WHYS = ["last", "recent", "history", "held", "approval", "take", "release", "record"];
 const spared = (stays) => WHYS.flatMap((why) => {
   const some = stays.filter((one) => one.why === why);
   return some.length === 0 ? [] : [{ why, count: some.length, bytes: sum(some, (one) => one.bytes) }];

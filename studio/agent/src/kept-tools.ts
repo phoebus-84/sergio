@@ -61,7 +61,7 @@ export function describeSpace(space: UnitSpace): string {
 }
 
 const WHY: Record<SpaceFreed["spared"][number]["why"], string> = {
-  last: "among the last of its file", recent: "replaced too recently", held: "what the file holds now", approval: "a stage's review stands on it",
+  last: "among the last of its file", recent: "replaced too recently", history: "the history of a record that is read as such, and never goes", held: "what the file holds now", approval: "a stage's review stands on it",
   take: "a take stands on it", release: "a character's release stands on it", record: "a record names it",
 };
 

@@ -850,3 +850,35 @@ test("one record outside the library is read up to so many bytes, by a folder's 
     await rm(path.join(at.dirOf(EPISODE), name));
   }
 });
+
+const HISTORIES = ["references/harbour.reference.json", "research/sources/almanac.json"];
+for (const [name, unit] of [["an episode", EPISODE], ["a film", FILM], ["a scene", SCENE], ["a shot", SHOT]]) {
+  test(`${name}'s records whose history another guarantee reads are never dropped, and the plan says why`, async (t) => {
+    const at = await library(t);
+    const versions = Array.from({ length: 12 }, (_, i) => `version ${i}`);
+    // The same names elsewhere are any file's.
+    for (const file of [...HISTORIES, "notes/harbour.json", "research/almanac.json"]) await at.write(unit, file, ...versions);
+    // Gone, its history is read all the same.
+    await deleteFile(at.history(unit), { path: HISTORIES[0] });
+    for (const ask of [at.plan, at.free]) {
+      const answer = await ask(unit, FREE_SPACE_DEFAULTS);
+      held("SpaceFreed", answer);
+      assert.deepEqual(answer.keptVersions.files.map(({ path: file, count }) => [file, count]).sort(), [["notes/harbour.json", 6], ["research/almanac.json", 6]]);
+      assert.deepEqual(why(answer), { last: 20, history: 13 });
+    }
+    assert.deepEqual([(await at.kept(unit, HISTORIES[0])).length, (await at.kept(unit, HISTORIES[1])).length], [12, 11]);
+  });
+}
+
+test("a research source's record stays whichever folder research/ or research/sources/ is a link to", async (t) => {
+  const at = await library(t);
+  for (const [link, to, file] of [["research/sources", "shared", "shared/a.json"], ["research", "about", "about/sources/a.json"]]) {
+    await rm(path.join(at.dirOf(FILM), "research"), { recursive: true, force: true });
+    await at.write(FILM, file, "1", "2", "3");
+    await mkdir(path.dirname(path.join(at.dirOf(FILM), link)), { recursive: true });
+    await symlink(path.join(at.dirOf(FILM), to), path.join(at.dirOf(FILM), link));
+    const freed = await at.free(FILM);
+    assert.deepEqual([freed.keptVersions.files.filter((one) => one.path === file), why(freed).history], [[], 1], link);
+    await rm(path.join(at.dirOf(FILM), ".revisions"), { recursive: true });
+  }
+});
