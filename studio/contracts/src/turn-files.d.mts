@@ -4,9 +4,6 @@
 import type { EpisodeRef } from "./journal.mjs";
 import type { FileHistory } from "./file-history.mjs";
 
-/** Where a unit's open turns are kept, in the unit's folder. */
-export declare const TURNS_DIR: string;
-
 export interface BaselineLimits {
   /** The largest file whose content is copied, in bytes. */
   fileBytes: number;
@@ -30,7 +27,7 @@ export interface Baseline {
 /** Take a unit's baseline, as the turn `id` starts; null when the unit is not in the library. */
 export declare function takeBaseline(root: string, unit: EpisodeRef, id: string, limits?: Partial<BaselineLimits>): Promise<Baseline | null>;
 
-/** End a turn: say, and keep, what differs. `left`: changes that could not be said, for which the baseline stays. Null when there is no such turn. */
+/** End a turn: say, and keep, what differs. `left`: changes that could not be said, for which the baseline stays. Null when there is no such turn, or its baseline is not whole (said to `warn`). */
 export declare function reconcileTurn(root: string, unit: EpisodeRef, id: string, options?: {
   warn?: (message: string) => void;
   /** How long to wait for a file another process is changing. */

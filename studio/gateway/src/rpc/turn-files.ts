@@ -39,6 +39,8 @@ interface Unit {
   open: string | null;
   /** The baseline of the turn begun. */
   ready: Promise<void>;
+  /** The turn whose baseline was last taken, until it is recorded: on disk it can be removed. */
+  taken: string | null;
   /** Everything asked for the unit so far: one thing at a time. */
   last: Promise<void>;
 }
@@ -57,7 +59,7 @@ export class TurnKeeper implements TurnFiles {
     unit.open = id;
     unit.ready = this.then(key, "the files of the unit could not be noted as a turn began: what the agent writes by itself in it is not recorded", async () => {
       await this.finish(ref);
-      await takeBaseline(this.options.root, ref, id, this.options.limits);
+      unit.taken = (await takeBaseline(this.options.root, ref, id, this.options.limits)) ? id : null;
     });
     return unit.ready;
   }
@@ -92,12 +94,15 @@ export class TurnKeeper implements TurnFiles {
   /** Records every turn whose baseline is on disk: called when none is begun, or before the one that is has taken its own. */
   private async finish(ref: UnitRef): Promise<void> {
     const { root, warn } = this.options;
-    for (const id of await openTurns(root, ref)) await reconcileTurn(root, ref, id, { warn });
+    const unit = this.of(unitKeyOf(ref));
+    const ids = new Set([...(unit.taken ? [unit.taken] : []), ...await openTurns(root, ref)]);
+    unit.taken = null;
+    for (const id of ids) await reconcileTurn(root, ref, id, { warn });
   }
 
   private of(key: string): Unit {
     let unit = this.units.get(key);
-    if (!unit) this.units.set(key, (unit = { open: null, ready: Promise.resolve(), last: Promise.resolve() }));
+    if (!unit) this.units.set(key, (unit = { open: null, ready: Promise.resolve(), taken: null, last: Promise.resolve() }));
     return unit;
   }
 

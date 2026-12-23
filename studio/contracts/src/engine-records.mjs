@@ -34,6 +34,10 @@
 //   locks           `<unit>/.locks/…`: the locks of the unit's stages and of
 //                   its spend ledger (runtime ports/file-lock.ts, budget.mjs):
 //                   one removed or written by another lets two writers in.
+//   turns           `<unit>/.cache/turns/…`: the baseline an agent's turn is told
+//                   from (turn-files.mjs, ADR-0090), there while it is open:
+//                   one changed would have the history say what was not there.
+//                   The rest of `.cache` is anyone's to remove.
 //   reference-snapshot
 //                   `<episode>/reviews/references/<id>/…`: a proposed
 //                   reference's frozen spec, timeline and proposal, made once
@@ -63,10 +67,15 @@ export const REVISIONS_DIR = ".revisions";
 /** The folder of a unit's lock files, and of the library's (file-locks.mjs). */
 export const LOCKS_DIR = ".locks";
 
+/** The folder of a unit's open turns (turn-files.mjs), in its cache. */
+export const TURNS_DIR = ".cache/turns";
+
 const names = (relative) => relative.split(/[\\/]/).filter(Boolean);
 
 /** `reviews/references`: a reference's snapshot is anything below it, the folder of one included. */
 const SNAPSHOT = names(REFERENCE_SNAPSHOT_DIR);
+
+const TURNS = names(TURNS_DIR);
 
 /** Each record by its last names; `*` is any one name, `*.json` any name so ending. */
 const BY_TAIL = [
@@ -108,6 +117,9 @@ export function engineRecordIn(parts, folds = false) {
   if (store >= 0) return { record: "revisions", owner: store };
   const locks = at.indexOf(LOCKS_DIR);
   if (locks >= 0) return { record: "locks", owner: locks };
+  for (let i = 0; i + TURNS.length <= at.length; i++) {
+    if (TURNS.every((name, j) => at[i + j] === name)) return { record: "turns", owner: i };
+  }
   for (let i = 0; i + SNAPSHOT.length < at.length; i++) {
     if (SNAPSHOT.every((name, j) => at[i + j] === name)) return { record: "reference-snapshot", owner: i };
   }

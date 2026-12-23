@@ -64,7 +64,7 @@ for (const [name, unit] of [["an episode", EPISODE], ["a film", FILM]]) {
     assert.deepEqual([said[0].data.previous, "notKept" in said[0].data], [null, false]);
     for (const line of [said[2], said[1]]) assert.equal((await undo(line)).outcome, "restored");
     assert.deepEqual([await text("script.md"), await text("prompts/shot.json")], ["one", "{}"]);
-    assert.deepEqual(await readdir(at(".cache/turns")), []);
+    await assert.rejects(readdir(at(".cache/turns")), { code: "ENOENT" });
   });
 }
 
@@ -200,7 +200,7 @@ test("a turn left by a crash is said once, whatever it had said before it stoppe
   assert.deepEqual(await openTurns(root, EPISODE), ["turn_1"]);
   await end();
   assert.deepEqual((await lines()).map(brief), [["written", "a.md"], ["written", "b.md"]]);
-  assert.deepEqual(await readdir(at(".cache/turns")), []);
+  await assert.rejects(readdir(at(".cache/turns")), { code: "ENOENT" });
   assert.equal(await end(), null);
 });
 
@@ -300,4 +300,58 @@ test("the copies are bounded, the smallest first, and a baseline of nothing in t
   assert.equal((await stat(path.join(taken.dir, "content", "1"))).size <= 30, true);
   await end();
   assert.equal(await takeBaseline(root, { ...EPISODE, episode: "nobody" }, "turn_1"), null);
+});
+
+for (const [how, spoil] of [
+  ["gone", (dir) => rm(dir, { recursive: true })],
+  ["without its list", (dir) => rm(path.join(dir, "files.jsonl"))],
+  ["with its list cut short", (dir) => writeFile(path.join(dir, "files.jsonl"), "")],
+  ["with its turn emptied", (dir) => writeFile(path.join(dir, "turn.json"), "")],
+]) {
+  test(`a baseline ${how} says nothing false, and loses nothing a person wrote`, async (t) => {
+    const { at, begin, dir, end, lines, person, put, text } = await library(t);
+    await put("a.md", "one");
+    await begin();
+    await writeFile(at("a.md"), "two");
+    await spoil(path.join(dir, ".cache", "turns", "turn_1"));
+    const mine = await writeFiles(person, [{ path: "a.md", content: Buffer.from("three") }, { path: "b.md", content: Buffer.from("new") }]);
+    assert.equal(mine.outcome, "written");
+    const warned = [];
+    assert.equal(await end("turn_1", { warn: (message) => warned.push(message) }), null);
+    assert.match(warned[0], /turn_1 is not recorded: the note of the unit's files/);
+    const said = await lines();
+    assert.deepEqual(said.map((line) => [line.data.origin, ...brief(line)]), [["human", "written", "a.md"], ["human", "written", "b.md"]]);
+    // What the person replaced is kept, by their own change.
+    assert.equal(await readFile(at(`.revisions/a.md/${said[0].data.previous}`), "utf-8"), "two");
+    assert.equal(await text("a.md"), "three");
+    await assert.rejects(readdir(at(".cache/turns")), { code: "ENOENT" });
+  });
+}
+
+test("a copy gone or cut short is not kept as what the file held, and the line says so", async (t) => {
+  const { at, begin, end, lines, put } = await library(t);
+  await put("a.md", "one");
+  await put("b.md", "longer");
+  const { dir } = await begin();
+  await writeFile(at("a.md"), "two");
+  await writeFile(at("b.md"), "two");
+  await rm(path.join(dir, "content", "1"));
+  await writeFile(path.join(dir, "content", "2"), "");
+  await end();
+  assert.deepEqual((await lines()).map((line) => [...brief(line), line.data.previous, line.data.notKept]), [["written", "a.md", null, true], ["written", "b.md", null, true]]);
+});
+
+test("the files' own functions refuse the baseline, and the cache that holds it, while a turn is open", async (t) => {
+  const { at, begin, end, person, put } = await library(t);
+  await put(".cache/remotion/a.png", "x");
+  await begin();
+  const content = Buffer.from("x");
+  for (const name of [".cache/turns/turn_1/turn.json", ".cache/turns/turn_2/turn.json"]) assert.equal((await writeFiles(person, [{ path: name, content }])).hit.record, "turns");
+  for (const name of [".cache/turns/turn_1/files.jsonl", ".cache/turns", ".cache"]) {
+    assert.equal((await deleteFile(person, { path: name, recursive: true })).outcome, "record");
+    assert.equal((await moveFile(person, { from: name, to: "elsewhere" })).outcome, "record");
+  }
+  await end();
+  assert.equal((await deleteFile(person, { path: ".cache", recursive: true })).outcome, "deleted");
+  await assert.rejects(stat(at(".cache")));
 });

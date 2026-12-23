@@ -22,6 +22,10 @@
 //   files.jsonl      one line a file: its path and its state
 //   content/<n>      the copies
 //   notes/<hash>.json  a file's state since, when a change noted it
+// The folder is an engine record: no file route changes it. The agent's own
+// shell can. So what is read back is checked, and nothing is said from a
+// baseline that is not whole; a copy that is not of the size it was made is not
+// kept as what a file held.
 // It is made under a hidden name and renamed once whole; it is removed once
 // every change is said. One left by a crash is reconciled at the next start.
 // ---------------------------------------------------------------------------
@@ -30,7 +34,7 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { CONTAINERS, episodePath } from "./layout.mjs";
-import { engineRecordIn } from "./engine-records.mjs";
+import { TURNS_DIR, engineRecordIn } from "./engine-records.mjs";
 import { FilesBusyError, withLibraryLocks } from "./file-locks.mjs";
 import { placeIn, realPathOf } from "./file-place.mjs";
 import { recordRevision, revisionOfFile } from "./file-revisions.mjs";
@@ -38,9 +42,6 @@ import { isWriteTemporary } from "./write-temporary.mjs";
 import { JOURNAL_RELATIVE_PATH } from "./journal.mjs";
 // Each uses the other's functions, and neither while it is being loaded.
 import { journalChange } from "./file-history.mjs";
-
-/** Where a unit's open turns are kept, in the unit's folder. */
-export const TURNS_DIR = path.join(".cache", "turns");
 
 /**
  * What of a baseline is bounded: the largest file copied, all the copies
@@ -296,8 +297,9 @@ export async function takeBaseline(root, unit, id, limits = {}) {
       }
     }
 
-    await fs.writeFile(path.join(making, "files.jsonl"), [...files].map(([at, state]) => `${JSON.stringify([at, state])}\n`).join(""));
-    await fs.writeFile(path.join(making, "turn.json"), JSON.stringify({ id, unit, startedAt: new Date().toISOString(), journals }));
+    const listed = [...files].map(([at, state]) => `${JSON.stringify([at, state])}\n`).join("");
+    await fs.writeFile(path.join(making, "files.jsonl"), listed);
+    await fs.writeFile(path.join(making, "turn.json"), JSON.stringify({ id, unit, startedAt: new Date().toISOString(), journals, files: sha256(listed) }));
     await fs.rename(making, path.join(turns, id));
     // Changed through file-history.mjs before the name was there for it to find.
     const turn = await OpenTurn.at(unitDir, id);
@@ -319,7 +321,11 @@ async function levelsOver(root, file) {
   return (place?.store ?? []).map(({ levelDir }) => levelDir).filter((dir) => dir !== file);
 }
 
-const nameOf = (at) => createHash("sha256").update(at).digest("hex").slice(0, 32);
+const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+const nameOf = (at) => sha256(at).slice(0, 32);
+
+/** The baseline is not whole: removed, or changed by another than this module. */
+class BaselineLost extends Error {}
 
 /** A turn's baseline on disk, and what was noted since. */
 class OpenTurn {
@@ -329,6 +335,7 @@ class OpenTurn {
     this.id = doc.id;
     this.unit = doc.unit;
     this.journals = doc.journals;
+    this.listed = doc.files;
     this.base = null;
     /** What each journal read says since the turn began, by the journal's folder. */
     this.read = new Map();
@@ -346,7 +353,8 @@ class OpenTurn {
 
   async files() {
     if (this.base) return this.base;
-    const text = await fs.readFile(path.join(this.dir, "files.jsonl"), "utf-8");
+    const text = await fs.readFile(path.join(this.dir, "files.jsonl"), "utf-8").catch(() => null);
+    if (text === null || sha256(text) !== this.listed) throw new BaselineLost("its list of the unit's files is gone, or was changed");
     return (this.base = new Map(text.split("\n").filter(Boolean).map((line) => JSON.parse(line))));
   }
 
@@ -356,6 +364,7 @@ class OpenTurn {
       const { state, notedAt } = JSON.parse(await fs.readFile(path.join(this.dir, "notes", `${nameOf(at)}.json`), "utf-8"));
       return { state, notedAt };
     } catch (error) {
+      if (error instanceof SyntaxError) throw new BaselineLost("what was noted in it was changed");
       if (error.code !== "ENOENT") throw error;
       return { state: (await this.files()).get(at) ?? null, notedAt: 0 };
     }
@@ -366,7 +375,12 @@ class OpenTurn {
     const noted = await fs.readdir(path.join(this.dir, "notes")).catch(() => []);
     const paths = new Set((await this.files()).keys());
     await each(noted.filter((name) => name.endsWith(".json")), async (name) => {
-      paths.add(JSON.parse(await fs.readFile(path.join(this.dir, "notes", name), "utf-8")).path);
+      const text = await fs.readFile(path.join(this.dir, "notes", name), "utf-8");
+      try {
+        paths.add(JSON.parse(text).path);
+      } catch {
+        throw new BaselineLost("what was noted in it was changed");
+      }
     });
     return paths;
   }
@@ -456,6 +470,7 @@ async function settle(root, turn, at, held, warn) {
   const place = await placeOf(root, turn, at);
   const revision = isFile(now) ? await revisionOfFile(file) : null;
   const copyOf = (state) => (state?.copy === undefined ? null : path.join(turn.dir, "content", state.copy));
+  if (copyOf(prior) && (await fs.lstat(copyOf(prior)).catch(() => null))?.size !== prior.size) prior = { ...prior, copy: undefined };
   if (copyOf(prior)) prior = { ...prior, revision: await revisionOfFile(copyOf(prior)) };
 
   // Changed since by who says it in a journal and noted nothing here: the agent's work begins after it.
@@ -526,12 +541,34 @@ const message = (error) => (error instanceof Error ? error.message : String(erro
  * last noted, keep what it held, and remove the baseline. `left` counts the
  * changes that could not be said (a file another process holds, a full
  * disk): the baseline then stays, and the turn can be ended again. Null when
- * there is no such turn.
+ * there is no such turn, or its baseline is not whole: then nothing is said
+ * of it, but to `warn`, and what is left of it is removed.
  */
-export async function reconcileTurn(root, unit, id, { warn, waitMs } = {}) {
+export async function reconcileTurn(root, unit, id, options = {}) {
   const unitDir = await unitFolder(root, unit);
-  const turn = unitDir && await OpenTurn.at(unitDir, id);
-  if (!turn) return null;
+  if (!unitDir) return null;
+  try {
+    const turn = await OpenTurn.at(unitDir, id);
+    if (!turn) throw new BaselineLost("it is gone, or cannot be read");
+    // Before anything is said from it.
+    await turn.known();
+    return await reconcile(root, turn, options);
+  } catch (error) {
+    if (!(error instanceof BaselineLost)) throw error;
+    options.warn?.(`what the agent wrote in the turn ${id} is not recorded: the note of the unit's files taken when it began is not whole: ${error.message}`);
+    await closed(path.join(unitDir, TURNS_DIR, id));
+    return null;
+  }
+}
+
+/** Remove a turn's baseline, and the folder of the turns with the last: with none open, `.cache` is anyone's to remove. */
+async function closed(dir) {
+  await fs.rm(dir, { recursive: true, force: true });
+  await fs.rmdir(path.dirname(dir)).catch(() => undefined);
+}
+
+async function reconcile(root, turn, { warn, waitMs }) {
+  const { id, unitDir } = turn;
   const changed = [];
   const now = await pathsAt(turn, unitDir);
   await each([...now], async ([at, state]) => {
@@ -554,7 +591,7 @@ export async function reconcileTurn(root, unit, id, { warn, waitMs } = {}) {
       try {
         if (!(to === undefined ? await settle(root, turn, at, held, warn) : await settleMove(root, turn, at, to, held, warn))) left += 1;
       } catch (error) {
-        if (error instanceof FilesBusyError) throw error;
+        if (error instanceof FilesBusyError || error instanceof BaselineLost) throw error;
         left += 1;
         warn?.(`what the agent did to ${at} in the turn ${id} was not recorded: ${message(error)}`);
       }
@@ -580,7 +617,7 @@ export async function reconcileTurn(root, unit, id, { warn, waitMs } = {}) {
       }
     }
   }
-  if (left === 0) await fs.rm(turn.dir, { recursive: true, force: true });
+  if (left === 0) await closed(turn.dir);
   return { changed: work.length, left };
 }
 

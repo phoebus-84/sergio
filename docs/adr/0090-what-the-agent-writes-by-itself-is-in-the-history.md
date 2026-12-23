@@ -58,6 +58,17 @@ files, and asks nothing of the harness.**
 - **A crash loses nothing noted.** The baseline is in the unit's `.cache/turns/<turn>/`. A
   gateway that starts, and a turn that starts, first end the turns left there, then remove
   them. A change whose line was written before the crash is not said again.
+- **The baseline is an engine record** (`turns`, `engine-records.mjs`): the file routes and
+  the history function refuse to write, move or delete anything in a unit's `.cache/turns/`,
+  or the `.cache` that holds it, with any credential. The folder goes with the last turn, so
+  `.cache` can be cleaned when no turn is open. No listing shows it, the watcher says nothing
+  of a `.cache`, and the reconcile does not look in one.
+- **A baseline that is not whole says nothing.** The agent's shell can reach it all the same.
+  Its list of files is held to its hash: one gone or changed records nothing of the turn, and
+  the gateway's log says so. A copy that is gone, or not of its size, is not kept as what the
+  file held: the line says `notKept`. A person's change in that turn is made, kept and said as
+  ever, by the history function alone. A copy changed to another content of the same size, on
+  purpose, is not noticed.
 - **A rename is a delete and a create** when the content is kept: it is kept once, for the
   old path, whose undo puts the file back there; the new one stays. A file with **no copy**
   that is found at another path, the same file on disk, is a **`moved`** line: nothing was

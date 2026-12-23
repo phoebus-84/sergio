@@ -135,7 +135,8 @@ gateway calls both. `src/file-history.mjs` asks it, at each change, to tell the
 agent's work from the change; a writer that does not go through
 `file-history.mjs` does so around what it does for a person (`settleTurns`,
 `noteTurns`). 0.18.0 adds `notKept` on a `file-changed` event: a file was there
-and its content was not kept. The schema is closed, so a reader at an earlier
+and its content was not kept, and `turns` to `EngineRecord`: a unit's
+`.cache/turns/`, where the baseline is. The schema is closed, so a reader at an earlier
 version counts a line that says it as malformed.
 
 ## A signed address of a library file

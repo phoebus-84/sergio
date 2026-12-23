@@ -312,6 +312,47 @@ describe("a turn the gateway did not end", () => {
   });
 });
 
+describe("the note of a unit's files, while the agent's turn is open", () => {
+  it("is refused to every route that changes files, whoever asks, listed by none, and said by no event", async () => {
+    const root = library();
+    const agent = claude();
+    agent.hold(true);
+    agent.work([["write", join(root, ...EPISODE.dir, "script.md"), "one"]]);
+    writeFileSync(join(root, ...EPISODE.dir, ".uiignore"), "!.cache/\n");
+    const running = await gatewayOver(root, agent);
+    const events: string[] = [];
+    running.gateway.events.bus.subscribe({ send: (event) => events.push(JSON.stringify(event)), close: () => {}, isAlive: () => true });
+    await running.message(EPISODE);
+    await waitFor(() => agent.held(), "a held turn");
+    const [turn] = open(root, EPISODE);
+    const note = `.cache/turns/${turn}/files.jsonl`;
+    const before = readFileSync(join(root, ...EPISODE.dir, note), "utf-8");
+    const files = `${running.route(EPISODE)}/files`;
+    for (const credential of [undefined, running.token]) {
+      for (const [method, path, body] of [
+        ["PUT", files, { path: note, content: "" }],
+        ["PUT", `${running.route(EPISODE)}/file/${note}`, { content: "" }],
+        ["POST", files, { path: ".cache/turns/turn_x/turn.json", content: "{}" }],
+        ["DELETE", `${files}?path=${encodeURIComponent(note)}`, undefined],
+        ["DELETE", `${files}?path=.cache&recursive=true`, undefined],
+        ["POST", `${running.route(EPISODE)}/move`, { from: note, to: "taken.jsonl" }],
+      ] as const) {
+        const answer = await running.ask(method, path, body, credential);
+        expect([answer.status, answer.body.error, answer.body.details?.record], `${method} ${path}`).toEqual([403, "ENGINE_RECORD", "turns"]);
+      }
+    }
+    expect(readFileSync(join(root, ...EPISODE.dir, note), "utf-8")).toBe(before);
+    const listing = await running.ask("GET", `${files}?recursive=true`);
+    expect(listing.status).toBe(200);
+    expect(JSON.stringify(listing.body)).toContain("script.md");
+    expect(JSON.stringify(listing.body)).not.toContain("turns");
+    agent.release();
+    await recorded(root, EPISODE, 1);
+    await waitFor(() => events.some((event) => event.includes('"file-changed"') && event.includes("script.md")), "the watcher's word of the script");
+    expect(events.filter((event) => event.includes(".cache"))).toEqual([]);
+  });
+});
+
 describe("what a person changes through the gateway's other routes, in a turn", () => {
   it("is not said to be the agent's, whose own changes of the same files are", async () => {
     const root = library();
