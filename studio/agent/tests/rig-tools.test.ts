@@ -12,7 +12,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HYPER3D_RIG, MESHY_RIG, hyper3dRigging, meshyRigging } from "@av/fal-media";
@@ -295,7 +295,19 @@ describe("pva_rig_model", () => {
       from: { kind: "film", title: "A made-up film" }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human",
     }));
     await rig({ modelPath: "assets/models/figure-quad.fbx", imagePath: "assets/images/figure.png", skeleton: "custom", skeletonDescription: "a round body" });
-    expect(provenance()).toMatchObject({ imagePath: "assets/images/figure.png", imageReference: { id: "figure", use: "reference-only" } });
+    expect(provenance()).toMatchObject({ imagePath: "assets/images/figure.png", imageReference: { id: "figure", use: "reference-only", at: { level: "episode" } } });
+
+    // Its series' one, by its id: read from there, and no copy made.
+    renameSync(join(dir, "references"), join(root, CHANNEL, "series", SERIES, "references"));
+    await rig({ rigId: "by-id", modelPath: "assets/models/figure-quad.fbx", imageReferenceId: "figure" });
+    expect(uploads.at(-1)).toMatchObject({ name: "image.png", type: "image/png" });
+    expect(provenance("by-id")).toMatchObject({ imageReference: { id: "figure", use: "reference-only", at: { level: "series", series: SERIES }, byId: true, path: "references/figure.png" } });
+    expect(existsSync(join(dir, "references"))).toBe(false);
+    const paid = journal().length;
+    await expect(rig({ rigId: "none", imageReferenceId: "nobody" })).rejects.toThrow(/no reference picture nobody/);
+    await expect(rig({ rigId: "none", imageReferenceId: "figure", imagePath: "assets/images/figure.png" })).rejects.toThrow(/not both/);
+    await expect(rig({ rigId: "none", engine: "meshy", imageReferenceId: "figure" })).rejects.toThrow(/for engine hyper3d/);
+    expect(journal()).toHaveLength(paid);
   });
 
   it("with Meshy, keeps the walk and the run that come with the rig, each read", async () => {

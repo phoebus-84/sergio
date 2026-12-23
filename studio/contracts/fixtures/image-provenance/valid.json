@@ -121,7 +121,13 @@
         "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "reference": {
           "id": "night-ferry-1975",
-          "use": "reference-only"
+          "use": "reference-only",
+          "at": {
+            "level": "series",
+            "channel": "lessons",
+            "series": "physics"
+          },
+          "byId": true
         }
       }
     ],
@@ -148,7 +154,10 @@
     "again": {
       "provider": "openai-codex",
       "model": "gpt-6.1-sol",
-      "prompt": "a lighthouse at dusk"
+      "prompt": "a lighthouse at dusk",
+      "referenceIds": [
+        "night-ferry-1975"
+      ]
     }
   }
 ]

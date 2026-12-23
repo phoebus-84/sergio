@@ -182,7 +182,8 @@ What informs the work and does not end up in it, at any level, an episode's or a
 - `pva_search_reference_pictures`, `pva_save_reference_picture`, `pva_reference_pictures` — stills of
   films to look at. `reference-only` means never material: footage, cuts and timelines refuse it, and so does a
   model that would animate it, edit it or build from it. It may guide a picture's style or subject
-  (`referenceImagePaths`), and the picture's record says which it was. Of the person's own file, ask them which it is; never set `free` for them, and never copy,
+  (`referenceIds`, by the ids `pva_reference_pictures` lists, whichever level has them: make no
+  copy), and the picture's record says which it was. Of the person's own file, ask them which it is; never set `free` for them, and never copy,
   crop or re-encode a reference to get past a refusal.
 
 A request for a film, a short, a trailer, a music video, a documentary — one work,

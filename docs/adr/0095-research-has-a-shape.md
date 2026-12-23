@@ -63,13 +63,21 @@ in one sentence that says what the picture is:
 
 **As guidance alone, for a style or a subject, it is allowed, for now**, by the owner's
 decision of 23 December. The two sides are told apart by the use the tool's role gives the
-picture: `reference` is guidance, any other is content. Today that is `referenceImagePaths` of
-the picture tools and `imagePath` of the rig tool. What is made so says in its record which
-picture guided it, `{ id, use: "reference-only" }` beside the file and its hash
-(`references[].reference` of a picture's record, `imageReference` of a rig's), so that it can be
-found later. One whose record cannot be read guides nothing, since that could not be said.
+picture: `reference` is guidance, any other is content. Today guidance is `referenceImagePaths`
+and `referenceIds` of the picture tools, and `imagePath` or `imageReferenceId` of the rig tool.
 
-To take the decision back, `REFERENCE_AS_GUIDANCE` in `studio/agent/src/reference-door.ts`
+**A reference kept above a unit guides a picture in it by its id**, the nearest first, by the
+look-up the reads use: an episode names its series' and its channel's, a shot its scene's and
+its film's. No copy is made below. Only an id reaches up: a path that leaves the unit is refused
+as before. A nearer record that cannot be read is an error, never a farther one instead.
+
+What is made so says in its record which picture guided it and which level has it,
+`{ id, use, at }`, with `byId` when it was named so and its path is that level's
+(`references[].reference` of a picture's record, `imageReference` of a rig's), so that it can be
+found later. A `reference-only` picture whose record cannot be read guides nothing, since that
+could not be said.
+
+To take the decision back, `REFERENCE_AS_GUIDANCE` in `studio/agent/src/reference-guidance.ts`
 becomes `"refused"`: one line, with its test. What was guided already is then found by those
 records; nothing marks a cut that uses it.
 
@@ -137,5 +145,3 @@ model, not a guard. A gateway that should have neither names its own list.
   unit and have no journal, so what a record replaced is kept in `.revisions/` and can be put back
   by its level's file routes, while the History of the application says nothing of it. An episode's
   record, and one at any level of a film, has its line and its undo.
-- **An episode or a shot cannot name, as guidance, a still kept at a level above it**: a picture
-  tool reads files of its own unit. It is kept at the level that uses it.

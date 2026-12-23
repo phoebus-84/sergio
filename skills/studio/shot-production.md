@@ -134,7 +134,8 @@ Rules that hold whatever the source:
   (`pva_cut_frame` on that shot's cut writes one). A picture kept as
   `reference-only` (`pva_reference_pictures`) is refused as a frame to
   animate, a picture to edit or the source of a model. It may guide a still's
-  style or subject, in `referenceImagePaths`: say in the prompt what you take
+  style or subject, by its id in `referenceIds`, the scene's and the film's
+  too: say in the prompt what you take
   from it, its light or its framing, not its people or its scene.
 - **Still plus motion before video.** A still that is right, animated with
   a small move — by a video model, or by a `zoom` in the shot's cut — is

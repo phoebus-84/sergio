@@ -33,6 +33,8 @@ export declare function levelsUnder(root: string, ref: ResearchRef): ResearchLev
 
 export declare function researchSources(root: string, ref: ResearchRef): ResearchSources;
 export declare function researchReferences(root: string, ref: ResearchRef): ResearchReferences;
+/** The reference picture a level sees under an id, the nearest, with its file and the folder of the level that has it. Throws a RangeError when there is none, its record cannot be read, or its picture is not there. */
+export declare function referenceById(root: string, ref: ResearchRef, id: string): { at: Level; dir: string; file: string; reference: ReferencePicture };
 /** Every reference picture recorded in a project, at whatever level. */
 export declare function projectReferences(root: string, project: string): { at: Level; path: string; revision: string; reference: ReferencePicture }[];
 
@@ -48,8 +50,8 @@ export declare function describeReference(record: ReferencePicture): string;
 export interface ReferenceLook {
   /** Why a file is not to be used, in a sentence that names it; null when nothing says so, or it is not there. */
   refusal(file: string, named?: string): string | null;
-  /** Which reference-only picture a file is, for the record of what it guided; null when it is none, or its record cannot be read. */
-  reference(file: string): { id: string; use: "reference-only" } | null;
+  /** Which reference-only picture of the project a file is, and the level that has it, for the record of what it guided; null when it is none, or that cannot be said. */
+  reference(file: string): { id: string; use: "reference-only"; at: Level } | null;
 }
 export declare function referenceLook(root: string, project: string | undefined): ReferenceLook;
 /** The library and the channel or film a folder of work is in; null when it is in none. */

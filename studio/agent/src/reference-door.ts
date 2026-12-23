@@ -15,16 +15,8 @@ import { isAbsolute, join } from "node:path";
 import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import { referenceLook, researchLevel } from "@studio/contracts/src/research.mjs";
+import { GUIDANCE_REFUSED, REFERENCE_AS_GUIDANCE } from "./reference-guidance.js";
 import { TOOL_ROLES } from "./tool-roles.js";
-
-/**
- * THE OWNER'S RULE, "for now": a reference-only picture may be given to a
- * model as guidance alone, for a style or a subject (the use `reference` of a
- * role), and never as the content of what it makes. What is made so says in
- * its record which reference guided it. "refused" here takes the
- * decision back, and is the whole of that change.
- */
-export const REFERENCE_AS_GUIDANCE: "refused" | "allowed" = "allowed";
 
 /** The use a role gives a picture that is guidance; any other is the content: a frame, the picture to edit, the face, what a model or a place is made from. */
 const GUIDANCE = "reference";
@@ -81,7 +73,7 @@ export function refuseReferencesGiven(root: string, tool: string, params: Record
       // One whose record cannot be read guides nothing: what is made could not say which it was.
       if (!kept || (use === GUIDANCE && guidance === "allowed" && look.reference(file))) continue;
       throw new Error(use === GUIDANCE
-        ? `${param}: ${kept}. Whether one may guide a model's style or subject is the owner's rule: it is refused, or its record cannot be read. Say in the prompt what you take from it`
+        ? `${param}: ${kept}. ${GUIDANCE_REFUSED}`
         : `${param}: ${kept}. What a model makes from it would be it`);
     }
   }

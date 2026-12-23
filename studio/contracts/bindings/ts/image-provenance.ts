@@ -18,13 +18,24 @@ export interface PictureFile {
   sha256: Sha256;
 }
 
+export interface ReferenceLevel {
+  level: "channel" | "series" | "episode" | "film" | "scene" | "shot";
+  channel: string;
+  series?: string;
+  episode?: string;
+}
+
 export interface PictureSent {
   path: Path;
   sha256: Sha256;
-  /** Which reference picture it is, when it is one kept as a reference only and guided this one (ADR-0095). Absent for any other picture. */
+  /** Which reference picture it is (ADR-0095), when it was named by its id, or is one kept as reference-only. Absent for any other picture. */
   reference?: {
     id: string;
-    use: "reference-only";
+    use: "reference-only" | "free";
+    /** The level that has it. */
+    at: ReferenceLevel;
+    /** It was named by its id: `path` is then relative to `at`, not to the workspace. */
+    byId?: true;
   };
 }
 
@@ -45,6 +56,7 @@ export interface PictureAsk {
   aspectRatio?: string;
   seed?: number;
   referenceImagePaths?: Path[];
+  referenceIds?: string[];
   outputWidth?: number;
   outputHeight?: number;
 }

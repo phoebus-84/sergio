@@ -207,6 +207,29 @@ export function projectReferences(root, project) {
     .map(({ at, path, revision, record }) => ({ at, path, revision, reference: record }));
 }
 
+/**
+ * The reference picture a level sees under an id, the nearest: with its file,
+ * and the folder of the level that has it, to read the file by. Throws a
+ * RangeError when there is none, when its record cannot be read (one farther
+ * is never taken for it), or when its picture is not there.
+ */
+export function referenceById(root, ref, id) {
+  const from = researchLevel(root, ref).at;
+  const here = Object.values(from).slice(1).join("/");
+  for (const level of levelsSeen(root, ref)) {
+    const { found, problems } = recordsIn(level, REFERENCES_DIR, REFERENCE_SUFFIX, "ReferencePicture");
+    const one = found.find(({ record }) => record.id === id);
+    if (one) {
+      const file = join(level.dir, one.record.file.path);
+      if (!isFile(file)) throw new RangeError(`the picture of the reference ${id}, ${one.record.file.path} of the ${level.at.level}, is not there`);
+      return { at: level.at, dir: level.dir, file, reference: one.record };
+    }
+    const broken = problems.find(({ path }) => path === referenceRecordPath(id));
+    if (broken) throw new RangeError(`the record of the reference ${id}, of the ${level.at.level}, ${broken.message}`);
+  }
+  throw new RangeError(`there is no reference picture ${id} seen from ${here}: pva_reference_pictures lists them`);
+}
+
 // ── Citations ───────────────────────────────────────────────────────────────
 
 /** Texts that can cite: Markdown, plain text and screenplays, where a citation in a note (`[[@id]]`) is not printed. */
@@ -412,11 +435,16 @@ export function referenceLook(root, project) {
   let bySize = null;
   const folders = new Map();
   const files = new Map();
+  /** The level of each, by where its picture really is. */
+  const places = new Map();
   const load = () => {
     bySize = new Map();
-    for (const { reference } of project === undefined ? [] : projectReferences(root, project)) {
+    for (const { at, reference } of project === undefined ? [] : projectReferences(root, project)) {
       if (reference.use !== "reference-only") continue;
-      bySize.set(reference.file.bytes, [...(bySize.get(reference.file.bytes) ?? []), reference]);
+      bySize.set(reference.file.bytes, [...(bySize.get(reference.file.bytes) ?? []), { at, reference }]);
+      try {
+        places.set(realpathSync(join(researchLevel(root, at).dir, reference.file.path)), at);
+      } catch { /* its picture is gone */ }
     }
   };
   /** The records of a folder of references, wherever it is: a picture edited since, or of another project, is named there still. */
@@ -437,24 +465,27 @@ export function referenceLook(root, project) {
     }
     const { named, broken } = besideOf(dirname(real));
     const record = named.get(basename(real));
-    if (record?.use === "reference-only") return { what: describeReference(record), id: record.id };
+    if (record?.use === "reference-only") {
+      if (!bySize) load();
+      return { what: describeReference(record), id: record.id, at: places.get(real) };
+    }
     if (!record && broken.has(stemOf(basename(real)))) return { what: "a picture whose record cannot be read" };
     if (!bySize) load();
     const alike = bySize.get(size);
     if (!alike) return null;
     const hash = `sha256:${createHash("sha256").update(readFileSync(real)).digest("hex")}`;
-    const same = alike.find((one) => one.file.hash === hash);
-    return same ? { what: describeReference(same), id: same.id } : null;
+    const same = alike.find(({ reference }) => reference.file.hash === hash);
+    return same ? { what: describeReference(same.reference), id: same.reference.id, at: same.at } : null;
   };
   const found = (file) => {
     if (!files.has(file)) files.set(file, look(file));
     return files.get(file);
   };
   return {
-    /** Which reference-only picture a file is, for a record of what it guided; null when it is none, or its record cannot be read. */
+    /** Which reference-only picture of the project a file is, and the level that has it, for a record of what it guided; null when it is none, or that cannot be said. */
     reference(file) {
       const one = found(file);
-      return one?.id ? { id: one.id, use: "reference-only" } : null;
+      return one?.at ? { id: one.id, use: "reference-only", at: one.at } : null;
     },
     /** Why a file is not to be used, in a sentence that names it `named`; null when nothing says so. */
     refusal(file, named = basename(file)) {

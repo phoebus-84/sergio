@@ -5,7 +5,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { tmpdir } from "node:os";
 import {
-  citationsRead, levelsSeen, levelsUnder, projectOf, readCitations, referenceLook, referenceRecordPath, researchIdFrom, researchReferences,
+  citationsRead, levelsSeen, levelsUnder, projectOf, readCitations, referenceById, referenceLook, referenceRecordPath, researchIdFrom, researchReferences,
   researchSources, sourceRecordPath, validateResearch, isResearchId,
 } from "../src/research.mjs";
 import { inventory } from "../src/source-pins.mjs";
@@ -82,6 +82,13 @@ test("a record that does not hold is said, with why, and is no source", (t) => {
   assert.deepEqual(problems.map((p) => p.message.replace(/:.*/, "")), ["cannot be read", "is not a ResearchSource", "says its id is other"]);
 });
 
+test("the level a picture's record names is the one research has", () => {
+  const defs = (name) => JSON.parse(fs.readFileSync(new URL(`../schemas/v1alpha1/${name}.schema.json`, import.meta.url), "utf-8")).$defs;
+  const { description: _a, ...research } = defs("research").Level;
+  const { description: _b, ...picture } = defs("image-provenance").ReferenceLevel;
+  assert.deepEqual(picture, research);
+});
+
 test("an id is made from words, and is one a text can cite", () => {
   assert.equal(researchIdFrom("L'été à Marseille", 1937), "l-ete-a-marseille-1937");
   assert.equal(researchIdFrom("海"), "source");
@@ -151,7 +158,7 @@ test("a reference-only picture is found by its record, and by its bytes anywhere
   const copy = put(at.film, "assets/images/x.jpg", still);
   const look = referenceLook(at.root, "tide");
   assert.match(look.refusal(path.join(at.shot, "references/ferry.jpg")), /^ferry\.jpg is kept as a reference only: it is a frame of «A made-up film» \(D\. Rector, 1975\)/);
-  assert.deepEqual([copy, path.join(at.film, "references/mine.jpg")].map((file) => look.reference(file)), [{ id: "ferry", use: "reference-only" }, null]);
+  assert.deepEqual([copy, path.join(at.film, "references/mine.jpg")].map((file) => look.reference(file)), [{ id: "ferry", use: "reference-only", at: { level: "shot", ...SHOT } }, null]);
   assert.match(look.refusal(copy, "assets/images/x.jpg"), /^assets\/images\/x\.jpg is kept as a reference only/);
   for (const file of ["references/mine.jpg", "references/loose.jpg", "film.yaml", "not-there.jpg"]) assert.equal(look.refusal(path.join(at.film, file)), null, file);
 
@@ -165,6 +172,22 @@ test("a reference-only picture is found by its record, and by its bytes anywhere
   // A record that cannot be read lets nothing through.
   put(at.shot, referenceRecordPath("ferry"), "{");
   assert.match(referenceLook(at.root, "tide").refusal(path.join(at.shot, "references/ferry.jpg")), /record cannot be read/);
+});
+
+test("a reference is named by its id from below, the nearest first; one that cannot be read is no other's", (t) => {
+  const at = library(t);
+  for (const [ref, own, middle, top] of [[EPISODE, at.episode, at.series, at.channel], [SHOT, at.shot, at.scene, at.film]]) {
+    for (const [dir, id] of [[top, "far"], [top, "ferry"], [middle, "ferry"]]) {
+      put(dir, `references/${id}.jpg`, `${id} of ${dir}`);
+      put(dir, referenceRecordPath(id), reference(id, Buffer.from(`${id} of ${dir}`)));
+    }
+    assert.deepEqual([referenceById(at.root, ref, "ferry").dir, referenceById(at.root, ref, "far").dir], [middle, top]);
+    assert.throws(() => referenceById(at.root, ref, "none"), /no reference picture none seen from/);
+    put(own, referenceRecordPath("ferry"), "{");
+    assert.throws(() => referenceById(at.root, ref, "ferry"), /record of the reference ferry, of the (episode|shot), cannot be read/);
+    fs.rmSync(path.join(top, "references/far.jpg"));
+    assert.throws(() => referenceById(at.root, ref, "far"), /picture of the reference far.*is not there/);
+  }
 });
 
 test("the project's records are read once for a whole piece of work", (t) => {

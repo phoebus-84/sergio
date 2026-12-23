@@ -7,7 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
-import { REFERENCE_AS_GUIDANCE, picturesGiven, refuseReferencesGiven, refusingReferences } from "../src/reference-door.js";
+import { REFERENCE_AS_GUIDANCE, referenceGuide } from "../src/reference-guidance.js";
+import { picturesGiven, refuseReferencesGiven, refusingReferences } from "../src/reference-door.js";
 import { TOOL_ROLES } from "../src/tool-roles.js";
 
 let root: string;
@@ -69,6 +70,12 @@ describe("a reference-only picture", () => {
       expect(() => refuseReferencesGiven(root, tool, call(tool, param, "assets/copy.png", unit))).not.toThrow();
       expect(() => refuseReferencesGiven(root, tool, call(tool, param, "assets/copy.png", unit), "refused")).toThrow(/copy\.png is kept as a reference only.*the owner's rule/);
     }
+  });
+
+  it("named by its id is held by the same line", async () => {
+    const workspace = { kind: "episode", dir: "", label: "", ...EPISODE } as const;
+    expect((await referenceGuide(root, workspace, "ferry")).reference).toEqual({ id: "ferry", use: "reference-only", at: { level: "channel", channel: "lessons" }, byId: true });
+    await expect(referenceGuide(root, workspace, "ferry", "refused")).rejects.toThrow(/the reference ferry is reference-only.*the owner's rule/);
   });
 
   it("guides nothing when its record cannot be read: what is made could not say which it was", () => {
