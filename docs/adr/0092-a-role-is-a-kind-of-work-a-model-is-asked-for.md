@@ -48,7 +48,9 @@ pipeline asks for them.
 
 **Each tool that asks a model says for which role, beside itself**, once for each
 time it does (`ToolRoles`; an integration's tool in its description, as
-`modelRoles`). `studio/agent/src/tool-roles.ts` gathers them.
+`modelRoles`): the role, which of its parameters names each file it gives and for
+what use, and where the rest comes from when no parameter names it.
+`studio/agent/src/tool-roles.ts` gathers them.
 
 **Whether a model fits is computed** by one pure function, `satisfies(profile,
 role)` in `model-roles.mjs`, from the two declarations. No list of which model
@@ -56,7 +58,10 @@ does what is kept by hand. It answers yes, or no with the reasons:
 
 - What the work always gives, the model must take, for the same use. A picture
   nobody says the use of is not a first frame.
-- What the model cannot be called without, the work must always give.
+- What the model cannot be called without, the work must always give: one for each
+  input it needs, lists too.
+- A text, or a medium, that the model may do without and says no use of is not the
+  one the work is about: it may be what to avoid.
 - What the work must have, the model must make, and it may make more.
 
 **What a role may give is optional for the model too.** One that has no place for
@@ -96,6 +101,39 @@ music, nor, of the seven Qwen voices that learn or design one and of the two ins
 VoiceDesign checkpoints, which text is the recording's words and which describes
 the voice. A workflow may now say an input's `role`.
 
+### What a tool is held to
+
+- **The tools that ask a model are found**, not listed: a test reads the program
+  with the TypeScript compiler and follows what each tool's `execute` calls, down
+  to a paid or an included call, a POST by hand to anything but the gateway, or a
+  call into a package that runs models. Each one found says its roles, or is in
+  `ASK_WITHOUT_ROLE` with why. A model reached another way, as a program started
+  here or on a rented machine, is not seen.
+- **A file a tool takes is given in one of its modes.** A parameter that names a
+  file, by how it is called or by what is said of it, must be in a mode with a use
+  the role has, or be said to give the model nothing. So a new one fails.
+- **A mode that no file parameter tells apart is not derived**: one that a text, a
+  choice or a flag starts (`voiceDesign`, `loop`, `provider`), and what a ComfyUI
+  workflow is given, whose inputs are open. The tool's own word is all there is for
+  those, and a new one that says nothing passes.
+- **The model a tool uses today** is written in a table of the test, read from the
+  tool's function or constant where it has one. The test holds the table to the
+  modes, and the models to their roles.
+
+### What asks a model and has no role
+
+A role makes a medium a production uses. These do not:
+
+- `pva_verify_take`: the voice worker's Whisper writes down what a take says, to
+  compare it with its text. It is a check: its words go in the check's record and
+  nowhere else, and no profile declares the model. Transcribing a recording for its words would be a role.
+- `pva_index_media_meaning` and `pva_find_by_meaning`: SigLIP turns pictures and
+  words into numbers to search by. It makes no medium, and there is one model.
+
+The voice worker's own aligner has a role: `pva_align_take` asks for `words-timed`
+whoever answers. The aligner is no profile (ADR-0091), so that it fits is not
+computed.
+
 ## Risk
 
 **"Satisfies" is a filter, not a leave to use.** It compares types, and types are
@@ -118,6 +156,11 @@ it. Only a proven pairing, the third layer, lets a stage choose a model.
 - **A workflow of the operator's** fits a role only when it says what its files are
   for (`role` in its inputs); one that does not is listed, and fits less.
 
+- **Two schemas know few of the capabilities.** `capability-binding` and
+  `provider-job` list 8 names of the vocabulary's 21, so a binding of
+  `video.generate` or `model.generate` cannot be written in them. The binding is
+  the next step's, and so is this.
+
 ## Alternatives considered
 
 - **More capabilities instead of roles.** A capability is what a pipeline's stage
@@ -130,8 +173,8 @@ it. Only a proven pairing, the third layer, lets a stage choose a model.
 
 ## Consequences
 
-- A tool's mode that is new says its role, or a test fails; so does a role no tool
-  asks for.
+- A new tool that asks a model, a new file parameter of one, and a role no tool
+  asks for each fail a test until they are declared, as far as said above.
 - A workflow's file changed for two of the built-in ones: the file's hash in a new
   receipt differs, and the graph that is queued does not.
 - `ModelList` has a new required field, so a reader held to contracts 0.20.0
