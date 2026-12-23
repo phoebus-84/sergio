@@ -19,12 +19,14 @@ export const MEDIA_KINDS = Object.freeze([...schema.$defs.MediaKind.enum]);
 export const INPUT_ROLES = Object.freeze([...schema.$defs.InputRole.enum]);
 
 /** Every definition a document can be held to. */
-export const MODEL_DEFINITIONS = Object.freeze(["ModelProfile", "ModelList", "ModelQuery", "ModelRole"]);
+export const MODEL_DEFINITIONS = Object.freeze(["ModelProfile", "ModelList", "ModelQuery", "ModelRole", "ModelBinding", "ModelRefusal", "ModelChoice"]);
+
+/** Lets a validator of another contract refer to a model's: its binding, kept beside what was made. */
+export const addModelSchemas = (ajv) => ajv.addSchema(vocabulary).addSchema(schema);
 
 const ajv = new Ajv2020({ allErrors: true, strict: true, ownProperties: true });
 addFormats(ajv);
-ajv.addSchema(vocabulary);
-ajv.addSchema(schema);
+addModelSchemas(ajv);
 
 /** `/models/0/id` as `$.models[0].id`. */
 const pathOf = (pointer) => `$${pointer
@@ -67,8 +69,8 @@ export function validateModelProfile(definition, doc) {
   if (definition === "ModelQuery") {
     return doc.role === undefined || modelRole(doc.role) ? [] : [{ code: "no-role", path: "$.role", message: `"${doc.role}" is not a kind of work a tool asks for` }];
   }
-  if (definition === "ModelRole") return [];
   if (definition === "ModelProfile") return disagreements(doc, "$");
+  if (definition !== "ModelList") return [];
   const ids = doc.models.map((model) => model.id);
   const roles = new Set(doc.roles.map((role) => role.id));
   return doc.models.flatMap((model, i) => [

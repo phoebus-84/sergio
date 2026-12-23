@@ -1,0 +1,126 @@
+// ---------------------------------------------------------------------------
+// Which model does a piece of work, and why it (ADR-0096)
+// ---------------------------------------------------------------------------
+// The one place a model is chosen. A tool asks for a kind of work (a role,
+// ADR-0092) and gives what was said, wherever it was; the first of these that
+// says a model is taken:
+//
+//   call      the call names it
+//   tool      the tool is that model's
+//   unit      the unit's pipeline.yaml, or that of what it belongs to
+//   pipeline  the unit's pipeline
+//   default   the studio's own for that kind of work
+//
+// What was chosen and cannot be taken is refused, with why and with what
+// would do: the next is never taken in its place. It reads no file and asks
+// nobody: who calls it gives the models, and what is known of this machine.
+// ---------------------------------------------------------------------------
+
+import { MODEL_ROLES, modelRole, satisfies } from "./model-roles.mjs";
+
+export const MODEL_RULES = Object.freeze(["call", "tool", "unit", "pipeline", "default"]);
+
+/**
+ * Who does work here with a model that they alone know: a unit or a default
+ * names the worker, and what was made says the model when the worker does.
+ */
+export const WORKERS = Object.freeze([
+  Object.freeze({
+    id: "local:worker",
+    provider: "local",
+    roles: Object.freeze(["speech-from-text", "speech-like-a-transcribed-sample", "words-timed"]),
+    where: Object.freeze(["this-machine"]),
+    note: "the voice worker uses the model it holds, and has not said which",
+  }),
+]);
+
+const PLACE = { fal: "cloud", codex: "cloud", elevenlabs: "cloud", atlas: "cloud", comfyui: "own-server", local: "this-machine" };
+const MODEL_ID = new RegExp(`^(${Object.keys(PLACE).join("|")}):\\S+$`);
+const providerOf = (id) => id.slice(0, id.indexOf(":"));
+
+/** The ids of what would do a kind of work, but for one: `runs` and `here` as chooseModel's. */
+export function wouldDo({ role, models, runs = () => null, here = () => null, but }) {
+  const work = modelRole(role);
+  return [
+    ...models.filter((m) => m.id !== but && satisfies(m, work).satisfied && !runs(m) && !here(m)),
+    ...WORKERS.filter((w) => w.id !== but && w.roles.includes(role) && !runs(w) && !here(w)),
+  ].map((m) => m.id);
+}
+
+/**
+ * The model for a kind of work: `{ binding, profile }`, or `{ refused }`.
+ *
+ * - `choices`: what was said, `{ rule, model, from }` each. The first of the
+ *   first rule there is counts, so what is nearest is given first.
+ *   `undeclared` on one says why a model nobody declares may be asked all the
+ *   same, and `asItIs` that one whose types do not fit may: both are for what
+ *   a call could always do, and the binding says it.
+ * - `models`: the profiles there are; `unusable`: declarations with an error.
+ * - `runs(model)`: why the tool that asks cannot use it, or null.
+ * - `here(model)`: why it cannot be used on this machine, or null.
+ */
+export function chooseModel({ role, choices, models, unusable = [], runs = () => null, here = () => null }) {
+  const work = modelRole(role);
+  if (!work) throw new Error(`there is no kind of work "${role}": it is one of ${MODEL_ROLES.map(({ id }) => id).join(", ")}`);
+  const choice = MODEL_RULES.flatMap((rule) => choices.filter((c) => c.rule === rule))[0];
+  const refuse = (code, why) => {
+    const others = wouldDo({ role, models, runs, here, but: choice?.model });
+    return {
+      refused: {
+        code,
+        reason: `${why}. ${others.length > 0 ? `These would do: ${others.join(", ")}` : "No other that is here would do"}`,
+        ...(choice ? { rule: choice.rule, ...(choice.from ? { from: choice.from } : {}), model: choice.model } : {}),
+      },
+    };
+  };
+  if (!choice) return refuse("none", `no model is chosen for ${role}`);
+  const { rule, model: id, from } = choice;
+  const says = `${from ?? { call: "the call", tool: "the tool", unit: "the unit", pipeline: "the pipeline", default: "the studio's default" }[rule]} says ${id} for ${role}`;
+  const bind = (more) => ({ role, rule, ...(from ? { from } : {}), provider: providerOf(id), ...more });
+
+  const worker = WORKERS.find((w) => w.id === id);
+  if (worker) {
+    if (!worker.roles.includes(role)) return refuse("does-not-fit", `${says}, and it does other work: ${worker.roles.join(", ")}`);
+    if (runs(worker)) return refuse("not-this-tool", `${says}, and ${runs(worker)}`);
+    if (here(worker)) return refuse("not-here", `${says}, and it cannot be used here: ${here(worker)}`);
+    return { binding: bind({ declared: false, note: worker.note, where: [...worker.where] }), profile: null };
+  }
+
+  const profile = models.find((m) => m.id === id);
+  if (!profile) {
+    const broken = unusable.find((m) => m.id === id);
+    if (broken) return refuse("not-found", `${says}, and it cannot be used: ${broken.problems.join("; ")}`);
+    if (!choice.undeclared) return refuse("not-found", `${says}, and there is no such model`);
+    return { binding: bind({ model: id, declared: false, note: choice.undeclared, where: [PLACE[providerOf(id)]] }), profile: null };
+  }
+  const { satisfied, reasons } = satisfies(profile, work);
+  if (!satisfied && !choice.asItIs) return refuse("does-not-fit", `${says}, and it does other work: ${reasons.join("; ")}`);
+  if (runs(profile)) return refuse("not-this-tool", `${says}, and ${runs(profile)}`);
+  if (here(profile)) return refuse("not-here", `${says}, and it cannot be used here: ${here(profile)}`);
+  return {
+    binding: bind({ model: id, declared: true, ...(satisfied ? {} : { note: `its types do not fit ${role}: ${reasons.join("; ")}` }), where: [...profile.where.places] }),
+    profile,
+  };
+}
+
+const brief = (value) => { const text = JSON.stringify(value) ?? String(value); return text.length > 60 ? `${text.slice(0, 57)}...` : text; };
+
+/**
+ * The models a unit's pipeline.yaml (or a pipeline) says, by role: its
+ * `models` key, read once for whoever reads such a file. What in it is not a
+ * kind of work, or not an id, is a problem of its role and not a choice. That
+ * the model is there and fits is chooseModel's to say.
+ */
+export function modelsIn(doc) {
+  const said = doc !== null && typeof doc === "object" && !Array.isArray(doc) ? doc.models : undefined;
+  if (said === undefined || said === null) return { models: {}, problems: [] };
+  if (typeof said !== "object" || Array.isArray(said)) return { models: {}, problems: [{ role: null, message: `models is a map from a kind of work to a model's id, not ${brief(said)}` }] };
+  const models = {};
+  const problems = [];
+  for (const [role, id] of Object.entries(said)) {
+    if (!modelRole(role)) problems.push({ role, message: `models: there is no kind of work "${role}": it is one of ${MODEL_ROLES.map((r) => r.id).join(", ")}` });
+    else if (typeof id !== "string" || !MODEL_ID.test(id)) problems.push({ role, message: `models.${role}: ${brief(id)} is not a model's id: it is written as pva_list_models gives it, <provider>:<model>` });
+    else models[role] = id;
+  }
+  return { models, problems };
+}

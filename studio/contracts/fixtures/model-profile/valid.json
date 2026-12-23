@@ -811,6 +811,12 @@
     },
     {
       "role": "clip-from-first-frame"
+    },
+    {
+      "channel": "a-film",
+      "series": "a-scene",
+      "episode": "a-shot",
+      "role": "clip-from-first-frame"
     }
   ],
   "ModelRole": [
@@ -856,6 +862,94 @@
           "kind": "splat"
         }
       ]
+    }
+  ],
+  "ModelBinding": [
+    {
+      "role": "still-from-prompt",
+      "rule": "unit",
+      "from": "a-channel/pipeline.yaml",
+      "provider": "fal",
+      "model": "fal:owner/a-model@v1",
+      "declared": true,
+      "where": [
+        "cloud"
+      ]
+    },
+    {
+      "role": "speech-from-text",
+      "rule": "default",
+      "provider": "local",
+      "declared": false,
+      "note": "the worker has not said which model it holds",
+      "where": [
+        "this-machine"
+      ]
+    }
+  ],
+  "ModelRefusal": [
+    {
+      "code": "not-found",
+      "reason": "there is no such model",
+      "rule": "unit",
+      "from": "a-channel/pipeline.yaml",
+      "model": "fal:owner/gone@v1"
+    },
+    {
+      "code": "none",
+      "reason": "no model is chosen"
+    }
+  ],
+  "ModelChoice": [
+    {
+      "role": "still-from-prompt",
+      "unit": {
+        "channel": "a-channel",
+        "series": "a-series",
+        "episode": "an-episode"
+      },
+      "binding": {
+        "role": "still-from-prompt",
+        "rule": "unit",
+        "from": "a-channel/pipeline.yaml",
+        "provider": "fal",
+        "model": "fal:owner/a-model@v1",
+        "declared": true,
+        "where": [
+          "cloud"
+        ]
+      },
+      "refused": null,
+      "usable": false,
+      "why": "its key is not set",
+      "wouldDo": [
+        {
+          "model": "comfyui:a-workflow",
+          "usable": null,
+          "why": "the server was not asked"
+        }
+      ],
+      "tools": [
+        {
+          "tool": "pva_generate_image",
+          "when": "from the prompt",
+          "uses": true,
+          "said": "it uses the model chosen"
+        }
+      ]
+    },
+    {
+      "role": "clip-from-prompt",
+      "unit": {
+        "channel": "a-film"
+      },
+      "binding": null,
+      "refused": {
+        "code": "none",
+        "reason": "no model is chosen"
+      },
+      "wouldDo": [],
+      "tools": []
     }
   ]
 }

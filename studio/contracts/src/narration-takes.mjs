@@ -19,6 +19,7 @@
 
 import Ajv2020 from "ajv/dist/2020.js";
 import schema from "../schemas/v1alpha1/narration-takes.schema.json" with { type: "json" };
+import { addModelSchemas } from "./model-profile.mjs";
 import { jsonPath } from "./edit-timeline.mjs";
 import { normalizeWord } from "./cues.mjs";
 
@@ -27,7 +28,7 @@ let compiled = null;
 function schemaValidator() {
   if (!compiled) {
     const ajv = new Ajv2020({ allErrors: true, strict: true });
-    ajv.addSchema(schema);
+    addModelSchemas(ajv).addSchema(schema);
     compiled = ajv.getSchema(`${schema.$id}#/$defs/NarrationTakes`);
   }
   return compiled;

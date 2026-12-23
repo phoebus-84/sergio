@@ -57,6 +57,7 @@
         "tool": { "type": "string", "pattern": "^pva_[a-z0-9_]+$", "description": "The tool that made it." },
         "provider": { "type": "string", "minLength": 1, "description": "As the tool's own provider input names it, so that it can be asked again: fal, openai-codex." },
         "model": { "type": "string", "minLength": 1, "description": "The model asked; for openai-codex the routing model, as the plan does not name the one that draws." },
+        "binding": { "$ref": "https://schemas.studio.video/v1alpha1/model-profile.schema.json#/$defs/ModelBinding", "description": "Which kind of work was asked for, the model chosen for it and by which rule (ADR-0096). Absent in a record made before there were bindings." },
         "prompt": { "type": "string", "minLength": 1, "description": "The prompt as sent." },
         "revisedPrompt": { "type": "string", "minLength": 1, "description": "What the provider says it drew instead, when it says." },
         "aspectRatio": { "type": "string", "pattern": "^[0-9]+:[0-9]+$", "description": "The shape asked of the provider. Absent when it takes none." },

@@ -189,7 +189,11 @@ capabilities, `music.generate` and `speech.isolate`. **What breaks for a client:
 closed, so a reader at 0.20.0 refuses the answer.
 
 **0.22.0** lets a `CapabilityBinding` and a `ProviderJob` name every capability of
-the vocabulary, by reference: they had a list of eight of their own.
+the vocabulary, by reference: they had a list of eight of their own. It adds how a
+model is chosen for a kind of work and the record of it
+([below](#how-a-model-is-chosen)): an optional `binding` in an `ImageProvenance`, in
+a take's `Voice` and in a `WordTiming`'s `Alignment`, `asks` on a pipeline's stage
+and `models` on a pipeline. A record made before has none and still holds.
 
 ## A signed address of a library file
 
@@ -386,6 +390,22 @@ not and what the model goes `without`; `rolesOf(profile)` is every role it fits.
 made, not that what comes back is good. `ModelRole` is held with
 `validateModelProfile`. In a `ModelList`, a role has `askedBy`, the tools that ask
 for it, and a model the `roles` it fits; no declaration has either.
+
+## How a model is chosen
+
+`src/model-choice.mjs` (ADR-0096, contracts 0.22.0) is the one place a model is
+chosen. `chooseModel` is given a role and what was said for it, and takes the first
+of `MODEL_RULES` that says one: the `call`, the `tool` when it is one model's, the
+`unit` or what it belongs to, its `pipeline`, the studio's `default`. It answers a
+`ModelBinding` (what was asked, the model, who runs it and where, by which rule and
+from where) or a `ModelRefusal`: what was chosen and cannot be taken is refused with
+why and with what would do, and **the next is never taken in its place**. It reads
+no file: who calls it gives the models, and what is known of the machine. A model no
+profile declares, and one only the voice worker knows (`WORKERS`), are bound with
+`declared: false` and a `note` that says why. `modelsIn(doc)` reads the `models` of a
+unit's `pipeline.yaml`, or of a pipeline, and says what in it is not a choice.
+`ModelChoice` is a window's one read of it all, in a `ModelList` asked with a unit
+and a role.
 
 ## A tool the operator runs
 
