@@ -406,6 +406,17 @@ leads, links followed, and answers the place to read or write. The agent's
 tools hold a unit's paths by it (`studio/agent/src/trust-guards.ts`), and
 `@studio/film` a film's.
 
+`src/unit-address.mjs` holds the names a unit is addressed by, before the
+layout makes a path of them: `guardUnitNames(root, { channel, series, episode,
+source })`, and `guardNamedUnits(root, params)` for parameters that may say
+`film`, `scene`, `shot`, `project` or `owner`. A name is one folder's name (no
+separator, no `..`, no leading `.` or `_` but for a film's `_`), not only a
+slug, and its folder is asked of the path guard: a link inside the library is
+followed, one out of it refused. It throws the layout's `UnitNameError`
+(`UNIT_NAME`, `UNIT_OUTSIDE`). The gateway asks it of every route's address, and
+the agent of every tool's parameters, each in one place; a route or a tool
+asks nothing.
+
 ## Series templates
 
 `src/series-templates.mjs` exports:
