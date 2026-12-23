@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { referenceRecordPath, sourceRecordPath, validateResearch } from "@studio/contracts/src/research.mjs";
+import { referenceRecordPath, researchReferences, sourceRecordPath, validateResearch } from "@studio/contracts/src/research.mjs";
 import { EventBus } from "../src/events/bus.js";
 import { registerEditorRoutes, registerChannelFileRoutes, registerSeriesFileRoutes } from "../src/routes/editor.js";
 import { registerWorkspaceFileRoutes } from "../src/routes/workspace-files.js";
@@ -139,7 +139,40 @@ describe("a reference's record is a person's to change, not the agent's", () => 
     }
   });
 
-  it("a level above, deleted or moved whole, takes the records in it: not by the agent", async () => {
+  it("the agent renames a scene or a shot, whose records go with it as they were; not out of the film, and does not delete one", async () => {
+    const files = Fastify();
+    files.decorateRequest("principal", "agent");
+    registerWorkspaceFileRoutes(files, { root, level: "channel", prefix: "/api/channels/:channel", bus: new EventBus() });
+    const move = async (from: string, to: string) => {
+      const answer = await files.inject({ method: "POST", url: "/api/channels/tide/move", headers: { "content-type": "application/json" }, payload: JSON.stringify({ from, to }) });
+      return [answer.statusCode, answer.json().error];
+    };
+    try {
+      put(`tide/scenes/010-shore/shots/010-sky/${referenceRecordPath("own")}`, reference("own"));
+      const scene = readFileSync(join(root, "tide/scenes/010-shore", referenceRecordPath("ferry")), "utf-8");
+      expect((await move("scenes/010-shore", "scenes/020-shore"))[0]).toBe(200);
+      expect((await move("scenes/020-shore/shots/010-sky", "scenes/020-shore/shots/030-sky"))[0]).toBe(200);
+      expect(readFileSync(join(root, "tide/scenes/020-shore", referenceRecordPath("ferry")), "utf-8")).toBe(scene);
+      expect(researchReferences(root, { channel: "tide", series: "020-shore", episode: "030-sky" }).references.map((one) => one.reference.id)).toEqual(["own", "ferry"]);
+      for (const [from, to] of [
+        ["scenes/020-shore", "notes/020-shore"], ["scenes/020-shore", "scenes/_old"], ["scenes/020-shore", "scenes/.old"], ["scenes", "old-scenes"], ["scenes/020-shore/shots/030-sky", "scenes/020-shore/030-sky"],
+        ["scenes/020-shore/references", "scenes/020-shore/shots/030-sky/kept"],
+      ]) expect(await move(from!, to!), `${from} to ${to}`).toEqual([403, "operator"]);
+      const gone = await files.inject({ method: "DELETE", url: "/api/channels/tide/files?path=scenes/020-shore&recursive=true" });
+      expect([gone.statusCode, gone.json().error]).toEqual([403, "operator"]);
+      // What a record deleted since said is kept in its level, and is no more the agent's to delete; renamed, it goes with it.
+      put("tide/scenes/030-cliff/scene.yaml", "title: Cliff\n");
+      put(`tide/scenes/030-cliff/.revisions/${referenceRecordPath("still")}/1`, reference("still"));
+      const kept = await files.inject({ method: "DELETE", url: "/api/channels/tide/files?path=scenes/030-cliff&recursive=true" });
+      expect([kept.statusCode, kept.json().error]).toEqual([403, "operator"]);
+      expect(await move("scenes/030-cliff", "notes/030-cliff")).toEqual([403, "operator"]);
+      expect((await move("scenes/030-cliff", "scenes/040-cliff"))[0]).toBe(200);
+    } finally {
+      await files.close();
+    }
+  });
+
+  it("a level above, deleted whole, takes the records in it: not by the agent", async () => {
     const files = Fastify();
     files.decorateRequest("principal", "agent");
     registerWorkspaceFileRoutes(files, { root, level: "channel", prefix: "/api/channels/:channel", bus: new EventBus() });

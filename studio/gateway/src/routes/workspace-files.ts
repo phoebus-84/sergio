@@ -602,7 +602,7 @@ export function registerWorkspaceFileRoutes(
     const result = await moveFile(historyOf(root, levelDir, unit, request), {
       from, to, namedFrom: body.from, namedTo: body.to,
       // What a held cut stands on is a person's (ADR-0073): moved from, or to.
-      allow: async () => refusedToAgent(root, request, (await changesOfTree(from, to))
+      allow: async () => refusedToAgent(root, request, (await changesOfTree(root, from, to))
         .map((change) => ({ ...change, named: path.relative(levelDir, change.absolute).split(path.sep).join("/") }))),
     });
     if (result.outcome === "missing") return fail(reply, 404, "NOT_FOUND", `No such path: ${body.from}`);
@@ -758,7 +758,7 @@ export function registerWorkspaceFileRoutes(
       path: target, named: relative, expected, recursive: query.recursive === "true",
       // What a held cut stands on is a person's (ADR-0073): the file, or any under the folder.
       allow: async ({ real }) => refusedToAgent(root, request, [
-        ...(await changesOfTree(target, null)), ...(real !== target ? await changesOfTree(real, null) : []),
+        ...(await changesOfTree(root, target, null)), ...(real !== target ? await changesOfTree(root, real, null) : []),
       ].map((change) => ({ ...change, named: path.relative(levelDir, change.absolute).split(path.sep).join("/") || relative }))),
     });
     switch (result.outcome) {
