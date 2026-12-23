@@ -249,3 +249,10 @@ describe("Mapillary beyond one item", () => {
     expect(w.hosts()).toEqual(["nominatim.openstreetmap.org", "graph.mapillary.com"]);
   });
 });
+
+describe("the client as it is made", () => {
+  it("connects only to public addresses", async () => {
+    const http = createHttp({ userAgent: "test", minIntervalMs: 0 });
+    for (const host of ["localhost", "127.0.0.1"]) await expect(http.json(`https://${host}/`)).rejects.toMatchObject({ name: "ArchiveError", ...refused });
+  });
+});

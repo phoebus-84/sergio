@@ -205,6 +205,15 @@
       },
       "docs": "docs/packages/media-index.md"
     },
+    "public-fetch": {
+      "path": "packages/public-fetch",
+      "kind": "node",
+      "standalone": true,
+      "summary": "A fetch for addresses that came from somebody else (a provider's answer, a redirect): over https, only to public addresses, only to the hosts named when they are, each redirect checked before it is asked, a key kept to its host, and an answer read up to a size.",
+      "capabilities": [],
+      "requires": {},
+      "docs": "docs/packages/public-fetch.md"
+    },
     "media-measure": {
       "path": "packages/media-measure",
       "kind": "node",
@@ -397,6 +406,7 @@
         "media-index",
         "reference-stills",
         "media-measure",
+        "public-fetch",
         "jobs",
         "face",
         "render-worker",
@@ -444,6 +454,7 @@
         "media-index",
         "reference-stills",
         "media-measure",
+        "public-fetch",
         "jobs",
         "face",
         "render-worker",
@@ -488,6 +499,7 @@
         "media-index",
         "reference-stills",
         "media-measure",
+        "public-fetch",
         "jobs",
         "face",
         "render-worker",
@@ -535,6 +547,7 @@
         "graphics",
         "infographics",
         "media-measure",
+        "public-fetch",
         "video-composer",
         "remotion-composer"
       ],

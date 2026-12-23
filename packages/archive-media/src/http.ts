@@ -5,13 +5,12 @@
 
 import { createHash } from "node:crypto";
 import { createWriteStream, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { isIP } from "node:net";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { checkAddress, fetchFrom, fetchPublic, guardedFetch, keysInHeaders, PublicFetchError } from "@av/public-fetch";
 import { ArchiveError } from "./errors.js";
-import { isPublicAddress, notPublic, publicFetch } from "./public-address.js";
 import type { Hosts, Http } from "./types.js";
 
 /** The address without what is asked in it, which may hold a key. */
@@ -19,7 +18,7 @@ const publicUrl = (url: string) => { const u = new URL(url); return `${u.origin}
 
 export interface HttpOptions {
   userAgent: string;
-  /** Default `publicFetch`, which connects only to public addresses. One given instead has to hold that itself (`createPublicFetch`). */
+  /** Default `guardedFetch` of @av/public-fetch, which connects only to public addresses. One given instead has to hold that itself. */
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   /** JSON answers are cached here for `cacheTtlMs`. None: no cache. */
@@ -43,40 +42,25 @@ const DAY = 24 * 3600 * 1000;
  * and an Internet Archive item of thousands of files, a few MB each.
  */
 export const MAX_ANSWER_BYTES = 32 * 1024 * 1024;
-const REDIRECT = new Set([301, 302, 303, 307, 308]);
-const MAX_HOPS = 5;
-
-/** The headers that say who asks and for what. Any other may be a key, whatever it is called. */
-const PLAIN_HEADERS = new Set(["accept", "accept-version", "aic-user-agent", "content-type", "referer", "user-agent"]);
+/** Headers a provider asks for that are no key. */
+const PLAIN_HEADERS = ["accept-version", "aic-user-agent"];
 const KEY_PARAMETER = /^(key|api_key|client_id|token|access_token)$/i;
-const plainOnly = (headers: Record<string, string>) => Object.fromEntries(Object.entries(headers).filter(([name]) => PLAIN_HEADERS.has(name.toLowerCase())));
 
 /** What a request must keep to itself: the key it is said to carry, those its address names, and every header that is not plain. */
 function keysOf(url: string, headers: Record<string, string> = {}, key?: string): string[] {
   return [
     ...(key ? [key] : []),
     ...[...new URL(url).searchParams].filter(([name]) => KEY_PARAMETER.test(name)).map(([, value]) => value),
-    ...Object.entries(headers).filter(([name]) => !PLAIN_HEADERS.has(name.toLowerCase())).map(([, value]) => value.replace(/^(Bearer|Client-ID|Key|Token)\s+/i, "")),
+    ...keysInHeaders(headers, PLAIN_HEADERS),
   ].filter(Boolean);
 }
-const written = (key: string): string[] => [key, encodeURIComponent(key)];
-
-/**
- * An address held to what may be asked: https, and one of the hosts. One
- * written as numbers that is not public is refused here too; a name is held
- * where it is connected to. What is refused is said by its host alone.
- */
-function mayAsk(address: string, hosts: Hosts): URL {
-  let url: URL;
-  try { url = new URL(address); } catch { throw new ArchiveError("host-refused", "what was to be asked is not an address"); }
-  const refuse = (why: string): never => { throw new ArchiveError("host-refused", `${url.hostname || url.protocol} ${why}${hosts === "any-public" ? "" : ": outside the provider's allowlist"}`); };
-  if (url.protocol !== "https:") refuse("is not asked over https");
-  if (url.username || url.password) refuse("comes with a name and a password in its address");
-  if (hosts !== "any-public" && (url.port || !hosts.some((host) => url.hostname === host || (host.startsWith(".") && url.hostname.endsWith(host))))) refuse("is not one of its hosts");
-  const literal = url.hostname.replace(/^\[|\]$/g, "");
-  if (isIP(literal) && !isPublicAddress(literal)) throw notPublic(literal);
-  return url;
+/** A refusal of @av/public-fetch, in this package's own words for one. */
+const own = (error: unknown): unknown => (error instanceof PublicFetchError ? new ArchiveError(error.code === "too-many-redirects" ? "http" : error.code, error.message) : error);
+/** Its first address held to its hosts, before anything is asked or read from the cache. */
+function mayAsk(url: string, hosts?: Hosts): void {
+  try { checkAddress(url, hosts === "any-public" ? undefined : hosts); } catch (error) { throw own(error); }
 }
+const written = (key: string): string[] => [key, encodeURIComponent(key)];
 
 export interface DownloadResult {
   sha256: string;
@@ -90,7 +74,7 @@ export interface ArchiveHttp extends Http {
 }
 
 export function createHttp(options: HttpOptions): ArchiveHttp {
-  const doFetch = options.fetch ?? publicFetch;
+  const doFetch = options.fetch ?? guardedFetch;
   const sleep = options.sleep ?? ((ms: number) => delay(ms, undefined, { signal: options.signal }));
   const now = options.now ?? Date.now;
   const minInterval = options.minIntervalMs ?? 250;
@@ -117,7 +101,9 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
    * read; `abort` stops it (a download aborts when bytes stop coming). None of
    * `keys` is sent to a host that is not `url`'s, in an address or a header.
    */
-  async function request(url: string, headers: Record<string, string> = {}, allowedHosts: Hosts = [new URL(url).hostname], method: "GET" | "POST" = "GET", body?: string, keys: string[] = []): Promise<{ response: Response; abort: () => void }> {
+  async function request(url: string, { headers = {}, allowedHosts = [new URL(url).hostname], method = "GET", body, keys = [], maxBytes }: {
+    headers?: Record<string, string>; allowedHosts?: Hosts; method?: "GET" | "POST"; body?: string; keys?: string[]; maxBytes: number;
+  }): Promise<{ response: Response; abort: () => void }> {
     for (let attempt = 0; ; attempt++) {
       options.signal?.throwIfAborted();
       await turn(url);
@@ -126,30 +112,13 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error(`no answer from ${new URL(url).host} within ${timeoutMs} ms`)), timeoutMs);
       try {
-        let target = mayAsk(url, allowedHosts);
-        let sent: { method: "GET" | "POST"; body?: string; headers: Record<string, string> } = { method, body, headers: { "User-Agent": options.userAgent, ...headers } };
-        for (let hops = 0; ; hops++) {
-          response = await doFetch(target.href, { ...sent, signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal, redirect: "manual" });
-          if (!REDIRECT.has(response.status)) break;
-          const location = response.headers.get("location");
-          await response.body?.cancel().catch(() => undefined);
-          if (!location || hops >= MAX_HOPS) throw new ArchiveError("http", `${target.host}: a redirect to nowhere, or more than ${MAX_HOPS}`);
-          const next = mayAsk(URL.canParse(location, target.href) ? new URL(location, target.href).href : location, allowedHosts);
-          if (next.host !== target.host) {
-            const carried = [target.href, next.href, sent.body ?? ""];
-            if (keys.flatMap(written).some((key) => carried.some((text) => text.includes(key)))) {
-              throw new ArchiveError("host-refused", `${next.hostname} is not the host the key is for, and ${target.hostname} sent the request on to it`);
-            }
-            sent = { ...sent, headers: plainOnly(sent.headers) };
-          }
-          target = next;
-          // As fetch does: a POST sent on by any but a 307 or a 308 is asked again as a GET.
-          if (sent.method === "POST" && response.status < 307) {
-            const { "Content-Type": _type, ...rest } = sent.headers;
-            sent = { method: "GET", headers: rest };
-          }
-        }
-      } catch (error) {
+        const asking = {
+          method, headers: { "User-Agent": options.userAgent, ...headers }, ...(body === undefined ? {} : { body }), keys, plainHeaders: PLAIN_HEADERS, maxBytes, fetch: doFetch,
+          signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
+        };
+        response = await (allowedHosts === "any-public" ? fetchPublic(url, asking) : fetchFrom(allowedHosts, url, asking));
+      } catch (failed) {
+        const error = own(failed);
         clearTimeout(timer);
         options.signal?.throwIfAborted();
         if (error instanceof ArchiveError) throw error;
@@ -191,9 +160,9 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       }
       const keys = keysOf(url, headers, key);
       const payload = body === undefined ? undefined : JSON.stringify(body);
-      const { response, abort } = await request(url, { Accept: "application/json", ...(payload ? { "Content-Type": "application/json" } : {}), ...headers }, allowedHosts, method, payload, keys);
+      const { response, abort } = await request(url, { headers: { Accept: "application/json", ...(payload ? { "Content-Type": "application/json" } : {}), ...headers }, allowedHosts, method, body: payload, keys, maxBytes });
       const timer = setTimeout(abort, timeoutMs);
-      const text = await textUpTo(response, maxBytes, url).finally(() => clearTimeout(timer));
+      const text = await response.text().catch((error: unknown) => { throw own(error); }).finally(() => clearTimeout(timer));
       let parsed: unknown;
       try {
         // Some APIs echo their request (including keys). Never persist or return those secrets as provenance.
@@ -215,17 +184,12 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       await turn(url);
       options.signal?.throwIfAborted();
       const response = await doFetch(url, { method, headers: { "User-Agent": options.userAgent, ...headers }, redirect: "error", signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs) })
-        .catch((error: unknown) => { throw error instanceof ArchiveError ? error : new ArchiveError("http", `Download accounting failed: ${new URL(url).host}`); });
+        .catch((error: unknown) => { throw error instanceof PublicFetchError ? own(error) : new ArchiveError("http", `Download accounting failed: ${new URL(url).host}`); });
       await response.body?.cancel().catch(() => undefined);
       if (!response.ok) throw new ArchiveError("http", `Download accounting failed: ${new URL(url).host} answered ${response.status}`);
     },
     async download(url, file, { headers, maxBytes = 2 * 1024 ** 3, allowedHosts } = {}) {
-      const { response, abort } = await request(url, headers, allowedHosts, "GET", undefined, keysOf(new URL(url).origin, headers));
-      const declared = Number(response.headers.get("content-length"));
-      if (Number.isFinite(declared) && declared > maxBytes) {
-        await response.body?.cancel().catch(() => undefined);
-        throw new ArchiveError("too-large", `${publicUrl(url)} is ${declared} bytes, more than ${maxBytes}`);
-      }
+      const { response, abort } = await request(url, { headers, allowedHosts, maxBytes });
       if (!response.body) throw new ArchiveError("bad-response", `${publicUrl(url)} sent no body`);
       mkdirSync(dirname(file), { recursive: true });
       const partial = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.part`;
@@ -242,14 +206,14 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
         clearTimeout(idle);
         idle = setTimeout(stall, timeoutMs);
         bytes += chunk.length;
-        if (bytes > maxBytes) throw new ArchiveError("too-large", `${publicUrl(url)} is more than ${maxBytes} bytes`);
         hash.update(chunk);
         return chunk;
       });
       try {
         await pipeline(counted, createWriteStream(partial));
         renameSync(partial, file);
-      } catch (error) {
+      } catch (failed) {
+        const error = own(failed);
         rmSync(partial, { force: true });
         if (error instanceof ArchiveError) throw error;
         throw new ArchiveError("http", `${new URL(url).host}: ${(error as Error).message}`);
@@ -259,28 +223,6 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       return { sha256: `sha256:${hash.digest("hex")}`, bytes, mime: (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase() };
     },
   };
-}
-
-/** A body as text, up to `maxBytes`: past them the rest is not read. */
-async function textUpTo(response: Response, maxBytes: number, url: string): Promise<string> {
-  const refused = () => new ArchiveError("too-large", `${publicUrl(url)} answered more than ${maxBytes} bytes`);
-  if (Number(response.headers.get("content-length")) > maxBytes) {
-    await response.body?.cancel().catch(() => undefined);
-    throw refused();
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  for (let bytes = 0; ;) {
-    const { done, value } = await reader.read();
-    if (done) return new TextDecoder().decode(Buffer.concat(chunks));
-    bytes += value.length;
-    if (bytes > maxBytes) {
-      await reader.cancel().catch(() => undefined);
-      throw refused();
-    }
-    chunks.push(value);
-  }
 }
 
 /** Retry-After in milliseconds: seconds, or an HTTP date. */

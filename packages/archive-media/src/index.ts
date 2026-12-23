@@ -6,7 +6,6 @@ export * from "./image-size.js";
 export * from "./media-sniff.js";
 export * from "./lottie.js";
 export { createHttp, MAX_ANSWER_BYTES, retryAfter, type ArchiveHttp, type DownloadResult, type HttpOptions } from "./http.js";
-export { createPublicFetch, isPublicAddress, NOT_PUBLIC, publicFetch, type PublicFetchOptions } from "./public-address.js";
 export * from "./archive.js";
 export { PROVIDERS } from "./providers/index.js";
 export * from "./mapillary-api.js";

@@ -6,7 +6,7 @@
 import { lookup as resolve } from "node:dns";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { Agent, buildConnector, fetch as undiciFetch } from "undici";
-import { ArchiveError } from "./errors.js";
+import { PublicFetchError } from "./errors.js";
 
 /**
  * What is not public, as `address/prefix`. Of IPv6 only 2000::/3 is given out
@@ -63,9 +63,9 @@ function refuser(refused: readonly string[]): (address: string) => boolean {
 /** Whether an IP address, as text, is one of the internet's. Anything that is not an IP address is not. */
 export const isPublicAddress = ((refused) => (address: string): boolean => !refused(address))(refuser(NOT_PUBLIC));
 
-export const notPublic = (host: string): ArchiveError => new ArchiveError("host-refused", `${host} is not at a public address: nothing is asked of it`);
+export const notPublic = (host: string): PublicFetchError => new PublicFetchError("host-refused", `${host} is not at a public address: nothing is asked of it`);
 
-export interface PublicFetchOptions {
+export interface GuardedFetchOptions {
   /** The ranges refused. Only a test, whose servers are on this machine, gives fewer than `NOT_PUBLIC`. */
   refused?: readonly string[];
   /** Tests: another resolver of names. */
@@ -74,11 +74,11 @@ export interface PublicFetchOptions {
 
 /**
  * A `fetch` that connects only to public addresses, by its own connections: no
- * proxy, no pool shared with the process. It rejects with the `ArchiveError`
- * itself (`host-refused`). It holds addresses alone: https and which hosts are
- * whoever asks's to hold, as `createHttp` does.
+ * proxy, no pool shared with the process. It rejects with the `PublicFetchError`
+ * itself (`host-refused`). It holds addresses alone: `fetchPublic` and
+ * `fetchFrom`, which ask by it, hold the rest.
  */
-export function createPublicFetch({ refused = NOT_PUBLIC, lookup = resolve }: PublicFetchOptions = {}): typeof fetch {
+export function createGuardedFetch({ refused = NOT_PUBLIC, lookup = resolve }: GuardedFetchOptions = {}): typeof fetch {
   const isRefused = refuser(refused);
   const guarded: LookupFunction = (hostname, options, callback) => {
     lookup(hostname, { ...options, all: true }, (error, addresses) => {
@@ -90,8 +90,7 @@ export function createPublicFetch({ refused = NOT_PUBLIC, lookup = resolve }: Pu
     });
   };
   const connect = buildConnector({ lookup: guarded } as buildConnector.BuildOptions);
-  // ccMixter echoes JSON in X-JSON; Node's default header limit rejects normal search pages.
-  // Bound the exception to 1 MiB and reuse a short-lived connection pool.
+  // Some APIs echo their answer in a header (ccMixter's X-JSON), past Node's limit: 1 MiB. Connections are kept a second.
   const dispatcher = new Agent({
     maxHeaderSize: 1024 * 1024, keepAliveTimeout: 1000, keepAliveMaxTimeout: 1000,
     // An address written as numbers is never looked up, so it is held here.
@@ -105,10 +104,10 @@ export function createPublicFetch({ refused = NOT_PUBLIC, lookup = resolve }: Pu
       });
     } catch (error) {
       // fetch says "fetch failed" of everything, and why in its cause.
-      throw (error as Error).cause instanceof ArchiveError ? (error as Error).cause : error;
+      throw (error as Error).cause instanceof PublicFetchError ? (error as Error).cause : error;
     }
   }) as unknown as typeof fetch;
 }
 
-/** The one a client uses when it is given none. */
-export const publicFetch: typeof fetch = createPublicFetch();
+/** The one `fetchPublic` and `fetchFrom` ask by. */
+export const guardedFetch: typeof fetch = createGuardedFetch();

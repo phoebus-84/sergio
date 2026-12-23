@@ -203,8 +203,8 @@ What the package asks goes only where its provider says.
 - **https**, and at most five redirects, each checked before it is asked.
 - **Public addresses:** a name is resolved, and the address connected to is the
   one that was checked. A private, loopback, link-local or otherwise reserved
-  one is refused. `publicFetch` is that `fetch`, for a client of your own. A
-  `fetch` given in the options replaces it, and the check with it.
+  one is refused. This is `@av/public-fetch`'s `guardedFetch`; a `fetch` given in
+  the options replaces it, and the check with it.
 - **Keys:** a provider's key is sent to its own host alone. On a redirect to
   another, headers that may be keys are dropped, and a request with the key in
   its address is refused.

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { lookup as resolve } from "node:dns";
-import { createHttp } from "../src/http.js";
-import { createPublicFetch, isPublicAddress, NOT_PUBLIC, publicFetch } from "../src/public-address.js";
+import { fetchFrom, fetchPublic } from "../src/index.js";
+import { createGuardedFetch, isPublicAddress, NOT_PUBLIC, guardedFetch } from "../src/public-address.js";
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -64,16 +64,17 @@ describe("a connection", () => {
   it("is not made to an address written as numbers, in any way of writing it", async () => {
     const { port } = await local();
     const literal = Object.entries(INSIDE).filter(([family]) => family !== "not an address").flatMap(([, all]) => all).filter((a) => !a.includes("%"));
-    for (const address of literal) await expect(publicFetch(`http://${address.includes(":") ? `[${address}]` : address}:${port}/`), address).rejects.toMatchObject(refusal);
-    for (const written of ["2130706433", "0x7f.1", "017700000001", "127.1", "0"]) await expect(publicFetch(`http://${written}:${port}/`), written).rejects.toMatchObject(refusal);
+    for (const address of literal) await expect(guardedFetch(`http://${address.includes(":") ? `[${address}]` : address}:${port}/`), address).rejects.toMatchObject(refusal);
+    for (const written of ["2130706433", "0x7f.1", "017700000001", "127.1", "0"]) await expect(guardedFetch(`http://${written}:${port}/`), written).rejects.toMatchObject(refusal);
   });
 
   it("is not made to a name of this machine, by the client as it is made", async () => {
     const seen = await local();
-    await expect(publicFetch(`http://localhost:${seen.port}/`)).rejects.toMatchObject(refusal);
-    const http = createHttp({ userAgent: "test", minIntervalMs: 0 });
+    await expect(guardedFetch(`http://localhost:${seen.port}/`)).rejects.toMatchObject(refusal);
     for (const host of ["localhost", "127.0.0.1", "[::1]", "169.254.169.254"]) {
-      await expect(http.json(`https://${host}/`), host).rejects.toMatchObject({ ...refusal, message: expect.stringContaining(host.replace(/[[\]]/g, "")) });
+      for (const asked of [fetchPublic(`https://${host}/`, { maxBytes: 1 }), fetchFrom([host], `https://${host}/`, { maxBytes: 1 })]) {
+        await expect(asked, host).rejects.toMatchObject({ ...refusal, message: expect.stringContaining(host.replace(/[[\]]/g, "")) });
+      }
     }
     expect(seen.connections).toBe(0);
   });
@@ -81,7 +82,7 @@ describe("a connection", () => {
   it("is not made to a name that resolves to an address that is not public, alone or among others", async () => {
     const seen = await local();
     const { lookup } = names({ "one.example": [["127.0.0.1"]], "mixed.example": [["1.1.1.1", "127.0.0.1"]], "six.example": [["::ffff:127.0.0.1"]], "none.example": [[]] });
-    const fetch = createPublicFetch({ lookup });
+    const fetch = createGuardedFetch({ lookup });
     for (const name of ["one", "mixed", "six", "none"]) {
       const error = await fetch(`http://${name}.example:${seen.port}/`).catch((e) => e);
       expect(error).toMatchObject(refusal);
@@ -94,7 +95,7 @@ describe("a connection", () => {
   it("is made to the address that was looked at: a name that changes is looked at again", async () => {
     const seen = await local((_req, res) => void res.writeHead(200, { connection: "close" }).end("ok"));
     const { lookup, asked } = names({ "turns.example": [["127.0.0.1"], ["10.0.0.1"]] });
-    const fetch = createPublicFetch({ lookup, refused: RELAXED });
+    const fetch = createGuardedFetch({ lookup, refused: RELAXED });
     const url = `http://turns.example:${seen.port}/`;
     expect(await (await fetch(url)).text()).toBe("ok");
     expect(asked).toEqual(["turns.example"]);
@@ -106,7 +107,7 @@ describe("a connection", () => {
   it("is held the same where a redirect is followed", async () => {
     const seen = await local((req, res) => void res.writeHead(302, { location: req.url === "/number" ? "http://10.0.0.1/" : "http://inside.example/" }).end());
     const { lookup } = names({ "outside.example": [["127.0.0.1"]], "inside.example": [["192.168.1.1"]] });
-    const fetch = createPublicFetch({ lookup, refused: RELAXED });
+    const fetch = createGuardedFetch({ lookup, refused: RELAXED });
     for (const path of ["number", "name"]) await expect(fetch(`http://outside.example:${seen.port}/${path}`)).rejects.toMatchObject(refusal);
     expect(seen.connections).toBeGreaterThan(0);
   });

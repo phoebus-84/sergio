@@ -21,7 +21,7 @@ What an outside answer names must not decide what is asked there.
 ## Decision
 
 1. **A connection is made only to a public address.** One guard, where the
-   connection is made (`packages/archive-media/src/public-address.ts`): it
+   connection is made (`packages/public-fetch/src/public-address.ts`): it
    resolves the name, and the address it looked at is the one connected to. So
    it holds for a first address, for every redirect, and for a name that changes
    what it resolves to. Refused are loopback, private, link-local, carrier-grade
@@ -50,6 +50,13 @@ What an outside answer names must not decide what is asked there.
 7. **A refusal says the host and why**, as `host-refused`: not what a name
    resolved to, nor what was answered.
 
+8. **The rule has a home of its own**, `packages/public-fetch`: `fetchPublic` asks
+   an address anywhere on the internet, `fetchFrom` only the hosts it is given.
+   Both hold 1, 2, 5 and a size that is always said. Which hosts, which keys, how
+   often and how long to wait stay with whoever asks. It is not in the archives'
+   package, because a package that asks a model's provider has the same need and
+   no use for an archive's client.
+
 ## Consequences
 
 - An archive that moves its API or its files to a host it did not have before is
@@ -58,16 +65,16 @@ What an outside answer names must not decide what is asked there.
 - A file Openverse links to over `http` is no longer fetched.
 - Where names resolve to addresses that are not public (some VPNs and proxies
   answer every name so), the archives are not reached.
-- The guard is a `fetch`, `publicFetch`, the client's default and exported. A
-  `fetch` given to the client replaces it, and has to hold addresses itself.
+- The archives' client asks by `guardedFetch`, the guard of 1 alone. A `fetch`
+  given to it takes its place and has to hold addresses itself.
 - For a series' episode nothing differs: an archive is searched for a film's shot
   and for an episode by the same package.
 - The cost, on a server of the same machine, each search on a connection of its
-  own (the guard's worst case): 1.04 and 1.05 times the same search without it,
-  in two runs where the quiet search was 1.02 times itself. A search there takes
-  half a millisecond; one of a real archive waits for the network.
+  own (the guard's worst case): 1.03 and 1.02 times the same search without it,
+  in two runs where the quiet search was 1.03 and 1.06 times itself, so within
+  what the measure can tell. A search there takes under a millisecond; one of a
+  real archive waits for the network.
 
 **Left open.** The hosts are those of the providers' code and of the answers
 recorded in the package's tests; no archive was asked for this change, so a
-redirect none of those shows would be refused until it is listed. The decision is
-of this package alone.
+redirect none of those shows would be refused until it is listed.

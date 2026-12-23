@@ -36,6 +36,7 @@
     "packages/media-index",
     "packages/media-measure",
     "packages/jobs",
+    "packages/public-fetch",
     "packages/reference-stills",
     "packages/render-worker",
     "packages/strudel",
