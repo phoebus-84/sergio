@@ -60,6 +60,7 @@ export const GATEWAY_EVENTS = Object.freeze({
   "pi session-created": "SessionCreated",
   "pi session-closed": "SessionClosed",
   "pi state-changed": "PiStateChanged",
+  "pi turn-recording": "TurnRecording",
   "pi ui-request": "UiRequest",
   "adapter pi-stderr": "PiStderr",
 });

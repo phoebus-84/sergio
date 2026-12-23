@@ -47,7 +47,7 @@ export interface FileChangedData {
   previous: string | null;
   /** Present, and true, when a file was there before and its earlier content was not kept (ADR-0090): the agent replaced or deleted it by itself, not through a tool, and it was no small text the engine had a copy of (a picture, a sound, a clip). On `written` and `deleted`, where `previous` is then null; nothing puts it back. */
   notKept?: true;
-  /** Present, and true, when the file is there and its `revision` is not given because its bytes were not read (ADR-0090): a picture, a sound or a clip the agent made or replaced by itself. That it changed is known by its size and times. */
+  /** Present, and true, when the file is there and its `revision` is not given because its bytes were not read (ADR-0090): a picture, a sound or a clip the agent made or replaced by itself, or one a person's request may have put there while the agent worked. */
   revisionUnknown?: true;
   /** Present, and true, when nothing was at the path before (ADR-0084): on `written`, `uploaded` and `restored`, where `previous` is then null. A `created` file or folder is always from nothing, and says so by its kind. Absent from an older line, whose null `previous` does not tell a new file from one that was not kept. */
   fromNothing?: true;
@@ -64,10 +64,14 @@ export interface ManifestChangedData {
 }
 
 export interface TurnUnrecordedData {
-  /** `turn`: nothing is known of what changed in it beyond the lines it has already; `part`: some of its changes, which `reason` counts or names. */
-  scope: "turn" | "part";
+  /** `turn`: nothing is known of what changed in it beyond the lines it has already; `part`: some of its changes are not recorded; `touched`: files that were not read have a newer time and are otherwise as they were, and may or may not have changed. */
+  scope: "turn" | "part" | "touched";
   /** What was not recorded and why, in sentences a person reads. */
   reason: string;
+  /** How many files it is about, when they are known. */
+  count?: number;
+  /** The first of them, by path from the unit's folder: 20 at most. */
+  paths?: string[];
   origin: Origin;
 }
 

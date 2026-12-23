@@ -14,7 +14,7 @@ import { promisify } from "node:util";
 import { deleteFile, journalChange, moveFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
 import { withLibraryLocks } from "../src/file-locks.mjs";
 import { appendJournalEvent, parseJournal } from "../src/journal.mjs";
-import { closeTurn, noteTurns, reconcileTurn, settleTurns, takeBaseline, takeOver, turnsLeft } from "../src/turn-files.mjs";
+import { closeUnrecorded, letBe, noteTurns, reconcileTurn, settleTurns, takeBaseline, takeOver, turnsLeft, unitsWithTurns } from "../src/turn-files.mjs";
 
 const EPISODE = { channel: "lessons", series: "physics", episode: "tides" };
 const FILM = { channel: "tide", series: "_", episode: "_" };
@@ -65,7 +65,7 @@ for (const [name, unit] of [["an episode", EPISODE], ["a film", FILM]]) {
     await rm(at("prompts/shot.json"));
     await put("bible/world.md", "new");
     await writeFile(at("notes.md"), "same"); // written again, and not changed
-    assert.deepEqual(await end(), { changed: 4, left: 0 });
+    assert.deepEqual(await end(), { outcome: "closed", changed: 4, left: 0 });
 
     const said = await lines();
     assert.deepEqual(said.map(brief), [["created", "bible/world.md"], ["deleted", "prompts/shot.json"], ["written", "script.md"]]);
@@ -170,7 +170,7 @@ test("media is told changed by its size and times, its bytes never read, and the
   await writeFiles(person, [{ path: "moded.mp4", content: Buffer.from("frames") }, { path: "replaced.mp4", content: Buffer.from("same size") }]);
   await begin();
   await chmod(at("moded.mp4"), 0o600);
-  await writeFile(at("replaced.mp4"), "other siz");
+  await writeFile(at("replaced.mp4"), "another size");
   await put("made.png", "x");
   // A clip no one could read in the time of a test: 200 GB.
   const clip = await open(at("huge.mp4"), "w");
@@ -216,8 +216,7 @@ test("a turn left by a crash is said once, whatever it had said before it stoppe
   await cp(keep, path.join(dir, ".cache", "turns", "turn_1"), { recursive: true });
   // And one whose baseline never was whole.
   await mkdir(at(".cache/turns/.turn_0/content"), { recursive: true });
-  await utimes(at(".cache/turns/.turn_0"), 1, 1);
-  await rm(at(".cache/turns/turn_1/owner.lock"));
+  await rm(path.join(root, ".locks/turns"), { recursive: true, force: true });
   assert.deepEqual(await turnsLeft(root, EPISODE), { living: [], dead: ["turn_1"] });
   assert.deepEqual(await readdir(at(".cache/turns")), ["turn_1"]);
   await end();
@@ -238,7 +237,7 @@ test("what cannot be said yet keeps the baseline, and is said when the turn is e
   const { takeLock, releaseLock } = await import("../src/lock-file.mjs");
   await withLibraryLocks(root, [lock], async () => {});
   const held = await takeLock(path.join(root, ".locks", `${createHash("sha256").update(lock).digest("hex")}.lock`), lock, Date.now, 30_000);
-  assert.deepEqual(await end("turn_1", { waitMs: 50, warn: (message) => warned.push(message) }), { changed: 2, left: 1 });
+  assert.deepEqual(await end("turn_1", { waitMs: 50, warn: (message) => warned.push(message) }), { outcome: "left", changed: 2, left: 1 });
   assert.deepEqual(warned, []);
   await releaseLock(held);
   assert.equal((await end()).left, 0);
@@ -273,7 +272,7 @@ test("the engine's records, caches, kept takes, files being written and Pi's tra
   ]) await put(name, "x");
   await put("2026-01-02T03-04-05-678Z_pi-1-abcd.jsonl", '{"type":"session","version":3}\n');
   await appendJournalEvent(dir, { type: "staleness-marked", actor: "pi", episode: EPISODE, data: {} });
-  assert.deepEqual(await end(), { changed: 0, left: 0 });
+  assert.deepEqual(await end(), { outcome: "closed", changed: 0, left: 0 });
   assert.equal((await lines()).length, 1);
 });
 
@@ -344,7 +343,7 @@ for (const [how, spoil] of [
     const mine = await writeFiles(person, [{ path: "a.md", content: Buffer.from("three") }, { path: "b.md", content: Buffer.from("new") }]);
     assert.equal(mine.outcome, "written");
     const warned = [];
-    assert.equal(await end("turn_1", { warn: (message) => warned.push(message) }), null);
+    assert.equal((await end("turn_1", { warn: (message) => warned.push(message) })).outcome, "closed");
     assert.match(warned[0], /the turn turn_1: What the agent wrote by itself in this turn could not be recorded/);
     const all = await lines();
     // A person is told, in the history.
@@ -486,7 +485,7 @@ test("a baseline being made is not removed by one who looks for turns left, and 
   await mkdir(path.join(dir, ".cache/turns/.closed-turn_1-1-1/notes"), { recursive: true });
   await mkdir(path.join(dir, ".cache/turns/turn_debris/notes"), { recursive: true });
   assert.deepEqual(await turnsLeft(root, EPISODE), { living: [], dead: ["turn_debris"] });
-  assert.equal(await end("turn_debris"), null);
+  assert.equal((await end("turn_debris")).outcome, "closed");
   await assert.rejects(readdir(at(".cache/turns")), { code: "ENOENT" });
 });
 
@@ -541,12 +540,13 @@ test("what is left when the next message waits no longer is said not to be recor
   await begin();
   for (let i = 0; i < 100; i += 1) await put(`d/${i}.md`, "two");
   let looks = 0;
-  assert.deepEqual(await end("turn_1", { last: true, until: () => ((looks += 1) > 4 ? 0 : Infinity) }), { changed: 100, left: 0 });
+  assert.deepEqual(await end("turn_1", { last: true, until: () => ((looks += 1) > 2 ? 0 : Infinity) }), { outcome: "closed", changed: 100, left: 0 });
   const said = await lines();
   const files = said.filter(({ type }) => type === "file-changed").length;
   assert.ok(files > 0 && files < 100, `${files}`);
   assert.equal(said.at(-1).data.scope, "part");
-  assert.match(said.at(-1).data.reason, new RegExp(`^${100 - files} changed files were not recorded .*: the next message to the agent could wait no longer\\.$`));
+  assert.match(said.at(-1).data.reason, new RegExp(`^${100 - files} changed files were not recorded: the next message to the agent could wait no longer\\.$`));
+  assert.deepEqual([said.at(-1).data.count, said.at(-1).data.paths.length], [100 - files, Math.min(20, 100 - files)]);
   await assert.rejects(readdir(at(".cache/turns")), { code: "ENOENT" });
 });
 
@@ -563,7 +563,225 @@ test("what an open turn has to say can be said without ending it, once", async (
   await end();
   assert.deepEqual((await lines()).map(brief), [["written", "a.md"], ["moved", "clip.mp4", "take.mp4"], ["written", "a.md"]]);
   assert.equal(await readFile(at(`.revisions/a.md/${(await lines()).at(-1).data.previous}`), "utf-8"), "two");
-  await begin("turn_2");
-  await closeTurn(root, EPISODE, "turn_2");
+});
+
+/** Hold a file's lock as another process does, until it is let go. */
+async function hold(t, root, dir, name) {
+  const { entryLockIn } = await import("../src/file-place.mjs");
+  const { releaseLock, takeLock } = await import("../src/lock-file.mjs");
+  const key = await entryLockIn(dir, path.join(dir, name));
+  await mkdir(path.join(root, ".locks"), { recursive: true });
+  const held = await takeLock(path.join(root, ".locks", `${createHash("sha256").update(key).digest("hex")}.lock`), key);
+  t.after(() => releaseLock(held));
+  return () => releaseLock(held);
+}
+const unrecorded = (lines) => lines.filter(({ type }) => type === "turn-unrecorded").map(({ data }) => data);
+
+test("a file another process holds does not keep the others from being said, and what is left is named", async (t) => {
+  const { root, dir, begin, end, lines, put } = await library(t);
+  for (let i = 0; i < 40; i += 1) await put(`d/${i}.md`, "one");
+  await begin();
+  for (let i = 0; i < 40; i += 1) await put(`d/${i}.md`, "two");
+  await hold(t, root, dir, "d/7.md");
+  assert.deepEqual(await end("turn_1", { last: true, waitMs: 300 }), { outcome: "closed", changed: 40, left: 0 });
+  const all = await lines();
+  assert.equal(all.filter(({ type }) => type === "file-changed").length, 39);
+  assert.deepEqual(unrecorded(all).map(({ scope, count, paths }) => [scope, count, paths]), [["part", 1, ["d/7.md"]]]);
+});
+
+test("what an open turn could not say is put off, and said by whoever ends it, unless it changed again", async (t) => {
+  const { root, at, dir, begin, end, lines, put } = await library(t);
+  const clock = { ttlMs: 300 };
+  for (const name of ["a.md", "b.md", "c.md", "d.md"]) await put(name, "one");
+  const { lease } = await begin("turn_1", {}, clock);
+  for (const name of ["a.md", "b.md", "c.md"]) await put(name, "two");
+  lease.letGo(); // its gateway died here
+  const free = [await hold(t, root, dir, "b.md"), await hold(t, root, dir, "c.md")];
+  assert.deepEqual(await end("turn_1", { open: true, waitMs: 100 }), { outcome: "open", changed: 3, left: 2 });
+  assert.deepEqual((await lines()).map(brief), [["written", "a.md"]]);
+  // Another turn's work from here on: none of it is the dead one's.
+  for (const name of ["a.md", "c.md", "d.md"]) await put(name, "three");
+  for (const let_go of free) await let_go();
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  const dead = await takeOver(root, EPISODE, "turn_1", clock);
+  assert.equal((await end("turn_1", { last: true, dead })).outcome, "closed");
+  const all = await lines();
+  assert.deepEqual(all.filter(({ type }) => type === "file-changed").map(brief), [["written", "a.md"], ["written", "b.md"]]);
+  assert.equal(await readFile(at(`.revisions/b.md/${all[1].data.previous}`), "utf-8"), "one");
+  assert.deepEqual(unrecorded(all).map(({ scope, count, paths }) => [scope, count, paths]), [["part", 1, ["c.md"]]]);
+});
+
+test("one put off whose gateway lived on is ended whole, by what it was when it was last noted", async (t) => {
+  const { root, begin, end, lines, put } = await library(t);
+  const clock = { ttlMs: 300 };
+  await put("a.md", "one");
+  await begin("turn_1", {}, clock);
+  await end("turn_1", { open: true });
+  await new Promise((resolve) => setTimeout(resolve, 250)); // renewed meanwhile
+  await put("a.md", "two");
+  assert.equal((await end("turn_1", { dead: { says: "what it said once" } })).outcome, "closed");
+  assert.deepEqual((await lines()).map(brief), [["written", "a.md"]]);
+  assert.deepEqual(await unitsWithTurns(root), []);
+});
+
+test("a turn is never closed in silence: while its line cannot be written, it stays, and is said once it can", async (t) => {
+  const { root, at, begin, end, lines, put } = await library(t);
+  await put("a.md", "one");
+  const { lease } = await begin("turn_1", {}, { ttlMs: 200 });
+  await put("a.md", "two");
+  await mkdir(at("journal/events.jsonl"), { recursive: true }); // no file: nothing can be appended
+  assert.deepEqual(await end("turn_1", { last: true }), { outcome: "left", changed: 1, left: 1 });
+  assert.equal(await closeUnrecorded(root, EPISODE, "turn_1", "why"), false);
+  lease.letGo();
+  await letBe(root, EPISODE, "turn_1");
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.deepEqual((await turnsLeft(root, EPISODE)).dead, ["turn_1"]);
+  await rm(at("journal"), { recursive: true });
+  assert.equal((await end("turn_1", { last: true, dead: await takeOver(root, EPISODE, "turn_1") })).outcome, "closed");
+  assert.deepEqual((await lines()).map(brief), [["written", "a.md"]]);
+  assert.equal(await readFile(at(`.revisions/a.md/${(await lines())[0].data.previous}`), "utf-8"), "one");
+  assert.deepEqual([await turnsLeft(root, EPISODE), await unitsWithTurns(root)], [{ living: [], dead: [] }, []]);
+});
+
+test("an open turn is marked beside the library's locks: with its baseline gone and its gateway dead, it is known, and said", async (t) => {
+  const { root, at, begin, end, lines, put } = await library(t);
+  const clock = { ttlMs: 200 };
+  await put("a.md", "one");
+  const { lease } = await begin("turn_1", {}, clock);
+  assert.deepEqual(await unitsWithTurns(root), [EPISODE]);
+  await put("a.md", "two");
+  await rm(at(".cache"), { recursive: true });
+  assert.deepEqual(await turnsLeft(root, EPISODE), { living: ["turn_1"], dead: [] });
+  lease.letGo();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.deepEqual(await turnsLeft(root, EPISODE), { living: [], dead: ["turn_1"] });
+  assert.equal((await end("turn_1", { last: true, dead: await takeOver(root, EPISODE, "turn_1", clock) })).outcome, "closed");
+  assert.deepEqual(unrecorded(await lines()).map(({ scope }) => scope), ["turn"]);
+  assert.deepEqual(await unitsWithTurns(root), []);
+  // One closed, and stopped before its mark was removed, says nothing more.
+  await mkdir(at(".cache/turns/.closed-turn_2-1-1"), { recursive: true });
+  await mkdir(path.join(root, ".locks/turns"), { recursive: true });
+  await writeFile(path.join(root, ".locks/turns/turn_2.lock"), JSON.stringify({ token: "t", expiresAt: "2020-01-01T00:00:00.000Z", resource: "lessons/physics/tides" }));
   assert.deepEqual(await turnsLeft(root, EPISODE), { living: [], dead: [] });
+  assert.deepEqual(await unitsWithTurns(root), []);
+});
+
+test("media that has only a newer time is said in one line for the turn, never as changed", async (t) => {
+  const { at, begin, end, lines, person, put } = await library(t);
+  for (let i = 10; i < 40; i += 1) await put(`clips/${i}.mp4`, `clip ${i}`);
+  for (const name of ["person.mp4", "grown.mp4", "new.mp4", "moded.mp4"]) await put(name, "frames");
+  await begin();
+  for (let i = 10; i < 40; i += 1) await utimes(at(`clips/${i}.mp4`), 1, 1);
+  await utimes(at("person.mp4"), 1, 1);
+  await writeFiles(person, [{ path: "person.mp4", content: Buffer.from("a person's") }]);
+  await writeFile(at("grown.mp4"), "more frames");
+  await writeFile(at("new.tmp.mp4"), "frames");
+  await rename(at("new.tmp.mp4"), at("new.mp4")); // another file, of the same size
+  await chmod(at("moded.mp4"), 0o600);
+  await end();
+  const all = await lines();
+  assert.deepEqual(all.filter(({ type }) => type === "file-changed").map((line) => [line.data.origin, ...brief(line)]), [["human", "written", "person.mp4"], ["agent", "written", "grown.mp4"], ["agent", "written", "new.mp4"]]);
+  const [touched, ...rest] = unrecorded(all);
+  assert.deepEqual([rest, touched.scope, touched.count, touched.paths.length, touched.paths[0]], [[], "touched", 31, 20, "clips/10.mp4"]);
+  assert.match(touched.reason, /^31 files were touched and not read: .* may or may not have changed\.$/);
+});
+
+test("the time to copy is the copying's alone, and those changed last are copied first", async (t) => {
+  const { at, begin, put } = await library(t);
+  for (let i = 0; i < 60; i += 1) {
+    await put(`d/${i}.md`, "0123456789");
+    await utimes(at(`d/${i}.md`), 1_000 + i, 1_000 + i);
+  }
+  // The walk, which alone reads folders, takes longer than copying may.
+  const real = fsp.readdir;
+  fsp.readdir = async (...args) => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    return real(...args);
+  };
+  syncBuiltinESMExports();
+  let taken;
+  try {
+    taken = await begin("turn_1", { totalBytes: 200, copyMs: 500 });
+  } finally {
+    fsp.readdir = real;
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual([taken.copied, taken.uncopied], [20, 40]);
+  const listed = [];
+  for (const name of await readdir(path.join(taken.dir, "files"))) for (const line of (await readFile(path.join(taken.dir, "files", name), "utf-8")).split("\n").filter(Boolean)) listed.push(JSON.parse(line));
+  assert.deepEqual(listed.filter(([, state]) => state.copy).map(([name]) => Number(name.match(/\d+/)[0])).sort((a, b) => a - b), Array.from({ length: 20 }, (_, i) => 40 + i));
+});
+
+test("a turn closed is taken away at once: a change under way finds it whole, or finds none", async (t) => {
+  const { root, dir, begin, end, put } = await library(t);
+  for (let i = 0; i < 20; i += 1) await put(`d/${i}.md`, "one");
+  await begin();
+  const turn = path.join(dir, ".cache", "turns", "turn_1");
+  const real = fsp.rm;
+  const seen = [];
+  fsp.rm = async (target, ...rest) => {
+    // What another process would find as each thing is removed.
+    if (String(target).startsWith(path.join(dir, ".cache"))) seen.push([path.basename(target).startsWith("."), await stat(turn).then(() => true, () => false)]);
+    return real(target, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    await end();
+  } finally {
+    fsp.rm = real;
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(seen, [[true, false]]);
+  assert.deepEqual(await turnsLeft(root, EPISODE), { living: [], dead: [] });
+});
+
+test("a person's move is told from the agent's work at both ends, for a file, a folder and a link", async (t) => {
+  const { at, begin, end, lines, person, put, text } = await library(t);
+  await put("a.md", "a");
+  await put("clip.mp4", "clip");
+  await put("sub/x.mp4", "x");
+  await put("sub/y.md", "y");
+  await symlink("a.md", at("link.md"));
+  await begin();
+  await moveFile(person, { from: "a.md", to: "b.md" });
+  await moveFile(person, { from: "clip.mp4", to: "clips/clip.mp4" });
+  await moveFile(person, { from: "sub", to: "other" });
+  await moveFile(person, { from: "link.md", to: "linked.md" });
+  // The agent goes on at the new places: what it replaces there is what the person's move brought.
+  await writeFile(at("b.md"), "b");
+  await writeFile(at("clips/clip.mp4"), "another clip");
+  await writeFile(at("other/y.md"), "z");
+  await end();
+  const agents = (await lines()).filter(({ data }) => data.origin === "agent");
+  assert.deepEqual(agents.map((line) => [...brief(line), line.data.previous === null]), [["written", "b.md", false], ["written", "clips/clip.mp4", true], ["written", "other/y.md", false]]);
+  assert.equal(await text(`.revisions/b.md/${agents[0].data.previous}`), "a");
+});
+
+test("a link a person deletes is theirs, and one the agent makes is said once however often the turn is ended", async (t) => {
+  const { root, at, begin, dir, end, lines, person, put } = await library(t);
+  await put("a.md", "a");
+  await symlink("a.md", at("old.md"));
+  await begin();
+  await deleteFile(person, { path: "old.md" });
+  await symlink("a.md", at("new.md"));
+  const keep = path.join(root, "turn");
+  await cp(path.join(dir, ".cache", "turns", "turn_1"), keep, { recursive: true });
+  await end();
+  // As if it had stopped after its lines: ended again from the same baseline.
+  await cp(keep, path.join(dir, ".cache", "turns", "turn_1"), { recursive: true });
+  await end();
+  assert.deepEqual((await lines()).map((line) => [line.data.origin, ...brief(line)]), [["human", "deleted", "old.md"], ["agent", "created", "new.md"]]);
+});
+
+test("a move said before the turn stopped is not said again as a file made", async (t) => {
+  const { at, begin, dir, end, lines, put, root } = await library(t);
+  await put("take.mp4", "frames");
+  await begin();
+  await rename(at("take.mp4"), at("best.mp4"));
+  const keep = path.join(root, "turn");
+  await cp(path.join(dir, ".cache", "turns", "turn_1"), keep, { recursive: true });
+  await end();
+  await cp(keep, path.join(dir, ".cache", "turns", "turn_1"), { recursive: true });
+  await end();
+  assert.deepEqual((await lines()).map(brief), [["moved", "take.mp4", "best.mp4"]]);
 });

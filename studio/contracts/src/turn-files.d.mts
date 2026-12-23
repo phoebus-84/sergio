@@ -8,9 +8,9 @@ import type { HeldLocks, LibraryLockOptions } from "./file-locks.mjs";
 export interface BaselineLimits {
   /** The largest file whose content is copied, in bytes. */
   fileBytes: number;
-  /** The most all the copies hold together, in bytes; the smallest files are copied first. */
+  /** The most all the copies hold together, in bytes; the files changed last are copied first. */
   totalBytes: number;
-  /** How long copying may take, in milliseconds. */
+  /** How long the copying, by itself, may take, in milliseconds. */
   copyMs: number;
 }
 export declare const BASELINE_LIMITS: Readonly<BaselineLimits>;
@@ -23,6 +23,8 @@ export interface Baseline {
   id: string;
   files: number;
   copied: number;
+  /** Texts with no copy, past a bound: their earlier content will not be kept. */
+  uncopied: number;
   copiedBytes: number;
   ms: number;
   dir: string;
@@ -33,33 +35,47 @@ export interface Baseline {
 /** Take a unit's baseline, as the turn `id` starts; null when the unit is not in the library. */
 export declare function takeBaseline(root: string, unit: EpisodeRef, id: string, options?: { limits?: Partial<BaselineLimits>; clock?: TurnClock }): Promise<Baseline | null>;
 
-/**
- * End a turn: say, and keep, what differs. `left`: changes that could not be said, for which the baseline stays.
- * Null when its baseline is not whole: the journal says that the turn is not recorded.
- */
+/** What became of a turn: closed, all of it said; left, to be ended again; or still open, what could not be said put off. */
+export interface TurnEnd {
+  outcome: "closed" | "left" | "open";
+  /** The files that differed. */
+  changed: number;
+  /** Those that could not be said. */
+  left: number;
+}
+
+/** End a turn: say, and keep, what differs. It is closed only once each change is said, or a `turn-unrecorded` line says how many are not and which. */
 export declare function reconcileTurn(root: string, unit: EpisodeRef, id: string, options?: {
   warn?: (message: string) => void;
-  /** How long to wait for a file another process is changing. */
+  /** How long to go on while nothing of it can be said: files other processes are changing. */
   waitMs?: number;
-  /** What cannot be said is said not to be recorded, and the turn ends. */
+  /** What cannot be said is told not to be recorded, and the turn is closed. */
   last?: boolean;
-  /** Say what differs until now, and leave the turn open. */
+  /** Say what differs until now, and put off what cannot be: the turn stays open. */
   open?: boolean;
-  /** When, by performance.now(), to leave the rest. */
+  /** What `takeOver` answered, of a turn whose gateway died. */
+  dead?: TakenOver | null;
+  /** When, by performance.now(), to stop. */
   until?: () => number;
-}): Promise<{ changed: number; left: number } | null>;
+  /** Told each time a part of the work is done. */
+  progress?: () => void;
+}): Promise<TurnEnd>;
 
-/** End a turn without a word: what it had to say has been said. */
-export declare function closeTurn(root: string, unit: EpisodeRef, id: string): Promise<void>;
+/** Close a turn of which nothing can be told, saying so in the unit's journal; false when that cannot be written, and the turn stays marked. */
+export declare function closeUnrecorded(root: string, unit: EpisodeRef, id: string, reason: string, warn?: (message: string) => void): Promise<boolean>;
 
-/** Say in the unit's journal that what the agent wrote in a turn, or a part of it, could not be recorded. */
-export declare function sayUnrecorded(root: string, unit: EpisodeRef, id: string, scope: "turn" | "part", reason: string, warn?: (message: string) => void): Promise<boolean>;
+/** Put a turn off as `reconcileTurn` left it, after its lease is let go: what its unit's files become from now on is another turn's. */
+export declare function letBe(root: string, unit: EpisodeRef, id: string): Promise<void>;
 
-/** The turns of a unit whose baseline is on disk, `mine` left out: a living gateway's, and those left by one that died. `seen` is kept by the caller from one look to the next. */
+/** The units of the library a turn is open on, whoever's. */
+export declare function unitsWithTurns(root: string): Promise<EpisodeRef[]>;
+
+/** The turns open on a unit, with a baseline or without, `mine` left out: a living gateway's, and those left by one that died. `seen` is kept by the caller from one look to the next. */
 export declare function turnsLeft(root: string, unit: EpisodeRef, options?: { mine?: string | null; seen?: Map<string, unknown> } & TurnClock): Promise<{ living: string[]; dead: string[] }>;
 
-/** Take over a dead gateway's turn; false when another has. */
-export declare function takeOver(root: string, unit: EpisodeRef, id: string, clock?: TurnClock): Promise<boolean>;
+export interface TakenOver { says: string | null }
+/** Take over a dead gateway's turn; null when another has. */
+export declare function takeOver(root: string, unit: EpisodeRef, id: string, clock?: TurnClock): Promise<TakenOver | null>;
 
 /** For file-history.mjs: say what the agent did to files (or, with `tree`, in folders) whose lock is held, and answer what to call once they are changed. */
 export declare function besideTurns(history: FileHistory, held: HeldLocks, files: readonly string[], options?: { tree?: boolean }): Promise<() => Promise<void>>;
@@ -67,4 +83,9 @@ export declare function besideTurns(history: FileHistory, held: HeldLocks, files
 /** Before a change made for a person that does not go through file-history.mjs, of files or folders by their whole paths. */
 export declare function settleTurns(root: string, files: readonly string[], options?: { warn?: (message: string) => void; waitMs?: number }): Promise<void>;
 /** After it, the files it wrote: they are as they are by that change, not by the agent. */
-export declare function noteTurns(root: string, files: readonly string[], options?: { waitMs?: number }): Promise<void>;
+export declare function noteTurns(root: string, files: readonly string[], options?: {
+  waitMs?: number;
+  /** Files it may have written, whose bytes were not read to know it: said as the person's, with `revisionUnknown`. */
+  unknown?: readonly string[];
+  warn?: (message: string) => void;
+}): Promise<void>;

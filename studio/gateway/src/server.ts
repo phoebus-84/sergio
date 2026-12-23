@@ -291,7 +291,11 @@ export async function createGateway(
   let writtenAddress: string | null = null;
   // What the agent writes by itself in a turn is recorded when it ends
   // (ADR-0090): the managers say when that is, whichever harness they drive.
-  const turnFiles = new TurnKeeper({ root: libraryRoot, warn: (message) => app.log.warn(message) });
+  const turnFiles = new TurnKeeper({
+    root: libraryRoot,
+    warn: (message) => app.log.warn(message),
+    say: (unit, data) => events.bus.publish(createEvent("pi", "turn-recording", data, unit)),
+  });
   const backend = options.agent ? null : agentBackendFrom();
   const piManager: AgentSessionManager = options.agent
     ? options.agent({ libraryRoot, bus: events.bus, gateway, turnFiles })

@@ -9,7 +9,7 @@ import type { StageState, RenderQuality } from "./library-answers";
 import type { Origin, JournalEvent } from "./journal-event";
 import type { ToolKind, ToolName, ToolRunId } from "./tool-runs";
 
-export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr;
+export type GatewayEvent = Connected | FileChanged | ArtifactWritten | UnitCreated | StageStarted | StageCompleted | StageFailed | StageChanged | StageClaimLapsed | StageTakeSelected | ReviewRequested | ReviewAnswered | CutChanged | JournalAppended | UnitManifestChanged | UnitControlChanged | RenderStarted | RenderProgress | RenderCompleted | RenderFailed | ToolRunStarted | ToolRunProgress | ToolRunCompleted | ToolRunFailed | StyleRenewed | ThreadCreated | MessageAdded | MessageUpdated | ThreadResolved | IntentReceived | IntentFailed | SessionEntry | SessionCreated | SessionClosed | PiStateChanged | AgentTurnStarted | ClaudeSessionReady | AgentSaid | AgentToolStarted | AgentToolEnded | AgentTurnCancelled | AgentTurnEnded | AgentError | UiRequest | PiStderr | TurnRecording;
 
 export type EventId = string;
 
@@ -949,6 +949,25 @@ export interface PiStderr {
   "type": "pi-stderr";
   timestamp: Timestamp;
   data: PiStderrData;
+  /** The key the unit's session with the agent is kept under. */
+  episodeSlug: string;
+}
+
+export interface TurnRecordingData {
+  /** The unit's key. */
+  unit: string;
+  /** The turn being recorded: the `correlationId` of its lines in the unit's journal. */
+  turn: string;
+  state: "started" | "ended";
+}
+
+export interface TurnRecording {
+  schema: "gateway-event/v1alpha1";
+  id: EventId;
+  channel: "pi";
+  "type": "turn-recording";
+  timestamp: Timestamp;
+  data: TurnRecordingData;
   /** The key the unit's session with the agent is kept under. */
   episodeSlug: string;
 }

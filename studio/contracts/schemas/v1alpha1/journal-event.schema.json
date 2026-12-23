@@ -104,7 +104,7 @@
           "description": "The id of the earlier content the gateway kept in the unit's `.revisions/`, which `POST {level}/revisions/restore` takes; null when none was kept: a new file, a folder, a move, a link; before ADR-0084, an upload and a content over 8 MiB too; and one that was there and could not be kept, which `notKept` says."
         },
         "notKept": { "const": true, "description": "Present, and true, when a file was there before and its earlier content was not kept (ADR-0090): the agent replaced or deleted it by itself, not through a tool, and it was no small text the engine had a copy of (a picture, a sound, a clip). On `written` and `deleted`, where `previous` is then null; nothing puts it back." },
-        "revisionUnknown": { "const": true, "description": "Present, and true, when the file is there and its `revision` is not given because its bytes were not read (ADR-0090): a picture, a sound or a clip the agent made or replaced by itself. That it changed is known by its size and times." },
+        "revisionUnknown": { "const": true, "description": "Present, and true, when the file is there and its `revision` is not given because its bytes were not read (ADR-0090): a picture, a sound or a clip the agent made or replaced by itself, or one a person's request may have put there while the agent worked." },
         "fromNothing": { "const": true, "description": "Present, and true, when nothing was at the path before (ADR-0084): on `written`, `uploaded` and `restored`, where `previous` is then null. A `created` file or folder is always from nothing, and says so by its kind. Absent from an older line, whose null `previous` does not tell a new file from one that was not kept." },
         "restored": { "type": "string", "minLength": 1, "description": "The id of the kept content put back; only on `restored`." },
         "origin": { "$ref": "#/$defs/Origin" }
@@ -141,12 +141,17 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["scope", "reason", "origin"],
-      "description": "`turn-unrecorded` (ADR-0090): what the agent wrote by itself in the turn that the line's `correlationId` names could not be recorded, all of it or a part. A history says it where the changes would have been; nothing puts them back.",
+      "description": "`turn-unrecorded` (ADR-0090): what of the agent's own work in the turn that the line's `correlationId` names could not be recorded, all of it or a part, or is not known to be a change. A history says it where the changes would have been; nothing puts them back.",
       "properties": {
-        "scope": { "enum": ["turn", "part"], "description": "`turn`: nothing is known of what changed in it beyond the lines it has already; `part`: some of its changes, which `reason` counts or names." },
+        "scope": { "enum": ["turn", "part", "touched"], "description": "`turn`: nothing is known of what changed in it beyond the lines it has already; `part`: some of its changes are not recorded; `touched`: files that were not read have a newer time and are otherwise as they were, and may or may not have changed." },
         "reason": { "type": "string", "minLength": 1, "description": "What was not recorded and why, in sentences a person reads." },
+        "count": { "type": "integer", "minimum": 1, "description": "How many files it is about, when they are known." },
+        "paths": { "type": "array", "minItems": 1, "maxItems": 20, "items": { "type": "string", "minLength": 1 }, "description": "The first of them, by path from the unit's folder: 20 at most." },
         "origin": { "$ref": "#/$defs/Origin" }
-      }
+      },
+      "dependentRequired": { "count": ["paths"], "paths": ["count"] },
+      "if": { "properties": { "scope": { "const": "touched" } }, "required": ["scope"] },
+      "then": { "properties": { "count": true }, "required": ["count"] }
     },
     "ToolRunData": {
       "type": "object",

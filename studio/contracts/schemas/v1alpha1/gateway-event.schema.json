@@ -140,6 +140,9 @@
         },
         {
           "$ref": "#/$defs/PiStderr"
+        },
+        {
+          "$ref": "#/$defs/TurnRecording"
         }
       ],
       "description": "Any message of the stream."
@@ -3625,6 +3628,75 @@
         },
         "data": {
           "$ref": "#/$defs/PiStderrData"
+        },
+        "episodeSlug": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The key the unit's session with the agent is kept under."
+        }
+      }
+    },
+    "TurnRecordingData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "turn",
+        "state"
+      ],
+      "properties": {
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The unit's key."
+        },
+        "turn": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The turn being recorded: the `correlationId` of its lines in the unit's journal."
+        },
+        "state": {
+          "enum": [
+            "started",
+            "ended"
+          ]
+        }
+      }
+    },
+    "TurnRecording": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "id",
+        "channel",
+        "type",
+        "timestamp",
+        "data",
+        "episodeSlug"
+      ],
+      "description": "`pi` `turn-recording` (ADR-0090): a message to the unit's agent waits while what the agent changed in its last turn is being recorded, and when it no longer does. Said only when a message waits.",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gateway-event/v1alpha1"
+        },
+        "id": {
+          "$ref": "#/$defs/EventId"
+        },
+        "channel": {
+          "type": "string",
+          "const": "pi"
+        },
+        "type": {
+          "type": "string",
+          "const": "turn-recording"
+        },
+        "timestamp": {
+          "$ref": "#/$defs/Timestamp"
+        },
+        "data": {
+          "$ref": "#/$defs/TurnRecordingData"
         },
         "episodeSlug": {
           "type": "string",

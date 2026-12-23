@@ -20,16 +20,25 @@
 // On disk, in the unit's `.cache/turns/<turn>/`, for any process to read:
 //   turn.json          the turn and its unit, how long each journal was, and
 //                      the hash of each list below
-//   owner.lock         whose it is: a lease its gateway renews while it lives,
-//                      as a file's lock is held (lock-file.mjs)
 //   files/<k>.jsonl    the files, by a hash of their path, one line a file: its
 //                      path and its state. In several lists, so that one file
 //                      is looked up without reading of all the others
 //   content/<n>        the copies
 //   notes/<hash>.json  a file's state since, when a change noted it
+//   rest.json          what is still to be said of a turn another has gone past
 // It is made under a hidden name and renamed once whole, and renamed to a
-// hidden one again before it is removed. One whose owner died is ended by the
-// next gateway to look; a living one's is left alone.
+// hidden one again before it is removed.
+//
+// Beside the locks of the library's files, `<library>/.locks/turns/<turn>.lock`
+// marks each open turn, from before its baseline is made until all it had to
+// say is said: a lease the turn's gateway renews while it lives, as a file's
+// lock is held (lock-file.mjs), of the unit it names. A turn whose owner died
+// is ended by the next gateway to look; a living one's is left alone. One whose
+// baseline is gone, with the `.cache` a person cleaned, is known by its mark.
+//
+// A turn is never closed in silence: each change is said, or a line says how
+// many are not and which. When that line cannot be written either, the turn
+// stays, for whoever looks next.
 //
 // The folder is an engine record: no file route changes it. The agent's own
 // shell can, so what is read back is checked. A list is held to its hash, and a
@@ -44,7 +53,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { CONTAINERS, episodePath, projectKind } from "./layout.mjs";
-import { TURNS_DIR, engineRecordIn } from "./engine-records.mjs";
+import { LOCKS_DIR, TURNS_DIR, engineRecordIn } from "./engine-records.mjs";
 import { FilesBusyError, withLibraryLocks } from "./file-locks.mjs";
 import { LOCK_TTL_MS, readLock, reclaimLock, renewLock, takeLock } from "./lock-file.mjs";
 import { entryPathOf, placeAt, realPathOf } from "./file-place.mjs";
@@ -54,8 +63,8 @@ import { JOURNAL_RELATIVE_PATH, buildJournalEvent } from "./journal.mjs";
 
 /**
  * What of a baseline is bounded: the largest file copied, all the copies
- * together (the smallest files first), and how long copying may hold the
- * agent's words. A file past one is known by its size and times alone.
+ * together (those changed last first), and how long the copying, by itself,
+ * may hold the agent's words. A file past one is known by its size and times alone.
  */
 export const BASELINE_LIMITS = Object.freeze({ fileBytes: 8 * 1024 * 1024, totalBytes: 256 * 1024 * 1024, copyMs: 5_000 });
 
@@ -64,8 +73,11 @@ const AT_ONCE = 16;
 const LISTED = 256;
 const MOST_LISTS = 1024;
 const BATCH = 32;
-/** How long the end of a turn waits for a file another process is changing, before it is tried again. */
+/** How long the end of a turn goes on while nothing of it can be said, files another process is changing, before it is left. */
 const WAIT_MS = 5_000;
+const RETRY_MS = 100;
+/** The paths a line that counts files names, at most. */
+const NAMED = 20;
 
 /** The kinds of file an agent rewrites as text: those whose content is copied. */
 const TEXT = new Set([
@@ -178,10 +190,10 @@ async function each(items, work, atOnce = AT_ONCE) {
 /**
  * The files and links under `from`, the names of a folder below `base`: `file`
  * is told of each path, forward-slashed. No link is followed. `journal` is told
- * of each folder that has one. Answers what a name that is no UTF-8 hides: by
+ * of each folder that has one, `folder` once for each. Answers what a name that is no UTF-8 hides: by
  * its bytes, what the system says of it.
  */
-async function walk(base, from, film, { file, journal = () => {} }) {
+async function walk(base, from, film, { file, journal = () => {}, folder = () => {} }) {
   const unnamed = [];
   const visit = async (names) => {
     const dir = path.join(base, ...names);
@@ -202,6 +214,7 @@ async function walk(base, from, film, { file, journal = () => {} }) {
       }
     }
     if (entries.some((entry) => entry.name === "journal" && entry.isDirectory())) journal(names);
+    folder();
     const folders = [];
     for (const entry of entries) {
       const below = [...names, entry.name];
@@ -277,11 +290,29 @@ function isAsSaid(said, now, revision) {
   return Math.floor(msOf(now.ctime)) <= said.at;
 }
 
-// ── Whose a baseline is ─────────────────────────────────────────────────────
+// ── Whose a turn is ─────────────────────────────────────────────────────────
 
-const OWNER = "owner.lock";
+const keyOf = ({ channel, series, episode }) => `${channel}/${series}/${episode}`;
+const markOf = async (root, id) => path.join(await fs.realpath(root), LOCKS_DIR, "turns", `${id}.lock`);
 
-/** A baseline's lease, renewed until it is let go. */
+/** The marks of the library's open turns: `{ id, unit }`, the unit null when a mark cannot be read. */
+async function marks(root) {
+  const dir = path.join(await fs.realpath(root), LOCKS_DIR, "turns");
+  const names = (await fs.readdir(dir).catch(() => [])).filter((name) => name.endsWith(".lock"));
+  return Promise.all(names.map(async (name) => ({ id: name.slice(0, -".lock".length), unit: (await readLock(path.join(dir, name)))?.resource ?? null })));
+}
+
+/** The units of the library a turn is open on, whoever's: `[]`, for one look at a folder, when none is. */
+export async function unitsWithTurns(root) {
+  return [...new Set((await marks(root).catch(() => [])).map(({ unit }) => unit))].filter(Boolean).map((key) => {
+    const [channel, series, episode] = key.split("/");
+    return { channel, series, episode };
+  });
+}
+
+const saysOf = (held) => (held ? `${held.token} ${held.until}` : null);
+
+/** A turn's mark, renewed until it is let go. */
 class Lease {
   constructor(lock, { ttlMs = LOCK_TTL_MS, now = Date.now } = {}) {
     this.lock = lock;
@@ -295,55 +326,61 @@ class Lease {
 }
 
 /**
- * Whether the owner of the baseline in `dir` lives. By its lease, never by a
- * process's number: dead once the wall clock is past what the lease says, or
- * once this process has itself seen it not renewed for a whole one (`seen`),
- * as a file's lock is told (file-locks.mjs). One with no lease yet is being
- * made, for as long as a lease lasts.
+ * Whether a turn's owner lives. By its mark, never by a process's number: dead
+ * once the wall clock is past what the mark says, or once this process has
+ * itself seen it not renewed for a whole lease (`seen`), as a file's lock is
+ * told (file-locks.mjs). With no mark, nobody has it.
  */
-async function lives(dir, { seen, ttlMs = LOCK_TTL_MS, now = Date.now, monotonic = () => performance.now() }) {
-  const file = path.join(dir, OWNER);
+async function lives(root, id, { seen, ttlMs = LOCK_TTL_MS, now = Date.now, monotonic = () => performance.now() }) {
+  const file = await markOf(root, id);
   const held = await readLock(file);
-  const until = held && !Number.isNaN(held.until) ? held.until
-    : path.basename(dir).startsWith(".") || held ? await fs.stat(held ? file : dir).then((stat) => stat.mtimeMs + ttlMs, () => 0) : 0;
-  const says = `${held?.token ?? null} ${until}`;
-  const key = path.join(path.dirname(dir), path.basename(dir));
-  if (seen.get(key)?.says !== says) seen.set(key, { says, since: monotonic() });
-  return until > now() && monotonic() - seen.get(key).since < ttlMs;
+  if (!held) return false;
+  const until = Number.isNaN(held.until) ? await fs.stat(file).then((stat) => stat.mtimeMs + ttlMs, () => 0) : held.until;
+  const says = `${held.token} ${until}`;
+  if (seen.get(file)?.says !== says) seen.set(file, { says, since: monotonic() });
+  return until > now() && monotonic() - seen.get(file).since < ttlMs;
 }
 
+const CLOSED = ".closed-";
+
 /**
- * The turns of a unit whose baseline is on disk: those a living gateway has
- * (`mine`, this one's own, among neither), and those left by one that died.
- * What is left of one never whole, or being removed, is removed.
+ * The turns of a unit that are open: those a living gateway has (`mine`, this
+ * one's own, among neither), and those left by one that died, with a baseline
+ * or without. What is left of one never whole, or closed, is removed.
  */
 export async function turnsLeft(root, unit, { mine = null, seen = new Map(), ...clock } = {}) {
-  const unitDir = await unitFolder(root, unit);
   const found = { living: [], dead: [] };
-  if (!unitDir) return found;
-  const turns = path.join(unitDir, TURNS_DIR);
-  for (const name of (await fs.readdir(turns).catch(() => [])).sort()) {
-    if (name === mine || name === `.${mine}`) continue;
-    const dir = path.join(turns, name);
-    const alive = !name.startsWith(CLOSED) && await lives(dir, { seen, ...clock });
-    if (!name.startsWith(".")) found[alive ? "living" : "dead"].push(name);
-    else if (!alive) await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+  const unitDir = await unitFolder(root, unit);
+  const turns = unitDir && path.join(unitDir, TURNS_DIR);
+  const names = turns ? await fs.readdir(turns).catch(() => []) : [];
+  const marked = (await marks(root)).filter((mark) => mark.unit === keyOf(unit)).map(({ id }) => id);
+  for (const id of [...new Set([...marked, ...names.filter((name) => !name.startsWith("."))])].filter((id) => id !== mine).sort()) {
+    if (await lives(root, id, { seen, ...clock })) found.living.push(id);
+    // Closed, and stopped before its mark was removed; or of a unit that is there no more.
+    else if (!unitDir || names.some((name) => name.startsWith(`${CLOSED}${id}-`))) await fs.rm(await markOf(root, id), { force: true });
+    else found.dead.push(id);
   }
-  if (found.living.length + found.dead.length === 0 && mine === null) await fs.rmdir(turns).catch(() => undefined);
+  for (const name of names.filter((each) => each.startsWith("."))) {
+    const id = name.slice(1);
+    if (id !== mine && !found.living.includes(id)) await fs.rm(path.join(turns, name), { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+  }
+  if (turns && found.living.length + found.dead.length === 0 && mine === null) await fs.rmdir(turns).catch(() => undefined);
   return found;
 }
 
-/** Take over a dead gateway's turn: false when another has. */
+/**
+ * Take over a dead gateway's turn: null when another has, else what its mark
+ * said when its owner last renewed it, for `reconcileTurn` to be told (`dead`).
+ */
 export async function takeOver(root, unit, id, { ttlMs = LOCK_TTL_MS, now = Date.now } = {}) {
-  const unitDir = await unitFolder(root, unit);
-  if (!unitDir) return false;
-  const file = path.join(unitDir, TURNS_DIR, id, OWNER);
+  const file = await markOf(root, id);
   const held = await readLock(file);
   if (held) await reclaimLock(file, held, ttlMs);
   try {
-    return (await takeLock(file, id, now, ttlMs)) !== null;
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    return (await takeLock(file, keyOf(unit), now, ttlMs)) === null ? null : { says: saysOf(held) };
   } catch {
-    return false; // gone since
+    return null;
   }
 }
 
@@ -400,10 +437,11 @@ export async function takeBaseline(root, unit, id, { limits = {}, clock = {} } =
   const turns = path.join(unitDir, TURNS_DIR);
   if ((await realPathOf(turns)) !== turns) throw new Error(`${TURNS_DIR} is reached through a link`);
   const making = path.join(turns, `.${id}`);
-  let lease;
-  await fs.mkdir(making, { recursive: true });
+  const mark = await markOf(root, id);
+  await fs.mkdir(path.dirname(mark), { recursive: true });
+  const lease = new Lease(await takeLock(mark, keyOf(unit), clock.now, clock.ttlMs), clock);
   try {
-    lease = new Lease(await takeLock(path.join(making, OWNER), id, clock.now, clock.ttlMs), clock);
+    await fs.mkdir(making, { recursive: true });
     await Promise.all(["content", "notes", "files"].map((name) => fs.mkdir(path.join(making, name))));
     // The journals first: a change between them and the files is said by a line read again below.
     const above = await levelsOver(root, unitDir);
@@ -425,9 +463,13 @@ export async function takeBaseline(root, unit, id, { limits = {}, clock = {} } =
 
     let bytes = 0;
     let copied = 0;
-    const texts = [...files].filter(([at, state]) => isFile(state) && isSmallText(at, state.size, fileBytes)).sort((a, b) => a[1].size - b[1].size);
-    await each(texts, async ([at, state]) => {
-      if (bytes + state.size > totalBytes || performance.now() - started > copyMs) return;
+    let kept = 0;
+    // Those changed last first: what is being worked on. The walk before takes none of the time copying has.
+    const texts = [...files].filter(([at, state]) => isFile(state) && isSmallText(at, Math.min(state.size, fileBytes), fileBytes))
+      .map(([at, state]) => ({ at, state, changed: BigInt(state.mtime) })).sort((a, b) => (a.changed < b.changed ? 1 : -1));
+    const copying = performance.now();
+    await each(texts, async ({ at, state }) => {
+      if (state.size > fileBytes || bytes + state.size > totalBytes || performance.now() - copying > copyMs) return;
       bytes += state.size;
       const copy = String((copied += 1));
       let now = state;
@@ -435,6 +477,7 @@ export async function takeBaseline(root, unit, id, { limits = {}, clock = {} } =
         const sha = await copyAsIs(path.join(unitDir, at), now, path.join(making, "content", copy));
         if (sha) {
           files.set(at, { ...now, copy, sha });
+          kept += 1;
           return;
         }
         now = await stateAt(path.join(unitDir, at));
@@ -458,16 +501,16 @@ export async function takeBaseline(root, unit, id, { limits = {}, clock = {} } =
     });
     await fs.writeFile(path.join(making, "turn.json"), sealed({ id, unit, startedAt: new Date().toISOString(), journals, lists: hashes, unnamed }));
     await fs.rename(making, path.join(turns, id));
-    lease.lock.file = path.join(turns, id, OWNER);
     // Changed through file-history.mjs before the name was there for it to find.
     for (const dir of [unitDir, ...inside, ...above]) {
       const { events } = await linesFrom(path.join(dir, JOURNAL_RELATIVE_PATH), journals[path.relative(unitDir, dir)] ?? 0);
       const touched = events.filter((event) => event?.type === "file-changed").flatMap(({ data }) => [data.path, data.to]).filter((at) => typeof at === "string");
       if (touched.length > 0) await noteTurns(root, [...new Set(touched)].map((at) => path.join(dir, at)));
     }
-    return { id, files: files.size, copied, copiedBytes: bytes, ms: Math.round(performance.now() - started), dir: path.join(turns, id), lease };
+    return { id, files: files.size, copied: kept, uncopied: texts.length - kept, copiedBytes: bytes, ms: Math.round(performance.now() - started), dir: path.join(turns, id), lease };
   } catch (error) {
-    lease?.letGo();
+    // Its mark stays, until the unit's journal says that the turn is not recorded.
+    lease.letGo();
     await fs.rm(making, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
     throw error;
   }
@@ -541,8 +584,12 @@ class OpenTurn {
     return found;
   }
 
-  /** Note that a file is at `state` now, whoever put it there: what the agent does after is told from it. Nothing once the turn is closed. */
-  async note(at, state) {
+  /**
+   * Note that a file is at `state` now, whoever put it there: what the agent
+   * does after is told from it. `touched`: that the agent touched it before,
+   * which is said when the turn ends. Nothing once the turn is closed.
+   */
+  async note(at, state, touched = false) {
     const name = nameOf(at);
     let kept = state;
     try {
@@ -553,17 +600,30 @@ class OpenTurn {
       }
       const file = path.join(this.dir, "notes", `${name}.json`);
       const temporary = `${file}.${process.pid}.${(copies += 1)}`;
-      await fs.writeFile(temporary, sealed({ path: at, state: kept, notedAt: Date.now() }));
+      await fs.writeFile(temporary, sealed({ path: at, state: kept, notedAt: Date.now(), ...(touched ? { touched } : {}) }));
       await fs.rename(temporary, file);
     } catch (error) {
       if (error.code !== "ENOENT" || (await stateAt(path.join(this.dir, "turn.json"))) !== null) throw error;
     }
   }
 
+  /** What is still to be said of the turn, written when another turn began on the unit while its owner was not known to be dead; null when there is no such, or its owner lived on (`says`). */
+  async rest(says) {
+    const text = await fs.readFile(path.join(this.dir, "rest.json"), "utf-8").catch(() => null);
+    if (text === null) return null;
+    const rest = unsealed(text, "what was left to say of it");
+    return rest.says === says ? new Map(rest.left) : null;
+  }
+
   /** What the journals of the levels holding a file say it holds, by a line newer than `since`; null when none is. */
-  async saidOf(at, levels, since) {
+  async saidOf(at, levels, since, again = true) {
     let latest = null;
     for (const dir of levels) {
+      if (!again && this.read.has(dir)) {
+        const known = this.read.get(dir).said.get(path.relative(dir, path.join(this.unitDir, at)).split(path.sep).join("/"));
+        if (known && known.at > since && !(latest && latest.at > known.at)) latest = known;
+        continue;
+      }
       const seen = this.read.get(dir) ?? { end: this.journals[path.relative(this.unitDir, dir)] ?? 0, said: new Map() };
       const { events, end } = await linesFrom(path.join(dir, JOURNAL_RELATIVE_PATH), seen.end);
       // Read at once by another meanwhile: what is newer stays.
@@ -619,8 +679,8 @@ async function placeOf(root, turn, at) {
 }
 
 /** Append one line to the turn's journal, at once with the last look at the lock: a holder that lost it writes nothing. False when it cannot be written. */
-function append(turn, type, data, last, warn) {
-  const event = buildJournalEvent({ type, actor: "gateway", episode: turn.unit, data, correlationId: turn.id });
+function append(turn, type, data, last, warn, actor = "gateway") {
+  const event = buildJournalEvent({ type, actor, episode: turn.unit, data, ...(actor === "human" ? {} : { correlationId: turn.id }) });
   const file = path.join(turn.unitDir, JOURNAL_RELATIVE_PATH);
   try {
     mkdirSync(path.dirname(file), { recursive: true });
@@ -641,11 +701,11 @@ function append(turn, type, data, last, warn) {
  * line already says what the file holds. With `note`, its state now is noted.
  */
 async function settle(root, turn, at, held, { warn, note, prior: known } = {}) {
-  const { state, notedAt } = known ?? await turn.priorOf(at);
+  const { state, notedAt, touched = false } = known ?? await turn.priorOf(at);
   let prior = state;
   const now = await stateIn(turn.unitDir, at);
   if (sameState(prior, now)) return null;
-  const noted = async () => { if (note) await turn.note(at, now); };
+  const noted = async (also = false) => { if (note) await turn.note(at, now, touched || also); };
   const place = await placeOf(root, turn, at);
   const file = path.join(turn.unitDir, at);
   // Media is never read: that it changed is known by its size and times.
@@ -661,12 +721,10 @@ async function settle(root, turn, at, held, { warn, note, prior: known } = {}) {
   if (said && said.revision === null) prior = null;
   else if (said && !(prior?.sha && said.revision === revisionIn(prior.sha))) prior = {};
 
-  // The same bytes, touched or written again; or a file not read, whose size and time are as they were: its mode changed.
-  const untouched = isFile(prior) && isFile(now) && (prior.sha && revision
-    ? revisionIn(prior.sha) === revision
-    : prior.size === now.size && prior.mtime === now.mtime && prior.ino === now.ino);
-  if (untouched || (prior === null && now === null)) {
-    await noted();
+  // The same bytes, touched or written again; or a file not read that is the same one, of the same size: touched, and said with the others.
+  const same = isFile(prior) && isFile(now) && (prior.sha && revision ? revisionIn(prior.sha) === revision : maybeTouched(prior, now));
+  if (same || (prior === null && now === null)) {
+    await noted(same && !prior.sha && prior.mtime !== now.mtime);
     return null;
   }
 
@@ -692,6 +750,9 @@ async function settle(root, turn, at, held, { warn, note, prior: known } = {}) {
   };
 }
 
+/** Whether a file that is not read is the one it was, of the size it was: only its times are newer, and whether its bytes changed is not known. */
+const maybeTouched = (was, now) => isFile(was) && isFile(now) && was.copy === undefined && was.size === now.size && was.ino === now.ino;
+
 /** Settle, and say it. */
 async function settled(root, turn, at, held, options) {
   const say = await settle(root, turn, at, held, options);
@@ -713,84 +774,172 @@ async function settleMove(root, turn, from, to, held, warn) {
   return async () => append(turn, "file-changed", { change: "moved", path: from, to, kind: "file", previous: null, origin: "agent" }, () => held.checkNow(lock), warn);
 }
 
-const CLOSED = ".closed-";
-
-/** Take a turn's baseline away, whole and at once, so that a change under way finds none; and the folder of the turns with the last. */
-async function closed(dir) {
-  const turns = path.dirname(dir);
-  const aside = path.join(turns, `${CLOSED}${path.basename(dir)}-${process.pid}-${(copies += 1)}`);
-  try {
-    await fs.rename(dir, aside);
-    await fs.rm(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 });
-  } catch { /* gone, or being written in: what is left is hidden, and removed by whoever looks next */ }
+/**
+ * Close a turn all of which is said: its baseline is taken away, whole and at
+ * once, so that a change under way finds none, then its mark, and the folder of
+ * the turns with the last.
+ */
+async function closed(root, unitDir, id) {
+  const turns = path.join(unitDir, TURNS_DIR);
+  const aside = path.join(turns, `${CLOSED}${id}-${process.pid}-${(copies += 1)}`);
+  const there = await fs.rename(path.join(turns, id), aside).then(() => true, () => false);
+  await fs.rm(await markOf(root, id), { force: true });
+  // Being written in, what is left is hidden, and removed by whoever looks next.
+  // Its files a few at once: asked for all together, tens of thousands hold the event loop.
+  for (const name of there ? ["content", "notes"] : []) {
+    const copies = path.join(aside, name);
+    await each(await fs.readdir(copies).catch(() => []), (copy) => fs.unlink(path.join(copies, copy)).catch(() => undefined));
+  }
+  if (there) await fs.rm(aside, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }).catch(() => undefined);
   await fs.rmdir(turns).catch(() => undefined);
+  await fs.rmdir(path.dirname(await markOf(root, id))).catch(() => undefined);
 }
 
-/** End a turn without a word: what it had to say has been said. */
-export async function closeTurn(root, unit, id) {
-  const unitDir = await unitFolder(root, unit);
-  if (unitDir) await closed(path.join(unitDir, TURNS_DIR, id));
+const counted = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Say in the unit's journal what of a turn could not be recorded, or only that
+ * files were touched, one line for each: `scope`, `reason`, and with files how
+ * many and the first of them. False when one cannot be written.
+ */
+function tell(turn, lines, warn) {
+  return lines.every(({ scope, reason, files }) => {
+    if (scope !== "touched") warn?.(`the turn ${turn.id}: ${reason}`);
+    const data = { scope, reason, ...(files ? { count: files.length, paths: files.slice(0, NAMED) } : {}), origin: "agent" };
+    return append(turn, "turn-unrecorded", data, () => {}, warn);
+  });
 }
 
-/** Say in the unit's journal that what the agent wrote in a turn, or a part of it, could not be recorded. False when that cannot be either. */
-export async function sayUnrecorded(root, unit, id, scope, reason, warn) {
+/**
+ * Close a turn of which nothing can be told, saying so in the unit's journal.
+ * False when that cannot be written: the turn stays marked, and is said by
+ * whoever looks next.
+ */
+export async function closeUnrecorded(root, unit, id, reason, warn) {
   const unitDir = await unitFolder(root, unit);
-  warn?.(`the turn ${id}: ${reason}`);
-  return unitDir !== null && append({ unitDir, unit, id }, "turn-unrecorded", { scope, reason, origin: "agent" }, () => {}, warn);
+  if (unitDir === null) {
+    await fs.rm(await markOf(root, id), { force: true });
+    return true;
+  }
+  if (!tell({ unitDir, unit, id }, [{ scope: "turn", reason }], warn)) return false;
+  await closed(root, unitDir, id);
+  return true;
+}
+
+/** Leave a turn for later, all but `left` of it said: what its unit's files become from now on is another turn's. */
+async function putOff(root, turn, left) {
+  const states = [];
+  for (const at of left) states.push([at, await stateIn(turn.unitDir, at)]);
+  const file = path.join(turn.dir, "rest.json");
+  const says = saysOf(await readLock(await markOf(root, turn.id)));
+  await fs.writeFile(`${file}.${process.pid}`, sealed({ says, left: states }));
+  await fs.rename(`${file}.${process.pid}`, file);
 }
 
 /**
  * End a turn: say each file of its unit that is not as it was, or as it was
- * last noted, keep what it held, and remove the baseline. `left` counts the
- * changes that could not be said (a file another process holds, a full disk):
- * the baseline then stays, and the turn can be ended again; with `last`, they
- * are said not to be recorded, and it is removed. `until`: when, by
- * performance.now(), to stop and leave the rest. Null when the baseline is not
- * whole: the journal says that the turn is not recorded, and what is left of it
- * is removed. With `open`, what differs is said and noted, and the turn goes on.
+ * last noted, keep what it held, and close it. Answers what became of it:
+ * - `closed`: each change is said, or a line says how many are not and which;
+ * - `left`: some could not be said yet (`left` counts them) and nothing says
+ *   so: the turn can be ended again. With `last` they are told not to be
+ *   recorded, and it is left only when that cannot be written;
+ * - `open`: with `open`, what differs was said until now, and what could not be
+ *   is put off: the turn is another gateway's, or could not be closed.
+ *
+ * `until`: when, by performance.now(), to stop; `progress` is told each time a
+ * part of the work is done. `dead`: what `takeOver` answered of it.
  */
-export async function reconcileTurn(root, unit, id, { warn, waitMs = WAIT_MS, last = false, open = false, until = () => Infinity } = {}) {
+export async function reconcileTurn(root, unit, id, { warn, waitMs = WAIT_MS, last = false, open = false, dead = null, until = () => Infinity, progress = () => {} } = {}) {
   const unitDir = await unitFolder(root, unit);
-  if (!unitDir) return null;
-  const dir = path.join(unitDir, TURNS_DIR, id);
+  if (!unitDir) return { outcome: "closed", changed: 0, left: 0 };
   try {
     const turn = await OpenTurn.at(root, unitDir, id);
     if (!turn) throw new BaselineLost("it is gone");
-    const { changed, left, why, unnamed } = await reconcile(root, turn, { warn, waitMs, until, open });
-    if (open || (left.length > 0 && !last)) return { changed, left: left.length };
+    turn.unit = unit;
+    const rest = dead ? await turn.rest(dead.says) : null;
+    const { changed, left, why, unnamed, touched, since } = await reconcile(root, turn, { warn, waitMs, until, open, rest, progress });
+    if (open) {
+      await putOff(root, turn, left);
+      return { outcome: "open", changed, left: left.length };
+    }
+    if (left.length > 0 && !last) return { outcome: "left", changed, left: left.length };
+    const lines = [];
+    if (touched.length > 0) lines.push({ scope: "touched", files: touched, reason: `${counted(touched.length, "file was", "files were")} touched and not read: ${touched.length === 1 ? "it" : "each"} is the file it was, of the same size, with a newer time, and may or may not have changed.` });
     const reasons = [];
-    if (left.length > 0) reasons.push(`${left.length} changed ${left.length === 1 ? "file was" : "files were"} not recorded (${left.slice(0, 3).join(", ")}${left.length > 3 ? ", …" : ""}): ${why}.`);
-    if (unnamed > 0) reasons.push(`${unnamed} ${unnamed === 1 ? "file changed whose name is" : "files changed whose names are"} not UTF-8, which the journal cannot name.`);
-    if (reasons.length > 0) await sayUnrecorded(root, unit, id, "part", reasons.join(" "), warn);
-    await closed(dir);
-    return { changed, left: 0 };
+    if (left.length > 0) reasons.push(`${counted(left.length, "changed file was", "changed files were")} not recorded: ${why}.`);
+    if (since.length > 0) reasons.push(`${counted(since.length, "changed file was", "changed files were")} not recorded before ${since.length === 1 ? "it" : "they"} changed again.`);
+    if (unnamed > 0) reasons.push(`${counted(unnamed, "file changed whose name is", "files changed whose names are")} not UTF-8, which the journal cannot name.`);
+    const unsaid = [...left, ...since];
+    if (reasons.length > 0) lines.push({ scope: "part", reason: reasons.join(" "), ...(unsaid.length > 0 ? { files: unsaid } : {}) });
+    if (!tell(turn, lines, warn)) {
+      await putOff(root, turn, unsaid);
+      return { outcome: "left", changed, left: Math.max(1, unsaid.length) };
+    }
+    await closed(root, unitDir, id);
+    return { outcome: "closed", changed, left: 0 };
   } catch (error) {
     if (!(error instanceof BaselineLost)) throw error;
-    if (open) return null;
-    await sayUnrecorded(root, unit, id, "turn", `What the agent wrote by itself in this turn could not be recorded: the note of the unit's files taken when it began is not whole (${error.message}).`, warn);
-    await closed(dir);
-    return null;
+    // Another gateway's is its own to tell, when it ends it.
+    if (open) return { outcome: "open", changed: 0, left: 0 };
+    const told = await closeUnrecorded(root, unit, id, `What the agent wrote by itself in this turn could not be recorded: the note of the unit's files taken when it began is not whole (${error.message}).`, warn);
+    return { outcome: told ? "closed" : "left", changed: 0, left: told ? 0 : 1 };
   }
 }
 
-async function reconcile(root, turn, { warn, waitMs, until, open }) {
+/** Put a turn off as it is: what is left of it, as `reconcileTurn` left it, is its owner's no more. After its lease is let go. */
+export async function letBe(root, unit, id) {
+  const unitDir = await unitFolder(root, unit);
+  const turn = unitDir && await OpenTurn.at(root, unitDir, id).catch(() => null);
+  const text = turn && await fs.readFile(path.join(turn.dir, "rest.json"), "utf-8").catch(() => null);
+  if (text) await putOff(root, turn, unsealed(text, "what was left to say of it").left.map(([at]) => at));
+}
+
+async function reconcile(root, turn, { warn, waitMs, until, open, rest, progress }) {
+  let advanced = performance.now();
+  const advance = () => {
+    advanced = performance.now();
+    progress();
+  };
   const count = turn.lists.length;
   const there = Array.from({ length: count }, () => []);
-  const unnamed = await walk(turn.unitDir, [], turn.film, { file: (at) => there[listOf(at, count)].push(at) });
+  const unnamed = await walk(turn.unitDir, [], turn.film, { file: (at) => there[listOf(at, count)].push(at), folder: advance });
   const notes = await turn.notes();
   const noted = Array.from({ length: count }, () => []);
   for (const at of notes.keys()) noted[listOf(at, count)].push(at);
+  const folders = new Map();
+  /** The levels over a file, known by its folder. */
+  const levelsOf = async (at) => {
+    const folder = path.dirname(at);
+    if (!folders.has(folder)) folders.set(folder, (await placeOf(root, turn, at)).store.map(({ levelDir }) => levelDir));
+    return folders.get(folder);
+  };
   // A list at a time: what is held in memory does not grow with the unit's files, but for their paths.
   const changed = [];
+  const since = [];
+  const touched = open ? [] : [...notes.values()].filter((note) => note.touched).map((note) => note.path);
   for (let k = 0; k < count; k += 1) {
     const base = await turn.list(k);
     const present = new Set(there[k]);
     there[k] = null;
     await each([...new Set([...present, ...base.keys(), ...noted[k]])], async (at) => {
+      if (rest && !rest.has(at)) return; // said before another turn went past this one
       const prior = notes.get(at) ?? { state: base.get(at) ?? null, notedAt: 0 };
       const now = present.has(at) ? await stateAt(path.join(turn.unitDir, at)) : null;
-      if (!sameState(prior.state, now)) changed.push({ at, prior, now });
+      if (sameState(prior.state, now)) return;
+      if (rest && !sameState(rest.get(at), now)) {
+        since.push(at);
+        return;
+      }
+      if (!maybeTouched(prior.state, now)) {
+        changed.push({ at, prior, now });
+        return;
+      }
+      const said = await turn.saidOf(at, await levelsOf(at), prior.notedAt, false);
+      if (prior.state.mtime === now.mtime || (said && isAsSaid(said, now, null))) return;
+      if (open) await turn.note(at, now, true);
+      else if (!prior.touched) touched.push(at);
     });
+    advance();
   }
   changed.sort((a, b) => (a.at < b.at ? -1 : 1));
   const came = new Map(changed.filter(({ prior, now }) => prior.state === null && isFile(now)).map((change) => [change.now.ino, change]));
@@ -806,7 +955,7 @@ async function reconcile(root, turn, { warn, waitMs, until, open }) {
   const left = [];
   let why = "";
   const leave = (paths, reason) => {
-    left.push(paths[0]);
+    left.push(...paths);
     why = reason;
   };
   // What is kept is made ready several at once, and said in the order of the paths.
@@ -826,52 +975,67 @@ async function reconcile(root, turn, { warn, waitMs, until, open }) {
       try {
         const lines = ready.get(paths);
         if (lines instanceof Error) throw lines;
-        for (const line of lines) if (line && !(await line())) leave(paths, "its journal could not be written");
-        if (open && paths.length === 2) for (const at of paths) await turn.note(at, await stateIn(turn.unitDir, at));
+        for (const line of lines) {
+          if (line && !(await line())) {
+            leave(paths, "the unit's journal could not be written");
+            break;
+          }
+        }
+        if (open && paths.length === 2 && !left.includes(paths[0])) for (const at of paths) await turn.note(at, await stateIn(turn.unitDir, at));
       } catch (error) {
         if (error instanceof FilesBusyError || error instanceof BaselineLost) throw error;
         leave(paths, messageOf(error));
       }
     }
+    advance();
   };
+  // Never waits here for another process: what it holds is come back to, once the rest is done.
   const under = async (batch) => {
     const locks = await Promise.all(batch.flat().map(async (at) => (await placeOf(root, turn, at)).lock));
-    await withLibraryLocks(root, locks, say(batch), { waitMs: Math.max(0, Math.min(waitMs, until() - performance.now())) });
+    await withLibraryLocks(root, locks, say(batch), { waitMs: 0 });
   };
   const late = () => performance.now() >= until();
   const saidAlready = async (paths) => {
     for (const at of paths) {
-      const { store } = await placeOf(root, turn, at);
-      const said = await turn.saidOf(at, store.map(({ levelDir }) => levelDir), priors.get(at).notedAt);
+      const said = await turn.saidOf(at, await levelsOf(at), priors.get(at).notedAt);
       if (!said || !isAsSaid(said, await stateIn(turn.unitDir, at), null)) return false;
     }
     return true;
   };
-  for (let i = 0; i < work.length; i += BATCH) {
-    const batch = work.slice(i, i + BATCH);
-    if (late()) {
-      // One said when the turn was ended before, and not touched since, is not left.
-      for (const paths of work.slice(i)) if (!(await saidAlready(paths))) leave(paths, "the next message to the agent could wait no longer");
-      break;
-    }
-    try {
-      await under(batch);
-    } catch (error) {
-      if (!(error instanceof FilesBusyError)) throw error;
-      // One of them is held, or this process lost its locks: each by itself, and what was said already is not said again.
-      for (const paths of batch) {
-        for (const at of paths) priors.set(at, await turn.priorOf(at));
-        await under([paths]).catch((busy) => {
-          if (!(busy instanceof FilesBusyError)) throw busy;
-          leave(paths, "another process was changing it");
-        });
+  for (let pending = work; pending.length > 0;) {
+    const busy = [];
+    for (let i = 0; i < pending.length; i += BATCH) {
+      const batch = pending.slice(i, i + BATCH);
+      if (late()) {
+        busy.push(...pending.slice(i));
+        break;
+      }
+      try {
+        await under(batch);
+      } catch (error) {
+        if (!(error instanceof FilesBusyError)) throw error;
+        // One of them is held, or this process lost its locks: each by itself, and what was said already is not said again.
+        for (const paths of batch) {
+          for (const at of paths) priors.set(at, await turn.priorOf(at));
+          await under([paths]).catch((each) => {
+            if (!(each instanceof FilesBusyError)) throw each;
+            busy.push(paths);
+          });
+        }
       }
     }
+    if (busy.length > 0 && (late() || performance.now() - advanced > waitMs)) {
+      // One said when the turn was ended before, and not touched since, is not left.
+      for (const paths of busy) if (!(await saidAlready(paths))) leave(paths, late() ? "the next message to the agent could wait no longer" : "another process was changing them");
+      break;
+    }
+    if (busy.length > 0) await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+    pending = busy;
   }
   const before = new Map(turn.unnamed);
   const after = new Map(unnamed);
   const hidden = [...new Set([...before.keys(), ...after.keys()])].filter((name) => before.get(name) !== after.get(name)).length;
-  return { changed: work.length, left, why, unnamed: hidden };
+  return { changed: work.length, left, why, unnamed: hidden, touched: touched.sort(), since: since.sort() };
 }
 
 // ── Beside a change that is not the agent's ─────────────────────────────────
@@ -890,15 +1054,26 @@ async function settleAt(root, places, held, warn) {
   }
 }
 
-/** Note files, or those in folders, as they are now. */
-async function noteAt(root, places) {
+/**
+ * Note files, or those in folders, as they are now. `unknown`: those a person's
+ * change may or may not have written, their bytes not read: said as the
+ * person's in the turn's unit, so that they are never taken for the agent's.
+ */
+async function noteAt(root, places, held, unknown = new Set(), warn) {
   for (const { file, tree } of places) {
+    let said = false;
     for (const turn of await turnsOver(root, file)) {
       const at = pathIn(turn, file);
       if (at === null) continue;
       for (const each of tree ? await pathsUnder(turn, file) : [at]) {
         const now = await stateIn(turn.unitDir, each);
-        if (!sameState((await turn.priorOf(each)).state, now)) await turn.note(each, now);
+        const prior = await turn.priorOf(each);
+        if (sameState(prior.state, now)) continue;
+        if (unknown.has(file) && isFile(now) && !said) {
+          const line = { change: prior.state === null ? "created" : "written", path: each, kind: "file", revisionUnknown: true, previous: null, origin: "human" };
+          said = append(turn, "file-changed", line, () => held.checkNow(), warn, "human");
+        }
+        await turn.note(each, now, prior.touched);
       }
     }
   }
@@ -918,7 +1093,7 @@ export async function besideTurns(history, held, files, { tree = false } = {}) {
   };
   const places = asPlaces(files, tree);
   await settleAt(history.root, places, held, history.warn).catch(lost);
-  return () => noteAt(history.root, places).catch(lost);
+  return () => noteAt(history.root, places, held).catch(lost);
 }
 
 /**
@@ -927,7 +1102,9 @@ export async function besideTurns(history, held, files, { tree = false } = {}) {
  * to the files, or in the folders, it may change; after it, `noteTurns` takes
  * the files it wrote as they are, so that the change is never said to be the
  * agent's. Give `noteTurns` only what was written: whatever else it is given is
- * taken from the agent.
+ * taken from the agent. `unknown`: files it may have written, whose bytes were
+ * not read to know it: they are the person's too, and a line says so, with
+ * `revisionUnknown`.
  */
 export async function settleTurns(root, files, { warn, waitMs } = {}) {
   await underLocks(root, files, waitMs, async (held, reals) => {
@@ -936,8 +1113,11 @@ export async function settleTurns(root, files, { warn, waitMs } = {}) {
   });
 }
 
-export async function noteTurns(root, files, { waitMs } = {}) {
-  await underLocks(root, files, waitMs, (_held, reals) => noteAt(root, asPlaces(reals, false)));
+export async function noteTurns(root, files, { waitMs, unknown = [], warn } = {}) {
+  await underLocks(root, [...files, ...unknown], waitMs, async (held, reals) => {
+    const known = new Set(await Promise.all(files.map(entryPathOf)));
+    await noteAt(root, asPlaces(reals, false), held, new Set(reals.filter((real) => !known.has(real))), warn);
+  });
 }
 
 /** Run `work` on those of `files` a turn is open over, as they really are, under their locks; with none, nothing is locked. */

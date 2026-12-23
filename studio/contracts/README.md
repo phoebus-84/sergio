@@ -136,8 +136,11 @@ agent's work from the change; a writer that does not go through
 `file-history.mjs` does so around what it does for a person (`settleTurns`,
 `noteTurns`). 0.18.0 adds, on a `file-changed` event, `notKept` (a file was
 there and its content was not kept) and `revisionUnknown` (its bytes were not
-read); the event `turn-unrecorded`, for what of a turn could not be recorded;
-and `turns` to `EngineRecord`: a unit's `.cache/turns/`, where the baseline is.
+read); the event `turn-unrecorded`, for what of a turn could not be recorded,
+and for files it only touched; `turns` to `EngineRecord`: a unit's
+`.cache/turns/`, where the baseline is (the mark of an open turn is among the
+library's `locks`); and the gateway's event `turn-recording`, said while a
+message to the agent waits for its last turn to be recorded.
 The schema is closed, so a reader at an earlier version counts such lines as
 malformed.
 

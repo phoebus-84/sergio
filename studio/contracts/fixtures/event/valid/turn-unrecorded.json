@@ -12,8 +12,13 @@
   "type": "turn-unrecorded",
   "correlationId": "turn_01KCAW2Q000000000000000001",
   "data": {
-    "scope": "turn",
-    "reason": "The note of the unit's files taken when the turn began is gone.",
+    "scope": "part",
+    "reason": "2 changed files were not recorded: another process was changing them.",
+    "count": 2,
+    "paths": [
+      "script.md",
+      "notes.md"
+    ],
     "origin": "agent"
   }
 }
