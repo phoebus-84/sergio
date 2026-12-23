@@ -34,6 +34,7 @@ export const READ_ONLY_TOOLS = [
   "pva_snapshot",
   "pva_budget_status",
   "pva_kept_versions",
+  "pva_plan_free_space",
   "pva_estimate_cost",
   "pva_check_staleness",
   "pva_list_skills",

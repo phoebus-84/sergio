@@ -39,6 +39,8 @@ const validFixtures = [
   "fixtures/event/valid/manifest-changed.json",
   // A tool a person ran through the gateway (ADR-0085).
   "fixtures/event/valid/tool-run.json",
+  // What a person freed of what the engine kept (ADR-0094).
+  "fixtures/event/valid/space-freed.json",
 ];
 
 for (const fixturePath of validFixtures) {
@@ -58,6 +60,7 @@ const invalidFixtures = [
   "fixtures/event/invalid/missing-actor.json",
   "fixtures/event/invalid/cut-changed-without-origin.json",
   "fixtures/event/invalid/file-changed-renamed.json",
+  "fixtures/event/invalid/space-freed-by-the-agent.json",
   "fixtures/event/invalid/manifest-changed-no-keys.json",
   "fixtures/event/invalid/tool-run-failed-without-why.json",
 ];

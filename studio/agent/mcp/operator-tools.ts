@@ -167,6 +167,7 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_stock_clips: { kind: "read", readOnly: true, why: "the motions a new rig can carry" },
   pva_analyze_audio: { kind: "read", readOnly: true, why: "a sound's loudness and silences, before an edit" },
   pva_kept_versions: { kind: "read", readOnly: true, why: "what the earlier versions of the unit's files take, before a person frees any" },
+  pva_plan_free_space: { kind: "read", readOnly: true, why: "what a person would drop by freeing space, before they do: the drop is a route of its own" },
 });
 
 /**

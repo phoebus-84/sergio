@@ -184,7 +184,7 @@ describe("GET …/episodes/:episode/journal (#228)", () => {
     const { root, get } = await library();
     expect((await get("/api/channels/lessons/series/physics/episodes/nobody/journal", UNIT_ROUTE, 404)).error).toBe("UNIT_NOT_FOUND");
     await rm(join(root, "lessons", "series", "physics", "episodes", "tides", "journal", "events.jsonl"));
-    expect(await get(EPISODE_URL, UNIT_ROUTE)).toEqual({ unit: "lessons/physics/tides", events: [], undo: [], earlier: null, malformed: 0 });
+    expect(await get(EPISODE_URL, UNIT_ROUTE)).toEqual({ unit: "lessons/physics/tides", events: [], undo: [], noLongerKept: [], earlier: null, malformed: 0 });
   });
 
   it("refuses a journal that cannot be read, saying why with no path of the machine, never 200 with nothing", async () => {
@@ -448,7 +448,11 @@ describe("what a client asks to put back an entry of a film's journal (#189)", (
   it("holds the fixtures' entries to what undoOf makes of their events", () => {
     for (const answer of fixtures.UnitJournal) {
       const [channel, series, episode] = answer.unit.split("/");
-      expect(answer.events.map((event) => undoOf({ channel, series, episode }, event as never))).toEqual(answer.undo);
+      const made = answer.events.map((event) => undoOf({ channel, series, episode }, event as never));
+      // One whose earlier content is no longer kept would have been the restore of that one (ADR-0094).
+      const gone = answer.noLongerKept.map((one, i) => (one ? { i, id: one.id } : null)).filter((one) => one !== null);
+      for (const { i, id } of gone) expect([made[i], answer.undo[i]]).toMatchObject([{ kind: "restore", body: { id } }, null]);
+      expect(made.map((undo, i) => (answer.noLongerKept[i] ? null : undo))).toEqual(answer.undo);
     }
     for (const answer of fixtures.FilmJournal) {
       for (const entry of answer.entries) {

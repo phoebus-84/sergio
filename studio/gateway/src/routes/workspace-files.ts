@@ -14,7 +14,7 @@
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import * as fs from "node:fs/promises";
-import { createReadStream, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import {
   channelPath,
@@ -35,7 +35,7 @@ import { noteCutWrites } from "../journal/cut-writes.js";
 import { changesOfTree, refuseToAgent, refusedToAgent } from "../journal/operator-files.js";
 import { STAGING_DIR } from "@studio/contracts/src/engine-records.mjs";
 import { isWriteTemporary, temporaryOf } from "@studio/contracts/src/write-temporary.mjs";
-import { listRevisions, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
+import { listRevisions, noLongerKept, revisionFile } from "@studio/contracts/src/file-revisions.mjs";
 import {
   deleteFile, makeFolder, moveFile, putBackLeft, restoreFile, revisionOf, writeFiles, type FileHistory, type FileRefusal, type FilesWritten, type Stale, type StepStopped, type WrittenFile,
 } from "@studio/contracts/src/file-history.mjs";
@@ -294,6 +294,10 @@ export function refuseChange(reply: FastifyReply, refusal: FileRefusal, expected
     case "no-unit": return refuse(reply, 404, ErrorCode.UNIT_NOT_FOUND, "The unit is not in the library");
   }
 }
+
+/** An earlier content that was kept and is not any more (ADR-0094): said with when, for a history to show it. */
+const refuseNotKept = (reply: FastifyReply, relative: string, id: string, droppedAt: string | null) =>
+  refuse(reply, 410, ErrorCode.REVISION_NOT_KEPT, `This version of ${relative} is no longer kept${droppedAt ? `: a person freed its space on ${droppedAt.slice(0, 10)}` : ""}. Nothing was changed`, { path: relative, id, droppedAt });
 
 /** What of a step was made before it stopped, as an answer says it: a client told nothing would take the whole as undone. */
 const madeBefore = (written: readonly { path: string }[] = []) => (written.length > 0 ? `: ${written.map((file) => file.path).join(", ")} was written before it, and nothing else was changed` : "");
@@ -654,7 +658,7 @@ export function registerWorkspaceFileRoutes(
   // ── Revisions ─────────────────────────────────────────────────────────
   app.get(`${prefix}/revisions`, {
     schema: {
-      description: `List stored versions of a file at the ${level} level.`,
+      description: `List stored versions of a file at the ${level} level; contentAvailable says whether each is still kept. With id, its bytes, or 410 REVISION_NOT_KEPT when it is no longer.`,
       tags: ["workspace"],
     },
   }, async (request: FastifyRequest, reply: FastifyReply) => {
@@ -677,8 +681,15 @@ export function registerWorkspaceFileRoutes(
     // With `id`, return that version's bytes rather than the list.
     // Streamed, not read whole into memory (#234).
     if (query.id) {
+      // Opened at once: a version dropped after is read to its end all the same.
       const stored = await revisionFile(store, query.id);
-      if (stored === null) {
+      const bytes = stored && await fs.open(stored.file, "r").catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (!bytes) {
+        const dropped = await noLongerKept(store, query.id);
+        if (dropped) return refuseNotKept(reply, query.path, query.id, dropped.droppedAt);
         return fail(reply, 404, "NOT_FOUND", `No such revision: ${query.id}`);
       }
       const type = contentTypeFor(query.path)
@@ -686,7 +697,7 @@ export function registerWorkspaceFileRoutes(
       return reply
         .header("content-type", type)
         .header("content-length", String(stored.size))
-        .send(createReadStream(stored.file));
+        .send(bytes.createReadStream());
     }
 
     const answer: RevisionList = { path: query.path, revisions: await listRevisions(store) };
@@ -723,6 +734,7 @@ export function registerWorkspaceFileRoutes(
     });
     if (result.outcome === "refused") return refuseToAgent(reply, result.refusal);
     if (result.outcome === "unknown") return fail(reply, 404, "NOT_FOUND", `No such revision: ${id}`);
+    if (result.outcome === "not-kept") return refuseNotKept(reply, relative, id, result.droppedAt);
     if (result.outcome === "damaged") {
       return refuse(reply, 409, ErrorCode.REVISION_DAMAGED, `The kept version is damaged: its bytes are not those that were kept as ${id}. Nothing was changed`, { path: relative, id });
     }
