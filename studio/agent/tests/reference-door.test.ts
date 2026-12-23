@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { UnitNameError } from "@studio/contracts/src/layout.mjs";
 import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { REFERENCE_AS_GUIDANCE, referenceGuide } from "../src/reference-guidance.js";
 import createExtension from "../extensions/index.js";
@@ -247,6 +248,35 @@ describe("every tool the studio registers", () => {
     // A text that says a picture's name is no list of files.
     put(`${at}/notes.txt`, "references/ferry.png\nassets/copy.png is the light I want\n");
     expect(() => refuseReferencesGiven(root, "pva_citations", { ...EPISODE, path: "notes.txt" })).not.toThrow();
+  });
+
+  // Two doors stand around every tool as registered: its unit's names (ADR-0097), then this one. Neither is the other's.
+  it("is refused first for a unit's name that leads out, and with a good name for the picture", async () => {
+    vi.stubGlobal("fetch", async () => { throw new Error("no test asks a provider"); });
+    const still = join(root, "tide/assets/copy.png");
+    const wrong: string[] = [];
+    const asked = new Set<string>();
+    try {
+      for (const { tool, one } of all) {
+        const guides = picturesGiven(tool.name).get(one.param.replace(/\[\]/g, "").split(".").at(-1)!) === "reference";
+        if (guides || one.param in (LET_THROUGH[tool.name] ?? {})) continue;
+        for (const call of callsOf(one, still)) {
+          const good = JSON.stringify(call);
+          const bad = good.replace(/"(channel|film|owner|project)":"(lessons|tide)"/g, '"$1":"../$2"');
+          // A unit named by its folder alone has no name to hold.
+          if (bad === good) continue;
+          asked.add(tool.name);
+          const refused = async (params: string): Promise<unknown> => registered.get(tool.name)!.execute("c", JSON.parse(params), AbortSignal.abort(), undefined, {}).then(() => "it ran", (error: unknown) => error);
+          const [forName, forPicture] = [await refused(bad), await refused(good)];
+          if (!(forName instanceof UnitNameError)) wrong.push(`${tool.name} ${one.param}, a name that leads out: ${forName}`);
+          if (!/kept as a reference only/.test(String(forPicture))) wrong.push(`${tool.name} ${one.param}, a good name: ${forPicture}`);
+        }
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(wrong).toEqual([]);
+    expect(asked.size).toBeGreaterThan(80);
   });
 
   // Through what the extension registers, called as a harness calls it: the door is not there unless it is put there.

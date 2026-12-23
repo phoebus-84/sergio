@@ -69,7 +69,9 @@ of, and the refusal says which record to mend. Refused, each in one sentence tha
   its own door, below). What may name one all the same is a short list, each with why (`LET_THROUGH`). A
   test reads the parameters from the tools' own definitions and tries them all, so a tool added
   is held with no line written; another calls tools through the registration, and fails when the
-  door is taken from it;
+  door is taken from it. The names of the call's unit are held before it
+  ([ADR-0097](0097-a-unit-is-addressed-by-names-held-in-one-place.md)): one that leads out of the
+  library is refused before a file is looked for by it;
 - **a job** (`pva_run_job`), at the files it will read. A job hands its texts to globs and to a
   shell, and there is always one more way to spell a name, so the door on its parameters is only
   the first and cheap refusal. The one that holds (`job-references.ts`) comes when the names have
