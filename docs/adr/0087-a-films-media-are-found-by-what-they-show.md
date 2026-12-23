@@ -95,7 +95,22 @@ finds nothing in two hundred clips that hold it.
   each. ONNX Runtime loads and runs without giving its thread back: measured
   with the stand-in below, an index held its process 1.3 s at a time for as
   long as it ran, and a first question 1.06 s. With threads it is 0.11 s and
-  0.01 s.
+  0.01 s. A thread ends when it is idle for five minutes, or when it has not
+  answered for two; who waits is told, and the next question opens another.
+- **The thread that asks keeps the runtime's native module loaded.** It
+  registers itself in the old way, from a constructor, and Node closes a
+  Worker's libraries with it: loaded again, one that was not really unloaded
+  runs no constructor, and Node refuses it ("Module did not self-register").
+  While one thread holds it, Node hands the others what it registered, and it
+  never closes the main thread's. That is in Node's own code
+  (`src/node_binding.cc`, `src/env.cc`), the same for Linux, macOS and
+  Windows, and the six builds of the runtime register alike; it was **run on
+  Linux x64 only**. It costs some 10 ms once, and no weights.
+- **A question gives the thread back as it reads and ranks.** It reads the
+  record of each held file: in one go that held the process 89 ms at 1 500
+  files and 611 ms at 10 000. In steps of some 5 ms it holds it 8 ms and
+  26 ms, for the same 0.1 s and 0.7 s in all
+  (`studio/agent/bench/meaning-stall.mts`).
 - **A person finds through the gateway, and does not index there**
   ([ADR-0085](0085-the-gateway-runs-the-agents-tools-for-the-operator.md)).
   The three tools that find are on its list: they build no command, use an id
@@ -145,6 +160,13 @@ of memory with both halves loaded, let go after five idle minutes. Two hundred
 clips of a dozen frames are some eight minutes, once.
 
 ## Left open
+
+- **CI does not run the real runtime.** An install does not bring it, so the
+  tests that load it, end its thread and load it again are skipped there, with
+  the reason in their name. They run with `SERGIO_ONNXRUNTIME` naming an
+  installed one, and have to be run by hand when its version, or how threads
+  are opened and ended, changes. The rest is held by a stand-in in JavaScript,
+  which cannot show what a native module does.
 
 - **An episode has no footage log.** `footage/` and its catalog exist only for
   films, so what was shot for an episode, and anything in its folders without
