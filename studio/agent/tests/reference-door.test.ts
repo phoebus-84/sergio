@@ -118,24 +118,42 @@ interface Registered { name: string; parameters: Schema; execute(...args: unknow
 const registered = new Map<string, Registered>();
 createExtension(new Proxy({}, { get: (_target, key) => (key === "registerTool" ? (tool: Registered) => registered.set(tool.name, tool) : () => undefined) }) as never);
 
-/** Every text parameter of a tool, by its place in its schema, with a call that gives it one value. */
-function textParameters(schema: Schema, at = "", wrap: (value: unknown) => unknown = (value) => value): { param: string; call: (text: string) => Record<string, unknown> }[] {
+/** Where in a call a unit is named: the object that names it, with its names there and nowhere else. */
+type Named = Record<string, unknown>;
+/** The names of a unit an object of a schema takes, for this library's; none when it takes none. */
+const UNIT_FOLDER = "lessons/series/physics/episodes/tides";
+function namesIn({ properties = {} }: Schema): Named {
+  if (properties.film) return { film: "tide", ...(properties.scene ? { scene: "010-shore" } : {}), ...(properties.shot ? { shot: "010-sky" } : {}) };
+  if (properties.channel) return { ...EPISODE };
+  if (properties.dir) return { dir: UNIT_FOLDER };
+  if (properties.unit) return { unit: properties.unit.type === "string" ? Object.values(EPISODE).join("/") : { ...EPISODE } };
+  return properties.owner ? { owner: "lessons" } : properties.project ? { project: "lessons" } : {};
+}
+
+/** Two calls made one, a list's items one by one. */
+function merged(a: unknown, b: unknown): unknown {
+  if (Array.isArray(a) && Array.isArray(b)) return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => (i in a && i in b ? merged(a[i], b[i]) : i in b ? b[i] : a[i]));
+  if (a && b && typeof a === "object" && typeof b === "object") return Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((key) => [key, key in a && key in b ? merged((a as Named)[key], (b as Named)[key]) : key in b ? (b as Named)[key] : (a as Named)[key]]));
+  return b;
+}
+
+/** Every text parameter of a tool, by its place in its schema, with a call that gives it one value; and, for each object around it that can name a unit, that naming alone. */
+function textParameters(schema: Schema, at = "", wrap: (value: unknown) => unknown = (value) => value, units: Named[] = []): { param: string; call: (text: string) => Record<string, unknown>; units: Named[] }[] {
   const branches = [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])];
-  if (branches.length > 0) return branches.flatMap((branch) => textParameters(branch, at, wrap));
-  if (schema.type === "array") return textParameters(schema.items ?? {}, `${at}[]`, (value) => wrap([value]));
+  if (branches.length > 0) return branches.flatMap((branch) => textParameters(branch, at, wrap, units));
+  if (schema.type === "array") return textParameters(schema.items ?? {}, `${at}[]`, (value) => wrap([value]), units);
   if (schema.type === "object" || schema.properties) {
-    const named = Object.entries(schema.properties ?? {}).flatMap(([name, one]) => textParameters(one, at ? `${at}.${name}` : name, (value) => wrap({ [name]: value })));
-    return schema.properties ? named : [{ param: `${at}.*`, call: (text) => wrap({ "any-name": text }) as Record<string, unknown> }];
+    const names = namesIn(schema);
+    const around = Object.keys(names).length > 0 ? [...units, wrap(names) as Named] : units;
+    const named = Object.entries(schema.properties ?? {}).flatMap(([name, one]) => textParameters(one, at ? `${at}.${name}` : name, (value) => wrap({ [name]: value }), around));
+    return schema.properties ? named : [{ param: `${at}.*`, call: (text) => wrap({ "any-name": text }) as Record<string, unknown>, units }];
   }
   if (schema.type === "string" ? "enum" in schema || "const" in schema : schema.type !== undefined || "const" in schema) return [];
-  return [{ param: at, call: (text) => wrap(text) as Record<string, unknown> }];
+  return [{ param: at, call: (text) => wrap(text) as Record<string, unknown>, units }];
 }
 const UNIT = new Set(["channel", "series", "episode", "film", "scene", "shot", "source", "imageSource", "owner", "project"]);
-const unitOf = ({ properties = {} }: Schema): Record<string, unknown> =>
-  properties.film ? { film: "tide", ...(properties.scene ? { scene: "010-shore" } : {}), ...(properties.shot ? { shot: "010-sky" } : {}) }
-    : properties.channel ? { ...EPISODE } : properties.owner ? { owner: "lessons" } : properties.project ? { project: "lessons" } : {};
-/** The call with the unit's names, those it has in it kept beside the text. */
-const callOf = (tool: Registered, one: { call(text: string): Record<string, unknown> }, text: string) => ({ ...unitOf(tool.parameters), ...one.call(text) });
+/** The calls that give a parameter a text, each with the unit named in one place that can; with none, the text alone. */
+const callsOf = (one: { call(text: string): Named; units: Named[] }, text: string): Named[] => (one.units.length > 0 ? one.units.map((unit) => merged(unit, one.call(text)) as Named) : [one.call(text)]);
 
 describe("every tool the studio registers", () => {
   const all = [...registered.values()].flatMap((tool) => textParameters(tool.parameters).filter(({ param }) => !UNIT.has(param)).map((one) => ({ tool, one })));
@@ -146,16 +164,21 @@ describe("every tool the studio registers", () => {
     const passed: string[] = [];
     for (const { tool, one } of all) {
       const guides = picturesGiven(tool.name).get(one.param.replace(/\[\]/g, "").split(".").at(-1)!) === "reference";
-      // Where a call names no unit, a path is whole.
-      const file = Object.keys(unitOf(tool.parameters)).length > 0 ? "assets/copy.png" : join(root, "tide/assets/copy.png");
-      try {
-        refuseReferencesGiven(root, tool.name, callOf(tool, one, file), { schema: tool.parameters, guidance: guides ? "refused" : "allowed" });
-        passed.push(`${tool.name} ${one.param}`);
-      } catch (error) {
-        expect((error as Error).message, `${tool.name} ${one.param}`).toMatch(/kept as a reference only/);
+      for (const near of callsOf(one, "assets/copy.png")) {
+        // Where a call names no unit, or the parameter is itself where it would, a path is whole.
+        const names = JSON.stringify(near);
+        const call = /"(lessons|tide)[/"]/.test(names) ? near : JSON.parse(names.replace("assets/copy.png", join(root, "tide/assets/copy.png"))) as Named;
+        try {
+          refuseReferencesGiven(root, tool.name, call, { schema: tool.parameters, guidance: guides ? "refused" : "allowed" });
+          passed.push(`${tool.name} ${one.param}`);
+        } catch (error) {
+          expect((error as Error).message, `${tool.name} ${one.param}`).toMatch(/kept as a reference only/);
+        }
       }
     }
-    expect(passed.sort()).toEqual(Object.entries(LET_THROUGH).flatMap(([tool, params]) => Object.keys(params).map((param) => `${tool} ${param}`)).sort());
+    // A job's unit is named by its own folder as well as at the top: both were tried.
+    expect(callsOf(all.find(({ tool, one }) => tool.name === "pva_run_job" && one.param === "units[].params.*")!.one, "x")).toHaveLength(2);
+    expect([...new Set(passed)].sort()).toEqual(Object.entries(LET_THROUGH).flatMap(([tool, params]) => Object.keys(params).map((param) => `${tool} ${param}`)).sort());
     for (const why of Object.values(LET_THROUGH).flatMap((params) => Object.values(params))) expect(why.length).toBeGreaterThan(15);
   });
 
@@ -166,14 +189,67 @@ describe("every tool the studio registers", () => {
       put("lessons/series/physics/episodes/tides/frames/deep/still.png", STILL);
       put("lessons/frames/deep/still.png", STILL);
       put("lessons/series/physics/episodes/tides/clean/own.png", "mine");
-      expect(() => refuseReferencesGiven(root, tool.name, callOf(tool, one, `${lead}frames/`)), `${tool.name} ${one.param}`).toThrow(/still\.png is kept as a reference only/);
-      expect(() => refuseReferencesGiven(root, tool.name, callOf(tool, one, `${lead}clean/`))).not.toThrow();
+      const [call] = callsOf(one, `${lead}frames/`);
+      expect(() => refuseReferencesGiven(root, tool.name, call!), `${tool.name} ${one.param}`).toThrow(/still\.png is kept as a reference only/);
+      expect(() => refuseReferencesGiven(root, tool.name, callsOf(one, `${lead}clean/`)[0]!)).not.toThrow();
     }
+    // Looked into wholly: one in a references/ of the folder's own is as much in it.
+    put("lessons/characters/guide/forms/face/r1/references/still.png", STILL);
+    expect(() => refuseReferencesGiven(root, "pva_update_character", { owner: "lessons", id: "guide", release: { form: "face", release: "r1", path: "forms/face/r1" } })).toThrow(/references\/still\.png is kept as a reference only/);
+    // A unit's own folder is where a job reads from, and not what it is handed: its references are kept there.
+    const job = (dir: string, params = {}) => refuseReferencesGiven(root, "pva_run_job", { job: "x", units: [{ id: "a", dir, params }] });
+    rmSync(join(root, UNIT_FOLDER, "assets/copy.png"));
+    rmSync(join(root, UNIT_FOLDER, "frames"), { recursive: true });
+    put(`${UNIT_FOLDER}/references/x1.png`, STILL);
+    expect(() => job(UNIT_FOLDER)).not.toThrow();
+    expect(() => job(UNIT_FOLDER, { still: "references/x1.png" })).toThrow(/^units\[\]\.params\.\S+: references\/x1\.png is kept/);
+    put(`${UNIT_FOLDER}/assets/again.png`, STILL);
+    expect(() => job(UNIT_FOLDER)).toThrow(/again\.png is kept/);
     // A search for a word is no folder.
     expect(() => refuseReferencesGiven(root, "pva_search_local_media", { ...EPISODE, query: "assets" })).not.toThrow();
     put("lessons/series/physics/episodes/tides/assets/animation/visuals.mp4", STILL);
     const multitrack = registered.get("pva_compose_multitrack_video")!;
     expect(() => refuseReferencesGiven(root, multitrack.name, { ...EPISODE }, { schema: multitrack.parameters })).toThrow(/^videoPath: assets\/animation\/visuals\.mp4 is kept as a reference only/);
+  });
+
+  it("is refused one from a unit named only inside a parameter, by its names, its folder or its place, beside the path or around it", () => {
+    const refused = (params: Named) => expect(() => refuseReferencesGiven(root, "pva_made_up", params), JSON.stringify(params)).toThrow(/copy\.png is kept as a reference only/);
+    put("tide/scenes/010-shore/shots/010-sky/refs/copy.png", STILL);
+    const still = "assets/copy.png";
+    refused({ takes: [{ unit: { ...EPISODE }, still }] });
+    refused({ takes: [{ ...EPISODE, shots: [{ still }] }] });
+    refused({ takes: [{ id: "a", dir: UNIT_FOLDER, params: { still } }] });
+    refused({ takes: [{ at: "lessons/physics/tides", still }] });
+    refused({ units: ["lessons/physics/tides"], still });
+    refused({ film: "tide", scenes: [{ scene: "010-shore", shots: [{ shot: "010-sky", still: "refs/copy.png" }] }] });
+    // Two projects in a call: each is looked into.
+    refused({ film: "tide", from: { channel: "lessons" }, still: join(root, "tide", still) });
+    refused({ project: "lessons", takes: [{ dir: "tide", still }] });
+    expect(() => refuseReferencesGiven(root, "pva_made_up", { takes: [{ at: "lessons/physics/none", still: "nothing/there.png" }, { channel: "nobody", still: "own.png" }] })).not.toThrow();
+  });
+
+  it("is refused one by a list that names it, a list in that list, and a numbered name that counts it", () => {
+    const at = "lessons/series/physics/episodes/tides";
+    const stitch = (clip: string) => refuseReferencesGiven(root, "pva_stitch_video_clips", { ...EPISODE, clipPaths: [clip] });
+    put(`${at}/refs/x1.png`, STILL);
+    put(`${at}/refs/x%d.png`, "a name that counts");
+    put(`${at}/clean/x%03d.png`, "a name that counts");
+    put(`${at}/clean/x001.png`, "mine");
+    put(`${at}/lists/a.txt`, "# the clips\nfile '../assets/own.png'\nfile ../refs/x1.png\n");
+    put(`${at}/lists/b.mp4`, "ffconcat version 1.0\nfile 'a.txt'\n");
+    put(`${at}/lists/quoted.txt`, "file '../refs/it'\\''s.png'\n");
+    put(`${at}/refs/it's.png`, STILL);
+    put(`${at}/lists/c.m3u8`, "#EXTM3U\n#EXT-X-MAP:URI=\"../refs/x1.png\"\n#EXTINF:1,\n../assets/own.png\n");
+    put(`${at}/lists/clean.txt`, "file '../assets/own.png'\n");
+    put(`${at}/lists/round.txt`, "file 'round.txt'\n");
+    put(`${at}/lists/web.txt`, "ffconcat version 1.0\nfile 'https://example.org/x.png'\n");
+    put(`${at}/lists/long.txt`, "file 'x'\n".repeat(20_001));
+    for (const clip of ["refs/x%d.png", "lists/a.txt", "lists/b.mp4", "lists/quoted.txt", "lists/c.m3u8"]) expect(() => stitch(clip), clip).toThrow(/is kept as a reference only/);
+    for (const clip of ["clean/x%03d.png", "lists/clean.txt"]) expect(() => stitch(clip), clip).not.toThrow();
+    for (const clip of ["lists/round.txt", "lists/web.txt", "lists/long.txt"]) expect(() => stitch(clip), clip).toThrow(/is a list of files, and .* cannot be looked at/);
+    // A text that says a picture's name is no list of files.
+    put(`${at}/notes.txt`, "references/ferry.png\nassets/copy.png is the light I want\n");
+    expect(() => refuseReferencesGiven(root, "pva_citations", { ...EPISODE, path: "notes.txt" })).not.toThrow();
   });
 
   // Through what the extension registers, called as a harness calls it: the door is not there unless it is put there.
