@@ -91,7 +91,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["change", "path", "kind", "previous", "origin"],
-      "description": "`file-changed` (ADR-0070, #229): a file or a folder of the unit was changed through the gateway's file routes of the level that is the unit's folder. Paths are relative to the unit's folder and forward-slashed.",
+      "description": "`file-changed` (ADR-0070, #229): a file or a folder of the unit was changed, through the gateway's file routes of the level that is the unit's folder or by a tool that made it (ADR-0088). Paths are relative to the unit's folder and forward-slashed.",
       "properties": {
         "change": { "enum": ["created", "written", "uploaded", "moved", "deleted", "restored"] },
         "path": { "type": "string", "minLength": 1, "description": "The file or folder changed; for a move, where it was." },
@@ -135,7 +135,7 @@
         "tool": { "type": "string", "minLength": 1, "description": "The tool's name, as the agent calls it." },
         "origin": { "$ref": "#/$defs/Origin" },
         "outcome": { "enum": ["completed", "failed", "cancelled"], "description": "`completed`: it gave its result; `failed`: it refused or broke; `cancelled`: it was asked to stop, and ended because of that." },
-        "correlationId": { "type": "string", "minLength": 1, "description": "The run's id." },
+        "correlationId": { "type": "string", "minLength": 1, "description": "The run's id: the event's own `correlationId` too (ADR-0088), where the lines of the files it made carry it. An older line has it here only." },
         "params": { "type": "object", "description": "The parameters as they were sent: the prompt a person typed." },
         "cancelRequestedAt": { "type": "string", "format": "date-time", "description": "When it was asked to stop, whatever came of it; absent when it was not." },
         "error": { "type": "string", "minLength": 1, "description": "Why it did not complete; absent when it did." }
@@ -178,7 +178,7 @@
         "correlationId": {
           "type": "string",
           "minLength": 1,
-          "description": "The step the event is part of: the events that share one were made as one step, and are undone as one (ADR-0084, journal-answers.schema.json). On the `file-changed` lines of the gateway, the `X-Correlation-Id` of the request that asked, or the one made for it."
+          "description": "The step the event is part of: the events that share one were made as one step, and are undone as one (ADR-0084, journal-answers.schema.json). On the `file-changed` lines of the gateway's file routes, the `X-Correlation-Id` of the request that asked, or the one made for it; on the lines of a tool's run (its files', its spends', its `tool-run`), the run's id, or the one made for the agent's call (ADR-0088)."
         },
         "causationId": {
           "type": "string",

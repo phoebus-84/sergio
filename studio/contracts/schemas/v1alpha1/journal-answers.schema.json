@@ -96,7 +96,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["kind", "method", "path", "body"],
-      "description": "Take a file away again that the entry put back where nothing was (the undo of a delete, undone; ADR-0084): the delete of the unit's level, guarded by the revision the entry left (refused 409 when the file moved on). The delete keeps the file, so its own entry's undo brings it back. The request is whole in its path: `body` is null, and none is sent.",
+      "description": "Take a file away that the entry put where nothing was: one written, uploaded or made by a tool there (ADR-0088), or one a restore put back (the undo of a delete, undone; ADR-0084): the delete of the unit's level, guarded by the revision the entry left (refused 409 when the file moved on). The delete keeps the file, so its own entry's undo brings it back. The request is whole in its path: `body` is null, and none is sent.",
       "properties": {
         "kind": { "const": "delete" },
         "method": { "const": "DELETE" },
@@ -126,7 +126,7 @@
     },
     "Undo": {
       "oneOf": [{ "$ref": "#/$defs/RestoreFile" }, { "$ref": "#/$defs/SelectTake" }, { "$ref": "#/$defs/DeleteFile" }],
-      "description": "What a client asks to put back what an entry changed, where the engine keeps what was there: a file's earlier content, the take selected before, or no file where a restore found none. A request like any other, refused as it would be."
+      "description": "What a client asks to put back what an entry changed, where the engine keeps what was there: a file's earlier content, the take selected before, or no file where the entry found none. A request like any other, refused as it would be."
     },
     "FilmJournalEntry": {
       "type": "object",

@@ -445,7 +445,7 @@ const refuse = (code, reason) => ({ ok: false, code, reason });
  */
 export async function reserveSpend(episodeDir, input) {
   const {
-    episode, actor = "pi", capability, provider, profile, purpose,
+    episode, actor = "pi", correlationId, capability, provider, profile, purpose,
     estimate, priced = true, unpricedBecause, envelope = null, now = () => Date.now(), detail,
   } = input;
   if (!isMoney(estimate)) {
@@ -480,7 +480,7 @@ export async function reserveSpend(episodeDir, input) {
       }
       const reserveId = newReserveId(now());
       const written = await appendJournalEvent(episodeDir, {
-        type: "spend-reserved", actor, episode,
+        type: "spend-reserved", actor, episode, correlationId,
         data: {
           reserveId, capability, provider,
           ...(profile ? { profile } : {}),
@@ -499,7 +499,7 @@ export async function reserveSpend(episodeDir, input) {
 }
 
 async function close(episodeDir, type, input, data) {
-  const { episode, actor = "pi", reserveId, now = () => Date.now() } = input;
+  const { episode, actor = "pi", correlationId, reserveId, now = () => Date.now() } = input;
   if (typeof reserveId !== "string" || !RESERVE_ID.test(reserveId)) {
     return refuse("BUDGET_INVALID", `"${reserveId}" is not a reservation id`);
   }
@@ -513,7 +513,7 @@ async function close(episodeDir, type, input, data) {
           ? `Reservation ${reserveId} is already settled or released`
           : `There is no reservation ${reserveId} in this episode`);
       }
-      const written = await appendJournalEvent(episodeDir, { type, actor, episode, data: { reserveId, ...data } });
+      const written = await appendJournalEvent(episodeDir, { type, actor, episode, correlationId, data: { reserveId, ...data } });
       return written ? { ok: true } : refuse("BUDGET_UNRECORDED", `The ${type} record could not be written to the journal`);
     });
   } catch (e) {
@@ -521,12 +521,15 @@ async function close(episodeDir, type, input, data) {
   }
 }
 
+/** Said by the line of a spend itself, which shares the step of the files it paid for: a step undone puts those back, and this stays (ADR-0088). */
+export const SPENT_FOR_GOOD = "This money is spent: undoing what it paid for does not give it back";
+
 /** Record what an open reservation actually cost. */
 export async function settleSpend(episodeDir, input) {
   const { cost, basis, providerRequestId, detail } = input;
   if (!isMoney(cost)) return refuse("BUDGET_INVALID", `A cost must be integer micros with an ISO currency, not ${JSON.stringify(cost)}`);
   if (basis !== "provider" && basis !== "estimate") return refuse("BUDGET_INVALID", `basis must be "provider" or "estimate", not "${basis}"`);
-  return close(episodeDir, "spend-settled", input, { cost, basis, ...(providerRequestId ? { providerRequestId } : {}), ...(isDetail(detail) ? { detail } : {}) });
+  return close(episodeDir, "spend-settled", input, { cost, basis, ...(cost.micros > 0 ? { note: SPENT_FOR_GOOD } : {}), ...(providerRequestId ? { providerRequestId } : {}), ...(isDetail(detail) ? { detail } : {}) });
 }
 
 /** Record that an open reservation spent nothing. */
@@ -575,7 +578,7 @@ export class SpendRefused extends Error {
 export async function withSpend(episodeDir, reservation, perform, { onLedgerError } = {}) {
   const reserved = await reserveSpend(episodeDir, reservation);
   if (!reserved.ok) throw new SpendRefused(reserved.reason, reserved.code);
-  const base = { episode: reservation.episode, actor: reservation.actor, reserveId: reserved.reserveId, now: reservation.now };
+  const base = { episode: reservation.episode, actor: reservation.actor, correlationId: reservation.correlationId, reserveId: reserved.reserveId, now: reservation.now };
   const report = (result) => {
     if (!result.ok) onLedgerError?.(new Error(`${reserved.reserveId}: ${result.reason}`));
   };

@@ -126,6 +126,17 @@ one's (a property they do not know); their readers also count every line that
 says `fromNothing` as malformed. A client pinned to an older contracts version
 must move to the engine's, together with the engine.
 
+**0.17.0** (ADR-0088) is for what a tool makes. `src/unit-outputs.mjs` puts a
+call's files in their unit through `file-history.mjs`, as one step
+(`placeOutputs`), after they were made in a hidden folder of it
+(`withStaging`). `src/file-revisions.mjs` keeps a content by a reflink or a
+hard link where it can, and says what a level's kept contents take
+(`keptVersions`). No schema refuses what it took. What an engine answers
+changes: a `written` or `uploaded` line that says `fromNothing` has an undo of
+kind `delete`, which only a `restored` one had; a `tool-run` line and a
+spend's carry the event's own `correlationId`; and a `spend-settled` line
+says in `note` that the money is spent for good.
+
 ## A signed address of a library file
 
 The gateway serves a library file under `/library/<path>` only to a request
