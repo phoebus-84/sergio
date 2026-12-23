@@ -1,0 +1,767 @@
+{
+  "ModelProfile": [
+    {
+      "id": "fal:owner/talking-face@v1",
+      "provider": "fal",
+      "runs": {
+        "kind": "endpoint",
+        "name": "owner/talking-face",
+        "version": "v1"
+      },
+      "inputs": [
+        {
+          "name": "image_url",
+          "kind": "image",
+          "required": true,
+          "role": "source",
+          "aspectRatio": {
+            "min": 0.4,
+            "max": 2.5
+          },
+          "formats": [
+            "png",
+            "jpg"
+          ]
+        },
+        {
+          "name": "audio_url",
+          "kind": "audio",
+          "required": true,
+          "role": "speech",
+          "seconds": {
+            "min": 5,
+            "max": 60
+          }
+        },
+        {
+          "name": "style_urls",
+          "kind": "image",
+          "required": false,
+          "role": "reference",
+          "count": {
+            "min": 0,
+            "max": 9
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "kind": "video",
+          "seconds": {
+            "min": 5,
+            "max": 60
+          },
+          "sizes": [
+            "480P",
+            "768P"
+          ],
+          "aspects": [
+            "16:9",
+            "9:16"
+          ]
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "480P",
+              "768P"
+            ],
+            "default": "768P"
+          },
+          "seed": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false
+      },
+      "price": {
+        "basis": "rule",
+        "rule": {
+          "per": "second",
+          "amount": {
+            "parameter": "resolution",
+            "amounts": {
+              "480P": 0.05,
+              "768P": 0.08
+            }
+          },
+          "seconds": {
+            "measured": "the audio",
+            "least": 5
+          },
+          "longer": {
+            "overSeconds": 15,
+            "multiplier": 1.2
+          },
+          "beyond": {
+            "parameter": "style_urls",
+            "free": 5,
+            "add": 0.08
+          }
+        },
+        "currency": "USD",
+        "source": {
+          "readOn": "2026-12-22",
+          "from": "the provider's page"
+        },
+        "usual": 0.4
+      },
+      "where": {
+        "places": [
+          "cloud"
+        ]
+      },
+      "deprecation": {
+        "message": "The next version takes its place.",
+        "replacedBy": "fal:owner/talking-face@v2",
+        "sunsetDate": "2027-01-15T00:00:00Z"
+      }
+    },
+    {
+      "id": "comfyui:clip-from-a-frame",
+      "provider": "comfyui",
+      "runs": {
+        "kind": "workflow",
+        "name": "clip-from-a-frame",
+        "origin": "library",
+        "hides": "built-in"
+      },
+      "description": "A clip from a first frame and a prompt.",
+      "inputs": [
+        {
+          "name": "prompt",
+          "kind": "text",
+          "required": true
+        },
+        {
+          "name": "avoid",
+          "kind": "text",
+          "required": false,
+          "default": "blurry"
+        },
+        {
+          "name": "image",
+          "kind": "image",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "kind": "video"
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "length": {
+            "type": "integer",
+            "minimum": 5,
+            "maximum": 241,
+            "default": 121
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "additionalProperties": false
+      },
+      "price": {
+        "basis": "machine-time",
+        "secondsPerRun": 420,
+        "gpuMemoryGb": 24,
+        "notes": "A first guess."
+      },
+      "where": {
+        "places": [
+          "own-server",
+          "rented"
+        ],
+        "files": [
+          {
+            "file": "model.safetensors",
+            "folder": "diffusion_models",
+            "source": "a repository",
+            "url": "https://example.org/model.safetensors",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "packs": [
+          {
+            "name": "by name only"
+          },
+          {
+            "name": "nodes",
+            "repo": "https://example.org/nodes.git",
+            "ref": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "pip": [
+          "kernel==1.0.6"
+        ]
+      },
+      "verifiedOn": "ComfyUI 0.45.0, 2026-11-20"
+    },
+    {
+      "id": "local:owner/voice",
+      "provider": "local",
+      "runs": {
+        "kind": "checkpoint",
+        "name": "owner/voice",
+        "version": "cccccccccccccccccccccccccccccccccccccccc"
+      },
+      "inputs": [
+        {
+          "name": "text",
+          "kind": "text",
+          "required": true
+        },
+        {
+          "name": "reference",
+          "kind": "audio",
+          "required": true,
+          "role": "voice-sample",
+          "seconds": {
+            "min": 3,
+            "max": 30
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "kind": "audio",
+          "role": "speech",
+          "formats": [
+            "wav"
+          ]
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "price": {
+        "basis": "machine-time"
+      },
+      "where": {
+        "places": [
+          "this-machine"
+        ],
+        "files": [
+          {
+            "file": "model.safetensors",
+            "source": "owner/voice",
+            "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "bytes": 1286743170
+          }
+        ],
+        "diskBytes": 2000000000
+      }
+    },
+    {
+      "id": "codex:a-model",
+      "provider": "codex",
+      "runs": {
+        "kind": "model",
+        "name": "a-model"
+      },
+      "inputs": [
+        {
+          "name": "text",
+          "kind": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "kind": "image",
+          "count": {
+            "min": 1,
+            "max": 1
+          }
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "price": {
+        "basis": "subscription"
+      },
+      "where": {
+        "places": [
+          "cloud"
+        ]
+      }
+    },
+    {
+      "id": "elevenlabs:speech",
+      "provider": "elevenlabs",
+      "runs": {
+        "kind": "model",
+        "name": "a-model"
+      },
+      "inputs": [
+        {
+          "name": "text",
+          "kind": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "kind": "audio"
+        },
+        {
+          "kind": "word-timing"
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "price": {
+        "basis": "rate",
+        "amount": 0.3,
+        "currency": "USD",
+        "per": "thousand-characters",
+        "from": "published"
+      },
+      "where": {
+        "places": [
+          "cloud"
+        ]
+      }
+    },
+    {
+      "id": "atlas:splat",
+      "provider": "atlas",
+      "runs": {
+        "kind": "model",
+        "name": "a-model"
+      },
+      "inputs": [
+        {
+          "name": "text",
+          "kind": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "kind": "splat"
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "price": {
+        "basis": "not-known",
+        "reason": "It is on the account's rate card."
+      },
+      "where": {
+        "places": [
+          "cloud"
+        ]
+      }
+    },
+    {
+      "id": "fal:owner/by-request",
+      "provider": "fal",
+      "runs": {
+        "kind": "model",
+        "name": "a-model"
+      },
+      "inputs": [
+        {
+          "name": "text",
+          "kind": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "kind": "image"
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "price": {
+        "basis": "rule",
+        "rule": {
+          "per": "request",
+          "amount": 0.2,
+          "extras": [
+            {
+              "when": {
+                "quad": true,
+                "quality": "high"
+              },
+              "add": 0.05
+            }
+          ],
+          "times": "count"
+        },
+        "currency": "USD",
+        "source": {
+          "readOn": null,
+          "from": "nobody has read it"
+        },
+        "unverified": "Nobody has read this price.",
+        "usual": null
+      },
+      "where": {
+        "places": [
+          "cloud"
+        ]
+      }
+    },
+    {
+      "id": "fal:owner/by-megapixel",
+      "provider": "fal",
+      "runs": {
+        "kind": "model",
+        "name": "a-model"
+      },
+      "inputs": [
+        {
+          "name": "text",
+          "kind": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "kind": "image"
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "price": {
+        "basis": "rule",
+        "rule": {
+          "per": "megapixel",
+          "amount": 0.025,
+          "size": {
+            "parameter": "size",
+            "pixels": {
+              "square": [
+                1024,
+                1024
+              ]
+            }
+          }
+        },
+        "currency": "USD",
+        "source": {
+          "readOn": null,
+          "from": "nobody has read it"
+        },
+        "unverified": "Nobody has read this price.",
+        "usual": null
+      },
+      "where": {
+        "places": [
+          "cloud"
+        ]
+      }
+    },
+    {
+      "id": "fal:owner/by-token",
+      "provider": "fal",
+      "runs": {
+        "kind": "model",
+        "name": "a-model"
+      },
+      "inputs": [
+        {
+          "name": "text",
+          "kind": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "kind": "image"
+        }
+      ],
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "price": {
+        "basis": "rule",
+        "rule": {
+          "per": "token",
+          "reserve": 0.1
+        },
+        "currency": "USD",
+        "source": {
+          "readOn": null,
+          "from": "nobody has read it"
+        },
+        "unverified": "Nobody has read this price.",
+        "usual": null
+      },
+      "where": {
+        "places": [
+          "cloud"
+        ]
+      }
+    }
+  ],
+  "ModelList": [
+    {
+      "models": [
+        {
+          "id": "fal:owner/talking-face@v1",
+          "provider": "fal",
+          "runs": {
+            "kind": "endpoint",
+            "name": "owner/talking-face",
+            "version": "v1"
+          },
+          "inputs": [
+            {
+              "name": "image_url",
+              "kind": "image",
+              "required": true,
+              "role": "source",
+              "aspectRatio": {
+                "min": 0.4,
+                "max": 2.5
+              },
+              "formats": [
+                "png",
+                "jpg"
+              ]
+            },
+            {
+              "name": "audio_url",
+              "kind": "audio",
+              "required": true,
+              "role": "speech",
+              "seconds": {
+                "min": 5,
+                "max": 60
+              }
+            },
+            {
+              "name": "style_urls",
+              "kind": "image",
+              "required": false,
+              "role": "reference",
+              "count": {
+                "min": 0,
+                "max": 9
+              }
+            }
+          ],
+          "outputs": [
+            {
+              "kind": "video",
+              "seconds": {
+                "min": 5,
+                "max": 60
+              },
+              "sizes": [
+                "480P",
+                "768P"
+              ],
+              "aspects": [
+                "16:9",
+                "9:16"
+              ]
+            }
+          ],
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "resolution": {
+                "type": "string",
+                "enum": [
+                  "480P",
+                  "768P"
+                ],
+                "default": "768P"
+              },
+              "seed": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "price": {
+            "basis": "rule",
+            "rule": {
+              "per": "second",
+              "amount": {
+                "parameter": "resolution",
+                "amounts": {
+                  "480P": 0.05,
+                  "768P": 0.08
+                }
+              },
+              "seconds": {
+                "measured": "the audio",
+                "least": 5
+              },
+              "longer": {
+                "overSeconds": 15,
+                "multiplier": 1.2
+              },
+              "beyond": {
+                "parameter": "style_urls",
+                "free": 5,
+                "add": 0.08
+              }
+            },
+            "currency": "USD",
+            "source": {
+              "readOn": "2026-12-22",
+              "from": "the provider's page"
+            },
+            "usual": 0.4
+          },
+          "where": {
+            "places": [
+              "cloud"
+            ]
+          },
+          "deprecation": {
+            "message": "The next version takes its place.",
+            "replacedBy": "fal:owner/talking-face@v2",
+            "sunsetDate": "2027-01-15T00:00:00Z"
+          }
+        },
+        {
+          "id": "comfyui:clip-from-a-frame",
+          "provider": "comfyui",
+          "runs": {
+            "kind": "workflow",
+            "name": "clip-from-a-frame",
+            "origin": "library",
+            "hides": "built-in"
+          },
+          "description": "A clip from a first frame and a prompt.",
+          "inputs": [
+            {
+              "name": "prompt",
+              "kind": "text",
+              "required": true
+            },
+            {
+              "name": "avoid",
+              "kind": "text",
+              "required": false,
+              "default": "blurry"
+            },
+            {
+              "name": "image",
+              "kind": "image",
+              "required": false
+            }
+          ],
+          "outputs": [
+            {
+              "kind": "video"
+            }
+          ],
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "length": {
+                "type": "integer",
+                "minimum": 5,
+                "maximum": 241,
+                "default": 121
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "model"
+            ],
+            "additionalProperties": false
+          },
+          "price": {
+            "basis": "machine-time",
+            "secondsPerRun": 420,
+            "gpuMemoryGb": 24,
+            "notes": "A first guess."
+          },
+          "where": {
+            "places": [
+              "own-server",
+              "rented"
+            ],
+            "files": [
+              {
+                "file": "model.safetensors",
+                "folder": "diffusion_models",
+                "source": "a repository",
+                "url": "https://example.org/model.safetensors",
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "packs": [
+              {
+                "name": "by name only"
+              },
+              {
+                "name": "nodes",
+                "repo": "https://example.org/nodes.git",
+                "ref": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+              }
+            ],
+            "pip": [
+              "kernel==1.0.6"
+            ]
+          },
+          "verifiedOn": "ComfyUI 0.45.0, 2026-11-20"
+        }
+      ],
+      "unusable": [
+        {
+          "id": "comfyui:broken",
+          "origin": "library",
+          "problems": [
+            "outputs: node id → image | video | audio"
+          ]
+        }
+      ]
+    },
+    {
+      "models": [],
+      "unusable": []
+    }
+  ],
+  "ModelQuery": [
+    {},
+    {
+      "channel": "a-film",
+      "provider": "comfyui",
+      "input": "image",
+      "output": "video"
+    }
+  ]
+}

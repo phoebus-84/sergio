@@ -1,0 +1,16 @@
+// Type declarations for a model's profile (ADR-0091).
+// The types are generated from the schema into bindings/ts/model-profile.ts.
+import type { MediaKind, ModelProvider } from "../bindings/ts/model-profile.ts";
+
+export type { MediaKind, ModelInput, ModelList, ModelOutput, ModelPrice, ModelProfile, ModelProvider, ModelQuery, UnusableModel } from "../bindings/ts/model-profile.ts";
+
+export declare const MODEL_PROVIDERS: readonly ModelProvider[];
+export declare const MEDIA_KINDS: readonly MediaKind[];
+
+export type ModelDefinition = "ModelProfile" | "ModelList" | "ModelQuery";
+
+/** Every definition a document can be held to. */
+export declare const MODEL_DEFINITIONS: readonly ModelDefinition[];
+
+/** Problems of a document, as `{code, path, message}`; none when it is the `definition` named. */
+export declare function validateModelProfile(definition: ModelDefinition, doc: unknown): { code: string; path: string; message: string }[];

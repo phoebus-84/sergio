@@ -144,6 +144,10 @@ _Avoid_: Pi extension, pipeline runtime, web GUI
 A read-only, revision-pinned capture or reference to material from which a production is derived. It preserves provenance and prevents later source changes from silently altering an episode.
 _Avoid_: Working copy, current repository
 
+**Model Profile**:
+What a model is, as its provider's package declares it, in one shape whoever runs it: what it takes, what it makes, its parameters, its price and where it runs. It says nothing of what a stage should use it for (ADR-0091).
+_Avoid_: Model entry, endpoint, preset
+
 **Capability**:
 A provider-neutral production operation required by a stage, such as speech synthesis, illustration generation, deterministic graphics rendering, or video composition.
 _Avoid_: Tool name, provider, model endpoint
