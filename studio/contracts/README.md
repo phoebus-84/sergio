@@ -326,7 +326,12 @@ used, with why) and what they are asked (`ModelQuery`).
 `validateModelProfile(definition, doc)` holds a document to one of
 `MODEL_DEFINITIONS`, and to what the schema cannot say: a name is an input or a
 parameter and never both, the parameters are a JSON Schema, an id is its
-provider's and is in the list once. The providers' packages declare the models
+provider's and is in the list once. A profile also says what is less than sure:
+`limitsAt`, the only places that hold an input to its limits when the model runs
+in others too; `estimate` on a rate the ledger settles at because the provider
+reports no cost; `notFound`, the day the provider answered that there is no such
+model. A declaration in `unusable` that is a file of the library's is named by
+its path there (`file`). The providers' packages declare the models
 and know nothing of this; `studio/agent/src/model-profiles.ts` gathers them.
 
 ## A tool the operator runs

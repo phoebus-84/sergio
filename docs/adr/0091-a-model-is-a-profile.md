@@ -133,6 +133,11 @@ declare or choose: neither is read.
 
 ## Consequences
 
+- `pva_comfyui_workflows` and `pva_comfyui_run` read workflows through the same
+  code, and changed in one way: a file beside them that is a folder, a link to
+  nothing or a declaration of the wrong kind no longer stops the list or the run
+  of a good one. It is listed as unusable, and a file that is not JSON is said so
+  without the parser's words, which quoted it. The graphs they queue are the same.
 - The voice package is Python, so what it exports is JSON: the MLX catalogue,
   moved beside the PyTorch one with the same values, and `model-profiles.json`,
   which says what each kind of checkpoint takes. The worker and the studio read
