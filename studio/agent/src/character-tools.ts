@@ -18,7 +18,11 @@ import {
   CastError, castRole, checkAsks, checkCharacter, createCharacter, listCharacters, ownerLabel, productionLabel, readCharacter, releaseForm,
   resolveCast, uncastRole, updateCharacter, type Ask, type Owner, type Problem, type Production, type ResolvedRole,
 } from "@studio/cast";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { referenceLook, researchLevel } from "@studio/contracts/src/research.mjs";
 import { resolveConfig } from "./config.js";
+import { refusalInFolder } from "./reference-door.js";
 
 const OWNER_PARAMS = {
   owner: Type.String({ description: "The channel or the film the character belongs to, by slug" }),
@@ -255,6 +259,10 @@ export function registerCharacterTools(pi: ExtensionAPI): void {
           done.push(patch.form ? `form "${patch.form.id}" set` : patch.removeForm ? `form "${patch.removeForm}" removed` : "record changed");
         }
         if (release) {
+          // A form's files are what a production shows of the character: none is a picture kept as a reference only (ADR-0095). One named by path is looked at before; this is where they are when none is.
+          const folder = join(researchLevel(library, { channel: owner[0], ...(owner[1] ? { series: owner[1] } : {}) }).dir, "characters", id, release.path ?? join("forms", release.form, release.release));
+          const kept = existsSync(folder) ? refusalInFolder(referenceLook(library, owner[0]), folder, release.path ?? `forms/${release.form}/${release.release}`) : null;
+          if (kept) throw new CastError(`the release was not recorded: ${kept}`, "reference-only");
           const recorded = releaseForm(library, owner, id, release);
           manifest = recorded.manifest;
           done.push(`release ${recorded.release.id} of "${release.form}" recorded: ${recorded.release.tree.files} file(s), ${(recorded.release.tree.bytes / 1024 / 1024).toFixed(1)} MB, tree ${recorded.release.tree.sha256.slice(0, 12)}…`);
