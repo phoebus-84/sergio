@@ -25,13 +25,15 @@ export const LOCK_TTL_MS = 30_000;
  * it looks like, as well as what a crash there leaves.
  */
 export async function readLock(file) {
-  let text;
   try {
-    text = await readFile(file, "utf-8");
+    return parseLock(await readFile(file, "utf-8"));
   } catch (error) {
     if (error.code === "ENOENT") return null;
     return { token: null, resource: null, until: NaN };
   }
+}
+
+function parseLock(text) {
   try {
     const held = JSON.parse(text);
     if (typeof held?.token === "string") {
@@ -41,13 +43,13 @@ export async function readLock(file) {
   return { token: null, resource: null, until: NaN };
 }
 
-const lease = (token, resource, now) => JSON.stringify({ token, expiresAt: new Date(now() + LOCK_TTL_MS).toISOString(), resource });
+const lease = (token, resource, now, ttlMs) => JSON.stringify({ token, expiresAt: new Date(now() + ttlMs).toISOString(), resource });
 
 /** Take the lock if it is free: `{ file, token, resource }`, or null when its file is there. */
-export async function takeLock(file, resource, now = Date.now) {
+export async function takeLock(file, resource, now = Date.now, ttlMs = LOCK_TTL_MS) {
   const token = randomUUID();
   try {
-    await writeFile(file, lease(token, resource, now), { flag: "wx" });
+    await writeFile(file, lease(token, resource, now, ttlMs), { flag: "wx" });
     return { file, token, resource };
   } catch (error) {
     if (error.code === "EEXIST") return null;
@@ -55,19 +57,30 @@ export async function takeLock(file, resource, now = Date.now) {
   }
 }
 
-/** Hold a lock for longer: false when it is no longer ours. Never makes the file. */
-export async function renewLock(lock, now = Date.now) {
-  if ((await readLock(lock.file))?.token !== lock.token) return false;
+/**
+ * Hold a lock for longer: false when it is no longer ours. Never makes the
+ * file, and throws when the system refuses the write: the lock may be ours
+ * still, and was not renewed.
+ *
+ * Read and written through one handle: a lock taken by another between the
+ * two is another file, and what is written goes to the one that was removed,
+ * never over theirs.
+ */
+export async function renewLock(lock, now = Date.now, ttlMs = LOCK_TTL_MS) {
   let handle;
   try {
     handle = await open(lock.file, "r+");
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+  try {
+    if (parseLock(await handle.readFile("utf-8")).token !== lock.token) return false;
     // One write of the same length: a reader never sees it cut short.
-    await handle.write(lease(lock.token, lock.resource, now), 0);
+    await handle.write(lease(lock.token, lock.resource, now, ttlMs), 0);
     return true;
-  } catch {
-    return false;
   } finally {
-    await handle?.close();
+    await handle.close();
   }
 }
 
@@ -77,15 +90,16 @@ export async function releaseLock(lock) {
 }
 
 /** Remove a lock whose holder let it lapse, unless another waiter does, or has taken it since. */
-export async function reclaimLock(file, lapsed) {
+export async function reclaimLock(file, lapsed, ttlMs = LOCK_TTL_MS) {
   const guard = `${file}.reclaim`;
   try {
     await writeFile(guard, "", { flag: "wx" });
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
-    // Held for two file operations: one that has been there this long was left by a crash.
+    // Held for two file operations: one that has been there this long, or
+    // that the clock moved back says is of a time to come, was left by a crash.
     const made = await stat(guard).then((at) => at.mtimeMs, () => null);
-    if (made !== null && made + LOCK_TTL_MS <= Date.now()) await unlink(guard).catch(() => undefined);
+    if (made !== null && Math.abs(Date.now() - made) >= ttlMs) await unlink(guard).catch(() => undefined);
     return;
   }
   try {

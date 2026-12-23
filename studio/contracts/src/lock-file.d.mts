@@ -10,10 +10,10 @@ export declare const LOCK_TTL_MS: number;
 /** What a lock's file says: null when there is none. */
 export declare function readLock(file: string): Promise<HeldLock | null>;
 /** Take the lock if it is free; null when its file is there. */
-export declare function takeLock(file: string, resource: string, now?: () => number): Promise<LockFile | null>;
-/** Hold a lock for longer: false when it is no longer ours. */
-export declare function renewLock(lock: LockFile, now?: () => number): Promise<boolean>;
+export declare function takeLock(file: string, resource: string, now?: () => number, ttlMs?: number): Promise<LockFile | null>;
+/** Hold a lock for longer: false when it is no longer ours; throws when the system refuses the write. */
+export declare function renewLock(lock: LockFile, now?: () => number, ttlMs?: number): Promise<boolean>;
 /** Give a lock back; one that lapsed and was taken by another is left to them. */
 export declare function releaseLock(lock: LockFile): Promise<void>;
 /** Remove a lock whose holder let it lapse, unless another waiter does, or has taken it since. */
-export declare function reclaimLock(file: string, lapsed: HeldLock): Promise<void>;
+export declare function reclaimLock(file: string, lapsed: HeldLock, ttlMs?: number): Promise<void>;

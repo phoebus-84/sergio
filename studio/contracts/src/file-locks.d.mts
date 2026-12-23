@@ -8,9 +8,27 @@ export declare function fileLocksAsked(): number;
 
 /** The folder of the library's lock files, at its root. */
 export declare const LIBRARY_LOCKS_DIR: ".locks";
-/** A file, or a folder of it, is held by another process and did not come free: nothing was changed. */
+/** A file, or a folder of it, is held by another process and did not come free, or was taken by one while it was held here: nothing was changed. */
 export declare class FilesBusyError extends Error {
+  constructor(message?: string);
   readonly code: "FILE_BUSY";
 }
-/** Run `work` as the only change, in any process of this machine, of the files `keys` name in the library at `root`; throws FilesBusyError when one does not come free in `waitMs`. */
-export declare function withLibraryLocks<T>(root: string, keys: readonly string[], work: () => Promise<T>, options?: { waitMs?: number }): Promise<T>;
+/** What a change holds while it is made. */
+export interface HeldLocks {
+  /** Throws FilesBusyError when the locks are no longer held, by the lock files or by this process's own clock: asked just before what changes a file. */
+  check(): Promise<void>;
+  /** Whether the locks are no longer held. */
+  lost(): Promise<boolean>;
+}
+export interface LibraryLockOptions {
+  /** How long to wait for a lock another process holds; a lease and 5 seconds by default. */
+  waitMs?: number;
+  /** How long a lock holds from when it was taken or last renewed; every process of a library has the default, and only a test another. */
+  ttlMs?: number;
+  /** The wall clock, which the lock files are compared by; a test's to give. */
+  now?: () => number;
+  /** This process's own clock, which never jumps; a test's to give. */
+  monotonic?: () => number;
+}
+/** Run `work` as the only change, in any process of this machine, of the files `keys` name in the library at `root`; throws FilesBusyError when one does not come free in `waitMs`, and when `work` meets a system's error after its locks were lost. */
+export declare function withLibraryLocks<T>(root: string, keys: readonly string[], work: (held: HeldLocks) => Promise<T>, options?: LibraryLockOptions): Promise<T>;

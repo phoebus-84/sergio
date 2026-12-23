@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deleteFile, writeFiles } from "../src/file-history.mjs";
+import { withLibraryLocks } from "../src/file-locks.mjs";
 import { readLock, reclaimLock, releaseLock, renewLock, takeLock } from "../src/lock-file.mjs";
 import { parseJournal } from "../src/journal.mjs";
 
@@ -128,4 +129,23 @@ test("a lapsed lock is removed once, never the one taken after it", async (t) =>
   await releaseLock(taken);
   assert.equal(await renewLock(taken), false);
   assert.deepEqual((await readdir(root)).filter((name) => name.startsWith("a.lock")), []);
+});
+
+test("a lock is renewed while it is held, and stays its holder's past its first lease", async (t) => {
+  const { root } = await library(t);
+  const file = path.join(root, "a.md");
+  await withLibraryLocks(root, [file], async (held) => {
+    const [name] = await readdir(path.join(root, ".locks"));
+    const lock = path.join(root, ".locks", name);
+    const first = await readLock(lock);
+    const renewed = async () => (await readLock(lock)).until > first.until;
+    for (let asked = 0; asked < 1_000 && !(await renewed()); asked += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.ok(await renewed(), "the lock was never renewed");
+    await held.check();
+    // Another, asking when the first lease is over, finds it held.
+    const { FilesBusyError } = await import("../src/file-locks.mjs?another");
+    // (its own copy of the module: one process orders its changes in memory).
+    const another = await import("../src/file-locks.mjs?another");
+    await assert.rejects(another.withLibraryLocks(root, [file], async () => undefined, { waitMs: 0, now: () => first.until + 1 }), { code: "FILE_BUSY" });
+  }, { ttlMs: 3_000 });
 });
