@@ -87,9 +87,9 @@ describe("the list of a person's tools", () => {
     for (const name of ["pva_search_media", "pva_search_local_media", "pva_check_provenance", "pva_sources", "pva_research_sources", "pva_citations", "pva_search_reference_pictures", "pva_reference_pictures"]) expect(tool(name)).toMatchObject({ kind: "read", readOnly: true });
   });
 
-  it("leaves out, with why, a tool that a parameter could turn on another place, that runs commands or code, or that blocks the gateway", () => {
+  it("leaves out, with why, a tool that a parameter could turn on another place, that runs commands, or that writes in the unit unkept", () => {
     expect(Object.keys(LEFT_OUT).sort()).toEqual([
-      "pva_blender_create_scene", "pva_probe_media", "pva_register_take", "pva_release_model", "pva_render_graphics", "pva_render_terminal", "pva_stitch_video_clips", "pva_synthesize_sound",
+      "pva_blender_create_scene", "pva_probe_media", "pva_register_take", "pva_release_model", "pva_render_terminal",
     ]);
     for (const [name, why] of Object.entries(LEFT_OUT)) {
       expect([name, tools.get(name), name in OPERATOR_TOOLS]).toEqual([name, null, false]);

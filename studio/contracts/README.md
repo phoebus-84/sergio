@@ -189,12 +189,16 @@ capabilities, `music.generate` and `speech.isolate`. **What breaks for a client:
 `ModelList` has `roles`, which is required, and each model's `roles`; the schema is
 closed, so a reader at 0.20.0 refuses the answer.
 
-**0.22.0** (ADR-0095) adds research: a source's record, a reference picture's, what a
+**0.22.0** (ADR-0093) adds `reserveNothingHere` to `src/budget.mjs`, by which a
+process that can be ended at any moment says that it reserves no money. It only
+adds: no schema changes.
+
+**0.23.0** (ADR-0095) adds research: a source's record, a reference picture's, what a
 text cites, and the answers a client reads of them (`research.schema.json`;
 [below](#research)). A picture's record says of each picture it was drawn after which
 reference it is and which level has it, when it was named by its id or is kept as
 `reference-only` (`references[].reference` of `image-provenance.schema.json`), and what
-to ask again with has `referenceIds`: new in a closed schema, so a reader at 0.21.0 refuses
+to ask again with has `referenceIds`: new in a closed schema, so a reader at 0.22.0 refuses
 the record of a picture guided by one. Nothing else that was there is changed.
 
 ## A signed address of a library file
@@ -409,7 +413,7 @@ of `image-provenance.schema.json` and `cost-estimate.schema.json` (ADR-0086).
 
 ## Research
 
-`src/research.mjs` (ADR-0095, contracts 0.22.0) has where the two records are
+`src/research.mjs` (ADR-0095, contracts 0.23.0) has where the two records are
 (`<level>/research/sources/<id>.json`, `<level>/references/<id>.reference.json`,
 one rule at every level), what a level sees of the levels above it (the nearest
 of each id), and the citations of a text in Pandoc's notation, `[@id, p. 33]`.

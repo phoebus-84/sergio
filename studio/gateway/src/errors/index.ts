@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
-import * as path from "node:path";
+import { withoutLibraryPlace } from "@studio/agent/mcp/answer-size.mjs";
 import { isStepId } from "@studio/contracts/src/step-id.mjs";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
@@ -198,26 +197,7 @@ export function refuse(
  * gateway does not say where the library is on the machine (#255). A path
  * in the library is said from the library's top; the library itself, as such.
  */
-export function withoutLibraryPlace<T>(value: T, root: string): T {
-  const places = [...new Set([root, safeRealpath(root)])].filter((place): place is string => !!place).sort((a, b) => b.length - a.length);
-  const scrub = (text: string): string =>
-    places.reduce((out, place) => out.split(place + path.sep).join("").split(place).join("the library"), text);
-  const walk = (item: unknown): unknown => {
-    if (typeof item === "string") return scrub(item);
-    if (Array.isArray(item)) return item.map(walk);
-    if (item && typeof item === "object") return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]));
-    return item;
-  };
-  return walk(value) as T;
-}
-
-function safeRealpath(place: string): string | null {
-  try {
-    return realpathSync(place);
-  } catch {
-    return null;
-  }
-}
+export { withoutLibraryPlace };
 
 /** A package's refusal, in the one shape: its code, its message and its problems, none saying where the library is. */
 export function refuseCarried(

@@ -1388,7 +1388,8 @@ Refused: `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or the unit's own code,
 ### A tool the operator runs (authenticated)
 
 From a client the operator does what the agent does, by the same tools: the
-gateway calls, in its own process, the `execute` the agent calls (ADR-0085).
+gateway calls the `execute` the agent calls (ADR-0085), in its own process, or
+in another for a tool that would keep it from answering (ADR-0093).
 Every answer, the body and the refusal have a schema in `@studio/contracts`,
 `tool-runs.schema.json`, held with `validateToolRuns`. `{unit}` is
 `/api/channels/:channel/series/:series/episodes/:episode`: an episode, or a
@@ -1446,6 +1447,13 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   result all the same, `failed` when it broke for another reason.
   `cancelRequestedAt` says a stop had been asked, whatever came of it. A run
   is `running` until its line is in the journal: one that reads as ended has it.
+- **In a process of its own**: `pva_synthesize_sound`, `pva_music_render`,
+  `pva_stitch_video_clips` and `pva_render_graphics`. The run is the same to a
+  client, but takes some seconds more to begin. Two such runs work at once: the
+  next is `running` and says in its `updates` that it waits. A `DELETE` ends it
+  in 3 s at most, 8 when it is putting files in place, with every program it
+  started, and it is `cancelled`. One whose process died is `failed`, and
+  `error` says how.
 - **On the event stream**, channel `pipeline`: `tool-run.started`,
   `tool-run.progress` (at most four a second), then `tool-run.completed` or
   `tool-run.failed` (`state` `failed` or `cancelled`, and

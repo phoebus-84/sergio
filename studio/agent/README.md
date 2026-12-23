@@ -29,7 +29,9 @@ Add a tool here once, against Pi's API — both harnesses get it.
 the operator (ADR-0085): `OPERATOR_TOOLS` is the list of the tools a person may
 run, and the gateway reaches it through `mcp/operator.mjs`. Who runs a tool, and
 in which run, is `runContext()` in `src/run-context.ts`; it is undefined when
-the agent does.
+the agent does. A tool that holds its process while it works says so with
+`runsApart` (`src/apart.ts`), and the gateway has it run in another
+(`mcp/apart.ts`, ADR-0093).
 
 ## Durable narration client
 
