@@ -3,8 +3,10 @@
 //
 // The page is closed to the world: it is served the pinned Strudel bundle and
 // the harness from this package, audio files under `files` when the caller
-// gives a directory, and nothing else unless `network` is set. Every request
-// is recorded with the hash of what answered it.
+// gives a directory, and nothing else unless `network` is set. Then what it
+// asks for is fetched here (./network.ts), never by the browser, which is
+// started with no way out. Every request is recorded with the hash of what
+// answered it.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
@@ -16,7 +18,7 @@ import type { Browser, BrowserContext, JSHandle, Route } from "playwright-core";
 import { findChrome, type ChromeSearch } from "./chrome.js";
 import { StrudelError } from "./errors.js";
 import { IGNORED_CONTROLS, ignoredControlHint } from "./ignored-controls.js";
-import { fetchForPiece } from "./network.js";
+import { fetchForPiece, NO_NETWORK } from "./network.js";
 import type { BuiltinSound, InspectOptions, Inspection, PartSummary, PieceOptions, Problem, RenderOptions, Rendering, Request } from "./types.js";
 
 const ORIGIN = "https://strudel.local";
@@ -33,6 +35,10 @@ const MIME: Record<string, string> = {
   ".m4a": "audio/mp4", ".aac": "audio/aac", ".aif": "audio/aiff", ".aiff": "audio/aiff", ".webm": "audio/webm",
   ".json": "application/json",
 };
+
+/** What opens a connection by itself, and no file: refused in the page, so that whoever wrote the piece is told. */
+const NOT_FOR_A_PIECE = ["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport", "WebSocketStream"];
+const ONLY_FILES = "a piece may fetch files, and open no connection";
 
 interface Bundle { web: Buffer; harness: Buffer; session: Buffer; assets: string; version: string }
 let bundle: Bundle | null = null;
@@ -166,6 +172,16 @@ class Session {
     const root = options.files ? realpathSync(options.files) : null;
     const sha256 = (bytes: Buffer) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
+    const connection = (url: string) => { requests.push(options.network ? { url, outcome: "refused", reason: ONLY_FILES } : { url, outcome: "blocked" }); };
+
+    // Never connected: the page's end is closed.
+    await context.routeWebSocket(/.*/, (socket) => { connection(socket.url()); void socket.close().catch(() => undefined); });
+    await context.exposeFunction("__strudelConnection__", connection);
+    await context.addInitScript(({ names, why }) => {
+      const page = globalThis as unknown as Record<string, unknown> & { __strudelConnection__(name: string): Promise<void> };
+      const say = page.__strudelConnection__;
+      for (const name of names) if (name in page) page[name] = function () { void say(name); throw new Error(`${name}: ${why}`); };
+    }, { names: NOT_FOR_A_PIECE, why: ONLY_FILES });
     await context.route("**/*", async (route: Route) => {
       const url = new URL(route.request().url());
       try {
@@ -269,7 +285,7 @@ export class StrudelRenderer {
     try {
       // Loaded here, not with the module: whoever imports this package without rendering does not pay for it.
       const { chromium } = await import("playwright-core");
-      const browser = await chromium.launch({ executablePath: chromePath, headless: true, args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio"] });
+      const browser = await chromium.launch({ executablePath: chromePath, headless: true, args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio", ...NO_NETWORK] });
       return new StrudelRenderer(browser, chromePath);
     } catch (error) {
       throw new StrudelError("no-browser", `${chromePath} did not start: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`);

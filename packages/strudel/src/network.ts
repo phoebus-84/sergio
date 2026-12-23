@@ -4,6 +4,13 @@
 
 import { fetchPublic } from "@av/public-fetch";
 
+/**
+ * The browser has no network of its own: no name and no address resolves in it,
+ * and WebRTC may send nothing but through a proxy, which it has not. What a page
+ * asks for is answered by the renderer's route, before the browser would look for it.
+ */
+export const NO_NETWORK = ["--host-resolver-rules=MAP * ~NOTFOUND", "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"];
+
 /** The most one answer may be: 256 MiB. A sample is a few MB; this is some 25 minutes of 16-bit stereo sound. */
 export const MAX_SAMPLE_BYTES = 256 * 1024 ** 2;
 
