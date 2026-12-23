@@ -38,12 +38,13 @@ import {
   readStockClips,
   MESHY_RIG,
   meshyRigging,
+  requirePrice,
   type EndpointProfile,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
-import { paidCall, pricedInUsd, providerCost, type PaidPrice } from "./spend.js";
+import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
 import { FACINGS, turnToFaceZ, type Facing } from "./glb.js";
 import { describeRigExam, examineRig, type RigExam } from "./rig-exam.js";
 import { pictureExtension } from "./model-tools.js";
@@ -65,12 +66,12 @@ interface EngineTerms {
 
 export const RIG_ENGINE_TERMS: Readonly<Record<RigEngine, EngineTerms>> = {
   hyper3d: {
-    profile: hyper3dRigging, label: "Hyper3D Rigging", priceUsd: HYPER3D_RIG.priceUsd,
+    profile: hyper3dRigging, label: "Hyper3D Rigging", priceUsd: requirePrice(hyper3dRigging),
     skeletons: HYPER3D_RIG.templates, takes: [".glb", ".fbx"],
     what: "a human, a quadruped, a bird, a dragon, a kaiju, or (custom) a body described in words",
   },
   meshy: {
-    profile: meshyRigging, label: "Meshy Rigging", priceUsd: MESHY_RIG.priceUsd,
+    profile: meshyRigging, label: "Meshy Rigging", priceUsd: requirePrice(meshyRigging),
     skeletons: MESHY_RIG.templates, takes: [".glb"],
     what: "humanoids with clear limbs only, on a standard skeleton (mixamo, rigify, …), with a walk and a run added",
   },
@@ -83,10 +84,9 @@ export function rigTerms(): string {
   return RIG_ENGINES.map((engine) => `${engine} ${usd(RIG_ENGINE_TERMS[engine].priceUsd)} a rig (${RIG_ENGINE_TERMS[engine].what})`).join("; ");
 }
 
-/** The call and its price: an engine has one, whatever is asked of it. */
+/** The call and its price: an engine has one, whatever this tool asks of it (Meshy's preset clip, which costs more, it cannot ask for). */
 export function rigPrice(engine: RigEngine = "hyper3d"): PaidPrice {
-  const { profile, priceUsd } = RIG_ENGINE_TERMS[engine];
-  return pricedInUsd({ capability: "rig.create", provider: "fal", model: profile.profileId }, priceUsd);
+  return falCall("rig.create", RIG_ENGINE_TERMS[engine].profile, rigRequestBody({ engine, modelUrl: "" }));
 }
 
 const SAFE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;

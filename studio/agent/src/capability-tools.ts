@@ -36,11 +36,9 @@ import {
   getProfile,
   FalHttpError,
   FalValidationError,
-  H3_PRICES_PER_SECOND_USD,
-  H3_MAX_TURBO_PRICES_PER_SECOND_USD,
   type EndpointProfile,
 } from "@av/fal-media";
-import { includedCall, includedProfile, paidCall, pricedInUsd, providerCost, type PaidPrice, type PricedCall, type SpendCall } from "./spend.js";
+import { falCall, includedCall, includedProfile, paidCall, providerCost, type PaidPrice, type PricedCall, type SpendCall } from "./spend.js";
 import { COMFYUI_PROVIDER, comfyUiSpeechStatus, comfyUiSpeechTerms, comfyUiVoices, synthesizeWithComfyUi } from "./comfyui-speech.js";
 import { ELEVENLABS_PROVIDER, elevenLabsSpeechTerms, synthesizeWithElevenLabs } from "./elevenlabs-speech.js";
 import { QWEN_RENTED_PROVIDER, QWEN_SIZES, runQwenBatchRented, type QwenLine } from "./qwen-rented.js";
@@ -466,7 +464,7 @@ export function canonicalNarrationPath(episodeDir: string): string | null {
 
 // ── Tools ───────────────────────────────────────────────────────────────────
 
-/** A MiniMax H3 clip's call and price: the model's per second at the resolution, by the seconds asked. Throws on what the tool refuses. */
+/** A MiniMax H3 clip's call and price: the profile's, for the resolution and the seconds asked. Throws on what the tool refuses. */
 export function h3Price(params: { shotId?: string; model?: string; resolution?: string; durationSeconds: number }): { call: PaidPrice; profile: EndpointProfile; resolution: string; priceUsd: number } {
   if (params.shotId !== undefined && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(params.shotId)) {
     throw new Error("shotId must contain only letters, numbers, underscores, and hyphens");
@@ -475,10 +473,11 @@ export function h3Price(params: { shotId?: string; model?: string; resolution?: 
   const profile = getProfile(turbo ? "minimax/h3-max-turbo/image-to-video@v1" : "minimax/h3/image-to-video@v1");
   if (!profile) throw new Error("MiniMax H3 image-to-video profile is not installed");
   const resolution = params.resolution ?? (turbo ? "768P" : "2K");
-  const perSecond = ((turbo ? H3_MAX_TURBO_PRICES_PER_SECOND_USD : H3_PRICES_PER_SECOND_USD) as Record<string, number>)[resolution];
-  if (perSecond === undefined) throw new Error(`${turbo ? "h3-max-turbo" : "h3"} does not offer ${resolution}`);
-  const priceUsd = Math.round(perSecond * params.durationSeconds * 1000) / 1000;
-  return { call: pricedInUsd({ capability: "video.generate", provider: "fal", model: profile.profileId }, priceUsd), profile, resolution, priceUsd };
+  if (!profile.parameterSchema.find((f) => f.name === "resolution")?.enumValues?.includes(resolution)) {
+    throw new Error(`${turbo ? "h3-max-turbo" : "h3"} does not offer ${resolution}`);
+  }
+  const call = falCall("video.generate", profile, { resolution, duration: params.durationSeconds });
+  return { call, profile, resolution, priceUsd: call.estimate.estimate.micros / 1_000_000 };
 }
 
 /** A path of the unit as a record names it: from the unit's folder, with /. */

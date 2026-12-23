@@ -13,6 +13,7 @@
 
 import { FetchTransport } from "./transport.js";
 import { HYPER3D_CLIPS_ENDPOINT, listProfiles } from "./profiles.js";
+import { countedPrice } from "./pricing.js";
 import type { Transport } from "./types.js";
 import { FalHttpError } from "./errors.js";
 
@@ -287,7 +288,7 @@ export class FalClientImpl implements FalClient {
   /**
    * Parse a completed payload, record the spend, and log the outcome.
    *
-   * Cost comes from the profile's own pricing rather than a table kept beside
+   * Cost comes from the profile's own price rule rather than a table kept beside
    * the client, which was the last place in this package where a number about
    * an endpoint lived somewhere other than its profile.
    */
@@ -305,7 +306,7 @@ export class FalClientImpl implements FalClient {
       throw err;
     }
 
-    const recorded = result.cost?.amount ?? contract.profile?.pricing.estimatedUnitCost ?? 0;
+    const recorded = result.cost?.amount ?? (contract.profile ? countedPrice(contract.profile, input.parameters) : 0);
     this._totalSpendUsd += recorded;
     this._submissionCount++;
 

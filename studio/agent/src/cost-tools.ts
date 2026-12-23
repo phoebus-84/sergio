@@ -62,16 +62,20 @@ type Pricer = (params: any, libraryRoot: string) => Found | Promise<Found>;
 const nothing = (reason: string): Found => ({ answer: "nothing", reason, calls: [] });
 const notKnown = (reason: string, calls: EstimatedCall[] = []): Found => ({ answer: "not-known", reason, calls });
 
+/** What the calls say of their prices, each once. */
+const notesOf = (calls: readonly EstimatedCall[]): string[] => [...new Set(calls.flatMap((c) => (c.note ? [c.note] : [])))];
+
 /** What these calls would reserve together: each is its own reservation, as the tool makes them. */
 export function costOf(calls: readonly PricedCall[]): Found {
   const seen = calls.map(({ capability, provider, model, estimate }): EstimatedCall => ({
     capability, provider, model,
     ...(estimate === "included" ? { profile: includedProfile(model), amount: { currency: "USD", micros: 0 } }
-      : { profile: estimate.profile, amount: estimate.priced ? estimate.estimate : null }),
+      : { profile: estimate.profile, amount: estimate.priced ? estimate.estimate : null, ...(estimate.note ? { note: estimate.note } : {}) }),
   }));
   const unpriced = [...new Set(seen.filter((c) => c.amount === null).map((c) => c.model))];
   if (unpriced.length > 0) {
-    return notKnown(`the studio has no price for ${unpriced.join(", ")}: under a budget the call is refused, and with none it is recorded as unpriced. The provider's own page says what it charges`, seen);
+    const why = notesOf(seen.filter((c) => c.amount === null));
+    return notKnown(`the studio has no price for ${unpriced.join(", ")}${why.length > 0 ? ` (${why.join("; ")})` : ""}: under a budget the call is refused, and with none it is recorded as unpriced. The provider's own page says what it charges`, seen);
   }
   const paid = calls.flatMap((c) => (c.estimate === "included" ? [] : [c.estimate.estimate]));
   if (paid.length === 0) return { answer: "nothing", reason: "the operator's subscription covers it: it is recorded at zero and held to no budget", calls: seen };
@@ -275,7 +279,8 @@ export function describeEstimate(found: CostEstimate): string {
     return `${tool}: ${what}: ${found.reason}${listed}${refused}`;
   }
   const profiles = [...new Set(calls.map((c) => c.profile))].join(", ");
-  return `${tool}: ${formatMoney(found.amount.micros, found.amount.currency)}, an estimate from the price the studio keeps for ${profiles}. It is what the ledger would reserve; nothing was reserved or spent.${listed}${refused}`;
+  const notes = notesOf(calls).map((note) => `\n  ${note}.`).join("");
+  return `${tool}: ${formatMoney(found.amount.micros, found.amount.currency)}, an estimate from the price the studio keeps for ${profiles}. It is what the ledger would reserve; nothing was reserved or spent.${notes}${listed}${refused}`;
 }
 
 export function registerCostTools(pi: ExtensionAPI, definitions: ReadonlyMap<string, ToolDefinition>, integrations: readonly Integration[]): void {

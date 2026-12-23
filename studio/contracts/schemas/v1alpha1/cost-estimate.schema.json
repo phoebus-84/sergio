@@ -20,7 +20,8 @@
         "provider": { "type": "string", "minLength": 1 },
         "model": { "type": "string", "minLength": 1 },
         "profile": { "type": "string", "minLength": 1, "description": "Where the price comes from, as the ledger names it." },
-        "amount": { "oneOf": [{ "$ref": "#/$defs/Amount" }, { "type": "null" }], "description": "null: nobody knows it." }
+        "amount": { "oneOf": [{ "$ref": "#/$defs/Amount" }, { "type": "null" }], "description": "null: nobody knows it." },
+        "note": { "type": "string", "minLength": 1, "description": "Why the amount is not known; or, of a known one, what about it is not certain, as a sentence to show with it." }
       }
     },
     "RefusedPart": {

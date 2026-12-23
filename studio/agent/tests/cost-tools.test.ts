@@ -16,7 +16,9 @@ import { join } from "node:path";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { validateCostEstimate } from "@studio/contracts/src/cost-estimate.mjs";
 import createExtension from "../extensions/index.js";
-import { FREE_TOOLS, PRICED_TOOLS, UNKNOWN_COST_TOOLS } from "../src/cost-tools.js";
+import { fluxFillV1 } from "@av/fal-media";
+import { costOf, FREE_TOOLS, PRICED_TOOLS, UNKNOWN_COST_TOOLS } from "../src/cost-tools.js";
+import { falCall } from "../src/spend.js";
 import { INTEGRATIONS } from "../src/integrations.generated.js";
 import { BIPED, rigGlb } from "./fixtures/rig-glb.js";
 
@@ -118,8 +120,23 @@ describe("the estimate is what the tool reserves", () => {
 
   it("fills in the tool's own defaults, and can be asked before the prompt is written", async () => {
     expect((await estimate("pva_generate_minimax_h3_video")).details.amount).toEqual({ currency: "USD", micros: 650_000 });
-    expect((await estimate("pva_generate_image", REF)).details.amount).toEqual({ currency: "USD", micros: 5_000 });
-    expect((await estimate("pva_generate_image", REF)).content[0]!.text).toMatch(/pva_generate_image: \$0\.005, an estimate .* nothing was reserved or spent/);
+    expect((await estimate("pva_generate_image", REF)).details.amount).toEqual({ currency: "USD", micros: 25_000 });
+    expect((await estimate("pva_generate_image", REF)).content[0]!.text).toMatch(/pva_generate_image: \$0\.025, an estimate .* nothing was reserved or spent/);
+  });
+});
+
+describe("what is not certain about a price is said with it", () => {
+  it("FLUX dev: the megapixels, rounded up, of a size nobody has verified; Nano Banana Pro: nothing to say", async () => {
+    const square = await estimate("pva_generate_image", { ...REF, aspectRatio: "1:1" });
+    expect(square.details).toMatchObject({ answer: "priced", amount: { micros: 50_000 }, calls: [{ note: expect.stringMatching(/1024×1024 is counted as 2 megapixels, rounded up/) }] });
+    expect(square.content[0]!.text).toMatch(/2 megapixels, rounded up as fal bills them\. The pixels behind fal's names for a size are not on its pages/);
+    const nano = await estimate("pva_generate_image", { ...REF, model: "fal-ai/nano-banana-pro" });
+    expect(nano.details).toMatchObject({ amount: { micros: 150_000 } });
+    expect(nano.details.calls[0]).not.toHaveProperty("note");
+  });
+
+  it("FLUX fill: a number nobody has read at fal", () => {
+    expect(costOf([falCall("image.edit", fluxFillV1, {})])).toMatchObject({ answer: "priced", amount: { micros: 6_000 }, calls: [{ note: expect.stringMatching(/was not found at fal on 2026-12-22/) }] });
   });
 });
 
@@ -133,7 +150,7 @@ describe("nothing, and not known", () => {
   });
 
   it("not known: a model with no price, a price only fal can say, a take not measured", async () => {
-    expect((await estimate("pva_generate_image", { ...REF, model: "someone/elses-model" })).details).toMatchObject({ answer: "not-known", reason: expect.stringMatching(/no price for someone\/elses-model/) });
+    expect((await estimate("pva_generate_image", { ...REF, model: "someone/elses-model" })).details).toMatchObject({ answer: "not-known", reason: expect.stringMatching(/no price for someone\/elses-model \(the studio has no profile of this model/) });
     expect((await estimate("pva_generate_flux3_max_video", REF)).details).toMatchObject({ answer: "not-known", reason: expect.stringMatching(/a call to fal/) });
     expect((await estimate("pva_align_take", { ...REF, provider: "elevenlabs" })).details.answer).toBe("not-known");
     expect((await estimate("pva_generate_avatar_speech", { ...REF, audioPath: "assets/none.wav" })).details.reason).toMatch(/there is no assets\/none\.wav yet/);
@@ -203,7 +220,7 @@ describe("nothing, and not known", () => {
   it("a batch with a picture it would refuse is priced for the others, as the tool draws them", async () => {
     const params = { ...REF, images: [{ sceneId: "a", prompt: "p" }, { sceneId: "b", prompt: "p", provider: "openai-codex", seed: 1 }] };
     const found = await estimate("pva_generate_images", params);
-    expect(found.details).toMatchObject({ answer: "priced", amount: { micros: 5_000 }, refused: [{ index: 1, sceneId: "b", reason: expect.stringMatching(/takes no seed/) }] });
+    expect(found.details).toMatchObject({ answer: "priced", amount: { micros: 25_000 }, refused: [{ index: 1, sceneId: "b", reason: expect.stringMatching(/takes no seed/) }] });
     expect(found.details.calls).toHaveLength(1);
     expect(found.content[0]!.text).toMatch(/b would be refused: openai-codex takes no seed/);
     expect(validateCostEstimate(found.details)).toEqual([]);

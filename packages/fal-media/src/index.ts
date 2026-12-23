@@ -22,6 +22,10 @@ export type {
   ParameterField,
   EndpointCapabilities,
   PricingMetadata,
+  PriceDeclaration,
+  PriceParameterValue,
+  PriceRule,
+  RuleAmount,
   DeprecationInfo,
   ProfileOperation,
 } from "./types.js";
@@ -99,6 +103,10 @@ export {
   readStockClips,
 } from "./profiles.js";
 export type { Hyper3dClipCategory, StockClip } from "./profiles.js";
+
+// What a request costs
+export { priceOf, requirePrice } from "./pricing.js";
+export type { MeasuredInput, PriceAnswer, PricedProfile } from "./pricing.js";
 
 // Client
 export { FalClientImpl, createFalClient } from "./client.js";

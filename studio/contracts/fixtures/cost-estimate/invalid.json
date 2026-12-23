@@ -114,5 +114,27 @@
       }
     ],
     "refused": []
+  },
+  {
+    "tool": "pva_generate_image",
+    "answer": "priced",
+    "amount": {
+      "currency": "USD",
+      "micros": 25000
+    },
+    "basis": "estimate",
+    "calls": [
+      {
+        "capability": "image.generate",
+        "provider": "fal",
+        "model": "fal-ai/flux/dev",
+        "profile": "fal-ai/flux/dev@v1",
+        "amount": {
+          "currency": "USD",
+          "micros": 25000
+        },
+        "note": ""
+      }
+    ]
   }
 ]
