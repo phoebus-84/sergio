@@ -33,7 +33,7 @@ const some = (count: number, one: string) => `${count} ${one}${count === 1 ? "" 
 
 function named(asked: string, files: readonly KeptFile[]): string[] {
   return [
-    ...files.slice(0, NAMED).map((file) => `- ${file.unit === asked ? "" : `${file.unit}: `}${file.path}: ${some(file.count, "version")}, ${size(file.bytes)}, kept from ${file.oldest.slice(0, 10)} to ${file.newest.slice(0, 10)}${file.folder === undefined ? "" : `, really in ${file.folder ?? "a folder out of the library, where nothing is freed"}`}`),
+    ...files.slice(0, NAMED).map((file) => `- ${file.unit === asked ? "" : `${file.unit}: `}${file.path}: ${some(file.count, "version")}, ${size(file.bytes)}, kept from ${file.oldest.slice(0, 10)} to ${file.newest.slice(0, 10)}${file.folder === undefined ? "" : `, really in ${file.folder ?? "a folder out of the library, where nothing is freed"}`}${file.why === "history" ? ", never freed: its history is read" : ""}`),
     ...(files.length > NAMED ? [`- and ${files.length - NAMED} smaller`] : []),
   ];
 }
@@ -73,7 +73,7 @@ export function describePlan(plan: SpaceFreed): string {
     ...plan.spared.map(({ why, count, bytes }) => `- ${count} ${count === 1 ? "stays" : "stay"} (${size(bytes)}): ${WHY[why]}`),
     ...(previews ? [`${some(previews.files, "preview")} (${size(previews.bytes)}). ${previews.again.how}`] : []),
     ...(mediaIndex ? [`The media index (${size(mediaIndex.bytes)}). ${mediaIndex.again.how}`] : []),
-    ...plan.skipped.filter(({ why }) => why === "elsewhere").map(({ unit }) => `- ${unit} is a link out of the library: left as it is`),
+    ...plan.skipped.filter(({ why }) => why === "elsewhere").map(({ unit }) => `- ${unit ?? "the media index"} is out of the library: left as it is`),
     ...describeStrays(plan.strays),
     "Only a person frees space, from the application",
   ].join("\n");

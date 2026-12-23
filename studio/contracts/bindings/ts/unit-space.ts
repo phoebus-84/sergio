@@ -29,6 +29,8 @@ export interface KeptFile {
   newest: string;
   /** Where its unit really is, when the unit is a link: the folder's path in the library, which can be another channel's; null when it is out of the library, where it is measured and never freed. Absent when the unit is at its address. */
   folder?: string | null;
+  /** Present on a record whose history another guarantee reads (ADR-0095): none of its versions is ever freed. Only in `UnitSpace`: they are never among what goes. */
+  why?: "history";
 }
 
 export interface NotMeasured {
@@ -120,7 +122,7 @@ export interface Skipped {
   what: "unit" | "keptVersions" | "mediaIndex";
   unit?: SpaceKey;
   path?: string;
-  /** `busy`: it was being changed at that moment; `failed`: the system refused, and the gateway's log says why: ask again. `elsewhere`: the `unit` is a link out of the library, and is never freed from here. */
+  /** `busy`: it was being changed at that moment; `failed`: the system refused, and the gateway's log says why: ask again. `elsewhere`: the `unit`, or the channel or film whose media index it is, is a link out of the library, and nothing of it is ever freed from here. */
   why: "busy" | "failed" | "elsewhere";
 }
 
@@ -148,7 +150,7 @@ export interface SpaceFreed {
   };
   /** The versions that stay, by why. */
   spared: Spared[];
-  /** In a dry run, which waits for nothing, only the units that are `elsewhere`. */
+  /** In a dry run, which waits for nothing, only what is `elsewhere`. */
   skipped: Skipped[];
   /** Null when they were not asked to go. */
   previews: {

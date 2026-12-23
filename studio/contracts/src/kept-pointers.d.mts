@@ -17,7 +17,12 @@ export declare function isHistoryRecord(path: string): boolean;
 export declare const MOST_OUTSIDE_BYTES: number;
 /** Which folder at the library's top a real path is in; null for one outside, and for the library itself. `library` is its real path. */
 export declare function topOf(library: string, real: string): string | null;
-/** The channels and films whose records can name a file of those in `about`: themselves, and every one with a link into one of these. */
+/** A link of a channel that is not read leaves the library, and comes back in to what is being freed, or may. `link` is its path in the library. */
+export declare class LinkComesBack extends Error {
+  constructor(link: string);
+  readonly link: string;
+}
+/** The channels and films whose records can name a file of those in `about`: themselves, and every one with a link into one of these. Throws LinkComesBack. */
 export declare function projectsAbout(root: string, about: Iterable<string>, signal?: AbortSignal): Promise<string[]>;
 
 /** Read every record of some channels and films, links followed as the engine follows them: answers why the version of `revision` of the file at `real` must stay, or null. */

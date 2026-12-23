@@ -1394,7 +1394,7 @@ kept version cannot be read, with `details.record`, its path in the library, and
 link to what is not there (a disk that is off), to a folder the library is in, or out of
 the library to more than 100,000 files and folders or to a record of more than 64 MiB; a
 manifest that does not parse. `409 UNIT_ELSEWHERE`, with `details.unit`, when the unit asked is a
-link out of the library; one below a film that is asked is left, and is in `skipped`. A file whose
+link out of the library, or a link of another channel leaves the library and leads back to it; one below a film that is asked is left, and is in `skipped`. A file whose
 unit is a link has its real `folder`, which can be another channel's.
 A file in the engine's folders that the engine did not name is counted in nothing and
 left: both answers name it, in `strays`. The read is fit for a panel that opens, not to be

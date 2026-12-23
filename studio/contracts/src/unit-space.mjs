@@ -31,7 +31,7 @@ import { journalChange } from "./file-history.mjs";
 import { placeAt, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
 import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
-import { isHistoryRecord, keptPointers, projectsAbout, topOf } from "./kept-pointers.mjs";
+import { LinkComesBack, isHistoryRecord, keptPointers, projectsAbout, topOf } from "./kept-pointers.mjs";
 import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, episodePath, sourcePath, unitLevel } from "./layout.mjs";
 import { recoveredFiles } from "./recovered.mjs";
 import { isWriteTemporary } from "./write-temporary.mjs";
@@ -234,7 +234,7 @@ async function measure(root, scope) {
   const index = await indexOf(scope);
   for (const file of stored.files) {
     const versions = await keptOf(file.place.store);
-    if (versions.length > 0) kept.push(asFile(file, versions));
+    if (versions.length > 0) kept.push({ ...asFile(file, versions), ...(isHistoryRecord(file.path) ? { why: "history" } : {}) });
   }
   const turns = await turnsOf(scope);
   const recovered = { files: 0, bytes: 0, oldest: null };
@@ -330,8 +330,10 @@ function withHeld(root, scope, work) {
 
 /** The unit is a link to a folder of no channel or film of this library: another's, whose locks are not held here, or none's. */
 export class UnitElsewhere extends Error {
-  constructor(unit) {
-    super(`${unit} is a link to a folder out of this library: what is at work there, and what else points at its versions, is not known here, so its space is not freed`);
+  constructor(unit, link) {
+    super(link === undefined
+      ? `${unit} is a link to a folder out of this library: what is at work there, and what else points at its versions, is not known here, so its space is not freed`
+      : `${link} is a link that leaves this library and leads back into it, to what holds ${unit}: what names its versions by that way is not known here, so its space is not freed`);
     this.name = "UnitElsewhere";
     this.code = "UNIT_ELSEWHERE";
     this.unit = unit;
@@ -381,7 +383,12 @@ export async function freeSpace(root, ref, {
 /** Drop what the rule says, or, with no `id`, say what it would. */
 async function drop({ root, scope, rule, at, cutoff, parseYaml, removeMediaIndex, signal, warn }, id) {
   const stop = id ? { signal } : {};
-  const pointers = once(async () => keptPointers(root, await projectsAbout(root, [scope.key.split("/")[0], ...scope.units.map((unit) => unit.top)], stop.signal), { parseYaml, ...stop }));
+  const pointers = once(async () => {
+    const projects = await projectsAbout(root, [scope.key.split("/")[0], ...scope.units.map((unit) => unit.top)], stop.signal).catch((error) => {
+      throw error instanceof LinkComesBack ? new UnitElsewhere(scope.key, error.link) : error;
+    });
+    return keptPointers(root, projects, { parseYaml, ...stop });
+  });
   const result = { files: [], stays: [], skipped: scope.left.map((unit) => ({ what: "unit", unit, why: "elsewhere" })), strays: [], previews: null, mediaIndex: null, stopped: false };
   const stopped = () => id !== null && signal?.aborted === true && (result.stopped = true);
   const leave = (what, why, error) => {
@@ -438,7 +445,11 @@ async function drop({ root, scope, rule, at, cutoff, parseYaml, removeMediaIndex
     }
   }
 
-  if (rule.mediaIndex && !stopped()) {
+  if (rule.mediaIndex && topOf(scope.library, scope.project) === null) {
+    // The channel's or the film's folder is out of the library: so is its index, and nothing there goes.
+    result.mediaIndex = { files: 0, bytes: 0 };
+    result.skipped.push({ what: "mediaIndex", why: "elsewhere" });
+  } else if (rule.mediaIndex && !stopped()) {
     const index = await indexOf(scope);
     const before = measured(index.files);
     result.strays.push(...index.strays);

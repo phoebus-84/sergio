@@ -16,6 +16,15 @@
             "oldest": "2026-10-01T10:00:00.000Z",
             "newest": "2026-11-02T10:00:00.000Z",
             "folder": null
+          },
+          {
+            "unit": "lighthouse/010-shore/020-close",
+            "path": "references/harbour.reference.json",
+            "count": 3,
+            "bytes": 3000,
+            "oldest": "2026-10-01T10:00:00.000Z",
+            "newest": "2026-11-02T10:00:00.000Z",
+            "why": "history"
           }
         ],
         "oldest": "2026-10-01T10:00:00.000Z",

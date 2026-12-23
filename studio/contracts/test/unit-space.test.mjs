@@ -857,14 +857,18 @@ for (const [name, unit] of [["an episode", EPISODE], ["a film", FILM], ["a scene
     const at = await library(t);
     const versions = Array.from({ length: 12 }, (_, i) => `version ${i}`);
     // The same names elsewhere are any file's.
-    for (const file of [...HISTORIES, "notes/harbour.json", "research/almanac.json"]) await at.write(unit, file, ...versions);
+    const others = ["assets/movie.reference.json", "notes/references/harbour.reference.json", "references/old/harbour.reference.json", "references/harbour.json", "notes/research/sources/almanac.json", "research/sources/old/almanac.json", "research/almanac.json"];
+    for (const file of [...HISTORIES, ...others]) await at.write(unit, file, ...versions);
     // Gone, its history is read all the same.
     await deleteFile(at.history(unit), { path: HISTORIES[0] });
+    const space = await unitSpace(at.root, unit);
+    held("UnitSpace", space);
+    assert.deepEqual(space.keptVersions.files.filter((file) => file.why).map((file) => [file.path, file.why]).sort(), HISTORIES.map((file) => [file, "history"]));
     for (const ask of [at.plan, at.free]) {
       const answer = await ask(unit, FREE_SPACE_DEFAULTS);
       held("SpaceFreed", answer);
-      assert.deepEqual(answer.keptVersions.files.map(({ path: file, count }) => [file, count]).sort(), [["notes/harbour.json", 6], ["research/almanac.json", 6]]);
-      assert.deepEqual(why(answer), { last: 20, history: 13 });
+      assert.deepEqual(answer.keptVersions.files.map(({ path: file, count }) => [file, count]).sort(), others.map((file) => [file, 6]).sort());
+      assert.deepEqual(why(answer), { last: 45, history: 13 });
     }
     assert.deepEqual([(await at.kept(unit, HISTORIES[0])).length, (await at.kept(unit, HISTORIES[1])).length], [12, 11]);
   });
@@ -904,4 +908,57 @@ test("looking the library through for links costs less than the rest of the plan
   await projectsAbout(at.root, ["tide"]);
   clearInterval(beside);
   assert.ok(turns >= 1, "nothing else had a turn while it looked");
+});
+
+test("a link of another channel that leaves the library and comes back in stops the drop, and is named; one that does not come back stops nothing", async (t) => {
+  for (const [what, make] of Object.entries({
+    "by a folder on another disk": async (at, disk) => { await symlink(path.join(at.root, "lessons/series"), path.join(disk, "deep")); return disk; },
+    "by two": async (at, disk) => { await mkdir(path.join(disk, "a/b"), { recursive: true }); await mkdir(path.join(disk, "c")); await symlink(path.join(disk, "c"), path.join(disk, "a/b/on")); await symlink(at.dirOf(EPISODE), path.join(disk, "c/back")); return path.join(disk, "a"); },
+    "to the library itself": async (at, disk) => { await symlink(at.root, path.join(disk, "all")); return disk; },
+    "to a folder the library is in": async (at) => path.dirname(await fsp.realpath(at.root)),
+  })) {
+    const at = await library(t);
+    await at.write(EPISODE, "a.md", "1", "2", "3");
+    await mkdir(path.join(at.root, "three/notes"), { recursive: true });
+    const out = await elsewhere(t);
+    await symlink(out, path.join(at.root, "three/media"));
+    assert.equal((await at.plan(EPISODE)).keptVersions.count, 1, what);
+    await symlink(await make(at, await elsewhere(t)), path.join(at.root, "three/notes/seen"));
+    await pin(path.join(at.root, "three"), "1");
+    for (const ask of [at.plan, at.free]) {
+      await assert.rejects(ask(EPISODE), (error) => {
+        assert.deepEqual([error.code, error.unit], ["UNIT_ELSEWHERE", "lessons/physics/tides"], what);
+        assert.match(error.message, /three\/notes\/seen/);
+        return true;
+      });
+    }
+    assert.equal((await at.kept(EPISODE, "a.md")).length, 2, what);
+  }
+});
+
+test("a link of another channel to the library itself has its records read", async (t) => {
+  const at = await library(t);
+  await at.write(EPISODE, "a.md", "1", "2", "3");
+  await pin(path.join(at.root, "three"), "1");
+  await symlink(at.root, path.join(at.root, "three/all"));
+  assert.deepEqual(why(await at.free(EPISODE)), { last: 1, record: 1 });
+});
+
+test("the media index of a channel out of the library is left, and said, though its episode is a link back in and is freed", async (t) => {
+  const at = await library(t);
+  const disk = await elsewhere(t);
+  await at.write(EPISODE, "a.md", "1", "2", "3");
+  await mkdir(path.join(disk, "two/series/s/episodes"), { recursive: true });
+  await symlink(at.dirOf(EPISODE), path.join(disk, "two/series/s/episodes/e"));
+  await mkdir(path.join(disk, "two/.cache/media-index/stills"), { recursive: true });
+  for (const name of ["index.json", `stills/${sha("s")}.jpg`]) await writeFile(path.join(disk, "two/.cache/media-index", name), "x");
+  await symlink(path.join(disk, "two"), path.join(at.root, "two"));
+  const before = await everything(path.join(disk, "two/.cache"));
+  const skipped = [{ what: "mediaIndex", why: "elsewhere" }];
+  const planned = await at.plan(ALIAS, { mediaIndex: true });
+  held("SpaceFreed", planned);
+  const freed = await at.free(ALIAS, { mediaIndex: true }, { removeMediaIndex: (dir) => rm(dir, { recursive: true }) });
+  held("SpaceFreed", freed);
+  for (const answer of [planned, freed]) assert.deepEqual([answer.keptVersions.count, answer.mediaIndex.files, answer.skipped], [1, 0, skipped]);
+  assert.deepEqual(await everything(path.join(disk, "two/.cache")), before);
 });

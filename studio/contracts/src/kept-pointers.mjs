@@ -76,12 +76,25 @@ export class RecordUnreadable extends Error {
   }
 }
 
+/** The folders of a level whose records are read by their history (ADR-0095), and what one is called there. */
+const HISTORIES = [
+  { folder: "references", record: /^[^/]+\.reference\.json$/i },
+  { folder: "research/sources", record: /^[^/]+\.json$/i },
+];
+
 /**
  * Whether a file, by its path in its level, is a record whose history another
  * guarantee reads (ADR-0095): a reference picture's, `references/<id>.reference.json`,
- * or a research source's, `research/sources/<id>.json`, at any level.
+ * or a research source's, `research/sources/<id>.json`, directly in that folder
+ * of a level.
  */
-export const isHistoryRecord = (at) => /(?:^|\/)(?:[^/]+\.reference\.json|research\/sources\/[^/]+\.json)$/i.test(at);
+export const isHistoryRecord = (at) => HISTORIES.some(({ folder, record }) => at.startsWith(`${folder}/`) && record.test(at.slice(folder.length + 1)));
+
+/** A path from the library's top, from the nearest level it is in: `[scenes, a, shots, b, references]` of a film is a shot's `references`. */
+function inLevel([, ...names], outer, inner) {
+  const depth = names[0] !== outer || names.length < 2 ? 0 : names[2] !== inner || names.length < 4 ? 2 : 4;
+  return names.slice(depth).join("/");
+}
 
 /** A hash as a kept version's id says it. */
 const revisionIn = (sha) => sha.slice(0, 16).toLowerCase();
@@ -159,6 +172,10 @@ export const topOf = (library, real) => (real !== library && isWithin(library, r
  * kind and at any depth, into one of these, or into one that has. Every other
  * one is looked through for links alone, and nothing of it is read.
  *
+ * Of one that is not read, a link out of the library is looked behind for links
+ * alone too, as far as a read goes, and no further is it followed: one that
+ * comes back in to any of these, or may, throws LinkComesBack.
+ *
  * A folder is listed at once, not waited for: a library has tens of thousands,
  * and each wait costs ten times the listing. The thread is given back every
  * LOOK_MS.
@@ -166,10 +183,12 @@ export const topOf = (library, real) => (real !== library && isWithin(library, r
 export async function projectsAbout(root, about, signal) {
   const library = await realPathOf(path.resolve(root));
   const into = new Map();
+  const outside = new Map();
   let from = performance.now();
   for (const project of await fs.readdir(library)) {
     if (project.startsWith(".")) continue;
     const tops = new Set();
+    const outs = [];
     const [outer, inner] = CONTAINERS[projectKind(root, project)];
     const walk = async (top) => {
       const left = [{ names: [project], at: top }];
@@ -194,22 +213,79 @@ export async function projectsAbout(root, about, signal) {
           if (NOT_READ.has(entry.name) && !isLevel(named, outer, inner)) continue;
           const to = path.join(at, entry.name);
           if (isFolder) left.push({ names: named, at: to });
-          else tops.add(topOf(library, await realPathOf(to)));
+          else {
+            const led = await realPathOf(to);
+            if (isWithin(library, led)) tops.add(led === library ? ALL : topOf(library, led));
+            else if (!isWithin(top, led)) outs.push({ link: named.join("/"), to: led });
+          }
         }
       }
     };
     const at = path.join(library, project);
     const real = await realPathOf(at);
-    if (real !== at) tops.add(topOf(library, real));
+    if (real !== at && isWithin(library, real)) tops.add(real === library ? ALL : topOf(library, real));
     await walk(real);
     into.set(project, tops);
+    outside.set(project, outs);
   }
   const all = new Set(about);
   for (let size = -1; size !== all.size;) {
     size = all.size;
-    for (const [project, tops] of into) if ([...tops].some((top) => all.has(top))) all.add(project);
+    for (const [project, tops] of into) if (reaches(tops, all)) all.add(project);
+  }
+  const looked = new Map();
+  for (const [project, outs] of outside) {
+    if (all.has(project)) continue;
+    for (const { link, to } of outs) {
+      if (!looked.has(to)) looked.set(to, await comesBack(library, to, signal));
+      if (reaches(looked.get(to), all)) throw new LinkComesBack(link);
+    }
   }
   return [...all].sort();
+}
+
+/** Every folder at the library's top: what a link to the library itself, or to a folder it is in, leads to. */
+const ALL = Symbol("the whole library");
+const reaches = (tops, all) => tops.has(ALL) || [...tops].some((top) => all.has(top));
+
+/** A link of a channel that is not read leaves the library, and comes back in to what is being freed, or may: what its records name is not known. */
+export class LinkComesBack extends Error {
+  constructor(link) {
+    super(`${link} is a link out of the library that leads back into it`);
+    this.name = "LinkComesBack";
+    this.link = link;
+  }
+}
+
+/**
+ * The folders at the library's top that links in the folder `from`, which is
+ * out of it, lead back into; all of them where that cannot be told. Nothing
+ * there, a disk that is off, leads nowhere. Waited for, a folder at a time: the
+ * disk is anyone's.
+ */
+async function comesBack(library, from, signal) {
+  const tops = new Set();
+  if (isWithin(from, library)) return tops.add(ALL);
+  const seen = new Set([from]);
+  const left = [from];
+  let entries = MOST_OUTSIDE;
+  while (left.length > 0) {
+    signal?.throwIfAborted();
+    const at = left.pop();
+    const listed = await fs.readdir(at, { withFileTypes: true }).catch((error) => (gone(error) ? [] : null)); // a file is no folder
+    if (listed === null || (entries -= listed.length) < 0) return tops.add(ALL);
+    for (const entry of listed) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      const to = entry.isDirectory() ? path.join(at, entry.name) : await realPathOf(path.join(at, entry.name));
+      if (isWithin(to, library)) return tops.add(ALL);
+      if (isWithin(library, to)) tops.add(topOf(library, to));
+      else if (!seen.has(to)) {
+        seen.add(to);
+        left.push(to);
+      }
+    }
+  }
+  return tops;
 }
 
 /** Whether a path, from the library's top, is a level's folder below a project, or the one that holds a level's. */
@@ -277,12 +353,15 @@ export async function keptPointers(root, projects, { parseYaml, signal, most = M
   };
 
   const seen = new Set();
-  /** The real folders of research sources' records, where a link has them elsewhere. */
-  const sources = new Set();
+  /** The real folders of the records read by their history, where a link has them elsewhere, and what one is called there. */
+  const histories = new Map();
   /** `names`: where it is, as the engine's readers name it; `at`: where that really is; `bounds`: the folders that are the library's, for a link in it. */
   const walk = async (names, at, bounds, outside, [outer, inner]) => {
-    if (names.at(-1) === "research") sources.add(path.join(at, "sources"));
-    if (names.at(-1) === "sources" && names.at(-2) === "research") sources.add(at);
+    const own = inLevel(names, outer, inner);
+    for (const { folder, record } of HISTORIES) {
+      if (own === folder) histories.set(at, record);
+      else if (own && folder.startsWith(`${own}/`)) histories.set(path.join(at, folder.slice(own.length + 1)), record);
+    }
     if (seen.has(at)) return; // by another link, or round in a loop
     seen.add(at);
     for (const entry of await read(names, () => fs.readdir(at, { withFileTypes: true })) ?? []) {
@@ -340,7 +419,7 @@ export async function keptPointers(root, projects, { parseYaml, signal, most = M
   }
   if (missing.length > 0) throw new RecordUnreadable(missing[0], missing.length === 1 ? "is a link to what is not there" : "are links to what is not there", { records: missing });
   return (revision, at) => {
-    if (sources.has(path.dirname(at)) && at.toLowerCase().endsWith(".json")) return "history";
+    if (histories.get(path.dirname(at))?.test(path.basename(at))) return "history";
     if (releases.files.has(at)) return "release";
     for (let dir = path.dirname(at); ; dir = path.dirname(dir)) {
       if (releases.dirs.has(dir)) return "release";

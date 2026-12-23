@@ -60,8 +60,8 @@ of first. What went leaves its record, and one line in the journal. Nothing goes
   that touched 200,000 files, and none for most.
 - **Records whose history another guarantee reads are never dropped**: turn records,
   reference-picture records (`references/<id>.reference.json`), research-source records
-  (`research/sources/<id>.json`), at every level, told by their path (ADR-0095). `spared` says
-  `history`.
+  (`research/sources/<id>.json`), directly in that folder of any level, told by their path
+  (ADR-0095). `spared`, and the file in the read, say `history`.
 
 ### What points at a kept version
 
@@ -96,14 +96,18 @@ somebody does. The answer says how many stay, and why.
 and is then freed there. So the records read are those of the channel or film asked, of each that
 really holds a unit of the run, and of every other that has a link, of any kind and at any depth,
 into one of these: every channel and film of the library is looked through for links, and nothing
-else of it is read. The run holds each channel and film it drops files of, by where they really
+else of it is read. A link of one of the others that leaves the library is looked behind, for links
+alone: where one there leads back in to these, or it cannot be told (a folder the library is in,
+one that cannot be read, more than 100,000 entries), the free is refused as `UNIT_ELSEWHERE`, and
+the link named. The way through the outside is not followed to read what is on it. One to nothing,
+a disk that is off, stops nothing here. The run holds each channel and film it drops files of, by where they really
 are, so that two names of one are one: taken in one order, and refused at once (`409 FILE_BUSY`)
 when another run has any, so no run waits for one that waits for it.
 
 **A unit out of the library is measured and never freed.** One whose real folder is in no folder
 of this library can be another library's: its locks are not held here, and its records are not all
 known. Asked itself, it is refused (`409 UNIT_ELSEWHERE`); below a film that is asked, it is left,
-and named in `skipped`. Each file of an answer whose unit is a link has the real `folder`.
+and named in `skipped`. So is the media index of a channel or a film whose own folder is out. Each file of an answer whose unit is a link has the real `folder`.
 
 **The line is in the journal of the unit asked**, by whichever name. Of a link that is the real
 unit's one journal, so its history has it whoever asked. A run on a film writes in the film's
@@ -176,7 +180,10 @@ told by its name; any other file in those folders is counted in nothing, left, a
   250 units and 1,000 versions, with 0, 10 or 200 links that lead elsewhere: the read takes 1.0 s
   as before, the dry run 1.9 to 2.0 s where it took 1.6 to 1.8 s, dropping 750 versions 5.1 to 5.8 s
   where it took 4.9 to 5.2 s. `/health`, 0.7 s at rest in such a library, is no slower beside any.
-  A test holds the looking to less than the rest of the plan. Links **into** the film cost what
+  A test holds the looking to less than the rest of the plan.
+  The review measured it before the listing was made faster, on a library of the same size: the dry
+  run went from 0.7 to 1.6 to 1.9 s with no links, 8.5 s with 10 and 10 to 11 s with 200 chained;
+  the looking alone 0.5 s warm and 2.3 s cold. Links **into** the film cost what
   they add to read: with 200, from all the other channels, their 15,000 records are read too, and
   the dry run took 14 s and the drop 9 s.
 - A library copied to another disk has new ctimes: its versions count as kept on that day, and go
