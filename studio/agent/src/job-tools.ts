@@ -71,6 +71,7 @@ import {
 import { formatMoney, readBudget, resolveBudgetEnvelope, resolveLibraryBudget, toMicros } from "@studio/contracts/src/budget.mjs";
 import { channelPath, episodePath } from "@studio/contracts/src/layout.mjs";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
+import { jobReferences } from "./job-references.js";
 import { leasesDir, machineDeps, studioMachines } from "./machines.js";
 import { estimateLine, estimateRented, rentedApproval, runRented, stopCommand, type RentedEstimate, type RentedOutcome, type RentedUnit } from "./rented.js";
 
@@ -736,6 +737,9 @@ export function registerJobTools(pi: ExtensionAPI): void {
       const units = params.units ?? [];
       if (units.length === 0) throw new Error(`units: the batch of ${found.job.name} to run (at least one)`);
       const batch = prepareBatch(found.job, found.dir, batchUnits(libraryRoot, units, ref), { kitBoundary: found.boundary, unitsRoot: libraryRoot });
+      // A picture kept as a reference only is no job's material: its files are tried now that they are known, before a plan, a reservation or a run.
+      const references = jobReferences(libraryRoot, batch, params.channel);
+      references.refuseFiles();
       const chosen = params.action === "plan" ? { from: null } : resolveJobExecutor(libraryRoot, found.job, params.executor, ref);
       if (!chosen.executor) {
         const plan = planSummary(jobPlan(libraryRoot, found.job, batch.amount));
@@ -747,6 +751,7 @@ export function registerJobTools(pi: ExtensionAPI): void {
         return { content: text(answer), details: answer as Record<string, unknown> };
       }
       const executor = chosen.executor;
+      references.refuseUnresolved(executor.kind === "here" ? "all" : found.job.final ? "final" : "none");
       const declared = declarationOf(libraryRoot, found);
       const unit: RentedUnit | undefined = ref.channel && ref.series && ref.episode ? { channel: ref.channel, series: ref.series, episode: ref.episode } : undefined;
       let estimate: RentedEstimate | undefined;

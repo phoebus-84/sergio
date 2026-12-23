@@ -13,6 +13,11 @@
 // line here, whether or not it asks a model. It is asked before the tool
 // starts: a refusal costs nothing.
 //
+// It reads how a call spells its material, and a name may be spelled so that
+// only what expands it knows what it is: for a job, which hands its texts to
+// globs and to a shell, this is a first refusal, that costs nothing, and the
+// one that holds is asked of the files (job-references.ts).
+//
 // What a file a tool reads names in its turn (a Blender script, a job's own
 // declaration) is not seen here.
 // ---------------------------------------------------------------------------
@@ -20,7 +25,7 @@
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
-import { REFERENCES_DIR, levelsUnder, referenceLook, researchLevel, type ReferenceLook } from "@studio/contracts/src/research.mjs";
+import { referenceLook, researchLevel, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { GUIDANCE_REFUSED, REFERENCE_AS_GUIDANCE } from "./reference-guidance.js";
 import { TOOL_ROLES } from "./tool-roles.js";
 
@@ -37,7 +42,10 @@ export const LET_THROUGH: Readonly<Record<string, Readonly<Record<string, string
   pva_add_research_source: { file: "names the document a source is, and does not read it" },
   pva_estimate_cost: { "params.*": "another tool's parameters, which it prices and does not run: the call itself is held" },
   pva_comfyui_run: { folder: "where the outputs go", "batch[].folder": "where the outputs go" },
-  pva_run_job: { "units[].outputDir": "where the results land" },
+  pva_run_job: {
+    "units[].dir": "where the unit's inputs are read from: each file its job will read of it is tried once they are found (job-references.ts)",
+    "units[].outputDir": "where the results land; what a final step finds there is tried with the job's files",
+  },
 };
 
 /** The names a call says a unit by; at its top they are slugs, never files. */
@@ -159,7 +167,7 @@ function foldersOf(root: string, params: Record<string, unknown>, has: ReturnTyp
 }
 
 /** The project a path of the library is in; undefined when it is in none. */
-function projectAt(root: string, path: string): string | undefined {
+export function projectAt(root: string, path: string): string | undefined {
   const [project] = relative(resolve(root), resolve(path)).split(/[\\/]/);
   return isProject(root, project) ? project : undefined;
 }
@@ -177,18 +185,19 @@ const isFolder = (path: string): boolean => {
 
 /** How many files one folder, one list or one numbered name is looked into for: past it, it is not said to be clean. */
 const MOST_FILES = 20_000;
+/** How far a look goes, and what it does with what it cannot tell: refuse it, or leave it to a door that comes after. */
+export interface Reach { most?: number; unsure?: "refuse" | "leave" }
+/** The tools whose own door comes after, asked of the files their names stand for: what this one cannot tell is left to it. */
+const HELD_AT_THEIR_FILES: ReadonlySet<string> = new Set(["pva_run_job"]);
 /** How long a list of files may be. */
 const LONGEST_LIST = 4 * 1024 * 1024;
 
 /**
  * Why a folder is not to be handed over whole: a file in it that is kept as a
  * reference only, wherever in it that is, or more files than are looked at.
- * With `keeps`, the folder is where a unit's work is done and not what is
- * handed: what such a folder keeps of its own (its references, its earlier
- * versions) is passed over.
  */
-export function refusalInFolder(look: ReferenceLook, folder: string, named: string, { keeps = () => false }: { keeps?: (path: string) => boolean } = {}): string | null {
-  let left = MOST_FILES;
+export function refusalInFolder(look: Pick<ReferenceLook, "refusal">, folder: string, named: string, { most = MOST_FILES, unsure = "refuse" }: Reach = {}): string | null {
+  let left = most;
   const seen = new Set<string>();
   const within = (dir: string, called: string): string | null => {
     const real = realpathSync(dir);
@@ -202,23 +211,14 @@ export function refusalInFolder(look: ReferenceLook, folder: string, named: stri
     }
     for (const name of names) {
       const path = join(dir, name);
-      if (keeps(path)) continue;
-      if ((left -= 1) < 0) return `${named} holds more than ${MOST_FILES} files, so it cannot be said that none is kept as a reference only. Name a smaller folder`;
+      if (left <= 0) return unsure === "leave" ? null : `${named} holds more than ${most} files, so it cannot be said that none is kept as a reference only. Name a smaller folder`;
+      left -= 1;
       const kept = isFolder(path) ? within(path, `${called}/${name}`) : look.refusal(path, `${called}/${name}`);
       if (kept) return kept;
     }
     return null;
   };
   return within(folder, named.replace(/(.)\/+$/, "$1"));
-}
-
-/** The parameters that say where a unit's work is done, by its folder: not what a tool is handed. */
-const UNIT_FOLDERS: Readonly<Record<string, readonly string[]>> = { pva_run_job: ["units[].dir"] };
-
-/** Whether a path is what a level of a project keeps for itself: its references, and its hidden folders. */
-function keptByLevels(root: string, projects: readonly string[]): (path: string) => boolean {
-  const levels = new Set(projects.flatMap((channel) => levelsUnder(root, { channel }).map((level) => realpathSync(resolve(level.dir)))));
-  return (path) => (basename(path) === REFERENCES_DIR || basename(path).startsWith(".")) && isFolder(path) && levels.has(realpathSync(dirname(path)));
 }
 
 const NUMBER = /%(?:0?\d*)d/;
@@ -293,15 +293,15 @@ function listed(file: string): string[] | string | null {
 }
 
 /** Why a file is not to be handed over: itself, one a list names, one a numbered name counts, however they lead to each other. */
-function refusalOfFile(refusal: (file: string, named: string) => string | null, file: string, named: string): string | null {
+export function refusalOfFile(refusal: (file: string, named: string) => string | null, file: string, named: string, { unsure = "refuse" }: Reach = {}): string | null {
   let left = MOST_FILES;
   const open: string[] = [];
   const done = new Set<string>();
-  const unseen = (list: string, what: string) => `${list} is a list of files, and ${what} cannot be looked at: nothing says that none is kept as a reference only`;
+  const unseen = (list: string, what: string) => unsure === "leave" ? null : `${list} is a list of files, and ${what} cannot be looked at: nothing says that none is kept as a reference only`;
   const look = (path: string, called: string, from: string): string | null => {
     if (NUMBER.test(path)) {
       const files = counted(path);
-      if (files === null) return `${called} counts more than ${MOST_FILES} files, so it cannot be said that none is kept as a reference only`;
+      if (files === null) return unsure === "leave" ? null : `${called} counts more than ${MOST_FILES} files, so it cannot be said that none is kept as a reference only`;
       for (const one of files) {
         const kept = one === path ? null : look(one, `${basename(one)} of ${called}`, from);
         if (kept) return kept;
@@ -334,6 +334,7 @@ export function refuseReferencesGiven(root: string, tool: string, params: Record
   const uses = picturesGiven(tool);
   let where: ReturnType<typeof foldersOf> | undefined;
   const has = holds();
+  const reach: Reach = { unsure: HELD_AT_THEIR_FILES.has(tool) ? "leave" : "refuse" };
   const asked = new Set<string>();
   // One look at each project's records for the whole call.
   const looks = new Map<string | undefined, ReferenceLook>();
@@ -367,9 +368,8 @@ export function refuseReferencesGiven(root: string, tool: string, params: Record
       if (isFolder(file)) {
         // One word that is a folder's name too is a word (a search for "assets"), unless the parameter is a folder's.
         if (!/[\\/]/.test(path) && !/(dir|folder|path)(\[\])?$/i.test(param)) continue;
-        const keeps = UNIT_FOLDERS[tool]?.includes(param) ? { keeps: keptByLevels(root, where.projects) } : {};
-        for (const look of held) kept ??= refusalInFolder(look, file, text, keeps);
-      } else kept = refusalOfFile(refusal, file, text);
+        kept = refusalInFolder({ refusal: (one, called = text) => refusal(one, called) }, file, text, reach);
+      } else kept = refusalOfFile(refusal, file, text, reach);
       // One whose record cannot be read guides nothing: what is made could not say which it was.
       if (!kept || (guides && guidance === "allowed" && named.some((project) => lookOf(project).reference(file)))) continue;
       throw new Error(guides ? `${param}: ${kept}. ${GUIDANCE_REFUSED}` : `${param}: ${kept}. What is made from it would be it`);

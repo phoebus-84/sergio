@@ -183,28 +183,25 @@ describe("every tool the studio registers", () => {
   });
 
   it("is refused a folder that holds one, not the level's own references beside it, and a file its schema gives when none is named", () => {
-    const folders = ["pva_run_job units[].dir", "pva_update_character release.path", "pva_rig_sheet rigPath"];
+    const folders = ["pva_update_character release.path", "pva_rig_sheet rigPath"];
     for (const { tool, one } of all.filter(({ tool: { name }, one: { param } }) => folders.includes(`${name} ${param}`))) {
-      const lead = tool.name === "pva_run_job" ? "lessons/series/physics/episodes/tides/" : "";
       put("lessons/series/physics/episodes/tides/frames/deep/still.png", STILL);
       put("lessons/frames/deep/still.png", STILL);
       put("lessons/series/physics/episodes/tides/clean/own.png", "mine");
-      const [call] = callsOf(one, `${lead}frames/`);
+      const [call] = callsOf(one, "frames/");
       expect(() => refuseReferencesGiven(root, tool.name, call!), `${tool.name} ${one.param}`).toThrow(/still\.png is kept as a reference only/);
-      expect(() => refuseReferencesGiven(root, tool.name, callsOf(one, `${lead}clean/`)[0]!)).not.toThrow();
+      expect(() => refuseReferencesGiven(root, tool.name, callsOf(one, "clean/")[0]!)).not.toThrow();
     }
     // Looked into wholly: one in a references/ of the folder's own is as much in it.
     put("lessons/characters/guide/forms/face/r1/references/still.png", STILL);
     expect(() => refuseReferencesGiven(root, "pva_update_character", { owner: "lessons", id: "guide", release: { form: "face", release: "r1", path: "forms/face/r1" } })).toThrow(/references\/still\.png is kept as a reference only/);
-    // A unit's own folder is where a job reads from, and not what it is handed: its references are kept there.
+    // A job's unit is where it reads from: what it reads of it is tried when it is found (job-references.test.ts). What it is given by name is refused here already.
     const job = (dir: string, params = {}) => refuseReferencesGiven(root, "pva_run_job", { job: "x", units: [{ id: "a", dir, params }] });
     rmSync(join(root, UNIT_FOLDER, "assets/copy.png"));
     rmSync(join(root, UNIT_FOLDER, "frames"), { recursive: true });
     put(`${UNIT_FOLDER}/references/x1.png`, STILL);
     expect(() => job(UNIT_FOLDER)).not.toThrow();
     expect(() => job(UNIT_FOLDER, { still: "references/x1.png" })).toThrow(/^units\[\]\.params\.\S+: references\/x1\.png is kept/);
-    put(`${UNIT_FOLDER}/assets/again.png`, STILL);
-    expect(() => job(UNIT_FOLDER)).toThrow(/again\.png is kept/);
     // A search for a word is no folder.
     expect(() => refuseReferencesGiven(root, "pva_search_local_media", { ...EPISODE, query: "assets" })).not.toThrow();
     put("lessons/series/physics/episodes/tides/assets/animation/visuals.mp4", STILL);

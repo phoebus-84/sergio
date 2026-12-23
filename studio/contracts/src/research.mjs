@@ -581,6 +581,11 @@ export function referenceLook(root, project) {
     return files.get(file);
   };
   return {
+    /** Whether the project keeps any: a reference-only picture, one a provider gave, or a record that cannot be read. */
+    keeps() {
+      const { kept, broken } = known ?? load();
+      return kept.size > 0 || broken.length > 0;
+    },
     /** Which reference-only picture of the project a file is, and the level that has it, for a record of what it guided; null when it is none, or that cannot be said. */
     reference(file) {
       const one = found(file);

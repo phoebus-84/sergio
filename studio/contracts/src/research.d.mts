@@ -50,6 +50,8 @@ export declare function describeReference(record: ReferencePicture): string;
 
 /** The look for reference-only pictures of one piece of work: the project's records are read once, at the first file. */
 export interface ReferenceLook {
+  /** Whether the project keeps any reference-only picture, or a record that cannot be read: with none, no job of it can read one. */
+  keeps(): boolean;
   /** Why a file is not to be used, in a sentence that names it; null when nothing says so, or it is not there. */
   refusal(file: string, named?: string): string | null;
   /** Which reference-only picture of the project a file is, and the level that has it, for the record of what it guided; null when it is none, or that cannot be said. */

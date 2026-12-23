@@ -157,6 +157,7 @@ test("a reference-only picture is found by its record, and by its bytes anywhere
   put(at.film, "references/loose.jpg", "no record");
   const copy = put(at.film, "assets/images/x.jpg", still);
   const look = referenceLook(at.root, "tide");
+  assert.deepEqual([look.keeps(), referenceLook(at.root, "nobody").keeps(), referenceLook(at.root, undefined).keeps()], [true, false, false]);
   assert.match(look.refusal(path.join(at.shot, "references/ferry.jpg")), /^ferry\.jpg is kept as a reference only: it is a frame of «A made-up film» \(D\. Rector, 1975\)/);
   assert.deepEqual([copy, path.join(at.film, "references/mine.jpg")].map((file) => look.reference(file)), [{ id: "ferry", use: "reference-only", at: { level: "shot", ...SHOT } }, null]);
   assert.match(look.refusal(copy, "assets/images/x.jpg"), /^assets\/images\/x\.jpg is kept as a reference only/);
