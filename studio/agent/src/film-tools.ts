@@ -22,6 +22,7 @@ import {
   AMBIENCE_SOURCES, EFFECTS_SOURCES, FILM_FORMATS, MUSIC_SOURCES, PICTURE_SOURCES, SCENE_SETTINGS, SHOT_ANGLES, SHOT_MOVEMENTS, SHOT_SIZES, SHOT_SOUNDS, SHOT_SOURCES, SOUND_FIELDS, VOICE_SOURCES,
   formatRuntime, timecode, type ApproachInForce,
 } from "@studio/contracts/src/film.mjs";
+import { referenceLook } from "@studio/contracts/src/research.mjs";
 import { CUT_TIMELINE_PATH, TRANSITIONS, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import {
   FOOTAGE_ORIGINS, FilmError, annotateFootage, assembleCut, checkUnitCut, createFilm, createScene, createShot, cutPath, cutStatus, editCut,
@@ -421,6 +422,8 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           details: { code: "cancelled", clips, missing, notBrought },
           isError: true as unknown as boolean,
         });
+        // One for all the files: the film's reference pictures are read once (ADR-0095).
+        const references = referenceLook(library, params.film);
         for (const [index, file] of params.files.entries()) {
           if (signal?.aborted) return stopped(params.files.slice(index));
           onUpdate?.({ content: [{ type: "text" as const, text: `Reading ${file}…` }], details: {} });
@@ -428,7 +431,7 @@ export function registerFilmTools(pi: ExtensionAPI): void {
           let result;
           try {
             result = await inTurn(join(library, film, "footage", "catalog.json"), `the ingest of ${basename(file)} into ${film}'s footage`, () =>
-              ingestFootage(library, film, file, { ...options, ...(signal ? { signal } : {}) }));
+              ingestFootage(library, film, file, { ...options, references, ...(signal ? { signal } : {}) }));
           } catch (error) {
             if (signal?.aborted && (error as { code?: unknown }).code === "cancelled") return stopped(params.files.slice(index));
             throw error;

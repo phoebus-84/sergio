@@ -99,6 +99,7 @@ record describes code that has since changed.
 | [0091](./0091-a-model-is-a-profile) | A model is a profile, in one shape whoever runs it | Proposed; accepted when the change that implements it is merged. |
 | [0092](./0092-a-role-is-a-kind-of-work-a-model-is-asked-for) | A role is a kind of work a model is asked for, and whether a model fits it is computed | Proposed; accepted when the change that implements it is merged. |
 | [0093](./0093-a-tool-that-holds-its-process-runs-in-one-of-its-own) | A tool that holds its process runs in one of its own | Proposed; accepted when the change that implements it is merged. |
+| [0095](./0095-research-has-a-shape) | Research has a shape: sources, citations, and pictures that are never material | Proposed; accepted when the change that implements it is merged. |
 | [0097](./0097-a-unit-is-addressed-by-names-held-in-one-place) | A unit is addressed by names, held in one place, and a link its owner made is a unit | Proposed; accepted when the change that implements it is merged. |
 | [0098](./0098-a-series-and-its-episodes-from-the-application) | A series and its episodes from the application | Proposed; accepted when the change that implements it is merged. |
 

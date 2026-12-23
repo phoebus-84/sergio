@@ -55,6 +55,7 @@ ADR-0090).
 | `level-files.schema.json` | What the gateway answers about the files of a channel, a series and an episode: their listing, a file made, uploaded, moved, written, deleted, its earlier states and their restore, the older `…/file/*` reads and writes, and an episode's assets (#191); `validateLevelFiles` and `LEVEL_FILES_ROUTES` in `src/level-files.mjs` |
 | `media-meaning.schema.json` | What the tools that search, by meaning, the media an episode or a film can use answer in `details`, and how they refuse (ADR-0087); `validateMeaningAnswer` and `MEANING_TOOLS` in `src/media-meaning.mjs` |
 | `model-profile.schema.json` | What a model is, whoever runs it: what it takes and makes, its parameters, its price, where it runs; a kind of work one is asked for (ADR-0092); and the list of both, with the question it is asked (ADR-0091); `validateModelProfile` in `src/model-profile.mjs` |
+| `research.schema.json` | What informs a production and does not end up in it (ADR-0095): `ResearchSource`, `ReferencePicture`, the citations of a text, and the answers of `GET …/research/sources` and `…/research/references`; `validateResearch` in `src/research.mjs` |
 | `production-answers.schema.json` | What the gateway answers about where a unit's stages stand (`GET …/status`), a claim and its completion (`…/claim`, `…/complete`), a gate's decision (`…/approve`, `…/reject`), the takes (`GET …/takes`) and a selection (`…/select`), and how they refuse when the runtime does (#195); `validateProductionAnswer` and `PRODUCTION_ROUTES` in `src/production-answers.mjs` |
 | `tool-runs.schema.json` | The tools a person may run (`GET /api/tools`), a run of one on a unit, a unit's runs and what starts one, and how those routes refuse (ADR-0085); `validateToolRuns`, `TOOL_RUN_ROUTES` and `TOOL_RUN_BODIES` in `src/tool-runs.mjs` |
 | `journal-answers.schema.json` | What the gateway answers when a client reads a journal: a page of a unit's journal (`GET …/journal`) and a film's, its scenes' and its shots' journals as one list, newest first, each entry with what puts it back where the engine can (`GET /api/films/:film/journal`), and how both refuse (#228, #189); `validateJournalAnswer`, `JOURNAL_ROUTES`, `JOURNAL_PAGE_LIMIT` and `isJournalEvent` in `src/journal-answers.mjs` |
@@ -192,6 +193,14 @@ closed, so a reader at 0.20.0 refuses the answer.
 **0.22.0** (ADR-0093) adds `reserveNothingHere` to `src/budget.mjs`, by which a
 process that can be ended at any moment says that it reserves no money. It only
 adds: no schema changes.
+
+**0.23.0** (ADR-0095) adds research: a source's record, a reference picture's, what a
+text cites, and the answers a client reads of them (`research.schema.json`;
+[below](#research)). A picture's record says of each picture it was drawn after which
+reference it is and which level has it, when it was named by its id or is kept as
+`reference-only` (`references[].reference` of `image-provenance.schema.json`), and what
+to ask again with has `referenceIds`: new in a closed schema, so a reader at 0.22.0 refuses
+the record of a picture guided by one. Nothing else that was there is changed.
 
 ## A signed address of a library file
 
@@ -415,6 +424,22 @@ its own JSON Schema, are copied whole and open. The same version adds the
 `tool-run.failed` events and the journal's `tool-run` line, written when a run
 ends, with the parameters as they were sent. It also holds the first release
 of `image-provenance.schema.json` and `cost-estimate.schema.json` (ADR-0086).
+
+## Research
+
+`src/research.mjs` (ADR-0095, contracts 0.23.0) has where the two records are
+(`<level>/research/sources/<id>.json`, `<level>/references/<id>.reference.json`,
+one rule at every level), what a level sees of the levels above it (the nearest
+of each id), and the citations of a text in Pandoc's notation, `[@id, p. 33]`.
+
+`referenceLook(root, project)` is what every door asks before a file becomes
+material: `refusal(file)` is a sentence when the file is a picture kept as
+`reference-only`, by a record beside it or by its bytes anywhere in the
+project, and a provider's still by its bytes whatever its record says since. While a
+record of the project cannot be read it refuses every picture a person's record does
+not free, naming the record. Make one for the whole of a piece of work: it reads the project's
+records once. A picture encoded again or cropped is another file, and is not
+recognised.
 
 ## A path held inside a folder
 

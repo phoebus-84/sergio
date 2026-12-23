@@ -53,7 +53,11 @@ export interface ImageChoice {
   aspectRatio?: string;
   seed?: number;
   referenceImagePaths?: string[];
+  referenceIds?: string[];
 }
+
+/** The most pictures one is drawn after, by path and by id together. */
+export const MAX_REFERENCES = 5;
 
 export type ImagePlan = {
   model: string;
@@ -123,7 +127,8 @@ const isNanoBanana = (model: string) => model.includes("nano-banana");
 
 function planFal(model: string, choice: ImageChoice): ImagePlan {
   drawsPictures(model);
-  if (choice.referenceImagePaths?.length) throw new Error(`referenceImagePaths requires provider "${CODEX_PROVIDER}" (image.provider: openai-codex): a fal model here draws from the prompt alone`);
+  const after = choice.referenceImagePaths?.length ? "referenceImagePaths" : choice.referenceIds?.length ? "referenceIds" : undefined;
+  if (after) throw new Error(`${after} requires provider "${CODEX_PROVIDER}" (image.provider: openai-codex): a fal model here draws from the prompt alone`);
   const takes = falTakes(model);
   if (choice.aspectRatio !== undefined) {
     if (!(IMAGE_ASPECTS as string[]).includes(choice.aspectRatio)) throw new Error(`aspectRatio "${choice.aspectRatio}" is not offered: it is one of ${IMAGE_ASPECTS.join(", ")}`);
@@ -181,6 +186,8 @@ export function checkPicture(libraryRoot: string, unit: WorkspaceParams, ask: Pi
   if ((ask.outputWidth === undefined) !== (ask.outputHeight === undefined)) {
     throw new Error("outputWidth and outputHeight must be supplied together");
   }
+  const after = (ask.referenceImagePaths?.length ?? 0) + (ask.referenceIds?.length ?? 0);
+  if (after > MAX_REFERENCES) throw new Error(`a picture is drawn after ${MAX_REFERENCES} others at most, and ${after} are given in referenceImagePaths and referenceIds`);
   const workspace = workspaceOf(libraryRoot, unit);
   return { workspace, plan: planImage(libraryRoot, unit, ask) };
 }

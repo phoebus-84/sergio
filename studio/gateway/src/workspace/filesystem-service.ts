@@ -11,6 +11,7 @@ import { notInLibrary, type NotInLibrary, type WorkspaceService } from "./servic
 // re-exporting, so take them from the source rather than through it.
 import type { ChannelSummary, SeriesSummary, EpisodeSummary, EpisodeDetail, EpisodeStatus, EpisodeRender, EpisodeScene } from "../contracts/types.js";
 import { loadNarrationManifest } from "@studio/adapters";
+import { referenceLook } from "@studio/contracts/src/research.mjs";
 import {
   SERIES_CONTAINER,
   EPISODES_CONTAINER,
@@ -152,11 +153,12 @@ export class FileSystemWorkspaceService implements WorkspaceService {
 
     for (const root of this.roots) {
       if (projectKind(root, channel) === "film") {
-        // A scene's shots, in the order they are cut.
+        // A scene's shots, in the order they are cut; the film's reference pictures read once for all.
+        const references = referenceLook(root, channel);
         for (const shot of listShots(root, channel, series).order) {
           const ref = shotUnit(channel, series, shot);
           const manifest = readManifest<{ title?: string }>(root, ref).manifest;
-          const state = cutStatus(root, ref).state;
+          const state = cutStatus(root, ref, references).state;
           episodes.push({
             slug: shot,
             title: unitTitle(manifest),

@@ -190,6 +190,15 @@ const CASES: Record<string, Case> = {
     on: EVERY, seed: (dir) => put(dir, "artifacts/scene.blend", "BLENDER source"), again: null,
     params: { mode: "animation", trustedInput: true, batch: [{ sceneId: "one", blendPath: "artifacts/scene.blend" }, { sceneId: "two", blendPath: "artifacts/scene.blend", mode: "preview" }], settings: { frameEnd: 3 } },
   },
+  pva_add_research_source: {
+    on: EVERY, params: { id: "harbour", title: "The harbour", url: "https://example.org/harbour" },
+    again: { params: { id: "harbour", title: "The harbour, again", excerpt: "Twice a day.", replace: true } },
+  },
+  pva_save_reference_picture: {
+    on: EVERY, seed: bring("picture.png", "assets/images/p.png"),
+    params: { id: "night", file: "assets/images/p.png", use: "reference-only", note: "the light" },
+    again: { params: { id: "night", title: "A made-up film", replace: true } },
+  },
   pva_edit_audio: {
     on: EVERY, seed: bring("line.wav", "assets/sounds/tone.wav"), params: { recipe: { output: { path: "assets/sounds/mix.wav" }, tracks: [{ id: "t", clips: [{ id: "a", source: { path: "assets/sounds/tone.wav" }, at: 0 }] }] } },
     again: { params: { recipe: { output: { path: "assets/sounds/mix.wav" }, tracks: [{ id: "t", clips: [{ id: "a", source: { path: "assets/sounds/tone.wav" }, at: 0.5 }] }] } } },

@@ -73,10 +73,12 @@ const WORKFLOW_INPUTS = Object.freeze({ "$.inputs": "the workflow's inputs, by t
  * catalog go to the link's target); pva_edit_audio does when its output, or
  * a folder on the way to it, is one (issue 311, the same family).
  *
- * Two read outside the unit because that is what they are for:
+ * Three read outside the unit because that is what they are for:
  * pva_ingest_footage takes files by their full path on this machine, as
- * `POST /api/films/:film/footage` does, and pva_reuse_local_media a record of
- * the same channel, held inside it.
+ * `POST /api/films/:film/footage` does; pva_save_reference_picture copies a
+ * picture so, when it is one by its bytes; and pva_reuse_local_media a record
+ * of the same channel, held inside it. The research tools also read, and with
+ * `level` write, a record of the levels above the unit: its series and channel.
  */
 export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.freeze({
   // Pictures
@@ -142,6 +144,12 @@ export const OPERATOR_TOOLS: Readonly<Record<string, AllowedTool>> = Object.free
   pva_poly_haven: { kind: "research", why: "finds and brings in a free model, texture or light" },
   pva_sources: { kind: "read", readOnly: true, why: "the channel's sources" },
   pva_create_source: { kind: "research", why: "starts a source of the channel, to gather material in" },
+  pva_add_research_source: { kind: "research", why: "writes down a source, a link or a note that informs the unit" },
+  pva_research_sources: { kind: "read", readOnly: true, why: "the sources the unit sees" },
+  pva_citations: { kind: "read", readOnly: true, why: "what a text cites, and which texts cite a source" },
+  pva_search_reference_pictures: { kind: "read", readOnly: true, why: "stills of films to look at, for pva_save_reference_picture" },
+  pva_save_reference_picture: { kind: "research", why: "keeps a still, or a picture of the person's own, as a reference of the unit" },
+  pva_reference_pictures: { kind: "read", readOnly: true, why: "the reference pictures the unit sees" },
   pva_ingest_footage: { kind: "research", why: "brings files of this machine into the film's footage" },
   pva_footage: { kind: "research", why: "searches the film's footage log, and notes a clip" },
   pva_inspect_media: { kind: "research", why: "looks at a file of the unit or the film, and writes its contact sheet" },

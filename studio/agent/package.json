@@ -63,6 +63,7 @@
     "@av/face": "workspace:*",
     "@av/terminal-recorder": "workspace:*",
     "@av/archive-media": "workspace:*",
+    "@av/reference-stills": "workspace:*",
     "@av/audio-edit": "workspace:*",
     "@av/strudel": "workspace:*",
     "@av/remotion-composer": "workspace:*",
