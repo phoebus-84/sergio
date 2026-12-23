@@ -36,6 +36,12 @@ const RETRY = new Set([429, 502, 503, 504]);
 const MAX_RETRIES = 3;
 const MAX_WAIT_MS = 30_000;
 const DAY = 24 * 3600 * 1000;
+/**
+ * The most that is read of a JSON answer when whoever asks names no limit:
+ * 32 MiB. The longest known are whole catalogues (Poly Haven's, Fontsource's)
+ * and an Internet Archive item of thousands of files, a few MB each.
+ */
+export const MAX_ANSWER_BYTES = 32 * 1024 * 1024;
 export interface DownloadResult {
   sha256: string;
   bytes: number;
@@ -121,7 +127,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
 
   return {
     userAgent: options.userAgent,
-    async json(url, { headers, cache = true, method = "GET", body, allowedHosts, maxBytes } = {}) {
+    async json(url, { headers, cache = true, method = "GET", body, allowedHosts, maxBytes = MAX_ANSWER_BYTES } = {}) {
       options.signal?.throwIfAborted();
       const file = cache ? cacheFile(url, headers, body) : undefined;
       if (file) {
@@ -133,7 +139,7 @@ export function createHttp(options: HttpOptions): ArchiveHttp {
       const payload = body === undefined ? undefined : JSON.stringify(body);
       const { response, abort } = await request(url, { Accept: "application/json", ...(payload ? { "Content-Type": "application/json" } : {}), ...headers }, allowedHosts, method, payload);
       const timer = setTimeout(abort, timeoutMs);
-      const text = await (maxBytes === undefined ? response.text() : textUpTo(response, maxBytes, url)).finally(() => clearTimeout(timer));
+      const text = await textUpTo(response, maxBytes, url).finally(() => clearTimeout(timer));
       let parsed: unknown;
       try {
         // Some APIs echo their request (including keys). Never persist or return those secrets as provenance.

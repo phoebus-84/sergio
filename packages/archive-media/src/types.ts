@@ -82,7 +82,7 @@ export interface SearchOptions {
 export interface Http {
   /**
    * `allowedHosts`: the only hosts asked, over https, checked at every redirect. `maxBytes`: the most
-   * that is read of an answer. Left out, a redirect is followed wherever it goes and an answer read whole.
+   * that is read of an answer, `MAX_ANSWER_BYTES` when left out. With no hosts a redirect is followed wherever it goes.
    */
   json(url: string, options?: { headers?: Record<string, string>; cache?: boolean; method?: "GET" | "POST"; body?: unknown; allowedHosts?: string[]; maxBytes?: number }): Promise<unknown>;
   userAgent: string;
