@@ -99,13 +99,14 @@ describe.skipIf(!chrome)("in the page", () => {
     const at = `127.0.0.1:${(tcp.address() as AddressInfo).port}`;
     const packetsAt = `127.0.0.1:${udp.address().port}`;
     const peer = (server: string) => `const p = new RTCPeerConnection({ iceServers: [{ urls: '${server}', username: 'a', credential: 'b' }] }); p.createDataChannel('x'); p.createOffer().then((o) => p.setLocalDescription(o))`;
-    const worker = (code: string) => `new Worker(URL.createObjectURL(new Blob([${JSON.stringify(code).replaceAll('"', "`")}])))`;
-    // Each by itself, and what the piece's requests say of it; a worker's are not all seen, and the README says so.
+    // In single quotes: double ones and backticks make a pattern.
+    const worker = (code: string) => `new Worker(URL.createObjectURL(new Blob(['${code.replaceAll("'", "\\'")}'])))`;
+    // Each by itself, and what the piece's requests say of it; a worker's WebSocket is not seen, and the README says so.
     const ways: [string, string | null][] = [
       [`new WebSocket('ws://${at}/')`, `ws://${at}/`], [`new WebSocket('wss://${at}/')`, `wss://${at}/`], [`new WebSocket('ws://localhost:${at.split(":")[1]}/')`, `ws://localhost:${at.split(":")[1]}/`],
       [peer(`stun:${packetsAt}`), "RTCPeerConnection"], [peer(`turn:${at}?transport=tcp`), "RTCPeerConnection"], [`new WebTransport('https://${packetsAt}/')`, "WebTransport"],
       [`new EventSource('https://${at}/')`, `https://${at}/`], [`new Image().src = 'https://${at}/'`, `https://${at}/`], [`navigator.sendBeacon('https://${at}/', 'x')`, `https://${at}/`], [`open('https://${at}/')`, null],
-      [worker(`new WebSocket('ws://${at}/')`), null], [worker(`fetch('https://${at}/')`), null],
+      [worker(`new WebSocket('ws://${at}/')`), null], [worker(`fetch('https://${at}/')`), `https://${at}/`],
     ];
     const renderer = await StrudelRenderer.launch();
     try {
@@ -113,7 +114,7 @@ describe.skipIf(!chrome)("in the page", () => {
         await Promise.all(ways.map(async ([code, said]) => {
           // The piece stays a while, for what is asked in its own time.
           const seen = await renderer.inspect(`${code};\nawait new Promise((done) => setTimeout(done, 700));\n$: s('bd')`, { network });
-          if (said === null) return;
+          if (said === null) return expect(seen.problems.map((problem) => problem.code), code).not.toContain("eval"); // it ran
           expect(seen.requests, code).toContainEqual(expect.objectContaining({ url: said, outcome: network ? "refused" : "blocked" }));
           expect(seen.problems.map((problem) => problem.code), code).toContain(network ? "refused-request" : "blocked-request");
         }));
