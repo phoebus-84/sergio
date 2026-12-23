@@ -1380,6 +1380,8 @@ A record is made by a run of `pva_add_research_source` or
 `pva_save_reference_picture`; what a text cites is a run of `pva_citations`, which
 only reads. A picture whose `use` is `reference-only` is refused as material: footage
 and a cut answer `409 reference-only` with the sentence to show.
+A picture's record says whether it may be used, so only a person changes one: with the
+agent's credential every file route refuses it, `403 operator`, alone or in a folder.
 Refused: `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or the unit's own code,
 `400 BAD_REQUEST` for a shot named without its scene.
 

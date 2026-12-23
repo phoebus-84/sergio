@@ -16,6 +16,9 @@
 // change of a cut's record, and a change of a settings.yaml whose result
 // changes the mode (one that leaves the mode as it was is the agent's to make,
 // so it can still edit other settings). A person's credential is not refused.
+// The same door holds a reference picture's record (ADR-0095): it says whether
+// the picture may be used, which only a person says, so the agent's credential
+// neither makes, changes, moves, deletes nor restores one.
 // A shell is still not held: this is the gateway's door, not a sandbox.
 // ---------------------------------------------------------------------------
 
@@ -25,6 +28,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { agentModeOfFiles } from "@studio/contracts/src/agent-mode.mjs";
 import { channelPath, projectKind, seriesPath } from "@studio/contracts/src/layout.mjs";
+import { REFERENCES_DIR, REFERENCE_SUFFIX } from "@studio/contracts/src/research.mjs";
 import { CUT_RECORD_PATH } from "@studio/film";
 import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
@@ -102,6 +106,14 @@ export function isCutRecord(root: string, absolute: string): boolean {
   }
 }
 
+const namesReference = (name: string): boolean => fold(name).endsWith(REFERENCE_SUFFIX);
+
+/** Whether `absolute` is where a reference picture's record is, at any level. */
+export function isReferenceRecord(root: string, absolute: string): boolean {
+  const parts = partsOf(root, absolute);
+  return parts !== null && parts.length > 2 && namesReference(parts.at(-1)!) && fold(parts.at(-2)!) === REFERENCES_DIR;
+}
+
 /**
  * The settings files the mode is read from when `absolute` is one of them,
  * nearest first, `absolute` first; null when it is not: a channel's or a
@@ -140,8 +152,8 @@ function modeWith(files: string[], file: string | null, text: string | null): st
 
 /**
  * Whether the request's credential may make `changes`: a person's may make
- * any; the agent's is refused a change of a cut's record, and one of a
- * settings.yaml that changes the operator's mode. Asked before anything is
+ * any; the agent's is refused a change of a cut's record, of a reference
+ * picture's, and one of a settings.yaml that changes the operator's mode. Asked before anything is
  * changed. The one place the file routes and `PUT …/file/*` ask it.
  */
 export function refusedToAgent(
@@ -154,6 +166,12 @@ export function refusedToAgent(
       return {
         path: named,
         message: `${named} is the record a cut is held to (ADR-0073): it is a person's to change, not the agent's. Nothing was changed`,
+      };
+    }
+    if (isReferenceRecord(root, change.absolute)) {
+      return {
+        path: named,
+        message: `${named} is the record of a reference picture, which says whether the picture may be used (ADR-0095): it is a person's to change, not the agent's. The agent keeps one with pva_save_reference_picture. Nothing was changed`,
       };
     }
     const files = modeSettingsAt(root, change.absolute);
@@ -178,7 +196,7 @@ export function refuseToAgent(reply: FastifyReply, refusal: OperatorRefusal): Fa
 
 /**
  * The changes a move or a delete of a folder makes to the files that matter
- * here: each cut record and settings.yaml under `from` is gone, and, for a
+ * here: each cut record, reference picture's record and settings.yaml under `from` is gone, and, for a
  * move, is at its place under `to` with the same text. A file that is not a
  * folder is itself.
  *
@@ -217,7 +235,7 @@ export async function changesOfTree(from: string, to: string | null): Promise<Fi
     for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
       const file = path.join(dir, entry.name);
       if (entry.isDirectory()) await walk(file);
-      else if (fold(entry.name) === SETTINGS) await add(file);
+      else if (fold(entry.name) === SETTINGS || namesReference(entry.name)) await add(file);
       else if (fold(entry.name) === fold(path.basename(CUT_RECORD_PATH)) && !travelsWithItsUnit(file)) await add(file);
     }
   };
