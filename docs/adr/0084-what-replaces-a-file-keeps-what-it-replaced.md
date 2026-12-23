@@ -7,7 +7,9 @@ Proposed; accepted when the change that implements it is merged. Amends
 is kept, and how a restore is written) and
 [ADR-0070](0070-what-is-edited-through-the-gateway-is-journaled.md) (what a `file-changed`
 line says, and what it offers to undo). Builds on
-[ADR-0077](0077-one-file-one-key.md) (a file's one key and store).
+[ADR-0077](0077-one-file-one-key.md) (a file's one key and store). Extended by
+[ADR-0090](0090-what-the-agent-writes-by-itself-is-in-the-history.md): what the agent
+writes by itself in a turn is in the history too.
 
 ## Context
 
@@ -164,8 +166,8 @@ hold them. So these can still be left:
 
 **Still outside this rule:**
 
-- the agent's tools and its own writes of files, which call nothing here yet: the next
-  change;
+- the agent's tools, which call nothing here yet: the next change (its own writes of files
+  are found when its turn ends, ADR-0090);
 - a manifest and a cut, which are changed by their own routes and keep no earlier state;
 - the engine's other writers of a unit's files (a render, a stage's outputs, footage
   brought in, an asset selected);

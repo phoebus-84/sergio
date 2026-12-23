@@ -642,7 +642,12 @@ move, `revision` when a file was written, `previous` (the id of the earlier
 content kept, which `{level}/revisions/restore` takes; null when none was),
 `fromNothing` (true when nothing was at the path of a file written, uploaded
 or restored), `restored`, and `origin`; and the line's `correlationId`, which
-the files of one request share. A channel's and a series' own files have no
+the files of one request share. What the agent writes by itself in a turn, with
+its own tools or a shell, has the same lines, written when the turn ends
+(ADR-0090): `origin` `agent`, `change` `created`, `written`, `deleted` or
+`moved`, and the turn's id (`turn_…`) as `correlationId`, one step. One whose
+earlier content was not kept (a picture, a sound, a clip) says `notKept: true`,
+with `previous: null`, and has no undo. A channel's and a series' own files have no
 journal, and a change of a unit's own `journal/` folder writes no line (it
 would go into the journal it replaced). The line never fails the change:
 one that cannot be appended is said in the gateway's log.
