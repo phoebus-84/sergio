@@ -176,7 +176,7 @@ export interface SpaceFreed {
   strays: Stray[];
 }
 
-export type SpaceErrorCode = "BAD_REQUEST" | "OPERATOR_REQUIRED" | "UNIT_NOT_FOUND" | "FILE_BUSY" | "ENGINE_FOLDER" | "RECORD_UNREADABLE" | "UNIT_ELSEWHERE";
+export type SpaceErrorCode = "BAD_REQUEST" | "OPERATOR_REQUIRED" | "UNIT_NOT_FOUND" | "FILE_BUSY" | "ENGINE_FOLDER" | "RECORD_UNREADABLE" | "UNIT_ELSEWHERE" | "LINK_NOT_TOLD";
 
 export type SpaceRefusal = GatewayError & {
   error?: SpaceErrorCode;

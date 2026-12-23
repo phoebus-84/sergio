@@ -18,10 +18,20 @@ export declare class FreeingUnderWay extends FilesBusyError {
 
 /** The unit is a link to a folder of no channel or film of this library: it is measured, and never freed. */
 export declare class UnitElsewhere extends Error {
-  constructor(unit: string);
+  constructor(unit: string, link?: string);
   readonly code: "UNIT_ELSEWHERE";
   /** The unit asked, by its key. */
   readonly unit: string;
+  /** The link of another channel that leaves the library and leads back to the unit, when that is why. */
+  readonly link?: string;
+}
+
+/** Whether a link of another channel leads back to the unit could not be told, and the message says why. */
+export declare class LinkUntold extends Error {
+  constructor(unit: string, untold: { message: string; link: string });
+  readonly code: "LINK_NOT_TOLD";
+  readonly unit: string;
+  readonly link: string;
 }
 
 /** What a unit and every unit below it take, and whether each can be made again; null when the unit is not in the library. Reads only. */
@@ -33,7 +43,7 @@ export declare function sourceSpace(root: string, channel: string, source: strin
  * Drop the kept versions past a rule and, when asked, what can be made again;
  * with `dryRun`, only say what would go. Null when the unit is not in the
  * library. Throws, with nothing dropped, for a drop whose `origin` is not
- * `human`, FreeingUnderWay, UnitElsewhere, and RecordUnreadable (kept-pointers.mjs) when a
+ * `human`, FreeingUnderWay, UnitElsewhere, LinkUntold, and RecordUnreadable (kept-pointers.mjs) when a
  * record that may point at a version cannot be read.
  */
 export declare function freeSpace(root: string, ref: UnitRef, request: SpaceFreeRequest, by?: {

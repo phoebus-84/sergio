@@ -97,10 +97,28 @@ and is then freed there. So the records read are those of the channel or film as
 really holds a unit of the run, and of every other that has a link, of any kind and at any depth,
 into one of these: every channel and film of the library is looked through for links, and nothing
 else of it is read. A link of one of the others that leaves the library is looked behind, for links
-alone: where one there leads back in to these, or it cannot be told (a folder the library is in,
-one that cannot be read, more than 100,000 entries), the free is refused as `UNIT_ELSEWHERE`, and
-the link named. The way through the outside is not followed to read what is on it. One to nothing,
-a disk that is off, stops nothing here. The run holds each channel and film it drops files of, by where they really
+alone, and the way through the outside is not followed to read what is on it:
+
+- where one there leads back in to these, the free is refused (`409 UNIT_ELSEWHERE`), and the link
+  named;
+- where that could not be told, it is refused with its own reason (`409 LINK_NOT_TOLD`), which says
+  why and what a person can do: the link leads to more than 100,000 folders (files come with their
+  folder's listing and are not counted, so a disk of footage stops nothing), or to one that can be
+  entered but not listed, through which a unit can be reached by its name all the same;
+- a folder that can neither be listed nor entered (another user's, a disk's `lost+found`) is passed
+  by: nothing is reached through it. So is one that cannot be listed whose name begins with a dot
+  (macOS has several on a disk, `.Trashes` among them): a unit is reached by an address whose parts
+  are names of levels and units, and none begins with a dot. Today the gateway takes a hand-made
+  channel or unit whose name does (`isName`), and what it names is not looked for: that is the one
+  hole, until the step that refuses such names at the door (ADR-0097);
+- a link to nothing, **a disk that is off, stops nothing here, and that has a price**: a version
+  that only a channel on the far side of that disk names, and that reaches this one only through
+  it, is dropped, for good. It is the one case of this step where something kept that a record
+  names can go.
+
+No folder is listed on the thread's own time, in the library or out of it: three at once, so that a
+disk that does not answer holds neither the gateway nor all of its four file threads.
+The run holds each channel and film it drops files of, by where they really
 are, so that two names of one are one: taken in one order, and refused at once (`409 FILE_BUSY`)
 when another run has any, so no run waits for one that waits for it.
 
@@ -120,7 +138,7 @@ disk most of all, whose provenance and receipts are beside them: it is **read th
 hashes it says, and nothing behind it is ever dropped, since what goes is found from
 the units' own folders and never through such a link. Reading is bounded. A link stops the run,
 and is named, when it leads to a folder the library is in (`/` among them), to more than 100,000
-files and folders, to one record of more than 64 MiB, to nothing (a disk that is off), or to what
+folders and records, to one record of more than 64 MiB, to nothing (a disk that is off), or to what
 cannot be read. Every link to nothing is named at once, for a person to mend them together. A character's
 release is a folder of the character's, whichever file its manifest is, and holds what a link in
 it leads to, as its hash does; one whose path climbs out is refused. Tests hold the walk that
@@ -177,15 +195,18 @@ told by its name; any other file in those folders is counted in nothing, left, a
   panel that opens, not to be polled.
 - What looking the library through for links costs, on four cores and a warm disk, through a
   gateway, in a library of 20 channels and films with 5,000 units and 50,000 files, for a film of
-  250 units and 1,000 versions, with 0, 10 or 200 links that lead elsewhere: the read takes 1.0 s
-  as before, the dry run 1.9 to 2.0 s where it took 1.6 to 1.8 s, dropping 750 versions 5.1 to 5.8 s
-  where it took 4.9 to 5.2 s. `/health`, 0.7 s at rest in such a library, is no slower beside any.
-  A test holds the looking to less than the rest of the plan.
-  The review measured it before the listing was made faster, on a library of the same size: the dry
+  250 units and 1,000 versions, with 0 or 200 links that lead elsewhere, asked for its health all
+  the while: the read takes 1.0 s as before, the dry run 2.9 to 3.2 s where it took 1.6 to 1.8 s,
+  dropping 750 versions 6.1 to 6.2 s where it took 4.9 to 5.2 s. (Listed without waiting, it added
+  0.3 s, and a disk that did not answer held the gateway.) `/health`, 0.7 s at rest in such a library, is no slower beside any.
+  A link to a disk of 101,000 files in 1,000 folders adds 0.04 s to a plan, and one of 1,000,000 in
+  10,000 folders 0.4 to 0.5 s; the plan and the run each look, being two requests, and each once. The
+  most folders that are looked in took 4 s. A test holds the looking to less than the rest of the plan.
+  The review measured it as it first was, a folder at a time, on a library of the same size: the dry
   run went from 0.7 to 1.6 to 1.9 s with no links, 8.5 s with 10 and 10 to 11 s with 200 chained;
   the looking alone 0.5 s warm and 2.3 s cold. Links **into** the film cost what
   they add to read: with 200, from all the other channels, their 15,000 records are read too, and
-  the dry run took 14 s and the drop 9 s.
+  the dry run took 14 s and the drop 9 s (measured with the listing not waited for).
 - A library copied to another disk has new ctimes: its versions count as kept on that day, and go
   a rule's time later than they would have.
 - Bytes are the contents' sizes. Where copies share blocks (APFS, Btrfs), dropping one may free

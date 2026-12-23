@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
+import { execFile, fork } from "node:child_process";
 import { readFileSync } from "node:fs";
 import fsp, { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
@@ -691,16 +691,20 @@ test("a character whose manifest is a link has its releases in its own folder, a
   assert.deepEqual(await at.kept(FILM, "characters/ada/forms/doll/1/ada.glb"), ["2", "released"]);
 });
 
-test("a folder outside the library is read up to so many entries, its loops once; past that the run stops and names the link", async (t) => {
+test("a folder outside the library is read up to so many folders and records, its loops once; other files cost nothing; past that the run stops and names the link", async (t) => {
   const at = await library(t);
   const disk = await elsewhere(t);
-  for (let i = 0; i < 20; i++) { await mkdir(path.join(disk, `d${i}`)); await writeFile(path.join(disk, `d${i}/r.json`), JSON.stringify(sha(`${i}`))); }
+  for (let i = 0; i < 20; i++) {
+    await mkdir(path.join(disk, `d${i}`));
+    await writeFile(path.join(disk, `d${i}/r.json`), JSON.stringify(sha(`${i}`)));
+    for (let f = 0; f < 5; f++) await writeFile(path.join(disk, `d${i}/${f}.mp4`), "x");
+  }
   await symlink(disk, path.join(disk, "d0/round"));
   await symlink(disk, path.join(at.dirOf(SHOT), "assets"));
   const { keptPointers } = await import("../src/kept-pointers.mjs");
   const why = await keptPointers(at.root, ["tide"], { parseYaml, most: 41 });
   assert.equal(why(sha("19").slice(0, 16), path.join(at.dirOf(SHOT), "a.md")), "record");
-  await assert.rejects(keptPointers(at.root, ["tide"], { parseYaml, most: 40 }), { code: "RECORD_UNREADABLE", record: "tide/scenes/010-shore/shots/020-close/assets", message: /more than 40/ });
+  await assert.rejects(keptPointers(at.root, ["tide"], { parseYaml, most: 40 }), { code: "RECORD_UNREADABLE", record: "tide/scenes/010-shore/shots/020-close/assets", message: /more than 40 folders and records/ });
 });
 
 test("nothing is written or dropped through a link that is no unit's folder, whatever is behind it", async (t) => {
@@ -993,3 +997,80 @@ test("the looking leaves no folder out: a link is found in every kind of place o
   }
   assert.deepEqual(await projectsAbout(at.root, ["tide"]), ["tide"]);
 });
+
+/** The plan of a process of its own, which can have a slow disk or be another user. */
+const planBeside = (root, { env = {}, preload, user = "" } = {}) => new Promise((resolve, reject) => {
+  const script = (name) => fileURLToPath(new URL(`../scripts/lib/${name}`, import.meta.url));
+  execFile(process.execPath, [...(preload ? ["--import", script(preload)] : []), script("plan-beside.mjs"), root, user], { env: { ...process.env, ...env } }, (error, stdout, stderr) => (error ? reject(new Error(stderr, { cause: error })) : resolve(JSON.parse(stdout))));
+});
+
+for (const [what, make] of Object.entries({
+  "a folder of another channel": async (at) => { await mkdir(path.join(at.root, "three/slow-one"), { recursive: true }); },
+  "another channel's own folder, on another disk": async (at, disk) => { await mkdir(path.join(disk, "slow-one")); await symlink(path.join(disk, "slow-one"), path.join(at.root, "three")); },
+  "a folder out of the library another channel has a link to": async (at, disk) => { await mkdir(path.join(disk, "slow-one")); await mkdir(path.join(at.root, "three")); await symlink(disk, path.join(at.root, "three/media")); },
+})) {
+  test(`${what} that takes seconds to be listed does not hold the thread that plans`, async (t) => {
+    const at = await library(t);
+    await at.write(EPISODE, "a.md", "1", "2", "3");
+    await make(at, await fsp.realpath(await elsewhere(t)));
+    const rest = await planBeside(at.root, { preload: "slow-listing.mjs", env: { SLOW_FOLDER: "slow-one", SLOW_MS: "0" } });
+    const slow = await planBeside(at.root, { preload: "slow-listing.mjs", env: { SLOW_FOLDER: "slow-one", SLOW_MS: "3000" } });
+    assert.deepEqual([rest.count, slow.count], [1, 1]);
+    assert.ok(slow.took > 2_900, "the listing was not slow");
+    assert.ok(slow.held < 10 * rest.held, `held ${slow.held} ms, ${rest.held} at rest`);
+  });
+}
+
+test("a disk of footage another channel has a link to stops nothing, however many files it holds; one of more folders than are walked is said so, and never that it leads back", async (t) => {
+  const at = await library(t);
+  const disk = await elsewhere(t);
+  await at.write(EPISODE, "a.md", "1", "2", "3");
+  for (let d = 0; d < 6; d++) {
+    await mkdir(path.join(disk, `day-${d}`));
+    for (let f = 0; f < 60; f++) await writeFile(path.join(disk, `day-${d}/${f}.mp4`), "");
+  }
+  await mkdir(path.join(at.root, "three"));
+  await symlink(disk, path.join(at.root, "three/media"));
+  const { projectsAbout } = await import("../src/kept-pointers.mjs");
+  assert.deepEqual(await projectsAbout(at.root, ["lessons"], { most: 7 }), ["lessons"]);
+  await assert.rejects(projectsAbout(at.root, ["lessons"], { most: 6 }), (error) => {
+    assert.deepEqual([error.name, error.link], ["LinkNotTold", "three/media"]);
+    assert.match(error.message, /could not be told whether three\/media leads back into the library: it holds more than 6 folders/);
+    assert.doesNotMatch(error.message, /is a link .* leads back/);
+    return true;
+  });
+  assert.equal((await at.plan(EPISODE)).keptVersions.count, 1);
+});
+
+test("stopped while it looks, a run ends without waiting for a disk that does not answer", async (t) => {
+  const at = await library(t);
+  await mkdir(path.join(at.root, "three"));
+  const { projectsAbout } = await import("../src/kept-pointers.mjs");
+  await assert.rejects(projectsAbout(at.root, ["lessons"], { signal: AbortSignal.abort() }), { name: "AbortError" });
+});
+
+// What a user cannot list, asked as one that is not root, whom nothing stops.
+const nobody = process.getuid?.() === 0 ? "65534" : "";
+for (const [what, { name, mode, said }] of Object.entries({
+  "that can neither be listed nor entered, as a disk's lost+found": { name: "lost+found", mode: 0o000, said: null },
+  "that can be entered and not listed, of a system's name, as macOS's .Trashes": { name: ".Trashes", mode: 0o311, said: null },
+  "that can be entered and not listed": { name: "episodes", mode: 0o311, said: /could not be told whether three\/media leads back into the library: episodes in it can be entered but not listed.*make it listable/ },
+})) {
+  test(`a folder on another channel's disk ${what}: ${said ? "refused, with why and what to do" : "stops nothing"}`, { skip: process.platform === "win32" }, async (t) => {
+    const at = await library(t);
+    const disk = await elsewhere(t);
+    await at.write(EPISODE, "a.md", "1", "2", "3");
+    await mkdir(path.join(disk, name));
+    // What a gateway would find by its name, and no listing shows.
+    if (said) await symlink(at.dirOf(EPISODE), path.join(disk, name, "e"));
+    await mkdir(path.join(at.root, "three"));
+    await symlink(disk, path.join(at.root, "three/media"));
+    for (const dir of [at.root, disk]) await fsp.chmod(dir, 0o755);
+    if (nobody) for (const each of [at.root, disk, ...(await readdir(at.root, { recursive: true })).map((one) => path.join(at.root, one)), path.join(disk, name)]) await fsp.lchown(each, 65534, 65534);
+    await fsp.chmod(path.join(disk, name), mode);
+    const plan = await planBeside(at.root, { user: nobody }).finally(() => fsp.chmod(path.join(disk, name), 0o755));
+    if (!said) return assert.deepEqual([plan.count, plan.message], [1, undefined]);
+    assert.deepEqual([plan.code, plan.link], ["LINK_NOT_TOLD", "three/media"]);
+    assert.match(plan.message, said);
+  });
+}

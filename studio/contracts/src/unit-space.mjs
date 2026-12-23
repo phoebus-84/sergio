@@ -31,7 +31,7 @@ import { journalChange } from "./file-history.mjs";
 import { placeAt, realPathOf } from "./file-place.mjs";
 import { dropVersion, droppedBy, keptOf, revisionOfFile, storedFiles } from "./file-revisions.mjs";
 import { JOURNAL_RELATIVE_PATH, ulid } from "./journal.mjs";
-import { LinkComesBack, isHistoryRecord, keptPointers, projectsAbout, topOf } from "./kept-pointers.mjs";
+import { LinkComesBack, LinkNotTold, isHistoryRecord, keptPointers, projectsAbout, topOf } from "./kept-pointers.mjs";
 import { SCENES_CONTAINER, SELF, SHOTS_CONTAINER, episodePath, sourcePath, unitLevel } from "./layout.mjs";
 import { recoveredFiles } from "./recovered.mjs";
 import { isWriteTemporary } from "./write-temporary.mjs";
@@ -328,6 +328,17 @@ function withHeld(root, scope, work) {
   return hold(0);
 }
 
+/** Whether a link of another channel leads back to the unit could not be told, and why: what its records name of it is not known. */
+export class LinkUntold extends Error {
+  constructor(unit, { message, link }) {
+    super(`The space of ${unit} is not freed: ${message}. Link to the folder that holds what is used rather than to more, make it listable, or remove the link, and ask again`);
+    this.name = "LinkUntold";
+    this.code = "LINK_NOT_TOLD";
+    this.unit = unit;
+    this.link = link;
+  }
+}
+
 /** The unit is a link to a folder of no channel or film of this library: another's, whose locks are not held here, or none's. */
 export class UnitElsewhere extends Error {
   constructor(unit, link) {
@@ -337,6 +348,7 @@ export class UnitElsewhere extends Error {
     this.name = "UnitElsewhere";
     this.code = "UNIT_ELSEWHERE";
     this.unit = unit;
+    if (link !== undefined) this.link = link;
   }
 }
 
@@ -384,7 +396,8 @@ export async function freeSpace(root, ref, {
 async function drop({ root, scope, rule, at, cutoff, parseYaml, removeMediaIndex, signal, warn }, id) {
   const stop = id ? { signal } : {};
   const pointers = once(async () => {
-    const projects = await projectsAbout(root, [scope.key.split("/")[0], ...scope.units.map((unit) => unit.top)], stop.signal).catch((error) => {
+    const projects = await projectsAbout(root, [scope.key.split("/")[0], ...scope.units.map((unit) => unit.top)], stop).catch((error) => {
+      if (error instanceof LinkNotTold) throw new LinkUntold(scope.key, error);
       throw error instanceof LinkComesBack ? new UnitElsewhere(scope.key, error.link) : error;
     });
     return keptPointers(root, projects, { parseYaml, ...stop });

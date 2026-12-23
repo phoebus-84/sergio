@@ -736,9 +736,10 @@
         "FILE_BUSY",
         "ENGINE_FOLDER",
         "RECORD_UNREADABLE",
-        "UNIT_ELSEWHERE"
+        "UNIT_ELSEWHERE",
+        "LINK_NOT_TOLD"
       ],
-      "description": "Why it refused: what was sent is not a request (400); the drop asked with the agent's credential (403); no such unit (404); space of the same channel or film is being freed (409, retryable); one of the engine's own folders is a link (409); a record that may point at a kept version cannot be read, `details.record` by its path in the library and `details.records` every one that is so for the same reason: nothing went (409); the unit asked, `details.unit`, is a link out of the library, or a link of another channel leaves the library and leads back to it (409)."
+      "description": "Why it refused: what was sent is not a request (400); the drop asked with the agent's credential (403); no such unit (404); space of the same channel or film is being freed (409, retryable); one of the engine's own folders is a link (409); a record that may point at a kept version cannot be read, `details.record` by its path in the library and `details.records` every one that is so for the same reason: nothing went (409); the unit asked, `details.unit`, is a link out of the library, or a link of another channel leaves the library and leads back to it (`details.link`) (409); whether such a link, `details.link`, leads back could not be told, and the message says why and what can be done (409)."
     },
     "SpaceRefusal": {
       "type": "object",
