@@ -38,9 +38,11 @@ id.**
   removed whatever came of the work. It is a record only the engine writes (`staging` in the
   one list): no route changes it, no listing and no watcher shows it, and no unit file can
   have its name. Its owner holds it by a lock file it renews, which names its process. The
-  next tool that works in the unit removes what a dead owner left, never by age: its lease has
-  lapsed *and* its process is gone (a program run in the owner's own thread stops it from
-  renewing); of another machine, whose processes cannot be asked for, a day past the lease.
+  next tool that works in the unit removes what a dead owner left: a name of the shape the
+  engine makes, whose lease has lapsed *and* whose process is gone (a program run in the
+  owner's own thread stops it from renewing); of another machine, whose processes cannot be
+  asked for, a day past the lease. What nobody can prove dead, a folder with no lock among
+  it, is left and said in the log.
   Blender's sheets and shots
   are still made in the system's temporary folder, and copied in where that is another file
   system.
@@ -61,9 +63,22 @@ id.**
   one that did not complete, names them (`partial`). A stop that comes once a step is being
   placed does not cut it in two: the step is finished.
 - **What was paid or worked for is never lost.** The folder it goes in is made again when it
-  went away meanwhile. When it cannot be put in its unit, it is kept in the library's
-  `_recovered/<run>/`, or, failing that, in the system's temporary folder, and the answer says
-  where. A clip fal has made and that could not be downloaded is said with its address there.
+  went away meanwhile. When it cannot be put in its unit, it is kept under the unit it was
+  for, in `.cache/recovered/<run>/`, or under the nearest level that can hold it, the library
+  last: numbered, so that two files of one name are two, with a `files.jsonl` that says what
+  each was to be called. It is no file of the unit: no listing, no watcher and no address
+  shows it. The answer and the `tool-run` line (`recovered`) say where; `pva_kept_versions`
+  says how much there is and of when, for a person to put back what is wanted and clear the
+  rest. A clip fal has made and that could not be downloaded is said with its address there.
+- **The engine's own folders are its own.** `.making/`, `.cache/recovered/` and
+  `.cache/previews/` are made by the engine, and every name of them from the unit down is
+  looked at each time they are used: a link is refused wherever it leads (`409
+  ENGINE_FOLDER`), and nothing is written, taken or removed through it. A file a person names
+  may still go through a link that stays in its unit (#280).
+- **Nothing a client sends is a name on the disk.** What is made there is named by the engine:
+  a random id under `.making/`, and under `recovered/` the run's own id, which the engine made
+  too, or a new one. An `X-Correlation-Id` is data in a line and nothing else, and is held to
+  the shape of the engine's own ids before any route is asked; any other is `400`.
 - **No lock is held across a wait.** A file's lock is taken to place and released: never while
   a provider, a program or anything slow works, and whoever holds one takes no other but in
   the function's one ordered set. Every wait for one ends, in the process as across them: 35 s
@@ -73,7 +88,8 @@ id.**
   turn (`inTurn`: the renders of one episode, a film's, the ingests of one catalog). The turns
   were Pi's queue for the changes of `output/current.json` and the footage's catalog, which
   the agent's own edits of those files wait on too, held for as long as a render drew and deaf
-  to a stop. A second render of an episode is now refused after 35 s, where it waited out the
+  to a stop. A turn is taken before anything that costs, a rented machine among it, so that a
+  refusal leaves nothing to pay, and it names what is really at work. A second render of an episode is now refused after 35 s, where it waited out the
   first.
 - **A step is a run.** Every line of a run carries its id as the event's own `correlationId`:
   the files', the `tool-run` line's (which said it only in its data), the spends', a render's
@@ -100,11 +116,14 @@ id.**
 - **A step costs what its files do**, not their square: each folder is read once for the whole
   step, and a file asks its own lock's file just before it is placed. A step can be read as
   one: both journal routes take its id (`correlationId`), so that a client pages the step and
-  not the journal to show or undo it.
+  not the journal to show or undo it. A step can span journals (a shot's run pays on its
+  film's ledger): a unit's journal asked for a step says which others of its film or channel
+  hold more of it, and how many events (`elsewhere`).
 - **A preview is a cache, not history.** The frame an editor shows while a cut is looked at
   (`POST …/cut/frame`) is drawn again from the cut whenever it is asked, at no cost, and
-  nothing else reads it: it is written over in `artifacts/frames/preview/`, apart from the
-  frames `pva_cut_frame` makes for someone to keep, with nothing kept and no line. For the
+  nothing else reads it: it is written over in the unit's `.cache/previews/`, which no listing
+  shows and no watcher says, with nothing kept and no line; the library's address serves it,
+  by its exact name. The frames `pva_cut_frame` makes for someone to keep are in the history. For the
   same reason the pieces a cut was rendered from (a unit's `.cut/`, written by
   `pva_render_cut`) are outside: a render without them draws them again.
 - **Nothing silent.** `WRITES_UNJOURNALED`, beside `OPERATOR_TOOLS`, names each tool of the
@@ -139,14 +158,16 @@ id.**
 - An animation's frames are a line each, and a step can be thousands of lines. A step of 300
   new files takes 0.7 s, of 1,000 some 2.5 s, of 3,000 some 6 to 7 s; 300 took 9 s.
 - `files` and `partial` are new in a closed schema: a reader of contracts 0.16 or before counts
-  a `tool-run` line that has them as malformed.
+  a `tool-run` line that has them, or `recovered`, as malformed.
 - A layout sheet made again still clears the review of the last one, which is the engine's
   record and in no history: a sheet put back by an undo is reviewed again.
 - Two runs that draw one scene at once leave one run's picture with that run's record: they are
   placed under both their locks. A record that cannot be written still does not keep the
   picture out.
-- What `_recovered/` holds is in no unit, no listing and no history: a person puts it where it
-  belongs, and clears it.
+- What `.cache/recovered/` holds is in no history, and nothing removes it: a person who clears
+  a unit's `.cache` by hand clears it too.
+- A client that sent an `X-Correlation-Id` of its own making (`step-1`) is refused: it sends a
+  UUID or a ULID, after a word and `_` or not.
 
 **Still outside this rule:**
 
