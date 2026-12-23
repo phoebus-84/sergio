@@ -1,0 +1,159 @@
+// Every declaration of every provider is a profile of the contracts' shape
+// (ADR-0091), and pva_list_models lists them, a library's and a channel's own
+// workflows among them. No provider is asked: any request out fails the test.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { listWorkflows } from "@av/comfyui";
+import { listProfiles, priceOf } from "@av/fal-media";
+import { MODEL_PROVIDERS, validateModelProfile, type ModelList } from "@studio/contracts/src/model-profile.mjs";
+import { listModels } from "../src/model-profiles.js";
+import { listModels as throughTheDoor } from "../mcp/models.mjs";
+import { registerModelProfileTools } from "../src/model-profile-tools.js";
+import { qwenPins, QWEN_SIZES } from "../src/qwen-rented.js";
+
+let root: string;
+const asked = vi.fn(async () => { throw new Error("no test asks a provider"); });
+const savedRoot = process.env.AVG_LIBRARY_ROOT;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "pva-models-"));
+  process.env.AVG_LIBRARY_ROOT = root;
+  vi.stubGlobal("fetch", asked);
+});
+afterEach(() => {
+  expect(asked).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
+  if (savedRoot === undefined) delete process.env.AVG_LIBRARY_ROOT; else process.env.AVG_LIBRARY_ROOT = savedRoot;
+  rmSync(root, { recursive: true, force: true });
+});
+
+const file = (path: string, value: unknown) => {
+  mkdirSync(join(root, path, ".."), { recursive: true });
+  writeFileSync(join(root, path), typeof value === "string" ? value : JSON.stringify(value));
+};
+const workflow = (description: string, more: Record<string, unknown> = {}) => ({
+  description, kind: "image", inputs: { prompt: { type: "text" } }, outputs: { "9": "image" },
+  prompt: { "9": { class_type: "SaveImage", inputs: { text: "{{prompt}}", filename_prefix: "{{outputPrefix}}" } } }, ...more,
+});
+const LIBRARY = ".render/comfyui/workflows";
+const byId = ({ models }: ModelList, id: string) => models.find((m) => m.id === id);
+
+async function call(params: Record<string, unknown> = {}): Promise<{ text: string; details: ModelList }> {
+  let tool: any;
+  registerModelProfileTools({ registerTool: (t: unknown) => { tool = t; } } as never);
+  const result = await tool.execute("call-1", params);
+  return { text: result.content[0].text, details: result.details };
+}
+
+describe("every declaration is a profile", () => {
+  it("of every provider, each valid, each id once", () => {
+    const { models, unusable } = listModels(root);
+    for (const model of models) expect(validateModelProfile("ModelProfile", model), model.id).toEqual([]);
+    expect(validateModelProfile("ModelList", { models, unusable })).toEqual([]);
+    expect(unusable).toEqual([]);
+    expect([...new Set(models.map((m) => m.provider))].sort()).toEqual([...MODEL_PROVIDERS].sort());
+  });
+
+  it("none left out: fal's registry but its made-up example, every built-in workflow, both voice catalogues", () => {
+    const ids = listModels(root).models.map((m) => m.id);
+    const fal = listProfiles().filter((p) => !p.deprecation).map((p) => `fal:${p.profileId}`);
+    expect(ids.filter((id) => id.startsWith("fal:"))).toEqual(fal);
+    expect(ids).toEqual(expect.arrayContaining(listWorkflows([]).map((w) => `comfyui:${w.name}`)));
+    expect(ids.filter((id) => id.startsWith("local:"))).toHaveLength(10);
+  });
+
+  it("with the price a call is reserved at, where the default request has one", () => {
+    const { models } = listModels(root, { provider: "fal" });
+    for (const profile of listProfiles().filter((p) => !p.deprecation)) {
+      const { price } = models.find((m) => m.id === `fal:${profile.profileId}`)!;
+      expect(price.basis === "rule" && price.rule).toEqual(profile.pricing.rule);
+      const { seconds } = { seconds: undefined, ...profile.pricing.rule } as { seconds?: { least?: number } };
+      const answer = priceOf(profile, {}, seconds?.least === undefined ? {} : { seconds: seconds.least });
+      if (answer.known) expect(price.basis === "rule" && price.usual, profile.profileId).toBe(answer.amount);
+    }
+  });
+
+  it("a local checkpoint says a rented machine only where the rented batch speaks with it, at its pin", () => {
+    const rented = listModels(root, { provider: "local" }).models.filter((m) => m.where.places.includes("rented")).map((m) => `${m.runs.name}@${m.runs.version}`);
+    expect(rented.sort()).toEqual(QWEN_SIZES.flatMap((size) => { const { voice, clone } = qwenPins(size); return [voice, clone]; }).sort());
+  });
+
+  it("the voice sample's length is the one the worker holds a recording to", () => {
+    const worker = readFileSync(fileURLToPath(new URL("../../../packages/voice/src/qwen_tts_worker/cloning.py", import.meta.url)), "utf-8");
+    const [, min, max] = /if not (\d+) <= info\.duration_seconds <= (\d+)/.exec(worker)!;
+    const samples = listModels(root, { provider: "local", input: "audio" }).models.flatMap((m) => m.inputs.filter((i) => i.role === "voice-sample"));
+    expect(samples).toHaveLength(4);
+    for (const sample of samples) expect(sample.seconds).toEqual({ min: Number(min), max: Number(max) });
+  });
+
+  it("prices Atlas by the account's own card when the library has it", () => {
+    file(".render/worldlabs-atlas.json", { credits: { splats2Mesh: 250 } });
+    expect(byId(listModels(root), "atlas:splats2Mesh")!.price).toMatchObject({ basis: "rate", amount: 0.25, from: "operator" });
+  });
+});
+
+describe("the library's and a project's own workflows", () => {
+  it("take the place of the built-in ones of their name, the project's last", () => {
+    file(`${LIBRARY}/z-image-turbo.json`, workflow("The library's"));
+    file("a-film/comfyui/workflows/z-image-turbo.json", workflow("The film's"));
+    file("a-film/comfyui/workflows/own.json", workflow("Only the film's"));
+    expect(byId(listModels(root), "comfyui:z-image-turbo")).toMatchObject({ description: "The library's", runs: { origin: "library", hides: "built-in" } });
+    expect(byId(listModels(root), "comfyui:own")).toBeUndefined();
+    const film = listModels(root, { channel: "a-film" });
+    expect(byId(film, "comfyui:z-image-turbo")).toMatchObject({ description: "The film's", runs: { origin: "a-film", hides: "library" } });
+    expect(byId(film, "comfyui:own")).toBeDefined();
+    expect(validateModelProfile("ModelList", film)).toEqual([]);
+  });
+
+  it("that cannot be used are said, with why, and leave the others listed", () => {
+    file(`${LIBRARY}/not-json.json`, "{");
+    file(`${LIBRARY}/no-output.json`, workflow("Saves nothing", { outputs: {} }));
+    // What ComfyUI's own check lets through and the shape does not take.
+    file(`${LIBRARY}/odd.json`, workflow("Odd limits", {
+      inputs: { prompt: { type: "text" }, steps: { type: "integer", min: "one" } },
+      prompt: { "9": { class_type: "SaveImage", inputs: { text: "{{prompt}}", steps: "{{steps}}", filename_prefix: "{{outputPrefix}}" } } },
+    }));
+    const found = listModels(root);
+    expect(validateModelProfile("ModelList", found)).toEqual([]);
+    expect(found.unusable.map((u) => [u.id, u.origin])).toEqual([["comfyui:no-output", "library"], ["comfyui:not-json", "library"], ["comfyui:odd", "library"]]);
+    expect(byId(found, "comfyui:z-image-turbo")).toBeDefined();
+    expect(JSON.stringify(found)).not.toContain(root);
+  });
+
+  it("with settings that do not read, leave the other providers listed", () => {
+    file(".render/comfyui.json", { workflowDefaults: [] });
+    const found = listModels(root);
+    expect(found.unusable).toEqual([{ id: "comfyui:*", origin: "library", problems: [expect.stringContaining("workflowDefaults")] }]);
+    expect(found.models.some((m) => m.provider === "fal")).toBe(true);
+    expect(validateModelProfile("ModelList", found)).toEqual([]);
+  });
+
+  it("are asked of a project that is there", () => {
+    expect(() => listModels(root, { channel: "nowhere" })).toThrow("there is no channel or film nowhere");
+    expect(() => listModels(root, { channel: "../x" })).toThrow("is not a slug");
+  });
+});
+
+describe("pva_list_models", () => {
+  it("answers what the gateway is answered, narrowed as asked, and writes nothing", async () => {
+    file(`${LIBRARY}/broken.json`, "{");
+    const { text, details } = await call({ output: "motion" });
+    expect(details).toEqual(throughTheDoor(root, { output: "motion" }));
+    expect(details.models.map((m) => m.id)).toContain("fal:fal-ai/hunyuan-motion@v1");
+    expect(details.models.every((m) => m.outputs.some((o) => o.kind === "motion"))).toBe(true);
+    expect(text).toContain("0.08 USD with its defaults");
+    expect(text).toContain("comfyui:broken (library): ❌ unusable — not JSON");
+    expect(readdirSync(root)).toEqual([".render"]);
+  });
+
+  it("gives one in full by its id, and says when there is none", async () => {
+    const { text, details } = await call({ id: "comfyui:wan22-ti2v-5b" });
+    expect(details.models).toHaveLength(1);
+    expect(text).toContain('"sha256"');
+    await expect(call({ id: "comfyui:nothing" })).rejects.toThrow('there is no model "comfyui:nothing"');
+  });
+});
