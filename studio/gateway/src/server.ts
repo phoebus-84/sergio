@@ -254,6 +254,8 @@ export async function createGateway(
       return; // public, or checked by the route itself
     }
     await authMiddleware(request, reply);
+    // Refused: the reply is what the hook answers, so that nothing after it runs. An answer under way is no stop by itself.
+    if (!request.isAuthenticated) return reply;
   });
   // Once it is known who asks: what a person changes is told from what the agent does meanwhile (ADR-0090).
   registerPersonWrites(app, libraryRoot);
@@ -294,7 +296,7 @@ export async function createGateway(
   const turnFiles = new TurnKeeper({
     root: libraryRoot,
     warn: (message) => app.log.warn(message),
-    say: (unit, data) => events.bus.publish(createEvent("pi", "turn-recording", data, unit)),
+    say: (unit, data) => events.bus.publish(createEvent("pi", "turn-recording", { ...data }, unit)),
   });
   const backend = options.agent ? null : agentBackendFrom();
   const piManager: AgentSessionManager = options.agent
