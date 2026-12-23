@@ -169,6 +169,31 @@ describe("a picture a person makes", () => {
   });
 });
 
+describe("a sound a person makes", () => {
+  it("is offered with the other tools that would hold the gateway, and those still left out are not", async () => {
+    const { tools } = (await gateway.app.inject({ method: "GET", url: "/api/tools", headers: operator })).json() as { tools: { name: string; kind: string }[] };
+    const kinds = Object.fromEntries(tools.map(({ name, kind }) => [name, kind]));
+    expect(kinds).toMatchObject({ pva_synthesize_sound: "sound", pva_stitch_video_clips: "video", pva_render_graphics: "image" });
+    for (const name of ["pva_render_terminal", "pva_blender_create_scene", "pva_probe_media", "pva_register_take", "pva_release_model"]) expect(kinds).not.toHaveProperty(name);
+  });
+
+  it.each([["an episode", EPISODE], ["a film", FILM]])("is made in a process of its own, and is in the unit and its history: %s", async (_what, unit) => {
+    const { status, body } = await run(unit, "pva_synthesize_sound", { soundId: "gust", kind: "wind", durationSeconds: 0.5 });
+    expect(status, JSON.stringify(body)).toBe(202);
+    const made = await vi.waitFor(async () => {
+      const now = (await gateway.app.inject({ method: "GET", url: `${unit}/tool-runs/${body.id}`, headers: operator })).json() as ToolRun;
+      expect(now.state).not.toBe("running");
+      return now;
+    }, { timeout: 60_000, interval: 50 });
+    expect([made.state, made.error]).toEqual(["completed", null]);
+    const at = unit === FILM ? join(library, "tide") : episode;
+    expect(readFileSync(join(at, "assets/sounds/gust.wav")).subarray(0, 4).toString()).toBe("RIFF");
+    const lines = parseJournal(readFileSync(join(at, JOURNAL_RELATIVE_PATH), "utf-8")).filter((line) => line.correlationId === body.id);
+    expect(lines.map(({ type, actor }) => [type, actor])).toEqual([["file-changed", "human"], ["file-changed", "human"], ["tool-run", "human"]]);
+    expect(lines[2]!.data).toMatchObject({ tool: "pva_synthesize_sound", outcome: "completed", files: 2 });
+  }, 90_000);
+});
+
 describe("what a call would cost, asked first", () => {
   const ask = (params: Record<string, unknown>, unit = EPISODE) => run(unit, "pva_estimate_cost", params);
 

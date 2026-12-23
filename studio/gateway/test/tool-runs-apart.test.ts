@@ -1,0 +1,191 @@
+// A tool that holds its process, run by the operator (ADR-0093): a gateway
+// that listens on a port goes on answering while it works, stops it, and
+// leaves none behind. The tools are the agent's fakes, which say they hold
+// their process, behind the real host; the studio's own three are run in
+// tool-runs-studio.test.ts.
+
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createFilm, createScene, createShot } from "@studio/film";
+import { JOURNAL_RELATIVE_PATH, parseJournal, type JournalEvent } from "@studio/contracts/src/journal.mjs";
+import type { ToolRun } from "../src/contracts/types.js";
+import { loadConfig } from "../src/config/index.js";
+import { resolveToken } from "../src/auth/index.js";
+import { createEvent } from "../src/events/bus.js";
+import { createGateway, type GatewayInstance } from "../src/server.js";
+
+const FAKES = new URL("../../agent/tests/fixtures/apart-tools.ts", import.meta.url).href;
+const SOUND = "pva_synthesize_sound";
+const EPISODE = "/api/channels/kitchen/series/basics/episodes/ep-one";
+const SHOT = "/api/channels/tide/series/010-shore/episodes/010-sky";
+const AT: Record<string, string> = { [EPISODE]: "kitchen/series/basics/episodes/ep-one", [SHOT]: "tide/scenes/010-shore/shots/010-sky" };
+
+let dir: string;
+let library: string;
+let gateway: GatewayInstance;
+let base: string;
+let operator: Record<string, string>;
+
+async function start(): Promise<void> {
+  const config = loadConfig();
+  config.port = 0;
+  config.host = "127.0.0.1";
+  config.token.file = join(dir, "keys", "token");
+  config.operatorKey.file = join(dir, "keys", "operator-key");
+  config.agentChoiceFile = join(dir, "keys", "agent-choice.json");
+  config.libraryRoots = [library];
+  gateway = await createGateway(config, resolveToken(config.token), undefined, { toolsExtension: FAKES });
+  base = await gateway.start();
+  operator = { authorization: `Bearer ${(await readFile(join(dir, "keys", "operator-key"), "utf-8")).trim()}` };
+}
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), "gw-apart-"));
+  library = join(dir, "library");
+  await mkdir(join(dir, "keys"), { recursive: true });
+  await mkdir(join(library, AT[EPISODE]!), { recursive: true });
+  await writeFile(join(library, "kitchen", "channel.json"), JSON.stringify({ title: "Kitchen" }));
+  createFilm(library, { slug: "tide", title: "Tide", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } });
+  createScene(library, { film: "tide", slug: "010-shore", title: "The shore" });
+  createShot(library, { film: "tide", scene: "010-shore", slug: "010-sky", title: "The sky", source: "generated" });
+  vi.stubEnv("AVG_LIBRARY_ROOT", undefined);
+  vi.stubEnv("AVG_OPERATOR_KEY_FILE", undefined);
+  await start();
+});
+afterEach(() => rmSync(join(dir, "said"), { recursive: true, force: true }));
+afterAll(async () => {
+  await gateway?.stop();
+  vi.unstubAllEnvs();
+  await rm(dir, { recursive: true, force: true });
+});
+
+const ask = async (method: string, path: string, body?: unknown) => {
+  const res = await fetch(`${base}${path}`, { method, headers: { ...operator, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  return { status: res.status, body: await res.json() as any };
+};
+const run = (unit: string, does: string, params: Record<string, unknown> = {}) => ask("POST", `${unit}/tool-runs`, { tool: SOUND, params: { does, ...params } });
+const until = (what: () => unknown) => vi.waitFor(() => expect(what()).toBe(true), { timeout: 15_000, interval: 10 });
+const ended = async (unit: string, id: string): Promise<ToolRun> => {
+  for (;;) {
+    const { body } = await ask("GET", `${unit}/tool-runs/${id}`);
+    if (body.state !== "running") return body;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+const said = (file: string): string[] => { try { return readFileSync(join(dir, "said", file), "utf8").trim().split("\n"); } catch { return []; } };
+const isRunning = (pid: string) => {
+  try { process.kill(Number(pid), 0); } catch { return false; }
+  try { return !/^\d+ \(.*\) Z/s.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return true; }
+};
+const journal = (unit: string): JournalEvent[] => {
+  const file = join(library, AT[unit]!, JOURNAL_RELATIVE_PATH);
+  return existsSync(file) ? parseJournal(readFileSync(file, "utf-8")) as JournalEvent[] : [];
+};
+const lineOf = (unit: string, id: string) => journal(unit).find((line) => line.type === "tool-run" && line.correlationId === id)!;
+
+/** A client of the event stream: `heard(id)` resolves once the event has come. */
+async function listen() {
+  const stop = new AbortController();
+  const response = await fetch(`${base}/events`, { headers: operator, signal: stop.signal });
+  const waiting = new Map<string, () => void>();
+  let text = "";
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of response.body!) {
+      text += decoder.decode(chunk as Uint8Array, { stream: true });
+      for (const [id, heard] of waiting) if (text.includes(id)) { waiting.delete(id); heard(); }
+      text = text.slice(-4_096);
+    }
+  })().catch(() => undefined);
+  return { heard: (id: string) => new Promise<void>((resolve) => { waiting.set(id, resolve); }), close: () => stop.abort() };
+}
+
+describe("while a tool holds a processor", () => {
+  it.each([["an episode", EPISODE], ["a film's shot", SHOT]])("the gateway answers its health and says its events as when nothing runs: %s", async (_what, unit) => {
+    // Loaded before the measure: that is paid once, whatever runs.
+    expect((await ask("GET", "/api/tools")).body.tools.map((tool: { name: string }) => tool.name)).toContain(SOUND);
+    const stream = await listen();
+    let n = 0;
+    const median = async (times: number, what: () => Promise<void>) => {
+      const took: number[] = [];
+      for (let i = 0; i < times; i++) {
+        const from = performance.now();
+        await what();
+        took.push(performance.now() - from);
+      }
+      return took.sort((a, b) => a - b)[times >> 1]!;
+    };
+    /** What a health answer takes, and an event from its saying to a client: few of the first, which asks the runtime in a process of its own. */
+    const measure = async () => ({
+      health: await median(9, async () => { expect((await fetch(`${base}/health`)).status).toBe(200); }),
+      event: await median(100, async () => {
+        const id = `mark-${(n += 1)}-end`;
+        const heard = stream.heard(id);
+        gateway.events.bus.publish(createEvent("pipeline", "tool-run.progress", { unit: "kitchen/basics/ep-one", run: id, tool: SOUND, text: null }, "kitchen/basics/ep-one"));
+        await heard;
+      }),
+    });
+    const quiet = await measure();
+    const { status, body } = await run(unit, "burns");
+    expect(status).toBe(202);
+    await until(() => said("burning").length === 1);
+    const busy = await measure();
+    // It worked all the while, in another process than this one.
+    expect((await ask("GET", `${unit}/tool-runs/${body.id}`)).body.state).toBe("running");
+    expect(said("burning")).not.toEqual([String(process.pid)]);
+    writeFileSync(join(dir, "said", "enough"), "");
+    expect((await ended(unit, body.id)).state).toBe("completed");
+    stream.close();
+    expect(busy.health / quiet.health).toBeLessThan(10);
+    expect(busy.event / quiet.event).toBeLessThan(10);
+  }, 60_000);
+});
+
+describe("a run apart", () => {
+  it.each([["an episode", EPISODE], ["a film's shot", SHOT]])("has its updates, its answer and its line as any run: %s", async (_what, unit) => {
+    const { body } = await run(unit, "makes");
+    const done = await ended(unit, body.id);
+    expect(done).toMatchObject({ state: "completed", error: null, updates: [{ text: "half", details: { done: 0.5 } }, { text: "nearly" }], result: { content: [{ text: "made two" }], details: { context: { origin: "human", actor: "human", correlationId: body.id } } } });
+    expect(lineOf(unit, body.id).data).toEqual({ tool: SOUND, origin: "human", outcome: "completed", correlationId: body.id, params: { does: "makes" }, files: 2 });
+    expect(journal(unit).filter((line) => line.type === "file-changed" && line.correlationId === body.id).map((line) => (line.data as { path: string }).path)).toEqual(["assets/a.txt", "assets/b.txt"]);
+  }, 30_000);
+
+  it("is not started for what the tool's schema refuses", async () => {
+    await ask("GET", "/api/tools");
+    const before = said("loaded").length;
+    expect(await run(EPISODE, "makes", { micros: "many" })).toMatchObject({ status: 400, body: { error: "BAD_PARAMS" } });
+    expect(await ask("POST", `${EPISODE}/tool-runs`, { tool: SOUND, params: {} })).toMatchObject({ status: 400, body: { error: "BAD_PARAMS" } });
+    expect(said("loaded")).toHaveLength(before);
+    expect((await ended(EPISODE, (await run(EPISODE, "refuses")).body.id)).state).toBe("failed");
+    expect(said("loaded")).toHaveLength(before + 1);
+  }, 30_000);
+
+  it("is stopped by the route with all it started, and its line says what it had put in the unit", async () => {
+    const { body } = await run(SHOT, "waits");
+    await until(() => said("pids").length === 3);
+    expect((await ask("DELETE", `${SHOT}/tool-runs/${body.id}`)).status).toBe(202);
+    const done = await ended(SHOT, body.id);
+    expect(done).toMatchObject({ state: "cancelled", error: expect.stringContaining("did not end by itself in time") });
+    await until(() => !said("pids").some(isRunning));
+    expect(lineOf(SHOT, body.id).data).toMatchObject({ outcome: "cancelled", cancelRequestedAt: done.cancelRequestedAt, files: 1, partial: ["assets/first.txt"] });
+  }, 30_000);
+
+  it("whose process dies is a run that failed, and the gateway goes on", async () => {
+    const { body } = await run(EPISODE, "dies");
+    expect(await ended(EPISODE, body.id)).toMatchObject({ state: "failed", error: expect.stringContaining("ended by SIGKILL before it answered") });
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+    expect(lineOf(EPISODE, body.id).data).toMatchObject({ outcome: "failed", files: 0 });
+  }, 30_000);
+
+  it("does not outlive a gateway that stops, whose journal says it was stopped", async () => {
+    const { body } = await run(EPISODE, "waits");
+    await until(() => said("pids").length === 3);
+    await gateway.stop();
+    expect(said("pids").some(isRunning)).toBe(false);
+    expect(lineOf(EPISODE, body.id).data).toMatchObject({ outcome: "cancelled", partial: ["assets/first.txt"] });
+    await start();
+  }, 30_000);
+});
