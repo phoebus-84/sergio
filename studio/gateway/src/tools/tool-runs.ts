@@ -17,6 +17,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { OperatorTool, OperatorTools } from "@studio/agent/mcp/operator.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
+import type { LostFile } from "@studio/contracts/bindings/ts/journal-event.ts";
 import type { Origin, ToolRun, ToolRunResult } from "../contracts/types.js";
 import { unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { withoutLibraryPlace } from "../errors/index.js";
@@ -31,7 +32,7 @@ export const MAX_ENDED = 200;
 export const MAX_ENDED_READS = 20;
 /** What one run keeps, in characters: an update's words, its details, all its updates, and each half of its result. */
 export const MAX_SIZE = { updateText: 4 * 1024, updateDetails: 16 * 1024, updates: 512 * 1024, content: 1024 * 1024, details: 1024 * 1024, error: 4 * 1024 } as const;
-/** The most files a run that did not complete names in its line (`partial`), and of those kept for it (`recovered`). */
+/** The most files a run that did not complete names in its line (`partial`), of those kept for it (`recovered`) and of those that are nowhere (`lost`). */
 const MAX_PARTIAL = 20;
 /** At most four progress events a second for one run: each subscriber redraws on every one. */
 const PROGRESS_EVERY_MS = 250;
@@ -209,13 +210,15 @@ export class ToolRuns {
     const changed = new Set<string>();
     // What it made and could not put there, where the engine keeps it.
     const recovered: string[] = [];
+    // And what is nowhere.
+    const lost: LostFile[] = [];
     let result: ToolRunResult;
     let failed: boolean;
     let stopped = false;
     try {
       const answer = await tools.run(run.tool, params, {
         signal: controller.signal,
-        context: { origin: run.origin, actor: run.origin === "human" ? "human" : "gateway", correlationId: run.id, placed: (path, unit) => { changed.add(!unit || unitKeyOf(unit) === run.unit ? path : `${unitKeyOf(unit)}/${path}`); }, recovered: (path) => { recovered.push(path); } },
+        context: { origin: run.origin, actor: run.origin === "human" ? "human" : "gateway", correlationId: run.id, placed: (path, unit) => { changed.add(!unit || unitKeyOf(unit) === run.unit ? path : `${unitKeyOf(unit)}/${path}`); }, recovered: (path) => { recovered.push(path); }, lost: (file) => { lost.push(file); } },
         onUpdate: (update) => {
           // A tool that goes on talking after it ended says nothing of the run any more.
           if (over) return;
@@ -271,7 +274,7 @@ export class ToolRuns {
       type: "tool-run",
       data: { tool: run.tool, origin: run.origin, outcome, correlationId: run.id, params: run.params, ...(run.cancelRequestedAt !== null ? { cancelRequestedAt: run.cancelRequestedAt } : {}), ...(error !== null ? { error } : {}),
         files: changed.size, ...(failed && changed.size > 0 ? { partial: [...changed].slice(0, MAX_PARTIAL) } : {}),
-        ...(recovered.length > 0 ? { recovered: recovered.slice(0, MAX_PARTIAL) } : {}) },
+        ...(recovered.length > 0 ? { recovered: recovered.slice(0, MAX_PARTIAL) } : {}), ...(lost.length > 0 ? { lost: lost.slice(0, MAX_PARTIAL) } : {}) },
       // The event's own id too: the lines of the files the run made carry it there, and the run is of their step (ADR-0088).
     }, log, run.id);
     run.result = boundedResult(run, result);

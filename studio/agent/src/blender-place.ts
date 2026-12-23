@@ -23,7 +23,7 @@
 // ledger. The tool then does exactly what it does with a local result.
 // ---------------------------------------------------------------------------
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
@@ -36,6 +36,9 @@ import {
 } from "@av/render-worker";
 import { chooseExecutor, type ExecutorSource } from "./executors.js";
 import { machineDeps, studioMachines } from "./machines.js";
+import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { stagedFiles } from "@studio/contracts/src/unit-outputs.mjs";
+import { oweFiles } from "./paid-work.js";
 import {
   approvalAnswer, estimateLine, estimateRented, rentedApproval, RentedApprovalNeeded, runRented, type RentedEstimate, type RentedOutcome, type RentedUnit,
 } from "./rented.js";
@@ -321,6 +324,14 @@ export async function runBlenderBatch<T extends object>(
   });
   const { result, ...rented } = outcome;
   log(`Blender on the rented ${rentedLine(rented)}`);
+  // Drawn by a machine that is paid for: owed until it is in the unit (paid-work.ts).
+  if (options.unit) {
+    const dir = episodePath(options.libraryRoot, options.unit.channel, options.unit.series, options.unit.episode);
+    for (const [i, r] of result.entries()) {
+      const { outputDir } = jobs[i]!.request as { outputDir?: string };
+      if (r.ok && outputDir && existsSync(outputDir)) oweFiles(dir, `${jobs[i]!.kind} on ${machine.name}`, await stagedFiles(outputDir, dir));
+    }
+  }
   return { results: result, rented };
 }
 

@@ -40,6 +40,7 @@ import { readEnv } from "./config.js";
 import { approvalAnswer } from "./rented.js";
 import { rentedService } from "./rented-service.js";
 import { INTEGRATIONS } from "./integrations.generated.js";
+import { fetchOwed } from "./paid-work.js";
 import { runBy } from "./run-context.js";
 import { keptElsewhere, putInUnit, withStaging } from "./unit-writes.js";
 
@@ -86,6 +87,7 @@ export function integrationPrice(request: PriceRequest): PaidPrice {
 /** Money on the unit's ledger: paidCall, for the unit the call names and no other. */
 export function moneyService(libraryRoot: string, workspace: () => Workspace, toolName: string): MoneyService {
   return {
+    fetch: fetchOwed,
     async paid(request, perform) {
       const target = { libraryRoot, ...episodeOf(workspace(), toolName) };
       return paidCall(target, { ...integrationPrice(request), purpose: request.purpose }, async (spend) => {

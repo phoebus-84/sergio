@@ -66,6 +66,7 @@ import { accessorReader, readGlb, transformPoint, worldMatrices } from "./glb.js
 import { describeModel, pictureExtension, summarizeModel, type ModelSummary } from "./model-tools.js";
 import { paidCall, settleLeftOpen } from "./spend.js";
 import { guardPath, readCheckedFile, writePlaceSync } from "./trust-guards.js";
+import { arrived } from "./paid-work.js";
 import { runBy } from "./run-context.js";
 import { putInUnit, withStaging, type Output } from "./unit-writes.js";
 import { OutputRefused, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
@@ -431,7 +432,8 @@ async function paidStep(ctx: StepContext, step: Step): Promise<StepDone> {
             },
           });
           // An operation does not say what it was charged: the price it was asked at stands.
-          return { value: done, cost: null, providerRequestId: done.operation.id };
+          // What it made is in its response; what of it repeats the request is not made.
+          return { value: done, made: done.operation.response, sent: request, cost: null, providerRequestId: done.operation.id };
         } catch (e) {
           // Refused before it left, or turned away by Atlas when it arrived (a refusal, no credits, too many requests): nothing ran.
           if (e instanceof AtlasValidationError || (e instanceof AtlasHttpError && e.notAccepted && !accepted)) spend.refused();
@@ -586,6 +588,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
   async function fetchFile(ctx: StepContext, files: Output[], asset: TaskAsset, directory: string, stem: string, extension: string): Promise<FileRecord> {
     const bytes = await ctx.client().download({ ...(asset.assetId ? { assetId: asset.assetId } : {}), ...(asset.url ? { url: asset.url } : {}) }, ctx.signal);
     const named = pictureExtension(bytes) ?? extension;
+    arrived(bytes, asset.url ?? asset.assetId ?? undefined, `${stem}${named}`);
     files.push({ path: join(directory, `${stem}${named}`), content: bytes });
     return { file: `${stem}${named}`, sha256: sha256(bytes), bytes: bytes.byteLength };
   }
@@ -1003,6 +1006,7 @@ export function registerLocationTools(pi: ExtensionAPI, deps: LocationToolDeps =
       const done = await paidStep(ctx, step);
       const { mesh } = readMesh(done.run.operation.response);
       const bytes = await ctx.client().download({ ...(mesh.assetId ? { assetId: mesh.assetId } : {}), ...(mesh.url ? { url: mesh.url } : {}) }, signal);
+      arrived(bytes, mesh.url ?? mesh.assetId ?? undefined, "mesh.glb");
       const holds = summarizeModel(bytes);
       if (holds.format !== "glb") throw new Error(`what Atlas returned for ${done.run.operation.id} is not a binary glTF: it was paid for and is not kept as a set's mesh; read ${ctx.place.shown}/provenance/`);
       const posedAt = existsSync(join(ctx.place.dir, "posed.json"))

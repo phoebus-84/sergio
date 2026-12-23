@@ -33,6 +33,7 @@ import {
   type TripoTexture,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
@@ -352,9 +353,9 @@ export function registerModelTools(pi: ExtensionAPI): void {
 
       const mesh = result.outputs.find((o) => o.role === "model") ?? result.outputs[0];
       if (!mesh) throw new Error("Tripo H3.1 completed without a model");
-      const fetched = await fetch(mesh.url, { signal });
-      if (!fetched.ok) throw new Error(`Failed to download the model (fal request ${result.providerRequestId}): HTTP ${fetched.status}`);
-      const data = Buffer.from(await fetched.arrayBuffer());
+      const data = await fetchOwed(mesh.url, signal).catch((e: unknown) => {
+        throw new Error(`Failed to download the model (fal request ${result.providerRequestId}): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+      });
       const summary = summarizeModel(data);
       const named = extname(mesh.fileName ?? "").toLowerCase();
       const extension = summary.format === "glb" ? ".glb" : summary.format === "fbx" ? ".fbx" : [".glb", ".fbx", ".obj", ".usdz"].includes(named) ? named : ".glb";
@@ -367,13 +368,10 @@ export function registerModelTools(pi: ExtensionAPI): void {
       const preview = result.outputs.find((o) => o.role === "preview");
       if (preview) {
         try {
-          const picture = await fetch(preview.url, { signal });
-          if (picture.ok) {
-            const pictureBytes = Buffer.from(await picture.arrayBuffer());
-            const pictureType = pictureExtension(pictureBytes) ?? PREVIEW_EXTENSIONS[preview.contentType] ?? (extname(preview.fileName ?? "").toLowerCase() || ".webp");
-            previewFile = `${params.modelId}.preview${pictureType}`;
-            files.push({ path: join(modelDir, previewFile), content: pictureBytes });
-          }
+          const pictureBytes = await fetchOwed(preview.url, signal);
+          const pictureType = pictureExtension(pictureBytes) ?? PREVIEW_EXTENSIONS[preview.contentType] ?? (extname(preview.fileName ?? "").toLowerCase() || ".webp");
+          previewFile = `${params.modelId}.preview${pictureType}`;
+          files.push({ path: join(modelDir, previewFile), content: pictureBytes });
         } catch { /* no preview */ }
       }
 

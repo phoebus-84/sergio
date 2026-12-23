@@ -32,7 +32,8 @@ const atWork = new Map<string, string>();
  * is at work; refused after a while. `what` says what it is, for whoever
  * waits for it: "the render of tide/010-shore/_".
  */
-export async function inTurn<T>(of: string | readonly string[], what: string, work: () => Promise<T>, { signal = runContext()?.signal, waitMs }: TurnOptions = {}): Promise<T> {
+export async function inTurn<T>(of: string | readonly string[], what: string, work: () => Promise<T>, { signal: given, waitMs }: TurnOptions = {}): Promise<T> {
+  const signal = given ?? runContext()?.signal;
   const turns = [of].flat().map((path) => `turn:${path}`);
   let begun = false;
   try {

@@ -336,6 +336,11 @@ export function fakeUnitCall(unit: Unit, options: FakeUnitCallOptions = {}): Fak
       files: fakeFiles(paths, unit),
       rented: fakeRented(unit, options, ledger, libraryLedger, machines, room, options.signal),
       money: {
+        async fetch(address: string, signal?: AbortSignal): Promise<Buffer> {
+          const answer = await fetch(address, signal ? { signal } : {});
+          if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+          return Buffer.from(await answer.arrayBuffer());
+        },
         async paid<T>(request: PaidRequest, perform: (spend: Spend) => Promise<{ value: T; cost?: Amount | null; providerRequestId?: string }>): Promise<T> {
           const budget = options.budget;
           // What the studio refuses before it reserves (toMicros, reserveSpend), in its words.

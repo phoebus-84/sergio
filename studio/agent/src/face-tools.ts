@@ -14,8 +14,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { faceSheetCells, makeFace, type MakeFaceReport } from "@av/blender/face-make";
 import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
@@ -27,7 +26,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
 import { validateFaceTimeline } from "@studio/contracts/src/face-timeline.mjs";
 import { writePlaceSync } from "./trust-guards.js";
-import { jsonText, putInUnit } from "./unit-writes.js";
+import { jsonText, putInUnit, withStaging } from "./unit-writes.js";
 
 export const FACE_TIMELINE_TOOL = "pva_face_timeline";
 export const MAKE_FACE_TOOL = "pva_make_face";
@@ -229,8 +228,8 @@ export function registerFaceTools(pi: ExtensionAPI): void {
       if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: {} });
       say(`Finding the face on ${rig.rigShown} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
-      const work = mkdtempSync(join(tmpdir(), "make-face-"));
-      try {
+      // In the unit's own staging, which the run has before a machine is started: what is drawn there is owed until it is put in place.
+      return withStaging(dir, async (work) => {
         const request = {
           path: rig.rigFull, outputDir: join(work, "face"),
           ...(params.faces ? { faces: params.faces } : {}),
@@ -254,9 +253,7 @@ export function registerFaceTools(pi: ExtensionAPI): void {
           content: [{ type: "text" as const, text: [describeFaceSheet(made.report, shown), ...placeLines(where, made.machine)].join("\n") }],
           details: { faceDir: kept, sheetPath: join(kept, "sheet.png"), report: sheet },
         };
-      } finally {
-        rmSync(work, { recursive: true, force: true });
-      }
+      });
     },
   });
 }

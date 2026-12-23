@@ -32,6 +32,7 @@ import { finished } from "node:stream/promises";
 import type { RentedEstimate, RentedOutcome, RentedService, RentedWork } from "@av/integration";
 import { fingerprint, readEstimates } from "@av/machines";
 import { checkVoiceConsent } from "./comfyui-speech.js";
+import { oweFiles } from "./paid-work.js";
 import { writePlace } from "./trust-guards.js";
 import { jsonText, putInUnit, withStaging, type Output } from "./unit-writes.js";
 
@@ -307,6 +308,8 @@ export async function runQwenBatchRented(o: QwenBatchOptions): Promise<QwenBatch
         if (!sink.writableFinished) await finished(sink).catch(() => undefined);
         if (got.code !== 0) throw new Error(`${c.line.sceneId}.wav could not be fetched from ${machine.name} (exit ${got.code})`);
         if (sha256(readFileSync(part)) !== file.sha256) throw new Error(`${c.line.sceneId}.wav changed between the machine and the workspace`);
+        // Said by a machine that is paid for, and gone with it: owed from here (paid-work.ts).
+        oweFiles(o.dir, `speech ${c.line.sceneId}`, [{ path: `${c.line.sceneId}.wav`, temporary: part }]);
       }
       // Nothing is replaced until every line is here (and, unless asked, nothing that exists is replaced at all).
       if (!o.replace) {

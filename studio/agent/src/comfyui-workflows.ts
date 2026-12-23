@@ -45,6 +45,7 @@ import {
   comfyUiConfig, comfyUiEndpoint, comfyUiEndpointOn, COMFYUI_CONFIG_RELATIVE, COMFYUI_NOT_CONFIGURED, describeEndpoint, onServer, serverOf, type ComfyUiEndpoint,
 } from "./comfyui-speech.js";
 import { guardWorkspacePath, workspaceOf, WORKSPACE_PARAMS, type Workspace } from "./workspace-target.js";
+import { answeringFor, owe } from "./paid-work.js";
 import { readCheckedFile } from "./trust-guards.js";
 import { findMachine, LOCAL } from "@av/machines";
 import { runComfyUiBatchRented, rentedSummaryLine } from "./comfyui-rented.js";
@@ -382,7 +383,16 @@ export async function prepareComfyUiRun(r: RunRequest): Promise<PreparedRun> {
 }
 
 /** Writes what a run made into the workspace, each file with its receipt, and the GPU time in an episode's journal. */
-export async function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, on: RanOn): Promise<RunResult> {
+export function writeComfyUiRun(prepared: PreparedRun, run: WorkflowRun, on: RanOn): Promise<RunResult> {
+  // A run of a batch fails on its own, and answers for what the server made for it.
+  return answeringFor(async () => {
+    const { request: { ws, name } } = prepared;
+    owe({ dir: ws.dir, what: `${prepared.entry.name} ${name}`, requestId: run.promptId, files: run.outputs.map((output) => ({ name: basename(output.file.filename), content: output.bytes })) });
+    return writeOutputs(prepared, run, on);
+  });
+}
+
+async function writeOutputs(prepared: PreparedRun, run: WorkflowRun, on: RanOn): Promise<RunResult> {
   const { request: r, entry, workflow, files, folders } = prepared;
   const written: RunResult["files"] = [];
   const planned = run.outputs.map((output, index) => {

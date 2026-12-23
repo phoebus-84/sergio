@@ -16,6 +16,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { JournalActor } from "@studio/contracts/src/journal.mjs";
 import { newStepId, type ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
+import { alsoSaying, answeringFor, paidSinks, wordsOf, type Answer } from "./paid-work.js";
 
 export interface RunContext {
   /** Whose request it is: a person's, or the agent's. */
@@ -29,7 +30,19 @@ export interface RunContext {
   /** Told of each file the run changed, once it is. */
   placed?: ChangeBy["placed"];
   /** Told of each file the run made and could not put in its unit, where it is kept. */
-  recovered?: ChangeBy["recovered"];
+  recovered?: ((path: string) => void) | undefined;
+  /** Told of each thing the run made, or a provider made for it, that is nowhere: with what the provider gave to fetch it again, where it gave something. */
+  lost?: ((file: LostFile) => void) | undefined;
+}
+
+/** Something made that could be kept nowhere, or was never fetched. */
+export interface LostFile {
+  /** What it is: the path it was to have in its unit, or its name. */
+  file: string;
+  /** The provider's id of the request that made it. */
+  requestId?: string;
+  /** Where the provider has it. */
+  address?: string;
 }
 
 const storage = new AsyncLocalStorage<Readonly<RunContext>>();
@@ -59,14 +72,15 @@ export function runStep(): string | undefined {
  * tool hands to whatever writes for it. A step of its own when no run is in
  * progress: ask once in a call, and hand the same to all of it.
  */
-export function runBy(): Required<Pick<ChangeBy, "origin" | "writer" | "correlationId">> & Pick<ChangeBy, "signal" | "placed" | "recovered" | "run"> {
+export function runBy(): Required<Pick<ChangeBy, "origin" | "writer" | "correlationId">> & Pick<ChangeBy, "signal" | "placed" | "recovered" | "lost" | "run"> {
   const run = storage.getStore();
   const step = run?.correlationId ?? newStepId();
   return {
     // A run's id is made by the host that runs it, never sent by a client: it can name a folder.
     origin: run?.origin ?? "agent", writer: run?.actor ?? "pi", correlationId: step, run: step,
-    ...(run?.recovered ? { recovered: run.recovered } : {}),
     ...(run?.signal ? { signal: run.signal } : {}), ...(run?.placed ? { placed: run.placed } : {}),
+    // What a run puts, keeps and loses is what it answers for (paid-work.ts).
+    ...paidSinks(),
   };
 }
 
@@ -85,27 +99,25 @@ function stillThere(changed: ReadonlyMap<string, string>, said: string): string 
   return `What it had already changed in the unit stays, and is in its history: ${unsaid.slice(0, NAMED).join(", ")}${more}`;
 }
 
-interface Answer { isError?: boolean; content?: { type: string; text?: string }[] }
-
-/** Run one call of a tool as a run: files counted, and a failure made to say what it leaves. */
+/** Run one call of a tool as a run: its files counted, what is made for it answered for (paid-work.ts), and a failure made to say what it leaves. */
 async function asRun(context: RunContext, call: () => unknown): Promise<unknown> {
   const changed = new Map<string, string>();
-  const placed: NonNullable<ChangeBy["placed"]> = (path, unit) => {
+  const placed: NonNullable<ChangeBy["placed"]> = (path, unit, revision) => {
     changed.set(`${unit ? `${unit.channel}/${unit.series}/${unit.episode}` : ""}/${path}`, path);
-    context.placed?.(path, unit);
+    context.placed?.(path, unit, revision);
   };
-  return withRunContext({ ...context, placed }, async () => {
+  return withRunContext({ ...context, placed }, () => answeringFor(async () => {
     try {
       const answer = await call() as Answer | undefined;
       if (!answer?.isError) return answer;
-      const left = stillThere(changed, (answer.content ?? []).map((part) => part.text ?? "").join("\n"));
-      return left ? { ...answer, content: [...(answer.content ?? []), { type: "text", text: left }] } : answer;
+      const left = stillThere(changed, wordsOf(answer));
+      return left ? alsoSaying(answer, left) : answer;
     } catch (error) {
       const left = error instanceof Error ? stillThere(changed, error.message) : null;
       if (left) (error as Error).message += `. ${left}`;
       throw error;
     }
-  });
+  }));
 }
 
 type Registers = { registerTool(tool: { execute: (...args: never[]) => unknown }): unknown };

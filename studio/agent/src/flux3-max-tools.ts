@@ -15,6 +15,7 @@ import {
 } from "@av/fal-media";
 import { toMicros } from "@studio/contracts/src/budget.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
 import { paidCall, providerCost } from "./spend.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
@@ -204,12 +205,8 @@ export async function generateFlux3MaxVideo(
 
     const output = result.outputs.find((item) => item.contentType.startsWith("video/")) ?? result.outputs[0];
     if (!output) throw new Error("FLUX 3 Max completed without a video output");
-    const data = await fetch(output.url, { signal }).then(async (download) => {
-      if (!download.ok) throw new Error(`HTTP ${download.status}`);
-      return Buffer.from(await download.arrayBuffer());
-    }).catch((error: unknown) => {
-      // Made and paid for: fal keeps it a while, and this is the way back to it.
-      throw new Error(`Failed to download FLUX 3 Max output, which is made and paid for (fal request ${result.providerRequestId}); fetch it from ${output.url}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+    const data = await fetchOwed(output.url, signal).catch((error: unknown) => {
+      throw new Error(`Failed to download FLUX 3 Max output, which is made and paid for: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
     });
 
     const provenance = {

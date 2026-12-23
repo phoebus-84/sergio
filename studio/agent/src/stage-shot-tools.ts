@@ -25,8 +25,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS, SHOT_CAMERAS, type ShotCamera } from "@av/blender/rig-shot";
 import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
@@ -43,7 +42,7 @@ import { APPROVED_USD_PARAM } from "./rented.js";
 import { stageShotFrames } from "./shot-frames.js";
 import { faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords, type Line } from "./face-shots.js";
 import { restFrame } from "@av/face";
-import { jsonText, putInUnit, type Output } from "./unit-writes.js";
+import { jsonText, putInUnit, type Output, withStaging } from "./unit-writes.js";
 
 export const STAGE_SHOT_TOOL = "pva_stage_shot";
 
@@ -408,8 +407,8 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
       if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { shotId: params.shotId } });
       say(`Staging ${players.map((player) => player.name).join(", ")}${setShown ? ` on ${setShown}` : ""} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
-      const work = mkdtempSync(join(tmpdir(), "stage-shot-"));
-      try {
+      // In the unit's own staging, which the run has before a machine is started: what is drawn there is owed until it is put in place.
+      return withStaging(dir, async (work) => {
         const shot = { ...request, outputDir: join(work, "shot") };
         const { report, mediaPath, machine } = await runBlenderAt(where, "stage-shot", shot, () => stageShot(shot, signal ? { signal } : {}), {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
@@ -457,9 +456,7 @@ export function registerStageShotTools(pi: ExtensionAPI): void {
           content: [{ type: "text" as const, text: [...describeStageShot(report, staged, `assets/video/${params.shotId}.mp4`, bytes.length / 1024 / 1024, setShown ?? null), ...faceLines, ...placeLines(where, machine)].join("\n") }],
           details: { outputPath: videoFull, provenancePath, report } as unknown as Record<string, unknown>,
         };
-      } finally {
-        rmSync(work, { recursive: true, force: true });
-      }
+      });
     },
   });
 }

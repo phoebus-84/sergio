@@ -22,8 +22,7 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import { DIRECTIONS } from "@av/face";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RIG_SHOT_DEFAULTS, RIG_SHOT_LIMITS, SHOT_CAMERAS, SHOT_FRAMINGS, rigShot, shotSettings, type ShotCamera, type ShotFraming } from "@av/blender/rig-shot";
 import { RIG_FACINGS, type RigFacing } from "@av/blender/rig-sheet";
@@ -33,7 +32,7 @@ import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { CLIP_NAME, resolveRig } from "./rig-source.js";
 import { rigShotFrames } from "./shot-frames.js";
 import { directionOf, faceOf, feelingAfter, lineOf, noFace, restOf, speechTrack, syncOf, syncWords, turnedWords } from "./face-shots.js";
-import { jsonText, putInUnit, type Output } from "./unit-writes.js";
+import { jsonText, putInUnit, type Output, withStaging } from "./unit-writes.js";
 
 export const RIG_SHOT_TOOL = "pva_rig_shot";
 
@@ -122,8 +121,8 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
       if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { shotId: params.shotId } });
       say(`Filming ${filmedShown} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
-      const work = mkdtempSync(join(tmpdir(), "rig-shot-"));
-      try {
+      // In the unit's own staging, which the run has before a machine is started: what is drawn there is owed until it is put in place.
+      return withStaging(dir, async (work) => {
         const shot = { ...request, outputDir: join(work, "shot") };
         const { report, mediaPath, machine } = await runBlenderAt(where, "rig-shot", shot, () => rigShot(shot, signal ? { signal } : {}), {
           key: blenderKey(params.channel, params.series, params.episode), allowedRoots: [join(LIBRARY_ROOT, params.channel)], libraryRoot: LIBRARY_ROOT, unit: { channel: params.channel, series: params.series, episode: params.episode }, ...(signal ? { signal } : {}), onLog: say,
@@ -168,9 +167,7 @@ export function registerRigShotTools(pi: ExtensionAPI): void {
           }],
           details: { outputPath: videoFull, provenancePath, report } as unknown as Record<string, unknown>,
         };
-      } finally {
-        rmSync(work, { recursive: true, force: true });
-      }
+      });
     },
   });
 }

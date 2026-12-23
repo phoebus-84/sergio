@@ -31,6 +31,7 @@ import {
   HYPER3D_CLIP_CATEGORIES, HYPER3D_CLIPS_ENDPOINT, readStockClips, type Hyper3dClipCategory, type StockClip,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
 import { FACINGS, type Facing } from "./glb.js";
 import { retargetClip, type RetargetReport } from "./retarget.js";
@@ -345,9 +346,9 @@ export function registerMotionTools(pi: ExtensionAPI): void {
 
       const output = result.outputs.find((o) => o.role === "motion");
       if (!output) throw new Error("Hunyuan Motion completed without a motion");
-      const fetched = await fetch(output.url, { signal });
-      if (!fetched.ok) throw new Error(`Failed to download the motion (fal request ${result.providerRequestId}): HTTP ${fetched.status}`);
-      const motionBytes = Buffer.from(await fetched.arrayBuffer());
+      const motionBytes = await fetchOwed(output.url, signal).catch((e: unknown) => {
+        throw new Error(`Failed to download the motion (fal request ${result.providerRequestId}): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+      });
       // The motion and the clip carried from it are one step.
       const by = runBy();
       const seed = result.details?.["seed"] !== undefined ? Number(result.details["seed"]) : params.seed;

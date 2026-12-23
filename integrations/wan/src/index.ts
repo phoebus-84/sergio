@@ -250,9 +250,9 @@ export default defineIntegration({
 
         const output = result.outputs.find((o) => o.contentType.startsWith("video/")) ?? result.outputs[0];
         if (!output) throw new Error("Wan 2.2 completed without a video output");
-        const download = await fetch(output.url, { signal });
-        if (!download.ok) throw new Error(`Failed to download the Wan 2.2 clip (fal request ${result.providerRequestId}): HTTP ${download.status}`);
-        const data = Buffer.from(await download.arrayBuffer());
+        const data = await services.money.fetch(output.url, signal).catch((e: unknown) => {
+          throw new Error(`Failed to download the Wan 2.2 clip (fal request ${result.providerRequestId}): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+        });
 
         const sha = (frame: Frame) => createHash("sha256").update(frame.bytes).digest("hex");
         const provenance = {

@@ -18,15 +18,14 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { RIG_AXES, RIG_FACINGS, RIG_SHEET_LIMITS, rigSheet, type RigAxis, type RigFacing, type RigClipThrough, type RigSheetReport, type RigStrain, type RigThrough } from "@av/blender/rig-sheet";
 import { blenderApprovalAnswer, blenderKey, MACHINE_PARAM, placeBlender, placeLines, RIG_SHEET_FRAMES, runBlenderAt } from "./blender-place.js";
 import { APPROVED_USD_PARAM } from "./rented.js";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import { guardEpisodePath } from "./trust-guards.js";
-import { jsonText, othersNamed, putInUnit, type Output } from "./unit-writes.js";
+import { jsonText, othersNamed, putInUnit, type Output, withStaging } from "./unit-writes.js";
 
 export const RIG_SHEET_TOOL = "pva_rig_sheet";
 
@@ -193,8 +192,8 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
       if (waiting) return waiting;
       const say = (text: string) => onUpdate?.({ content: [{ type: "text" as const, text }], details: { rigPath: params.rigPath } });
       say(`Posing ${params.rigPath} in Blender${where.kind !== "local" ? ` on ${where.kind === "rented" ? "the rented " : ""}${where.machine.name}` : ""}…`);
-      const work = mkdtempSync(join(tmpdir(), "rig-sheet-"));
-      try {
+      // In the unit's own staging, which the run has before a machine is started: what is drawn there is owed until it is put in place.
+      return withStaging(dir, async (work) => {
         const sheet = {
           rigPath: rigFull, outputDir: join(work, "sheet"), clips,
           ...(params.faces ? { faces: params.faces } : {}), ...(params.poses ? { poses: params.poses } : {}), ...(params.actions ? { actions: params.actions } : {}),
@@ -263,9 +262,7 @@ export function registerRigSheetTools(pi: ExtensionAPI): void {
             report: kept,
           },
         };
-      } finally {
-        rmSync(work, { recursive: true, force: true });
-      }
+      });
     },
   });
 }

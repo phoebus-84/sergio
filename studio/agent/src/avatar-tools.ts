@@ -42,6 +42,7 @@ import {
   type H3MaxLipSyncResolution,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { guardWorkspacePath, workspaceOf } from "./workspace-target.js";
@@ -376,9 +377,9 @@ export function registerAvatarTools(pi: ExtensionAPI): void {
 
       const output = result.outputs.find((o) => o.contentType.startsWith("video/")) ?? result.outputs[0];
       if (!output) throw new Error("MiniMax H3 Max lip-sync completed without a video output");
-      const download = await fetch(output.url, { signal });
-      if (!download.ok) throw new Error(`Failed to download the avatar clip (fal request ${result.providerRequestId}): HTTP ${download.status}`);
-      const data = Buffer.from(await download.arrayBuffer());
+      const data = await fetchOwed(output.url, signal).catch((e: unknown) => {
+        throw new Error(`Failed to download the avatar clip (fal request ${result.providerRequestId}): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+      });
 
       const provenance = {
         version: 1,

@@ -77,6 +77,13 @@ export interface MoneyService {
    * `perform` is never called.
    */
   paid<T>(request: PaidRequest, perform: (spend: Spend) => Promise<PaidOutcome<T>>): Promise<T>;
+  /**
+   * The bytes of a file a paid call answered with by its address. Whatever
+   * fails after it, the studio keeps them, or says where they still are: so
+   * what was paid for is fetched by this, not by `fetch`. Throws `HTTP <status>`
+   * when the address does not give it.
+   */
+  fetch(address: string, signal?: AbortSignal): Promise<Buffer>;
 }
 
 /**

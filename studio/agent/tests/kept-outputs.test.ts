@@ -13,7 +13,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, relative } from "node:path";
 import fsp from "node:fs/promises";
@@ -192,6 +192,17 @@ const CASES: Record<string, Case> = {
   },
 };
 
+/**
+ * The tools of the cases that pay a provider: each takes its staging before
+ * it reserves or asks anything, and what the provider answers is kept, or
+ * said, whatever fails after. The cases' own test holds this list to the
+ * ledger: a tool that comes to pay is added here, and is then held to both.
+ */
+const PAID = new Set([
+  "pva_generate_image", "pva_generate_images", "pva_generate_minimax_h3_video", "pva_generate_flux3_max_video", "pva_generate_wan_video", "pva_generate_avatar_speech",
+  "pva_generate_model", "pva_rig_model", "pva_generate_motion", "pva_location_set", "pva_location_views", "pva_location_splat", "pva_location_mesh",
+]);
+
 /** The machine's or the engine's own, in no history: caches, locks, the kept versions, the journal itself. */
 const OWN = new Set([".cache", ".cut", ".locks", ".making", ".revisions", "journal"]);
 const revisionOf = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
@@ -219,10 +230,11 @@ let network: FakeNetwork;
 const saved = { path: process.env.PATH, take: process.env.FAKE_TAKE };
 let runs = 0;
 
-async function run(name: string, params: Record<string, unknown>, origin: "human" | "agent" = "human", signal = new AbortController().signal, placed?: (path: string) => void) {
+interface Told { recovered: string[]; lost: { file: string; requestId?: string; address?: string }[] }
+async function run(name: string, params: Record<string, unknown>, origin: "human" | "agent" = "human", signal = new AbortController().signal, placed?: (path: string) => void, told?: Told) {
   network.next();
   const id = `run_${(runs += 1)}`;
-  const result = await tools.run(name, params, { signal, context: { origin, actor: origin === "human" ? "human" : "gateway", correlationId: id, ...(placed ? { placed } : {}) }, onUpdate: () => undefined });
+  const result = await tools.run(name, params, { signal, context: { origin, actor: origin === "human" ? "human" : "gateway", correlationId: id, ...(placed ? { placed } : {}), ...(told ? { recovered: (path: string) => { told.recovered.push(path); }, lost: (file: Told["lost"][number]) => { told.lost.push(file); } } : {}) }, onUpdate: () => undefined });
   return { id, result, said: result.content?.map((part) => String(part.text)).join("\n") ?? "" };
 }
 
@@ -239,6 +251,10 @@ async function undo(ref: Ref, dir: string, step: string): Promise<string> {
   }
   return id;
 }
+
+/** The lines of a run's money, on whichever ledger holds it: the unit's, or its film's. */
+const spentBy = (ref: Ref, dir: string, run: string): JournalEvent[] => [...new Set([dir, join(library, ref.channel)])]
+  .flatMap((at) => (existsSync(join(at, JOURNAL_RELATIVE_PATH)) ? journal(at) : [])).filter((event) => event.type === "spend-reserved" && event.correlationId === run);
 
 let units = 0;
 /** A unit of its own for each case: one library, since the tools are open on one. */
@@ -333,6 +349,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     expect(first.result.isError, first.said).toBe(false);
     held(name, dir, first.id, empty, first.said);
     expect(madeBy(dir, first.id).length).toBeGreaterThan(0);
+    expect(spentBy(ref, dir, first.id).length > 0, `${name}: whether it pays, and is in PAID`).toBe(PAID.has(name));
     const once = tree(dir);
 
     if (one.again !== null) {
@@ -511,7 +528,7 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
       held.letGo();
       const made = await making;
       expect(made.result.isError).toBe(true);
-      const at = /it is kept at (\S+\/1\.mp4)/.exec(made.said)?.[1];
+      const at = /c1\.mp4 is kept at (\S+\/1\.mp4)/.exec(made.said)?.[1];
       expect(at, made.said).toContain(join(dir, ".cache/recovered"));
       expect(readFileSync(at!, "utf-8")).toMatch(/made\.mp4/);
       expect(madeBy(dir, made.id)).toEqual([]);
@@ -655,5 +672,141 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     expect(frames).toHaveLength(3);
     expect(failed.said).toContain(`every frame was drawn and is kept in ${dirname(frames[0]!)}`);
     expect(failed.said).toMatch(/Unknown encoder/);
+  }, 60_000);
+
+  /** A paid case's unit, ready to be paid for. */
+  async function ready(name: string) {
+    const one = CASES[name]!;
+    const { ref, dir } = unitFor(one.on.at(-1)!);
+    one.seed?.(dir, library, ref);
+    for (const [step, params] of before[name] ?? []) await run(step, { ...named(step, ref), ...params });
+    return { ref, dir, params: { ...named(name, ref), ...one.params } };
+  }
+  /** Files whose names a program or a writer gives fail to be put there: `where` says of a path whether. */
+  function noRoom(where: (path: string) => boolean) {
+    const real = { link: fsp.link, rename: fsp.rename, writeFile: fsp.writeFile, copyFile: fsp.copyFile };
+    const full = (path: unknown) => { if (where(String(path))) throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC", syscall: "write" }); };
+    for (const call of ["link", "rename", "copyFile"] as const) (fsp as any)[call] = async (from: string, to: string, ...rest: unknown[]) => { full(to); return (real[call] as any)(from, to, ...rest); };
+    fsp.writeFile = (async (to: string, ...rest: unknown[]) => { full(to); return (real.writeFile as any)(to, ...rest); }) as typeof fsp.writeFile;
+    syncBuiltinESMExports();
+    return () => { Object.assign(fsp, real); syncBuiltinESMExports(); };
+  }
+  const paid = [...PAID];
+  /** Whether a provider has answered since: its money is settled then, and not before. */
+  function answeredIn(ref: Ref, dir: string) {
+    const settled = () => [...new Set([dir, join(library, ref.channel)])].flatMap((at) => (existsSync(join(at, JOURNAL_RELATIVE_PATH)) ? journal(at) : [])).filter((event) => event.type === "spend-settled").length;
+    const before = settled();
+    return () => settled() > before;
+  }
+
+  it.each(paid)("%s takes its staging before anything that costs: refused there, nothing is reserved, asked or left", async (name) => {
+    const { ref, dir, params } = await ready(name);
+    const outside = mkdtempSync(join(tmpdir(), "pva-paid-outside-"));
+    symlinkSync(outside, join(dir, ".making"));
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => { if (init?.method === "POST") asked.push(String(input)); return network.fetch(input, init); });
+    try {
+      const empty = tree(dir);
+      const refused = await run(name, params);
+      expect([refused.result.isError, refused.said]).toEqual([true, expect.stringMatching(/\.making is not a folder of its own/)]);
+      expect([asked, spentBy(ref, dir, refused.id)]).toEqual([[], []]);
+      expect([changed(empty, tree(dir)), readdirSync(outside)]).toEqual([[], []]);
+    } finally {
+      vi.stubGlobal("fetch", network.fetch);
+      rmSync(outside, { recursive: true });
+    }
+  }, 60_000);
+
+  it.each(paid)("%s: whatever the provider answered is kept when it cannot be put in place, and the answer says where", async (name) => {
+    const { ref, dir, params } = await ready(name);
+    const answered = answeredIn(ref, dir);
+    const back = noRoom((path) => path.startsWith(`${dir}/`) && !/\/(journal|\.[a-z]+)\//.test(path.slice(dir.length)) && answered());
+    const told: Told = { recovered: [], lost: [] };
+    let failed;
+    try { failed = await run(name, params, "human", undefined, undefined, told); } finally { back(); }
+    expect(failed.result.isError, failed.said).toBe(true);
+    expect(spentBy(ref, dir, failed.id).length).toBeGreaterThan(0);
+    const made = told.recovered.filter((path) => !path.endsWith(".json"));
+    expect(made.length, failed.said).toBeGreaterThan(0);
+    for (const path of told.recovered) expect([path, existsSync(join(library, path)), failed.said.includes(path)]).toEqual([path, true, true]);
+    expect([told.lost, /NOT kept/.test(failed.said)], failed.said).toEqual([[], false]);
+  }, 60_000);
+
+  it.each(paid)("%s: with no room anywhere, the answer says that it is NOT kept, and what the provider gave to fetch it again", async (name) => {
+    const { ref, dir, params } = await ready(name);
+    const answered = answeredIn(ref, dir);
+    const back = noRoom((path) => /\/(\.cache\/recovered|sergio-recovered-\d+)\//.test(path) || (path.startsWith(`${dir}/`) && !/\/(journal|\.[a-z]+)\//.test(path.slice(dir.length)) && answered()));
+    const told: Told = { recovered: [], lost: [] };
+    let failed;
+    try { failed = await run(name, params, "human", undefined, undefined, told); } finally { back(); }
+    expect(failed.result.isError, failed.said).toBe(true);
+    expect([told.recovered, / is kept at /.test(failed.said)], failed.said).toEqual([[], false]);
+    const media = told.lost.filter(({ file }) => !file.endsWith(".json"));
+    expect(media.length, failed.said).toBeGreaterThan(0);
+    for (const { file, requestId, address } of media) {
+      expect(failed.said).toContain(file);
+      if (address) expect(failed.said).toContain(`fetch it again from ${address}`);
+      else expect(failed.said).toMatch(requestId ? new RegExp(requestId) : /it is lost: its maker gave nothing to fetch it again with/);
+    }
+    expect(media.some(({ requestId, address }) => requestId ?? address), JSON.stringify(media)).toBeTruthy();
+  }, 60_000);
+
+  it("every door that spends is one of those held to this: a call to one from elsewhere is added here", () => {
+    const doors = /\b(paidCall|includedCall|withSpend|runRented)(<[^>]*>)?\(/;
+    const src = join(import.meta.dirname, "../src");
+    const callers = readdirSync(src).filter((file) => file.endsWith(".ts") && readFileSync(join(src, file), "utf-8").split("\n").some((line) => doors.test(line) && !/^\s*(\*|\/\/)/.test(line))).sort();
+    expect(callers).toEqual([
+      "avatar-tools.ts", "capability-tools.ts", "flux3-max-tools.ts", "integration-host.ts", "location-tools.ts", "model-tools.ts", "motion-tools.ts", "rig-tools.ts", // the cases above
+      "elevenlabs-speech.ts", // tests/elevenlabs-speech.test.ts; its alignment, of capability-tools.ts, tests/paid-work.test.ts
+      "blender-place.ts", "comfyui-rented.ts", "job-tools.ts", "rented-render.ts", "rented-service.ts", // by the door of a rented machine: tests/rented-render.test.ts, tests/qwen-rented.test.ts
+      "rented.ts", "spend.ts", // the doors themselves
+    ].sort());
+  });
+
+  it("a picture whose staging is taken away once it is paid for is kept all the same", async () => {
+    const { ref, dir } = unitFor("episode");
+    const outside = mkdtempSync(join(tmpdir(), "pva-paid-outside-"));
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+      if (String(input) !== PICTURE) return network.fetch(input, init);
+      renameSync(join(dir, ".making"), join(dir, "moved"));
+      symlinkSync(outside, join(dir, ".making"));
+      return new Response(readFileSync(join(media, "picture.png")));
+    });
+    try {
+      const failed = await run("pva_generate_image", { ...ref, sceneId: "s1", prompt: "a", outputWidth: 64, outputHeight: 64 });
+      expect(failed.result.isError).toBe(true);
+      const at = /made for image s1, is kept at (\S+)/.exec(failed.said)?.[1];
+      expect(at, failed.said).toBeTruthy();
+      expect(readFileSync(at!).equals(readFileSync(join(media, "picture.png")))).toBe(true);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally {
+      vi.stubGlobal("fetch", network.fetch);
+      rmSync(outside, { recursive: true });
+    }
+  }, 60_000);
+
+  it("of a batch, one that fails after it was paid for is kept and said beside those that were made", async () => {
+    const { ref, dir } = unitFor("episode");
+    const back = noRoom((path) => path.endsWith("/assets/images/s2.jpg"));
+    let some;
+    try { some = await run("pva_generate_images", { ...ref, images: [{ sceneId: "s1", prompt: "one" }, { sceneId: "s2", prompt: "two" }] }); } finally { back(); }
+    expect(some.result.isError, some.said).toBe(false);
+    expect(some.said).toMatch(/1\/2 images generated/);
+    expect(some.said).toMatch(/s2: ❌ Failed: .*s2\.jpg is kept at \S+\.jpg/);
+    expect(existsSync(join(dir, "assets/images/s1.jpg"))).toBe(true);
+  }, 60_000);
+
+  it("of a batch, one that was made and could not be fetched is said with its address, though the batch did not fail", async () => {
+    const { ref } = unitFor("episode");
+    let fetched = 0;
+    vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => (String(input) === PICTURE && ++fetched === 2 ? new Response("", { status: 503 }) : network.fetch(input, init)));
+    try {
+      const some = await run("pva_generate_images", { ...ref, images: [{ sceneId: "s1", prompt: "one" }, { sceneId: "s2", prompt: "two" }] });
+      expect(some.result.isError, some.said).toBe(false);
+      expect(some.said).toMatch(/s\d: ❌ Failed: .*is NOT kept, it was not fetched: fetch it again from/);
+      expect(some.said).toContain(PICTURE);
+    } finally {
+      vi.stubGlobal("fetch", network.fetch);
+    }
   }, 60_000);
 });

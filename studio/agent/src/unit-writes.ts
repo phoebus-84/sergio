@@ -19,8 +19,9 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import { describeRescued, placeOutputs, rescueOutputs, stagedFiles, withStaging, type ChangeBy, type Output, type PlacedOutput } from "@studio/contracts/src/unit-outputs.mjs";
+import { describeRescued, placeOutputs, rescueOutputs, stagedFiles, type ChangeBy, type Output, type PlacedOutput } from "@studio/contracts/src/unit-outputs.mjs";
 import { runBy } from "./run-context.js";
+import { withStaging } from "./paid-work.js";
 import { writePlace } from "./trust-guards.js";
 
 export { stagedFiles, withStaging, type Output };

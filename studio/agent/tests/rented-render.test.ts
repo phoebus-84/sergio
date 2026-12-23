@@ -14,7 +14,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { TunnelPool, type Exec, type SignalSource } from "@av/machines";
@@ -468,5 +468,16 @@ describe("the turn is taken before anything that costs", () => {
     }
     // Its turn come, it renders.
     expect((await ask(new AbortController().signal)).isError).toBeUndefined();
+  });
+
+  it("nor where one of the units cannot be worked in: no machine for any, nothing reserved", async () => {
+    for (const ep of ["ep-a", "ep-b"]) episode(ep);
+    mkdirSync(join(root, "outside"));
+    symlinkSync(join(root, "outside"), join(episodePath(root, CH, SER, "ep-b"), ".making"));
+    const refused = await batchTool({ channel: CH, series: SER, machine: "cloud-render" });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toMatch(/not a folder of its own/);
+    expect([runs().length, leases(), rendered]).toEqual([0, [], []]);
+    for (const ep of ["ep-a", "ep-b"]) expect((await ledger(ep)).rentedMachines).toEqual([]);
   });
 });

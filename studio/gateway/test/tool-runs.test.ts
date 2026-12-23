@@ -349,6 +349,12 @@ describe("what is kept", () => {
     }
   });
 
+  it("what a run lost is on its line, with what there is to fetch it again", async () => {
+    const done = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio", { loses: true })).body.id);
+    expect(lineOf(done.id, ...EP)[0]!.data).toMatchObject({ outcome: "failed", lost: [{ file: "c1.mp4", requestId: "req-1", address: "https://cdn.example/c1.mp4" }] });
+    expect(done.error).toMatch(/c1\.mp4 is NOT kept/);
+  });
+
   it("the line says how many files the run changed, and names those a run that failed leaves", async () => {
     const made = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio", { puts: 3 })).body.id);
     expect(lineOf(made.id, ...EP)[0]!.data).toMatchObject({ outcome: "completed", files: 3 });

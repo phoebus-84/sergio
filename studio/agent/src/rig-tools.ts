@@ -42,6 +42,7 @@ import {
   type EndpointProfile,
 } from "@av/fal-media";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { fetchOwed } from "./paid-work.js";
 import { resolveConfig } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { falCall, paidCall, providerCost, type PaidPrice } from "./spend.js";
@@ -359,11 +360,9 @@ export function registerRigTools(pi: ExtensionAPI): void {
         clearInterval(heartbeat);
       }
 
-      const fetchBytes = async (url: string, what: string): Promise<Buffer> => {
-        const fetched = await fetch(url, { signal });
-        if (!fetched.ok) throw new Error(`Failed to download ${what} (fal request ${result.providerRequestId}): HTTP ${fetched.status}`);
-        return Buffer.from(await fetched.arrayBuffer());
-      };
+      const fetchBytes = (url: string, what: string): Promise<Buffer> => fetchOwed(url, signal).catch((e: unknown) => {
+        throw new Error(`Failed to download ${what} (fal request ${result.providerRequestId}): ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+      });
       const rigOutput = result.outputs.find((o) => o.role === "rig");
       if (!rigOutput) throw new Error(`${terms.label} completed without a rigged model`);
       const rigBytes = await fetchBytes(rigOutput.url, "the rig");

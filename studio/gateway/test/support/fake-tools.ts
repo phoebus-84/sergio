@@ -5,6 +5,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { paidCall } from "@studio/agent/src/spend.ts";
+import { answeringFor, owe } from "@studio/agent/src/paid-work.ts";
 import { runBy, runContext } from "@studio/agent/src/run-context.ts";
 import { placeOutputs } from "@studio/contracts/src/unit-outputs.mjs";
 
@@ -41,8 +42,12 @@ export default function (pi: Api): void {
   // Fails, by throwing or by answering that it did.
   pi.registerTool({
     name: "pva_edit_audio", label: "Fake edit", description: "Fails.",
-    parameters: unitTool({ answers: { type: "boolean" }, puts: { type: "integer" }, breaks: { type: "boolean" }, under: { type: "string" } }),
-    async execute(_id: string, params: { under?: string; answers?: boolean; puts?: number; breaks?: boolean; channel: string; series: string; episode: string }) {
+    parameters: unitTool({ answers: { type: "boolean" }, puts: { type: "integer" }, breaks: { type: "boolean" }, under: { type: "string" }, loses: { type: "boolean" } }),
+    async execute(_id: string, params: { loses?: boolean; under?: string; answers?: boolean; puts?: number; breaks?: boolean; channel: string; series: string; episode: string }) {
+      if (params.loses) return answeringFor(async () => {
+        owe({ dir: join(library, params.channel, "series", params.series, "episodes", params.episode), what: "clip c1", requestId: "req-1", files: [{ name: "c1.mp4", address: "https://cdn.example/c1.mp4" }] });
+        throw new Error("the address did not answer");
+      });
       if (params.puts) {
         const by = runBy();
         await placeOutputs(join(library, params.channel, "series", params.series, "episodes", params.episode), Array.from({ length: params.puts }, (_, i) => ({ path: `${params.under ?? by.correlationId}/${i}.txt`, content: `${i}` })), by, { rescue: true });

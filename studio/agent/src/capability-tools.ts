@@ -14,6 +14,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { engineTarget, hostsConfigOf, probeEngine, remoteRenderer, sharedRenderer, type RemoteRenderResult, type SharedRenderResult } from "@av/render-worker";
 import { findMachine, LOCAL as LOCAL_MACHINE, place, type Machine, type Machines } from "@av/machines";
 import { basename, dirname, extname, join, relative as relativePath } from "node:path";
+import { answeringFor, fetchOwed, filesIn, madeFor, owe, type OwedFile } from "./paid-work.js";
 import { resolveConfig, DEFAULT_TTS_WORKER_URL } from "./config.js";
 import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js";
 import { inTurn } from "./in-turn.js";
@@ -186,7 +187,8 @@ async function generateImage(
   prompt: string,
   plan: Extract<ImagePlan, { provider: "fal" }>,
   spend: SpendCall,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  answered: (files: OwedFile[]) => void,
 ): Promise<{ data: Buffer; seed?: number }> {
   const apiKey = (await resolveConfig()).falKeyRef;
   if (!apiKey) throw new Error("FAL_KEY env var not set");
@@ -224,11 +226,13 @@ async function generateImage(
     throw signal?.aborted && !refused ? cancelled(e) : e;
   }
   if (!result.images?.[0]) throw new Error("fal.ai returned no images");
+  // Made from here: what breaks off the fetching of it leaves its address.
+  answered(filesIn({ url: result.images[0].url }, "picture"));
 
   try {
-    const imgRes = await fetch(result.images[0].url, signal ? { signal } : {});
-    if (!imgRes.ok) throw new Error(`Failed to download image: ${imgRes.status}`);
-    const data = Buffer.from(await imgRes.arrayBuffer());
+    const data = await fetchOwed(result.images[0].url, signal).catch((e: unknown) => {
+      throw new Error(`Failed to download image: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+    });
     const seed = result.seed ?? plan.seed;
     return { data, ...(seed !== undefined ? { seed } : {}) };
   } catch (e) {
@@ -768,7 +772,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             ...await paidCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation with fal") },
               { ...plan.call, purpose },
-              async (spend) => ({ value: await generateImage(params.prompt, plan, spend, signal) }),
+              async (spend) => ({ value: await generateImage(params.prompt, plan, spend, signal, (files) => owe({ dir: workspace.dir, what: purpose, files })) }),
             ),
             model, provider, extension: "jpg",
           }
@@ -776,7 +780,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             const draw = () => generateImageViaCodex(params.prompt, model, ctx.modelRegistry, referenceImages, signal);
             // The operator's plan covers it: on the episode's ledger at no
             // cost, held to no budget (spend.ts). A source has no ledger.
-            if (workspace.kind !== "episode") return draw();
+            if (workspace.kind !== "episode") return madeFor(workspace.dir, purpose, draw);
             return includedCall(
               { libraryRoot: LIBRARY_ROOT, ...episodeOf(workspace, "image generation") },
               { capability: plan.call.capability, provider, model, purpose },
@@ -962,7 +966,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       let done = 0;
       const settled = await Promise.allSettled(images.map(async (image) => {
         try {
-          return await generateOneImage("pva_generate_images", { ...workspace, ...image }, signal, ctx);
+          // Each fails on its own, and answers for what was made for it.
+          return await answeringFor(() => generateOneImage("pva_generate_images", { ...workspace, ...image }, signal, ctx));
         } finally {
           done += 1;
           onUpdate?.({
@@ -1108,9 +1113,9 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
         const output = result.outputs.find((candidate) => candidate.contentType.startsWith("video/")) ?? result.outputs[0];
         if (!output) throw new Error("MiniMax H3 completed without a video output");
-        const download = await fetch(output.url, { signal });
-        if (!download.ok) throw new Error(`Failed to download MiniMax H3 output: ${download.status}`);
-        const data = Buffer.from(await download.arrayBuffer());
+        const data = await fetchOwed(output.url, signal).catch((e: unknown) => {
+          throw new Error(`Failed to download MiniMax H3 output: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+        });
 
         await putInUnit(LIBRARY_ROOT, dir, [{ path: outputPath, content: data }, { path: provenancePath, content: JSON.stringify({
           version: 1,
@@ -1927,7 +1932,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
             hosts: hosts!, assembleOn: assembleOn ?? LOCAL_MACHINE, ...(params.estimateOnly ? { estimateOnly: true } : {}),
             ...(params.approvedUsd !== undefined ? { approvedUsd: params.approvedUsd } : {}),
             remote: { configFile: hostsFile, machines }, speedsFile,
-            turn: (_jobs, task) => inTurn(join(dir, "output", "current.json"), `the render of ${unitName(params)} on ${rented}`, task),
+            turn: (_jobs, task) => inTurn(join(dir, "output", "current.json"), `the render of ${unitName(params)} on ${rented}`, task, { signal }),
             ...(signal ? { signal } : {}), onLog: remote.onLog,
             onProgress(_ref, progress) {
               const line = bar(progress, Date.now());
