@@ -133,9 +133,9 @@ file's are left alone: a live writer may hold them. So these can still be left:
   (`EngineRecord` `locks`).
 - A library's root has a `.locks` folder, empty when nothing is being changed. The
   watcher says nothing of it.
-- `@studio/contracts` is 0.14.0, and it **breaks `UnitJournal` both ways**: 0.14.0's
-  schema rejects the answer of an engine at v0.8.0, which has no `undo`, and v0.8.0's
-  rejects 0.14.0's, which has one it does not know. A reader at v0.8.0 also counts every
+- `@studio/contracts` is 0.15.0, and it **breaks `UnitJournal` both ways**: its schema
+  rejects the answer of an engine at 0.14.0 or before (v0.8.0's), which has no `undo`,
+  and theirs rejects 0.15.0's, which has one they do not know. Their readers also count every
   line that says `fromNothing` as malformed. A client pinned to an older contracts
   version must move to the engine's own version, together with the engine.
 
