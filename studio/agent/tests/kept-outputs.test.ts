@@ -785,6 +785,51 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     }
   }, 60_000);
 
+  it("a signed address is said nowhere whole: not in the answer, the run's line, a spend's, a log or what is kept", async () => {
+    const SIGNED = "https://store.example/files/out.jpg?X-Amz-Expires=600&X-Amz-Signature=5ecre7#5ecre7";
+    const PLAIN = "https://store.example/files/out.jpg?v=5ecre7";
+    const logged: string[] = [];
+    const logs = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation((...words: unknown[]) => { logged.push(words.map((word) => (word instanceof Error ? `${word.stack}` : String(word))).join(" ")); }));
+    const picture = () => new Response(readFileSync(join(media, "picture.png")));
+    const temporary = process.env.TMPDIR;
+    process.env.TMPDIR = mkdtempSync(join(tmpdir(), "pva-signed-"));
+    try {
+      const cases: [string, (address: string) => Response, "" | "unit" | "everywhere", RegExp][] = [
+        [SIGNED, () => new Response("", { status: 403 }), "", /out\.jpg is NOT kept, it was not fetched: it cannot be fetched again: its address was a signed one, which is not kept/],
+        [SIGNED, (address) => { throw new TypeError(`Failed to parse URL from ${address}`); }, "", /Failed to parse URL from \(a signed address\)/],
+        [PLAIN, () => new Response("", { status: 403 }), "", /fetch it again from https:\/\/store\.example\/files\/out\.jpg \(what followed in its address is not kept\)/],
+        [SIGNED, picture, "everywhere", /is NOT kept .*it cannot be fetched again/],
+        [SIGNED, picture, "unit", /is kept at \S+recovered/],
+      ];
+      for (const [address, answer, full, says] of cases) {
+        const { ref, dir } = unitFor("episode");
+        vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+          if (String(input) === address) return answer(address);
+          if (init?.method !== "POST" || !String(input).startsWith("https://fal.run/")) return network.fetch(input, init);
+          return Response.json({ images: [{ url: address }] });
+        });
+        const answered = answeredIn(ref, dir);
+        const back = full ? noRoom((path) => (full === "everywhere" && /\/(\.cache\/recovered|sergio-recovered-\d+)\//.test(path)) || (path.startsWith(`${dir}/`) && !/\/(journal|\.[a-z]+)\//.test(path.slice(dir.length)) && answered())) : () => undefined;
+        const told: Told = { recovered: [], lost: [] };
+        let failed;
+        try { failed = await run("pva_generate_image", { ...ref, sceneId: "s1", prompt: "a", outputWidth: 64, outputHeight: 64 }, "human", undefined, undefined, told); } finally { back(); }
+        expect(failed.said).toMatch(says);
+        expect(JSON.stringify([failed.result, told, logged])).not.toContain("5ecre7");
+        expect(spentBy(ref, dir, failed.id)).toHaveLength(1);
+      }
+      // Nor on the disk, wherever the runs wrote: the journals, the kept files and their list.
+      for (const at of [library, process.env.TMPDIR]) {
+        const holding = readdirSync(at, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)).filter((path) => readFileSync(path).includes("5ecre7"));
+        expect(holding).toEqual([]);
+      }
+    } finally {
+      rmSync(process.env.TMPDIR, { recursive: true, force: true });
+      if (temporary === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = temporary;
+      for (const log of logs) log.mockRestore();
+      vi.stubGlobal("fetch", network.fetch);
+    }
+  }, 60_000);
+
   it("of a batch, one that fails after it was paid for is kept and said beside those that were made", async () => {
     const { ref, dir } = unitFor("episode");
     const back = noRoom((path) => path.endsWith("/assets/images/s2.jpg"));

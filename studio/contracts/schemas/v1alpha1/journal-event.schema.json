@@ -156,7 +156,7 @@
       "properties": {
         "file": { "type": "string", "minLength": 1, "description": "The path it was to have in the unit, or what it is." },
         "requestId": { "type": "string", "minLength": 1, "description": "The provider's id of the request that made it: what to ask for it again by." },
-        "address": { "type": "string", "minLength": 1, "description": "Where the provider has it, for as long as it keeps it." }
+        "address": { "type": "string", "minLength": 1, "description": "Where the provider has it, for as long as it keeps it: scheme, host and path, never a query or a fragment. Absent when the address was signed." }
       }
     },
     "JournalEvent": {

@@ -46,6 +46,7 @@ export default function (pi: Api): void {
     async execute(_id: string, params: { loses?: boolean; under?: string; answers?: boolean; puts?: number; breaks?: boolean; channel: string; series: string; episode: string }) {
       if (params.loses) return answeringFor(async () => {
         owe({ dir: join(library, params.channel, "series", params.series, "episodes", params.episode), what: "clip c1", requestId: "req-1", files: [{ name: "c1.mp4", address: "https://cdn.example/c1.mp4" }] });
+        owe({ dir: join(library, params.channel, "series", params.series, "episodes", params.episode), what: "clip c2", files: [{ name: "c2.mp4", address: "https://cdn.example/c2.mp4?Signature=5ecre7" }] });
         throw new Error("the address did not answer");
       });
       if (params.puts) {

@@ -491,7 +491,8 @@ no route lists or serves, or by a whole path in the system's temporary folder
 when no place of the library could hold it. What could be kept nowhere, or was
 never fetched, is in `data.lost`, each `{ file, requestId?, address? }`: the
 provider's id of the request and the file's address there, to fetch it again
-with. One that has neither is lost for good.
+with. The address is without its query, which may be what opens the file, and
+absent when it was signed. One that has neither is lost for good.
 
 `?correlationId=<id>` keeps one step's events, on a unit's journal and on a
 film's, with `limit`, `before` and `earlier` as without it (and with `type`, on a

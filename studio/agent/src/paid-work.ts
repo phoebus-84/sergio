@@ -146,14 +146,18 @@ export function filesIn(value: unknown, what: string, sent?: unknown): OwedFile[
   walk(value, 0);
   if (files.length === 0 && value !== undefined && value !== null) {
     const text = JSON.stringify(value, null, 2);
-    if (text && text.length > 2) files.push({ name: `${slug(what)}.answer.json`, content: Buffer.from(text) });
+    // Kept as it was given, but for what would open an address to whoever reads it.
+    if (text && text.length > 2) files.push({ name: `${slug(what)}.answer.json`, content: Buffer.from(saidWithout(text, new Set(text.match(/https?:\/\/[^\s"\\]+/g)))) });
   }
   return files;
 }
 
 /** Fetch a file a provider made and gave an address of: what comes is owed, as its address was. */
 export async function fetchOwed(address: string, signal?: AbortSignal): Promise<Buffer> {
-  const answer = await fetch(address, signal ? { signal } : {});
+  const answer = await fetch(address, signal ? { signal } : {}).catch((error: unknown) => {
+    errorWithout(error, [address]);
+    throw error;
+  });
   if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
   const bytes = Buffer.from(await answer.arrayBuffer());
   arrived(bytes, address);
@@ -174,18 +178,51 @@ export function arrived(bytes: Uint8Array, by: string | undefined, name?: string
   }
 }
 
-/** What there is to fetch it again with, in words. */
-const again = (requestId: string | undefined, address: string | undefined): string =>
-  address ? `fetch it again from ${address}${requestId ? ` (request ${requestId})` : ""}`
-    : requestId ? `ask the provider for it again by its request, ${requestId}`
-      : "it is lost: its maker gave nothing to fetch it again with";
+/** A parameter of an address that signs it, or opens it to whoever has it. */
+const SIGNS = /sig|token|expire|credential|secret|policy|auth|key|hmac|jwt|access/i;
 
 /**
- * The address to say: none when it is signed (a query) and the request says
- * as much, for the answer and the journal are kept, and a signature is not to
- * be, nor lasts.
+ * An address as it may be said, for an answer and the journal are kept: its
+ * scheme, host and path. What follows (a query, a fragment) and a name before
+ * the host can be what opens the file, and are never said: `cut` when there
+ * was any, `signed` when it does not answer without.
  */
-const sayable = (requestId: string | undefined, address: string | undefined): string | undefined => (requestId && address?.includes("?") ? undefined : address);
+function sayable(address: string | undefined): { address?: string; cut?: boolean; signed?: boolean } {
+  if (address === undefined) return {};
+  let url: URL;
+  try { url = new URL(address); } catch { return { cut: true, signed: true }; }
+  const cut = Boolean(url.search || url.hash || url.username || url.password);
+  if (!cut) return { address };
+  if (url.username || url.password || [...url.searchParams.keys()].some((name) => SIGNS.test(name))) return { cut, signed: true };
+  return { address: `${url.origin}${url.pathname}`, cut };
+}
+
+/** What there is to fetch it again with, in words. */
+function again(requestId: string | undefined, whole: string | undefined): string {
+  const { address, cut, signed } = sayable(whole);
+  if (address) return `fetch it again from ${address}${cut ? " (what followed in its address is not kept)" : ""}${requestId ? ` (request ${requestId})` : ""}`;
+  if (requestId) return `ask the provider for it again by its request, ${requestId}`;
+  return signed ? "it cannot be fetched again: its address was a signed one, which is not kept" : "it is lost: its maker gave nothing to fetch it again with";
+}
+
+/** A text that may name one of these addresses, with each as it may be said. */
+function saidWithout(text: string, addresses: Iterable<string | undefined>): string {
+  let said = text;
+  for (const whole of addresses) {
+    const { address, cut } = sayable(whole);
+    if (cut) said = said.replaceAll(whole!, address ?? "(a signed address)");
+  }
+  return said;
+}
+
+/** The same of an error, of its stack, which a log shows, and of what caused it. */
+function errorWithout(error: unknown, addresses: readonly (string | undefined)[], depth = 0): void {
+  if (!(error instanceof Error) || depth > 5) return;
+  const { message, stack } = error;
+  if (saidWithout(message, addresses) !== message) error.message = saidWithout(message, addresses);
+  if (stack && saidWithout(stack, addresses) !== stack) error.stack = saidWithout(stack, addresses);
+  errorWithout(error.cause, addresses, depth + 1);
+}
 
 /** Keep what is owed and is nowhere, and say of each what became of it; of what a writer could keep nowhere too. */
 async function settle(scope: Scope): Promise<string[]> {
@@ -193,9 +230,9 @@ async function settle(scope: Scope): Promise<string[]> {
   const run = runContext();
   const { lost: _lost, ...by } = runBy(); // said here, with what the provider gave
   const known = new Map<string, { requestId?: string | undefined; address?: string | undefined }>();
-  const say = (file: string, requestId: string | undefined, at: string | undefined, why: string) => {
-    const address = sayable(requestId, at);
-    said.push(`${file} is NOT kept${why}: ${again(requestId, address)}`);
+  const say = (file: string, requestId: string | undefined, whole: string | undefined, why: string) => {
+    const { address } = sayable(whole);
+    said.push(`${file} is NOT kept${why}: ${again(requestId, whole)}`);
     run?.lost?.({ file, ...(requestId ? { requestId } : {}), ...(address ? { address } : {}) });
   };
   for (const { dir, requestId, what, files } of scope.owed) {
@@ -211,7 +248,7 @@ async function settle(scope: Scope): Promise<string[]> {
         continue;
       }
       const revision = file.content ? revisionOf(Buffer.from(file.content.buffer, file.content.byteOffset, file.content.byteLength)) : await revisionOfFile(file.temporary!);
-      if (!known.get(revision)?.address) known.set(revision, { requestId: requestId ?? known.get(revision)?.requestId, address: sayable(requestId, file.address) });
+      if (!known.get(revision)?.address) known.set(revision, { requestId: requestId ?? known.get(revision)?.requestId, address: file.address });
       if (scope.safe.has(revision) || scope.lost.some((one) => one.revision === revision)) continue;
       scope.safe.add(revision); // once, however many hold it
       const [became] = await rescueOutputs(dir, [{ path: file.name, ...(file.content ? { content: file.content } : { temporary: file.temporary! }) }], by);
@@ -223,7 +260,8 @@ async function settle(scope: Scope): Promise<string[]> {
   for (const { path, revision } of scope.lost) {
     const from = revision === undefined ? undefined : known.get(revision);
     if (from || !path.endsWith(".json")) said.push(`${path}: ${again(from?.requestId, from?.address)}`);
-    run?.lost?.({ file: path, ...(from?.requestId ? { requestId: from.requestId } : {}), ...(from?.address ? { address: from.address } : {}) });
+    const { address } = sayable(from?.address);
+    run?.lost?.({ file: path, ...(from?.requestId ? { requestId: from.requestId } : {}), ...(address ? { address } : {}) });
   }
   return said;
 }
@@ -236,13 +274,18 @@ export const alsoSaying = (answer: Answer, text: string): Answer => ({ ...answer
 export async function answeringFor<T>(work: () => Promise<T>): Promise<T> {
   const parent = scopes.getStore() ?? null;
   const scope: Scope = { parent, owed: [], safe: new Set(), lost: [], desks: parent?.desks ?? new Map() };
+  // Whatever failed may have named an address whole.
+  const addresses = () => scope.owed.flatMap(({ files }) => files.map((file) => file.address));
   return scopes.run(scope, async () => {
     try {
-      const answer = await work();
+      let answer: T = await work();
       if (!(answer as Answer | undefined)?.isError) return answer;
+      const failed = answer as Answer;
+      if (failed.content) answer = { ...failed, content: failed.content.map((part) => (part.text === undefined ? part : { ...part, text: saidWithout(part.text, addresses()) })) } as T;
       const said = await settle(scope);
       return said.length > 0 ? alsoSaying(answer as Answer, `What was made for it: ${said.join("; ")}`) as T : answer;
     } catch (error) {
+      errorWithout(error, addresses());
       const said = await settle(scope);
       if (said.length > 0 && error instanceof Error) error.message += `. What was made for it: ${said.join("; ")}`;
       throw error;

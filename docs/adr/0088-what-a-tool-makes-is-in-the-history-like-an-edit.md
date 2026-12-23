@@ -72,8 +72,9 @@ id.**
   files of the unit: no listing, no watcher and no address shows them. The answer and the
   `tool-run` line say it file by file: kept, and where (`recovered`), or not kept (`lost`),
   then with what the provider gave to fetch it again, its request's id or its address, or
-  plainly lost when it gave neither. A signed address is not repeated when the request's id
-  says as much. `pva_kept_versions` says how much a unit keeps so and of when, for a person to
+  plainly lost when it gave neither. An address is said by its scheme, host and path: what follows can
+  be what opens the file, and an answer and a journal are kept. One that was signed is not
+  said at all, and without a request's id its file is said not to be there to fetch again. `pva_kept_versions` says how much a unit keeps so and of when, for a person to
   put back what is wanted and clear the rest; the temporary folder is the system's to clear.
 - **A refusal costs nothing, and one place answers for what is paid.** Whatever can spend goes
   through three doors, `paidCall`, `includedCall` and `runRented`, and each takes the run's
@@ -194,6 +195,11 @@ id.**
   a unit's `.cache` by hand clears it too.
 - A client that sent an `X-Correlation-Id` of its own making (`step-1`) is refused: it sends a
   UUID or a ULID, after a word and `_` or not.
+
+**Outside the promise "kept, or said to be lost":** what the job of `pva_run_job` itself
+makes, and a kit's job, as before this decision (a final step that fails keeps its staging).
+And the system's temporary folder, the last resort, is the system's to clear, and is not
+counted by `pva_kept_versions`.
 
 **Still outside this rule:**
 

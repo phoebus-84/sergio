@@ -60,6 +60,25 @@ it("a signed address is not said where the request is enough: an answer is kept 
   expect(said).not.toContain("secret");
 });
 
+it("an error names a signed address nowhere: not in its stack, nor in what caused it", async () => {
+  const address = "https://store.example/x.glb?sig=secret";
+  vi.stubGlobal("fetch", async () => { throw new TypeError(`cannot reach ${address}`, { cause: new Error(`refused: ${address}`) }); });
+  const error = await answeringFor(async () => {
+    await pay({ url: address });
+    await fetchOwed(address).catch((cause: unknown) => { throw new Error(`not downloaded from ${address}`, { cause }); });
+  }).then(() => undefined, (e: Error) => e);
+  const all: string[] = [];
+  for (let at = error; at; at = at.cause as Error | undefined) all.push(at.message, String(at.stack));
+  expect(all).toHaveLength(6);
+  expect(all.join("\n")).not.toContain("secret");
+});
+
+it("an answer of words is kept without what signs an address in it", async () => {
+  const said = await failure(async () => { await pay({ words: "ciao", audio: "https://store.example/a.wav?token=secret", page: "https://store.example/about" }); throw new Error("it broke"); });
+  const kept = readFileSync(/is kept at (\S+)/.exec(said)![1]!, "utf-8");
+  expect(JSON.parse(kept)).toEqual({ words: "ciao", audio: "(a signed address)", page: "https://store.example/about" });
+});
+
 it("a file the answer repeats from the request is not one it made", () => {
   const answer = { inputs: [{ url: "https://store.example/asset_1" }], mesh: { url: "https://store.example/asset_2" } };
   expect(filesIn(answer, "mesh", { images: ["asset_1"] }).map((file) => file.name)).toEqual(["asset_2"]);

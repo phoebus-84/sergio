@@ -88,7 +88,7 @@ export interface LostFile {
   file: string;
   /** The provider's id of the request that made it: what to ask for it again by. */
   requestId?: string;
-  /** Where the provider has it, for as long as it keeps it. */
+  /** Where the provider has it, for as long as it keeps it: scheme, host and path, never a query or a fragment. Absent when the address was signed. */
   address?: string;
 }
 

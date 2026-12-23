@@ -351,7 +351,9 @@ describe("what is kept", () => {
 
   it("what a run lost is on its line, with what there is to fetch it again", async () => {
     const done = await ended(EPISODE, (await run(EPISODE, "pva_edit_audio", { loses: true })).body.id);
-    expect(lineOf(done.id, ...EP)[0]!.data).toMatchObject({ outcome: "failed", lost: [{ file: "c1.mp4", requestId: "req-1", address: "https://cdn.example/c1.mp4" }] });
+    expect(lineOf(done.id, ...EP)[0]!.data).toMatchObject({ outcome: "failed", lost: [{ file: "c1.mp4", requestId: "req-1", address: "https://cdn.example/c1.mp4" }, { file: "c2.mp4" }] });
+    // An address that is signed is a secret for as long as it lasts, and the journal is kept.
+    expect(JSON.stringify([lineOf(done.id, ...EP), done])).not.toContain("5ecre7");
     expect(done.error).toMatch(/c1\.mp4 is NOT kept/);
   });
 
