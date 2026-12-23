@@ -14,6 +14,8 @@ import { guardUnitNames, guardUnitNamesWithin, namesUnit } from "@studio/contrac
 
 type Tool = { name: string; parameters?: unknown; execute: (...args: never[]) => unknown };
 
+const SHOT_FOR = "what a clip was shot for, in a person's words (`INT. KITCHEN / DAY`): kept in the footage's log, compared and shown, never joined";
+
 /**
  * The places of a tool's parameters where a word that names a unit elsewhere
  * is a document's own, handed on as data and never joined as a unit: each with
@@ -23,6 +25,8 @@ export const FREE: Readonly<Record<string, Readonly<Record<string, string>>>> = 
   pva_comfyui_run: { "$.inputs": "a workflow's inputs, by the names it gives them", "$.batch[].inputs": "a workflow's inputs, of each run" },
   pva_edit_audio: { "$.recipe": "the edit's own document" },
   pva_edit_cut: { "$.ops": "a cut: a clip's `source.project` is a file's path in the film" },
+  pva_footage: { "$.scene": SHOT_FOR, "$.annotate.scene": SHOT_FOR, "$.annotate.shot": SHOT_FOR },
+  pva_ingest_footage: { "$.scene": SHOT_FOR, "$.shot": SHOT_FOR },
   pva_register_take: { "$.settings": "what the take was made with, kept as given" },
   pva_retarget_clip: { "$.map": "names of bones" },
   pva_run_job: { "$.units[].params": "a job's own parameters, checked by its declaration" },

@@ -57,13 +57,15 @@ the tools that do not hold their unit's own path by the path guard, serve it.
 - What a client sees change: a unit's name that is empty, `.` or `..`, or holds
   a slash, a backslash or a NUL, or begins with `.` or `_`, is answered `400
   BAD_REQUEST` with `details.reason` `UNIT_NAME` by every route, where some
-  answered 404, 500, or a film's or a style's `bad-slug`. So is a name of a
-  scene or a shot that a clip of the footage is said to be for.
+  answered 404, 500, or a film's or a style's `bad-slug`.
 - Only a folder made by hand can have such a name, since the studio makes slugs.
   One that begins with `.` or `_` was never listed, but its address opened, and
   no longer does. One with a backslash in it is still listed by `GET
   /api/channels` (and by the lists below it), and none of its addresses opens:
   it is to be renamed.
+- What a clip of a film's footage was shot for, its `scene` and `shot`, stays free
+  text (`INT. KITCHEN / DAY`, `3/4`): the footage's log keeps it, and it is
+  compared and shown, never joined into a path.
 - A route or a tool that names a unit by a new word adds the word to the
   contracts' guard: that much is asked of its author.
 - Links out of the library stay two rules: the routes of a unit follow them,

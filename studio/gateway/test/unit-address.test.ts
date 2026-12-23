@@ -431,15 +431,37 @@ describe("an address that names no unit of the library", () => {
     expect((JSON.parse(style.body) as { error: string }).error).toBe("no-style-here");
   });
 
+  it.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("is not looked for in what a clip of the footage is said to be for: a person's text, kept and shown as given", async () => {
+    const json = (body: unknown) => ({ type: "application/json", body: JSON.stringify(body) });
+    const before = beside();
+    const FOOTAGE = "/api/films/tide/footage";
+    const film = () => readdirSync(join(library, "tide"), { recursive: true, encoding: "utf-8" }).filter((name) => !name.startsWith("footage")).sort();
+    const units = film();
+    let n = 0;
+    for (const [scene, shot] of [["INT. KITCHEN / DAY", "3/4"], ["../x", "../../../outside/note.md"]] as const) {
+      const shown = async (id: string) => (JSON.parse((await ask("agent", "GET", FOOTAGE)).body) as { id: string; scene?: string; shot?: string }[]).find((clip) => clip.id === id);
+      const picture = join(base, `sea-${n += 1}.png`);
+      execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=blue:s=3${n}x32`, "-frames:v", "1", picture]);
+      const made = await ask("operator", "POST", FOOTAGE, json({ files: [picture], scene, shot }));
+      expect(made.status, made.body).toBe(201);
+      const { id } = (JSON.parse(made.body) as { results: { clip: { id: string } }[] }).results[0]!.clip;
+      expect(await shown(id)).toMatchObject({ scene, shot });
+      expect((await ask("operator", "PATCH", `${FOOTAGE}/${id}`, json({ scene: shot, shot: scene }))).status).toBe(200);
+      expect(await shown(id)).toMatchObject({ scene: shot, shot: scene });
+    }
+    // Nothing is made of the text but the log: no unit in the film, nothing beside the library.
+    expect(film()).toEqual(units);
+    expect(beside()).toBe(before);
+  });
+
   it("has every place in a body said: a unit's name, or a document's own", () => {
     const [CHANNEL, SERIES, UNIT, FILM_UNIT] = ["/api/channels/:channel", "/api/channels/:channel/series/:series", "/api/channels/:channel/series/:series/episodes/:episode", "/api/films/:film/units/:scene/:shot"];
-    const LABEL = "the scene and the shot a clip was shot for: held; only stored, compared and shown";
     // What a route takes that declares no schema of its body: the places of the eight words in it, `{}` for none.
     // A route that is in neither list is added here, by whoever has read what its body holds.
     const SAID: Record<string, Record<string, string>> = {
       ...Object.fromEntries([CHANNEL, SERIES, UNIT].flatMap((level) => [`PUT ${level}/files`, `POST ${level}/files`, `DELETE ${level}/files`, `POST ${level}/move`, `POST ${level}/upload`, `POST ${level}/revisions/restore`, `POST ${level}/music/check`, `POST ${level}/music/render`, ...(level === UNIT ? [] : [`PUT ${level}/file/*`])].map((route) => [route, {}]))),
       "POST /api/channels": {}, [`POST ${CHANNEL}/series`]: {}, "POST /api/films": {}, "POST /api/films/:film/scenes": {}, "POST /api/films/:film/scenes/:scene/shots": {},
-      "POST /api/films/:film/footage": { "$.scene": LABEL, "$.shot": LABEL }, "PATCH /api/films/:film/footage/:clip": { "$.scene": LABEL, "$.shot": LABEL },
+      "POST /api/films/:film/footage": {}, "PATCH /api/films/:film/footage/:clip": {},
       [`PUT ${FILM_UNIT}/manifest`]: {}, [`PUT ${FILM_UNIT}/control`]: {}, [`PUT ${FILM_UNIT}/cut`]: {}, [`POST ${FILM_UNIT}/cut/assemble`]: {}, [`POST ${FILM_UNIT}/cut/frame`]: {}, [`POST ${FILM_UNIT}/cut/render`]: {}, [`POST ${FILM_UNIT}/cut/accept`]: {}, "DELETE /api/films/:film/render": {},
       "POST /api/styles": { "$.project": "the channel or the film a style is kept from: joined", "$.series": "its series or scene: joined" },
       "POST /api/style/:project/:series": {}, "PUT /api/style/:project/:series/params/:param": {}, "PUT /api/style/:project/:series/brief": {}, "POST /api/style/:project/:series/renew": {},

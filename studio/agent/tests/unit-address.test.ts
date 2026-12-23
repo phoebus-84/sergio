@@ -10,10 +10,12 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { UnitNameError } from "@studio/contracts/src/layout.mjs";
 import { createFilm, createScene, createShot } from "@studio/film";
+import { FREE } from "../src/unit-params.js";
 import { createToolHost, runHostedTool, type ToolHost } from "../mcp/host.js";
 import { openOperatorTools } from "../mcp/operator-tools.js";
 
@@ -140,9 +142,10 @@ afterAll(() => {
 
 const propertiesOf = (tool: { parameters: unknown }) => ((tool.parameters as { properties?: Record<string, unknown> }).properties ?? {});
 /** The parameters of a tool that name a unit, or a channel's source. */
-const unitParamsOf = (tool: { parameters: unknown }) => {
+const unitParamsOf = (tool: { name: string; parameters: unknown }) => {
   const properties = propertiesOf(tool);
-  return Object.keys(properties).filter((name) => Object.hasOwn(LEVEL, name) || (name === "source" && "episode" in properties));
+  // What is a person's text and no unit's name is exempted by name (FREE), and has a test of its own.
+  return Object.keys(properties).filter((name) => !Object.hasOwn(FREE[tool.name] ?? {}, `$.${name}`)).filter((name) => Object.hasOwn(LEVEL, name) || (name === "source" && "episode" in properties));
 };
 
 describe("a unit named to a tool", () => {
@@ -230,21 +233,48 @@ describe("a unit named to a tool", () => {
     }
   });
 
+  it.skipIf(spawnSync("ffmpeg", ["-version"]).status !== 0)("is not looked for in what a clip of the footage is said to be for: a person's text, kept, filtered by and shown as given", async () => {
+    const before = beside();
+    const film = () => readdirSync(join(library, "tide"), { recursive: true, encoding: "utf-8" }).filter((name) => !name.startsWith("footage") && !name.includes(".cache")).sort();
+    const units = film();
+    const run = async (name: string, params: object) => {
+      const result = await runHostedTool(host, name, { film: "tide", ...params });
+      expect(result.isError, `${name} ${JSON.stringify(params)}: ${JSON.stringify(result.content)}`).toBe(false);
+      return (result.content as unknown as { text: string }[]).map(({ text }) => text).join("\n");
+    };
+    const logged = () => (JSON.parse(readFileSync(join(library, "tide", "footage", "catalog.json"), "utf-8")) as { clips: { id: string; originalName: string; scene?: string; shot?: string }[] }).clips;
+    let n = 0;
+    for (const [scene, shot] of [["INT. KITCHEN / DAY", "3/4"], ["../x", "../../../outside/note.md"]] as const) {
+      const name = `sea-${n += 1}.png`;
+      execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=blue:s=3${n}x32`, "-frames:v", "1", join(base, name)]);
+      await run("pva_ingest_footage", { files: [join(base, name)], scene, shot });
+      const { id } = logged().find((clip) => clip.originalName === name)!;
+      expect(logged().find((clip) => clip.id === id)).toMatchObject({ scene, shot });
+      const found = await run("pva_footage", { scene });
+      expect(found).toContain(`for ${scene}/${shot}`);
+      expect(found.match(/sea-\d/g)!.every((clip) => name.startsWith(clip)), found).toBe(true);
+      await run("pva_footage", { annotate: { id, scene: shot, shot: scene } });
+      expect(logged().find((clip) => clip.id === id)).toMatchObject({ scene: shot, shot: scene });
+      expect(await run("pva_footage", { scene: shot })).toContain(`for ${shot}/${scene}`);
+    }
+    // Nothing is made of the text but the log: no unit in the film, nothing beside the library.
+    expect(film()).toEqual(units);
+    expect(beside()).toBe(before);
+  });
+
   it("has every place below the top of a tool's parameters said: a unit's name, or a document's own", async () => {
-    const { FREE } = await import("../src/unit-params.js");
     // The places the schemas name one of the words in, or leave open to any. A new one is said here or in FREE.
     const SAID: Record<string, string> = {
-      "pva_footage $.annotate.scene": "the scene a clip was shot for: held; only stored, compared and shown",
-      "pva_footage $.annotate.shot": "the shot a clip was shot for: held; only stored, compared and shown",
       "pva_estimate_cost $.params": "another tool's call: held as that tool's, with its free places",
     };
     const found = new Set<string>();
+    const atTop = new Set<string>();
     const walk = (tool: string, schema: unknown, at: string): void => {
       const node = (schema ?? {}) as Record<string, unknown>;
       const open = Object.keys(node).every((key) => key === "description") || (node.type === "object" && !node.properties);
       if (open) found.add(`${tool} ${at}`);
       for (const [name, inner] of Object.entries((node.properties ?? {}) as object)) {
-        if (Object.hasOwn(LEVEL, name) && at !== "$") found.add(`${tool} ${at}.${name}`);
+        if (Object.hasOwn(LEVEL, name)) (at === "$" ? atTop : found).add(`${tool} ${at}.${name}`);
         walk(tool, inner, `${at}.${name}`);
       }
       if (node.items) walk(tool, node.items, `${at}[]`);
@@ -255,7 +285,7 @@ describe("a unit named to a tool", () => {
     const isFree = (place: string) => [...free].some((said) => place === said || place.startsWith(`${said}.`) || place.startsWith(`${said}[`));
     expect([...found].filter((place) => !isFree(place)).sort()).toEqual(Object.keys(SAID).sort());
     // And no exemption outlives what it was for.
-    expect([...free].filter((said) => ![...found].some((place) => place === said || place.startsWith(`${said}[`)))).toEqual([]);
+    expect([...free].filter((said) => ![...found, ...atTop].some((place) => place === said || place.startsWith(`${said}[`)))).toEqual([]);
   });
 
   it("is refused in a run a person asks of the gateway's host", async () => {
