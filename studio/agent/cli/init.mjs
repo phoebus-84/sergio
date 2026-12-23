@@ -15,7 +15,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { codeDenials } from "./code-denials.mjs";
+import { codeDenials, recordDenials } from "./code-denials.mjs";
 import { engineRoot } from "./engine.mjs";
 
 /** Tools that only read: allowed without asking in a studio folder. */
@@ -153,10 +153,11 @@ const claudeCode = {
     const installed = run("claude", ["plugin", "install", "sergio@sergio", "--scope", "project"], studio);
     if (!installed.ok) return { failed: `claude plugin install: ${installed.out}` };
 
+    const library = realpathOr(join(studio, "library"));
     const settings = join(studio, ".claude", "settings.json");
     const merged = mergePermissions(settings, {
       allow: READ_ONLY_TOOLS.map((tool) => `mcp__plugin_sergio_pva__${tool}`),
-      deny: codeDenials(root, realpathOr(join(studio, "library"))),
+      deny: [...codeDenials(root, library), ...recordDenials(library)],
       // Skills read the checkout and run some commands there; its files stay denied to edits.
       directories: [root],
     });

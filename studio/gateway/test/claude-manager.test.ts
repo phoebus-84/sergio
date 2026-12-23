@@ -5,7 +5,7 @@
 // is under test is what the gateway sends the agent and what it publishes.
 
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -579,12 +579,13 @@ describe("what the agent runs with", () => {
     }
   });
 
-  it("denies the agent edits to Sergio's code, which no settings file does for it", () => {
+  it("denies the agent edits to Sergio's code and to research's records, which no settings file does for it", () => {
     // settingSources is empty, so the deny rules a studio folder's settings carry are not read here.
     const { manager } = make();
     const options = manager.sdkOptions(SLUG, "/tmp/state");
     const deny = (options.settings as { permissions: { deny: string[] } }).permissions.deny;
-    expect(deny).toEqual(["Edit(//repo/**)"]);
+    const library = existsSync("/lib") ? realpathSync("/lib") : "/lib";
+    expect(deny).toEqual(["Edit(//repo/**)", ...["references/*.reference.json", "research/sources/*.json", ".revisions/references/**"].map((record) => `Edit(/${library}/**/${record})`)]);
   });
 
   it("gives the agent and its pva server the gateway's address and token", () => {
