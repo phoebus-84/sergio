@@ -36,20 +36,23 @@ type Declared = ReturnType<typeof modelsIn>;
 
 const PIPELINE_FILE = "pipeline.yaml";
 
-/** The models a pipeline.yaml's text says, with every problem in them; a text that does not parse is one. */
-export function modelsDeclaredIn(raw: string, file: string): Declared {
-  // An empty or comment-only file says nothing (js-yaml 5 refuses an empty document).
-  if (!raw.split("\n").some((line) => line.trim() !== "" && !line.trim().startsWith("#"))) return { models: {}, problems: [] };
+/** A pipeline.yaml's text as parsed, or why it is none. An empty or comment-only file says nothing (js-yaml 5 refuses an empty document). */
+function parsed(raw: string, file: string): { doc?: Record<string, unknown>; problem?: string } {
+  if (!raw.split("\n").some((line) => line.trim() !== "" && !line.trim().startsWith("#"))) return {};
   let doc: unknown;
   try {
     doc = loadYaml(raw);
   } catch (e) {
-    return { models: {}, problems: [{ role: null, message: `${file} does not parse: ${e instanceof Error ? e.message : String(e)}` }] };
+    return { problem: `${file} does not parse: ${e instanceof Error ? e.message : String(e)}` };
   }
-  if (doc === null || doc === undefined) return { models: {}, problems: [] };
-  if (typeof doc !== "object" || Array.isArray(doc)) return { models: {}, problems: [{ role: null, message: `${file} is not a mapping` }] };
-  return modelsIn(doc);
+  if (doc === null || doc === undefined) return {};
+  return typeof doc !== "object" || Array.isArray(doc) ? { problem: `${file} is not a mapping` } : { doc: doc as Record<string, unknown> };
 }
+
+const modelsOf = ({ doc, problem }: ReturnType<typeof parsed>): Declared => (problem === undefined ? modelsIn(doc) : { models: {}, problems: [{ role: null, message: problem }] });
+
+/** The models a pipeline.yaml's text says, with every problem in them; a text that does not parse is one. */
+export const modelsDeclaredIn = (raw: string, file: string): Declared => modelsOf(parsed(raw, file));
 
 /** The folders of a unit and of what it belongs to, nearest first, each once: a film's own unit is the film. */
 export function unitFolders(libraryRoot: string, { channel, series, episode }: ModelUnit): string[] {
@@ -103,11 +106,18 @@ function manifests(folders: readonly string[]): Map<string, Manifest> {
 
 /**
  * What is said for a unit of the model for a kind of work, nearest first: the
- * unit's own files; when they say none, its pipeline's and those it extends. `builtin` is the
- * folder of the studio's own pipelines.
+ * unit's own files; when they say none, its pipeline's (`pipeline`, else the
+ * one the library declares for it) and those it extends. `builtin` is the
+ * folder of the studio's own pipelines. `older` reads what a series' or a
+ * channel's file says under a key from before `models`, when it says no model
+ * for this work there.
  */
-export function modelsSaidFor(libraryRoot: string, unit: ModelUnit, role: string, builtin?: string): SaidModel[] {
+export function modelsSaidFor(
+  libraryRoot: string, unit: ModelUnit, role: string,
+  { builtin, older, pipeline }: { builtin?: string; pipeline?: string; older?: (doc: Record<string, unknown>, file: string) => SaidModel | null } = {},
+): SaidModel[] {
   const said: SaidModel[] = [];
+  const own = unit.series !== undefined && unit.episode !== undefined && unit.episode !== SELF ? episodePath(libraryRoot, unit.channel, unit.series, unit.episode) : null;
   for (const dir of unitFolders(libraryRoot, unit)) {
     const absolute = path.join(dir, PIPELINE_FILE);
     const file = path.relative(libraryRoot, absolute).split(path.sep).join("/");
@@ -117,13 +127,16 @@ export function modelsSaidFor(libraryRoot: string, unit: ModelUnit, role: string
     } catch {
       continue;
     }
-    said.push(...saidIn(modelsDeclaredIn(raw, file), role, "unit", file));
+    const read = parsed(raw, file);
+    const here = saidIn(modelsOf(read), role, "unit", file);
+    const before = here.length === 0 && dir !== own && read.doc ? older?.(read.doc, file) : null;
+    said.push(...here, ...(before ? [before] : []));
   }
   // The unit's own goes before its pipeline's: the manifests are read only when it says none.
   if (said.length > 0) return said;
-  let name: string | undefined;
+  let name = pipeline;
   try {
-    name = unit.series !== undefined && unit.episode !== undefined ? pipelineOf(libraryRoot, { channel: unit.channel, series: unit.series, episode: unit.episode }) : undefined;
+    name ??= unit.series !== undefined && unit.episode !== undefined ? pipelineOf(libraryRoot, { channel: unit.channel, series: unit.series, episode: unit.episode }) : undefined;
   } catch { /* what it declares is no pipeline: said by whoever runs its stages, and by the unit's own files above */ }
   if (name !== undefined) {
     const all = manifests([...(builtin ? [path.resolve(builtin)] : []), ...libraryPipelineFolders(libraryRoot, { channel: unit.channel, series: unit.series ?? SELF })]);

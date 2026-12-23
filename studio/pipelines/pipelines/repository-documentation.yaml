@@ -1,6 +1,6 @@
 pipeline:
   id: repository-documentation
-  version: "1.0.0"
+  version: "1.1.0"
   description: "Analyze a pinned repository and produce a multi-episode Content Plan with documentation episodes"
   extends:
     pipeline: narrated-illustrated-video
@@ -51,6 +51,7 @@ pipeline:
       type: capability
       description: "Generate technical architecture diagram for the repository"
       capability: image.generate
+      asks: [still-from-prompt]
       inputs:
         - contract: repo-analysis.json
           version: "1.0.0"

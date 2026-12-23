@@ -1,0 +1,23 @@
+{
+  "still-from-prompt": "fal:fal-ai/flux/dev@v1",
+  "still-from-references": null,
+  "picture-edited": null,
+  "clip-from-prompt": null,
+  "clip-from-first-frame": null,
+  "clip-between-frames": null,
+  "picture-that-speaks": "fal:minimax/h3-max/lip-sync/image-to-video@v1",
+  "speech-from-text": "local:worker",
+  "speech-like-a-sample": null,
+  "speech-like-a-transcribed-sample": "local:worker",
+  "speech-in-a-described-voice": null,
+  "words-timed": "local:worker",
+  "voice-isolated": "comfyui:speech/clean",
+  "music-from-words": null,
+  "model-from-picture": "fal:tripo3d/h3.1/image-to-3d@v1",
+  "rig-for-a-model": "fal:hyper3d/rigging@v1",
+  "motion-from-words": "fal:fal-ai/hunyuan-motion@v1",
+  "place-posed": "atlas:images2PosedRGBD",
+  "place-as-splat": "atlas:posedImages2Splats.draft",
+  "place-as-mesh": "atlas:splats2Mesh",
+  "place-seen": "atlas:atlasGenerate.perView"
+}

@@ -4,7 +4,8 @@
 
 Proposed; accepted when the change that implements it is merged.
 The second layer of [ADR-0091](0091-a-model-is-a-profile.md), its first half: the
-role exists and is computed, and nothing chooses by it yet. Refines
+role exists and is computed. Which model does it is chosen by
+[ADR-0096](0096-a-model-is-resolved-by-its-role-and-the-choice-is-recorded.md). Refines
 [ADR-0015](0015-stages-request-capabilities-not-providers.md)'s capabilities.
 Supersedes nothing.
 

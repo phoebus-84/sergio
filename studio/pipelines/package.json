@@ -20,6 +20,8 @@
   },
   "exports": {
     "./package.json": "./package.json",
+    "./lint/model-names.json": "./lint/model-names.json",
+    "./model-defaults.json": "./model-defaults.json",
     "./pipelines/*": "./pipelines/*"
   }
 }
