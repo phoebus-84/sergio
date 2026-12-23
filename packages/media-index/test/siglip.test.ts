@@ -5,7 +5,7 @@
 // meaning install` leaves in the models' folder), the same tests run on it too.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MODEL_REPOSITORY, installModel, modelPins, type ModelPins } from "../src/install.js";
@@ -162,6 +162,72 @@ describe.each(RUNTIMES)("the model on this machine, on %s", (_, runtime) => {
     expect(measured.queries.map(({ text, best }) => [text, best[0]!.file, best.length])).toEqual([["rosso", "red.jpg", 2], ["blu", "blue.png", 2]]);
     expect(measured.perPictureMs).toBeGreaterThan(0);
     await embedder.release();
+  });
+});
+
+describe("in threads of its own", () => {
+  // As it is installed and run: the built package, and beside the model a runtime that is a module on disk.
+  // It loads and runs as ONNX Runtime does, without giving its thread back.
+  const RUNTIME = `
+    const hold = (ms) => { const until = Date.now() + ms; while (Date.now() < until); };
+    exports.Tensor = class { constructor(type, data, dims) { Object.assign(this, { data, dims }); } };
+    exports.InferenceSession = { create: async (file) => { hold(150); return {
+      inputNames: ["input_ids"], release: async () => {},
+      run: async (feeds) => { hold(150); const { data, dims } = Object.values(feeds)[0];
+        if (Number(data[0]) === 6) process.exit(3);
+        if (Number(data[0]) === 5) throw new Error("it broke");
+        return { pooler_output: { data: Float32Array.from({ length: dims[0] * 3 }, (_, k) => Number(data[Math.floor(k / 3) * dims[1]]) + 1) } }; },
+    }; } };`;
+  const threaded = async () => {
+    const dir = await tinyModel();
+    const { runtimeDir, siglipEmbedder: built } = await import("../dist/index.js");
+    const beside = runtimeDir(join(dir, ".."));
+    mkdirSync(join(beside, "node_modules", "onnxruntime-node"), { recursive: true });
+    writeFileSync(join(beside, "runtime.json"), "{}");
+    writeFileSync(join(beside, "node_modules", "onnxruntime-node", "index.js"), RUNTIME);
+    return { dir, beside, embedder: built({ dir }) };
+  };
+
+  it("leaves the caller's thread free while it loads and works", async () => {
+    const { embedder } = await threaded();
+    let last = performance.now(), longest = 0;
+    const beat = setInterval(() => { longest = Math.max(longest, performance.now() - last); last = performance.now(); }, 5);
+    const [texts, more] = await Promise.all([embedder.text(["rosso", "red"]), embedder.text(["verd"])]);
+    clearInterval(beat);
+    expect(texts.map((vector) => [...vector])).toEqual([[4, 4, 4], [5, 5, 5]]);
+    expect(more).toHaveLength(1);
+    // Some 450 ms of work, of which this thread was held for none.
+    expect(longest).toBeLessThan(140);
+    await embedder.release();
+    expect(await embedder.text(["rosso"])).toHaveLength(1);
+    await embedder.release();
+  });
+
+  it("passes a failure on, and is opened again after it dies", async () => {
+    const { embedder } = await threaded();
+    await expect(embedder.text(["verde"])).rejects.toThrow("it broke");
+    await expect(embedder.text(["blu"])).rejects.toMatchObject({ code: "runtime-missing", message: expect.stringContaining("stopped") });
+    expect(await embedder.text(["rosso"])).toHaveLength(1);
+    await embedder.release();
+  });
+
+  it("says that a runtime does not load, and does when it was mended", async () => {
+    const { beside, embedder } = await threaded();
+    const file = join(beside, "node_modules", "onnxruntime-node", "index.js");
+    writeFileSync(file, "throw new Error('no such library')");
+    await expect(embedder.text(["rosso"])).rejects.toMatchObject({ code: "runtime-missing", message: expect.stringContaining("no such library") });
+    writeFileSync(file, RUNTIME);
+    expect(await embedder.text(["rosso"])).toHaveLength(1);
+    await embedder.release();
+  });
+
+  it("does not keep a process that has nothing more to do", async () => {
+    const { dir } = await threaded();
+    const start = performance.now();
+    const out = execFileSync(process.execPath, ["--input-type=module", "-e",
+      `import { siglipEmbedder } from ${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)}; console.log((await siglipEmbedder({ dir: ${JSON.stringify(dir)} }).text(["rosso"])).length);`], { encoding: "utf-8", timeout: 20_000 });
+    expect(out.trim()).toBe("1");
+    expect(performance.now() - start).toBeLessThan(10_000);
   });
 });
 

@@ -5,16 +5,21 @@
 // (the weights, the tokenizer, model.json saying what they are) and nothing
 // else but the runtime beside it: no provider, no key, no network. The picture and the text halves are
 // loaded apart, each at its first use, and let go when they have been idle.
+//
+// ONNX Runtime loads and runs without giving the thread back, a second at a
+// time, so each half works in a thread of its own (siglip-thread.ts): a
+// server that embeds goes on answering.
 // ---------------------------------------------------------------------------
 
 import { execFile } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Embedder, EmbedOptions } from "./embedder.js";
 import { MediaIndexError, throwIfAborted } from "./errors.js";
-import { loadRuntime, runtimeDir, runtimeInstalled, type Ort, type OrtSession, type OrtTensor } from "./runtime.js";
+import { openHalf, type Half, type OpenHalf } from "./siglip-half.js";
+import { runtimeDir, runtimeInstalled, type Ort } from "./runtime.js";
+import { openInThread } from "./siglip-thread.js";
 
 export const MODEL_NAME = "siglip2-base-patch16-224";
 export const MODEL_FILE = "model.json";
@@ -58,7 +63,7 @@ export function installedModel(dir: string = modelDir()): InstalledModel | null 
 
 export interface SiglipOptions {
   dir?: string;
-  /** The runtime, for a caller that has one. Default: the one installed beside the model. */
+  /** The runtime, for a caller that has one: it is used in this thread. Default: the one installed beside the model, in threads of its own. */
   runtime?: () => Ort;
   ffmpegPath?: string;
   /** Pictures given to the model together. Default 4. */
@@ -89,8 +94,9 @@ function pixels(file: string, side: number, ffmpegPath: string, signal?: AbortSi
 }
 
 /** Something loaded at its first use, shared by those who ask meanwhile, and let go after a while of nobody using it. */
-class Kept<T> {
-  private loading: Promise<T> | null = null;
+class Kept<T extends { readonly gone?: boolean }> {
+  private loading: Promise<T> | undefined;
+  private value: T | undefined;
   private users = 0;
   private timer: NodeJS.Timeout | undefined;
 
@@ -100,13 +106,16 @@ class Kept<T> {
     clearTimeout(this.timer);
     this.users++;
     try {
+      // A thread that ended on its own is replaced.
+      if (this.value?.gone) this.loading = this.value = undefined;
       this.loading ??= this.load();
       const loading = this.loading;
       const value = await loading.catch((error: unknown) => {
         // A load that failed is tried again by the next.
-        if (this.loading === loading) this.loading = null;
+        if (this.loading === loading) this.loading = undefined;
         throw error;
       });
+      this.value = value;
       return await work(value);
     } finally {
       this.users--;
@@ -118,7 +127,7 @@ class Kept<T> {
     if (this.users > 0) return;
     clearTimeout(this.timer);
     const loaded = this.loading;
-    this.loading = null;
+    this.loading = this.value = undefined;
     if (loaded) await loaded.then(this.free, () => undefined);
   }
 }
@@ -137,27 +146,11 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
   const idleMs = options.idleMs ?? 5 * 60_000;
   const ffmpegPath = options.ffmpegPath ?? process.env.FFMPEG_PATH ?? "ffmpeg";
 
-  const session = async (half: "vision" | "text"): Promise<{ ort: Ort; session: OrtSession }> => {
-    const ort = (options.runtime ?? (() => loadRuntime(beside)))();
-    return { ort, session: await ort.InferenceSession.create(join(dir, model.files[half].name), { executionProviders: ["cpu"], logSeverityLevel: 3 }) };
-  };
-  const free = async ({ session: open }: { session: OrtSession }): Promise<void> => open.release();
-  const vision = new Kept(() => session("vision"), free, idleMs);
-  const text = new Kept(async () => {
-    const { Tokenizer } = await import("@huggingface/tokenizers");
-    const json = JSON.parse(await readFile(join(dir, model.files.tokenizer.name), "utf-8")) as object;
-    return { ...(await session("text")), tokenizer: new Tokenizer(json, {}) };
-  }, free, idleMs);
-
-  /** The one vector per row of a run, split. */
-  const rows = (results: Record<string, OrtTensor>, count: number): Float32Array[] => {
-    const pooled = results.pooler_output ?? results.image_embeds ?? results.text_embeds;
-    if (!pooled || pooled.data.length !== count * model.dimension) {
-      throw new MediaIndexError(`the model's file does not answer one vector of ${model.dimension} numbers each (it answers ${Object.keys(results).join(", ")})`, "bad-input");
-    }
-    const data = pooled.data as unknown as Float32Array;
-    return Array.from({ length: count }, (_, k) => data.slice(k * model.dimension, (k + 1) * model.dimension));
-  };
+  // Where a runtime was handed over, here; else each half in a thread of its own.
+  const half = (name: Half) => new Kept<OpenHalf>(
+    () => (options.runtime ? openHalf(name, dir, model, options.runtime()) : openInThread(name, dir, model, beside)), (open) => open.release(), idleMs);
+  const vision = half("vision");
+  const text = half("text");
 
   return {
     model: model.id,
@@ -165,23 +158,13 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
 
     async pictures(files: readonly string[], { signal }: EmbedOptions = {}) {
       if (files.length === 0) return [];
-      return vision.use(async ({ ort, session: open }) => {
+      return vision.use(async (open) => {
         const out: Float32Array[] = [];
-        const plane = model.side * model.side;
         for (let from = 0; from < files.length; from += batch) {
           throwIfAborted(signal);
-          const some = files.slice(from, from + batch);
-          const read = await Promise.all(some.map((file) => pixels(file, model.side, ffmpegPath, signal)));
-          const input = new Float32Array(some.length * plane * 3);
-          // From red, green, blue in turn to a plane of each, 0..255 to -1..1.
-          read.forEach((rgb, k) => {
-            for (let channel = 0; channel < 3; channel++) {
-              const start = (k * 3 + channel) * plane;
-              for (let i = 0; i < plane; i++) input[start + i] = rgb[i * 3 + channel]! / 127.5 - 1;
-            }
-          });
+          const some = await Promise.all(files.slice(from, from + batch).map((file) => pixels(file, model.side, ffmpegPath, signal)));
           throwIfAborted(signal);
-          out.push(...rows(await open.run({ pixel_values: new ort.Tensor("float32", input, [some.length, 3, model.side, model.side]) }), some.length));
+          out.push(...await open.run(some));
         }
         return out;
       });
@@ -189,21 +172,9 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
 
     async text(texts: readonly string[], { signal }: EmbedOptions = {}) {
       if (texts.length === 0) return [];
-      return text.use(async ({ ort, session: open, tokenizer }) => {
+      return text.use(async (open) => {
         throwIfAborted(signal);
-        const pad = tokenizer.token_to_id("<pad>") ?? 0;
-        const end = tokenizer.token_to_id("<eos>") ?? 1;
-        const input = new BigInt64Array(texts.length * model.tokens).fill(BigInt(pad));
-        texts.forEach((words, k) => {
-          // In lower case, closed by the end mark and padded to one length: as the model was trained.
-          const { ids } = tokenizer.encode(words.toLowerCase().replace(/\s+/g, " ").trim(), { add_special_tokens: false });
-          [...ids.slice(0, model.tokens - 1), end].forEach((id, i) => { input[k * model.tokens + i] = BigInt(id); });
-        });
-        const shape = [texts.length, model.tokens];
-        const feeds: Record<string, unknown> = { input_ids: new ort.Tensor("int64", input, shape) };
-        // The model reads its padding too: it was trained with no mask.
-        if (open.inputNames.includes("attention_mask")) feeds.attention_mask = new ort.Tensor("int64", new BigInt64Array(input.length).fill(1n), shape);
-        return rows(await open.run(feeds), texts.length);
+        return open.run([...texts]);
       });
     },
 
