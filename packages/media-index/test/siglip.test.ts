@@ -5,7 +5,7 @@
 // meaning install` leaves in the models' folder), the same tests run on it too.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MODEL_REPOSITORY, installModel, modelPins, type ModelPins } from "../src/install.js";
@@ -176,16 +176,22 @@ describe("in threads of its own", () => {
       run: async (feeds) => { hold(150); const { data, dims } = Object.values(feeds)[0];
         if (Number(data[0]) === 6) process.exit(3);
         if (Number(data[0]) === 5) throw new Error("it broke");
+        if (Number(data[0]) === 2) hold(4000);
         return { pooler_output: { data: Float32Array.from({ length: dims[0] * 3 }, (_, k) => Number(data[Math.floor(k / 3) * dims[1]]) + 1) } }; },
     }; } };`;
-  const threaded = async () => {
+  const threaded = async (options: { runMs?: number } = {}) => {
     const dir = await tinyModel();
     const { runtimeDir, siglipEmbedder: built } = await import("../dist/index.js");
     const beside = runtimeDir(join(dir, ".."));
     mkdirSync(join(beside, "node_modules", "onnxruntime-node"), { recursive: true });
-    writeFileSync(join(beside, "runtime.json"), "{}");
-    writeFileSync(join(beside, "node_modules", "onnxruntime-node", "index.js"), RUNTIME);
-    return { dir, beside, embedder: built({ dir }) };
+    const file = join(beside, "node_modules", "onnxruntime-node", "index.js");
+    /** The runtime with this code, whole: as it was installed. */
+    const put = (code: string): void => {
+      writeFileSync(file, code);
+      writeFileSync(join(beside, "runtime.json"), JSON.stringify({ files: { "node_modules/onnxruntime-node/index.js": sha256(Buffer.from(code)) } }));
+    };
+    put(RUNTIME);
+    return { dir, file, put, embedder: built({ dir, ...options }) };
   };
 
   it("leaves the caller's thread free while it loads and works", async () => {
@@ -206,17 +212,29 @@ describe("in threads of its own", () => {
   it("passes a failure on, and is opened again after it dies", async () => {
     const { embedder } = await threaded();
     await expect(embedder.text(["verde"])).rejects.toThrow("it broke");
-    await expect(embedder.text(["blu"])).rejects.toMatchObject({ code: "runtime-missing", message: expect.stringContaining("stopped") });
+    await expect(embedder.text(["blu"])).rejects.toMatchObject({ code: "runtime-failed", message: expect.stringContaining("stopped") });
     expect(await embedder.text(["rosso"])).toHaveLength(1);
     await embedder.release();
   });
 
-  it("says that a runtime does not load, and does when it was mended", async () => {
-    const { beside, embedder } = await threaded();
-    const file = join(beside, "node_modules", "onnxruntime-node", "index.js");
-    writeFileSync(file, "throw new Error('no such library')");
-    await expect(embedder.text(["rosso"])).rejects.toMatchObject({ code: "runtime-missing", message: expect.stringContaining("no such library") });
-    writeFileSync(file, RUNTIME);
+  it("tells a runtime that is damaged from one that is whole and does not load", async () => {
+    const { file, put, embedder } = await threaded();
+    writeFileSync(file, "throw new Error('cut short')");
+    await expect(embedder.text(["rosso"])).rejects.toMatchObject({ code: "runtime-missing", message: expect.stringContaining("cut short") });
+    put("throw new Error('no such library')");
+    await expect(embedder.text(["rosso"])).rejects.toMatchObject({ code: "runtime-failed", message: expect.stringContaining("no such library") });
+    put(RUNTIME);
+    expect(await embedder.text(["rosso"])).toHaveLength(1);
+    await embedder.release();
+  });
+
+  it("ends a thread that hangs, says so to all who wait, and opens another", async () => {
+    const { embedder } = await threaded({ runMs: 700 });
+    expect(await embedder.text(["rosso"])).toHaveLength(1);
+    const start = performance.now();
+    const waiting = await Promise.allSettled([embedder.text(["xyz"]), embedder.text(["rosso"])]);
+    expect(performance.now() - start).toBeLessThan(2500);
+    for (const one of waiting) expect(one).toMatchObject({ status: "rejected", reason: { code: "runtime-failed", message: expect.stringContaining("did not answer within 0.7 s") } });
     expect(await embedder.text(["rosso"])).toHaveLength(1);
     await embedder.release();
   });
@@ -228,6 +246,38 @@ describe("in threads of its own", () => {
       `import { siglipEmbedder } from ${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)}; console.log((await siglipEmbedder({ dir: ${JSON.stringify(dir)} }).text(["rosso"])).length);`], { encoding: "utf-8", timeout: 20_000 });
     expect(out.trim()).toBe("1");
     expect(performance.now() - start).toBeLessThan(10_000);
+  });
+});
+
+/**
+ * What a stand-in in JavaScript cannot show: a native module that is loaded,
+ * let go with its thread, and loaded again. On the real runtime only, with
+ * the tiny weights of this file.
+ */
+describe.skipIf(!installed)(`on the real runtime, in threads${installed ? "" : " (skipped: SERGIO_ONNXRUNTIME names no installed runtime)"}`, () => {
+  // Each in a process of its own: a module held by another test would hide what is tested.
+  const alone = async (code: string): Promise<string[]> => {
+    const dir = await tinyModel();
+    const { runtimeDir } = await import("../dist/index.js");
+    symlinkSync(installed!, runtimeDir(join(dir, "..")));
+    const out = execFileSync(process.execPath, ["--input-type=module", "-e", `
+      import { siglipEmbedder } from ${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)};
+      const open = (options) => siglipEmbedder({ dir: ${JSON.stringify(dir)}, ...options });
+      const find = (embedder, texts = ["rosso"]) => embedder.text(texts).then((v) => console.log(v.length === 1 ? [...v[0]].join() : v.length), (e) => console.log(e.code + ": " + e.message));
+      const later = (ms) => new Promise((on) => setTimeout(on, ms));
+      ${code}`], { encoding: "utf-8", timeout: 60_000 });
+    return out.trim().split("\n");
+  };
+
+  it("finds again after its thread ended for being idle, as often as that happens", async () => {
+    expect(await alone(`const e = open({ idleMs: 30 }); for (let k = 0; k < 4; k++) { await find(e); await later(300); }`)).toEqual(Array(4).fill("2,-2,-2"));
+  });
+
+  it("finds again after its thread was killed in the middle of a run", async () => {
+    const [killed, ...after] = await alone(`const e = open({ runMs: 400 });
+      await find(e, Array(400_000).fill("verdeverdeverde")); await find(e); await e.release(); await find(e); await e.release();`);
+    expect(killed).toMatch(/^runtime-failed: .*did not answer within 0\.4 s/);
+    expect(after).toEqual(["2,-2,-2", "2,-2,-2"]);
   });
 });
 

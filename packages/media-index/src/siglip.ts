@@ -70,6 +70,8 @@ export interface SiglipOptions {
   batch?: number;
   /** Let the weights go after this long without use. Default five minutes. */
   idleMs?: number;
+  /** End a thread of the model that has not answered for this long. Default two minutes. */
+  runMs?: number;
 }
 
 export interface SiglipEmbedder extends Embedder {
@@ -148,7 +150,7 @@ export function siglipEmbedder(options: SiglipOptions = {}): SiglipEmbedder {
 
   // Where a runtime was handed over, here; else each half in a thread of its own.
   const half = (name: Half) => new Kept<OpenHalf>(
-    () => (options.runtime ? openHalf(name, dir, model, options.runtime()) : openInThread(name, dir, model, beside)), (open) => open.release(), idleMs);
+    () => (options.runtime ? openHalf(name, dir, model, options.runtime()) : openInThread(name, dir, model, beside, options.runMs ?? 2 * 60_000)), (open) => open.release(), idleMs);
   const vision = half("vision");
   const text = half("text");
 

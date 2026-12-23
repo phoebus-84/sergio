@@ -107,8 +107,13 @@ describe("the runtime", () => {
     await expect(installRuntime(dir, { signal: AbortSignal.abort(), pins: pinsOf(node), fetch: registry(node) })).rejects.toMatchObject({ code: "cancelled" });
   });
 
-  it("says what is wrong when it does not load", () => {
+  it("says what is wrong when it does not load, and whether installing it again can help", async () => {
     expect(() => loadRuntime(join(scratch(), "none"))).toThrow(expect.objectContaining({ code: "runtime-missing", message: expect.stringContaining("does not load on this machine") }));
+    // Whole, as the registry gave it, and it does not load: its other package is not there.
+    const node = NODE();
+    const dir = join(scratch(), "runtime");
+    await installRuntime(dir, { pins: { packages: [pinsOf(node).packages[0]!] }, fetch: registry(node) });
+    expect(() => loadRuntime(dir)).toThrow(expect.objectContaining({ code: "runtime-failed" }));
   });
 
   it("is pinned, and is no dependency: who never uses the model does not carry it", () => {

@@ -11,8 +11,10 @@ export type MediaIndexErrorCode =
   | "not-indexed"
   /** The model's weights are not installed on this machine. */
   | "model-missing"
-  /** ONNX Runtime does not load on this machine. */
+  /** What is needed to run the model is not on this machine, or was damaged: installing it is what helps. */
   | "runtime-missing"
+  /** The model is installed whole and did not load, stopped or hung: installing it again does not help. */
+  | "runtime-failed"
   | "unreadable-picture"
   | "install-failed"
   | "cancelled";

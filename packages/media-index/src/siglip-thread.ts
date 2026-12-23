@@ -3,7 +3,7 @@
 
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { MediaIndexError, type MediaIndexErrorCode } from "./errors.js";
-import { loadRuntime } from "./runtime.js";
+import { holdRuntime, loadRuntime } from "./runtime.js";
 import { openHalf, type Half, type OpenHalf } from "./siglip-half.js";
 import type { InstalledModel } from "./siglip.js";
 
@@ -13,7 +13,9 @@ type Answer = { id: number; vectors: Float32Array[] } | { id: number; error: { m
 /** The first answer, of the opening itself. */
 const OPENED = 0;
 
-export async function openInThread(half: Half, dir: string, model: InstalledModel, runtime: string): Promise<OpenHalf> {
+export async function openInThread(half: Half, dir: string, model: InstalledModel, runtime: string, runMs: number): Promise<OpenHalf> {
+  // Here first: the thread's own copy goes with it, and the next thread could not load it (holdRuntime).
+  holdRuntime(runtime);
   // None of this process's own flags (a loader, an --input-type): it runs one built file.
   const worker = new Worker(new URL("./siglip-thread.js", import.meta.url), { execArgv: [], workerData: { mediaIndexHalf: half, dir, model, runtime } satisfies Given });
   const waiting = new Map<number, { done: (vectors: Float32Array[]) => void; fail: (error: Error) => void }>();
@@ -21,32 +23,46 @@ export async function openInThread(half: Half, dir: string, model: InstalledMode
   let gone = false;
   const ended = (why: string): void => {
     gone = true;
-    for (const { fail } of waiting.values()) fail(new MediaIndexError(`the picture and text model stopped: ${why}`, "runtime-missing"));
+    for (const { fail } of waiting.values()) fail(new MediaIndexError(`the picture and text model stopped: ${why}`, "runtime-failed"));
     waiting.clear();
+    clearTimeout(clock);
+  };
+  /** Since the last answer, while one is awaited. A thread in the middle of a run cannot say that it is alive. */
+  let clock: NodeJS.Timeout | undefined;
+  const watch = (): void => {
+    clearTimeout(clock);
+    if (gone || waiting.size === 0) return;
+    clock = setTimeout(() => {
+      ended(`it did not answer within ${runMs / 1000} s, and was ended`);
+      // Not waited for: a thread that hangs in native code ends when that gives it back, or with the process.
+      void worker.terminate();
+    }, runMs);
   };
   /** The process stays for an answer that is awaited, and never for an idle thread. */
   const answer = (id: number): Promise<Float32Array[]> => new Promise<Float32Array[]>((done, fail) => {
     worker.ref();
     waiting.set(id, { done, fail });
+    if (waiting.size === 1) watch();
   }).finally(() => { if (waiting.size === 0) worker.unref(); });
   worker.on("message", (said: Answer) => {
     const asked = waiting.get(said.id);
     waiting.delete(said.id);
+    watch();
     if ("error" in said) asked?.fail(said.error.code ? new MediaIndexError(said.error.message, said.error.code) : new Error(said.error.message));
     else asked?.done(said.vectors);
   });
   worker.on("error", (error) => ended(error instanceof Error ? error.message : String(error)));
-  worker.on("exit", (code) => ended(`its thread ended (${code})`));
+  worker.on("exit", (code) => { if (!gone) ended(`its thread ended (${code})`); });
   try {
     await answer(OPENED);
   } catch (error) {
-    await worker.terminate();
+    void worker.terminate();
     throw error;
   }
   return {
     get gone() { return gone; },
     run(given) {
-      if (gone) return Promise.reject(new MediaIndexError("the picture and text model stopped: ask again", "runtime-missing"));
+      if (gone) return Promise.reject(new MediaIndexError("the picture and text model stopped: ask again", "runtime-failed"));
       const id = ++last;
       const vectors = answer(id);
       worker.postMessage({ id, given });
@@ -54,10 +70,16 @@ export async function openInThread(half: Half, dir: string, model: InstalledMode
     },
     async release() {
       if (gone) return;
-      const exited = new Promise((on) => worker.once("exit", on));
+      let late: NodeJS.Timeout | undefined;
+      const exited = new Promise<void>((on) => {
+        worker.once("exit", () => on());
+        late = setTimeout(() => { void worker.terminate(); on(); }, runMs);
+      });
       worker.ref();
       worker.postMessage({ id: null });
       await exited;
+      clearTimeout(late);
+      gone = true;
     },
   };
 }

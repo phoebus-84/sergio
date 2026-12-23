@@ -126,8 +126,8 @@ export interface MediaIndexRefreshed {
 }
 
 export interface MeaningRefusal {
-  /** `model-missing`: the model is not installed on this machine, `message` says how. `not-indexed`: the project has no index, or not that file. `other-model`, `damaged`: the index has to be made again. `cancelled`: what an index refresh had done is kept. */
-  code: "model-missing" | "runtime-missing" | "not-indexed" | "other-model" | "damaged" | "busy" | "cancelled" | "bad-input" | "failed";
+  /** `model-missing`: the model is not installed on this machine, `message` says how. `runtime-missing`: what runs it was damaged or is not there, and installing it again mends it. `runtime-failed`: it is whole and did not load, stopped or hung; installing it again does not help. `not-indexed`: the project has no index, or not that file. `other-model`, `damaged`: the index has to be made again. `cancelled`: what an index refresh had done is kept. */
+  code: "model-missing" | "runtime-missing" | "runtime-failed" | "not-indexed" | "other-model" | "damaged" | "busy" | "cancelled" | "bad-input" | "failed";
   /** A sentence for the person. */
   message: string;
 }

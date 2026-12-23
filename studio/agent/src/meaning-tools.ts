@@ -73,6 +73,7 @@ function refusalOf(error: unknown): MeaningRefusal {
     case "other-model": case "damaged": return { code: error.code, message: `${message}. pva_index_media_meaning does it` };
     case "cancelled": return { code: error.code, message: "Stopped. What was indexed is kept: run it again to go on from there" };
     case "runtime-missing": return { code: error.code, message: `${message}. If its files were damaged, \`sergio meaning install\` fetches them again` };
+    case "runtime-failed": return { code: error.code, message: `${message}. Try again; if it says the same, start Sergio (and its gateway) again. The search by words works without it: pva_footage and pva_search_local_media` };
     case "unreadable-picture": case "install-failed": case "in-the-way": return { code: "failed", message };
     default: return { code: error.code, message };
   }
