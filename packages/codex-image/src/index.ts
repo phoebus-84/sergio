@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 export { CodexImageClient, mimeTypeFor } from "./client.js";
+export { DEFAULT_ROUTING_MODEL, modelProfiles } from "./model-profiles.js";
 export { CodexImageError, type CodexImageErrorCode } from "./errors.js";
 export {
   CODEX_RESPONSES_URL,
