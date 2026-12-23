@@ -387,6 +387,30 @@ describe("what a decision is about (#215)", () => {
     expect(JSON.parse(fetchJSON.mock.calls[0]![1].body)).toEqual({ note: "too dark", reviewOf: `2:${"b".repeat(64)}` });
   });
 
+  it("reads it from the takes for a stage whose status has none, so that it can be decided on (ADR-0099)", async () => {
+    // A stage completed before its files' digests were recorded: the gateway requires the reviewOf, and only the takes give it.
+    const reviewOf = `1:${"e".repeat(64)}`;
+    fetchJSON
+      .mockResolvedValueOnce(statusOf("awaiting_review"))
+      .mockResolvedValueOnce({ ok: true, stages: [{ stageId: "script", reviewOf }] });
+    await production.load(REF);
+    expect(fetchJSON.mock.calls.map(([url]) => String(url).split("/").at(-1))).toEqual(["status", "takes"]);
+    expect(production.stages[0]!.reviewOf).toBe(reviewOf);
+    // One that has it, or waits for nobody, asks nothing more.
+    for (const status of [statusOf("awaiting_review", { reviewOf }), statusOf("completed")]) {
+      fetchJSON.mockReset();
+      fetchJSON.mockResolvedValueOnce(status);
+      await production.load(REF);
+      expect(fetchJSON).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("shows the stages all the same when the takes cannot be read", async () => {
+    fetchJSON.mockResolvedValueOnce(statusOf("awaiting_review")).mockRejectedValueOnce(new Error("no"));
+    await production.load(REF);
+    expect([production.stages[0]!.state, production.stages[0]!.reviewOf, production.error]).toEqual(["awaiting_review", undefined, null]);
+  });
+
   it("shows the stage again as it is now when it changed since it was shown", async () => {
     const { GatewayClientError } = await import("$contracts/client");
     production.ref = REF;

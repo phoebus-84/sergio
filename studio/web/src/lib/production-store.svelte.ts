@@ -290,12 +290,32 @@ class ProductionStore {
           typeof p === "string" ? p : ((p as { label?: string }).label ?? ""),
         ),
       }));
+      await this.#fillReviewOf();
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
       this.stages = [];
     } finally {
       this.loading = false;
     }
+  }
+
+  /**
+   * What a decision is about, for a stage that waits for one and whose status
+   * does not say it: one completed before its files' digests were recorded.
+   * The takes' listing hashes them and does. The gateway takes no decision of
+   * the operator's without it (ADR-0099), so it is read when the stage is
+   * shown, not when the button is pressed. Without the takes the stage is
+   * shown all the same, and the gateway says what a decision lacks.
+   */
+  async #fillReviewOf(): Promise<void> {
+    if (this.source !== "journal" || !this.stages.some((s) => s.state === "awaiting_review" && !s.reviewOf)) return;
+    try {
+      const takes = await getGatewayClient().fetchJSON<{ ok: boolean; stages?: { stageId: string; reviewOf?: string }[] }>(`${this.#base()}/takes`);
+      this.stages = this.stages.map((s) => {
+        const reviewOf = s.state === "awaiting_review" && !s.reviewOf ? takes?.stages?.find((take) => take.stageId === s.stageId)?.reviewOf : undefined;
+        return reviewOf ? { ...s, reviewOf } : s;
+      });
+    } catch { /* the status is shown as it was read */ }
   }
 
   async #act(stageId: string | null, path: string, body: unknown = {}): Promise<void> {

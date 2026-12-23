@@ -332,3 +332,25 @@ describe("POST /stages/:stage/reject", () => {
     expect(await journal(dir)).toEqual(before);
   });
 });
+
+describe("a stage completed before its files' digests were recorded", () => {
+  it("has no reviewOf in its status, is refused a decision that names nothing, and is approved with the takes' (ADR-0099)", async () => {
+    const { app, dir } = await appWithEpisode();
+    await seedUpTo(dir, "brief");
+    await seedCompleted(dir, "script", ["artifacts/script.md"]);
+    await writeFile(join(dir, "artifacts", "script.md"), "# A script\n");
+    const operator = { "x-test-principal": "operator" };
+    const stages = async (path: string) => {
+      const body = (await app.inject({ url: `${BASE}/${path}`, headers: operator })).json();
+      return (body.data?.stages ?? body.stages) as { stageId: string; reviewOf?: string }[];
+    };
+    const decide = (payload: object) => app.inject({ method: "POST", url: `${BASE}/stages/script/approve`, headers: operator, payload });
+    const old = (path: string) => stages(path).then((all) => all.find(({ stageId }) => stageId === "script")!);
+    expect((await old("status")).reviewOf).toBeUndefined();
+    const { reviewOf } = await old("takes");
+    expect(reviewOf).toMatch(/^1:[0-9a-f]{64}$/);
+    expect((await decide({})).statusCode).toBe(400);
+    expect((await decide({ reviewOf })).json().outcome.status).toBe("approved");
+    await app.close();
+  });
+});

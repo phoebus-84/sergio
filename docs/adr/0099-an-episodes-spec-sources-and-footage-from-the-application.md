@@ -157,7 +157,16 @@ alike. The body that brings files into an episode is held to
   the request is written; it was stored as given.
 - `POST …/stages/:stage/approve` and `…/reject`, asked with the operator's key, need
   `reviewOf`: `400 VALIDATION` without it. The status gives it (`reviewOf`, or
-  `review.reviewOf` on a stage that follows its files), and `GET …/takes`.
+  `review.reviewOf` on a stage that follows its files), and `GET …/takes`. Every stage, a
+  film's, a scene's and a shot's among them. By client:
+  - the web app sent the status' already. For a stage completed before the digests of its
+    files were recorded the status has none, and it could no longer have been decided on
+    there: the page now reads it from the takes when it shows the stage;
+  - `vpr approve` and `vpr reject` do not go through the routes, and are as they were;
+  - the agent asks for a review (`pva_request_approval`) and names nothing, as before; so
+    does any call with the gateway's token;
+  - a client of one's own that approves or rejects with the operator's key sends it, or is
+    refused.
 - `…/reject` with a note of spaces alone is `400`.
 
 ## Consequences
