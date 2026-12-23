@@ -6,7 +6,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -35,6 +36,14 @@ async function library(t) {
   /** Everything of the library that is no content: what a change must not leave. */
   const left = async () => (await readdir(root, { recursive: true })).filter((name) => /\.sergio-(write|removing|removed)$|\.lock/.test(path.basename(name)) && name !== ".locks");
   return { root, dir, text, lines, kept, left, history: { root, unit: UNIT, origin: "agent" } };
+}
+
+/** Whether a process is stopped, as the system says: `T`. */
+function stopped({ pid, exitCode }) {
+  if (exitCode !== null) throw new Error("the other process ended before it was stopped");
+  if (process.platform !== "linux") return spawnSync("ps", ["-o", "state=", "-p", String(pid)], { encoding: "utf-8" }).stdout.trim().startsWith("T");
+  // The state is the first word after the name, which is in brackets and may hold any.
+  return /\) (\S)[^)]*$/.exec(readFileSync(`/proc/${pid}/stat`, "utf-8"))[1] === "T";
 }
 
 /**
@@ -68,6 +77,8 @@ function other(t, { root }, change, { wrap = "", clock = `{ ttlMs: ${TTL} }` } =
         if (child.exitCode !== null) throw new Error(`the other process ended without saying ${word}: ${said}`);
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
+      // It says so before it stops: continued in between, it would stop after, for good.
+      while (word === "frozen" && !stopped(child)) await new Promise((resolve) => setTimeout(resolve, 5));
     },
     result: async () => {
       await closed;
