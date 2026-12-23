@@ -73,15 +73,32 @@ therefore what was kept, even when a lock is lost, and a line's `previous` is wh
 replaced. A lock lost just after the rename leaves a change that was made, with its
 line, which can come after the line of the change that followed it.
 
-A delete has no new file to remove. It moves the file beside itself
-(`.sergio-removed`), asks again, and only then removes it; when the lock was lost, what
-it moved is kept and put back. For that instant nothing is at the path: a third change
-made then can say `fromNothing` over a file that was about to come back, whose content
-is in `.revisions` all the same.
+Where nothing was at the path, nothing was kept, and the new file is given its name only
+if that is still free (a hard link, which replaces nothing), not by a rename. So a late
+one never replaces what came there, an editor's file included.
 
-What remains open is a change that keeps nothing: a folder deleted with what is in it,
-and a move. Each asks its lock just before its one call, and a process frozen exactly
-between the two still makes it, over what another wrote meanwhile.
+A delete has no new file to remove. It moves the file, or the folder whole, beside itself
+under a name that says it may come back (`.sergio-removing`), asks the lock again, and
+gives it a second name that says the delete stands (`.sergio-removed`). Then it writes the
+line, and then it removes it. Whoever takes the lock before the second name, for the file
+or for one in the folder, puts back what was taken before reading anything, and the second
+name then fails: the delete is refused, and the file is there. A folder made again
+meanwhile is given back its files one by one; one that has another in its place is kept in
+`.revisions` as that path's earlier content.
+
+A move makes the file ready beside its new place, as a write does, gives it its name only
+if that is free, and removes the old name last, and only if it is still the file it moved.
+
+What is left:
+
+- A **folder's move** is one rename, asked of the lock just before. Stopped between the
+  two, it is still made, and takes along what was written in the folder since. It
+  replaces no file and no folder that holds something, and its line says it.
+- A move stopped after its file has the new name is made, whoever has the lock by then.
+- On a file system **without hard links**, "only if it is free" is a look and then a
+  rename: a process stopped exactly between them can replace what came there.
+- An **editor**, which takes no lock, can still write over, or be written over, in the
+  time between a file being kept and being replaced.
 
 **Two clocks.** Processes compare a lock's time through its file, by the wall clock,
 the one clock they share, and it can jump. A holder measures its own lease by its
@@ -101,10 +118,12 @@ has lost its lock, whether or not another took it.
 
 The next change of the same file removes, under its lock, what a stopped one left of it:
 `.<name>.<pid>.<n>.sergio-write` beside the file, `.keeping.….sergio-write` in its
-folder of `.revisions`, and `.….sergio-removed`, whose content is kept first. Another
-file's are left alone: a live writer may hold them. So these can still be left:
+folder of `.revisions`, and `.….sergio-removed`. It puts back a `.….sergio-removing`, as
+does a change of any file in that folder. Another file's are left alone: a live writer may
+hold them. So these can still be left:
 
-- all of them, for a file that is never changed again;
+- all of them, for a file that is never changed again: a file, or a folder, whose delete
+  was killed before it was certain is then at its hidden name only;
 - a file's `.locks/<hash>.lock`, until a change that meets it after it lapsed, and a
   `.lock.reclaim` beside it;
 - a change with no line in the journal, when the crash came between the two;
@@ -125,7 +144,8 @@ file's are left alone: a live writer may hold them. So these can still be left:
   the queue can answer after three waits.
 - **Large copies slow the whole gateway.** They share its few file threads: with five
   2 GiB replacements at once, a `stat` in the same process waited 2.8 s. Renewals wait
-  there too, and a holder whose renewals wait a whole lease is refused.
+  there too, so a gateway starved for a whole lease (30 s) refuses the changes it has under
+  way, and loses none.
 - A crash while a lapsed lock is being removed leaves that removal's own lock
   (`.lock.reclaim`) for up to 30 s. The spend ledger, which waits 5 s, can refuse until
   then.

@@ -732,7 +732,8 @@ waits for one another process holds, and is answered `409 FILE_BUSY`,
 `retryable`, with nothing changed, when it does not come free in 35 seconds;
 a lock left by a process that died lapses in 30. A change whose own lock was
 lost while it was made (the process was stopped, or the clock jumped) is
-answered the same. Of an upload's files, those written before it are named in
+answered the same, and what it had taken away is back. A new file, and one
+moved, never replaces what came to its path meanwhile. Of an upload's files, those written before it are named in
 `details.written`, and stay.
 
 The records only the engine writes are refused to every route here that
