@@ -1,0 +1,713 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.studio.video/v1alpha1/footage-answers.schema.json",
+  "title": "A unit's footage log, over the gateway",
+  "description": "What the gateway answers about the footage of a film or of a series' episode, and the bodies those routes take (ADR-0050, ADR-0099): what was shot, recorded or bought, brought into the unit's `footage/` and logged in `footage/catalog.json`. What is refused is gateway-error.schema.json's `GatewayError`. These carry no `apiVersion` or `kind`.",
+  "$defs": {
+    "FootageClip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "path",
+        "originalName",
+        "hash",
+        "bytes",
+        "kind",
+        "durationSeconds",
+        "width",
+        "height",
+        "fps",
+        "videoCodec",
+        "audio",
+        "origin",
+        "linked",
+        "tags",
+        "notes",
+        "ingestedAt"
+      ],
+      "description": "One clip, as the log holds it.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative to the unit's folder."
+        },
+        "originalName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "enum": [
+            "video",
+            "audio",
+            "image"
+          ]
+        },
+        "durationSeconds": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fps": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "videoCodec": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "audio": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "codec",
+                "channels",
+                "sampleRate"
+              ],
+              "description": "Its sound.",
+              "properties": {
+                "codec": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "channels": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sampleRate": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "enum": [
+            "camera",
+            "recording",
+            "stock",
+            "generated",
+            "other"
+          ]
+        },
+        "linked": {
+          "type": "boolean",
+          "description": "Kept as a link to where it was."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "string"
+        },
+        "licence": {
+          "type": "string"
+        },
+        "scene": {
+          "type": "string",
+          "description": "What it was shot for, in free words: a label, compared and shown, never a place in the library."
+        },
+        "shot": {
+          "type": "string",
+          "description": "As `scene`."
+        },
+        "ingestedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "proxy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sheet": {
+          "type": "string",
+          "minLength": 1
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "start",
+              "end"
+            ],
+            "description": "Between two cuts of its picture, in seconds.",
+            "properties": {
+              "start": {
+                "type": "number"
+              },
+              "end": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "loudness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "integrated",
+            "truePeak",
+            "range"
+          ],
+          "description": "Its measured level.",
+          "properties": {
+            "integrated": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "truePeak": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "range": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "FootageLogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "path",
+        "originalName",
+        "hash",
+        "bytes",
+        "kind",
+        "durationSeconds",
+        "width",
+        "height",
+        "fps",
+        "videoCodec",
+        "audio",
+        "origin",
+        "linked",
+        "tags",
+        "notes",
+        "ingestedAt",
+        "url",
+        "proxyUrl",
+        "sheetUrl"
+      ],
+      "description": "One clip, with where to fetch it: addresses a client signs.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative to the unit's folder."
+        },
+        "originalName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "enum": [
+            "video",
+            "audio",
+            "image"
+          ]
+        },
+        "durationSeconds": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fps": {
+          "oneOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "videoCodec": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "audio": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "codec",
+                "channels",
+                "sampleRate"
+              ],
+              "description": "Its sound.",
+              "properties": {
+                "codec": {
+                  "oneOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "channels": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sampleRate": {
+                  "oneOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "enum": [
+            "camera",
+            "recording",
+            "stock",
+            "generated",
+            "other"
+          ]
+        },
+        "linked": {
+          "type": "boolean",
+          "description": "Kept as a link to where it was."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "string"
+        },
+        "licence": {
+          "type": "string"
+        },
+        "scene": {
+          "type": "string",
+          "description": "What it was shot for, in free words: a label, compared and shown, never a place in the library."
+        },
+        "shot": {
+          "type": "string",
+          "description": "As `scene`."
+        },
+        "ingestedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "proxy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sheet": {
+          "type": "string",
+          "minLength": 1
+        },
+        "segments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "start",
+              "end"
+            ],
+            "description": "Between two cuts of its picture, in seconds.",
+            "properties": {
+              "start": {
+                "type": "number"
+              },
+              "end": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "loudness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "integrated",
+            "truePeak",
+            "range"
+          ],
+          "description": "Its measured level.",
+          "properties": {
+            "integrated": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "truePeak": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "range": {
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "url": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "proxyUrl": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sheetUrl": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "FootageLog": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FootageLogEntry"
+      },
+      "description": "`GET …/footage`: the unit's clips, in the order they came in."
+    },
+    "FootageIngest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "files"
+      ],
+      "description": "The body of `POST …/footage`: files on the gateway's machine, and what the log says of each.",
+      "properties": {
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A file's full path."
+          }
+        },
+        "origin": {
+          "enum": [
+            "camera",
+            "recording",
+            "stock",
+            "generated",
+            "other"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "string"
+        },
+        "licence": {
+          "type": "string"
+        },
+        "scene": {
+          "type": "string",
+          "description": "What it was shot for, in free words: a label, compared and shown, never a place in the library."
+        },
+        "shot": {
+          "type": "string",
+          "description": "As `scene`."
+        },
+        "link": {
+          "type": "boolean",
+          "description": "Link to the files where they are instead of copying them."
+        },
+        "sheet": {
+          "type": "boolean"
+        },
+        "segments": {
+          "type": "boolean"
+        },
+        "proxy": {
+          "type": "boolean"
+        }
+      }
+    },
+    "FootageIngested": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "results"
+      ],
+      "description": "`POST …/footage`, 201: each file, in the order asked.",
+      "properties": {
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "clip",
+              "added",
+              "warnings"
+            ],
+            "description": "One file brought in, or found there already.",
+            "properties": {
+              "clip": {
+                "$ref": "#/$defs/FootageClip"
+              },
+              "added": {
+                "type": "boolean",
+                "description": "False when the same bytes were in the log already: nothing was copied."
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "FootageNote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "description": "The body of `PATCH …/footage/:clip`: what the log is to say of it; what is not named stays.",
+      "properties": {
+        "origin": {
+          "enum": [
+            "camera",
+            "recording",
+            "stock",
+            "generated",
+            "other"
+          ]
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "string"
+        },
+        "licence": {
+          "type": "string"
+        },
+        "scene": {
+          "type": "string",
+          "description": "What it was shot for, in free words: a label, compared and shown, never a place in the library."
+        },
+        "shot": {
+          "type": "string",
+          "description": "As `scene`."
+        }
+      }
+    }
+  }
+}

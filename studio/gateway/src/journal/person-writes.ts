@@ -44,6 +44,8 @@ const REPORTED: Record<string, string> = {
   "POST /api/films/:film/scenes/:scene/shots": "film authoring.ts, style pins.ts",
   "POST /api/films/:film/footage": "film footage.ts",
   "PATCH /api/films/:film/footage/:clip": "film footage.ts",
+  [`POST ${UNIT}/footage`]: "film footage.ts",
+  [`PATCH ${UNIT}/footage/:clip`]: "film footage.ts",
   "POST /api/style/:project/:series": "style apply.ts and pins.ts",
   "PUT /api/style/:project/:series/params/:param": "style apply.ts",
   "PUT /api/style/:project/:series/brief": "style apply.ts",

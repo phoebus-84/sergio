@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// A film's footage: what was shot, recorded or bought, brought in and logged
+// A unit's footage: what was shot, recorded or bought, brought in and logged
 // ---------------------------------------------------------------------------
 // footage/ is where material that was not made in the studio enters a film:
 // camera originals, location sound, stock clips, a composer's stems. Bringing
@@ -8,13 +8,18 @@
 // with a contact sheet to read it at a glance, the instants its picture cuts,
 // and a light proxy a browser can play. A cut names a clip of it as
 // `{ "project": "footage/media/<file>" }`.
+//
+// A series' episode has one too (ADR-0099): the log is a file of the unit's,
+// and its `scene` and `shot` are words said of a clip, not a film's units.
+// Nothing of an episode's pipeline reads it: there it is a record alone. A
+// film's scenes and shots have none of their own: theirs is the film's.
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
 import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
-import { filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
+import { SELF, episodePath, filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { PATH_LINK_ESCAPE, guardPath, realPathOf } from "@studio/contracts/src/path-guard.mjs";
 import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAtomically } from "./authoring.js";
@@ -30,7 +35,7 @@ export type FootageOrigin = (typeof FOOTAGE_ORIGINS)[number];
 export interface FootageClip {
   /** Its name in the catalog: the file's own name and the first of its hash. */
   id: string;
-  /** Relative to the film. */
+  /** Relative to the unit. */
   path: string;
   /** The name it had where it came from. */
   originalName: string;
@@ -71,27 +76,48 @@ interface Catalog {
 
 const emptyCatalog = (): Catalog => ({ apiVersion: "studio.video/v1alpha1", kind: "FootageCatalog", clips: [] });
 
+/** Whose log it is: a film, by its name, or a unit: a film's own (`<film>/_/_`), or a series' episode. */
+export type FootageOwner = string | UnitRef;
+
 function filmDir(root: string, film: string): string {
   if (projectKind(root, film) !== "film") throw new FilmError(`there is no film ${film}`, "no-unit");
   return filmPath(root, film);
 }
 
-/** A film's footage log. A catalog that is missing is empty; one that cannot be read is an error, never an empty log. */
-export function readFootage(root: string, film: string): FootageClip[] {
-  const path = join(filmDir(root, film), FOOTAGE_CATALOG);
+const isName = (part: unknown): part is string => typeof part === "string" && part.length > 0 && part !== "." && part !== ".." && !/[/\\\0]/.test(part);
+
+/** The folder a log is in, how a sentence names whose it is, and of what kind that is. */
+function logOf(root: string, owner: FootageOwner): { dir: string; name: string; kind: "film" | "episode" } {
+  if (typeof owner === "string") return { dir: filmDir(root, owner), name: owner, kind: "film" };
+  const { channel, series, episode } = owner;
+  const name = `${channel}/${series}/${episode}`;
+  if (![channel, series, episode].every(isName)) throw new FilmError(`"${name}" names no unit of the library`, "no-unit");
+  if (projectKind(root, channel) === "film") {
+    if (series === SELF && episode === SELF) return { dir: filmPath(root, channel), name: channel, kind: "film" };
+    throw new FilmError(`a scene's and a shot's footage is their film's: ask ${channel} for it`, "bad-unit");
+  }
+  const dir = episodePath(root, channel, series, episode);
+  if (!statSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw new FilmError(`there is no episode ${name}`, "no-unit");
+  return { dir, name, kind: "episode" };
+}
+
+/** A unit's footage log. A catalog that is missing is empty; one that cannot be read is an error, never an empty log. */
+export function readFootage(root: string, owner: FootageOwner): FootageClip[] {
+  const { dir, name } = logOf(root, owner);
+  const path = join(dir, FOOTAGE_CATALOG);
   if (!existsSync(path)) return [];
   let catalog: Catalog;
   try {
     catalog = JSON.parse(readFileSync(path, "utf-8")) as Catalog;
   } catch (error) {
-    throw new FilmError(`${film}/${FOOTAGE_CATALOG} cannot be read: ${error instanceof Error ? error.message : String(error)}`, "bad-catalog");
+    throw new FilmError(`${name}/${FOOTAGE_CATALOG} cannot be read: ${error instanceof Error ? error.message : String(error)}`, "bad-catalog");
   }
-  if (!Array.isArray(catalog?.clips)) throw new FilmError(`${film}/${FOOTAGE_CATALOG} has no clips list`, "bad-catalog");
+  if (!Array.isArray(catalog?.clips)) throw new FilmError(`${name}/${FOOTAGE_CATALOG} has no clips list`, "bad-catalog");
   return catalog.clips;
 }
 
-function writeFootage(root: string, film: string, clips: FootageClip[]): void {
-  writeAtomically(join(filmDir(root, film), FOOTAGE_CATALOG), serialize({ ...emptyCatalog(), clips }));
+function writeFootage(root: string, owner: FootageOwner, clips: FootageClip[]): void {
+  writeAtomically(join(logOf(root, owner).dir, FOOTAGE_CATALOG), serialize({ ...emptyCatalog(), clips }));
 }
 
 async function hashFile(file: string): Promise<string> {
@@ -130,11 +156,11 @@ export interface IngestResult {
 }
 
 /**
- * Bring one file into a film's footage. The file is identified by its bytes:
+ * Bring one file into a unit's footage. The file is identified by its bytes:
  * bringing the same one in twice finds the first.
  */
-export async function ingestFootage(root: string, film: string, file: string, options: IngestOptions = {}): Promise<IngestResult> {
-  const dir = filmDir(root, film);
+export async function ingestFootage(root: string, owner: FootageOwner, file: string, options: IngestOptions = {}): Promise<IngestResult> {
+  const { dir, kind } = logOf(root, owner);
   const source = resolve(file);
   if (!isAbsolute(file)) throw new FilmError(`name the file by its full path: "${file}" is relative`, "bad-input");
   let info;
@@ -152,9 +178,9 @@ export async function ingestFootage(root: string, film: string, file: string, op
     throw error;
   });
   const hash = await hashFile(source);
-  const clips = readFootage(root, film);
+  const clips = readFootage(root, owner);
   const known = clips.find((clip) => clip.hash === `sha256:${hash}`);
-  if (known) return { clip: known, added: false, warnings: [`the same file is already in the film's footage as ${known.id}`] };
+  if (known) return { clip: known, added: false, warnings: [`the same file is already in the ${kind}'s footage as ${known.id}`] };
   refuseIfStopped();
 
   const extension = extname(source).toLowerCase();
@@ -235,28 +261,28 @@ export async function ingestFootage(root: string, film: string, file: string, op
     });
   }
   // Read again: the measurements take a while, and another ingest may have written meanwhile.
-  writeFootage(root, film, [...readFootage(root, film).filter((other) => other.id !== id), clip]);
+  writeFootage(root, owner, [...readFootage(root, owner).filter((other) => other.id !== id), clip]);
   return { clip, added: true, warnings, ...(missing.length > 0 ? { missing } : {}) };
 }
 
 /** Change what the log says about a clip: its tags, notes, licence, origin, the scene and shot it is for. */
 export function annotateFootage(
-  root: string, film: string, id: string,
+  root: string, owner: FootageOwner, id: string,
   change: Partial<Pick<FootageClip, "tags" | "notes" | "licence" | "origin" | "scene" | "shot">>,
 ): FootageClip {
-  const clips = readFootage(root, film);
+  const clips = readFootage(root, owner);
   const clip = clips.find((candidate) => candidate.id === id);
-  if (!clip) throw new FilmError(`there is no footage "${id}" in ${film}`, "no-footage");
+  if (!clip) throw new FilmError(`there is no footage "${id}" in ${logOf(root, owner).name}`, "no-footage");
   if (change.origin && !FOOTAGE_ORIGINS.includes(change.origin)) throw new FilmError(`"${change.origin}" is not an origin`, "bad-input");
   Object.assign(clip, Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined)));
-  writeFootage(root, film, clips);
+  writeFootage(root, owner, clips);
   return clip;
 }
 
-/** The clips of a film's footage that match: every word of the query is in its name, tags, notes, scene or shot. */
-export function searchFootage(root: string, film: string, query = "", filter: { kind?: MediaInfo["kind"]; origin?: FootageOrigin; scene?: string } = {}): FootageClip[] {
+/** The clips of a unit's footage that match: every word of the query is in its name, tags, notes, scene or shot. */
+export function searchFootage(root: string, owner: FootageOwner, query = "", filter: { kind?: MediaInfo["kind"]; origin?: FootageOrigin; scene?: string } = {}): FootageClip[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return readFootage(root, film).filter((clip) => {
+  return readFootage(root, owner).filter((clip) => {
     if (filter.kind && clip.kind !== filter.kind) return false;
     if (filter.origin && clip.origin !== filter.origin) return false;
     if (filter.scene && clip.scene !== filter.scene) return false;

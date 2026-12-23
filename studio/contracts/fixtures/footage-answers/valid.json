@@ -1,0 +1,237 @@
+{
+  "FootageLog": [
+    [],
+    [
+      {
+        "id": "dawn-0123abcd",
+        "path": "footage/media/dawn-0123abcd.mp4",
+        "originalName": "Dawn.mp4",
+        "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 1024,
+        "kind": "video",
+        "durationSeconds": 2.5,
+        "width": 160,
+        "height": 90,
+        "fps": 24,
+        "videoCodec": "h264",
+        "audio": null,
+        "origin": "camera",
+        "linked": false,
+        "tags": [
+          "wide"
+        ],
+        "notes": "",
+        "scene": "The harbour, before the boats",
+        "ingestedAt": "2026-12-10T10:00:00.000Z",
+        "proxy": "footage/proxies/dawn-0123abcd.mp4",
+        "sheet": "footage/sheets/dawn-0123abcd.jpg",
+        "segments": [
+          {
+            "start": 0,
+            "end": 2.5
+          }
+        ],
+        "url": "/library/kitchen/series/basics/episodes/bread/footage/media/dawn-0123abcd.mp4",
+        "proxyUrl": "/library/x.mp4",
+        "sheetUrl": "/library/x.jpg"
+      },
+      {
+        "id": "sea-4567cdef",
+        "path": "footage/media/sea-4567cdef.wav",
+        "originalName": "sea.wav",
+        "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "bytes": 2048,
+        "kind": "audio",
+        "durationSeconds": 4,
+        "width": null,
+        "height": null,
+        "fps": null,
+        "videoCodec": null,
+        "audio": {
+          "codec": "pcm_s16le",
+          "channels": 2,
+          "sampleRate": 48000
+        },
+        "origin": "recording",
+        "linked": true,
+        "tags": [],
+        "notes": "by the pier",
+        "licence": "the studio's own",
+        "ingestedAt": "2026-12-10T10:00:00.000Z",
+        "loudness": {
+          "integrated": -23.1,
+          "truePeak": -3,
+          "range": null
+        },
+        "url": "/library/tide/footage/media/sea-4567cdef.wav",
+        "proxyUrl": null,
+        "sheetUrl": null
+      }
+    ]
+  ],
+  "FootageIngested": [
+    {
+      "results": [
+        {
+          "clip": {
+            "id": "dawn-0123abcd",
+            "path": "footage/media/dawn-0123abcd.mp4",
+            "originalName": "Dawn.mp4",
+            "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 1024,
+            "kind": "video",
+            "durationSeconds": 2.5,
+            "width": 160,
+            "height": 90,
+            "fps": 24,
+            "videoCodec": "h264",
+            "audio": null,
+            "origin": "camera",
+            "linked": false,
+            "tags": [
+              "wide"
+            ],
+            "notes": "",
+            "scene": "The harbour, before the boats",
+            "ingestedAt": "2026-12-10T10:00:00.000Z",
+            "proxy": "footage/proxies/dawn-0123abcd.mp4",
+            "sheet": "footage/sheets/dawn-0123abcd.jpg",
+            "segments": [
+              {
+                "start": 0,
+                "end": 2.5
+              }
+            ]
+          },
+          "added": true,
+          "warnings": []
+        },
+        {
+          "clip": {
+            "id": "sea-4567cdef",
+            "path": "footage/media/sea-4567cdef.wav",
+            "originalName": "sea.wav",
+            "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "bytes": 2048,
+            "kind": "audio",
+            "durationSeconds": 4,
+            "width": null,
+            "height": null,
+            "fps": null,
+            "videoCodec": null,
+            "audio": {
+              "codec": "pcm_s16le",
+              "channels": 2,
+              "sampleRate": 48000
+            },
+            "origin": "recording",
+            "linked": true,
+            "tags": [],
+            "notes": "by the pier",
+            "licence": "the studio's own",
+            "ingestedAt": "2026-12-10T10:00:00.000Z",
+            "loudness": {
+              "integrated": -23.1,
+              "truePeak": -3,
+              "range": null
+            }
+          },
+          "added": false,
+          "warnings": [
+            "the same file is already in the film's footage as sea-4567cdef"
+          ]
+        }
+      ]
+    }
+  ],
+  "FootageClip": [
+    {
+      "id": "dawn-0123abcd",
+      "path": "footage/media/dawn-0123abcd.mp4",
+      "originalName": "Dawn.mp4",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bytes": 1024,
+      "kind": "video",
+      "durationSeconds": 2.5,
+      "width": 160,
+      "height": 90,
+      "fps": 24,
+      "videoCodec": "h264",
+      "audio": null,
+      "origin": "camera",
+      "linked": false,
+      "tags": [
+        "wide"
+      ],
+      "notes": "",
+      "scene": "The harbour, before the boats",
+      "ingestedAt": "2026-12-10T10:00:00.000Z",
+      "proxy": "footage/proxies/dawn-0123abcd.mp4",
+      "sheet": "footage/sheets/dawn-0123abcd.jpg",
+      "segments": [
+        {
+          "start": 0,
+          "end": 2.5
+        }
+      ]
+    },
+    {
+      "id": "sea-4567cdef",
+      "path": "footage/media/sea-4567cdef.wav",
+      "originalName": "sea.wav",
+      "hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "bytes": 2048,
+      "kind": "audio",
+      "durationSeconds": 4,
+      "width": null,
+      "height": null,
+      "fps": null,
+      "videoCodec": null,
+      "audio": {
+        "codec": "pcm_s16le",
+        "channels": 2,
+        "sampleRate": 48000
+      },
+      "origin": "recording",
+      "linked": true,
+      "tags": [],
+      "notes": "by the pier",
+      "licence": "the studio's own",
+      "ingestedAt": "2026-12-10T10:00:00.000Z",
+      "loudness": {
+        "integrated": -23.1,
+        "truePeak": -3,
+        "range": null
+      }
+    }
+  ],
+  "FootageIngest": [
+    {
+      "files": [
+        "/media/card/Dawn.mp4"
+      ]
+    },
+    {
+      "files": [
+        "/media/card/sea.wav"
+      ],
+      "origin": "recording",
+      "link": true,
+      "tags": [
+        "sea"
+      ],
+      "notes": "by the pier",
+      "scene": "The harbour, before the boats",
+      "shot": "wide / 2"
+    }
+  ],
+  "FootageNote": [
+    {},
+    {
+      "notes": "the good one",
+      "tags": [
+        "select"
+      ]
+    }
+  ]
+}

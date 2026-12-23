@@ -1,0 +1,5 @@
+[
+  {"name": "a clip of an origin there is not", "definition": "FootageClip", "base": 0, "code": "enum", "patch": [{"op": "replace", "path": "/origin", "value": "dream"}]},
+  {"name": "no file to bring in", "definition": "FootageIngest", "base": 0, "code": "minItems", "patch": [{"op": "replace", "path": "/files", "value": []}]},
+  {"name": "a note that moves the clip's file", "definition": "FootageNote", "base": 1, "code": "additionalProperties", "patch": [{"op": "add", "path": "/path", "value": "../../elsewhere.mp4"}]}
+]

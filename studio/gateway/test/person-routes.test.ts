@@ -170,6 +170,15 @@ const CASES: Record<string, Case> = {
     first: async (s) => { await CASES["POST /api/films/:film/footage"]!.first!(s); await s.ask("person", "POST", "/api/films/tide/footage", { files: [join(s.root, "take.mp4")] }); },
     ask: (s, by) => s.ask(by, "PATCH", `/api/films/tide/footage/${readFootage(s.root, "tide")[0]!.id}`, { notes: "the good one" }),
   },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/footage": {
+    unit: EPISODE, needs: hasFfmpeg, first: (s) => CASES["POST /api/films/:film/footage"]!.first!(s),
+    ask: (s, by) => s.ask(by, "POST", `${CHANNELS}/footage`, { files: [join(s.root, "take.mp4")] }),
+  },
+  "PATCH /api/channels/:channel/series/:series/episodes/:episode/footage/:clip": {
+    unit: EPISODE, needs: hasFfmpeg,
+    first: async (s) => { await CASES["POST /api/films/:film/footage"]!.first!(s); await s.ask("person", "POST", `${CHANNELS}/footage`, { files: [join(s.root, "take.mp4")] }); },
+    ask: (s, by) => s.ask(by, "PATCH", `${CHANNELS}/footage/${readFootage(s.root, EPISODE)[0]!.id}`, { notes: "the good one" }),
+  },
   "POST /api/style/:project/:series": { unit: FILM, first: styled, ask: (s, by) => s.ask(by, "POST", "/api/style/tide/_", { style: listStyles(s.root, {}).find((each) => each.levels.includes("film"))!.id, replace: true, note: "again" }) },
   "PUT /api/style/:project/:series/params/:param": {
     unit: FILM, first: styled,

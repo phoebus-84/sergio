@@ -4,8 +4,8 @@
 // A film's units are reached by every route an episode is — files, journal,
 // stages, budget, reviews — as /api/channels/<film>/series/<scene>/episodes/
 // <shot>, with `_` for the level itself. What is here is what only a film
-// has: the film as a tree in running order, its footage, and its cuts — read,
-// written by a person, assembled, shown at a frame and rendered.
+// has: the film as a tree in running order, and its cuts (its footage log,
+// which an episode has too, is in footage.ts) — read, written by a person, assembled, shown at a frame and rendered.
 //
 // The work itself is @studio/film's, the same code the agent's tools and the
 // render stage call. The gateway carries the request there (ADR-0027); it
@@ -27,8 +27,8 @@ import { validateFilmCut } from "@studio/contracts/src/film-cut.mjs";
 import type { CutAnswer, CutAssemble, CutAssembled, CutCheck, CutRenderStarted, RenderStopping } from "@studio/contracts/bindings/ts/film-cut.ts";
 import {
   FilmError, acceptOutsideCut, assembleCut, checkUnitCut, existingUnitDir, createFilm, createScene, createShot, cutStatus, editCut, filmTree, levelOf, listEffects, listFilms,
-  nextSteps, readCut, readFootage, readManifest, readRenderLease, renderUnit, revisionOf, renderUnitFrame, changeManifest, ManifestConflict, unitKey, unitLabel, unitOf, writeCut,
-  annotateFootage, ingestFootage, filmUnit,
+  nextSteps, readCut, readManifest, readRenderLease, renderUnit, revisionOf, renderUnitFrame, changeManifest, ManifestConflict, unitKey, unitLabel, unitOf, writeCut,
+  filmUnit,
   type CutOp, type FilmTree, type SceneNode, type ShotNode, type UnitNode, type UnitRef, type UnitRender,
 } from "@studio/film";
 import { EventBus, createEvent } from "../events/bus.js";
@@ -64,7 +64,7 @@ const STATUS_OF: Record<string, number> = {
  * (ADR-0079): its problems in `details.problems`, where they were beside the
  * code (#186), and no path of the machine in it (#255).
  */
-function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
+export function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
   if (error instanceof StyleError) {
     return refuseCarried(reply, error.code === "no-style" ? 404 : error.code === "ambiguous-style" ? 409 : 422, root, error);
   }
@@ -251,49 +251,6 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
       return answer(elsewhere.unit === null
         ? { unit: null, quality: null, startedAt: null, progress: null }
         : { unit: elsewhere.unit, quality: elsewhere.quality, startedAt: elsewhere.startedAt, progress: null });
-    } catch (error) {
-      return sendError(reply, error, root);
-    }
-  });
-
-  // ── Footage ────────────────────────────────────────────────────────────
-
-  app.get("/api/films/:film/footage", { schema: { description: "The film's footage log.", tags: ["films"] } as any }, async (request, reply) => {
-    try {
-      const { film } = request.params as { film: string };
-      const ref = { kind: "film" as const, channel: film };
-      return readFootage(root, film).map((clip) => ({
-        ...clip,
-        url: libraryUrlPath(ref, clip.path),
-        proxyUrl: clip.proxy ? libraryUrlPath(ref, clip.proxy) : null,
-        sheetUrl: clip.sheet ? libraryUrlPath(ref, clip.sheet) : null,
-      }));
-    } catch (error) {
-      return sendError(reply, error, root);
-    }
-  });
-
-  app.post("/api/films/:film/footage", {
-    schema: { description: "Bring files on this machine into the film's footage: { files: [full paths], origin?, link?, tags?, notes?, licence?, scene?, shot? }.", tags: ["films"] } as any,
-  }, async (request, reply) => {
-    try {
-      const { film } = request.params as { film: string };
-      const { files, ...rest } = (request.body ?? {}) as { files?: unknown } & Record<string, unknown>;
-      if (!Array.isArray(files) || files.length === 0 || !files.every((file) => typeof file === "string")) {
-        return refuse(reply, 400, "bad-input", "files must be a list of full paths");
-      }
-      const results = [];
-      for (const file of files as string[]) results.push(await ingestFootage(root, film, file, rest as Parameters<typeof ingestFootage>[3]));
-      return reply.status(201).send({ results });
-    } catch (error) {
-      return sendError(reply, error, root);
-    }
-  });
-
-  app.patch("/api/films/:film/footage/:clip", { schema: { description: "Change what the log says about a clip: tags, notes, licence, origin, scene, shot.", tags: ["films"] } as any }, async (request, reply) => {
-    try {
-      const { film, clip } = request.params as { film: string; clip: string };
-      return annotateFootage(root, film, clip, (request.body ?? {}) as Parameters<typeof annotateFootage>[3]);
     } catch (error) {
       return sendError(reply, error, root);
     }
