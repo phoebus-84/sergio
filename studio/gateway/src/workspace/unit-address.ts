@@ -31,7 +31,7 @@ const SESSION = "a whole unit, `<channel>/<series>/<episode>`: its parts are hel
  * The places of a body, by route, where a word that names a unit elsewhere is
  * a document's own, or is held by another: each with why.
  */
-const FREE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+export const FREE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "PUT /api/films/:film/units/:scene/:shot/cut": { "$.cut": CUT, "$.ops": CUT },
   "PUT /api/films/:film/units/:scene/:shot/manifest": { "$.set": "a manifest's fields, `metadata` among them, written as its text" },
   "PUT /api/style/:project/:series/params/:param": { "$.doc": "a style's values, by names of its own" },

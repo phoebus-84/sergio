@@ -230,6 +230,34 @@ describe("a unit named to a tool", () => {
     }
   });
 
+  it("has every place below the top of a tool's parameters said: a unit's name, or a document's own", async () => {
+    const { FREE } = await import("../src/unit-params.js");
+    // The places the schemas name one of the words in, or leave open to any. A new one is said here or in FREE.
+    const SAID: Record<string, string> = {
+      "pva_footage $.annotate.scene": "the scene a clip was shot for: held; only stored, compared and shown",
+      "pva_footage $.annotate.shot": "the shot a clip was shot for: held; only stored, compared and shown",
+      "pva_estimate_cost $.params": "another tool's call: held as that tool's, with its free places",
+    };
+    const found = new Set<string>();
+    const walk = (tool: string, schema: unknown, at: string): void => {
+      const node = (schema ?? {}) as Record<string, unknown>;
+      const open = Object.keys(node).every((key) => key === "description") || (node.type === "object" && !node.properties);
+      if (open) found.add(`${tool} ${at}`);
+      for (const [name, inner] of Object.entries((node.properties ?? {}) as object)) {
+        if (Object.hasOwn(LEVEL, name) && at !== "$") found.add(`${tool} ${at}.${name}`);
+        walk(tool, inner, `${at}.${name}`);
+      }
+      if (node.items) walk(tool, node.items, `${at}[]`);
+      for (const branch of [node.anyOf, node.oneOf, node.allOf].flat()) if (branch) walk(tool, branch, at);
+    };
+    for (const tool of host.tools.values()) walk(tool.name, tool.parameters, "$");
+    const free = new Set(Object.entries(FREE).flatMap(([tool, places]) => Object.keys(places).map((place) => `${tool} ${place}`)));
+    const isFree = (place: string) => [...free].some((said) => place === said || place.startsWith(`${said}.`) || place.startsWith(`${said}[`));
+    expect([...found].filter((place) => !isFree(place)).sort()).toEqual(Object.keys(SAID).sort());
+    // And no exemption outlives what it was for.
+    expect([...free].filter((said) => ![...found].some((place) => place === said || place.startsWith(`${said}[`)))).toEqual([]);
+  });
+
   it("is refused in a run a person asks of the gateway's host", async () => {
     const tools = await openOperatorTools({ cwd: library, environment: { AVG_LIBRARY_ROOT: library } });
     try {

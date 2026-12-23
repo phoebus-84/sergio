@@ -18,7 +18,7 @@ import { createFilm, createScene, createShot } from "@studio/film";
 import { validateGatewayError } from "@studio/contracts/src/gateway-error.mjs";
 import Fastify from "fastify";
 import { registerErrorHandler } from "../src/errors/middleware.js";
-import { registerUnitAddressGuard } from "../src/workspace/unit-address.js";
+import { FREE, registerUnitAddressGuard } from "../src/workspace/unit-address.js";
 import { loadConfig } from "../src/config/index.js";
 import { resolveOperatorKey, resolveToken } from "../src/auth/index.js";
 import { ClaudeSessionManager, type QueryFn } from "../src/rpc/claude-manager.js";
@@ -429,6 +429,37 @@ describe("an address that names no unit of the library", () => {
     expect(cut.body).not.toContain("UNIT_NAME");
     const style = await ask("operator", "PUT", "/api/style/tide/_/params/palette", json({ doc: { shot: "wide / slow" } }));
     expect((JSON.parse(style.body) as { error: string }).error).toBe("no-style-here");
+  });
+
+  it("has every place in a body said: a unit's name, or a document's own", () => {
+    const [CHANNEL, SERIES, UNIT, FILM_UNIT] = ["/api/channels/:channel", "/api/channels/:channel/series/:series", "/api/channels/:channel/series/:series/episodes/:episode", "/api/films/:film/units/:scene/:shot"];
+    const LABEL = "the scene and the shot a clip was shot for: held; only stored, compared and shown";
+    // What a route takes that declares no schema of its body: the places of the eight words in it, `{}` for none.
+    // A route that is in neither list is added here, by whoever has read what its body holds.
+    const SAID: Record<string, Record<string, string>> = {
+      ...Object.fromEntries([CHANNEL, SERIES, UNIT].flatMap((level) => [`PUT ${level}/files`, `POST ${level}/files`, `DELETE ${level}/files`, `POST ${level}/move`, `POST ${level}/upload`, `POST ${level}/revisions/restore`, `POST ${level}/music/check`, `POST ${level}/music/render`, ...(level === UNIT ? [] : [`PUT ${level}/file/*`])].map((route) => [route, {}]))),
+      "POST /api/channels": {}, [`POST ${CHANNEL}/series`]: {}, "POST /api/films": {}, "POST /api/films/:film/scenes": {}, "POST /api/films/:film/scenes/:scene/shots": {},
+      "POST /api/films/:film/footage": { "$.scene": LABEL, "$.shot": LABEL }, "PATCH /api/films/:film/footage/:clip": { "$.scene": LABEL, "$.shot": LABEL },
+      [`PUT ${FILM_UNIT}/manifest`]: {}, [`PUT ${FILM_UNIT}/control`]: {}, [`PUT ${FILM_UNIT}/cut`]: {}, [`POST ${FILM_UNIT}/cut/assemble`]: {}, [`POST ${FILM_UNIT}/cut/frame`]: {}, [`POST ${FILM_UNIT}/cut/render`]: {}, [`POST ${FILM_UNIT}/cut/accept`]: {}, "DELETE /api/films/:film/render": {},
+      "POST /api/styles": { "$.project": "the channel or the film a style is kept from: joined", "$.series": "its series or scene: joined" },
+      "POST /api/style/:project/:series": {}, "PUT /api/style/:project/:series/params/:param": {}, "PUT /api/style/:project/:series/brief": {}, "POST /api/style/:project/:series/renew": {},
+      [`POST ${UNIT}/assets/select`]: {}, [`PATCH ${UNIT}/reviews/:threadId/resolve`]: {}, [`POST ${UNIT}/budget/reservations/:reserveId/release`]: {}, [`POST ${UNIT}/agent/messages`]: {}, [`POST ${UNIT}/agent/stop`]: {},
+      [`POST ${UNIT}/tool-runs`]: {}, [`DELETE ${UNIT}/tool-runs/:run`]: {}, "PUT /api/agent/choice": {}, "POST /api/pi/start": {}, "POST /api/pi/stop": {}, "POST /api/keys/:provider/check": {},
+    };
+    const named = (schema: unknown, at = "$"): string[] => {
+      const node = (schema ?? {}) as Record<string, unknown>;
+      return [
+        ...Object.entries((node.properties ?? {}) as object).flatMap(([name, inner]) => [...(isUnit(name) || name === "owner" ? [`${at}.${name}`] : []), ...named(inner, `${at}.${name}`)]),
+        ...(node.items ? named(node.items, `${at}[]`) : []), ...[node.anyOf, node.oneOf, node.allOf].flat().filter(Boolean).flatMap((branch) => named(branch, at)),
+      ];
+    };
+    const changing = gateway.routes.filter(({ method, url }) => !["GET", "HEAD", "OPTIONS"].includes(method) && !url.startsWith("/docs"));
+    const undeclared = changing.filter(({ body }) => !body).map(({ method, url }) => `${method} ${url}`);
+    expect(undeclared.filter((route) => !Object.hasOwn(SAID, route)).sort(), "routes whose body nobody has said").toEqual([]);
+    expect(Object.keys(SAID).filter((route) => !undeclared.includes(route)), "said, and no route's any more").toEqual([]);
+    // Those that declare a schema name no unit in it: one that does is said, or is FREE.
+    expect(changing.flatMap(({ method, url, body }) => named(body).map((place) => `${method} ${url} ${place}`))).toEqual([]);
+    expect(Object.keys(FREE).filter((route) => !changing.some(({ method, url }) => `${method} ${url}` === route)), "an exemption of no route").toEqual([]);
   });
 
   it("is a hand-made folder's name when it is listed, and refused when it holds a backslash or begins with `.` or `_`", async () => {

@@ -19,7 +19,7 @@ type Tool = { name: string; parameters?: unknown; execute: (...args: never[]) =>
  * is a document's own, handed on as data and never joined as a unit: each with
  * why. Everywhere else, at any depth and whatever the schema says, it is held.
  */
-const FREE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+export const FREE: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   pva_comfyui_run: { "$.inputs": "a workflow's inputs, by the names it gives them", "$.batch[].inputs": "a workflow's inputs, of each run" },
   pva_edit_audio: { "$.recipe": "the edit's own document" },
   pva_edit_cut: { "$.ops": "a cut: a clip's `source.project` is a file's path in the film" },
