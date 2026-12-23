@@ -776,5 +776,50 @@
       "input": "image",
       "output": "video"
     }
+  ],
+  "ModelRole": [
+    {
+      "id": "clip-from-first-frame",
+      "capability": "video.generate",
+      "description": "A clip from words and the picture it opens on.",
+      "gives": [
+        {
+          "kind": "text",
+          "required": true
+        },
+        {
+          "kind": "image",
+          "role": "first-frame",
+          "required": true
+        }
+      ],
+      "makes": [
+        {
+          "kind": "video"
+        }
+      ]
+    },
+    {
+      "id": "place-as-splat",
+      "capability": "world.reconstruct",
+      "description": "A splat of a place from posed frames of it.",
+      "gives": [
+        {
+          "kind": "posed-frames",
+          "role": "source",
+          "required": true,
+          "atLeast": 2
+        },
+        {
+          "kind": "text",
+          "required": false
+        }
+      ],
+      "makes": [
+        {
+          "kind": "splat"
+        }
+      ]
+    }
   ]
 }
