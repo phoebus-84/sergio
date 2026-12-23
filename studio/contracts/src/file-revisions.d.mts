@@ -23,7 +23,7 @@ export declare function recordRevision(places: FileStore, absPath: string, reaso
 export declare function recordCopy(places: FileStore, copy: string, kept: { mtimeMs: number; size: number; revision: string }, reason?: RevisionMeta["reason"]): Promise<RevisionMeta>;
 /** Remove the copies that changes of a file left half made in its store when they were stopped, under its lock; `gone` is asked before the first is. */
 export declare function removeHalfKept(places: FileStore, gone: () => Promise<void>): Promise<void>;
-/** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. */
+/** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. One whose bytes are no longer kept is listed too: `contentAvailable: false`, and `droppedAt` when a person freed its space (ADR-0094). */
 export declare function listRevisions(places: FileStore): Promise<RevisionMeta[]>;
 /**
  * Where one snapshot's bytes are, with their size; null when there is no such
@@ -36,6 +36,8 @@ export declare function revisionFile(places: FileStore, id: string): Promise<{
 } | null>;
 /** The revision a kept content's id says, when its bytes are not those any more; null when they are. */
 export declare function damagedRevision(file: string, id: string): Promise<string | null>;
+/** What there is of a snapshot whose bytes are not kept any more: when a person freed its space (null when nothing says so); null when its bytes are there, or it has no record. */
+export declare function noLongerKept(places: FileStore, id: string): Promise<{ droppedAt: string | null } | null>;
 /** What one file's earlier contents take. */
 export interface KeptOfFile {
   /** The file, in its level. */

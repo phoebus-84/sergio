@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deleteFile, restoreFile, revisionOf, writeFiles } from "../src/file-history.mjs";
-import { keptVersions, listRevisions, recordRevision, removeHalfKept, revisionFile } from "../src/file-revisions.mjs";
+import { keptVersions, listRevisions, noLongerKept, recordRevision, removeHalfKept, revisionFile } from "../src/file-revisions.mjs";
 import { temporaryFor } from "../src/write-temporary.mjs";
 
 async function film(t) {
@@ -164,4 +164,18 @@ test("a store that is a link is not measured, and a link in one is not followed:
   await mkdir(path.join(other, ".revisions"));
   await symlink(at.store("a.md"), path.join(other, ".revisions", "a.md"));
   assert.deepEqual(await keptVersions(other), { count: 0, bytes: 0, files: [] });
+});
+
+test("a kept version whose bytes are gone is said to be no longer kept, by the list and by a restore, and not to be unknown", async (t) => {
+  const at = await film(t);
+  await at.write("a.md", "one");
+  await at.write("a.md", "two");
+  const [id] = await at.ids("a.md");
+  const places = [{ levelDir: at.dir, key: "a.md" }];
+  assert.equal(await noLongerKept(places, id), null);
+  await rm(path.join(at.store("a.md"), id));
+  assert.deepEqual(await noLongerKept(places, id), { droppedAt: null });
+  assert.deepEqual((await listRevisions(places)).map((one) => [one.id, one.contentAvailable]), [[id, false]]);
+  assert.deepEqual(await restoreFile(at.history, { path: "a.md", id }), { outcome: "not-kept", path: "a.md", id, droppedAt: null });
+  assert.equal(await readFile(path.join(at.dir, "a.md"), "utf-8"), "two");
 });

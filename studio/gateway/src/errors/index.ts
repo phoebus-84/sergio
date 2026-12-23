@@ -39,6 +39,8 @@ export const ErrorCode = {
   FILE_BUSY: "FILE_BUSY",
   /** A kept version whose bytes are no longer those its id says: never put back (ADR-0088). */
   REVISION_DAMAGED: "REVISION_DAMAGED",
+  /** A kept version whose bytes are no longer kept: a person freed its space, or removed it (ADR-0094). */
+  REVISION_NOT_KEPT: "REVISION_NOT_KEPT",
   /** One of the engine's own folders in a unit (`.making`, `.revisions`, `.cut`, `.cache/…`) is a link: nothing is written or removed through it (ADR-0088). */
   ENGINE_FOLDER: "ENGINE_FOLDER",
 
@@ -285,6 +287,8 @@ function statusForCode(code: ErrorCodeType): number {
     case ErrorCode.REVISION_DAMAGED:
     case ErrorCode.ENGINE_FOLDER:
       return 409;
+    case ErrorCode.REVISION_NOT_KEPT:
+      return 410;
     case ErrorCode.PAYLOAD_TOO_LARGE:
       return 413;
     case ErrorCode.UNSUPPORTED_MEDIA_TYPE:

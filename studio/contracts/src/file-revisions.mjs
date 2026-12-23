@@ -8,7 +8,8 @@
 //
 // Every write now snapshots the *previous* content first, so history accrues
 // as a side effect of ordinary editing. Restoring is itself a write, so it
-// snapshots too: nothing in here ever destroys a version.
+// snapshots too: nothing in here ever destroys a version. Whether one is kept
+// is told by whether its bytes are there, never by what its record says.
 //
 // Snapshots live in `<level>/.revisions/<relative-path>/<id>`, beside the work
 // rather than in a central store, so moving a workspace moves its history.
@@ -28,6 +29,9 @@ import { pipeline } from "node:stream/promises";
 import { engineFolder, makeEngineFolder } from "./engine-folder.mjs";
 import { REVISIONS_DIR } from "./engine-records.mjs";
 import { isWriteTemporary, temporaryFor } from "./write-temporary.mjs";
+
+/** What the name of a snapshot's record adds to its id. */
+const META = ".meta.json";
 
 /** The revision of a file's bytes: the first 16 hex digits of their SHA-256. Streamed: a file can be a render. */
 export async function revisionOfFile(file) {
@@ -151,11 +155,15 @@ export async function removeHalfKept(places, gone) {
   for (const name of left) await fs.rm(path.join(store, name), { force: true });
 }
 
-/** Every snapshot of a file, from every place it was kept, newest first; one kept in two places once. */
+/**
+ * Every snapshot of a file, from every place it was kept, newest first; one
+ * kept in two places once. One whose bytes are no longer kept is listed too,
+ * `contentAvailable: false`, with `droppedAt` when a person freed its space.
+ */
 export async function listRevisions(places) {
   const all = new Map();
   for (const place of places) {
-    for (const meta of await listRevisionsAt(place.levelDir, place.key)) if (!all.has(meta.id)) all.set(meta.id, meta);
+    for (const meta of await listRevisionsAt(place.levelDir, place.key)) if (!all.get(meta.id)?.contentAvailable) all.set(meta.id, meta);
   }
   return [...all.values()].sort((a, b) => b.id.localeCompare(a.id));
 }
@@ -166,13 +174,15 @@ async function listRevisionsAt(
 ) {
   const store = await storeFor(levelDir, relPath);
   if (!store) return [];
-  const entries = (await fs.readdir(store, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile()).map((entry) => entry.name);
+  const entries = new Set((await fs.readdir(store, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile()).map((entry) => entry.name));
 
   const metas = [];
   for (const entry of entries) {
-    if (!entry.endsWith(".meta.json")) continue;
+    if (!entry.endsWith(META)) continue;
     try {
-      metas.push(JSON.parse(await fs.readFile(path.join(store, entry), "utf-8")));
+      const { dropped, ...meta } = JSON.parse(await fs.readFile(path.join(store, entry), "utf-8"));
+      const contentAvailable = entries.has(entry.slice(0, -META.length));
+      metas.push({ ...meta, contentAvailable, ...(!contentAvailable && dropped ? { droppedAt: dropped.at } : {}) });
     } catch { /* skip unreadable snapshot */ }
   }
 
@@ -210,9 +220,33 @@ export async function damagedRevision(file, id) {
   return (await revisionOfFile(file)) === said ? null : said;
 }
 
-// ── What the kept contents take ─────────────────────────────────────────────
+/**
+ * What there is of a snapshot whose bytes are not kept any more: `{ droppedAt }`,
+ * when a person freed its space, or null when its record does not say (only
+ * the record was ever kept, or its bytes were removed by hand). Null when its
+ * bytes are there, or there is no record of it.
+ */
+export async function noLongerKept(places, id) {
+  if (await revisionFile(places, id)) return null;
+  if (id.includes("/") || id.includes("\\") || id.includes("..")) return null;
+  for (const { levelDir, key } of places) {
+    const store = await storeFor(levelDir, key);
+    const meta = store && await readRecord(path.join(store, `${id}${META}`));
+    if (meta) return { droppedAt: typeof meta.dropped?.at === "string" ? meta.dropped.at : null };
+  }
+  return null;
+}
 
-const META = ".meta.json";
+/** A snapshot's record; null when it is not there, is a link, or cannot be read. */
+async function readRecord(file) {
+  try {
+    return (await fs.lstat(file)).isFile() ? JSON.parse(await fs.readFile(file, "utf-8")) : null;
+  } catch {
+    return null;
+  }
+}
+
+// ── What the kept contents take ─────────────────────────────────────────────
 
 /**
  * How much a level's store holds: per file, how many earlier contents, their
