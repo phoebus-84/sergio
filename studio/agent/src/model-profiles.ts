@@ -21,71 +21,58 @@ import { modelProfiles as comfyUiSpeechModels } from "@av/comfyui-speech";
 import { modelProfiles as elevenLabsModels } from "@av/elevenlabs";
 import { modelProfiles as falModels } from "@av/fal-media";
 import { modelProfiles as atlasModels } from "@av/worldlabs-atlas";
-import { validateModelProfile, type ModelInput, type ModelList, type ModelProfile, type ModelProvider, type ModelQuery, type UnusableModel } from "@studio/contracts/src/model-profile.mjs";
+import { validateModelProfile, type ModelList, type ModelProfile, type ModelProvider, type ModelQuery, type UnusableModel } from "@studio/contracts/src/model-profile.mjs";
 import { COMFYUI_CONFIG_RELATIVE } from "./comfyui-speech.js";
 import { comfyUiWorkflows } from "./comfyui-workflows.js";
 import { readAtlasSettings } from "./location-tools.js";
-import { VOICE_CATALOGS } from "./qwen-rented.js";
+import { VOICE_MODELS } from "./qwen-rented.js";
 
 // ── The local voice ────────────────────────────────────────────────────────
-// Its package is Python: its catalogues are the two JSON files its worker
-// reads, and what each kind of checkpoint takes is said here, in the words of
-// the worker's own requests (docs/API.md there).
+// Its package is Python, so what it exports is data: a catalogue of
+// checkpoints for each backend, and what each kind of checkpoint takes, makes
+// and can run on. They are the files its worker reads.
 
 interface Checkpoint {
   size: string;
-  profile: "custom_voice" | "base" | "voice_design";
+  profile: string;
   repository: string;
   revision: string;
   expected_disk_bytes: number;
   verified_files: { path: string; size_bytes: number; sha256: string }[];
 }
 
-const SAID: ModelInput = { name: "text", kind: "text", required: true, description: "What to say." };
-const VOICES: Readonly<Record<Checkpoint["profile"], { what: string; inputs: readonly ModelInput[]; own: Record<string, Record<string, unknown>>; required?: readonly string[] }>> = {
-  custom_voice: {
-    what: "speech in one of the model's own voices",
-    inputs: [SAID, { name: "instruct", kind: "text", required: false, description: "How to say it." }],
-    own: { voice: { type: "string", description: "One of the model's voices." } },
-  },
-  base: {
-    what: "speech in the voice of a recording, with its owner's consent",
-    inputs: [
-      SAID,
-      { name: "reference_audio_path", kind: "audio", required: true, role: "voice-sample", seconds: { min: 3, max: 30 } },
-      { name: "reference_text", kind: "text", required: true, description: "Exactly what the recording says." },
-    ],
-    own: {},
-  },
-  voice_design: {
-    what: "speech in a voice made from a description; it can be installed, and the worker does not speak with it yet",
-    inputs: [SAID, { name: "voice_description", kind: "text", required: true, description: "Who speaks, and how." }],
-    own: {},
-  },
-};
+type Places = ModelProfile["where"]["places"];
+
+interface VoiceProfiles {
+  backends: Record<string, { catalog: string; description: string; places: Places }>;
+  outputs: ModelProfile["outputs"];
+  profiles: Record<string, { description: string; places: Places; inputs: ModelProfile["inputs"]; parameters: Record<string, Record<string, unknown>> }>;
+}
+
+const voiceData = <T>(file: string): T => JSON.parse(readFileSync(join(VOICE_MODELS, file), "utf-8")) as T;
 
 function localVoiceModels(): ModelProfile[] {
-  return (["mlx", "torch"] as const).flatMap((backend) =>
-    (JSON.parse(readFileSync(VOICE_CATALOGS[backend], "utf-8")) as Checkpoint[]).map(({ size, profile, repository, revision, expected_disk_bytes, verified_files }): ModelProfile => ({
-      id: `local:${repository}`,
-      provider: "local",
-      runs: { kind: "checkpoint", name: repository, version: revision },
-      description: `${size}, ${backend === "mlx" ? "for Apple Silicon (MLX)" : "for a CPU, CUDA or ROCm (PyTorch)"}: ${VOICES[profile].what}.`,
-      inputs: VOICES[profile].inputs.map((input) => ({ ...input })),
-      outputs: [{ kind: "audio", role: "speech", formats: ["wav"] }],
-      parameters: {
-        type: "object",
-        properties: { ...structuredClone(VOICES[profile].own), language: { type: "string", default: "auto" }, seed: { type: "integer", minimum: 0 } },
-        additionalProperties: false,
-      },
-      price: { basis: "machine-time" },
-      where: {
-        // The batch on a rented GPU speaks with these two kinds, at these pins (ADR-0060).
-        places: ["this-machine", ...(backend === "torch" && profile !== "voice_design" ? ["rented" as const] : [])],
-        files: verified_files.map(({ path, size_bytes, sha256 }) => ({ file: path, source: `${repository}@${revision}`, sha256, bytes: size_bytes })),
-        diskBytes: expected_disk_bytes,
-      },
-    })));
+  const { backends, outputs, profiles } = voiceData<VoiceProfiles>("model-profiles.json");
+  return Object.values(backends).flatMap((backend) =>
+    voiceData<Checkpoint[]>(backend.catalog).map(({ size, profile, repository, revision, expected_disk_bytes, verified_files }): ModelProfile => {
+      const kind = profiles[profile];
+      if (!kind) throw new Error(`the voice's model-profiles.json does not say what a ${profile} checkpoint takes`);
+      return {
+        id: `local:${repository}`,
+        provider: "local",
+        runs: { kind: "checkpoint", name: repository, version: revision },
+        description: `${size}, ${backend.description}: ${kind.description}.`,
+        inputs: structuredClone(kind.inputs),
+        outputs: structuredClone(outputs),
+        parameters: { type: "object", properties: structuredClone(kind.parameters), additionalProperties: false },
+        price: { basis: "machine-time" },
+        where: {
+          places: backend.places.filter((place) => kind.places.includes(place)),
+          files: verified_files.map(({ path, size_bytes, sha256 }) => ({ file: path, source: `${repository}@${revision}`, sha256, bytes: size_bytes })),
+          diskBytes: expected_disk_bytes,
+        },
+      };
+    }));
 }
 
 // ── ComfyUI's, the library's and the project's own among them ──────────────

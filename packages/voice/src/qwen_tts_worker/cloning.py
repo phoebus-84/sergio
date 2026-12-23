@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field, field_validator
 from qwen_tts_worker.config import Settings
 from qwen_tts_worker.backends import GENERATION_LOCK
 from qwen_tts_worker.model_lifecycle import model_lifecycle
-from qwen_tts_worker.models.catalog import get_model_spec
+from qwen_tts_worker.models.catalog import get_model_spec, reference_seconds
 from qwen_tts_worker.models.registry import InstallStatus, ModelEntry, ModelProfile, ModelRegistry, ModelSize
 from qwen_tts_worker.models.voices import CloneEnrollmentRequest, SynthesisMode, VoiceProfile
 from qwen_tts_worker.routes.synthesis import _generate_silent_wav, _seed_mlx, validate_live_wav
@@ -86,8 +86,9 @@ def enroll_clone(payload: CloneEnrollmentRequest, settings: Settings) -> VoicePr
         )
         if result.returncode != 0: raise CloneError(f"FFmpeg cannot canonicalize reference: {result.stderr[-500:]}")
         data = canonical.read_bytes(); info = validate_live_wav(data)
-        if not 3 <= info.duration_seconds <= 30:
-            raise CloneError(f"reference duration must be 3-30 seconds; got {info.duration_seconds:.3f}")
+        shortest, longest = reference_seconds()
+        if not shortest <= info.duration_seconds <= longest:
+            raise CloneError(f"reference duration must be {shortest}-{longest} seconds; got {info.duration_seconds:.3f}")
         voice_id = uuid.uuid4(); relative = f"profiles/{voice_id}/reference.wav"
         text_hash = hashlib.sha256(payload.reference_text.encode("utf-8")).hexdigest()
         profile = VoiceProfile(

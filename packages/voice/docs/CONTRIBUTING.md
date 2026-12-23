@@ -96,8 +96,9 @@ The smoke downloads nothing. It produces two live canonical segments, verifies o
 
 1. Add or remove a real upstream checkpoint in the backend's JSON file; never invent a Cartesian combination.
 2. Verify checkpoint type, exact revision, complete snapshot requirements, and critical SHA-256 values.
-3. Update the operator model matrix.
-4. Add catalogue, installer, registry, and endpoint tests.
+3. For a new kind of checkpoint, say what it takes in `models/model-profiles.json`, in the words of the worker's requests (`tests/test_model_profiles.py` holds the two to each other).
+4. Update the operator model matrix.
+5. Add catalogue, installer, registry, and endpoint tests.
 
 The registry never claims an unsupported combination exists. The
 `GET /models` endpoint returns exactly what the registry declares.

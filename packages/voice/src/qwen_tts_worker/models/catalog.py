@@ -50,6 +50,17 @@ MODEL_SPECS: tuple[ModelSpec, ...] = _specs_of("mlx-catalog.json", "mlx")
 TORCH_MODEL_SPECS: tuple[ModelSpec, ...] = _specs_of("torch-catalog.json", "torch")
 
 
+def model_profiles() -> dict:
+    """What each kind of checkpoint takes and makes, and where it runs: data, for a reader that is not Python too."""
+    return json.loads(Path(__file__).with_name("model-profiles.json").read_text(encoding="utf-8"))
+
+
+def reference_seconds() -> tuple[int, int]:
+    """How long a recording a voice is learned from may be, at least and at most."""
+    sample = next(item for item in model_profiles()["profiles"]["base"]["inputs"] if item["name"] == "reference_audio_path")
+    return sample["seconds"]["min"], sample["seconds"]["max"]
+
+
 def model_specs(backend: str | None = None) -> tuple[ModelSpec, ...]:
     from qwen_tts_worker.backends import backend_name
 

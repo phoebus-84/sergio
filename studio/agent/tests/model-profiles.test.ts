@@ -3,10 +3,9 @@
 // workflows among them. No provider is asked: any request out fails the test.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { listWorkflows } from "@av/comfyui";
 import { listProfiles, priceOf } from "@av/fal-media";
 import { MODEL_PROVIDERS, validateModelProfile, type ModelList } from "@studio/contracts/src/model-profile.mjs";
@@ -80,14 +79,6 @@ describe("every declaration is a profile", () => {
   it("a local checkpoint says a rented machine only where the rented batch speaks with it, at its pin", () => {
     const rented = listModels(root, { provider: "local" }).models.filter((m) => m.where.places.includes("rented")).map((m) => `${m.runs.name}@${m.runs.version}`);
     expect(rented.sort()).toEqual(QWEN_SIZES.flatMap((size) => { const { voice, clone } = qwenPins(size); return [voice, clone]; }).sort());
-  });
-
-  it("the voice sample's length is the one the worker holds a recording to", () => {
-    const worker = readFileSync(fileURLToPath(new URL("../../../packages/voice/src/qwen_tts_worker/cloning.py", import.meta.url)), "utf-8");
-    const [, min, max] = /if not (\d+) <= info\.duration_seconds <= (\d+)/.exec(worker)!;
-    const samples = listModels(root, { provider: "local", input: "audio" }).models.flatMap((m) => m.inputs.filter((i) => i.role === "voice-sample"));
-    expect(samples).toHaveLength(4);
-    for (const sample of samples) expect(sample.seconds).toEqual({ min: Number(min), max: Number(max) });
   });
 
   it("prices Atlas by the account's own card when the library has it", () => {

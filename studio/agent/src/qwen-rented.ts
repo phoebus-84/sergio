@@ -51,10 +51,9 @@ export type QwenSize = (typeof QWEN_SIZES)[number];
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const VOICE_PACKAGE = join(REPO_ROOT, "packages", "voice");
 const RUNNER = join(VOICE_PACKAGE, "rented", "qwen_tts_batch.py");
-const CATALOG_FOLDER = join(VOICE_PACKAGE, "src", "qwen_tts_worker", "models");
-/** The voice worker's pinned checkpoints, by the backend that runs them. */
-export const VOICE_CATALOGS = { mlx: join(CATALOG_FOLDER, "mlx-catalog.json"), torch: join(CATALOG_FOLDER, "torch-catalog.json") } as const;
-const CATALOG = VOICE_CATALOGS.torch;
+/** The folder of the voice worker's model data: its pinned checkpoints, and what each kind takes. */
+export const VOICE_MODELS = join(VOICE_PACKAGE, "src", "qwen_tts_worker", "models");
+const CATALOG = join(VOICE_MODELS, "torch-catalog.json");
 const PYPROJECT = join(VOICE_PACKAGE, "pyproject.toml");
 const SCENE_ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
 const REMOTE_DIR = "~/qwen-tts";

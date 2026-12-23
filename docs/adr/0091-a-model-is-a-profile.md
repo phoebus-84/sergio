@@ -91,6 +91,13 @@ not counted.
 - **The voice worker's alignment model**, a setting of the worker and not an
   entry of its catalogues.
 
+### Left
+
+- **A workflow's own check does not hold an input's `min` and `max` to be
+  numbers** (`checkWorkflow` in `@av/comfyui`), so a workflow of the operator's
+  can pass it and break the shape. The check is as it was. Meanwhile the list
+  holds each workflow to the contract, and names such a one in `unusable`.
+
 ## Risks
 
 - **"Satisfies a role" from types alone is too loose.** Two models that both
@@ -114,8 +121,10 @@ not counted.
 
 ## Consequences
 
-- The MLX voice catalogue is now a JSON file beside the PyTorch one, with the
-  same values: the worker and the studio read the same two files.
+- The voice package is Python, so what it exports is JSON: the MLX catalogue,
+  moved beside the PyTorch one with the same values, and `model-profiles.json`,
+  which says what each kind of checkpoint takes. The worker and the studio read
+  the same files.
 - A new fal endpoint says what goes in and comes out, or it is not defined.
 - A window can draw what can be generated without knowing a provider.
 - That a model is listed does not say that its key, its server or its files are

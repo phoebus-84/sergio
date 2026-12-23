@@ -1,0 +1,47 @@
+{
+  "backends": {
+    "mlx": { "catalog": "mlx-catalog.json", "description": "for Apple Silicon (MLX)", "places": ["this-machine"] },
+    "torch": { "catalog": "torch-catalog.json", "description": "for a CPU, CUDA or ROCm (PyTorch)", "places": ["this-machine", "rented"] }
+  },
+  "outputs": [{ "kind": "audio", "role": "speech", "formats": ["wav"] }],
+  "profiles": {
+    "custom_voice": {
+      "description": "speech in one of the model's own voices",
+      "places": ["this-machine", "rented"],
+      "inputs": [
+        { "name": "text", "kind": "text", "required": true, "description": "What to say." },
+        { "name": "instruct", "kind": "text", "required": false, "description": "How to say it." }
+      ],
+      "parameters": {
+        "voice": { "type": "string", "description": "One of the model's voices." },
+        "language": { "type": "string", "default": "auto" },
+        "seed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "base": {
+      "description": "speech in the voice of a recording, with its owner's consent",
+      "places": ["this-machine", "rented"],
+      "inputs": [
+        { "name": "text", "kind": "text", "required": true, "description": "What to say." },
+        { "name": "reference_audio_path", "kind": "audio", "required": true, "role": "voice-sample", "seconds": { "min": 3, "max": 30 } },
+        { "name": "reference_text", "kind": "text", "required": true, "description": "Exactly what the recording says." }
+      ],
+      "parameters": {
+        "language": { "type": "string", "default": "english" },
+        "seed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "voice_design": {
+      "description": "speech in a voice made from a description; it can be installed, and the worker does not speak with it yet",
+      "places": ["this-machine"],
+      "inputs": [
+        { "name": "text", "kind": "text", "required": true, "description": "What to say." },
+        { "name": "voice_description", "kind": "text", "required": true, "description": "Who speaks, and how." }
+      ],
+      "parameters": {
+        "language": { "type": "string", "default": "auto" },
+        "seed": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
