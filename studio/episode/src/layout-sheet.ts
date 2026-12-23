@@ -11,10 +11,11 @@
 // ---------------------------------------------------------------------------
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { drawingCodeHash, renderLayoutSheet, timelineKits, type LockedKit } from "@av/remotion-composer";
 import { canonicalJson } from "@studio/contracts/src/receipt.mjs";
+import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { decideEditTimeline, SeriesRulesError, type TimelineDecision } from "./episode-render.js";
 import { EDIT_TIMELINE_PATH, type BuildOptions } from "./edit-timeline-builder.js";
 import { isSpecDriven, libraryKitsOf, loadEpisode, sharedRootsOf } from "./series-compile.js";
@@ -123,10 +124,10 @@ export async function makeLayoutSheet(episodeDir: string, options: BuildOptions)
   let report: LayoutSheetReport;
   try {
     // Stills come from the render cache when what draws them is unchanged.
-    const result = await renderLayoutSheet({
+    const result = await reportMaking([temp, old], () => renderLayoutSheet({
       timeline: decision.timeline, assetRoot: episodeDir, sharedRoots: sharedRootsOf(episodeDir), picks, outDir: temp, scale: SHEET_SCALE,
       kits: libraryKitsOf(episodeDir, options), cacheDir: join(episodeDir, ".cache", "remotion"),
-    });
+    }));
     report = {
       createdAt: new Date().toISOString(),
       timeline: { path: EDIT_TIMELINE_PATH, hash: inputs.timeline },
@@ -141,8 +142,11 @@ export async function makeLayoutSheet(episodeDir: string, options: BuildOptions)
       warnings,
     };
     writeFileSync(join(temp, "sheet.json"), `${JSON.stringify(report, null, 2)}\n`, "utf-8");
-    if (existsSync(final)) renameSync(final, old);
-    renameSync(temp, final);
+    const names = [final, temp].flatMap((dir) => (existsSync(dir) ? readdirSync(dir, { recursive: true, encoding: "utf-8" }) : []));
+    reportWrite(names.map((name) => join(final, name)), () => {
+      if (existsSync(final)) renameSync(final, old);
+      renameSync(temp, final);
+    });
   } catch (error) {
     rmSync(temp, { recursive: true, force: true });
     // Between the two renames: put the previous sheet back.

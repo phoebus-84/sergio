@@ -132,15 +132,19 @@ the same history (ADR-0090, contracts 0.18.0): `src/turn-files.mjs` takes a
 unit's baseline when a turn starts (`takeBaseline`) and, when it ends, says
 each file that is not as it was and keeps what it held (`reconcileTurn`). The
 gateway calls both. `src/file-history.mjs` asks it, at each change, to tell the
-agent's work from the change; a writer that does not go through
-`file-history.mjs` does so around what it does for a person (`settleTurns`,
-`noteTurns`). 0.18.0 adds, on a `file-changed` event, `notKept` (a file was
-there and its content was not kept) and `revisionUnknown` (its bytes were not
-read); the event `turn-unrecorded`, for what of a turn could not be recorded,
+agent's work from the change. **Code that writes a unit's files without
+`file-history.mjs` reports each**, as it writes it: `reportWrite(files, work)`
+for what is done at once, `reportMaking(files, work)` for what takes a while
+(`src/write-ledger.mjs`). It costs nothing outside a person's request, and what
+is not reported is said to be the agent's. 0.18.0 adds, on a `file-changed`
+event, `notKept` (a file was there and its content was not kept),
+`revisionUnknown` (its bytes were not read) and the origin `unknown` (it was
+changed while a writer that cannot report ran); the event `turn-unrecorded`, for what of a turn could not be recorded,
 and for files it only touched; `turns` to `EngineRecord`: a unit's
-`.cache/turns/`, where the baseline is (the mark of an open turn is among the
-library's `locks`); and the gateway's event `turn-recording`, said while a
-message to the agent waits for its last turn to be recorded.
+`.cache/turns/`, where the baseline is, and its `journal/turns/`, the whole
+lists a line counts (the mark of an open turn is among the library's `locks`); and the gateway's event `turn-recording`, said while a
+message to the agent waits for its last turn to be recorded, or for its own to
+be prepared.
 The schema is closed, so a reader at an earlier version counts such lines as
 malformed.
 

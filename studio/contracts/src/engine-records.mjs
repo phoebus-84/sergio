@@ -37,6 +37,8 @@
 //   turns           `<unit>/.cache/turns/…`: the baseline an agent's turn is told
 //                   from (turn-files.mjs, ADR-0090), there while it is open:
 //                   one changed would have the history say what was not there.
+//                   And `<unit>/journal/turns/<turn>.json`: the whole lists a
+//                   turn's line in the journal names the first of.
 //                   The rest of `.cache` is anyone's to remove.
 //   reference-snapshot
 //                   `<episode>/reviews/references/<id>/…`: a proposed
@@ -82,6 +84,7 @@ const BY_TAIL = [
   { record: "journal", tail: names(JOURNAL_RELATIVE_PATH) },
   { record: "agent-session", tail: names(AGENT_SESSION_PATH) },
   { record: "sheet-review", tail: names(SHEET_REVIEW_PATH) },
+  { record: "turns", tail: ["journal", "turns", "*.json"] },
   { record: "reference", tail: ["templates", "*", "references", "*.json"] },
 ];
 

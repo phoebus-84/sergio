@@ -9,6 +9,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import {
   decideEditTimeline,
   EDIT_TIMELINE_PATH,
@@ -89,7 +90,7 @@ export const seriesCheck: StageAdapter = {
     mkdirSync(join(ctx.episodeDir, "artifacts"), { recursive: true });
     const temp = `${path}.${process.pid}.tmp`;
     writeFileSync(temp, `${JSON.stringify(report, null, 2)}\n`, "utf-8");
-    renameSync(temp, path);
+    reportWrite(path, () => renameSync(temp, path));
 
     const errors = findings.filter((f) => f.severity === "error");
     ctx.log(`  check: ${report.validator ?? "no series rules"} — ${errors.length} error(s), ${findings.length - errors.length} warning(s)`

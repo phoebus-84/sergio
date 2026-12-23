@@ -956,8 +956,10 @@ export interface PiStderr {
 export interface TurnRecordingData {
   /** The unit's key. */
   unit: string;
-  /** The turn being recorded: the `correlationId` of its lines in the unit's journal. */
+  /** The turn being recorded, or prepared: the `correlationId` of its lines in the unit's journal. */
   turn: string;
+  /** `recording`: what the agent changed in its last turn is being recorded; `preparing`: the unit's files are being noted, before the agent has the message. */
+  phase: "recording" | "preparing";
   state: "started" | "ended";
 }
 

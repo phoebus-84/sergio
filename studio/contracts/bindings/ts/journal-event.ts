@@ -18,6 +18,8 @@ export type EventData = Record<string, unknown>;
 
 export type Origin = "human" | "agent";
 
+export type ChangedBy = "human" | "agent" | "unknown";
+
 export interface CutChangedData {
   /** An edit of the cut, an assembly from what is under the unit, or a person keeping the cut as it is on disk (`accept`: the gateway wrote no cut, only the cut's record). */
   change: "edit" | "assemble" | "accept";
@@ -47,13 +49,13 @@ export interface FileChangedData {
   previous: string | null;
   /** Present, and true, when a file was there before and its earlier content was not kept (ADR-0090): the agent replaced or deleted it by itself, not through a tool, and it was no small text the engine had a copy of (a picture, a sound, a clip). On `written` and `deleted`, where `previous` is then null; nothing puts it back. */
   notKept?: true;
-  /** Present, and true, when the file is there and its `revision` is not given because its bytes were not read (ADR-0090): a picture, a sound or a clip the agent made or replaced by itself, or one a person's request may have put there while the agent worked. */
+  /** Present, and true, when the file is there and its `revision` is not given because its bytes were not read (ADR-0090): a picture, a sound or a clip the agent made or replaced by itself. */
   revisionUnknown?: true;
   /** Present, and true, when nothing was at the path before (ADR-0084): on `written`, `uploaded` and `restored`, where `previous` is then null. A `created` file or folder is always from nothing, and says so by its kind. Absent from an older line, whose null `previous` does not tell a new file from one that was not kept. */
   fromNothing?: true;
   /** The id of the kept content put back; only on `restored`. */
   restored?: string;
-  origin: Origin;
+  origin: ChangedBy;
 }
 
 export interface ManifestChangedData {
@@ -72,6 +74,8 @@ export interface TurnUnrecordedData {
   count?: number;
   /** The first of them, by path from the unit's folder: 20 at most. */
   paths?: string[];
+  /** The file of the unit that has them all, by its path from the unit's folder (`journal/turns/<turn>.json`); absent when it could not be written. */
+  list?: string;
   origin: Origin;
 }
 

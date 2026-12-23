@@ -264,7 +264,7 @@ describe("a stage executed and a take selected while an agent works (ADR-0090)",
     .filter(({ type }) => type === "file-changed" || type === "turn-unrecorded").map(({ data }) => data as Record<string, unknown>);
   const operator = { "x-test-principal": "operator" };
 
-  it("a take too large to be read is the person's, and its line says that its content is not known", async () => {
+  it("a large take is the person's, known by what it is and not read", async () => {
     const { app, dir, root } = await appWithTwoTakes();
     await rm(join(dir, "artifacts", "frames", "s1.png"));
     await writeFile(join(dir, "assets", "images", "s1.png"), Buffer.alloc(9 * 1024 * 1024, 7));
@@ -275,8 +275,36 @@ describe("a stage executed and a take selected while an agent works (ADR-0090)",
     expect(selected.json().ok, selected.body).toBe(true);
     await reconcileTurn(root, REF, "turn_1");
     await app.close();
-    expect(await lines(dir)).toEqual([{ change: "written", path: "artifacts/frames/s1.png", kind: "file", revisionUnknown: true, previous: null, origin: "human" }]);
+    expect(await lines(dir)).toEqual([]);
   });
+
+  /** What an agent makes and rewrites where a stage's performers write too. */
+  const MEANWHILE = ["artifacts/captions.srt", "artifacts/edit-timeline.json", "output/current.json", "output/look.mp4", "artifacts/frames/s9.png"];
+  for (const [how, payload, status] of [["was refused, and wrote nothing", {}, "blocked"], ["ran, and wrote its own", { rerun: true }, "awaiting_review"]] as const) {
+    it(`what the agent wrote as a person's execution ${how} is the agent's, wherever it is`, async () => {
+      const { app, dir, root, meanwhile } = await appWithTwoTakes();
+      await writeFile(join(dir, "artifacts", "captions.srt"), "at the start");
+      await writeFile(join(dir, "artifacts", "edit-timeline.json"), "at the start");
+      if (status !== "blocked") await rm(join(dir, "artifacts", "frames", "s1.png"));
+      await writeFile(join(dir, "assets", "images", "s1.png"), "third illustration");
+      (await takeBaseline(root, REF, "turn_1"))!.lease.letGo();
+      meanwhile.work = async () => {
+        await mkdir(join(dir, "output"), { recursive: true });
+        for (const path of MEANWHILE) await writeFile(join(dir, path), "the agent's");
+      };
+      const executed = await app.inject({ method: "POST", url: `${BASE}/stages/${STAGE}/execute`, payload, headers: operator });
+      meanwhile.work = null;
+      expect(executed.json().outcome?.status, executed.body).toBe(status);
+      await reconcileTurn(root, REF, "turn_1");
+      await app.close();
+      const all = await lines(dir);
+      expect(all.map(({ path, origin }) => [path, origin])).toEqual([...MEANWHILE].sort().map((path) => [path, "agent"]));
+      for (const path of MEANWHILE.slice(0, 2)) {
+        const line = all.find((each) => each.path === path)!;
+        expect(await readFile(join(dir, ".revisions", path, line.previous as string), "utf-8")).toBe("at the start");
+      }
+    });
+  }
 
   it("what a stage a person ran wrote before it failed is theirs", async () => {
     const { app, dir, root } = await appWithTwoTakes();

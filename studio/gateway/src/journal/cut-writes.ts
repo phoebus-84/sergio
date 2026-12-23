@@ -20,8 +20,7 @@ import type { FastifyBaseLogger, FastifyRequest } from "fastify";
 import { relative, resolve, sep } from "node:path";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
 import { CUT_TIMELINE_PATH } from "@studio/contracts/src/cut-timeline.mjs";
-import { noteTurns, settleTurns } from "@studio/contracts/src/turn-files.mjs";
-import { cutPath, noteCutWritten, recordPath, type UnitRef } from "@studio/film";
+import { cutPath, noteCutWritten, type UnitRef } from "@studio/film";
 import { unitAt } from "../events/production-watch.js";
 import { originOf } from "./edits.js";
 
@@ -51,11 +50,7 @@ export async function noteCutWrites(
     const ref = cutUnitAt(root, absolute);
     if (!ref) continue;
     try {
-      // The record is the gateway's to write, for whoever asked: a person's is not the agent's work (ADR-0090).
-      const person = originOf(request) === "human";
-      if (person) await settleTurns(root, [recordPath(root, ref)]);
-      noteCutWritten(root, ref, person ? "person" : "agent");
-      if (person) await noteTurns(root, [recordPath(root, ref)]);
+      noteCutWritten(root, ref, originOf(request) === "human" ? "person" : "agent");
     } catch (error) {
       log?.warn(`the record of the cut at ${absolute} was not written: ${error instanceof Error ? error.message : String(error)}`);
     }

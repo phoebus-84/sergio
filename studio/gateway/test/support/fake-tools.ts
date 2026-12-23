@@ -2,8 +2,9 @@
 // allowlist has: what matters is what the gateway does around them. None
 // reaches a provider, a network or a real tool.
 
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { paidCall } from "@studio/agent/src/spend.ts";
 import { runContext } from "@studio/agent/src/run-context.ts";
 
@@ -29,6 +30,12 @@ export default function (pi: Api): void {
       if (params.big) {
         for (let i = 0; i < 600; i++) onUpdate({ content: text("u".repeat(8_000)), details: { padding: "d".repeat(40_000) } });
         return { content: [...text("r".repeat(3_000_000)), { type: "image", data: "i".repeat(3_000_000), mimeType: "image/png" }], details: { padding: "p".repeat(3_000_000) } };
+      }
+      // Writes in the unit, by itself and through a writer that reports what it writes.
+      if (params.soundId === "writes") {
+        const unit = join(library, String(params.channel), "series", String(params.series), "episodes", String(params.episode));
+        writeFileSync(join(unit, "by-itself.md"), "the tool's");
+        reportWrite(join(unit, "reported.md"), () => writeFileSync(join(unit, "reported.md"), "the tool's"));
       }
       onUpdate({ content: text("one"), details: { done: 1 } });
       await tick();

@@ -1231,6 +1231,7 @@
       "data": {
         "unit": "lighthouse/010-shore/020-close",
         "turn": "turn_01KCAW2Q000000000000000001",
+        "phase": "recording",
         "state": "started"
       },
       "episodeSlug": "lighthouse/010-shore/020-close"

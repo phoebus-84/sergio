@@ -11,6 +11,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CUT_RENDER_PATH } from "@studio/contracts/src/cut-timeline.mjs";
 import { projectKind } from "@studio/contracts/src/layout.mjs";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { libraryRootOf, renderUnit, unitLabel } from "@studio/film";
 import type { StageAdapter } from "../descriptor.js";
 
@@ -52,7 +53,7 @@ export const cutRender: StageAdapter = {
     for (const warning of render.warnings) ctx.log(`    ⚠️ ${warning.message}`);
     const record = join(ctx.episodeDir, CUT_RENDER_PATH);
     mkdirSync(dirname(record), { recursive: true });
-    writeFileSync(record, `${JSON.stringify({
+    reportWrite(record, () => writeFileSync(record, `${JSON.stringify({
       apiVersion: "studio.video/v1alpha1",
       kind: "CutRenderRecord",
       unit: ctx.ref,
@@ -63,7 +64,7 @@ export const cutRender: StageAdapter = {
       frames: render.frames,
       durationSeconds: render.durationSeconds,
       rendered: render.cascaded.map((child) => ({ unit: child.unit, renderId: child.renderId, reused: child.reused })),
-    }, null, 2)}\n`);
+    }, null, 2)}\n`));
     return [record];
   },
 };

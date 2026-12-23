@@ -17,6 +17,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { OperatorTool, OperatorTools } from "@studio/agent/mcp/operator.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
+import { besideUnreported } from "@studio/contracts/src/turn-files.mjs";
 import type { Origin, ToolRun, ToolRunResult } from "../contracts/types.js";
 import { unitKeyOf, type UnitRef } from "../agent/session-record.js";
 import { withoutLibraryPlace } from "../errors/index.js";
@@ -206,7 +207,9 @@ export class ToolRuns {
     let failed: boolean;
     let stopped = false;
     try {
-      const answer = await tools.run(run.tool, params, {
+      // What a tool writes with its own code is reported to no ledger: while one a person runs is at work, whose a changed file is is not known (ADR-0090).
+      const beside = <T>(work: () => Promise<T>): Promise<T> => (run.origin === "human" && !run.readOnly ? besideUnreported(root, ref, run.id, work) : work());
+      const answer = await beside(() => tools.run(run.tool, params, {
         signal: controller.signal,
         context: { origin: run.origin, actor: run.origin === "human" ? "human" : "gateway", correlationId: run.id },
         onUpdate: (update) => {
@@ -234,7 +237,7 @@ export class ToolRuns {
             this.say("tool-run.progress", run, words);
           }
         },
-      });
+      }));
       const content = asJson(answer.content ?? []);
       result = said({ content: Array.isArray(content) ? content : [], details: asJson(answer.details) } as ToolRunResult);
       failed = answer.isError;

@@ -108,6 +108,7 @@ async function during(s: Studio, unit: Ref, work: () => Promise<unknown>) {
   const after = tree(dir);
   await reconcileTurn(s.root, unit, "turn_1");
   return {
+    unknown: said().slice(already).filter(({ data }) => data.origin === "unknown").map(({ data }) => data.path).sort(),
     changed: [...new Set([...before.keys(), ...after.keys()])].filter((name) => before.get(name) !== after.get(name)).sort(),
     agents: said().slice(already).filter(({ data }) => data.origin === "agent").flatMap(({ data }) => [data.path, data.to, data.reason].filter((each) => each !== undefined)).sort(),
   };
@@ -199,7 +200,6 @@ const CASES: Record<string, Case> = {
     unit: EPISODE, needs: canRender, first: (s) => s.put(s.episode, "music/a.strudel", PIECE),
     ask: (s, by) => s.ask(by, "POST", `${CHANNELS}/music/render`, { path: "music/a.strudel", output: "music/a.wav", cycles: 1 }),
   },
-  "POST /api/channels/:channel/series/:series/episodes/:episode/snapshot": { unit: EPISODE, ask: (s, by) => s.ask(by, "POST", `${CHANNELS}/snapshot`, {}) },
 };
 /** Driven elsewhere, on what each needs: a pipeline's takes, and a cut held for a lock. */
 const ELSEWHERE: Record<string, string> = {
@@ -211,16 +211,18 @@ const ELSEWHERE: Record<string, string> = {
 };
 
 describe("the gateway's routes that are asked to change something", () => {
-  it("are each in one list, which says what it writes in a unit, and no list names another", async () => {
+  it("are each in one list, which says who writes for it in a unit, and no list names another", async () => {
     const { gateway } = await studio();
     const routes = [...new Set(gateway.routes.filter(({ method }) => ["POST", "PUT", "PATCH", "DELETE"].includes(method)).map(({ method, url }) => `${method} ${url}`))].sort();
-    const { writes, keptByHistory, writesNothing } = CHANGING_ROUTES;
-    const listed = [...writes, ...keptByHistory, ...Object.keys(writesNothing)];
+    const { reported, unreported, keptByHistory, writesNothing } = CHANGING_ROUTES;
+    const writes = Object.keys(reported);
+    const listed = [...writes, ...Object.keys(unreported), ...keptByHistory, ...Object.keys(writesNothing)];
     expect(listed.filter((route, i) => listed.indexOf(route) !== i), "in two lists").toEqual([]);
-    expect(routes.filter((route) => !listed.includes(route)), "in no list: say in journal/person-writes.ts what it writes").toEqual([]);
+    expect(routes.filter((route) => !listed.includes(route)), "in no list: say in journal/person-writes.ts who writes for it, and have that report it").toEqual([]);
     expect(listed.filter((route) => !routes.includes(route)), "no route of the gateway").toEqual([]);
     expect(Object.values(writesNothing).every((why) => why.length > 0)).toBe(true);
     expect(writes.filter((route) => !(route in CASES) && !(route in ELSEWHERE)), "not driven by a test").toEqual([]);
+    expect(Object.keys(UNREPORTED).sort()).toEqual(Object.keys(unreported).sort());
   });
 });
 
@@ -326,7 +328,6 @@ const QUIET: Record<string, Quiet> = {
   "POST /api/channels/:channel/series/:series/episodes/:episode/layout-sheet/review": { first: sheeted, ask: (s) => s.ask("person", "POST", `${CHANNELS}/layout-sheet/review`, { decision: "approved", sheetHash: sha("grid") }) },
   "POST /api/channels/:channel/series/:series/episodes/:episode/agent/messages": { ask: async (s) => { await s.ask("person", "POST", `${CHANNELS}/agent/messages`, { text: "Hello." }); await pause(200); } },
   "POST /api/channels/:channel/series/:series/episodes/:episode/agent/stop": { ask: async (s) => { await s.ask("person", "POST", `${CHANNELS}/agent/messages`, { text: "Hello." }); await s.ask("person", "POST", `${CHANNELS}/agent/stop`); await pause(200); } },
-  "POST /api/channels/:channel/series/:series/episodes/:episode/tool-runs": { ask: async (s) => { await s.ask("person", "POST", `${CHANNELS}/tool-runs`, { tool: "pva_synthesize_nonverbal_audio", params: { soundId: "surf" } }); await pause(200); } },
   "DELETE /api/channels/:channel/series/:series/episodes/:episode/tool-runs/:run": {
     unit: FILM, first: async (s) => { running = (await s.ask("person", "POST", `${FILM_STAGES}/tool-runs`, { tool: "pva_render_cut" }) as { id: string }).id; },
     ask: async (s) => { await s.ask("person", "DELETE", `${FILM_STAGES}/tool-runs/${running}`); await pause(200); },
@@ -351,7 +352,32 @@ describe("a route said to write nothing in a unit", () => {
       const keys = { envFile: () => null, fetch: (async () => new Response("{}", { status: 200 })) as typeof fetch };
       const s = await studio({ agent: quietAgent, toolsExtension: FAKE_TOOLS, keys });
       await first?.(s);
-      expect(await during(s, unit, () => ask(s))).toEqual({ changed: [], agents: [] });
+      expect(await during(s, unit, () => ask(s))).toEqual({ changed: [], agents: [], unknown: [] });
+    });
+  }
+});
+
+// ── The routes whose writers cannot report ──────────────────────────────────
+
+const UNREPORTED: Record<string, { ask: (s: Studio) => Promise<unknown>; unknown: string[]; claimed: string[] }> = {
+  "POST /api/channels/:channel/series/:series/episodes/:episode/snapshot": {
+    ask: (s) => s.ask("person", "POST", `${CHANNELS}/snapshot`, {}), unknown: [".snapshots/v1.json", "pipeline.snapshot.yaml"], claimed: [],
+  },
+  "POST /api/channels/:channel/series/:series/episodes/:episode/tool-runs": {
+    ask: async (s) => { await s.ask("person", "POST", `${CHANNELS}/tool-runs`, { tool: "pva_synthesize_nonverbal_audio", params: { soundId: "writes" } }); await pause(300); },
+    unknown: ["by-itself.md"], claimed: ["reported.md"],
+  },
+};
+describe("a route whose writer cannot report", () => {
+  for (const [route, { ask, unknown, claimed }] of Object.entries(UNREPORTED)) {
+    it(`${route}: claims nothing, and what it wrote is said to be of unknown origin`, { timeout: 60_000 }, async () => {
+      const s = await studio({ agent: quietAgent, toolsExtension: FAKE_TOOLS });
+      const found = await during(s, EPISODE, async () => {
+        s.put(s.episode, "before.md", "the agent's");
+        await pause(50);
+        await ask(s);
+      });
+      expect(found).toEqual({ changed: ["before.md", ...unknown, ...claimed].sort(), agents: ["before.md"], unknown });
     });
   }
 });

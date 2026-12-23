@@ -12,8 +12,8 @@
 // nothing, so any actor may do it; the journal records who.
 // ---------------------------------------------------------------------------
 
-import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { existsSync, renameSync } from "node:fs";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   PINS_DIR,
@@ -25,6 +25,7 @@ import {
 } from "@studio/contracts/src/source-pins.mjs";
 import type { PinChange, SourcePin, SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { propagate } from "../staleness/index.js";
 import type { ResolvedPipeline } from "../pipeline/types.js";
 import type { EpisodeRef } from "./types.js";
@@ -67,7 +68,7 @@ function affectedBy(pipeline: ResolvedPipeline, usedBy: string[], ref: EpisodeRe
 async function writeAtomically(file: string, content: string): Promise<void> {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   await writeFile(tmp, content, "utf-8");
-  await rename(tmp, file);
+  reportWrite(file, () => renameSync(tmp, file));
 }
 
 async function readPinFiles(episodeDir: string): Promise<{ file: string; raw: unknown; error?: string }[]> {

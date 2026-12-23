@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFile
 import { dirname, join } from "node:path";
 import { PINS_DIR, inventory, validateSourcePin, type SourcePin, type SourceRef } from "@studio/contracts/src/source-pins.mjs";
 import { STYLE_BINDING, STYLE_PIN_ID } from "@studio/contracts/src/style.mjs";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import {
   nearestStyledTarget, sameTarget, styleDirOf, unitDirOf, unitLevel, unitsUnder,
   type StyleTarget, type UnitLevel, type UnitRef,
@@ -76,7 +77,7 @@ function writeAtomically(target: string, content: string): void {
   mkdirSync(dirname(target), { recursive: true });
   const temporary = `${target}.${process.pid}.${(temporaries += 1)}.tmp`;
   writeFileSync(temporary, content, "utf-8");
-  renameSync(temporary, target);
+  reportWrite(target, () => renameSync(temporary, target));
 }
 
 export type PinOutcome = "pinned" | "kept" | "moved" | "unstyled";

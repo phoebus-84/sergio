@@ -16,6 +16,7 @@ import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { contactSheet, detectSegments, makeProxy, measureLoudness, probeFile, type MediaInfo } from "@av/video-composer";
 import { filmPath, projectKind } from "@studio/contracts/src/layout.mjs";
 import { PATH_LINK_ESCAPE, guardPath, realPathOf } from "@studio/contracts/src/path-guard.mjs";
+import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAtomically } from "./authoring.js";
 import { serialize } from "./cut-store.js";
 import { FilmError, existingUnitDir, libraryRelative, type UnitRef } from "./units.js";
@@ -161,8 +162,7 @@ export async function ingestFootage(root: string, film: string, file: string, op
   const relative = `${FOOTAGE_DIR}/media/${id}${extension}`;
   const target = join(dir, relative);
   mkdirSync(join(dir, FOOTAGE_DIR, "media"), { recursive: true });
-  if (options.link) symlinkSync(source, target);
-  else copyFileSync(source, target);
+  reportWrite(target, () => (options.link ? symlinkSync(source, target) : copyFileSync(source, target)));
 
   const warnings: string[] = [];
   const tools = options.signal ? { signal: options.signal } : {};
@@ -197,7 +197,7 @@ export async function ingestFootage(root: string, film: string, file: string, op
       return;
     }
     try {
-      await work();
+      await (output ? reportMaking(join(dir, output), work) : work());
     } catch (error) {
       if (options.signal?.aborted) {
         missing.push(what);

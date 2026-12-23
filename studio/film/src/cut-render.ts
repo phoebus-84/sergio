@@ -24,6 +24,7 @@ import { filmPath } from "@studio/contracts/src/layout.mjs";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
+import { reportMaking, reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAtomically } from "./authoring.js";
 import { withCutLock } from "./cut-lock.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
@@ -459,7 +460,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   const output = join(outputDir, `${renderId}.mp4`);
   let result: RenderCutResult;
   try {
-    result = await renderCut(resolved.cut, {
+    result = await reportMaking([output, join(outputDir, `${renderId}.mix.wav`)], () => renderCut(resolved.cut, {
       output,
       workDir: join(dir, WORK_DIR),
       quality,
@@ -469,20 +470,21 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
       ...(options.range ? { range: options.range } : {}),
       ...(options.signal ? { signal: options.signal } : {}),
       ...(options.onProgress ? { onProgress: (progress) => options.onProgress!({ ...progress, unit: unitLabel(ref) }) } : {}),
-    });
+    }));
   } catch (error) {
     if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${error.message}`, error.code, error.problems as CutProblem[]);
     throw error;
   }
 
   // A still of the render's middle, to stand for it wherever the unit is listed. Missing one is no failure.
-  await extractStill(output, result.durationSeconds / 2, join(outputDir, `${renderId}.jpg`), { width: 640 }).catch(() => undefined);
+  const still = join(outputDir, `${renderId}.jpg`);
+  await reportMaking(still, () => extractStill(output, result.durationSeconds / 2, still, { width: 640 })).catch(() => undefined);
 
   // The file is read back before it can become the unit's render: is it what the renderer says it made?
   const audited = await auditCutRender(output, result, levelOf(ref), { range: options.range !== undefined, ...(options.signal ? { signal: options.signal } : {}) });
   // Cancelled while it was read back: like a render cancelled while it was made, it leaves nothing behind.
   if (options.signal?.aborted) {
-    for (const made of [output, join(outputDir, `${renderId}.jpg`), ...(result.mix ? [result.mix] : [])]) rmSync(made, { force: true });
+    for (const made of [output, join(outputDir, `${renderId}.jpg`), ...(result.mix ? [result.mix] : [])]) reportWrite(made, () => rmSync(made, { force: true }));
     throw new FilmError("the render was cancelled", "cancelled");
   }
 
@@ -609,7 +611,7 @@ export async function settleRenderJournal(unitDirectory: string): Promise<string
     try {
       const written = await appendJournalEvent(unitDirectory, JSON.parse(readFileSync(join(outputDir, name), "utf-8")) as RenderJournalEvent);
       if (written === null) continue; // still not possible: kept
-      rmSync(join(outputDir, name), { force: true });
+      reportWrite(join(outputDir, name), () => rmSync(join(outputDir, name), { force: true }));
       settled.push(name.slice(0, -PENDING_JOURNAL.length));
     } catch { /* a line the journal refuses, or a file that is not one: kept for a person to look at */ }
   }
@@ -629,7 +631,7 @@ export async function renderUnitFrame(
   const at = Math.max(0, Math.min(cutDuration(stored.cut) - 1, Math.round(frame)));
   const output = join(dir, "artifacts", "frames", `frame-${String(at).padStart(6, "0")}-r${stored.cut.revision}.jpg`);
   try {
-    await renderCutFrame(resolved.cut, at, output, { resolveFile: resolved.resolveFile, ...(options.width ? { width: options.width } : {}) });
+    await reportMaking(output, () => renderCutFrame(resolved.cut, at, output, { resolveFile: resolved.resolveFile, ...(options.width ? { width: options.width } : {}) }));
   } catch (error) {
     if (error instanceof CutError) throw new FilmError(`${unitLabel(ref)}: ${error.message}`, error.code, error.problems as CutProblem[]);
     throw error;

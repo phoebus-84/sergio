@@ -11,7 +11,10 @@ import { ErrorCode, GatewayError, type ErrorCodeType } from "../errors/index.js"
 import type { ExecutionError, Result, StageOutcome } from "@studio/runtime";
 import type { RerunMode } from "@studio/runtime";
 import { makeExecutionService, DEFAULT_PIPELINE } from "../runtime/service.js";
+import { randomUUID } from "node:crypto";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
+import { besideUnreported } from "@studio/contracts/src/turn-files.mjs";
+import { originOf } from "../journal/edits.js";
 import { isName, unitFolder } from "../agent/session-record.js";
 import { FilmError, existingUnitDir, filmUnit, levelOf, listScenes, listShots, sceneUnit, shotUnit, unitKey, unitOf } from "@studio/film";
 import type { ReviewsWaiting, WaitingReview } from "../contracts/types.js";
@@ -260,7 +263,9 @@ export function registerProductionRoutes(
     // library would be made by its snapshot (#200).
     refuseMissing(await workspace.missing(ref));
     const pipeline = await inheritedPipeline(workspace, ref);
-    const result = await runtime.resolve(ref, pipeline);
+    const resolve = () => runtime.resolve(ref, pipeline);
+    // Another process writes it: whose a file changed meanwhile is is not known (ADR-0090).
+    const result = await (originOf(request) === "human" ? besideUnreported(options.libraryRoot, ref, `snapshot_${randomUUID()}`, resolve) : resolve());
     if (!result.ok) throw runtimeRefusal(result, options.libraryRoot);
     return { ok: true, snapshot: result.data, message: "Snapshot created" };
   });

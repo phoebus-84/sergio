@@ -3642,6 +3642,7 @@
       "required": [
         "unit",
         "turn",
+        "phase",
         "state"
       ],
       "properties": {
@@ -3653,7 +3654,14 @@
         "turn": {
           "type": "string",
           "minLength": 1,
-          "description": "The turn being recorded: the `correlationId` of its lines in the unit's journal."
+          "description": "The turn being recorded, or prepared: the `correlationId` of its lines in the unit's journal."
+        },
+        "phase": {
+          "enum": [
+            "recording",
+            "preparing"
+          ],
+          "description": "`recording`: what the agent changed in its last turn is being recorded; `preparing`: the unit's files are being noted, before the agent has the message."
         },
         "state": {
           "enum": [
@@ -3675,7 +3683,7 @@
         "data",
         "episodeSlug"
       ],
-      "description": "`pi` `turn-recording` (ADR-0090): a message to the unit's agent waits while what the agent changed in its last turn is being recorded, and when it no longer does. Said only when a message waits.",
+      "description": "`pi` `turn-recording` (ADR-0090): a message to the unit's agent waits, and when it no longer does: while what the agent changed in its last turn is being recorded, or while the next is being prepared, once that has taken over a second. Said only when a message waits.",
       "properties": {
         "schema": {
           "type": "string",

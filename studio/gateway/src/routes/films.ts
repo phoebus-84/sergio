@@ -34,7 +34,7 @@ import { EventBus, createEvent } from "../events/bus.js";
 import type { FilmCreated, FilmSummary, FilmTree as FilmTreeAnswer, RenderInProgress, SceneCreated, ShotCreated, UnitManifest, UnitManifestAnswer, UnitManifestChange } from "../contracts/types.js";
 import { validateFilmUnits } from "@studio/contracts/src/film-units.mjs";
 import { StyleError, applyStyle, findStyle, syncStylePin } from "@studio/style";
-import { noteRendered } from "../journal/person-writes.js";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { journalEdit, originOf } from "../journal/edits.js";
 import { refuse, refuseCarried } from "../errors/index.js";
 
@@ -428,7 +428,7 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
         else if (typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) document.set(key, value);
         else return refuse(reply, 400, "bad-input", `"${String(value)}" is not a pipeline id`);
       }
-      writeFileSync(file, document.toString());
+      reportWrite(file, () => writeFileSync(file, document.toString()));
       const keys = changedKeys(before, mappingOf(document.toJS()));
       if (keys.length > 0) await journalEdit(root, ref, { type: "manifest-changed", data: { document: "control", keys, origin: originOf(request) } }, request.log);
       publish("unit.control-changed", ref, {});
@@ -644,7 +644,6 @@ export function registerFilmRoutes(app: FastifyInstance, options: FilmRouteOptio
     }).then(async (render: UnitRender) => {
       const flatten = (r: UnitRender): { unit: string; renderId: string; reused: boolean }[] =>
         [...r.cascaded.flatMap(flatten), { unit: unitKey(r.unit), renderId: r.renderId, reused: r.reused }];
-      if (originOf(request) === "human") await noteRendered(root, render);
       publish("render.completed", ref, {
         quality, renderId: render.renderId, path: render.path, current: render.current, reused: render.reused,
         frames: render.frames, durationSeconds: render.durationSeconds,

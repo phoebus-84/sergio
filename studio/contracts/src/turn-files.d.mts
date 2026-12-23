@@ -3,6 +3,7 @@
 
 import type { EpisodeRef } from "./journal.mjs";
 import type { FileHistory } from "./file-history.mjs";
+import type { WriteLedger } from "./write-ledger.mjs";
 import type { HeldLocks, LibraryLockOptions } from "./file-locks.mjs";
 
 export interface BaselineLimits {
@@ -80,12 +81,15 @@ export declare function takeOver(root: string, unit: EpisodeRef, id: string, clo
 /** For file-history.mjs: say what the agent did to files (or, with `tree`, in folders) whose lock is held, and answer what to call once they are changed. */
 export declare function besideTurns(history: FileHistory, held: HeldLocks, files: readonly string[], options?: { tree?: boolean }): Promise<() => Promise<void>>;
 
-/** Before a change made for a person that does not go through file-history.mjs, of files or folders by their whole paths. */
-export declare function settleTurns(root: string, files: readonly string[], options?: { warn?: (message: string) => void; waitMs?: number }): Promise<void>;
-/** After it, the files it wrote: they are as they are by that change, not by the agent. */
-export declare function noteTurns(root: string, files: readonly string[], options?: {
-  waitMs?: number;
-  /** Files it may have written, whose bytes were not read to know it: said as the person's, with `revisionUnknown`. */
-  unknown?: readonly string[];
-  warn?: (message: string) => void;
-}): Promise<void>;
+/**
+ * The ledger of one request made for a person: hand it to `withLedger`
+ * (write-ledger.mjs) around the request's work. What its writers report is
+ * theirs; nothing else is. `settled` resolves once it is all noted, or after `waitMs`.
+ */
+export declare function requestLedger(root: string, options?: { warn?: (message: string) => void }): WriteLedger & { settled(waitMs: number): Promise<void> };
+
+/** Run `work`, which writes files of the unit for a person and cannot report them: what is last changed as it ran is said to be of `unknown` origin. */
+export declare function besideUnreported<T>(root: string, unit: EpisodeRef, id: string, work: () => Promise<T>): Promise<T>;
+
+/** Remove the marks of turns whose unit is in the library no more. */
+export declare function dropGone(root: string): Promise<void>;

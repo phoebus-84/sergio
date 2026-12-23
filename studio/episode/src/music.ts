@@ -19,6 +19,7 @@ import {
   type AudioAnalysis, type Inspection, type Leveled, type Problem, type Rendering,
 } from "@av/strudel";
 import { MUSIC_DIR, MUSIC_EXTENSION, MUSIC_RENDER_SUFFIX, validateMusicRender, type MusicRenderRecord, type MusicStem } from "@studio/contracts/src/music-renders.mjs";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 
 export type MusicErrorCode = "bad-request" | "no-such-piece" | "bad-code" | "no-browser" | "render-failed";
 
@@ -344,7 +345,8 @@ export async function renderMusic(dir: string, request: MusicRequest, options: M
       // A new file: never through whatever is at the temporary name.
       rmSync(temporary, { force: true });
       writeFileSync(temporary, bytes, { flag: "wx" });
-      renameSync(temporary, await place(rel));
+      const file = await place(rel);
+      reportWrite(file, () => renameSync(temporary, file));
     };
     for (const file of files) await write(file.path, file.bytes);
     await write(recordPath, `${JSON.stringify(record, null, 2)}\n`);

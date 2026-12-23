@@ -1,5 +1,7 @@
+import { writeFileSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import type { AdapterContext, StageAdapter } from "../descriptor.js";
 
 /**
@@ -64,7 +66,7 @@ async function performQa(ctx: AdapterContext): Promise<string[]> {
       timestamp: new Date().toISOString(),
     };
     const outPath = path.join(ctx.episodeDir, "artifacts", "qa-report.json");
-    await fs.writeFile(outPath, JSON.stringify(report, null, 2));
+    reportWrite(outPath, () => writeFileSync(outPath, JSON.stringify(report, null, 2)));
     ctx.log("  qa: no render found");
     return [outPath];
   }
@@ -137,6 +139,6 @@ async function performQa(ctx: AdapterContext): Promise<string[]> {
   }
 
   const outPath = path.join(ctx.episodeDir, "artifacts", "qa-report.json");
-  await fs.writeFile(outPath, JSON.stringify(report, null, 2));
+  reportWrite(outPath, () => writeFileSync(outPath, JSON.stringify(report, null, 2)));
   return [outPath];
 }

@@ -85,9 +85,10 @@ export async function renewLock(lock, now = Date.now, ttlMs = LOCK_TTL_MS) {
     throw error;
   }
   try {
-    if (parseLock(await handle.readFile("utf-8")).token !== lock.token) return false;
-    // One write of the same length: a reader never sees it cut short.
-    await handle.write(lease(lock.token, lock.resource, now, ttlMs), 0);
+    const held = parseLock(await handle.readFile("utf-8"));
+    if (held.token !== lock.token) return false;
+    // One write of the same length: a reader never sees it cut short. What it says it is of stays: an open turn's says how far it is.
+    await handle.write(lease(lock.token, held.resource, now, ttlMs), 0);
     return true;
   } finally {
     await handle.close();

@@ -54,19 +54,35 @@ function overlap(a, b) {
   return long.startsWith(short.endsWith(path.sep) ? short : short + path.sep);
 }
 
-/** Run `work` once no change asked before it holds one of `keys` or a folder of one; release them however it ends. */
-export async function withFileLocks(keys, work) {
+/**
+ * Run `work` once no change asked before it holds one of `keys` or a folder of
+ * one; release them however it ends. With `waitMs`, refused with
+ * FilesBusyError when one still does after it.
+ */
+export async function withFileLocks(keys, work, { waitMs = Infinity } = {}) {
   const mine = [...new Set(keys)].sort();
   const before = asked.filter((held) => held.keys.some((key) => mine.some((own) => overlap(key, own))));
   let release;
   const entry = { keys: mine, done: new Promise((resolve) => (release = resolve)) };
   asked.push(entry);
   try {
-    await Promise.all(before.map((held) => held.done));
+    if (before.length > 0) await inTime(Promise.all(before.map((held) => held.done)), waitMs);
     return await work();
   } finally {
     asked.splice(asked.indexOf(entry), 1);
     release();
+  }
+}
+
+/** Wait for `done`, `waitMs` at most. */
+async function inTime(done, waitMs) {
+  if (waitMs === Infinity) return done;
+  let timer;
+  const late = new Promise((_, refuse) => { timer = setTimeout(() => refuse(new FilesBusyError()), waitMs); });
+  try {
+    return await Promise.race([done, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -235,11 +251,13 @@ class HeldLocks {
  * anything. A `work` that meets a system's error once its locks are lost is
  * refused the same: what it met is another process's change under it.
  *
- * `ttlMs`, `now` (the wall clock) and `monotonic` are a test's to give.
+ * `queueMs` bounds the wait for a change of this same process, which has no
+ * bound otherwise. `ttlMs`, `now` (the wall clock) and `monotonic` are a
+ * test's to give.
  */
 export async function withLibraryLocks(root, keys, work, options = {}) {
   const { ttlMs = LOCK_TTL_MS, now = Date.now, monotonic = monotonicNow } = options;
-  const { waitMs = ttlMs + WAIT_BEYOND_MS } = options;
+  const { waitMs = ttlMs + WAIT_BEYOND_MS, queueMs } = options;
   return withFileLocks(keys, async () => {
     const wanted = [...new Set(keys)].sort();
     // One folder for a library, however its root is spelled: its real path's.
@@ -264,5 +282,5 @@ export async function withLibraryLocks(root, keys, work, options = {}) {
       await held.end();
       await Promise.all(locks.map(releaseLock));
     }
-  });
+  }, { waitMs: queueMs });
 }

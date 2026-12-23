@@ -12,11 +12,13 @@
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
+import { renameSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
 import type { AssetList, AssetSelected } from "@studio/contracts/bindings/ts/level-files.ts";
+import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { refuse } from "../errors/index.js";
 
 interface AssetAttempt {
@@ -69,7 +71,7 @@ async function readManifest(file: string): Promise<AssetManifest | null> {
 async function writeManifest(file: string, manifest: AssetManifest): Promise<void> {
   const tmp = `${file}.${randomUUID()}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(manifest, null, 2) + "\n");
-  await fs.rename(tmp, file);
+  reportWrite(file, () => renameSync(tmp, file));
 }
 
 export function registerAssetRoutes(app: FastifyInstance, root: string): void {
