@@ -57,6 +57,19 @@ describe("the list of a person's tools", () => {
     }
   });
 
+  it("takes the research tools on an episode and on a film's unit: no parameter of theirs is a unit's name that means something else", () => {
+    for (const unit of [EPISODE, SHOT]) {
+      for (const [name, sent] of [
+        ["pva_add_research_source", { title: "A page", url: "https://example.org", level: "channel" }], ["pva_research_sources", { query: "tide" }], ["pva_citations", { path: "notes.md" }],
+        ["pva_search_reference_pictures", { title: "A film", director: "D. Rector" }], ["pva_save_reference_picture", { file: "references/a.png", use: "reference-only", title: "A film" }], ["pva_reference_pictures", {}],
+      ] as const) {
+        const prepared = prepareParams(tool(name), unit, sent);
+        const own = name === "pva_search_reference_pictures" ? {} : { channel: unit.channel, series: unit.series, episode: unit.episode };
+        expect(prepared, name).toEqual({ ok: true, params: { ...sent, ...own } });
+      }
+    }
+  });
+
   it("holds no tool a person has a route for, nor one of the agent's own", () => {
     for (const name of [
       "pva_claim_stage", "pva_complete_stage", "pva_run_stage", "pva_run_pipeline", "pva_request_approval", "pva_snapshot", "pva_journal",
@@ -68,14 +81,15 @@ describe("the list of a person's tools", () => {
   it("holds the research tools, those that only read said so", () => {
     const research = Object.entries(OPERATOR_TOOLS).filter(([, t]) => t.kind === "research").map(([name]) => name);
     expect(research).toEqual([
-      "pva_fetch_media", "pva_index_media_meaning", "pva_reuse_local_media", "pva_derive_media", "pva_mapillary", "pva_poly_haven", "pva_create_source", "pva_ingest_footage", "pva_footage", "pva_inspect_media",
+      "pva_fetch_media", "pva_index_media_meaning", "pva_reuse_local_media", "pva_derive_media", "pva_mapillary", "pva_poly_haven", "pva_create_source",
+      "pva_add_research_source", "pva_save_reference_picture", "pva_ingest_footage", "pva_footage", "pva_inspect_media",
     ]);
-    for (const name of ["pva_search_media", "pva_search_local_media", "pva_check_provenance", "pva_sources"]) expect(tool(name)).toMatchObject({ kind: "read", readOnly: true });
+    for (const name of ["pva_search_media", "pva_search_local_media", "pva_check_provenance", "pva_sources", "pva_research_sources", "pva_citations", "pva_search_reference_pictures", "pva_reference_pictures"]) expect(tool(name)).toMatchObject({ kind: "read", readOnly: true });
   });
 
-  it("leaves out, with why, a tool that a parameter could turn on another place, that runs commands or code, or that blocks the gateway", () => {
+  it("leaves out, with why, a tool that a parameter could turn on another place, that runs commands, or that writes in the unit unkept", () => {
     expect(Object.keys(LEFT_OUT).sort()).toEqual([
-      "pva_blender_create_scene", "pva_probe_media", "pva_register_take", "pva_release_model", "pva_render_graphics", "pva_render_terminal", "pva_stitch_video_clips", "pva_synthesize_sound",
+      "pva_blender_create_scene", "pva_probe_media", "pva_register_take", "pva_release_model", "pva_render_terminal",
     ]);
     for (const [name, why] of Object.entries(LEFT_OUT)) {
       expect([name, tools.get(name), name in OPERATOR_TOOLS]).toEqual([name, null, false]);

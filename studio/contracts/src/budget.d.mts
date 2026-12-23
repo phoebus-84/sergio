@@ -168,6 +168,8 @@ interface CloseInput {
 
 /** What the line of a spend says of undoing what it paid for (ADR-0088). */
 export declare const SPENT_FOR_GOOD: string;
+/** From here on, this process reserves nothing: whoever asks is thrown `why` (ADR-0093). */
+export declare function reserveNothingHere(why: string): void;
 export declare function reserveSpend(episodeDir: string, input: ReserveInput): Promise<LedgerResult<{ reserveId: string }>>;
 export declare function settleSpend(
   episodeDir: string,

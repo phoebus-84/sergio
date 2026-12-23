@@ -57,7 +57,11 @@ export interface ImageChoice {
   aspectRatio?: string;
   seed?: number;
   referenceImagePaths?: string[];
+  referenceIds?: string[];
 }
+
+/** The most pictures one is drawn after, by path and by id together. */
+export const MAX_REFERENCES = 5;
 
 export type ImagePlan = {
   model: string;
@@ -181,12 +185,14 @@ function namedByCall(libraryRoot: string, { role, unit }: ModelAsk, choice: Imag
   return { ...pictureModel(named), from: choice.model !== undefined ? "model" : "provider" };
 }
 
-const NO_REFERENCES = `referenceImagePaths requires provider "${CODEX_PROVIDER}" (image.provider: openai-codex): a fal model here draws from the prompt alone`;
+const noReferences = (after = "referenceImagePaths") => `${after} requires provider "${CODEX_PROVIDER}" (image.provider: openai-codex): a fal model here draws from the prompt alone`;
 
 /** The plan of one picture for the unit the parameters name; throws, saying why, when it cannot be drawn as asked. */
 function planImage(libraryRoot: string, params: WorkspaceParams, choice: ImageChoice): ImagePlan {
   if (typeof params.channel !== "string" || !params.channel) throw new Error("channel is needed: its pipeline.yaml says who draws");
-  const role = choice.referenceImagePaths?.length ? STILL_FROM_REFERENCES : STILL_FROM_PROMPT;
+  // Named by its path or by its id (ADR-0095), a picture is drawn after others: another kind of work.
+  const after = choice.referenceImagePaths?.length ? "referenceImagePaths" : choice.referenceIds?.length ? "referenceIds" : undefined;
+  const role = after ? STILL_FROM_REFERENCES : STILL_FROM_PROMPT;
   const unit = unitOf(params);
   const ask: ModelAsk = { role, unit, runs: drawsHere };
   const call = namedByCall(libraryRoot, ask, choice);
@@ -195,11 +201,11 @@ function planImage(libraryRoot: string, params: WorkspaceParams, choice: ImageCh
     chosen = modelFor(libraryRoot, { ...ask, ...(call ? { call } : {}) });
   } catch (e) {
     if (role !== STILL_FROM_REFERENCES || !(e instanceof ModelRefused)) throw e;
-    throw new ModelRefused({ ...e.refusal, reason: `${NO_REFERENCES}. ${e.refusal.reason}` });
+    throw new ModelRefused({ ...e.refusal, reason: `${noReferences(after)}. ${e.refusal.reason}` });
   }
   const { kind, model } = pictureProvider(chosen);
   // A model nobody declares is not known to take any: it is asked with a prompt alone.
-  if (kind === "fal" && role === STILL_FROM_REFERENCES) throw new Error(NO_REFERENCES);
+  if (kind === "fal" && role === STILL_FROM_REFERENCES) throw new Error(noReferences(after));
   if (kind === "codex") return planCodex(model, chosen.binding, choice);
   drawsPictures(model);
   // A source has no budget: a paid provider is refused before anything is written.
@@ -222,6 +228,8 @@ export function checkPicture(libraryRoot: string, unit: WorkspaceParams, ask: Pi
   if ((ask.outputWidth === undefined) !== (ask.outputHeight === undefined)) {
     throw new Error("outputWidth and outputHeight must be supplied together");
   }
+  const after = (ask.referenceImagePaths?.length ?? 0) + (ask.referenceIds?.length ?? 0);
+  if (after > MAX_REFERENCES) throw new Error(`a picture is drawn after ${MAX_REFERENCES} others at most, and ${after} are given in referenceImagePaths and referenceIds`);
   const workspace = workspaceOf(libraryRoot, unit);
   return { workspace, plan: planImage(libraryRoot, unit, ask) };
 }

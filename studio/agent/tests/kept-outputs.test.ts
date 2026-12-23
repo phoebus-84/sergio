@@ -128,6 +128,7 @@ const CASES: Record<string, Case> = {
     on: ["episode"], seed: (dir, _root, ref) => specEpisode(dir, ref), params: {},
     again: { seed: (dir) => editSpec(dir, (spec) => { spec.data.title = `${spec.data.title} (revised)`; spec.revision += 1; }) },
   },
+  pva_render_graphics: { on: EVERY, params: { contentKind: "title-card", text: "Low tide", width: 320, height: 180 }, again: { params: { contentKind: "title-card", text: "High tide", width: 320, height: 180 } } },
   pva_location_set: { on: ["film"], seed: posed, params: { ...SET, pictures: PICTURES }, again: null },
   pva_location_views: { on: ["film"], seed: posed, params: { ...SET, viewsId: "around", path: "orbit", count: 3, plate: true }, again: { params: { ...SET, viewsId: "closer", path: "orbit", count: 2 } } },
   pva_location_splat: { on: ["film"], seed: posed, params: SET, again: null },
@@ -159,6 +160,7 @@ const CASES: Record<string, Case> = {
   },
   pva_extend_episode: { on: ["episode"], seed: all(bring("clip.mp4", "master.mp4"), bring("music.wav", "assets/music/a.wav"), bring("music.wav", "assets/music/b.wav")), params: { master: "master.mp4", durationSeconds: 60, music: ["assets/music/a.wav", "assets/music/b.wav"] }, again: {} },
   pva_render_cut: { on: ["shot"], seed: cut, params: {}, again: { seed: recut } },
+  pva_stitch_video_clips: { on: EVERY, seed: bring("clip.mp4", "assets/animation/c1.mp4"), params: { clipPaths: ["assets/animation/c1.mp4"] }, again: { params: { clipPaths: ["assets/animation/c1.mp4", "assets/animation/c1.mp4"] } } },
   pva_rig_shot: {
     on: EVERY, seed: (dir) => { rig(dir); writeTake(dir); writeFace(dir, "guide", readFileSync(join(dir, "assets/models/guide.glb"))); },
     params: { shotId: "walk", rigPath: "assets/models/guide.glb", face: "artifacts/face/guide", says: "line", overwrite: true }, again: { params: { shotId: "walk", rigPath: "assets/models/guide.glb", face: "artifacts/face/guide", says: "line", feels: "happy@0", overwrite: true } },
@@ -171,6 +173,7 @@ const CASES: Record<string, Case> = {
 
   pva_synthesize_speech: { on: EVERY, params: { sceneId: "s1", text: "Il lampo.", voice: "ryan" }, again: {} },
   pva_clean_voice: { on: EVERY, seed: bring("line.wav", "assets/raw.wav"), params: { inputPath: "assets/raw.wav", outputPath: "assets/sounds/clean.wav" }, again: null },
+  pva_synthesize_sound: { on: EVERY, params: { soundId: "surf", kind: "sea", durationSeconds: 0.5 }, again: { params: { soundId: "surf", kind: "sea", durationSeconds: 0.7 } } },
   pva_synthesize_nonverbal_audio: { on: EVERY, params: { cueId: "hm", emotion: "idea", durationSeconds: 0.2 }, again: { params: { cueId: "hm", emotion: "idea", durationSeconds: 0.4 } } },
   pva_music_render: { on: EVERY, seed: (dir) => put(dir, "music/theme.strudel", "drums: s('bd*2')"), params: { path: "music/theme.strudel", cycles: 1, stems: true }, again: {} },
 
@@ -186,6 +189,15 @@ const CASES: Record<string, Case> = {
   pva_blender_render: {
     on: EVERY, seed: (dir) => put(dir, "artifacts/scene.blend", "BLENDER source"), again: null,
     params: { mode: "animation", trustedInput: true, batch: [{ sceneId: "one", blendPath: "artifacts/scene.blend" }, { sceneId: "two", blendPath: "artifacts/scene.blend", mode: "preview" }], settings: { frameEnd: 3 } },
+  },
+  pva_add_research_source: {
+    on: EVERY, params: { id: "harbour", title: "The harbour", url: "https://example.org/harbour" },
+    again: { params: { id: "harbour", title: "The harbour, again", excerpt: "Twice a day.", replace: true } },
+  },
+  pva_save_reference_picture: {
+    on: EVERY, seed: bring("picture.png", "assets/images/p.png"),
+    params: { id: "night", file: "assets/images/p.png", use: "reference-only", note: "the light" },
+    again: { params: { id: "night", title: "A made-up film", replace: true } },
   },
   pva_edit_audio: {
     on: EVERY, seed: bring("line.wav", "assets/sounds/tone.wav"), params: { recipe: { output: { path: "assets/sounds/mix.wav" }, tracks: [{ id: "t", clips: [{ id: "a", source: { path: "assets/sounds/tone.wav" }, at: 0 }] }] } },
@@ -306,6 +318,8 @@ describe.skipIf(!ffmpeg || spawnSync("ffprobe", ["-version"]).status !== 0)("wha
     vi.stubGlobal("fetch", network.fetch);
     tools = await openOperatorTools({
       cwd: library,
+      // Its renderer is a fake of this process, above: it is played for real, in its own, in tests/apart.test.ts.
+      here: ["pva_music_render"],
       environment: {
         AVG_LIBRARY_ROOT: library, FAL_KEY: "a-key-for-tests", WLT_API_KEY: "a-key-for-tests", WLT_API_BASE_URL: FAKE_API_ROOT, AVG_COMFYUI_URL: COMFY, AVG_TTS_WORKER_URL: VOICES,
         BLENDER_BIN: programs.blender, FFMPEG_BIN: programs.fakeFfmpeg,

@@ -15,7 +15,8 @@
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { chooseModel, wouldDo, type ModelBinding, type ModelRefusal, type SaidModel } from "@studio/contracts/src/model-choice.mjs";
-import { SELF } from "@studio/contracts/src/layout.mjs";
+import { SELF, UnitNameError } from "@studio/contracts/src/layout.mjs";
+import { guardUnitNames } from "@studio/contracts/src/unit-address.mjs";
 import type { ModelProfile, ModelProvider } from "@studio/contracts/src/model-profile.mjs";
 import { modelsPassedOver, modelsSaidFor, type ModelUnit } from "@studio/runtime/models";
 import DEFAULTS from "@studio/pipelines/model-defaults.json" with { type: "json" };
@@ -75,13 +76,19 @@ export function saidFor(role: string, unit?: { libraryRoot: string } & ModelUnit
 export const unitOf = (p: { channel?: string | undefined; series?: string | undefined; episode?: string | undefined; source?: string | undefined }): ModelUnit | undefined =>
   p.channel === undefined ? undefined : { channel: p.channel, ...(p.source === undefined && p.series !== undefined ? { series: p.series, ...(p.episode !== undefined ? { episode: p.episode } : {}) } : {}) };
 
-const SLUG = /^(?:_|[a-z0-9][a-z0-9._-]*)$/i;
 /** What the files of the unit a call names hold that no choice follows (modelsPassedOver); nothing for a call that names no unit well, which its tool refuses. A film's tools name it `film`. */
 export function passedOver(libraryRoot: string, params: Readonly<Record<string, unknown>>): string[] {
   const { film, channel = film, series, episode, source } = params as Record<string, string | undefined>;
   const unit = film === undefined ? unitOf({ channel, series, episode, source }) : { channel: film, series: SELF, episode: SELF };
-  if (!unit || Object.values(unit).some((name) => typeof name !== "string" || !SLUG.test(name) || name.includes(".."))) return [];
-  return modelsPassedOver(libraryRoot, unit, { builtin: builtInPipelines() });
+  if (!unit || Object.values(unit).some((name) => typeof name !== "string")) return [];
+  try {
+    // Held here as at every door (ADR-0097), for one who asks past them.
+    guardUnitNames(unit);
+    return modelsPassedOver(libraryRoot, unit, { builtin: builtInPipelines() });
+  } catch (error) {
+    if (error instanceof UnitNameError) return [];
+    throw error;
+  }
 }
 
 const providerOf = (id: string) => id.slice(0, id.indexOf(":")) as ModelProvider;

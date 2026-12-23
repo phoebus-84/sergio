@@ -57,6 +57,7 @@ library/<channel>/                        its own git repository (vpr channel in
   kits/<kit>/<x.y.z>/kit/index.tsx        kits every series of the channel may use
   skills/<name>.md                        the channel's own procedures (e.g. how it makes a source)
   sources/<name>/README.md …              material made once, pinned by episodes (status draft|ready)
+  research/sources/<id>.json              what informs the channel's texts, a record each (pva_research_sources): not a source to pin
   series/<series>/
     series.json, pipeline.yaml            pipeline: series-production
     skills/<series>-episode.md            how to make one episode of THIS series

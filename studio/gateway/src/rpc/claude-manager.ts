@@ -24,7 +24,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { EffortLevel, ModelInfo, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { codeDenials } from "@studio/agent/cli/code-denials.mjs";
+import { codeDenials, recordDenials } from "@studio/agent/cli/code-denials.mjs";
 import { createEvent, type EventBus, type EventSubscriber, type GatewayEvent } from "../events/bus.js";
 import type { AgentSessionManager, LiveSessionView } from "./agent-sessions.js";
 import { piSpawnEnv, type AgentGateway } from "./client.js";
@@ -86,7 +86,7 @@ export interface ClaudeManagerOptions {
  * reading and editing files, the shell and skills — what Pi has. Anything
  * else is denied ("dontAsk"), since nobody is there to approve it.
  */
-export const DEFAULT_ALLOWED_TOOLS = ["mcp__pva", "Skill", "Read", "Write", "Edit", "Glob", "Grep", "Bash"];
+export const DEFAULT_ALLOWED_TOOLS = ["mcp__pva", "Skill", "Read", "Write", "Edit", "Glob", "Grep", "Bash", "WebSearch", "WebFetch"];
 
 /** Variables naming the Claude Code session a process runs in; never passed on. */
 export const INHERITED_SESSION_ENV = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"];
@@ -792,9 +792,9 @@ export class ClaudeSessionManager implements AgentSessionManager {
         },
       },
       strictMcpConfig: true,
-      // No settings file is read (settingSources is empty), so the rule a studio
-      // folder's settings carry is given here: the producer does not edit Sergio.
-      settings: { permissions: { deny: codeDenials(realpathOr(repoRoot), realpathOr(this.options.libraryRoot)) } },
+      // No settings file is read (settingSources is empty), so the rules a studio
+      // folder's settings carry are given here: the producer does not edit Sergio, nor research's records.
+      settings: { permissions: { deny: [...codeDenials(realpathOr(repoRoot), realpathOr(this.options.libraryRoot)), ...recordDenials(realpathOr(this.options.libraryRoot))] } },
       allowedTools: allowed,
       permissionMode: this.options.permissionMode ?? (env.AVG_CLAUDE_PERMISSION_MODE as Options["permissionMode"] | undefined) ?? "dontAsk",
       ...(model ? { model } : {}),

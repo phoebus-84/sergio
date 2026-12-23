@@ -14,8 +14,9 @@ import { validateImageProvenance } from "@studio/contracts/src/image-provenance.
 import { validateModelProfile, type ModelList } from "@studio/contracts/src/model-profile.mjs";
 import { MODEL_ROLES } from "@studio/contracts/src/model-roles.mjs";
 import { validateWordTiming } from "@studio/contracts/src/word-timing.mjs";
-import { MODEL_DEFAULTS, modelFor } from "../src/model-choice.js";
+import { MODEL_DEFAULTS, modelFor, passedOver } from "../src/model-choice.js";
 import { gatherModels } from "../src/model-list.js";
+import { checkPicture } from "../src/image-request.js";
 import { describeModels } from "../src/model-profile-tools.js";
 import { readModels } from "../src/model-profiles.js";
 import { heldBy } from "../src/speech-model.js";
@@ -269,6 +270,27 @@ describe.skipIf(!canAsk)("a model is chosen for a kind of work", () => {
   it("and one with nothing passed over says nothing more", async () => {
     const made = await make("a picture and no stranger", ASKS["a picture"]!, { [CHANNEL]: says({ "speech-from-text": "local:worker" }) });
     expect([made.said, made.price, made.before].join("\n")).not.toMatch(/no kind of work|This call uses/);
+  });
+  it("reads no file of a unit whose names lead out of the library, nor for its estimate", async () => {
+    const library = process.env.AVG_LIBRARY_ROOT!;
+    const away = mkdtempSync(join(dirname(library), "away-"));
+    try {
+      writeFileSync(join(away, CHANNEL), says({ stills: plan! }));
+      expect(passedOver(library, { channel: `../${away.split("/").at(-1)}` })).toEqual([]);
+      const strange = { ...ASKS["a picture"]!, params: { ...ASKS["a picture"]!.params, channel: `../${away.split("/").at(-1)}` } };
+      // Its estimate throws, its names being no unit's: before a word of that file.
+      const refused = await make("a unit away", strange).catch((error: Error) => error.message);
+      expect(refused).toMatch(/^"[^"]+" is no name of a unit/);
+      expect(refused).not.toContain("stills");
+    } finally { rmSync(away, { recursive: true, force: true }); }
+  });
+  it("a picture drawn after references named by their id asks for that kind of work, and its choice", async () => {
+    const library = process.env.AVG_LIBRARY_ROOT!;
+    mkdirSync(join(library, "by-id/series/s/episodes/e"), { recursive: true });
+    writeFileSync(join(library, "by-id", CHANNEL), says({ "still-from-references": plan!, "still-from-prompt": flux! }));
+    const planned = (more: object) => checkPicture(library, { channel: "by-id", series: "s", episode: "e" }, more).plan.binding;
+    expect(planned({ referenceIds: ["ferry"] })).toMatchObject({ role: "still-from-references", rule: "unit", model: plan });
+    expect(planned({ referenceIds: [] })).toMatchObject({ role: "still-from-prompt", model: flux });
   });
   it("a refusal says it too", async () => {
     const made = await make("a stranger and a model gone", ASKS["a picture"]!, { [CHANNEL]: says({ stills: plan!, "still-from-prompt": "fal:someone/gone@v1" }) });

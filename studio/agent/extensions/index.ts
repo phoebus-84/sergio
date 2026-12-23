@@ -22,11 +22,14 @@ import { registerAvatarTools } from "../src/avatar-tools.js";
 import { registerBlenderTools } from "../src/blender-tools.js";
 import { closeRentedOnShutdown } from "../src/rented.js";
 import { stepPerCall } from "../src/run-context.js";
+import { holdingUnitNames } from "../src/unit-params.js";
 import { registerJobTools } from "../src/job-tools.js";
 import { registerRentedRenderTools } from "../src/rented-render-tools.js";
 import { registerArchiveTools } from "../src/archive-tools.js";
 import { registerMapillaryTools } from "../src/mapillary-tools.js";
 import { registerSourceTools } from "../src/source-tools.js";
+import { registerResearchTools } from "../src/research-tools.js";
+import { refusingReferences } from "../src/reference-door.js";
 import { registerAudioTools } from "../src/audio-tools.js";
 import { registerMusicTools } from "../src/music-tools.js";
 import { registerComfyUiWorkflowTools } from "../src/comfyui-workflows.js";
@@ -142,13 +145,18 @@ function buildDiagnostics(): PvaDiagnostics {
 // ---------------------------------------------------------------------------
 
 export default function (api: ExtensionAPI): void {
-  // Each call of a tool is a run, whoever makes it: what it writes is one step in the history (ADR-0088).
-  // And one that asks a model says what the unit's files hold of it that is passed over (ADR-0096).
-  const pi = stepPerCall(sayingPassedOver(api, { roles: () => TOOL_ROLES, passedOver: (params) => passedOver(libraryRootNow(), params), estimate: ESTIMATE_COST_TOOL }));
   // The tools written here register through this, which notes their names (ADR-0074).
   const handWritten = new Set<string>();
   // Every tool's definition, whoever wrote it: pva_estimate_cost checks a call's parameters against it.
   const definitions = new Map<string, { name: string; parameters?: unknown }>();
+  // Each call of a tool is a run, whoever makes it: what it writes is one step in the history (ADR-0088).
+  // And the names of its unit are held before the tool is asked (ADR-0097).
+  // Then, its names being a unit's, no tool is given a picture kept as a reference only (ADR-0095):
+  // the last around a tool is the first asked, so a name that leads out is refused before any file is looked for by it.
+  // Within them all, one that asks a model says what its unit's files hold of it that is passed over (ADR-0096):
+  // it reads those files, so only of a unit whose names were held, and for a call that was not refused.
+  const pi = sayingPassedOver(refusingReferences(holdingUnitNames(stepPerCall(api), (name) => definitions.get(name))),
+    { roles: () => TOOL_ROLES, passedOver: (params) => passedOver(libraryRootNow(), params), estimate: ESTIMATE_COST_TOOL });
   const every = noteDefinitions(pi, definitions);
   const studio = noteToolNames(every, handWritten);
   const diagnostics = buildDiagnostics();
@@ -355,6 +363,7 @@ export default function (api: ExtensionAPI): void {
   registerArchiveTools(studio);
   registerMapillaryTools(studio);
   registerSourceTools(studio);
+  registerResearchTools(studio);
   registerAudioTools(studio);
   registerMusicTools(studio);
   registerComfyUiWorkflowTools(studio);

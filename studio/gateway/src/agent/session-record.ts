@@ -25,6 +25,7 @@ import { statSync } from "node:fs";
 import { mkdir, open } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { AGENT_SESSION_PATH, episodePath } from "@studio/contracts/src/layout.mjs";
+import { isName } from "@studio/contracts/src/unit-address.mjs";
 import { ulid } from "@studio/contracts/src/journal.mjs";
 import { validateAgentSession } from "@studio/contracts/src/agent-session.mjs";
 import type { AgentEntry, EntryId } from "@studio/contracts/bindings/ts/agent-session.ts";
@@ -32,6 +33,7 @@ import type { EventBus, EventSubscriber, GatewayEvent } from "../events/bus.js";
 import { isAgentSessionRecord } from "@studio/contracts/src/engine-records.mjs";
 
 export type { AgentEntry, EntryId };
+export { isName };
 
 /** A unit by its three positions: a channel's episode, or a film's unit with `_` for the level itself. */
 export interface UnitRef {
@@ -94,11 +96,6 @@ export function unitFromKey(key: string): UnitRef | null {
 export function isSessionRecord(dir: string, name: string): boolean {
   // Decided with the engine's other records, in one place (#264).
   return isAgentSessionRecord(dir, name);
-}
-
-/** One directory's name, never a way out of the library. */
-export function isName(part: string): boolean {
-  return part.length > 0 && part !== "." && part !== ".." && !/[/\\\u0000]/.test(part);
 }
 
 /** The unit's folder when it is in the library, else null. */

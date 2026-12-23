@@ -150,3 +150,14 @@ splat), the read says on what it depends and not that it uses it.
   loads no tool.
 - ElevenLabs takes models the studio does not declare. A line asked with one is bound
   as that one, `declared: false`, and not as the model that is declared.
+
+## Left open
+
+- **A text that looks like a name can still be said back.** After a provider's prefix
+  (`fal:`), a random text with nothing that marks it as a key may be named: one of 12
+  characters always, one of 16 bytes in base64url about one time in three. So may a
+  short word in the place of a kind of work. What is known of a key is how services
+  begin theirs and how long a run of letters and digits is; a text with neither is a name.
+- **The record of 52 ways of asking hides what is random in it.** The revision ids that
+  the steps of a film's place carry are made anew at each run, and the comparison puts a
+  mark in their place, as it does for ids: that one is sent is held, and not which.

@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed; accepted when the change that implements it is merged. Amends
+Proposed; accepted when the change that implements it is merged. Amended by
+[ADR-0093](0093-a-tool-that-holds-its-process-runs-in-one-of-its-own.md): a tool that holds its
+process while it works is called in one of its own. Amends
 [ADR-0027](0027-the-gateway-never-produces-artifacts.md) and
 [ADR-0048](0048-tools-written-once-served-to-any-harness.md), as said below. Builds on
 [ADR-0063](0063-the-answers-a-client-of-the-gateway-reads-are-schemas.md) (the answers are

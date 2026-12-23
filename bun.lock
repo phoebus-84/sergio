@@ -218,6 +218,18 @@
         "vitest": "^1.2.0",
       },
     },
+    "packages/reference-stills": {
+      "name": "@av/reference-stills",
+      "version": "0.1.0",
+      "dependencies": {
+        "@av/archive-media": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/node": "^20.11.0",
+        "typescript": "^5.3.3",
+        "vitest": "^1.2.0",
+      },
+    },
     "packages/remotion-composer": {
       "name": "@av/remotion-composer",
       "version": "0.3.0",
@@ -336,6 +348,7 @@
         "@av/jobs": "workspace:*",
         "@av/machines": "workspace:*",
         "@av/media-index": "workspace:*",
+        "@av/reference-stills": "workspace:*",
         "@av/remotion-composer": "workspace:*",
         "@av/render-worker": "workspace:*",
         "@av/strudel": "workspace:*",
@@ -389,7 +402,7 @@
     },
     "studio/contracts": {
       "name": "@studio/contracts",
-      "version": "0.22.0",
+      "version": "0.25.0",
       "dependencies": {
         "ajv": "^8.18.0",
         "ajv-formats": "^3.0.1",
@@ -643,6 +656,8 @@
     "@av/media-index": ["@av/media-index@workspace:packages/media-index"],
 
     "@av/media-measure": ["@av/media-measure@workspace:packages/media-measure"],
+
+    "@av/reference-stills": ["@av/reference-stills@workspace:packages/reference-stills"],
 
     "@av/remotion-composer": ["@av/remotion-composer@workspace:packages/remotion-composer"],
 

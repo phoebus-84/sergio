@@ -191,8 +191,13 @@ describe("the integrations of this checkout", () => {
     }
 
     // pva_render_graphics reads its unit inside its own try: a name that is not a slug is refused as before the move.
-    const refused = await client.callTool({ name: "pva_render_graphics", arguments: { channel: "../x", series: "s", episode: "e", contentKind: "overlay", text: "t" } });
-    expect(refused.isError).toBe(true);
-    expect(refused.content).toEqual([{ type: "text", text: '❌ Failed: "../x" is not a slug' }]);
+    const refusal = async (channel: string) => {
+      const refused = await client.callTool({ name: "pva_render_graphics", arguments: { channel, series: "s", episode: "e", contentKind: "overlay", text: "t" } });
+      expect(refused.isError).toBe(true);
+      return refused.content;
+    };
+    expect(await refusal("a b")).toEqual([{ type: "text", text: '❌ Failed: "a b" is not a slug' }]);
+    // One that is no folder's name is refused before the tool is asked, in the words every tool's is (src/unit-params.ts).
+    expect(await refusal("../x")).toEqual([{ type: "text", text: '"../x" is no name of a unit: one folder\'s name, without a slash, a backslash or `..`, that does not begin with `.` or `_`' }]);
   });
 });

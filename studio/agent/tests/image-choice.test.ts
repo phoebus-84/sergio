@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { referenceRecordPath } from "@studio/contracts/src/research.mjs";
 import { validateImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { parseJournal, JOURNAL_RELATIVE_PATH } from "@studio/contracts/src/journal.mjs";
 import { readBudget } from "@studio/contracts/src/budget.mjs";
@@ -166,6 +167,9 @@ describe("a person chooses with what", () => {
     [{ model: "fal-ai/flux/fill" }, /does not draw a picture from a prompt/],
     [{ aspectRatio: "7:5" }, /is not offered/],
     [{ referenceImagePaths: ["assets/images/x.png"] }, /referenceImagePaths requires provider "openai-codex"/],
+    [{ referenceIds: ["ferry"] }, /referenceIds requires provider "openai-codex"/],
+    [{ provider: "openai-codex", referenceImagePaths: ["a.png", "b.png", "c.png"], referenceIds: ["a", "b", "c"] }, /5 others at most, and 6 are given/],
+    [{ provider: "openai-codex", referenceIds: ["ferry"] }, /there is no reference picture ferry seen from/],
   ])("%j is refused with a sentence, before anything is sent, reserved or written", async (choice, why) => {
     await expect(draw(choice)).rejects.toThrow(why);
     expect(sent).toEqual([]);
@@ -175,7 +179,7 @@ describe("a person chooses with what", () => {
 
   it("says what each input does: a panel is drawn from the schema", () => {
     const { properties } = tools.get("pva_generate_image")!.parameters;
-    for (const name of ["sceneId", "prompt", "provider", "model", "aspectRatio", "seed", "outputWidth", "outputHeight", "referenceImagePaths"]) {
+    for (const name of ["sceneId", "prompt", "provider", "model", "aspectRatio", "seed", "outputWidth", "outputHeight", "referenceImagePaths", "referenceIds"]) {
       expect(properties[name]?.description, name).toBeTruthy();
     }
   });
@@ -224,6 +228,83 @@ describe("a picture says what made it", () => {
     });
     expect(made).not.toHaveProperty("aspectRatio");
     expect(made).not.toHaveProperty("seed");
+  });
+
+  it("a picture guided by a reference-only one says which, by its id; one of no record says nothing", async () => {
+    const still = Buffer.concat([PNG, Buffer.from("a frame")]);
+    mkdirSync(join(dir, "references"), { recursive: true });
+    mkdirSync(join(dir, "assets", "images"), { recursive: true });
+    writeFileSync(join(dir, "references", "ferry.png"), still);
+    writeFileSync(join(dir, "assets", "images", "hero.png"), PNG);
+    writeFileSync(join(dir, referenceRecordPath("ferry")), JSON.stringify({
+      apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id: "ferry", use: "reference-only", useSetBy: "human",
+      file: { path: "references/ferry.png", hash: `sha256:${sha(still)}`, bytes: still.length, mime: "image/png", width: 1, height: 1 },
+      from: { kind: "film", title: "A made-up film" }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human",
+    }));
+    await draw({ provider: "openai-codex", referenceImagePaths: ["references/ferry.png", "assets/images/hero.png"] });
+    expect(validateImageProvenance(record())).toEqual([]);
+    expect(record().references).toEqual([
+      { path: "references/ferry.png", sha256: sha(still), reference: { id: "ferry", use: "reference-only", at: { level: "episode", ...REF } } }, { path: "assets/images/hero.png", sha256: sha(PNG) },
+    ]);
+    expect(record().again.referenceImagePaths).toEqual(["references/ferry.png", "assets/images/hero.png"]);
+  });
+
+  describe("a reference kept above the unit guides a picture in it, named by its id", () => {
+    const FILM = { channel: "tide", series: "010-shore", episode: "010-sky" };
+    const keep = (folder: string, id: string, mark: string, use = "reference-only") => {
+      const still = Buffer.concat([PNG, Buffer.from(mark)]);
+      mkdirSync(join(root, folder, "references"), { recursive: true });
+      writeFileSync(join(root, folder, "references", `${id}.png`), still);
+      writeFileSync(join(root, folder, referenceRecordPath(id)), JSON.stringify({
+        apiVersion: "studio.video/v1alpha1", kind: "ReferencePicture", id, use, useSetBy: "human",
+        file: { path: `references/${id}.png`, hash: `sha256:${sha(still)}`, bytes: still.length, mime: "image/png", width: 1, height: 1 },
+        from: { kind: "film", title: "A made-up film" }, addedAt: "2026-01-10T10:00:00Z", addedBy: "human",
+      }));
+      return still;
+    };
+    const cases = [
+      ["an episode, its series' and its channel's", REF, `${REF.channel}/series/${REF.series}/episodes/${REF.episode}`, `${REF.channel}/series/${REF.series}`, REF.channel, ["series", "channel"]],
+      ["a shot, its scene's and its film's", FILM, "tide/scenes/010-shore/shots/010-sky", "tide/scenes/010-shore", "tide", ["scene", "film"]],
+    ] as const;
+
+    beforeEach(() => {
+      mkdirSync(join(root, "tide/scenes/010-shore/shots/010-sky/journal"), { recursive: true });
+      writeFileSync(join(root, "tide/film.yaml"), "title: Tide\n");
+    });
+
+    it.each(cases)("%s: the nearest wins, the bytes sent are that level's, nothing is copied, and the record says which and where", async (_name, unit, own, middle, top, [near, far]) => {
+      const nearest = keep(middle, "ferry", "near");
+      keep(top, "ferry", "hidden");
+      const highest = keep(top, "salt", "far", "free");
+      const made = () => JSON.parse(readFileSync(join(root, own, "assets/images/s1.provenance.json"), "utf-8"));
+      await draw({ ...unit, provider: "openai-codex", referenceIds: ["ferry", "salt"] });
+      const { series, channel } = unit;
+      for (const bytes of [nearest, highest]) expect(JSON.stringify(sent.at(-1)!.body)).toContain(bytes.toString("base64"));
+      expect(validateImageProvenance(made())).toEqual([]);
+      expect(made().references).toEqual([
+        { path: "references/ferry.png", sha256: sha(nearest), reference: { id: "ferry", use: "reference-only", at: { level: near, channel, series }, byId: true } },
+        { path: "references/salt.png", sha256: sha(highest), reference: { id: "salt", use: "free", at: { level: far, channel }, byId: true } },
+      ]);
+      expect(existsSync(join(root, own, "references"))).toBe(false);
+      // Asked again as its record says, the same guide it; and a near one of its own is then the nearest.
+      expect(made().again).toEqual(expect.objectContaining({ referenceIds: ["ferry", "salt"] }));
+      expect(made().again).not.toHaveProperty("referenceImagePaths");
+      const mine = keep(own, "ferry", "mine");
+      const { again } = made();
+      await draw({ ...unit, prompt: undefined, ...again });
+      expect(made().references[0]).toMatchObject({ sha256: sha(mine), reference: { at: { level: near === "series" ? "episode" : "shot" } } });
+    });
+
+    it.each(cases)("%s: none by an unknown id, by a record that cannot be read though one farther can, or by a path that leaves the unit", async (_name, unit, own, middle, top) => {
+      keep(top, "ferry", "far");
+      mkdirSync(join(root, middle, "references"), { recursive: true });
+      writeFileSync(join(root, middle, referenceRecordPath("ferry")), "{");
+      for (const [params, why] of [
+        [{ referenceIds: ["nobody"] }, /no reference picture nobody seen from/], [{ referenceIds: ["ferry"] }, /record of the reference ferry, of the (series|scene), cannot be read/],
+        [{ referenceIds: ["../../../references/ferry"] }, /no reference picture/], [{ referenceImagePaths: ["../../references/ferry.png"] }, /outside|escapes/],
+      ] as const) await expect(draw({ ...unit, provider: "openai-codex", ...params })).rejects.toThrow(why);
+      expect(existsSync(join(root, own, "assets/images/s1.png"))).toBe(false);
+    });
   });
 
   it("a picture scaled to a size is described with the one it was made from", async () => {

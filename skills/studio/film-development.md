@@ -37,12 +37,18 @@ Read, in this order:
    (`direction`).
    `pva_film { film }` says it on its *Approach* line.
 2. `sources/` — whatever the person brought: a script, a story, notes, a
-   transcript. If they wrote a screenplay, **it is the screenplay**: your
+   transcript. And `pva_research_sources { channel: film }` — what the film is
+   informed by: pages, books, films, interviews, notes, each a record with
+   the words of it that matter. Read one whole with its `id`. If they wrote a screenplay, **it is the screenplay**: your
    work is to put it in the form below, not to rewrite it.
 3. `footage/` — `pva_footage { film }`. If footage exists, the film is made
    *from* it: a documentary, a film built on real takes. Look at the contact
    sheets (`footage/sheets/`) before proposing anything it cannot show.
-4. `bible/`, `references/`, the film's `skills/` — anything already decided.
+4. `bible/`, the film's `skills/` — anything already decided. And
+   `references/`: `pva_reference_pictures { channel: film }` says what each
+   picture is of and whether it may be used. Open them. One that is
+   `reference-only` is somebody's film: take its light, its framing, its
+   colour, in words; never the picture itself.
 
 Then say what kind of film this is, because it decides everything below:
 
@@ -77,6 +83,14 @@ it has one, and say where the treatment departs from it and why.
 What you had to assume, as questions the person can answer in a word.
 ```
 
+**Say where a fact comes from.** What the treatment takes from a source it
+cites, in Pandoc's notation: `the light burned until 1911 [@keeper-log, p. 4]`.
+Write the source down first (`pva_add_research_source`), then check:
+`pva_citations { channel: film, path: "artifacts/treatment.md" }` says which
+citation has no source. What you found on the web, with the harness's search
+when it has one, is a source too: its address, and in `excerpt` the words you
+rely on, since a page changes. A fact with no source is an open question.
+
 The beats' lengths must add up to the target running time. If the material
 cannot fill it, or cannot fit in it, say so here — do not pad and do not
 quietly cut.
@@ -94,6 +108,9 @@ direction: … } } }`. It is set part by part, and inside `picture` and
 given replaces the sources), `null` removes it, what is not named stays.
 
 ## The screenplay
+
+A citation in the screenplay goes in a note, `[[@id, p. 4]]`, never in dialogue
+or narration: a voice would read it aloud.
 
 `artifacts/screenplay.md`. One convention, kept strictly, because the
 breakdown reads it mechanically:

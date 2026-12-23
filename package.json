@@ -36,6 +36,7 @@
     "packages/media-index",
     "packages/media-measure",
     "packages/jobs",
+    "packages/reference-stills",
     "packages/render-worker",
     "packages/strudel",
     "packages/worldlabs-atlas",

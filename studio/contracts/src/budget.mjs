@@ -430,6 +430,18 @@ async function underBudgetLock(episodeDir, now, fn) {
 
 const refuse = (code, reason) => ({ ok: false, code, reason });
 
+/** Why nothing is reserved by this process; null when it reserves as any. */
+let noneHere = null;
+
+/**
+ * From here on, this process reserves nothing: whoever asks is thrown `why`,
+ * before a line is written. For a process that may be ended at any moment,
+ * whose reservations nobody would close (ADR-0093).
+ */
+export function reserveNothingHere(why) {
+  noneHere = why;
+}
+
 /**
  * Reserve an estimate against the budget, or refuse.
  *
@@ -448,6 +460,8 @@ export async function reserveSpend(episodeDir, input) {
     episode, actor = "pi", correlationId, capability, provider, profile, purpose,
     estimate, priced = true, unpricedBecause, envelope = null, now = () => Date.now(), detail,
   } = input;
+  // Thrown, not refused: a call that is free all the same goes on without its line when it is refused one.
+  if (noneHere !== null) throw new Error(noneHere);
   if (!isMoney(estimate)) {
     return refuse("BUDGET_INVALID", `An estimate must be integer micros with an ISO currency, not ${JSON.stringify(estimate)}`);
   }

@@ -8,6 +8,7 @@
 // be read is in the tree with what is wrong with it.
 // ---------------------------------------------------------------------------
 
+import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { SCENES_CONTAINER, SHOTS_CONTAINER, filmPath, scenePath } from "@studio/contracts/src/layout.mjs";
@@ -78,9 +79,9 @@ function renderOf(root: string, ref: UnitRef, status: CutStatus): UnitNode<unkno
 }
 
 /** A unit as the tree has it; `approach` reads its manifest, when it is a scene's, before the film's (`approachOf`). */
-function node<M extends { title?: string }>(root: string, ref: UnitRef, slug: string, approachOf: (manifest: M | null) => ApproachInForce): UnitNode<M> {
+function node<M extends { title?: string }>(root: string, ref: UnitRef, slug: string, approachOf: (manifest: M | null) => ApproachInForce, references: ReferenceLook): UnitNode<M> {
   const { manifest, problems } = readManifest<M>(root, ref);
-  const status = cutStatus(root, ref);
+  const status = cutStatus(root, ref, references);
   return {
     level: levelOf(ref), ref, key: unitKey(ref), slug,
     title: unitTitle(manifest),
@@ -93,16 +94,17 @@ function node<M extends { title?: string }>(root: string, ref: UnitRef, slug: st
 export function sceneNode(
   root: string, film: string, scene: string, placed: { sequence: string | null; act: string | null } = { sequence: null, act: null },
   filmManifest: FilmManifest | null = readManifest<FilmManifest>(root, filmUnit(film)).manifest,
+  references: ReferenceLook = referenceLook(root, film),
 ): SceneNode {
   if (!existsSync(join(scenePath(root, film, scene)))) throw new FilmError(`there is no scene ${film}/${scene}`, "no-unit");
   const shots = listShots(root, film, scene);
-  const self = node<SceneManifest>(root, sceneUnit(film, scene), scene, (manifest) => approachInForce(filmManifest, manifest)) as UnitNode<SceneManifest> & { level: "scene" };
+  const self = node<SceneManifest>(root, sceneUnit(film, scene), scene, (manifest) => approachInForce(filmManifest, manifest), references) as UnitNode<SceneManifest> & { level: "scene" };
   // A shot is made the way its scene is.
   const approach = () => self.approach;
   return {
     ...self,
     ...placed,
-    shots: shots.order.map((shot) => node<ShotManifest>(root, shotUnit(film, scene, shot), shot, approach) as ShotNode),
+    shots: shots.order.map((shot) => node<ShotManifest>(root, shotUnit(film, scene, shot), shot, approach, references) as ShotNode),
     missingShots: shots.missing,
   };
 }
@@ -111,9 +113,11 @@ export function sceneNode(
 export function filmTree(root: string, film: string): FilmTree {
   const ref = filmUnit(film);
   if (!existsSync(filmPath(root, film))) throw new FilmError(`there is no film ${film}`, "no-unit");
-  const base = node<FilmManifest>(root, ref, film, (manifest) => approachInForce(manifest, null)) as UnitNode<FilmManifest> & { level: "film" };
+  // The film's reference pictures are read once for all its cuts.
+  const references = referenceLook(root, film);
+  const base = node<FilmManifest>(root, ref, film, (manifest) => approachInForce(manifest, null), references) as UnitNode<FilmManifest> & { level: "film" };
   const order = listScenes(root, film);
-  const scenes = order.scenes.map(({ scene, sequence, act }) => sceneNode(root, film, scene, { sequence, act }, base.manifest));
+  const scenes = order.scenes.map(({ scene, sequence, act }) => sceneNode(root, film, scene, { sequence, act }, base.manifest, references));
   const byState = { "no-cut": 0, "invalid-cut": 0, blocked: 0, "not-rendered": 0, stale: 0, preview: 0, current: 0 } as Record<RenderState, number>;
   let shots = 0;
   for (const scene of scenes) {
