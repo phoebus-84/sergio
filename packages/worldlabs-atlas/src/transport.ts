@@ -11,7 +11,8 @@ const aborted = (err: unknown, signal?: AbortSignal) => signal?.aborted || (err 
 /** What a failed request is, in this package's words. `fetch` says "fetch failed" of everything, and why in its cause. */
 function failed(err: unknown, during: string, signal?: AbortSignal): AtlasError {
   if (aborted(err, signal)) return new AtlasCancelledError(`cancelled during ${during}`);
-  if (err instanceof PublicFetchError) return new AtlasError(err.message, "ATLAS_HOST_REFUSED");
+  // What did not resolve, or answered nonsense, is the network's failure, and says why itself; the rest the guard refused.
+  if (err instanceof PublicFetchError) return err.code === "unresolved" || err.code === "bad-status" ? new AtlasNetworkError(err.message) : new AtlasError(err.message, "ATLAS_HOST_REFUSED");
   const cause = err instanceof Error ? err.cause as { message?: string; code?: string } | undefined : undefined;
   const why = cause?.message || cause?.code;
   return new AtlasNetworkError(`${err instanceof Error ? err.message : String(err)}${why ? `: ${why}` : ""}`);

@@ -2,6 +2,7 @@
 
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { PublicFetchError } from "@av/public-fetch";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { AtlasClient, AUTH_HEADER, fetchBytes, NoopSleeper, PublicTransport } from "../src/index.js";
 
@@ -57,6 +58,13 @@ it("a file Atlas made is asked only over https and at a public address, by whate
   expect(Buffer.from(await from(to("https://cdn.example/a.spz"))).toString()).toBe("a splat");
   for (const location of ["http://cdn.example/a.spz", "https://10.0.0.1/a.spz"]) await expect(from(to(location)), location).rejects.toMatchObject(refused);
   await expect(from(new Response("x", { headers: { "content-length": String(2 * 1024 ** 3 + 1) } }))).rejects.toMatchObject({ ...refused, message: expect.stringContaining("more than 2147483648 bytes") });
+});
+
+it("a name that does not resolve is the network's failure, not a refusal", async () => {
+  const fetch = (async () => { throw new PublicFetchError("unresolved", "store.example: its name did not resolve here"); }) as unknown as typeof globalThis.fetch;
+  const failed = { name: "AtlasNetworkError", message: expect.stringContaining("store.example: its name did not resolve here") };
+  await expect(fetchBytes("https://store.example/a.spz", undefined, { fetch })).rejects.toMatchObject(failed);
+  await expect(new PublicTransport({ fetch }).request({ method: "PUT", url: "https://store.example/put", headers: {} })).rejects.toMatchObject(failed);
 });
 
 it("the key does not follow a redirect", async () => {
