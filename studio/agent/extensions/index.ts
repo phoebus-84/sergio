@@ -27,6 +27,7 @@ import { registerRentedRenderTools } from "../src/rented-render-tools.js";
 import { registerArchiveTools } from "../src/archive-tools.js";
 import { registerMapillaryTools } from "../src/mapillary-tools.js";
 import { registerSourceTools } from "../src/source-tools.js";
+import { refusingReferences } from "../src/reference-door.js";
 import { registerAudioTools } from "../src/audio-tools.js";
 import { registerMusicTools } from "../src/music-tools.js";
 import { registerComfyUiWorkflowTools } from "../src/comfyui-workflows.js";
@@ -140,7 +141,8 @@ function buildDiagnostics(): PvaDiagnostics {
 
 export default function (api: ExtensionAPI): void {
   // Each call of a tool is a run, whoever makes it: what it writes is one step in the history (ADR-0088).
-  const pi = stepPerCall(api);
+  // Inside it, no model is given a picture kept as a reference only (ADR-0095).
+  const pi = refusingReferences(stepPerCall(api));
   // The tools written here register through this, which notes their names (ADR-0074).
   const handWritten = new Set<string>();
   // Every tool's definition, whoever wrote it: pva_estimate_cost checks a call's parameters against it.
