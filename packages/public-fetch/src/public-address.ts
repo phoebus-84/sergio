@@ -19,7 +19,8 @@ export const NOT_PUBLIC: readonly string[] = [
   "100.64.0.0/10", // carrier-grade NAT
   "127.0.0.0/8", // loopback
   "169.254.0.0/16", // link-local, with the clouds' metadata address
-  "192.0.0.0/24", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", // protocol assignments, documentation
+  "192.0.0.0/24", "192.88.99.0/24", "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", // protocol assignments, the old 6to4 relay, documentation
+  "168.63.129.16/32", // public by its number, and inside a cloud: Azure's own services for a machine
   "198.18.0.0/15", // benchmarks
   "224.0.0.0/4", "240.0.0.0/4", // multicast, reserved, broadcast
   "::/3", "4000::/2", "8000::/1", // all that is not 2000::/3
@@ -82,7 +83,7 @@ export function createGuardedFetch({ refused = NOT_PUBLIC, lookup = resolve }: G
   const isRefused = refuser(refused);
   const guarded: LookupFunction = (hostname, options, callback) => {
     lookup(hostname, { ...options, all: true }, (error, addresses) => {
-      if (error) return callback(error, "");
+      if (error) return callback(new PublicFetchError("unresolved", `${hostname}: its name did not resolve here, and no proxy is used to reach it`, { cause: error }), "");
       // One that is not public refuses the name: which of them is connected to is not ours to say.
       if (addresses.length === 0 || addresses.some(({ address }) => isRefused(address))) return callback(notPublic(hostname), "");
       if (options.all) return callback(null, addresses);

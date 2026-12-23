@@ -50,15 +50,31 @@ export function keysInHeaders(headers: Record<string, string> = {}, plainHeaders
   return Object.entries(headers).filter(([name]) => !plain.has(name.toLowerCase())).map(([, value]) => value.replace(/^(Bearer|Client-ID|Key|Token)\s+/i, "")).filter(Boolean);
 }
 
+/**
+ * Finds a key in a text however an address may spell it: each character as it
+ * is or percent-encoded, in either case, once or more times over; a space as `+`.
+ */
+export function keyPattern(key: string): RegExp {
+  const spelt = [...key].map((char) => {
+    const escaped = [...new TextEncoder().encode(char)].map((byte) => `%(?:25)*${byte.toString(16).padStart(2, "0")}`).join("");
+    return `(?:${char.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&")}|${escaped}${char === " " ? "|\\+" : ""})`;
+  });
+  return new RegExp(spelt.join(""), "gi");
+}
+
 async function held(address: string, hosts: readonly string[] | undefined, options: FetchOptions): Promise<Response> {
   const { method = "GET", body, headers = {}, maxBytes, maxRedirects = 5, plainHeaders = [], fetch: ask = guardedFetch } = options;
   const plain = new Set([...PLAIN, ...plainHeaders.map((name) => name.toLowerCase())]);
   const without = (keep: (name: string) => boolean) => Object.fromEntries(Object.entries(sent.headers).filter(([name]) => keep(name.toLowerCase())));
-  const keys = [...(options.keys ?? []), ...keysInHeaders(headers, plainHeaders)].filter(Boolean).flatMap((key) => [key, encodeURIComponent(key)]);
+  const keys = [...(options.keys ?? []), ...keysInHeaders(headers, plainHeaders)].filter(Boolean).map(keyPattern);
   let target = checkAddress(address, hosts);
   let sent: { method: string; body?: string | Uint8Array; headers: Record<string, string> } = { method, ...(body === undefined ? {} : { body }), headers };
   for (let hops = 0; ; hops++) {
     const response = await ask(target.href, { ...sent, redirect: "manual", ...(options.signal ? { signal: options.signal } : {}) } as RequestInit);
+    if (response.status < 200 || response.status > 599) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new PublicFetchError("bad-status", `${target.hostname} answered ${response.status}, which is no status of HTTP`);
+    }
     if (!REDIRECT.has(response.status)) return upTo(response, maxBytes, target);
     const location = response.headers.get("location");
     await response.body?.cancel().catch(() => undefined);
@@ -70,7 +86,7 @@ async function held(address: string, hosts: readonly string[] | undefined, optio
     }
     if (next.host !== target.host) {
       const carried = [target.href, next.href, typeof sent.body === "string" ? sent.body : ""];
-      if (keys.some((key) => carried.some((text) => text.includes(key)))) {
+      if (keys.some((key) => carried.some((text) => text.search(key) >= 0))) {
         throw new PublicFetchError("host-refused", `${next.hostname} is not the host the key is for, and ${target.hostname} sent the request on to it`);
       }
       sent = { ...sent, headers: without((name) => plain.has(name)) };

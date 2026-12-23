@@ -25,8 +25,9 @@ Both give a `Response`, and hold:
 - **a size**: `maxBytes`, always said. Reading past it fails.
 
 What is refused is a `PublicFetchError` (`host-refused`, `too-many-redirects`,
-`too-large`) that names the host. What failed on the network is `fetch`'s own error.
+`too-large`, `bad-status`) that names the host. So is a name that does not
+resolve (`unresolved`). What else failed on the network is `fetch`'s own error.
 
 `guardedFetch` holds public addresses alone: it is what the two ask by. A `fetch`
 given in the options takes its place, so wrap `guardedFetch`, not the process's
-own. No proxy is used.
+own. No proxy is used: where one is the only way out, names do not resolve.
