@@ -265,7 +265,23 @@ export async function ingestFootage(root: string, owner: FootageOwner, file: str
   return { clip, added: true, warnings, ...(missing.length > 0 ? { missing } : {}) };
 }
 
-/** Change what the log says about a clip: its tags, notes, licence, origin, the scene and shot it is for. */
+const isText = (value: unknown): boolean => typeof value === "string";
+
+/** What is said of a clip by who looks at it, and what each may be. All else of its entry is what the ingest found. */
+const SAID_OF_A_CLIP: Readonly<Record<string, { be: string; is: (value: unknown) => boolean }>> = {
+  tags: { be: "a list of words", is: (value) => Array.isArray(value) && value.every(isText) },
+  notes: { be: "a text", is: isText },
+  licence: { be: "a text", is: isText },
+  origin: { be: `one of ${FOOTAGE_ORIGINS.join(", ")}`, is: (value) => (FOOTAGE_ORIGINS as readonly unknown[]).includes(value) },
+  scene: { be: "a text", is: isText },
+  shot: { be: "a text", is: isText },
+};
+
+/**
+ * Change what the log says about a clip: its tags, notes, licence, origin, the
+ * scene and shot it is for. What the ingest found (its file, hash, sizes…) is
+ * not said, and a change that names it is refused whole.
+ */
 export function annotateFootage(
   root: string, owner: FootageOwner, id: string,
   change: Partial<Pick<FootageClip, "tags" | "notes" | "licence" | "origin" | "scene" | "shot">>,
@@ -273,7 +289,12 @@ export function annotateFootage(
   const clips = readFootage(root, owner);
   const clip = clips.find((candidate) => candidate.id === id);
   if (!clip) throw new FilmError(`there is no footage "${id}" in ${logOf(root, owner).name}`, "no-footage");
-  if (change.origin && !FOOTAGE_ORIGINS.includes(change.origin)) throw new FilmError(`"${change.origin}" is not an origin`, "bad-input");
+  for (const [field, value] of Object.entries(change)) {
+    if (value === undefined) continue;
+    const said = Object.hasOwn(SAID_OF_A_CLIP, field) ? SAID_OF_A_CLIP[field] : undefined;
+    if (!said) throw new FilmError(`${field} is not said of a clip: only ${Object.keys(SAID_OF_A_CLIP).join(", ")} are`, "bad-input");
+    if (!said.is(value)) throw new FilmError(`${field} must be ${said.be}`, "bad-input");
+  }
   Object.assign(clip, Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined)));
   writeFootage(root, owner, clips);
   return clip;

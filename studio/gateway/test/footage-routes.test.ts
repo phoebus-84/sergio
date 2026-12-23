@@ -102,15 +102,29 @@ describe.skipIf(!hasFfmpeg)("the footage log", () => {
     });
   }
 
-  it("of an episode: a body that would move a clip, or is not one, is refused", async () => {
+  for (const [whose, { base }] of Object.entries(OF)) {
+    it(`of ${whose}: a note says what a person says of a clip, and nothing the ingest found`, { timeout: 60_000 }, async () => {
+      const s = await studio();
+      const { clip } = (await s.ask("POST", `${base}/footage`, { files: [s.clip], proxy: false, sheet: false })).body.results[0];
+      const computed = {
+        id: "other", path: "../../elsewhere.mp4", hash: `sha256:${"0".repeat(64)}`, proxy: "/elsewhere.mp4", sheet: "footage/x.jpg", linked: true, bytes: 1, kind: "audio",
+        durationSeconds: 1, width: 1, height: 1, fps: 1, videoCodec: "x", audio: null, originalName: "x", ingestedAt: "2026-01-01T00:00:00.000Z", segments: [], loudness: {},
+      };
+      for (const [field, value] of Object.entries(computed)) {
+        expect(await s.ask("PATCH", `${base}/footage/${clip.id}`, { notes: "beside it", [field]: value }), field).toMatchObject({ status: 400, body: { error: "bad-input", message: expect.stringContaining(field) } });
+      }
+      for (const body of [{ scene: { a: 1 } }, { tags: "sea" }, { notes: 3 }, { origin: "dream" }]) {
+        expect(await s.ask("PATCH", `${base}/footage/${clip.id}`, body), JSON.stringify(body)).toMatchObject({ status: 400, body: { error: "bad-input" } });
+      }
+      expect((await s.ask("GET", `${base}/footage`)).body).toMatchObject([clip]);
+      const said = { tags: ["sea"], notes: "the good one", licence: "the studio's", origin: "stock", scene: "INT. KITCHEN / DAY", shot: "3/4" };
+      expect((await s.ask("PATCH", `${base}/footage/${clip.id}`, said)).body).toEqual({ ...clip, ...said });
+    });
+  }
+
+  it("of an episode: a body to bring files in that is not one is refused", async () => {
     const s = await studio();
-    const { base } = OF["an episode"];
-    const { clip } = (await s.ask("POST", `${base}/footage`, { files: [s.clip], proxy: false, sheet: false })).body.results[0];
-    for (const body of [{ path: "../../elsewhere.mp4" }, { id: "other" }, { scene: { a: 1 } }]) {
-      expect(await s.ask("PATCH", `${base}/footage/${clip.id}`, body)).toMatchObject({ status: 400, body: { error: "bad-input" } });
-    }
-    expect(await s.ask("POST", `${base}/footage`, { files: [s.clip], signal: {} })).toMatchObject({ status: 400 });
-    expect((await s.ask("GET", `${base}/footage`)).body).toMatchObject([clip]);
+    expect(await s.ask("POST", `${OF["an episode"].base}/footage`, { files: [s.clip], signal: {} })).toMatchObject({ status: 400 });
   });
 
   it("of an episode: what a clip was shot for is a person's text, and the unit is a name (ADR-0097)", async () => {

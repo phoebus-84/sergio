@@ -6,8 +6,8 @@
 // has, so an episode's is a film's: the same routes on the unit's prefix, by
 // the same functions of @studio/film the agent's tools call.
 //
-// An episode's bodies are held to footage-answers.schema.json. A film's are
-// taken as they always were.
+// What changes a clip's entry is held to footage-answers.schema.json, and so is
+// what brings files into an episode; a film's is taken as it always was.
 // ---------------------------------------------------------------------------
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -24,6 +24,7 @@ interface LogRoutes {
   whose: string;
   ownerOf: (params: Record<string, string>) => FootageOwner;
   addressOf: (params: Record<string, string>) => Parameters<typeof libraryUrlPath>[0];
+  /** Whether the body that brings files in is held to its schema. */
   held: boolean;
 }
 
@@ -47,7 +48,7 @@ export function registerFootageRoutes(app: FastifyInstance, options: { root: str
   for (const { prefix, whose, ownerOf, addressOf, held } of logs) {
     const paramsOf = (request: FastifyRequest) => request.params as Record<string, string>;
     const refused = (reply: FastifyReply, definition: FootageDefinition, body: unknown): FastifyReply | null => {
-      const problems = held ? validateFootage(definition, body) : [];
+      const problems = held || definition === "FootageNote" ? validateFootage(definition, body) : [];
       return problems.length === 0 ? null
         : refuse(reply, 400, "bad-input", `the body is not one this route takes: ${problems.map((p) => `${p.path} ${p.message}`).join("; ")}`, { problems });
     };
