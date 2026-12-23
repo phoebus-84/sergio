@@ -19,7 +19,9 @@ import {
   misplacedPipelines,
   misplacedPipelineWarnings,
 } from "./pipeline/index.js";
-import type { PipelineLoader } from "./pipeline/types.js";
+import type { PipelineLoader, ResolvedPipeline } from "./pipeline/types.js";
+import type { ProviderBinding } from "./pipeline/snapshot.js";
+import { modelRole } from "@studio/contracts/src/model-roles.mjs";
 import { doctor } from "./workspace/doctor.js";
 import { NodeFileSystem } from "./ports/filesystem.js";
 import { SystemClock } from "./ports/clock.js";
@@ -295,11 +297,12 @@ async function cmdResolve(ctx: CliContext, args: string[]): Promise<number> {
     const libraryRoot = libraryFrom(args);
     const store = libraryRoot ? makeSnapshotStore(libraryRoot) : null;
     const previous = store ? await store.loadLatest(episodeSlug) : null;
+    const providerBindings = await modelsOfRun(libraryRoot || ".", parsed, pipeline);
     const snapshot = await createSnapshot({
       episodeSlug,
       pipeline,
       settings,
-      providerBindings: [],
+      providerBindings,
       sources: [],
       skillIds: [],
       previousVersion: previous?.version,
@@ -318,6 +321,7 @@ async function cmdResolve(ctx: CliContext, args: string[]): Promise<number> {
       pipeline: pipeline.name,
       stageCount: pipeline.stages.length,
       stages: pipeline.stages.map((s) => ({ id: s.definition.id, dependsOn: s.definition.dependsOn })),
+      providerBindings,
       settingsReport: report,
     });
     return EX_OK;
@@ -1503,6 +1507,39 @@ async function loadStageEvidence(): Promise<string | null> {
     stageEvidence = undefined;
     return e instanceof Error ? e.message : String(e);
   }
+}
+
+/** What the agent's workspace answers of the models (@studio/agent/mcp/models.mjs), as far as a run's record needs it. */
+interface ModelDoor {
+  chooseModels(libraryRoot: string, unit: { channel: string; series: string; episode: string }, roles: string[], pipeline: string): (Pick<ProviderBinding, "binding" | "refused"> & { role: string })[];
+}
+
+/**
+ * The model of each kind of work a pipeline's stages ask, as it is chosen for
+ * the unit now (ADR-0096). The models are gathered by the agent's workspace,
+ * which depends on this one: it is loaded by name, as the stages' reader is,
+ * and with tsx, as its sources are TypeScript.
+ * When it cannot be, the record says so of each kind of work: a run is never
+ * left as if it asked no model.
+ */
+async function modelsOfRun(libraryRoot: string, unit: { channel: string; series: string; episode: string }, pipeline: ResolvedPipeline): Promise<ProviderBinding[]> {
+  const roles = [...new Set(pipeline.stages.flatMap((stage) => stage.definition.asks ?? []))];
+  if (roles.length === 0) return [];
+  const capabilityOf = (role: string) => modelRole(role)?.capability ?? role;
+  let chosen: ReturnType<ModelDoor["chooseModels"]>;
+  try {
+    // Through tsx from the first: an import that failed for its TypeScript is remembered as failed.
+    const [loader, door] = ["tsx/esm/api", "@studio/agent/mcp/models.mjs"];
+    ((await import(loader)) as { register(): unknown }).register();
+    const models = (await import(door)) as ModelDoor;
+    chosen = models.chooseModels(libraryRoot, unit, roles, pipeline.name);
+  } catch (e) {
+    const reason = `the studio's models could not be read: ${e instanceof Error ? e.message : String(e)}`;
+    chosen = roles.map((role) => ({ role, refused: { role, code: "unreadable" as const, reason } }));
+  }
+  return chosen.map(({ role, binding, refused }) => ({
+    capability: capabilityOf(role), provider: binding?.provider ?? null, ...(binding ? { binding } : {}), ...(refused ? { refused } : {}),
+  }));
 }
 
 let agentClaimMaxTtlRead: number | undefined;
