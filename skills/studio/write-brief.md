@@ -33,4 +33,13 @@ Research the topic and produce a brief that covers:
 4. **Research Notes** — Citations, sources, or technical references
 5. **Visual Suggestions** — 3–5 ideas for illustrations or diagrams
 
+Write each source down with `pva_add_research_source` (its address, its author,
+the words you rely on in `excerpt`) and cite it where the brief uses it, in
+Pandoc's notation: `[@id, p. 33]`. `pva_research_sources` finds those the
+episode, its series and its channel have already; `pva_citations` with the
+brief's `path` says which citation has no source. Search the web with the
+harness's own search when it has one, and keep each page you rely on as a
+source, with the day you read it in `note`; when it has none, say so and work
+from what the person gives.
+
 The brief should be thorough enough for a scriptwriter to work from without additional research.

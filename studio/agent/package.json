@@ -63,6 +63,7 @@
     "@av/face": "workspace:*",
     "@av/terminal-recorder": "workspace:*",
     "@av/archive-media": "workspace:*",
+    "@av/reference-stills": "workspace:*",
     "@av/audio-edit": "workspace:*",
     "@av/strudel": "workspace:*",
     "@av/remotion-composer": "workspace:*",
@@ -85,8 +86,8 @@
     "@studio/cast": "workspace:*",
     "@studio/film": "workspace:*",
     "@studio/style": "workspace:*",
+    "yaml": "^2.9.0",
     "@integration/graphics": "workspace:*",
-    "@integration/wan": "workspace:*",
-    "yaml": "^2.9.0"
+    "@integration/wan": "workspace:*"
   }
 }

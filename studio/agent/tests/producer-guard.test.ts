@@ -34,6 +34,18 @@ describe("blockedEdit", () => {
     expect(blockedEdit({ toolName: "write", path: join(ROOT, "README.md"), cwd: STUDIO, root: ROOT, library })).not.toBeNull();
   });
 
+  it("refuses a record of research in the library, there or not, however it is spelled, and nothing beside it", () => {
+    const library = join(STUDIO, "library");
+    const blocked = (toolName: string, path: string, cwd = STUDIO) => blockedEdit({ toolName, path, cwd, root: ROOT, library });
+    for (const path of ["tide/references/ferry.reference.json", "tide/scenes/010-shore/References/ferry.REFERENCE.json", "lessons/research/sources/paper.json", "lessons/.revisions/references/ferry.reference.json/1"]) {
+      for (const toolName of ["edit", "write"]) expect(blocked(toolName, `library/${path}`), path).toMatch(/pva_save_reference_picture|pva_add_research_source/);
+      expect(blocked("read", `library/${path}`)).toBeNull();
+      expect(blocked("write", join("/elsewhere", path))).toBeNull();
+    }
+    expect(blocked("write", "../references/ferry.reference.json", join(library, "tide/scenes"))).toMatch(/record/);
+    for (const path of ["tide/references/ferry.png", "tide/research/notes.md", "tide/references/reference.json.md", "lessons/research/sources/paper/notes.json"]) expect(blocked("write", `library/${path}`), path).toBeNull();
+  });
+
   it("sees through a link to a new file inside the checkout", () => {
     const studio = mkdtempSync(join(tmpdir(), "sergio-guard-"));
     try {

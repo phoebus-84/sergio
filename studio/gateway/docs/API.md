@@ -1365,6 +1365,32 @@ query are in `model-profile.schema.json`, held with `validateModelProfile`.
 Refused: `400 BAD_REQUEST` for a query it does not take (with
 `details.problems`), `404 CHANNEL_NOT_FOUND`.
 
+### What a level's research holds (authenticated)
+
+| Route | Answer |
+|---|---|
+| `GET {level}/research/sources` | `200 ResearchSources`: `{ sources, problems }` |
+| `GET {level}/research/references` | `200 ResearchReferences`: `{ references, unrecorded, problems }` |
+
+`{level}` is `/api/channels/:channel`, with `/series/:series`, with
+`/episodes/:episode`; a film, a scene and a shot by the same three. What informs a
+production and does not end up in it (ADR-0095): the answer has the level's own
+records, then those of the levels above it, the nearest of each id. Each says the
+level that holds it (`at`), its `path` there and its `revision`, by which that
+level's file routes change or delete it. `unrecorded` are the pictures of
+`references/` with no record; `problems`, the records that cannot be read and those
+a nearer one hides. A reference's picture is `reference.file.path`, relative to
+`at`. In `research.schema.json`, held with `validateResearch`.
+
+A record is made by a run of `pva_add_research_source` or
+`pva_save_reference_picture`; what a text cites is a run of `pva_citations`, which
+only reads. A picture whose `use` is `reference-only` is refused as material: footage
+and a cut answer `409 reference-only` with the sentence to show.
+A picture's record says whether it may be used, so only a person changes one: with the
+agent's credential every file route refuses it, `403 operator`, alone or in a folder.
+Refused: `404 CHANNEL_NOT_FOUND`, `SERIES_NOT_FOUND` or the unit's own code,
+`400 BAD_REQUEST` for a shot named without its scene.
+
 ### The space a unit takes (authenticated)
 
 What the engine keeps of a unit beside its files, and freeing it by a person's
@@ -1408,7 +1434,8 @@ polled.
 ### A tool the operator runs (authenticated)
 
 From a client the operator does what the agent does, by the same tools: the
-gateway calls, in its own process, the `execute` the agent calls (ADR-0085).
+gateway calls the `execute` the agent calls (ADR-0085), in its own process, or
+in another for a tool that would keep it from answering (ADR-0093).
 Every answer, the body and the refusal have a schema in `@studio/contracts`,
 `tool-runs.schema.json`, held with `validateToolRuns`. `{unit}` is
 `/api/channels/:channel/series/:series/episodes/:episode`: an episode, or a
@@ -1466,6 +1493,13 @@ film's unit as `<film>/<scene>/<shot>` with `_` for a level itself.
   result all the same, `failed` when it broke for another reason.
   `cancelRequestedAt` says a stop had been asked, whatever came of it. A run
   is `running` until its line is in the journal: one that reads as ended has it.
+- **In a process of its own**: `pva_synthesize_sound`, `pva_music_render`,
+  `pva_stitch_video_clips` and `pva_render_graphics`. The run is the same to a
+  client, but takes some seconds more to begin. Two such runs work at once: the
+  next is `running` and says in its `updates` that it waits. A `DELETE` ends it
+  in 3 s at most, 8 when it is putting files in place, with every program it
+  started, and it is `cancelled`. One whose process died is `failed`, and
+  `error` says how.
 - **On the event stream**, channel `pipeline`: `tool-run.started`,
   `tool-run.progress` (at most four a second), then `tool-run.completed` or
   `tool-run.failed` (`state` `failed` or `cancelled`, and
@@ -1600,6 +1634,20 @@ Uploads are multipart and capped on their own.
   provider secrets, or unrestricted filesystem access.
 - **Library root confinement.** File access is restricted to configured
   library roots. Symlink traversal is resolved before comparison.
+- **An address names units, and nothing else.** Every parameter of a route's
+  path is held before the route is asked, after the credential
+  (`src/workspace/unit-address.ts`, ADR-0097): a unit's names (`:channel`,
+  `:series`, `:episode`, `:film`, `:scene`, `:shot`, `:project`) are each one
+  folder's name, decoded once, without a slash, a backslash, a NUL or `..`,
+  that does not begin with `.` or `_` (but for a film's `_`); any other
+  parameter (a stage, a thread, a run) is one name. Otherwise `400
+  BAD_REQUEST`, with `details.reason` `UNIT_NAME`. A folder's name need not be
+  a slug: `Vol. 2` is addressed percent-encoded. A unit named in a query or a
+  body is held the same, at any depth, but where the word is a document's own
+  (a cut's clips, a manifest's `set`, a style's values, the `scene` and `shot` a
+  clip of the footage was shot for). A unit
+  its owner keeps on another disk, through a link in the library, is served by
+  the routes of a unit as another is; `/library/` does not follow the link.
 - **No file without a credential.** `/library/` serves a file to a signed
   address for that one path until its time, or to the token in the header
   (ADR-0071); a link out of the library is not followed.

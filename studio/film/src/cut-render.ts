@@ -24,6 +24,7 @@ import { filmPath } from "@studio/contracts/src/layout.mjs";
 import { appendJournalEvent } from "@studio/contracts/src/journal.mjs";
 import { CUT_TIMELINE_PATH, cutDuration, hasCutErrors, sourceKind, type CutProblem, type CutTimeline } from "@studio/contracts/src/cut-timeline.mjs";
 import type { FilmManifest } from "@studio/contracts/src/film.mjs";
+import { referenceLook, type ReferenceLook } from "@studio/contracts/src/research.mjs";
 import { reportWrite } from "@studio/contracts/src/write-ledger.mjs";
 import { writeAtomically } from "./authoring.js";
 import { acceptOutsideCut, readCut, revisionOf, serialize, sha256 } from "./cut-store.js";
@@ -134,6 +135,8 @@ export interface ResolvedCut {
 export interface ResolveOptions {
   /** The quality the render will have: a final render reads final renders; a preview reads whatever is fresh. */
   quality: RenderQuality;
+  /** What says a source is kept as a reference only (ADR-0095): one for the whole of a piece of work, which reads the film's records once. */
+  references?: ReferenceLook;
 }
 
 /**
@@ -141,15 +144,34 @@ export interface ResolveOptions {
  * render. A preview reads the unit's fresh render, final first, and failing
  * that whichever exists — a preview of a slightly old shot is still a preview.
  */
-function nestedRender(root: string, unit: UnitRef, quality: RenderQuality): { pointer: RenderPointer; fresh: boolean } | null {
+function nestedRender(root: string, unit: UnitRef, quality: RenderQuality, references: ReferenceLook): { pointer: RenderPointer; fresh: boolean } | null {
   const candidates: RenderQuality[] = quality === "final" ? ["final"] : ["final", "preview"];
   const found: { pointer: RenderPointer; fresh: boolean }[] = [];
   for (const candidate of candidates) {
     const pointer = readPointer(root, unit, candidate);
     if (!pointer) continue;
-    found.push({ pointer, fresh: isFresh(root, unit, pointer) });
+    found.push({ pointer, fresh: isFresh(root, unit, pointer, references) });
   }
   return found.find((entry) => entry.fresh) ?? found[0] ?? null;
+}
+
+/**
+ * Why a render that is not fresh is not nested, not even in a preview: its
+ * unit's cut, or the one it was made of, shows a picture kept as a reference
+ * only (ADR-0095). It may be older than the record. Null when neither does.
+ */
+function keptIn(root: string, unit: UnitRef, pointer: RenderPointer, quality: RenderQuality, references: ReferenceLook): string | null {
+  const { cut } = readCut(root, unit);
+  let rendered: CutTimeline | null = null;
+  try {
+    rendered = JSON.parse(readFileSync(join(unitDir(root, unit), "output", `${pointer.renderId}.cut.json`), "utf-8")) as CutTimeline;
+  } catch { /* a render kept without the cut it was made of */ }
+  for (const one of [cut, rendered]) {
+    if (!Array.isArray(one?.tracks)) continue;
+    const problem = resolveCut(root, unit, one, { quality, references }).problems.find((p) => p.code === "reference-only");
+    if (problem) return problem.message;
+  }
+  return null;
 }
 
 /**
@@ -160,6 +182,7 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
   const dir = unitDir(root, ref);
   const film = filmPath(root, ref.channel);
   const level = levelOf(ref);
+  const references = options.references ?? referenceLook(root, ref.channel);
   const problems: CutProblem[] = [];
   const children: ResolvedCut["children"] = [];
   const states: unknown[] = [];
@@ -179,12 +202,14 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
         add("unit-missing", path, `there is no ${what} "${slug}" in ${unitLabel(ref)}`);
         children.push({ unit, slug, renderId: null, quality: null, fresh: false });
       } else {
-        const render = nestedRender(root, unit, options.quality);
+        const render = nestedRender(root, unit, options.quality, references);
         if (!render) {
           add("unit-not-rendered", path, `${what} "${slug}" has no ${options.quality === "final" ? "final " : ""}render yet: render it first`);
           children.push({ unit, slug, renderId: null, quality: null, fresh: false });
         } else {
           if (!render.fresh) add("unit-stale", path, `${what} "${slug}" changed since its render ${render.pointer.renderId}: render it again`, options.quality === "final" ? "error" : "warning");
+          const kept = render.fresh ? null : keptIn(root, unit, render.pointer, options.quality, references);
+          if (kept) add("reference-only", path, `${what} "${slug}": ${kept}`);
           const output = join(unitDir(root, unit), "output");
           resolved = { file: join(output, render.pointer.path), ...(render.pointer.mix ? { audioFile: join(output, render.pointer.mix) } : {}) };
           children.push({ unit, slug, renderId: render.pointer.renderId, quality: render.pointer.quality, fresh: render.fresh });
@@ -212,7 +237,10 @@ export function resolveCut(root: string, ref: UnitRef, timeline: CutTimeline, op
         media = nest(clip.source.unit!, path);
       } else if (kind === "path" || kind === "project") {
         const file = kind === "path" ? join(dir, clip.source.path!) : join(film, clip.source.project!);
-        if (!fileIdentitySync(file)) add("missing-file", path, `${kind === "path" ? clip.source.path : `the film's ${clip.source.project}`} is not there`);
+        const named = kind === "path" ? clip.source.path! : `the film's ${clip.source.project}`;
+        const kept = references.refusal(file, named);
+        if (!fileIdentitySync(file)) add("missing-file", path, `${named} is not there`);
+        else if (kept) add("reference-only", path, kept);
         else media = { file };
       }
       if (!media) return [];
@@ -276,10 +304,10 @@ function rendersTheSame(resolved: ResolvedCut, pointer: RenderPointer): boolean 
 }
 
 /** Whether a render is still what its unit would render: the cut and every file it read are as they were. */
-export function isFresh(root: string, ref: UnitRef, pointer: RenderPointer): boolean {
+export function isFresh(root: string, ref: UnitRef, pointer: RenderPointer, references?: ReferenceLook): boolean {
   const stored = readCut(root, ref);
   if (!stored.cut || hasCutErrors(stored.problems)) return false;
-  const resolved = resolveCut(root, ref, stored.cut, { quality: pointer.quality });
+  const resolved = resolveCut(root, ref, stored.cut, { quality: pointer.quality, ...(references ? { references } : {}) });
   if (hasCutErrors(resolved.problems)) return false;
   return rendersTheSame(resolved, pointer);
 }
@@ -303,7 +331,7 @@ export interface CutStatus {
  * Where a unit stands: whether it has a cut, whether the cut can be rendered,
  * and whether its renders are still what it would render.
  */
-export function cutStatus(root: string, ref: UnitRef): CutStatus {
+export function cutStatus(root: string, ref: UnitRef, references: ReferenceLook = referenceLook(root, ref.channel)): CutStatus {
   const stored = readCut(root, ref);
   const pointers = { final: readPointer(root, ref, "final"), preview: readPointer(root, ref, "preview") };
   // A cut broken from outside is still read when its tracks are a list, its
@@ -325,8 +353,8 @@ export function cutStatus(root: string, ref: UnitRef): CutStatus {
     exists: true, revision: revisionOf(timeline) || null, frames, seconds: frames / timeline.format.fps,
     clips: timeline.tracks.reduce((count, track) => count + track.clips.length, 0), tracks: timeline.tracks.length,
   };
-  const forFinal = resolveCut(root, ref, timeline, { quality: "final" });
-  const forPreview = resolveCut(root, ref, timeline, { quality: "preview" });
+  const forFinal = resolveCut(root, ref, timeline, { quality: "final", references });
+  const forPreview = resolveCut(root, ref, timeline, { quality: "preview", references });
   const final = pointers.final ? { ...pointers.final, fresh: !hasCutErrors(forFinal.problems) && rendersTheSame(forFinal, pointers.final) } : null;
   const preview = pointers.preview ? { ...pointers.preview, fresh: !hasCutErrors(forPreview.problems) && rendersTheSame(forPreview, pointers.preview) } : null;
   const problems = [...stored.problems, ...forFinal.problems];
@@ -434,11 +462,11 @@ function asUnitRender(root: string, ref: UnitRef, pointer: RenderPointer, cascad
 export async function renderUnit(root: string, ref: UnitRef, options: RenderUnitOptions = {}): Promise<UnitRender> {
   existingUnitDir(root, ref);
   // One render of a film at a time, whoever asks: see render-lease.ts.
-  return withRenderLease(root, ref, options.quality ?? "final", () => renderHeld(root, ref, { ...options, by: byOf(options) }));
+  return withRenderLease(root, ref, options.quality ?? "final", () => renderHeld(root, ref, { ...options, by: byOf(options) }, referenceLook(root, ref.channel)));
 }
 
-/** Render a unit and what is under it. The caller holds the film's render lease. */
-async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions): Promise<UnitRender> {
+/** Render a unit and what is under it. The caller holds the film's render lease; `references` is one for all of it. */
+async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions, references: ReferenceLook): Promise<UnitRender> {
   const dir = existingUnitDir(root, ref);
   const quality = options.quality ?? "final";
   await settleRenderJournal(dir);
@@ -454,14 +482,14 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
   const timeline = stored.cut;
 
   const cascaded: UnitRender[] = [];
-  let resolved = resolveCut(root, ref, timeline, { quality });
+  let resolved = resolveCut(root, ref, timeline, { quality, references });
   if (options.cascade !== false) {
     const due = resolved.children.filter((child) => !child.fresh && existsSync(unitDir(root, child.unit)));
     for (const child of due) {
       if (options.signal?.aborted) throw new FilmError("the render was cancelled", "cancelled");
-      cascaded.push(await renderHeld(root, child.unit, { ...options, range: undefined, force: false }));
+      cascaded.push(await renderHeld(root, child.unit, { ...options, range: undefined, force: false }, references));
     }
-    if (due.length > 0) resolved = resolveCut(root, ref, timeline, { quality });
+    if (due.length > 0) resolved = resolveCut(root, ref, timeline, { quality, references });
   }
   const errors = resolved.problems.filter((p) => p.severity === "error");
   if (errors.length > 0) {
@@ -565,7 +593,7 @@ async function renderHeld(root: string, ref: UnitRef, options: RenderUnitOptions
         const now = readCut(root, ref);
         if (now.hash !== stored.hash) {
           const present = readPointer(root, ref, quality);
-          if (present && present.renderId !== renderId && isFresh(root, ref, present)) {
+          if (present && present.renderId !== renderId && isFresh(root, ref, present, references)) {
             warnings.push({
               code: "render-superseded", path: "$", severity: "warning",
               message: `the cut of ${unitLabel(ref)} changed while this was rendering (revision ${timeline.revision} → ${now.cut?.revision ?? "?"}) and ${present.renderId} already renders it as it is now: ${renderId} is kept, but is not the unit's render`,

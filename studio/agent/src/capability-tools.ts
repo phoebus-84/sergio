@@ -20,6 +20,9 @@ import { guardEpisodePath, readCheckedFile, writePlace } from "./trust-guards.js
 import { inTurn } from "./in-turn.js";
 import { runBy } from "./run-context.js";
 import { jsonText, putInUnit, stagedFiles, withStaging, type Output } from "./unit-writes.js";
+import { runsApart } from "./apart.js";
+import { referenceGuide } from "./reference-guidance.js";
+import { referenceLook } from "@studio/contracts/src/research.mjs";
 import type { ChangeBy } from "@studio/contracts/src/unit-outputs.mjs";
 import { WORKSPACE_PARAMS, episodeOf, guardWorkspacePath, workspaceOf, type WorkspaceParams } from "./workspace-target.js";
 import {
@@ -55,7 +58,7 @@ import { rentedService } from "./rented-service.js";
 import { comfyUiWorkflowsStatus } from "./comfyui-workflows.js";
 import { SpendRefused, toMicros } from "@studio/contracts/src/budget.mjs";
 import { CODEX_PROVIDER } from "./image-provider.js";
-import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, type ImageChoice, type ImagePlan } from "./image-request.js";
+import { checkBatch, checkPicture, IMAGE_ASPECTS, IMAGE_PROVIDERS, MAX_REFERENCES, type ImageChoice, type ImagePlan } from "./image-request.js";
 import { pictureSize } from "./location-tools.js";
 import { IMAGE_PROVENANCE_SUFFIX, type ImageProvenance } from "@studio/contracts/src/image-provenance.mjs";
 import { episodePath } from "@studio/contracts/src/layout.mjs";
@@ -647,7 +650,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
   // --- Tool: pva_synthesize_sound (avg-jur) ---------------------------------
 
-  pi.registerTool({
+  pi.registerTool(runsApart({ why: "it computes every sample in one go: 14 s for three minutes of `shimmer`" }, {
     name: "pva_synthesize_sound",
     label: "Synthesize Sound",
     description:
@@ -710,7 +713,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         };
       }
     },
-  });
+  }));
 
   // --- Tool: pva_generate_image / pva_generate_images (fal.ai or an OpenAI plan)
 
@@ -732,8 +735,12 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     outputWidth: Type.Optional(Type.Integer({ minimum: 64, maximum: 4096, description: "Scale and crop the finished picture to this width in pixels, with outputHeight. The picture as drawn is kept in assets/images/source/" })),
     outputHeight: Type.Optional(Type.Integer({ minimum: 64, maximum: 4096, description: "Scale and crop the finished picture to this height in pixels, with outputWidth" })),
     referenceImagePaths: Type.Optional(Type.Array(Type.String(), {
-      maxItems: 5,
+      maxItems: MAX_REFERENCES,
       description: "Existing images, by their path in the episode or source, that the picture is drawn from: a character, a place, the previous shot, or the picture to change. With openai-codex only",
+    })),
+    referenceIds: Type.Optional(Type.Array(Type.String(), {
+      maxItems: MAX_REFERENCES,
+      description: "Reference pictures that guide its style or subject, by their id (pva_reference_pictures): the unit's own, or its series' and channel's, in a film its scene's and the film's. The nearest of an id. With referenceImagePaths, 5 at most. With openai-codex only",
     })),
   };
 
@@ -770,6 +777,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
     }
     const referenceImages: CodexReferenceImage[] = [];
     const references: ImageProvenance["references"] = [];
+    // A picture kept as a reference only may guide this one, and its record says which it was (ADR-0095).
+    const guides = referenceLook(LIBRARY_ROOT, params.channel);
     for (const relativePath of params.referenceImagePaths ?? []) {
       const guard = await guardWorkspacePath(LIBRARY_ROOT, where(params), relativePath,
       );
@@ -780,7 +789,14 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
       // Sent to the image model: read as checked (#280).
       const data = await readCheckedFile(dir, fullPath);
       referenceImages.push({ data, mimeType });
-      references.push({ path: unitPath(dir, fullPath), sha256: sha256(data) });
+      const reference = guides.reference(fullPath);
+      references.push({ path: unitPath(dir, fullPath), sha256: sha256(data), ...(reference ? { reference } : {}) });
+    }
+
+    for (const id of params.referenceIds ?? []) {
+      const guide = await referenceGuide(LIBRARY_ROOT, workspace, id);
+      referenceImages.push({ data: guide.bytes, mimeType: imageMimeType(guide.file) });
+      references.push({ path: guide.path, sha256: sha256(guide.bytes), reference: guide.reference });
     }
 
     // The two providers return different encodings, so the extension comes
@@ -867,7 +883,8 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         provider, model, prompt: params.prompt,
         ...(plan.provider === "fal" && plan.takes.aspectRatio ? { aspectRatio: plan.aspectRatio } : {}),
         ...(plan.takes.seed && result.seed !== undefined ? { seed: result.seed } : {}),
-        ...(references.length > 0 ? { referenceImagePaths: references.map((r) => r.path) } : {}),
+        ...(params.referenceImagePaths?.length ? { referenceImagePaths: references.filter((r) => !r.reference?.byId).map((r) => r.path) } : {}),
+        ...(params.referenceIds?.length ? { referenceIds: params.referenceIds } : {}),
         ...(params.outputWidth !== undefined && params.outputHeight !== undefined ? { outputWidth: params.outputWidth, outputHeight: params.outputHeight } : {}),
       },
       ...(result.requestId ? { providerRequestId: result.requestId } : {}),
@@ -1186,7 +1203,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
 
   // --- Tool: pva_stitch_video_clips --------------------------------------
 
-  pi.registerTool({
+  pi.registerTool(runsApart({ why: "FFmpeg encodes the whole master, and is waited for" }, {
     name: "pva_stitch_video_clips",
     label: "Stitch Video Clips",
     description:
@@ -1264,7 +1281,7 @@ export function registerCapabilityTools(pi: ExtensionAPI): void {
         };
       }
     },
-  });
+  }));
 
   // --- Tool: pva_synthesize_speech (via TTS) ------------------------------
 

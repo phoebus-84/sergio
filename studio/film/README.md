@@ -38,6 +38,11 @@ film's.
 | `footage` | `ingestFootage` into `footage/` (named by content, probed, with a contact sheet, its cuts, a proxy and its loudness), `searchFootage`, `inspectMedia` |
 | `tree` | `filmTree`: every scene and shot in order with where each stands; `nextSteps` |
 
+A picture kept as a reference only (ADR-0095) is no footage and no clip:
+`ingestFootage`, `assembleCut`, `writeCut` and `editCut` throw `reference-only`,
+and `resolveCut` has it as a problem, so the check, the status and the render
+of a cut that names one refuse it too.
+
 ## Renders
 
 A render is immutable: `output/<render-id>.mp4`, the cut it rendered

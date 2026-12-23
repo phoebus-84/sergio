@@ -5,3 +5,9 @@
  * Both paths are real (links resolved) and absolute.
  */
 export declare function codeDenials(root: string, library: string): string[];
+
+/** Rules that keep Claude Code's own edit tools off research's records in `library` (real, absolute): reference pictures', sources', and their earlier versions. */
+export declare function recordDenials(library: string): string[];
+
+/** Whether a path relative to a library is one of those records. */
+export declare function isResearchRecord(path: string): boolean;

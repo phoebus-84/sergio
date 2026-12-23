@@ -108,9 +108,8 @@ alone, and the way through the outside is not followed to read what is on it:
 - a folder that can neither be listed nor entered (another user's, a disk's `lost+found`) is passed
   by: nothing is reached through it. So is one that cannot be listed whose name begins with a dot
   (macOS has several on a disk, `.Trashes` among them): a unit is reached by an address whose parts
-  are names of levels and units, and none begins with a dot. Today the gateway takes a hand-made
-  channel or unit whose name does (`isName`), and what it names is not looked for: that is the one
-  hole, until the step that refuses such names at the door (ADR-0097);
+  are names of levels and units, and none begins with a dot: the gateway and the tools refuse one
+  that does ([ADR-0097](0097-a-unit-is-addressed-by-names-held-in-one-place.md));
 - a link to nothing, **a disk that is off, stops nothing here, and that has a price**: a version
   that only a channel on the far side of that disk names, and that reaches this one only through
   it, is dropped, for good. It is the one case of this step where something kept that a record
@@ -207,7 +206,7 @@ told by its name; any other file in those folders is counted in nothing, left, a
 
 ## Consequences
 
-- `@studio/contracts` is 0.22.0. `UnitJournal` and `FilmJournalEntry` require `noLongerKept`, and
+- `@studio/contracts` is 0.24.0. `UnitJournal` and `FilmJournalEntry` require `noLongerKept`, and
   `space-freed` is a new kind of line: both schemas are closed, so a client pinned to an earlier
   version moves with the engine.
 - `pva_kept_versions` answers for a film with its scenes and shots, where it was asked level by
@@ -262,3 +261,6 @@ told by its name; any other file in those folders is counted in nothing, left, a
 - **A disk that hangs, for the rest of the gateway** (#331). It is older than this step: four calls
   that no answer comes to, by any route, take every file route, and one keeps a gateway that was told
   to stop from ending. This step mends only what its plan and its run ask.
+- **A folder beside the media index's lock**: a gateway that is stopped while a writer holds the index
+  leaves its own `writer.lock.<id>` there. The package clears those over ten minutes old when it next
+  takes the lock.

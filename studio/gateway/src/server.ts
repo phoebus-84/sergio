@@ -24,6 +24,7 @@ import { registerBudgetRoutes } from "./routes/budget.js";
 import { registerFilmRoutes } from "./routes/films.js";
 import { registerStyleRoutes } from "./routes/styles.js";
 import { registerLibraryCreationRoutes } from "./routes/library-units.js";
+import { registerResearchRoutes } from "./routes/research.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { registerAgentRunRoutes } from "./routes/agent-run.js";
@@ -53,6 +54,7 @@ import { createRuntimeClient, type RuntimeClient } from "./runtime/client.js";
 import type { WorkspaceService } from "./workspace/service.js";
 import { FixtureWorkspaceService } from "./workspace/fixture-service.js";
 import { FileSystemWorkspaceService } from "./workspace/filesystem-service.js";
+import { registerUnitAddressGuard } from "./workspace/unit-address.js";
 
 /**
  * The largest request body a route takes unless it says otherwise, in bytes:
@@ -264,6 +266,8 @@ export async function createGateway(
     // Refused: the reply is what the hook answers, so that nothing after it runs. An answer under way is no stop by itself.
     if (!request.isAuthenticated) return reply;
   });
+  // Then the names in the address, for every route (ADR-0097).
+  registerUnitAddressGuard(app);
   // Once it is known who asks: what a person changes is told from what the agent does meanwhile (ADR-0090).
   registerPersonWrites(app, libraryRoot);
 
@@ -478,6 +482,9 @@ export async function createGateway(
     // Music written as code, at the same levels (ADR-0053).
     registerMusicRoutes(app, { root: libraryRoot, level, prefix });
   }
+
+  // The sources and the reference pictures a level sees (ADR-0095).
+  registerResearchRoutes(app, { root: libraryRoot });
 
   // Films: the tree, the footage, the cuts and their renders (ADR-0050).
   registerFilmRoutes(app, { root: libraryRoot, bus: events.bus });
