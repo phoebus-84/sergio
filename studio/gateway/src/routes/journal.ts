@@ -205,9 +205,10 @@ interface Cursor {
   offset?: number;
 }
 
+/** A cursor read back. Its unit may have `@` and `#` in it: the first `@` begins it, and only a number at the very end is where the line starts. */
 function cursorOf(text: string | undefined): Cursor | undefined {
   if (text === undefined) return undefined;
-  const [, id, unit, offset] = /^(evt_[0-9A-HJKMNP-TV-Z]{26})(?:@([^@#]+))?(?:#([0-9]+))?$/.exec(text) ?? [];
+  const [, id, unit, offset] = /^(evt_[0-9A-HJKMNP-TV-Z]{26})(?:@([^]+?))?(?:#([0-9]+))?$/.exec(text) ?? [];
   if (!id) return undefined;
   return { id, ...(unit !== undefined ? { unit } : {}), ...(offset !== undefined ? { offset: Number(offset) } : {}) };
 }

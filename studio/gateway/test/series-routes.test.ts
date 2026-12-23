@@ -310,6 +310,34 @@ describe("…/episodes/:episode/manifest", () => {
     expect(readFileSync(join(s.dir("spring"), "episode.json"), "utf-8")).toBe("{ not json");
   });
 
+  it("mends any title an earlier version wrote bare, and never answers INTERNAL", async () => {
+    const s = await studio();
+    await s.make({ title: "Spring" });
+    const yaml = join(s.dir("spring"), "episode.yaml");
+    const heavy = `a: &a [x, x, x, x, x, x, x, x, x, x]\n${Array.from({ length: 6 }, (_, i) => `${"bcdefg"[i]}: &${"bcdefg"[i]} [${Array(10).fill(`*${"abcdef"[i]}`).join(", ")}]`).join("\n")}\n`;
+    for (const [bare, rest] of [["*all of it", ""], ["*", ""], ["&", ""], ["a: b", ""], ["@home", ""], ["`x`", ""], ["%", ""], ["[", ""], ["Spring", heavy], ["&t Spring", "again: *t\n"]] as const) {
+      writeFileSync(yaml, `slug: spring\ntitle: ${bare}\n${rest}`);
+      const read: EpisodeManifestAnswer = await s.ask("read", at("spring"));
+      const answer: EpisodeManifestAnswer = await s.ask("change", at("spring"), { body: { set: { title: `Neap: ${bare}` }, expectedHash: read.hash } });
+      expect(answer.title, bare).toBe(`Neap: ${bare}`);
+      if (rest === "") expect(answer, bare).toMatchObject({ identity: { slug: "spring", title: `Neap: ${bare}` }, problems: [] });
+      if (rest === heavy) expect(readFileSync(yaml, "utf-8")).toMatch(/^title: ["']Neap: Spring["']$/m);
+    }
+  });
+
+  it("writes what was asked and no more: a title nobody gave stays missing", async () => {
+    const s = await studio();
+    mkdirSync(s.dir("bare"));
+    const changed: EpisodeManifestAnswer = await s.ask("change", at("bare"), { body: { set: { description: "Low water." }, expectedHash: null } });
+    expect(changed).toMatchObject({ title: null, description: "Low water." });
+    expect(changed.manifest).not.toHaveProperty("title");
+    expect(JSON.parse(readFileSync(join(s.dir("bare"), ".workspace", "metadata.json"), "utf-8"))).not.toHaveProperty("title");
+    expect(s.history("bare")).toMatchObject([{ type: "manifest-changed", data: { keys: ["description"] } }]);
+    mkdirSync(s.dir("other"));
+    await s.ask("change", at("other"), { body: { set: { title: "Other" } } });
+    expect(s.history("other")).toMatchObject([{ data: { keys: ["title"] } }]);
+  });
+
   it("refuses a body it does not take, an episode that is not there, a film's shot, and a file a link takes out of the library", async () => {
     const s = await studio();
     await s.make({ title: "Spring" });
@@ -608,6 +636,25 @@ describe("GET …/series/:series/journal", () => {
       }
     });
   }
+
+  it("takes back the cursor it gave, whatever an episode's folder is called", async () => {
+    const s = await studio();
+    const names = ["Vol #1", "Vol #1#2", "a@b", "@", "x#7", "Caffè"];
+    for (const name of names) {
+      mkdirSync(s.dir(name));
+      await line(s, name, "artifact-written");
+      await line(s, name, "artifact-written");
+    }
+    const ids: string[] = [];
+    let before = "";
+    for (let pages = 0; pages < 20; pages += 1) {
+      const page: SeriesJournal = await s.ask("journal", `${SERIES}/journal?limit=1${before}`);
+      ids.push(...page.entries.map(({ event }) => event.id));
+      if (page.earlier === null) break;
+      before = `&before=${encodeURIComponent(page.earlier)}`;
+    }
+    expect(ids).toEqual(names.flatMap((name) => s.history(name).map((event) => event.id)).reverse());
+  });
 
   it("names the episodes it cannot read, counts lines that are none, and refuses a query it does not take", async () => {
     const s = await studio();
