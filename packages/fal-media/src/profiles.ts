@@ -964,6 +964,9 @@ export const minimaxH3MaxTurboImageToVideo: EndpointProfile = defineProfile({
   }),
 });
 
+/** How long a video or a sound given as a reference may be. */
+const H3_REFERENCE_SECONDS = { min: 2, max: 15 };
+
 /** MiniMax H3 — reference to video, driven by multimodal references. */
 export const minimaxH3ReferenceToVideo: EndpointProfile = defineProfile({
   profileId: "minimax/h3/reference-to-video@v1",
@@ -992,21 +995,21 @@ export const minimaxH3ReferenceToVideo: EndpointProfile = defineProfile({
       type: "array",
       required: false,
       max: 3,
-      description: "Motion and camera references, 2-15s each, addressed as Video1, …",
+      description: `Motion and camera references, ${H3_REFERENCE_SECONDS.min}-${H3_REFERENCE_SECONDS.max}s each, addressed as Video1, …`,
     },
     {
       name: "reference_audio_urls",
       type: "array",
       required: false,
       max: 3,
-      description: "Voice references, 2-15s each, addressed as Audio1, … Requires at least one image or video.",
+      description: `Voice references, ${H3_REFERENCE_SECONDS.min}-${H3_REFERENCE_SECONDS.max}s each, addressed as Audio1, … Requires at least one image or video.`,
     },
   ],
   inputs: {
     prompt: { kind: "text" },
     reference_image_urls: { kind: "image", role: "reference" },
-    reference_video_urls: { kind: "video", role: "reference", seconds: { min: 2, max: 15 } },
-    reference_audio_urls: { kind: "audio", role: "reference", seconds: { min: 2, max: 15 } },
+    reference_video_urls: { kind: "video", role: "reference", seconds: H3_REFERENCE_SECONDS },
+    reference_audio_urls: { kind: "audio", role: "reference", seconds: H3_REFERENCE_SECONDS },
   },
   outputs: H3_SHAPED_OUTPUTS,
   capabilities: { ...H3_CAPABILITIES, supportsReferenceImages: true, maxReferenceImages: 9 },
