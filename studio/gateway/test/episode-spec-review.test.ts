@@ -140,6 +140,25 @@ describe("a person decides on an episode's spec", () => {
 });
 
 describe("the agent, by the same route", () => {
+  it("claims the stage and completes it: the spec waits for the person that completion asked for, whose approval gets it on", async () => {
+    const s = await studio();
+    // Attended: the person takes it for the agent, whose claim is then answered with that lease.
+    expect((await s.ask("person", "POST", "/stages/spec/claim", { forAgent: true })).body.outcome.status).toBe("claimed");
+    const { leaseId } = (await s.ask("agent", "POST", "/stages/spec/claim", {})).body.outcome;
+    expect((await s.ask("agent", "POST", "/stages/spec/complete", { leaseId, outputs: ["episode-spec.json"] })).body.outcome.status).toBe("awaiting_review");
+    expect(s.reviews()).toMatchObject([{ type: "approval-requested", data: { origin: "policy" } }]);
+    const { spec, pictures } = await s.stages();
+    expect(spec).toMatchObject({ state: "awaiting_review", stateReasonCode: "review", review: { state: "requested", origin: "policy", reviewOf: expect.stringMatching(/^1:/) } });
+    expect(pictures!.dependenciesMet).toBe(false);
+    // The takes' listing names the same thing to decide on.
+    const takes = (await s.ask("person", "GET", "/takes")).body.stages.find((stage: { stageId: string }) => stage.stageId === "spec");
+    expect(takes.reviewOf).toBe(spec!.review!.reviewOf);
+    expect((await s.ask("person", "POST", "/stages/spec/approve", { reviewOf: spec!.review!.reviewOf })).body.outcome).toMatchObject({ status: "approved" });
+    const after = await s.stages();
+    expect(after.spec).toMatchObject({ state: "completed", review: { state: "approved", origin: "human" } });
+    expect(after.pictures!.dependenciesMet).toBe(true);
+  });
+
   it("asks, and does not approve; and its asking does not undo a person's approval", async () => {
     const s = await studio();
     expect((await s.ask("agent", "POST", "/stages/spec/approve", { request: true })).body.outcome.status).toBe("requested");

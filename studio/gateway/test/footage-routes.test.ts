@@ -113,6 +113,23 @@ describe.skipIf(!hasFfmpeg)("the footage log", () => {
     expect((await s.ask("GET", `${base}/footage`)).body).toMatchObject([clip]);
   });
 
+  it("of an episode: what a clip was shot for is a person's text, and the unit is a name (ADR-0097)", async () => {
+    const s = await studio();
+    const { base } = OF["an episode"];
+    const said = { scene: "INT. KITCHEN / DAY", shot: "3/4" };
+    const brought = await s.ask("POST", `${base}/footage`, { files: [s.clip], proxy: false, sheet: false, ...said });
+    expect(brought).toMatchObject({ status: 201, body: { results: [{ clip: said }] } });
+    const clip = `${base}/footage/${brought.body.results[0].clip.id}`;
+    expect(await s.ask("PATCH", clip, { scene: said.shot, shot: said.scene })).toMatchObject({ status: 200, body: { scene: "3/4", shot: "INT. KITCHEN / DAY" } });
+    // The same routes, the unit's name this time: a slash after it, as `inject` resolves a bare `..`.
+    const refused = { status: 400, body: { error: "BAD_REQUEST", details: { reason: "UNIT_NAME" } } };
+    for (const [method, url, body] of [["POST", `${base}/footage`, { files: [s.clip], ...said }], ["PATCH", clip, said]] as const) {
+      expect(await s.ask(method, url.replace("/bread/", "/..%2Fbread/"), body)).toMatchObject(refused);
+      expect(await s.ask(method, `${url}?episode=..`, body)).toMatchObject(refused);
+    }
+    expect((await s.ask("GET", `${base}/footage`)).body).toMatchObject([{ scene: "3/4", shot: "INT. KITCHEN / DAY" }]);
+  });
+
   it("of a unit that is not there is refused; a film's is one log by either prefix, and a scene has none of its own", async () => {
     const s = await studio();
     expect(await s.ask("GET", "/api/channels/kitchen/series/basics/episodes/nowhere/footage")).toMatchObject({ status: 404, body: { error: "no-unit" } });
