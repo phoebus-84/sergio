@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// A channel and a series, made on disk by the gateway's routes (#299)
+// A channel and a series, made on disk by the gateway's routes (#299), and what
+// makes a unit once, for an episode too (create-episode.ts, ADR-0098)
 // ---------------------------------------------------------------------------
 // POST /api/channels and POST /api/channels/:channel/series make a unit once
 // and refuse a name taken (ADR-0083); the agent's pva_create_channel and
@@ -30,10 +31,13 @@ import { PipelineDeclarationError, pipelineDeclaredIn } from "@studio/runtime";
 import { listedProject, listedSeries } from "./listed.js";
 
 /** Why a unit was not made; `details` says which field, what holds the name, or what is not there. */
-export type UnitCreationCode = "bad-slug" | "bad-input" | "name-taken" | "no-channel" | "outside-library" | "write-failed";
+export type UnitCreationCode = "bad-slug" | "bad-input" | "name-taken" | "no-channel" | "no-series" | "outside-library" | "write-failed";
 
 /** What already holds a name asked for: what the listing shows it as, or `folder` for what it does not show. */
-export type NameHolder = "channel" | "series" | "film" | "folder";
+export type NameHolder = "channel" | "series" | "film" | "episode" | "folder";
+
+/** What a route makes once. */
+export type MadeKind = "channel" | "series" | "episode";
 
 export class UnitCreationError extends Error {
   constructor(message: string, readonly code: UnitCreationCode, readonly details?: Record<string, unknown>) {
@@ -79,9 +83,10 @@ export type BeforeWrite = () => void | Promise<void>;
 export const UNIT_LIMITS = Object.freeze({
   channel: Object.freeze({ title: 120, description: 2000 }),
   series: Object.freeze({ title: 120, description: 4000 }),
+  episode: Object.freeze({ title: 120, description: 4000, request: 100_000 }),
 });
 
-function slug(label: string, value: unknown, field: string): string {
+export function slug(label: string, value: unknown, field: string): string {
   try {
     assertSlug(label, value as string);
   } catch (error) {
@@ -91,7 +96,7 @@ function slug(label: string, value: unknown, field: string): string {
   return value as string;
 }
 
-function text(label: string, field: string, value: unknown, max: number, required: boolean): string {
+export function text(label: string, field: string, value: unknown, max: number, required: boolean): string {
   if (value === undefined || value === null) {
     if (required) throw new UnitCreationError(`${label} must not be empty`, "bad-input", { field });
     return "";
@@ -104,7 +109,7 @@ function text(label: string, field: string, value: unknown, max: number, require
 }
 
 /** The pipeline.yaml to write, read as the runtime will read it: a text that would make every unit under it fail is refused. */
-function pipelineText(value: unknown): string | undefined {
+export function pipelineText(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   const refuse = (why: string) => new UnitCreationError(`the pipeline ${why}`, "bad-input", { field: "pipeline" });
   if (typeof value !== "string") throw refuse("must be the text of a pipeline.yaml");
@@ -117,10 +122,10 @@ function pipelineText(value: unknown): string | undefined {
   return `${value.trim()}\n`;
 }
 
-function refuseTaken(kind: "channel" | "series", holder: NameHolder, unit: string, left: string[] = []): never {
-  const what = holder === "folder" ? "a file or folder of the library" : `a ${holder}`;
+export function refuseTaken(kind: MadeKind, holder: NameHolder, unit: string, left: string[] = []): never {
+  const what = holder === "folder" ? "a file or folder of the library" : holder === "episode" ? "an episode" : `a ${holder}`;
   throw new UnitCreationError(
-    `${unit} is already ${what}: a ${kind} needs a name of its own${stayed(left)}`,
+    `${unit} is already ${what}: ${kind === "episode" ? "an" : "a"} ${kind} needs a name of its own${stayed(left)}`,
     "name-taken",
     { takenBy: holder, unit, ...(left.length > 0 ? { left } : {}) },
   );
@@ -131,7 +136,7 @@ const stayed = (left: string[]): string =>
   left.length > 0 ? `. What this call wrote was taken back, but ${left.join(", ")} stayed: something else wrote into it` : "";
 
 /** The same refusal, saying what else stayed. */
-function withLeft(error: unknown, more: string[]): unknown {
+export function withLeft(error: unknown, more: string[]): unknown {
   if (more.length === 0 || !(error instanceof UnitCreationError)) return error;
   const left = [...((error.details?.left as string[] | undefined) ?? []), ...more].sort();
   const message = error.message.split(". What this call wrote was taken back")[0]!.replace(/: nothing of it was kept$/, "");
@@ -152,7 +157,7 @@ function seriesHolder(root: string, channel: string, name: string): NameHolder |
 }
 
 /** Something is at the path: a file, a folder or a link, even one that leads nowhere. */
-function pathTaken(target: string): boolean {
+export function pathTaken(target: string): boolean {
   try {
     lstatSync(target);
     return true;
@@ -162,7 +167,7 @@ function pathTaken(target: string): boolean {
 }
 
 /** Refuse a folder whose real place is outside the library: a link on its way leads out. */
-async function refuseOutside(root: string, dir: string): Promise<void> {
+export async function refuseOutside(root: string, dir: string): Promise<void> {
   const [realRoot, real] = await Promise.all([realpath(root), realpath(dir)]);
   const inside = path.relative(realRoot, real);
   if (inside.startsWith("..") || path.isAbsolute(inside)) {
@@ -188,7 +193,7 @@ function workspaceFiles(kind: "channel" | "series", title: string, description: 
 const isErrno = (error: unknown, code: string) => (error as NodeJS.ErrnoException)?.code === code;
 
 /** What this call wrote, in the order it wrote it, and how to take it back. */
-class Written {
+export class Written {
   readonly files: string[] = [];
   readonly folders: string[] = [];
 
@@ -244,22 +249,25 @@ class Written {
  * When anything of it is there already, another writer is making the same
  * unit: what this call wrote is taken back and the name is refused.
  */
-async function makeUnit(
-  root: string, dir: string, kind: "channel" | "series", unit: string, holder: () => NameHolder,
+export async function makeUnit(
+  root: string, dir: string, kind: MadeKind, unit: string, holder: () => NameHolder,
   files: [string, string][], folders: readonly string[],
 ): Promise<Written> {
   const written = new Written(root);
+  /** A folder of the unit, and those on the way to it, unless this call made it already. */
+  const folder = async (at: string): Promise<void> => {
+    if (at === dir || written.folders.includes(at)) return;
+    await folder(path.dirname(at));
+    if (!(await written.folder(at))) throw new Taken();
+  };
   try {
     if (!(await written.folder(dir))) throw new Taken();
     for (const [relative, content] of files) {
       const target = path.join(dir, relative);
-      const parent = path.dirname(target);
-      if (parent !== dir && !written.folders.includes(parent) && !(await written.folder(parent))) throw new Taken();
+      await folder(path.dirname(target));
       if (!(await written.file(target, content))) throw new Taken();
     }
-    for (const folder of folders) {
-      if (!(await written.folder(path.join(dir, folder)))) throw new Taken();
-    }
+    for (const each of folders) await folder(path.join(dir, each));
   } catch (error) {
     const left = await written.undo();
     if (error instanceof Taken) refuseTaken(kind, holder(), unit, left);
@@ -278,7 +286,7 @@ class Taken extends Error {}
  * vanished) said without the machine's place: by its code, and the path in
  * the library. The caller's own check (beforeWrite) refuses as it threw.
  */
-async function withoutPlaces<T>(root: string, run: () => Promise<T>): Promise<T> {
+export async function withoutPlaces<T>(root: string, run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {

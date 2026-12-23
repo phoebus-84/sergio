@@ -9,6 +9,7 @@ import { engineVersions } from "../lib/versions.js";
 import { registerWorkspaceRoutes } from "./workspace.js";
 import { registerProductionRoutes } from "./production.js";
 import { registerJournalRoutes } from "./journal.js";
+import type { JournalReader } from "../journal/reader.js";
 import { registerSeriesEpisodeRoutes } from "./series-episode.js";
 import type { PiRpcHealth } from "../rpc/health.js";
 import type { AdapterBridge } from "../rpc/adapter-bridge.js";
@@ -53,6 +54,8 @@ export function registerRoutes(
   adapterBridge?: AdapterBridge,
   /** Owns Pi processes; created once by the server, not per request. */
   piManager?: AgentSessionManager,
+  /** The library's journals, read once for every route that pages them. */
+  journals?: JournalReader,
 ): void {
   // ── Health ────────────────────────────────────────────────────────────────
   app.get("/health", {
@@ -147,7 +150,7 @@ export function registerRoutes(
   // ── Production orchestration ─────────────────────────────────────────────
   registerProductionRoutes(app, runtime, workspace, { libraryRoot, operatorKey });
   // A unit's journal and a film's, a page at a time (#228).
-  registerJournalRoutes(app, { root: libraryRoot });
+  registerJournalRoutes(app, { root: libraryRoot, ...(journals ? { reader: journals } : {}) });
   registerSeriesEpisodeRoutes(app, { libraryRoot, operatorKey });
 
   // ── Pi agent lifecycle ───────────────────────────────────────────────────

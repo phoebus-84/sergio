@@ -49,6 +49,7 @@ const REPORTED: Record<string, string> = {
   "PUT /api/style/:project/:series/brief": "style apply.ts",
   "POST /api/style/:project/:series/renew": "runtime execution/pins.ts",
   "POST /api/styles": "style apply.ts",
+  [`PUT ${UNIT}/manifest`]: "episode episode-manifest.ts",
   [`POST ${UNIT}/reviews`]: "routes/reviews.ts",
   [`POST ${UNIT}/reviews/:threadId/messages`]: "routes/reviews.ts",
   [`PATCH ${UNIT}/reviews/:threadId/messages/:messageId`]: "routes/reviews.ts",
@@ -83,6 +84,7 @@ const KEPT_BY_HISTORY: readonly string[] = [CHANNEL, SERIES, UNIT].flatMap((leve
 const WRITES_NOTHING: Record<string, string> = {
   "POST /api/channels": "makes a channel, which is new: no turn is open in it",
   "POST /api/channels/:channel/series": "makes a series of a channel: a series' own folder is no unit",
+  [`POST ${SERIES}/episodes`]: "makes an episode, which is new: no turn is open in it",
   "POST /api/films": "makes a film, which is new: no turn is open in it",
   [`POST ${UNIT}/init`]: "makes an episode, which is new; one that is there it leaves as it is",
   [`POST ${UNIT}/rerun-plan`]: "plans, and runs nothing",

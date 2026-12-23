@@ -1,0 +1,210 @@
+// ---------------------------------------------------------------------------
+// A series and its episodes, from the application (ADR-0098)
+// ---------------------------------------------------------------------------
+//   POST …/series/:series/episodes                       an episode, made once
+//   GET  …/series/:series/episodes/:episode/manifest     its own record
+//   PUT  …/series/:series/episodes/:episode/manifest     changed part by part
+//   GET  …/series/:series/waiting                        what waits for a person
+//   GET  …/series/:series/journal                        what happened
+//
+// Only a channel's series and its episodes: a film's scenes and shots, which
+// the unit routes spell the same way, have the film's own routes and are
+// refused here. Bodies, queries, answers and refusals are
+// series-answers.schema.json's.
+// ---------------------------------------------------------------------------
+
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { EpisodeManifestError, changeEpisodeManifest, readEpisodeManifest } from "@studio/episode";
+import { syncStylePin } from "@studio/style";
+import { JOURNAL_PAGE_LIMIT } from "@studio/contracts/src/journal-answers.mjs";
+import { validateSeriesAnswer, type SeriesDefinition } from "@studio/contracts/src/series-answers.mjs";
+import type {
+  EpisodeCreated, EpisodeManifestAnswer, EpisodeManifestChange, SeriesJournal, SeriesJournalQuery, SeriesWaiting, SeriesWaitingQuery,
+} from "@studio/contracts/bindings/ts/series-answers.ts";
+import { ErrorCode, refuse, refuseCarried } from "../errors/index.js";
+import { EventBus, createEvent } from "../events/bus.js";
+import { isName, unitFolder, unitKeyOf, type UnitRef } from "../agent/session-record.js";
+import { journalEdit, originOf, stepOf } from "../journal/edits.js";
+import { JournalReader } from "../journal/reader.js";
+import { makeExecutionService } from "../runtime/service.js";
+import { seriesWaiting } from "../runtime/series-waiting.js";
+import { createEpisode, listedSeriesOf, type EpisodeInput } from "../workspace/create-episode.js";
+import { UnitCreationError } from "../workspace/create-units.js";
+import { FileSystemWorkspaceService } from "../workspace/filesystem-service.js";
+import { listedEpisode, listedEpisodes } from "../workspace/listed.js";
+import { mergedJournal, problems, queryOf } from "./journal.js";
+
+export interface SeriesRouteOptions {
+  /** The library the gateway serves. */
+  root: string;
+  /** What a person's decision is verified with: see makeExecutionService. */
+  operatorKey: string | null;
+  bus?: EventBus;
+  /** The journals' reader; one of its own by default. */
+  reader?: JournalReader;
+}
+
+const SERIES = "/api/channels/:channel/series/:series";
+type SeriesParams = { channel: string; series: string };
+type EpisodeParams = SeriesParams & { episode: string };
+
+const STATUS_OF: Record<string, number> = { "bad-slug": 400, "bad-input": 400, "name-taken": 409, "outside-library": 403, "write-failed": 500 };
+const NOT_THERE: Record<string, string> = { "no-channel": ErrorCode.CHANNEL_NOT_FOUND, "no-series": ErrorCode.SERIES_NOT_FOUND };
+
+function sendError(reply: FastifyReply, error: unknown, root: string): FastifyReply {
+  if (error instanceof UnitCreationError) {
+    const missing = NOT_THERE[error.code];
+    if (missing) return refuse(reply, 404, missing, error.message, error.details);
+    return refuseCarried(reply, STATUS_OF[error.code] ?? 500, root, error, error.details);
+  }
+  if (error instanceof EpisodeManifestError) return refuseCarried(reply, error.code === "revision-conflict" ? 409 : 422, root, error, error.details);
+  throw error;
+}
+
+export function registerSeriesRoutes(app: FastifyInstance, options: SeriesRouteOptions): void {
+  const { root, operatorKey, bus } = options;
+  const reader = options.reader ?? new JournalReader();
+  const listing = new FileSystemWorkspaceService([root]);
+
+  // ── An episode, made ────────────────────────────────────────────────────
+
+  app.post<{ Params: SeriesParams }>(`${SERIES}/episodes`, {
+    schema: {
+      description: "Make an episode of a series with a `title`; `slug` (made from the title when left out), `description`, `request` (the words it is asked for with) and `pipeline` (the text of its own pipeline.yaml) optional. Never overwrites: a name taken is 409 name-taken; a series that is not there, or a film, 404. EpisodeCreation and 201 EpisodeCreated in series-answers.schema.json.",
+      tags: ["library"],
+    } as never,
+  }, async (request, reply) => {
+    const { channel, series } = request.params;
+    const body = request.body ?? {};
+    if (typeof body !== "object" || Array.isArray(body)) return refuse(reply, 400, "bad-input", "an episode is made with a body that has a title", { field: "title" });
+    try {
+      const made = await createEpisode(root, channel, series, body as EpisodeInput);
+      const ref: UnitRef = { channel, series, episode: made.slug };
+      try {
+        // An episode made under a style reads it from the start, as the agent's does (ADR-0054).
+        await syncStylePin(root, ref);
+      } catch (error) {
+        const left = await made.undo();
+        request.log.error({ err: error }, "the style pin of a new episode could not be written");
+        throw new UnitCreationError(
+          `the style of its series could not be pinned for ${unitKeyOf(ref)}: ${left.length > 0 ? `what this call wrote was taken back, but ${left.join(", ")} stayed` : "nothing of it was kept"}`,
+          "write-failed", { unit: unitKeyOf(ref), ...(left.length > 0 ? { left } : {}) },
+        );
+      }
+      await journalEdit(root, ref, { type: "unit-created", data: { kind: "episode", title: made.title, origin: originOf(request) } }, request.log, stepOf(request));
+      const answer: EpisodeCreated = {
+        kind: "episode", channel, series, episode: await listing.episodeSummary(root, channel, series, made.slug), createdFiles: made.createdFiles,
+      };
+      bus?.publish(createEvent("workspace", "unit-created", { kind: "episode", channel, series, episode: made.slug, unit: unitKeyOf(ref) }));
+      return reply.status(201).send(answer);
+    } catch (error) {
+      return sendError(reply, error, root);
+    }
+  });
+
+  // ── An episode's own record ─────────────────────────────────────────────
+
+  /** The episode the route names; null once it was refused. */
+  const episodeOf = (request: FastifyRequest<{ Params: EpisodeParams }>, reply: FastifyReply): UnitRef | null => {
+    const { channel, series, episode } = request.params;
+    listedSeriesOf(root, channel, series);
+    const ref = { channel, series, episode };
+    if (isName(episode) && listedEpisode(root, channel, series, episode) && unitFolder(root, ref)) return ref;
+    refuse(reply, 404, ErrorCode.EPISODE_NOT_FOUND, `There is no episode ${episode} in the series ${channel}/${series}.`, { level: "episode", unit: `${channel}/${series}/${episode}` });
+    return null;
+  };
+
+  app.get<{ Params: EpisodeParams }>(`${SERIES}/episodes/:episode/manifest`, {
+    schema: {
+      description: "An episode's own record, whole: what it is called and what it is about, from episode.json, with its episode.yaml, what is wrong with either (a missing one is said, not refused) and the state they are in (`hash`). EpisodeManifestAnswer in series-answers.schema.json. A film's unit has its manifest at /api/films/….",
+      tags: ["library"],
+    } as never,
+  }, async (request, reply) => {
+    try {
+      const ref = episodeOf(request, reply);
+      if (!ref) return reply;
+      return (await readEpisodeManifest(root, ref)) satisfies EpisodeManifestAnswer;
+    } catch (error) {
+      return sendError(reply, error, root);
+    }
+  });
+
+  app.put<{ Params: EpisodeParams }>(`${SERIES}/episodes/:episode/manifest`, {
+    schema: {
+      description: "Change what an episode is called or what it is about, part by part and in every file that says so: EpisodeManifestChange in series-answers.schema.json, { set: { title?, description? }, expectedHash? }. With expectedHash, only when the record is still in the state read, else 409 revision-conflict and nothing written. Journaled as manifest-changed; as a film's manifest, its earlier content is not kept.",
+      tags: ["library"],
+    } as never,
+  }, async (request, reply) => {
+    try {
+      const ref = episodeOf(request, reply);
+      if (!ref) return reply;
+      const body = request.body ?? {};
+      const found = validateSeriesAnswer("EpisodeManifestChange", body);
+      if (found.length > 0) {
+        return refuse(reply, 400, "bad-input", `the change's body is not one it takes: ${found.map((p) => `${p.path} ${p.message}`).join("; ")}`, problems(found));
+      }
+      const { set = {}, expectedHash } = body as EpisodeManifestChange;
+      const trimmed = Object.fromEntries(Object.entries(set).map(([key, value]) => [key, value.trim()])) as typeof set;
+      if (trimmed.title === "") return refuse(reply, 400, "bad-input", "The episode's title must not be empty", { field: "title" });
+      const { answer, keys, written } = await changeEpisodeManifest(root, ref, trimmed, { expectedHash });
+      if (keys.length > 0) {
+        await journalEdit(root, ref, { type: "manifest-changed", data: { document: "manifest", keys, origin: originOf(request) } }, request.log, stepOf(request));
+      }
+      // Said too when a file was only brought in step: the state a client holds has moved.
+      if (written) {
+        bus?.publish(createEvent("pipeline", "unit.manifest-changed", { unit: unitKeyOf(ref) }, unitKeyOf(ref)));
+      }
+      return answer satisfies EpisodeManifestAnswer;
+    } catch (error) {
+      return sendError(reply, error, root);
+    }
+  });
+
+  // ── What a series says of its episodes, in one call each ────────────────
+
+  /** The query a read of the series takes; null once the series or the query was refused. */
+  const asked = <T>(request: FastifyRequest<{ Params: SeriesParams }>, reply: FastifyReply, definition: SeriesDefinition): T | null => {
+    listedSeriesOf(root, request.params.channel, request.params.series);
+    const query = queryOf((request.query ?? {}) as Record<string, unknown>);
+    const found = validateSeriesAnswer(definition, query);
+    if (found.length === 0) return query as T;
+    refuse(reply, 400, ErrorCode.BAD_REQUEST, "The query is not one this route takes.", problems(found));
+    return null;
+  };
+
+  app.get<{ Params: SeriesParams }>(`${SERIES}/waiting`, {
+    schema: {
+      description: "The stages of a series' episodes that wait for a person: a review (a layout sheet to sign among them), a stage only a person may take, a claim a person holds, a stage at its retry limit, one its budget refuses. By episode, each stage as the status route gives it to the caller, with its `kind` and `since`. `limit` (1 to 200, 50 by default); `after`, what `next` named: a call reads at most 200 episodes. SeriesWaiting in series-answers.schema.json.",
+      tags: ["production"],
+    } as never,
+  }, async (request, reply) => {
+    try {
+      const query = asked<SeriesWaitingQuery>(request, reply, "SeriesWaitingQuery");
+      if (!query) return reply;
+      const service = makeExecutionService((message) => request.log.info(message), root, operatorKey);
+      const answer: SeriesWaiting = await seriesWaiting({ root, ...request.params, service, principal: request.principal ?? "agent", ...query });
+      return answer;
+    } catch (error) {
+      return sendError(reply, error, root);
+    }
+  });
+
+  app.get<{ Params: SeriesParams }>(`${SERIES}/journal`, {
+    schema: {
+      description: "The journals of a series' episodes as one list, newest first by event id, each event with its episode and what puts it back where the engine can: `limit` (1 to 200, 50 by default), `before` a cursor, `earlier` the page before, `type` and `correlationId` as an episode's journal takes them; the episodes whose journal cannot be read in `unread`. SeriesJournal in series-answers.schema.json.",
+      tags: ["production"],
+    } as never,
+  }, async (request, reply) => {
+    try {
+      const query = asked<SeriesJournalQuery>(request, reply, "SeriesJournalQuery");
+      if (!query) return reply;
+      const { channel, series } = request.params;
+      const { limit = JOURNAL_PAGE_LIMIT.default, before, type, correlationId: step } = query;
+      const units = listedEpisodes(root, channel, series).map((episode) => ({ channel, series, episode }));
+      const answer: SeriesJournal = { channel, series, ...(await mergedJournal(reader, root, units, { limit, before, step, type })) };
+      return answer;
+    } catch (error) {
+      return sendError(reply, error, root);
+    }
+  });
+}

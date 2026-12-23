@@ -158,6 +158,7 @@ const CASES: Record<string, Case> = {
   "POST /api/films/:film/units/:scene/:shot/cut/render": { unit: FILM, first: withCut, needs: hasFfmpeg, ask: (s, by) => spawned(s, by, "preview") },
   "PUT /api/films/:film/units/:scene/:shot/manifest": { unit: FILM, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/manifest`, { set: { title: "High tide" } }) },
   "PUT /api/films/:film/units/:scene/:shot/control": { unit: FILM, ask: (s, by) => s.ask(by, "PUT", `${FILM_UNIT}/control`, { shots: "by-hand" }) },
+  "PUT /api/channels/:channel/series/:series/episodes/:episode/manifest": { unit: EPISODE, ask: (s, by) => s.ask(by, "PUT", `${CHANNELS}/manifest`, { set: { title: "High tide" } }) },
   "POST /api/films/:film/scenes": { unit: FILM, first: styled, ask: (s, by) => s.ask(by, "POST", "/api/films/tide/scenes", { slug: "020-cliff", title: "Cliff", sequence: "one", sequenceTitle: "One" }) },
   "POST /api/films/:film/scenes/:scene/shots": { unit: FILM, first: styled, ask: (s, by) => s.ask(by, "POST", "/api/films/tide/scenes/010-shore/shots", { slug: "030-wide", title: "Wide", source: "generated" }) },
   "POST /api/films/:film/footage": {
@@ -315,6 +316,7 @@ const QUIET: Record<string, Quiet> = {
   "POST /api/films/:film/units/:scene/:shot/cut/frame": { unit: FILM, first: withCut, needs: hasFfmpeg, ask: (s) => s.ask("person", "POST", `${FILM_UNIT}/cut/frame`, { frame: 1, width: 160 }) },
   "POST /api/channels": { ask: (s) => s.ask("person", "POST", "/api/channels", { slug: "another", title: "Another" }) },
   "POST /api/channels/:channel/series": { first: (s) => writeFileSync(join(s.root, "lessons", "channel.json"), "{}"), ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series", { slug: "biology", title: "Biology" }) },
+  "POST /api/channels/:channel/series/:series/episodes": { ask: (s) => s.ask("person", "POST", "/api/channels/lessons/series/physics/episodes", { title: "Waves" }) },
   "POST /api/films": { unit: FILM, ask: (s) => s.ask("person", "POST", "/api/films", { slug: "lamp", title: "Lamp", format: { id: "tiny-24", width: 160, height: 90, fps: 24 } }) },
   "POST /api/channels/:channel/series/:series/episodes/:episode/init": { ask: (s) => s.ask("person", "POST", `${CHANNELS}/init`, {}).catch(() => undefined) },
   "POST /api/channels/:channel/series/:series/episodes/:episode/rerun-plan": { unit: FILM, first: completed, ask: (s) => s.ask("person", "POST", `${FILM_STAGES}/rerun-plan`, { stageIds: ["development"] }) },

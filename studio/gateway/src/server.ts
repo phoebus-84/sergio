@@ -24,6 +24,8 @@ import { registerBudgetRoutes } from "./routes/budget.js";
 import { registerFilmRoutes } from "./routes/films.js";
 import { registerStyleRoutes } from "./routes/styles.js";
 import { registerLibraryCreationRoutes } from "./routes/library-units.js";
+import { registerSeriesRoutes } from "./routes/series.js";
+import { JournalReader } from "./journal/reader.js";
 import { registerMusicRoutes } from "./routes/music.js";
 import { registerAgentSessionRoutes } from "./routes/agent-session.js";
 import { registerAgentRunRoutes } from "./routes/agent-run.js";
@@ -435,7 +437,9 @@ export async function createGateway(
     principalOf: createCredentialMatcher(token, operatorKey, config.token.allowDevToken),
   });
 
-  registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager);
+  // One reader of the library's journals, for a unit's, a film's and a series'.
+  const journals = new JournalReader();
+  registerRoutes(app, config, libraryRoot, operatorKey, ws, runtime, piHealth, adapterBridge, piManager, journals);
   registerProviderKeyRoutes(app, { ...options.keys, envFile: keysEnvFile });
   registerEditorRoutes(app, {
     root: libraryRoot,
@@ -465,6 +469,8 @@ export async function createGateway(
   registerFilmRoutes(app, { root: libraryRoot, bus: events.bus });
   // A channel and a series made with a name and a title, as the agent makes them (#299).
   registerLibraryCreationRoutes(app, { root: libraryRoot, bus: events.bus });
+  // An episode made, its own record, and what a series says of its episodes (ADR-0098).
+  registerSeriesRoutes(app, { root: libraryRoot, operatorKey, bus: events.bus, reader: journals });
   // Style templates, a level's style and its parameters (ADR-0054).
   registerStyleRoutes(app, { root: libraryRoot, operatorKey, bus: events.bus });
 
